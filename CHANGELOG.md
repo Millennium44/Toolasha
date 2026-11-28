@@ -12,7 +12,11 @@ In an expanded upgrade row, a change inside the run's error bar is red or green 
 
 ### Key craft list follows your key orders and stock
 
-The materials list for crafting missing dungeon keys now adds back the materials for a key buy order you cancel, instead of staying short. It also follows the keys you hold while it is open, so keys you buy or craft meanwhile take their materials off the list.
+The materials list for crafting missing dungeon keys now adds back the materials for a key buy order you cancel, instead of staying short. It also follows the keys you hold while it is open, so keys you buy or craft meanwhile take their materials off the list. A key your order fully covered gets its material tabs if you cancel that order.
+
+### Shopping lists follow a character switch and hold what your orders delivered
+
+A shopping list now closes when you switch character, instead of counting the new character's bag against the old one's. An open bill also holds the units a counted buy order has already delivered, so another plan no longer sees them as free.
 
 ### Retransmute figure for Transmute
 
