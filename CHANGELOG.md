@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim upgrade rows say "within noise" far less often
+
+Each row's ± is now measured from how the two runs actually differ, about 4× tighter, and shown as the 95% range the "within noise" call uses. A change that leaves the fights untouched, such as a house room adding EXP, reads "exact". Budget picks and the top row count as gains only once a Verify on fresh seeds confirms them.
+
 ### Combat Sim upgrade rows color changes within noise again
 
 In an expanded upgrade row, a change inside the run's error bar is red or green by its direction again instead of gray. The "within noise" note beside it still says the run could not settle it.
