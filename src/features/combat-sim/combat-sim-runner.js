@@ -613,6 +613,15 @@ function mergeSimResults(results) {
         // Simulated time
         merged.simulatedTime = (merged.simulatedTime || 0) + (r.simulatedTime || 0);
 
+        // Time chunks: each worker's run in order after the one before, so chunk i of one merged run covers the
+        // same worker's same window as chunk i of another run split the same way. A worker without chunks (a
+        // result from before they existed) leaves the merge without any: a partial list would not add up to the run
+        if (Array.isArray(merged.timeChunks) && Array.isArray(r.timeChunks)) {
+            merged.timeChunks = merged.timeChunks.concat(r.timeChunks.map((chunk) => structuredClone(chunk)));
+        } else {
+            merged.timeChunks = null;
+        }
+
         // Total damage dealt per source
         if (r.totalDamageDealt) {
             if (!merged.totalDamageDealt) merged.totalDamageDealt = {};

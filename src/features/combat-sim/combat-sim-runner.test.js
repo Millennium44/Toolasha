@@ -506,6 +506,71 @@ describe('merging the HP/MP series of a split run', () => {
     });
 });
 
+describe('merging the time chunks of a split run', () => {
+    /**
+     * Fake workers answering each message with the result `resultOf(index)` builds.
+     * @param {Function} resultOf - Worker index → SimResult fields
+     */
+    function workersAnswering(resultOf) {
+        let count = 0;
+        vi.stubGlobal(
+            'Blob',
+            class {
+                constructor() {}
+            }
+        );
+        vi.stubGlobal('URL', { createObjectURL: () => 'blob:sim', revokeObjectURL: () => {} });
+        vi.stubGlobal(
+            'Worker',
+            class {
+                postMessage(message) {
+                    const index = count++;
+                    setTimeout(() =>
+                        this.onmessage?.({
+                            data: {
+                                type: 'result',
+                                taskId: message.taskId,
+                                simResult: { ...EMPTY_SIM_RESULT, ...resultOf(index) },
+                            },
+                        })
+                    );
+                }
+                terminate() {}
+            }
+        );
+    }
+    const chunksOf = (index) => [
+        { t: 10, encounters: index * 10 + 1 },
+        { t: 10, encounters: index * 10 + 2 },
+    ];
+
+    test("appends each worker's chunks after the one before, without touching the first worker's", async () => {
+        const firsts = [];
+        workersAnswering((index) => {
+            const timeChunks = chunksOf(index);
+            if (index === 0) firsts.push(timeChunks);
+            return { timeChunks };
+        });
+
+        const merged = await runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 3 }, null, {
+            workers: 3,
+        });
+
+        expect(merged.timeChunks.map((c) => c.encounters)).toEqual([1, 2, 11, 12, 21, 22]);
+        expect(firsts[0].map((c) => c.encounters)).toEqual([1, 2]);
+    });
+
+    test('a worker without chunks (a result from before them) leaves the merged run without any', async () => {
+        workersAnswering((index) => (index === 1 ? {} : { timeChunks: chunksOf(index) }));
+
+        const merged = await runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 2 }, null, {
+            workers: 2,
+        });
+
+        expect(merged.timeChunks).toBeNull();
+    });
+});
+
 /**
  * Whether a simulation builds a Worker or borrows one.
  *

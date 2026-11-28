@@ -6041,7 +6041,15 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             costUnpriced,
             costUnpricedBaseline
         );
-        const noise = rateDeltaNoisePct(base.result, simResult, playerHrid);
+        // Paired: measured from both runs' time chunks, so the shared seed's common luck is not counted twice
+        const noise = rateDeltaNoisePct(base.result, simResult, playerHrid, {
+            baseline: base.metrics,
+            upgraded: metrics,
+            gameData,
+            hours: base.hours,
+            priceCache,
+            saleTaxRate,
+        });
         const significantBy = significantDeltas(deltas, noise, {
             baseline: base.metrics,
             upgraded: metrics,
@@ -6188,7 +6196,14 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                         row.alongside.deltas = computeDeltas(baselineMetrics, bothMetrics);
                         // The combined measurement has its own sampling error: the row's `noise` and `significantBy`
                         // judge the level alone, and a card showing the combined gain needs the combined verdict
-                        row.alongside.noise = rateDeltaNoisePct(baselineResult, bothResult, playerHrid);
+                        row.alongside.noise = rateDeltaNoisePct(baselineResult, bothResult, playerHrid, {
+                            baseline: baselineMetrics,
+                            upgraded: bothMetrics,
+                            gameData,
+                            hours,
+                            priceCache,
+                            saleTaxRate,
+                        });
                         row.alongside.significantBy = significantDeltas(row.alongside.deltas, row.alongside.noise, {
                             baseline: baselineMetrics,
                             upgraded: bothMetrics,
@@ -6920,12 +6935,18 @@ export function computeDeltas(baseline, upgraded) {
  * cancel out of the difference. Overstating costs an honest row its color;
  * understating recommends a purchase that did nothing.
  *
+ * With `paired` options (the Combat Sim upgrade analysis passes them) the error is measured instead of assumed,
+ * wherever both runs carry time chunks that line up: see {@link pairedDeltaNoise}. Without them (the three-argument
+ * callers) every metric stays on the formula above.
+ *
  * @param {Object} baselineResult - Baseline SimResult
  * @param {Object} upgradedResult - Candidate SimResult
  * @param {string} playerHrid - Whose deaths are being counted
- * @returns {Object} One standard error per metric, as a percentage of the metric
+ * @param {Object} [paired] - Opt into the paired error; see {@link pairedDeltaNoise} for the fields
+ * @returns {Object} One standard error per metric, as a percentage of the metric (profit: of `profitScale`). A
+ *   paired result also carries `pairedBy`, which metrics were measured from the chunks
  */
-export function rateDeltaNoisePct(baselineResult, upgradedResult, playerHrid) {
+export function rateDeltaNoisePct(baselineResult, upgradedResult, playerHrid, paired = null) {
     const encounters = (result) => Math.max(1, Number(result?.encounters) || 0);
     const deaths = (result) => Math.max(1, Number(result?.deaths?.[playerHrid]) || 0);
 
@@ -6933,13 +6954,257 @@ export function rateDeltaNoisePct(baselineResult, upgradedResult, playerHrid) {
     const perEncounter = quadrature(encounters(baselineResult), encounters(upgradedResult));
     const perDeath = quadrature(deaths(baselineResult), deaths(upgradedResult));
 
-    return {
+    const independent = {
         dps: perEncounter,
         xp: perEncounter,
         profit: perEncounter,
         encounters: perEncounter,
         deaths: perDeath,
     };
+    if (!paired) return independent;
+    return pairedDeltaNoise(baselineResult, upgradedResult, playerHrid, paired, independent);
+}
+
+/** Fewest chunk pairs whose spread is trusted as an error bar (9 degrees of freedom; see `tInflation`) */
+export const PAIRED_MIN_CHUNKS = 10;
+
+/**
+ * Fewest deaths in EACH run before their paired error replaces the count test. Rare deaths scatter as a handful of
+ * ones over fifty chunks, and the spread of a few ones is not a measurement of their error: below this the verdict
+ * stays the Poisson test on the counts (`deathCountsDiffer`), as it was before chunks.
+ */
+export const PAIRED_MIN_DEATHS = 30;
+
+/**
+ * How much wider a 95% interval is when its standard error was itself estimated from `df` degrees of freedom:
+ * Student's t over the normal 1.96 (Cornish-Fisher expansion, within 0.001 of the table from 3 df up). The ±
+ * every reader applies is `SIGNIFICANCE_Z` × noise, so the noise carries this factor and the test is a t-test.
+ * @param {number} df - Degrees of freedom
+ * @returns {number} ≥ 1
+ */
+export function tInflation(df) {
+    if (!(df > 0)) return Infinity;
+    const z = SIGNIFICANCE_Z;
+    const z3 = z ** 3;
+    const z5 = z ** 5;
+    const z7 = z ** 7;
+    const t =
+        z +
+        (z3 + z) / (4 * df) +
+        (5 * z5 + 16 * z3 + 3 * z) / (96 * df ** 2) +
+        (3 * z7 + 19 * z5 + 17 * z3 - 15 * z) / (384 * df ** 3);
+    return t / z;
+}
+
+/**
+ * The two runs' chunks paired by index, or null when they cannot be: a result without chunks (one remembered
+ * from before they existed, a labyrinth run), different chunk counts (different hours, or a split into a different
+ * number of workers), too few of them, or a window whose length differs between the runs.
+ * @param {Object} baselineResult
+ * @param {Object} upgradedResult
+ * @returns {Array<[Object, Object]>|null}
+ */
+export function pairedTimeChunks(baselineResult, upgradedResult) {
+    const a = baselineResult?.timeChunks;
+    const b = upgradedResult?.timeChunks;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.length < PAIRED_MIN_CHUNKS) return null;
+    const pairs = [];
+    for (let i = 0; i < a.length; i++) {
+        const ta = Number(a[i]?.t);
+        const tb = Number(b[i]?.t);
+        if (!(ta > 0) || !(tb > 0) || Math.abs(ta - tb) > 1e-6 * Math.max(ta, tb)) return null;
+        pairs.push([a[i], b[i]]);
+    }
+    return pairs;
+}
+
+/**
+ * Batch-means error of a ratio of two totals, in percent: the delta `(ΣC/ΣB − 1)` of a metric summed over paired
+ * chunks. Each chunk's residual `c − R·b` (R the run ratio) has mean zero, so their sum of squares, corrected for
+ * the one fitted ratio, is the variance of `ΣC − R·ΣB`; divided by ΣB it is the error of R. A residual that is
+ * zero in every chunk (the two runs identical, or one a fixed multiple of the other) is an error of exactly zero.
+ * @param {Array<[Object, Object]>} pairs - From {@link pairedTimeChunks}
+ * @param {Function} read - Chunk → its tally of the metric
+ * @returns {number|null} Null when the baseline total is not positive (the percentage has no base)
+ */
+function ratioNoisePct(pairs, read) {
+    let sumB = 0;
+    let sumC = 0;
+    const values = pairs.map(([b, c]) => {
+        const vb = Number(read(b)) || 0;
+        const vc = Number(read(c)) || 0;
+        sumB += vb;
+        sumC += vc;
+        return [vb, vc];
+    });
+    if (!(sumB > 0)) return null;
+    const ratio = sumC / sumB;
+    let squares = 0;
+    for (const [vb, vc] of values) squares += (vc - ratio * vb) ** 2;
+    const n = values.length;
+    return (Math.sqrt((n / (n - 1)) * squares) / sumB) * 100 * tInflation(n - 1);
+}
+
+/** Per-result profit of each chunk, held for the price cache it was valued on (the baseline is valued once) */
+const chunkProfitCache = new WeakMap();
+
+/**
+ * Each time chunk's profit in gold: the chunk's own kills, loot states, completions and consumables valued
+ * through `calculateSimRevenue` on the run's price cache, exactly as the whole run is. Null when the chunks do
+ * not add up to the run's own profit (within 0.5% of the gold moving through it): something the run's profit is
+ * built from is not in the chunks, and an error bar built from the rest would be the error of the wrong thing.
+ * @param {Object} result - SimResult with `timeChunks`
+ * @param {Object} metrics - Its `computeMetrics`
+ * @param {Object} pricing - `{gameData, playerHrid, hours, priceCache, saleTaxRate}`
+ * @returns {Array<number>|null}
+ */
+export function chunkProfits(result, metrics, { gameData, playerHrid, hours, priceCache, saleTaxRate } = {}) {
+    const chunks = result?.timeChunks;
+    if (!Array.isArray(chunks) || !gameData || !metrics) return null;
+    const rate = Number.isFinite(saleTaxRate) ? saleTaxRate : null;
+    const held = chunkProfitCache.get(result);
+    if (held && held.priceCache === priceCache && held.saleTaxRate === rate && held.playerHrid === playerHrid) {
+        return held.profits;
+    }
+    let profits = null;
+    try {
+        const options = { ...(priceCache ? { priceCache } : {}), ...(rate != null ? { saleTaxRate: rate } : {}) };
+        profits = chunks.map((chunk) => {
+            const part = {
+                ...result,
+                deaths: chunk.deaths || {},
+                lootStates: chunk.lootStates || {},
+                dungeonQtyStates: chunk.dungeonQtyStates || {},
+                dungeonsCompleted: Number(chunk.dungeons) || 0,
+                consumablesUsed: chunk.consumables || {},
+            };
+            // One "hour", so the per-hour figures are the chunk's own totals
+            return calculateSimRevenue(part, gameData, playerHrid, 1, options).netPerHour;
+        });
+        const simHours = (Number(result.simulatedTime) || 0) / (3600 * 1e9) || hours;
+        const total = profits.reduce((sum, p) => sum + p, 0);
+        const whole = (Number(metrics.profitPerHour) || 0) * simHours;
+        const scale =
+            profitScale({ profit: metrics.profitPerHour, revenue: metrics.revenuePerHour, cost: metrics.costPerHour }) *
+            simHours;
+        if (!profits.every(Number.isFinite) || Math.abs(total - whole) > 0.005 * scale) profits = null;
+    } catch (error) {
+        console.error('[UpgradeAdvisor] Pricing time chunks failed:', error);
+        profits = null;
+    }
+    chunkProfitCache.set(result, { priceCache, saleTaxRate: rate, playerHrid, profits });
+    return profits;
+}
+
+/** Whether two tallies of numbers hold the same value under every key (a missing key reads 0) */
+function sameTally(a, b) {
+    for (const key of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+        if ((Number(a?.[key]) || 0) !== (Number(b?.[key]) || 0)) return false;
+    }
+    return true;
+}
+
+/**
+ * The paired error of each metric's delta, measured from the two runs' time chunks (batch means).
+ *
+ * Both runs are cut into the same windows of simulated time (engine/time-chunks.js). Whatever luck the two runs
+ * share (with the shared seed, all of it until they diverge) moves both sides of a window together and drops out
+ * of the window's difference; what is left varies window to window, and that spread over √(windows) is the error of
+ * the difference. Nothing is assumed about how correlated the runs are: two identical runs measure an error of 0,
+ * two runs that went separate ways at the first swing measure the independent error, and anything between is
+ * measured as it is. The same holds with the seed off (independent windows, plain batch means).
+ *
+ * - DPS, EXP and encounters are ratios of the two runs' totals, judged on `c − R·b` per window ({@link ratioNoisePct}).
+ * - Profit is a gold difference, sized against `profitScale(baseline)` as `significantDeltas` reads it.
+ * - Deaths are measured this way only with at least {@link PAIRED_MIN_DEATHS} in each run. Rarer deaths keep the
+ *   count test, and their error becomes the count test's own (√(a+b) deaths, in percent of the baseline's), so the
+ *   ± printed beside them is the one the verdict used. Runs whose every window dealt the same damage, met the same
+ *   encounters and lost the same units fought the same fights: their deaths error is 0.
+ * - Each error carries {@link tInflation} for the windows it was estimated from.
+ *
+ * A metric that cannot be measured (too few or misaligned chunks, a zero baseline, chunks that do not price to the
+ * run's profit) keeps its independent error, and `pairedBy[metric]` says which were measured.
+ *
+ * @param {Object} baselineResult
+ * @param {Object} upgradedResult
+ * @param {string} playerHrid
+ * @param {Object} paired - `{baseline, upgraded}` (both runs' `computeMetrics`), and for profit `{gameData, hours,
+ *   priceCache, saleTaxRate}`
+ * @param {Object} independent - The independent errors, kept wherever a metric cannot be paired
+ * @returns {Object} Errors per metric, plus `pairedBy`
+ */
+export function pairedDeltaNoise(baselineResult, upgradedResult, playerHrid, paired, independent) {
+    const noise = { ...independent };
+    const pairedBy = { dps: false, xp: false, profit: false, encounters: false, deaths: false };
+    noise.pairedBy = pairedBy;
+
+    const countA = Math.max(0, Number(baselineResult?.deaths?.[playerHrid]) || 0);
+    const countB = Math.max(0, Number(upgradedResult?.deaths?.[playerHrid]) || 0);
+    // The count test's own error, in percent of the baseline rate (see `deathCountsDiffer`): |b − a| against
+    // Z·√(a+b) is |Δ%| against Z·this. With no baseline death the delta reads +100%, against 100/√b
+    if (countA > 0) noise.deaths = (Math.sqrt(countA + countB) / countA) * 100;
+    else if (countB > 0) noise.deaths = 100 / Math.sqrt(countB);
+
+    const pairs = pairedTimeChunks(baselineResult, upgradedResult);
+    if (!pairs) return noise;
+
+    const take = (key, value) => {
+        if (value === null || !Number.isFinite(value)) return;
+        noise[key] = value;
+        pairedBy[key] = true;
+    };
+    take(
+        'dps',
+        ratioNoisePct(pairs, (chunk) => chunk.damage?.[playerHrid])
+    );
+    take(
+        'xp',
+        ratioNoisePct(pairs, (chunk) => chunk.xp?.[playerHrid])
+    );
+    take(
+        'encounters',
+        ratioNoisePct(pairs, (chunk) => chunk.encounters)
+    );
+
+    const sameFights = pairs.every(
+        ([b, c]) =>
+            (Number(b.damage?.[playerHrid]) || 0) === (Number(c.damage?.[playerHrid]) || 0) &&
+            (Number(b.encounters) || 0) === (Number(c.encounters) || 0) &&
+            sameTally(b.deaths, c.deaths)
+    );
+    if (sameFights) {
+        noise.deaths = 0;
+        pairedBy.deaths = true;
+    } else if (countA >= PAIRED_MIN_DEATHS && countB >= PAIRED_MIN_DEATHS) {
+        take(
+            'deaths',
+            ratioNoisePct(pairs, (chunk) => chunk.deaths?.[playerHrid])
+        );
+    }
+
+    // Profit: each window's gold difference, less that window's share of the whole difference
+    const base = paired.baseline;
+    const pricing = { ...paired, playerHrid };
+    const profitsA = chunkProfits(baselineResult, base, pricing);
+    const profitsB = chunkProfits(upgradedResult, paired.upgraded, pricing);
+    if (profitsA && profitsB && profitsA.length === pairs.length && profitsB.length === pairs.length) {
+        const totalTime = pairs.reduce((sum, [b]) => sum + Number(b.t), 0);
+        const diffs = pairs.map((_, i) => profitsB[i] - profitsA[i]);
+        const whole = diffs.reduce((sum, d) => sum + d, 0);
+        let squares = 0;
+        pairs.forEach(([b], i) => {
+            squares += (diffs[i] - (Number(b.t) / totalTime) * whole) ** 2;
+        });
+        const n = pairs.length;
+        const goldPerHour = Math.sqrt((n / (n - 1)) * squares) / (totalTime / (3600 * 1e9));
+        const scale = profitScale({
+            profit: base?.profitPerHour,
+            revenue: base?.revenuePerHour,
+            cost: base?.costPerHour,
+        });
+        if (scale > 0) take('profit', (goldPerHour / scale) * 100 * tInflation(n - 1));
+    }
+    return noise;
 }
 
 /**
@@ -6970,6 +7235,9 @@ export function deathCountsDiffer(baselineDeaths, upgradedDeaths) {
  * revenue, cost and |profit| per hour), the scale Ability order and verify already use.
  *
  * @param {Object} deltas - Percentage deltas from `computeDeltas`
+ * An error of exactly 0 (two runs that fought the same fights) makes any nonzero delta significant and a zero
+ * delta not: the strict `>` never divides by the error.
+ *
  * @param {Object} noise - Percentage standard errors from `rateDeltaNoisePct`
  * @param {Object} [metrics] - `{ baseline, upgraded }` metrics from `computeMetrics`, for the profit verdict
  * @returns {Object} Per-metric booleans
@@ -6980,8 +7248,9 @@ export function significantDeltas(deltas, noise, { baseline, upgraded, deathCoun
         const error = noise?.[key];
         verdict[key] = Number.isFinite(error) ? Math.abs(deltas[key]) > SIGNIFICANCE_Z * error : true;
     }
-    // Deaths are counted, not summed: judged on the counts when the runs are in hand (see `deathCountsDiffer`)
-    if ('deaths' in verdict && deathCounts) {
+    // Deaths are counted, not summed: judged on the counts when the runs are in hand (see `deathCountsDiffer`),
+    // unless the paired error measured them (enough deaths in both runs, or the same fights: `pairedDeltaNoise`)
+    if ('deaths' in verdict && deathCounts && !noise?.pairedBy?.deaths) {
         verdict.deaths = deathCountsDiffer(deathCounts.baseline, deathCounts.upgraded);
     }
     const goldChange = (upgraded?.profitPerHour ?? NaN) - (baseline?.profitPerHour ?? NaN);
@@ -9423,7 +9692,16 @@ export async function confirmUpgradeBudgetPlan(picks, context) {
         costUnpriced,
         costUnpricedBaseline
     );
-    const noise = rateDeltaNoisePct(baselineResult, combinedResult, playerHrid);
+    // Paired when both runs carry time chunks; a baseline that came back through storage from before them, or one
+    // run at other hours, keeps the independent error
+    const noise = rateDeltaNoisePct(baselineResult, combinedResult, playerHrid, {
+        baseline: pricedBaseline,
+        upgraded: metrics,
+        gameData,
+        hours,
+        priceCache,
+        saleTaxRate,
+    });
 
     // `baseline`: the analysis baseline on the basket's own price basis, for a reader that shows the gain
     return {

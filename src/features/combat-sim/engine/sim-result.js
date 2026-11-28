@@ -138,6 +138,10 @@ class SimResult {
         /** Whole-run HP/MP per player (HpMpRecorder.toSeries), or null */
         this.hpMpSeries = null;
         this.totalDamageDealt = {}; // sourceHrid → total damage dealt
+        // The run cut into equal windows of simulated time, each what that window tallied (see
+        // engine/time-chunks.js): what an upgrade row's paired error bar is measured from. Null on a labyrinth run
+        // and on results recorded before this existed
+        this.timeChunks = null;
         // Mechanics the engine met and skipped, filled in by CombatSimulator at
         // the end of the run. Non-empty means the numbers below understate.
         this.warnings = [];

@@ -1,0 +1,445 @@
+/**
+ * The paired error of an upgrade delta (#856): measured from both runs' equal time chunks instead of assumed from
+ * the encounter count as if the two runs were independent. With the shared seed the runs share most of their luck,
+ * so the independent formula put "within noise" on nearly every row, including an XP-only change whose runs fought
+ * the very same fights.
+ */
+import { describe, test, expect, vi, afterEach } from 'vitest';
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: { getItemDetails: (hrid) => ({ name: hrid.split('/').pop() }), getInitClientData: () => null },
+}));
+vi.mock('../../core/storage.js', () => ({ default: {} }));
+vi.mock('../../core/config.js', () => ({
+    default: { getSetting: () => null, getSettingValue: (_key, fallback) => fallback },
+}));
+vi.mock('../combat/loadout-snapshot.js', () => ({ default: {} }));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    marketUndercutAlerts: () => null,
+    marketDepthCap: () => null,
+    guildMemberSkills: () => null,
+    loadoutSnapshot: () => ({}),
+    expectedValueCalculator: () => null,
+}));
+vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
+vi.mock('../market/expected-value-calculator.js', () => ({
+    default: { getCachedValue: () => null, calculateSingleContainer: () => null },
+}));
+vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) }));
+vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => null, getItemPrices: () => ({}) }));
+vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
+
+const {
+    PAIRED_MIN_CHUNKS,
+    PAIRED_MIN_DEATHS,
+    SIGNIFICANCE_Z,
+    chunkProfits,
+    computeDeltas,
+    computeMetrics,
+    rateDeltaNoisePct,
+    significantDeltas,
+    tInflation,
+} = await import('./upgrade-advisor.js');
+const { profitScale } = await import('./trigger-tuning.js');
+const { default: CombatSimulator } = await import('./engine/combat-simulator.js');
+const { setGameData } = await import('./engine/game-data.js');
+const { default: Player } = await import('./engine/player.js');
+const { clearSimRng, deriveSeed, seedSimRng } = await import('./engine/rng.js');
+const { default: Zone } = await import('./engine/zone.js');
+
+const HOUR = 3600 * 1e9;
+const P = 'player1';
+const RAT = '/monsters/golden_rat';
+const HIDE = '/items/test_hide';
+const CAKE = '/items/test_cake';
+
+/** Prices the chunks are valued at, held the way `seedSimPriceCache` holds them */
+const PRICES = new Map([
+    [`drop|${HIDE}`, { priced: true, unitValue: 100 }],
+    [`buy|${CAKE}`, { priced: true, unitCost: 50 }],
+]);
+
+/** Game data for the profit of a chunk: one monster that drops one hide per kill */
+const GAME_DATA = {
+    combatMonsterDetailMap: {
+        [RAT]: {
+            dropTable: [
+                {
+                    itemHrid: HIDE,
+                    dropRate: 1,
+                    minCount: 1,
+                    maxCount: 1,
+                    minDifficultyTier: 0,
+                    dropRatePerDifficultyTier: 0,
+                },
+            ],
+            rareDropTable: [],
+        },
+    },
+};
+
+/**
+ * A SimResult built from its chunks, so the totals and the chunks always agree.
+ * @param {Array<Object>} chunks - `{damage, xp, encounters, deaths, kills, cakes, t}` per chunk
+ */
+function runOf(chunks) {
+    const timeChunks = chunks.map((c) => ({
+        t: c.t ?? HOUR,
+        encounters: c.encounters ?? 10,
+        damage: { [P]: c.damage ?? 1000 },
+        xp: { [P]: c.xp ?? 500 },
+        deaths: { [P]: c.deaths ?? 0, [RAT]: c.kills ?? 10 },
+        ...(c.cakes ? { consumables: { [P]: { [CAKE]: c.cakes } } } : {}),
+    }));
+    const total = (read) => timeChunks.reduce((sum, c) => sum + read(c), 0);
+    const cakes = total((c) => c.consumables?.[P]?.[CAKE] || 0);
+    return {
+        encounters: total((c) => c.encounters),
+        deaths: { [P]: total((c) => c.deaths[P]), [RAT]: total((c) => c.deaths[RAT]) },
+        totalDamageDealt: { [P]: total((c) => c.damage[P]) },
+        experienceGained: { [P]: { melee: total((c) => c.xp[P]) } },
+        consumablesUsed: cakes ? { [P]: { [CAKE]: cakes } } : {},
+        dropRateMultiplier: { [P]: 1 },
+        rareFindMultiplier: { [P]: 1 },
+        numberOfPlayers: 1,
+        simulatedTime: total((c) => c.t),
+        timeChunks,
+    };
+}
+
+/** `count` chunks whose figures wobble by a fixed pattern, so the spread is known and nonzero */
+function wobbly(count, { scale = 1, shift = 0, deaths = 0 } = {}) {
+    return Array.from({ length: count }, (_, i) => {
+        const wobble = ((i * 7 + shift) % 5) - 2;
+        return {
+            damage: (1000 + 40 * wobble) * scale,
+            xp: 500 + 25 * wobble,
+            encounters: 10 + (wobble > 0 ? 1 : 0),
+            kills: 10 + wobble,
+            deaths: deaths ? (i % Math.max(1, Math.round(count / deaths)) === 0 ? 1 : 0) : 0,
+            cakes: 4 + (wobble === 2 ? 1 : 0),
+        };
+    });
+}
+
+const hoursOf = (result) => result.simulatedTime / HOUR;
+const metricsOf = (result) => computeMetrics(result, GAME_DATA, P, hoursOf(result), { priceCache: PRICES });
+const pairedOptions = (a, b) => ({
+    baseline: metricsOf(a),
+    upgraded: metricsOf(b),
+    gameData: GAME_DATA,
+    hours: hoursOf(a),
+    priceCache: PRICES,
+    saleTaxRate: null,
+});
+/** The whole row measurement, as `measureRow` does it */
+function measure(a, b) {
+    const baseline = metricsOf(a);
+    const upgraded = metricsOf(b);
+    const deltas = computeDeltas(baseline, upgraded);
+    const noise = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
+    const significantBy = significantDeltas(deltas, noise, {
+        baseline,
+        upgraded,
+        deathCounts: { baseline: a.deaths[P], upgraded: b.deaths[P] },
+    });
+    return { deltas, noise, significantBy };
+}
+
+describe('two runs that fought the same fights', () => {
+    const base = runOf(wobbly(50));
+    // An XP-only change (a house room that does not touch combat): every chunk's experience is a fixed multiple
+    const xpOnly = runOf(wobbly(50).map((c) => ({ ...c, xp: c.xp * 1.0034 })));
+
+    test('the unchanged figures read 0 ± 0, and the EXP gain is real with no error at all', () => {
+        const { deltas, noise, significantBy } = measure(base, xpOnly);
+
+        for (const key of ['dps', 'encounters', 'profit', 'deaths']) {
+            expect(deltas[key]).toBe(0);
+            expect(noise[key]).toBe(0);
+            // A delta that did not move is not a gain, and an error of zero divides nothing
+            expect(significantBy[key]).toBe(false);
+        }
+        expect(deltas.xp).toBeCloseTo(0.34, 9);
+        expect(noise.xp).toBeLessThan(1e-9);
+        expect(significantBy.xp).toBe(true);
+        expect(noise.pairedBy).toEqual({ dps: true, xp: true, profit: true, encounters: true, deaths: true });
+    });
+
+    test('the independent formula called that same gain noise', () => {
+        const independent = rateDeltaNoisePct(base, xpOnly, P);
+        expect(independent.xp).toBeGreaterThan(1);
+        expect(0.34 > SIGNIFICANCE_Z * independent.xp).toBe(false);
+    });
+});
+
+describe('two runs that went separate ways', () => {
+    test('the error is the spread of the chunk differences over the root of their number', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(50, { shift: 2, scale: 1.01 }));
+        const noise = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
+
+        // By hand: residual c - R·b per chunk, sum of squares corrected for the fitted ratio
+        const xa = a.timeChunks.map((c) => c.damage[P]);
+        const xb = b.timeChunks.map((c) => c.damage[P]);
+        const sa = xa.reduce((s, v) => s + v, 0);
+        const ratio = xb.reduce((s, v) => s + v, 0) / sa;
+        const squares = xa.reduce((s, v, i) => s + (xb[i] - ratio * v) ** 2, 0);
+        const expected = (Math.sqrt((50 / 49) * squares) / sa) * 100 * tInflation(49);
+        expect(noise.dps).toBeCloseTo(expected, 10);
+        expect(noise.pairedBy.dps).toBe(true);
+    });
+
+    test('a delta exactly at the 95% bar is not called a gain; just past it is', () => {
+        const deltas = { dps: 2, xp: 0, profit: 0, encounters: 0, deaths: 0 };
+        const at = { dps: 2 / SIGNIFICANCE_Z, xp: 0, profit: 0, encounters: 0, deaths: 0 };
+        expect(significantDeltas(deltas, at).dps).toBe(false);
+        expect(significantDeltas({ ...deltas, dps: 2.0001 }, at).dps).toBe(true);
+    });
+
+    test('profit is the gold difference per chunk, sized on the gold moving through the fight', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(50, { shift: 1 }));
+        const noise = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
+        const profitA = chunkProfits(a, metricsOf(a), { gameData: GAME_DATA, playerHrid: P, priceCache: PRICES });
+        const profitB = chunkProfits(b, metricsOf(b), { gameData: GAME_DATA, playerHrid: P, priceCache: PRICES });
+
+        // Each chunk priced on its own: kills × 100 less cakes × 50
+        expect(profitA[0]).toBe(a.timeChunks[0].deaths[RAT] * 100 - a.timeChunks[0].consumables[P][CAKE] * 50);
+        const diffs = profitB.map((p, i) => p - profitA[i]);
+        const whole = diffs.reduce((s, d) => s + d, 0);
+        const squares = diffs.reduce((s, d) => s + (d - whole / 50) ** 2, 0);
+        const base = metricsOf(a);
+        const scale = profitScale({ profit: base.profitPerHour, revenue: base.revenuePerHour, cost: base.costPerHour });
+        const goldPerHour = Math.sqrt((50 / 49) * squares) / 50;
+        expect(noise.profit).toBeCloseTo((goldPerHour / scale) * 100 * tInflation(49), 10);
+        expect(noise.pairedBy.profit).toBe(true);
+    });
+
+    test('chunks that do not price to the run (a profit input they lack) keep the independent profit error', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(50, { shift: 1 }));
+        // The run's own profit counts consumables the chunks never saw
+        a.consumablesUsed = { [P]: { [CAKE]: 10_000 } };
+        const noise = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
+        expect(noise.pairedBy.profit).toBe(false);
+        expect(noise.profit).toBe(rateDeltaNoisePct(a, b, P).profit);
+        expect(noise.pairedBy.dps).toBe(true);
+    });
+});
+
+describe('deaths', () => {
+    test('none in either run: no change, judged as before', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(50, { shift: 1 }));
+        const { deltas, noise, significantBy } = measure(a, b);
+        expect(deltas.deaths).toBe(0);
+        expect(significantBy.deaths).toBe(false);
+        expect(noise.pairedBy.deaths).toBe(false);
+    });
+
+    test('rare deaths (2 against 0) stay on the count test, and the ± printed is that test’s own', () => {
+        const a = runOf(wobbly(50, { deaths: 2 }));
+        const b = runOf(wobbly(50, { shift: 1 }));
+        expect(a.deaths[P]).toBe(2);
+        const { deltas, noise, significantBy } = measure(a, b);
+
+        expect(noise.pairedBy.deaths).toBe(false);
+        // |0 - 2| against 1.96·√2 deaths: noise, as before chunks
+        expect(significantBy.deaths).toBe(false);
+        expect(noise.deaths).toBeCloseTo((Math.sqrt(2) / 2) * 100, 9);
+        // The label agrees with the ± beside it
+        expect(Math.abs(deltas.deaths) > SIGNIFICANCE_Z * noise.deaths).toBe(significantBy.deaths);
+    });
+
+    test('a run with no deaths against one with a few: the ± printed matches the count verdict', () => {
+        for (const deaths of [3, 4, 5]) {
+            const a = runOf(wobbly(50, { shift: 1 }));
+            const b = runOf(wobbly(50, { deaths }));
+            const { deltas, noise, significantBy } = measure(a, b);
+            expect(Math.abs(deltas.deaths) > SIGNIFICANCE_Z * noise.deaths).toBe(significantBy.deaths);
+        }
+    });
+
+    test(`with ${PAIRED_MIN_DEATHS} or more in each run the paired error judges them`, () => {
+        const a = runOf(wobbly(50, { deaths: 50 }));
+        const b = runOf(
+            wobbly(50, { deaths: 50, shift: 3 }).map((c, i) => ({ ...c, deaths: i % 3 === 0 ? 1 : c.deaths }))
+        );
+        const { noise } = measure(a, b);
+        expect(a.deaths[P]).toBeGreaterThanOrEqual(PAIRED_MIN_DEATHS);
+        expect(b.deaths[P]).toBeGreaterThanOrEqual(PAIRED_MIN_DEATHS);
+        expect(noise.pairedBy.deaths).toBe(true);
+    });
+});
+
+describe('when the chunks cannot be paired, the independent error stands', () => {
+    const independentOf = (a, b) => {
+        const { pairedBy, ...rest } = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
+        return { pairedBy, rest };
+    };
+
+    test('a run too short for enough chunks', () => {
+        const a = runOf(wobbly(PAIRED_MIN_CHUNKS - 1));
+        const b = runOf(wobbly(PAIRED_MIN_CHUNKS - 1, { shift: 1 }));
+        const { pairedBy, rest } = independentOf(a, b);
+        expect(Object.values(pairedBy).some(Boolean)).toBe(false);
+        const old = rateDeltaNoisePct(a, b, P);
+        for (const key of ['dps', 'xp', 'profit', 'encounters']) expect(rest[key]).toBe(old[key]);
+    });
+
+    test('a remembered baseline from before chunks existed', () => {
+        const a = runOf(wobbly(50));
+        delete a.timeChunks;
+        const b = runOf(wobbly(50, { shift: 1 }));
+        const { pairedBy, rest } = independentOf(a, b);
+        expect(Object.values(pairedBy).some(Boolean)).toBe(false);
+        expect(rest.dps).toBe(rateDeltaNoisePct(a, b, P).dps);
+    });
+
+    test('runs cut into different numbers of chunks (one stopped early, or other hours)', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(40, { shift: 1 }));
+        expect(Object.values(independentOf(a, b).pairedBy).some(Boolean)).toBe(false);
+    });
+
+    test('chunks of different lengths', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(50, { shift: 1 }).map((c, i) => (i === 7 ? { ...c, t: HOUR * 1.5 } : c)));
+        expect(Object.values(independentOf(a, b).pairedBy).some(Boolean)).toBe(false);
+    });
+
+    test('a caller that does not ask for the paired error (three arguments) gets the independent one', () => {
+        const a = runOf(wobbly(50));
+        const b = runOf(wobbly(50, { shift: 1 }));
+        const noise = rateDeltaNoisePct(a, b, P);
+        expect(noise.pairedBy).toBeUndefined();
+        expect(noise.dps).toBeCloseTo(Math.sqrt(2 / a.encounters) * 100, 9);
+    });
+
+    test('a multi-worker run merged in worker order pairs with another split the same way', () => {
+        // Two workers of 25 chunks each, concatenated as mergeSimResults does
+        const a = runOf([...wobbly(25), ...wobbly(25, { shift: 4 })]);
+        const b = runOf([...wobbly(25, { shift: 1 }), ...wobbly(25, { shift: 2 })]);
+        expect(independentOf(a, b).pairedBy.dps).toBe(true);
+    });
+});
+
+describe('the t factor on an error estimated from a few chunks', () => {
+    test('matches the t table and fades toward 1.96 as the chunks grow', () => {
+        expect(tInflation(9) * SIGNIFICANCE_Z).toBeCloseTo(2.262, 3);
+        expect(tInflation(49) * SIGNIFICANCE_Z).toBeCloseTo(2.01, 2);
+        expect(tInflation(1000) * SIGNIFICANCE_Z).toBeCloseTo(1.962, 3);
+        expect(tInflation(0)).toBe(Infinity);
+    });
+});
+
+/**
+ * The acceptance case on the real engine: the same seed with and without a buff that only changes experience (a
+ * house room that does nothing for combat). Every combat figure is identical, so its error is zero; the EXP gain is
+ * exact, so it is significant.
+ */
+describe('an experience-only change on the real engine', () => {
+    afterEach(() => {
+        clearSimRng();
+        setGameData(null);
+    });
+
+    function simulate(extraBuffs) {
+        const levels = (attack, defense, stamina) => ({
+            staminaLevel: stamina,
+            intelligenceLevel: 5,
+            attackLevel: attack,
+            meleeLevel: attack,
+            defenseLevel: defense,
+            rangedLevel: 1,
+            magicLevel: 1,
+        });
+        const monster = (lv, experience) => ({
+            experience,
+            enrageTime: 300 * 1e9,
+            abilities: [],
+            dropTable: GAME_DATA.combatMonsterDetailMap[RAT].dropTable,
+            rareDropTable: [],
+            combatDetails: {
+                ...lv,
+                attackInterval: 3500000000,
+                combatStats: {
+                    combatStyleHrids: ['/combat_styles/smash'],
+                    damageType: '/damage_types/physical',
+                    attackInterval: 0,
+                },
+            },
+        });
+        setGameData({
+            actionDetailMap: {
+                '/actions/combat/golden_meadow': {
+                    buffs: null,
+                    combatZoneInfo: {
+                        isDungeon: false,
+                        dungeonInfo: null,
+                        fightInfo: {
+                            bossSpawns: null,
+                            randomSpawnInfo: {
+                                maxSpawnCount: 2,
+                                maxTotalStrength: 2,
+                                spawns: [{ combatMonsterHrid: RAT, difficultyTier: 0, rate: 1, strength: 1 }],
+                            },
+                        },
+                    },
+                },
+            },
+            combatMonsterDetailMap: { [RAT]: monster(levels(40, 30, 10), 60) },
+            combatStyleDetailMap: {
+                '/combat_styles/smash': { skillExpMap: { '/skills/attack': 1, '/skills/melee': 1 } },
+            },
+        });
+        seedSimRng(deriveSeed(42, 0));
+        const zone = new Zone('/actions/combat/golden_meadow', 0);
+        const player = Player.createFromDTO({
+            hrid: P,
+            staminaLevel: 70,
+            intelligenceLevel: 40,
+            attackLevel: 70,
+            meleeLevel: 70,
+            defenseLevel: 60,
+            rangedLevel: 1,
+            magicLevel: 1,
+            equipment: {},
+            food: [null, null, null],
+            drinks: [null, null, null],
+            abilities: [null, null, null, null],
+            houseRooms: {},
+            debuffOnLevelGap: 0,
+        });
+        player.zoneBuffs = zone.buffs;
+        player.extraBuffs = extraBuffs;
+        // Through the worker's clone, as a result reaches the advisor
+        return structuredClone(new CombatSimulator([player], zone).simulate(5 * HOUR));
+    }
+
+    test('EXP is significant with no error; DPS, encounters, profit and deaths read 0 ± 0', () => {
+        const wisdom = {
+            uniqueHrid: '/buff_uniques/test_wisdom',
+            typeHrid: '/buff_types/wisdom',
+            ratioBoost: 0,
+            flatBoost: 0.0034,
+            duration: 0,
+        };
+        const a = simulate([]);
+        const b = simulate([wisdom]);
+        expect(a.timeChunks).toHaveLength(20);
+
+        const { deltas, noise, significantBy } = measure(a, b);
+        expect(deltas.xp).toBeCloseTo(0.34, 6);
+        expect(significantBy.xp).toBe(true);
+        expect(noise.xp).toBeLessThan(1e-6);
+        for (const key of ['dps', 'encounters', 'profit', 'deaths']) {
+            expect(deltas[key]).toBe(0);
+            expect(noise[key]).toBe(0);
+        }
+        // The old formula's verdict on the same runs
+        expect(Math.abs(deltas.xp) > SIGNIFICANCE_Z * rateDeltaNoisePct(a, b, P).xp).toBe(false);
+    });
+});

@@ -3817,6 +3817,36 @@ describe('how many simulations run at once', () => {
         expect(runSimulation.mock.calls.every((call) => call[2]?.workers === 1)).toBe(true);
     });
 
+    test("a candidate row's error is paired from the runs' time chunks (#856)", async () => {
+        plannedWorkerCount.mockReturnValue(1);
+        runSimulation.mockClear();
+        // Every run fights the same fights here: the row's DPS did not move, and its paired error is exactly zero
+        // where the independent formula would print ±0.6%
+        const chunks = Array.from({ length: 50 }, (_, i) => ({
+            t: 7.2e10,
+            encounters: 100 + (i % 3),
+            damage: { '/players/me': 5000 + 100 * (i % 4) },
+            xp: { '/players/me': 900 },
+        }));
+        runSimulation.mockImplementation(async () => ({
+            simulatedTime: 3.6e12,
+            encounters: chunks.reduce((s, c) => s + c.encounters, 0),
+            totalDamageDealt: { '/players/me': chunks.reduce((s, c) => s + c.damage['/players/me'], 0) },
+            experienceGained: { '/players/me': { melee: 900 * 50 } },
+            deaths: {},
+            timeChunks: chunks,
+        }));
+
+        const { results } = await runUpgradeAnalysis(combatSetup(1), null, {});
+
+        expect(results.length).toBeGreaterThan(0);
+        for (const row of results) {
+            expect(row.noise.pairedBy.dps).toBe(true);
+            expect(row.noise.dps).toBe(0);
+            expect(row.significantBy.dps).toBe(false);
+        }
+    });
+
     test('one simulation failing stops the queue handing out more', async () => {
         // Otherwise the other lanes keep starting runs for an analysis whose
         // result has already been thrown away

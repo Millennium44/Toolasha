@@ -300,6 +300,37 @@ describe('measure and score steps', () => {
         }
     });
 
+    test("the measurer asks for the paired error, with both runs' metrics and the run's prices (#856)", () => {
+        const calls = [];
+        const priceCache = new Map();
+        const spying = {
+            ...deps,
+            rateDeltaNoisePct: (...args) => {
+                calls.push(args);
+                return deps.rateDeltaNoisePct(...args);
+            },
+        };
+        const { measureAgainst, metricsOf } = createMeasurer({
+            deps: spying,
+            gameData: data,
+            playerHrid: '/players/1',
+            priceCache,
+            saleTaxRate: 0.04,
+            metric: rankingMetric('dps'),
+            balanceWeights: null,
+            seed: 7,
+        });
+        const base = against(defaultBaseline);
+        measureAgainst(withLine[0], base);
+
+        expect(calls).toHaveLength(1);
+        const [baselineResult, result, hrid, paired] = calls[0];
+        expect([baselineResult, result, hrid]).toEqual([base.result, withLine[0], '/players/1']);
+        expect(paired).toMatchObject({ gameData: data, priceCache, saleTaxRate: 0.04, hours: base.hours });
+        expect(paired.baseline).toBe(base.metrics);
+        expect(paired.upgraded).toEqual(metricsOf(withLine[0], base.hours));
+    });
+
     test('the unpriced-cost line is never significant by profit, and is by DPS', () => {
         const raw = measureRaw(
             { deps, playerHrid: '/players/1', seed: 7 },

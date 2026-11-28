@@ -490,14 +490,25 @@ export async function mapLanes(items, run, limit) {
  * @param {Object} params.deps - `{computeDeltas, rateDeltaNoisePct, significantDeltas}`
  * @param {string} params.playerHrid
  * @param {number|null} params.seed
+ * @param {Object|null} [params.pricing] - `{gameData, priceCache, saleTaxRate}`: measure the paired error
+ *   (`rateDeltaNoisePct`'s paired options) instead of the independent one
  * @param {Object} result - The sim result
  * @param {Object} metrics - `computeMetrics` of `result`
  * @param {{result: Object, metrics: Object}} against - The baseline sim and its metrics
  * @returns {Object} `{metrics, deltas, noise, significantBy, change, costUnpriced?, deathsRise, noEffect, baselineMetrics}`
  */
-export function measureRaw({ deps, playerHrid, seed }, result, metrics, against) {
+export function measureRaw({ deps, playerHrid, seed, pricing = null }, result, metrics, against) {
     const deltas = deps.computeDeltas(against.metrics, metrics);
-    const noise = deps.rateDeltaNoisePct(against.result, result, playerHrid);
+    // Paired (measured from both runs' time chunks, as the upgrade analysis does) when the measurer hands the
+    // pricing over; without it the independent error
+    const noise = pricing
+        ? deps.rateDeltaNoisePct(against.result, result, playerHrid, {
+              ...pricing,
+              baseline: against.metrics,
+              upgraded: metrics,
+              hours: against.hours,
+          })
+        : deps.rateDeltaNoisePct(against.result, result, playerHrid);
     const significantBy = deps.significantDeltas(deltas, noise, {
         baseline: against.metrics,
         upgraded: metrics,
@@ -632,7 +643,8 @@ export function createMeasurer({ deps, gameData, playerHrid, priceCache, saleTax
      */
     const measureAgainst = (result, against) => {
         const metrics = metricsOf(result, against.hours);
-        const raw = measureRaw({ deps, playerHrid, seed }, result, metrics, against);
+        const pricing = { gameData, priceCache, saleTaxRate: saleTaxRate ?? null };
+        const raw = measureRaw({ deps, playerHrid, seed, pricing }, result, metrics, against);
         return { ...raw, ...scoreMeasurement(raw, metric, balanceWeights) };
     };
     return { metricsOf, measureAgainst };
