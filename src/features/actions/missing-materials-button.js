@@ -2537,7 +2537,10 @@ function bagCount(itemHrid) {
  */
 function craftActionsNow(craft) {
     if (!craft.keyHrid) return Math.max(0, Math.floor(Number(craft.numActions) || 0));
-    const { openFilled, addBack } = orderCreditState(craft.orderCredit);
+    const state = orderCreditState(craft.orderCredit);
+    const { openFilled } = state;
+    // An ended order brings back at most the units the count was netted by, never a surplus beyond the target
+    const addBack = Number.isFinite(craft.creditCap) ? Math.min(state.addBack, craft.creditCap) : state.addBack;
     const have = Math.max(0, bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid) - openFilled);
     const short = Math.max(0, craft.requiredKeys + addBack - have);
     return Math.ceil(short / craft.perCraft);
@@ -2810,6 +2813,7 @@ export async function openCraftBill(crafts, direct = []) {
                 perCraft: Math.max(1, Math.floor(Number(craft.perCraft) || 1)),
                 requiredKeys: bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid) + short,
                 orderCredit: onOrder > 0 ? snapshotOrderCredit(craft.keyHrid, onOrder) : null,
+                creditCap: onOrder,
             });
         } else {
             specs.push({ actionHrid: craft.actionHrid, numActions: craft.numActions });

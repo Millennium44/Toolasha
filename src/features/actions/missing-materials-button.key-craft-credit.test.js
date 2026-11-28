@@ -507,6 +507,25 @@ describe('a key its open order covers at the open (#1139)', () => {
         expect(container.querySelectorAll(`[data-item-hrid="${ORE}"]`)).toHaveLength(1);
     });
 
+    test('an order bigger than the need brings back only the credited keys when cancelled', async () => {
+        // The target needs 10 keys and a 100-key order covers them: only 10 were credited
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), entryCraft({ count: 0, numActions: 0, onOrder: 10 })]);
+        await fire(() => setListings([]));
+        expect(missingNow(container, ORE)).toBe(20);
+        expect(claimed(ORE)).toBe(20);
+    });
+
+    test('a surplus order part filled past the need, then cancelled, brings back nothing', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), entryCraft({ count: 0, numActions: 0, onOrder: 10 })]);
+        await fire(() => {
+            setBag({ [ENTRY]: 50 });
+            setListings([]);
+        });
+        expect(tabFor(container, ORE)).toBeNull();
+    });
+
     test('cancelled after a part fill: only the undelivered keys come back', async () => {
         const container = buildMarketplaceDom();
         await openCraftBill([chestCraft(), covered()]);

@@ -1503,7 +1503,11 @@ describe('the Buy all craft bill with buy orders resting', () => {
             expect(crafts).toHaveLength(2);
             expect(crafts[0]).toMatchObject({ keyHrid: '/items/key' });
             expect(crafts[0].count).toBeGreaterThan(0);
-            expect(crafts[1]).toMatchObject({ keyHrid: '/items/chest_key', count: 0, onOrder: 1e12 });
+            expect(crafts[1]).toMatchObject({ keyHrid: '/items/chest_key', count: 0 });
+            // Credited only up to what the target needs (the same as the identical short row's count), never the
+            // whole 1e12 on order: cancelling it must not bring back more keys than the target asks for
+            expect(crafts[1].onOrder).toBe(crafts[0].count);
+            expect(crafts[1].onOrder).toBeLessThan(1e12);
         });
 
         test('never opens a bill by itself', async () => {

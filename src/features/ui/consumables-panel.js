@@ -1627,7 +1627,11 @@ class ConsumablesPanel {
         for (const row of rows || []) {
             const need = refillFor(row, this.target.seconds);
             if (!row.craftActionHrid) continue;
-            if (!need.count && !(row.onOrder > 0)) continue;
+            // Only the part of the open orders the count was netted by is credited: an order bigger than the
+            // target must not bring back more keys than the target needs when it is cancelled
+            const gross = refillFor({ ...row, onOrder: 0 }, this.target.seconds).count || 0;
+            const credited = Math.max(0, gross - (need.count || 0));
+            if (!need.count && !(credited > 0)) continue;
             const output = (dataManager.getActionDetails?.(row.craftActionHrid)?.outputItems || []).find(
                 (item) => item?.itemHrid === row.itemHrid
             );
@@ -1639,7 +1643,7 @@ class ConsumablesPanel {
                 keyHrid: row.itemHrid,
                 perCraft,
                 count: need.count,
-                onOrder: row.onOrder || 0,
+                onOrder: credited,
             });
         }
         if (!crafts.length) return;
