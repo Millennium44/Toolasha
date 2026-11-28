@@ -1428,6 +1428,56 @@ function wantsTesterShop(materials) {
 }
 
 /**
+ * One pinned material tab for the Tester strip (`createTesterShopTabs`, and a line added to an open bill).
+ * @param {Object} material - Material object
+ * @param {HTMLElement} testerTab - The selected Tester tab, to clone
+ * @returns {HTMLElement} The tab, not yet in the strip
+ */
+function buildTesterMaterialTab(material, testerTab) {
+    const sold = testerShopCoinCost(material.itemHrid) > 0;
+    const tabRef = { tab: null };
+    const handler = sold
+        ? (_e, mat) => {
+              // Stay in the Tester tab and narrow it to this item — and
+              // only then arm the quantity: selecting a game tab is what
+              // clears an armed quantity (the strip's own listener)
+              findTesterTab()?.click();
+              setShopFilter(mat.itemName);
+              // Armed for this line's item, as the marketplace strip's tabs
+              // are: the calculation persists on purpose, so unscoped it
+              // went on filling every later buy box, for any item. A dialog
+              // that names no item (the Shop's own, when it draws no item
+              // icon) still fills — see modalItemHrid.
+              autofillManager.setPendingCalculation(
+                  () => parseInt(tabRef.tab?.getAttribute('data-missing-quantity') || '0', 10),
+                  { itemHrid: mat.itemHrid }
+              );
+          }
+        : makeMaterialClickHandler(tabRef);
+    const tab = createMaterialTab(material, testerTab, handler, { owner: TAB_OWNER });
+    tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
+    tabRef.tab = tab;
+    tab.setAttribute('data-tester-sold', sold ? 'true' : 'false');
+    tab.setAttribute('data-item-name', material.itemName || '');
+    if (!sold) tab.title = 'Not sold in the Tester shop — opens the marketplace';
+    return tab;
+}
+
+/**
+ * One pinned material tab for the marketplace strip (`createMissingMaterialTabs`, and a line added to an open bill).
+ * @param {Object} material - Material object
+ * @param {HTMLElement} referenceTab - A native tab to clone
+ * @returns {HTMLElement} The tab, not yet in the strip
+ */
+function buildMarketplaceMaterialTab(material, referenceTab) {
+    const tabRef = { tab: null };
+    const tab = createMaterialTab(material, referenceTab, makeMaterialClickHandler(tabRef), { owner: TAB_OWNER });
+    tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
+    tabRef.tab = tab;
+    return tab;
+}
+
+/**
  * Pin the missing-material tabs into the Shop's Tester strip.
  *
  * Same tabs, same live badges, same dismiss — a click filters the shop to the
@@ -1451,32 +1501,7 @@ function createTesterShopTabs(missingMaterials, testerTab) {
 
     for (const material of missingMaterials) {
         if (material.ownedInput || material.acquisition?.kind.startsWith('owned')) continue;
-        const sold = testerShopCoinCost(material.itemHrid) > 0;
-        const tabRef = { tab: null };
-        const handler = sold
-            ? (_e, mat) => {
-                  // Stay in the Tester tab and narrow it to this item — and
-                  // only then arm the quantity: selecting a game tab is what
-                  // clears an armed quantity (the strip's own listener)
-                  findTesterTab()?.click();
-                  setShopFilter(mat.itemName);
-                  // Armed for this line's item, as the marketplace strip's tabs
-                  // are: the calculation persists on purpose, so unscoped it
-                  // went on filling every later buy box, for any item. A dialog
-                  // that names no item (the Shop's own, when it draws no item
-                  // icon) still fills — see modalItemHrid.
-                  autofillManager.setPendingCalculation(
-                      () => parseInt(tabRef.tab?.getAttribute('data-missing-quantity') || '0', 10),
-                      { itemHrid: mat.itemHrid }
-                  );
-              }
-            : makeMaterialClickHandler(tabRef);
-        const tab = createMaterialTab(material, testerTab, handler, { owner: TAB_OWNER });
-        tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
-        tabRef.tab = tab;
-        tab.setAttribute('data-tester-sold', sold ? 'true' : 'false');
-        tab.setAttribute('data-item-name', material.itemName || '');
-        if (!sold) tab.title = 'Not sold in the Tester shop — opens the marketplace';
+        const tab = buildTesterMaterialTab(material, testerTab);
         insertTabInOrder(tabsContainer, tab, 'material');
         currentMaterialsTabs.push(tab);
     }
@@ -2075,11 +2100,7 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
 
     for (const material of missingMaterials) {
         if (material.ownedInput || material.acquisition?.kind.startsWith('owned')) continue;
-        const tabRef = { tab: null };
-        const handler = makeMaterialClickHandler(tabRef);
-        const tab = createMaterialTab(material, referenceTab, handler, { owner: TAB_OWNER });
-        tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
-        tabRef.tab = tab;
+        const tab = buildMarketplaceMaterialTab(material, referenceTab);
         insertTabInOrder(tabsContainer, tab, 'material');
         currentMaterialsTabs.push(tab);
     }
@@ -2219,6 +2240,11 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
         updatedMaterials = alchemyMaterials(storedAlchemyContext);
     } else if (storedMaterialList) {
         updatedMaterials = listMaterials(storedMaterialList);
+        // A craft bill whose recount reaches a stack it opened without (a key craft its order covered, since
+        // cancelled) gets that stack's tab now, and the claim below covers it
+        if (storedMaterialList.craftBill && adoptNewBillLines(storedMaterialList)) {
+            updatedMaterials = listMaterials(storedMaterialList);
+        }
     } else {
         return;
     }
@@ -2573,6 +2599,50 @@ function craftBillLinesNow(context) {
     }));
 }
 
+/**
+ * Add a tab for every stack a craft bill's recount now needs that it opened without: a key craft its buy
+ * order covered at the open, whose order has since ended, needs materials the open bill never listed.
+ * A stack is taken on only when it is short (so it has something to buy) and a strip is on screen to put
+ * its tab in, so the claim `claimOpenBill` makes never covers stock that has no tab.
+ * @param {Object} context - The open bill's stored context; its `lines` gain each stack taken on
+ * @returns {boolean} Whether a tab was added
+ */
+function adoptNewBillLines(context) {
+    const lineKey = (line) => `${line.itemHrid}@${line.enhancementLevel || 0}`;
+    const known = new Set(context.lines.map(lineKey));
+    const extras = craftBillLines(context.craftBill).filter((line) => line.count > 0 && !known.has(lineKey(line)));
+    if (!extras.length) return false;
+
+    const anchorTab = currentMaterialsTabs.find((tab) => tab.isConnected && tab.parentElement);
+    const container = anchorTab?.parentElement;
+    if (!container) return false;
+    const tester = currentMaterialsTabs.some((tab) => tab.hasAttribute('data-tester-sold'));
+    const referenceTab = tester
+        ? findTesterTab()
+        : Array.from(container.children).find((btn) => btn.textContent.includes('My Listings'));
+    if (!referenceTab) return false;
+
+    const trial = materialsFromList(
+        extras.map((line) => ({ ...line, keepZero: true })),
+        context.ownerId || RESERVATION_OWNER
+    );
+    let added = false;
+    for (const material of trial) {
+        if (!(material.missing > 0)) continue;
+        const level = material.enhancementLevel || 0;
+        const line = extras.find((l) => l.itemHrid === material.itemHrid && (l.enhancementLevel || 0) === level);
+        if (!line) continue;
+        context.lines.push(line);
+        const tab = tester
+            ? buildTesterMaterialTab(material, referenceTab)
+            : buildMarketplaceMaterialTab(material, referenceTab);
+        insertTabInOrder(container, tab, 'material');
+        currentMaterialsTabs.push(tab);
+        added = true;
+    }
+    return added;
+}
+
 /** A stale source must never silently turn into a purchase absent from the quote. */
 function assertOwnedListAvailable(materials) {
     if (!materials.some((line) => line.acquisitionUnavailable)) return;
@@ -2724,8 +2794,10 @@ export async function openCraftBill(crafts, direct = []) {
     for (const craft of crafts || []) {
         if (!craft?.actionHrid) continue;
         const short = Math.max(0, Math.floor(Number(craft.count) || 0));
-        if (craft.keyHrid && short > 0) {
-            const onOrder = Math.max(0, Math.floor(Number(craft.onOrder) || 0));
+        const onOrder = Math.max(0, Math.floor(Number(craft.onOrder) || 0));
+        // A key whose open order covers it (short 0) is kept too: it has no tab at the open and makes one only
+        // if that order ends and the recount finds crafts to make
+        if (craft.keyHrid && (short > 0 || onOrder > 0)) {
             specs.push({
                 actionHrid: craft.actionHrid,
                 keyHrid: craft.keyHrid,

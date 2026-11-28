@@ -1468,6 +1468,56 @@ describe('the Buy all craft bill with buy orders resting', () => {
         expect(craft.numActions).toBe(Math.ceil(craft.count / 3));
         expect(craft.count).toBeGreaterThan(0);
     });
+
+    describe('a key its open order covers (#1139)', () => {
+        const short = {
+            itemHrid: '/items/key',
+            name: 'Key',
+            craftActionHrid: '/actions/x',
+            rateKnown: true,
+            perDay: 1e9,
+            held: 0,
+            price: 1,
+        };
+        const coveredRow = {
+            itemHrid: '/items/chest_key',
+            name: 'Chest key',
+            craftActionHrid: '/actions/y',
+            rateKnown: true,
+            perDay: 1e9,
+            held: 0,
+            onOrder: 1e12,
+            price: 1,
+        };
+        const setup = () => {
+            const openCraftBill = vi.fn();
+            window.Toolasha = { Actions: { missingMaterialsButton: { openCraftBill } } };
+            game.actionDetail = { outputItems: [{ itemHrid: '/items/key', count: 1 }] };
+            return openCraftBill;
+        };
+
+        test('rides along with a craft that opens the bill, as a zero count, after the short crafts', async () => {
+            const openCraftBill = setup();
+            await consumablesPanel._openKeyMaterials([coveredRow, short]);
+            const crafts = openCraftBill.mock.calls[0][0];
+            expect(crafts).toHaveLength(2);
+            expect(crafts[0]).toMatchObject({ keyHrid: '/items/key' });
+            expect(crafts[0].count).toBeGreaterThan(0);
+            expect(crafts[1]).toMatchObject({ keyHrid: '/items/chest_key', count: 0, onOrder: 1e12 });
+        });
+
+        test('never opens a bill by itself', async () => {
+            const openCraftBill = setup();
+            await consumablesPanel._openKeyMaterials([coveredRow]);
+            expect(openCraftBill).not.toHaveBeenCalled();
+        });
+
+        test('a row with nothing on order and nothing short is not carried', async () => {
+            const openCraftBill = setup();
+            await consumablesPanel._openKeyMaterials([{ ...coveredRow, onOrder: 0, held: 1e12 }, short]);
+            expect(openCraftBill.mock.calls[0][0]).toHaveLength(1);
+        });
+    });
 });
 
 describe('the labyrinth buy all', () => {

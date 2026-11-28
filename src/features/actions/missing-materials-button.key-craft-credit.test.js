@@ -436,3 +436,112 @@ describe('a key craft bill opened with the key on order (#1135)', () => {
         expect(missingNow(container)).toBe(14);
     });
 });
+
+describe('a key its open order covers at the open (#1139)', () => {
+    const ORE = '/items/ore';
+    const claimed = (hrid) => ledger.claims.missingMats?.[`${hrid}|0`];
+    const tabFor = (container, hrid) => container.querySelector(`[data-item-hrid="${hrid}"]`);
+    /** The entry key is covered by a resting order for all 100; the chest key is short 30 and opens the bill */
+    const covered = () => entryCraft({ count: 0, numActions: 0, onOrder: 100 });
+    const chestCraft = () => ({
+        actionHrid: MAKE_CHEST,
+        numActions: 30,
+        keyHrid: CHEST,
+        perCraft: 1,
+        count: 30,
+        onOrder: 0,
+    });
+    const rest = (extra = {}) => order(501, { orderQuantity: 100, ...extra });
+
+    beforeEach(() => {
+        state.items = {
+            [ORE]: { name: 'Ore', isTradable: true },
+            [CHEESE]: { name: 'Cheese', isTradable: true },
+        };
+        state.recipes = {
+            [MAKE_ENTRY]: [{ itemHrid: ORE, perAction: 2 }],
+            [MAKE_CHEST]: [{ itemHrid: CHEESE, perAction: 1 }],
+        };
+        state.inventory = [];
+        state.settingsEnabled = false;
+        state.queuedInputs = new Map();
+        ledger.claims = {};
+        setListings([rest()]);
+    });
+
+    afterEach(() => {
+        missingMaterials.cleanup?.();
+        state.listings = [];
+        state.unclaimed = {};
+        state.recipes = {};
+        ledger.claims = {};
+    });
+
+    test('opens with no tab and no claim for the covered key', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), covered()]);
+        expect(missingNow(container, CHEESE)).toBe(30);
+        expect(tabFor(container, ORE)).toBeNull();
+        expect(claimed(ORE)).toBeUndefined();
+    });
+
+    test('the order still open, even part filled, adds no tab', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), covered()]);
+        await fire(() => setListings([rest({ filledQuantity: 20, unclaimedItemCount: 20 })]));
+        expect(tabFor(container, ORE)).toBeNull();
+        expect(claimed(ORE)).toBeUndefined();
+    });
+
+    test('the order cancelled adds the tab, with the crafts for all its keys, and claims it', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), covered()]);
+        await fire(() => setListings([]));
+        expect(missingNow(container, ORE)).toBe(200);
+        expect(claimed(ORE)).toBe(200);
+        expect(missingNow(container, CHEESE)).toBe(30);
+        // The tab is an open one in every way: it keeps counting, once
+        await fire(() => setBag({ [ENTRY]: 40 }));
+        expect(missingNow(container, ORE)).toBe(120);
+        expect(claimed(ORE)).toBe(120);
+        expect(container.querySelectorAll(`[data-item-hrid="${ORE}"]`)).toHaveLength(1);
+    });
+
+    test('cancelled after a part fill: only the undelivered keys come back', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), covered()]);
+        await fire(() => setListings([rest({ filledQuantity: 15, unclaimedItemCount: 15 })]));
+        await fire(() => {
+            setBag({ [ENTRY]: 15 });
+            setListings([]);
+        });
+        expect(missingNow(container, ORE)).toBe(170);
+    });
+
+    test('filled and collected adds no tab and no claim', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), covered()]);
+        await fire(() => setListings([rest({ status: FILLED, filledQuantity: 100, unclaimedItemCount: 100 })]));
+        await fire(() => {
+            setBag({ [ENTRY]: 100 });
+            setListings([]);
+        });
+        expect(tabFor(container, ORE)).toBeNull();
+        expect(claimed(ORE)).toBeUndefined();
+    });
+
+    test('a covered key alone never opens a bill', async () => {
+        const container = buildMarketplaceDom();
+        expect(await openCraftBill([covered()])).toBe(false);
+        expect(tabFor(container, ORE)).toBeNull();
+    });
+
+    test('a stack that is not short gets no tab and no claim', async () => {
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), covered()]);
+        setBag({ [ORE]: 500 });
+        await fire(() => setListings([]));
+        expect(tabFor(container, ORE)).toBeNull();
+        expect(claimed(ORE)).toBeUndefined();
+    });
+});

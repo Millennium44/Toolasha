@@ -1621,14 +1621,18 @@ class ConsumablesPanel {
      */
     async _openKeyMaterials(rows, shortfall = []) {
         const crafts = [];
+        // A key its open buy order covers needs no crafts now, but the bill keeps it: if that order is
+        // cancelled the recount then finds crafts to make and adds their material tabs
+        const covered = [];
         for (const row of rows || []) {
             const need = refillFor(row, this.target.seconds);
-            if (!need.count || !row.craftActionHrid) continue;
+            if (!row.craftActionHrid) continue;
+            if (!need.count && !(row.onOrder > 0)) continue;
             const output = (dataManager.getActionDetails?.(row.craftActionHrid)?.outputItems || []).find(
                 (item) => item?.itemHrid === row.itemHrid
             );
             const perCraft = Math.max(1, Number(output?.count) || 1);
-            crafts.push({
+            (need.count ? crafts : covered).push({
                 actionHrid: row.craftActionHrid,
                 numActions: Math.ceil(need.count / perCraft),
                 // The bill re-derives the crafts from the key's live stock and the buy orders it was netted by
@@ -1639,6 +1643,8 @@ class ConsumablesPanel {
             });
         }
         if (!crafts.length) return;
+        // Never a bill of its own: only along with a craft that opens one
+        crafts.push(...covered);
 
         try {
             const openBill = missingMaterialsButton()?.openCraftBill;
