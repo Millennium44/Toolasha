@@ -46,6 +46,7 @@ import {
     UPGRADE_CARD_CSS,
     UPGRADE_CARD_STYLE_ID,
     UNKNOWN_TEXT,
+    WITHIN_NOISE_TEXT,
     buildUpgradeCards,
     upgradeCardsHtml,
     viewSwitchHtml,
@@ -381,8 +382,10 @@ export function profitNoiseGold(row, baseline) {
     return (pctNoise / 100) * scale;
 }
 /**
- * One standard error of an order row's Balanced score gain, in score points. The mean of the four rate
- * terms shares one per-encounter error (`noise.dps`, read as points); the deaths term is
+ * One standard error of an order row's Balanced score gain, in score points. The four rate terms are percent
+ * changes (profit against `profitScale`, the unit `noise.profit` is in), so each one's error reads as points; the
+ * error of their mean is at most the mean of their errors, which is what is used (a paired run measures each
+ * metric's own error, and an independent one gives all four the same). The deaths term is
  * `DEATH_POINTS_PER_PER_HOUR` per extra death/hr and carries its own, much larger, error: `noise.deaths`
  * is a percent of the deaths/hr rate, so it is scaled by the larger of the two runs' rates (a baseline of
  * zero deaths must not make the error zero). The two add in quadrature.
@@ -391,8 +394,9 @@ export function profitNoiseGold(row, baseline) {
  * @returns {number|null} Null when the row has no readable rate noise
  */
 export function balancedScoreNoise(row, baseline) {
-    const rate = row?.noise?.dps;
-    if (!Number.isFinite(rate)) return null;
+    const rates = ['xp', 'profit', 'dps', 'encounters'].map((key) => row?.noise?.[key]).filter(Number.isFinite);
+    if (!Number.isFinite(row?.noise?.dps)) return null;
+    const rate = rates.reduce((sum, value) => sum + value, 0) / rates.length;
     const pctDeaths = row?.noise?.deaths;
     if (!Number.isFinite(pctDeaths)) return rate;
     const rateOfDeaths = Math.max(Math.abs(baseline?.deathsPerHour || 0), Math.abs(row?.metrics?.deathsPerHour || 0));
@@ -1216,15 +1220,24 @@ export function costSourceTagHtml(source, detail = null) {
  * encounters looked exactly like a 15% one. This is the ± that goes beside a
  * delta, and the tag that appears when the delta has not cleared it.
  *
+ * `noisePct` is one standard error (what the row stores and every verdict multiplies by `SIGNIFICANCE_Z`);
+ * `rangePct` is the 95% half-width the ± beside a delta prints, so "within noise" shows exactly when the delta
+ * is inside the ± printed next to it. `withinNoise` is that label: a delta that did not clear its error, and is
+ * not exactly zero (a figure that did not move at all is not a measurement in doubt).
+ *
  * @param {Object} result - An upgrade result row
  * @param {string} [metricKey='dps'] - Which metric to speak about
- * @returns {{noisePct: number|null, significant: boolean}}
+ * @returns {{noisePct: number|null, rangePct: number|null, significant: boolean, withinNoise: boolean}}
  */
 export function upgradeNoiseFor(result, metricKey = 'dps') {
     const noisePct = result?.noise?.[metricKey];
+    const significant = result?.significantBy?.[metricKey] ?? true;
+    const unmoved = result?.deltas?.[metricKey] === 0;
     return {
         noisePct: Number.isFinite(noisePct) ? noisePct : null,
-        significant: result?.significantBy?.[metricKey] ?? true,
+        rangePct: Number.isFinite(noisePct) ? SIGNIFICANCE_Z * noisePct : null,
+        significant,
+        withinNoise: !significant && !unmoved,
     };
 }
 
@@ -1240,7 +1253,7 @@ export function upgradeNoiseFor(result, metricKey = 'dps') {
 export function cardWithinNoise(row, metric, unpricedOf = row) {
     if (!metric) return false;
     if (metric === 'profit' && unpricedOf?.costUnpriced?.length) return false;
-    return upgradeNoiseFor(row, metric).significant === false;
+    return upgradeNoiseFor(row, metric).withinNoise;
 }
 
 /**
@@ -1407,7 +1420,7 @@ export function upgradeRowNotesHtml(result) {
         const after = result?.noise?.dps;
         const tightened =
             Number.isFinite(before) && Number.isFinite(after)
-                ? ` The DPS error went from ±${before.toFixed(2)}% to ±${after.toFixed(2)}%.`
+                ? ` The DPS error (95% range) went from ±${(SIGNIFICANCE_Z * before).toFixed(2)}% to ±${(SIGNIFICANCE_Z * after).toFixed(2)}%.`
                 : '';
         const title =
             `A close call with the leader, so it was simulated again at ${result.resim.hours}h ` +
@@ -15316,8 +15329,13 @@ class CombatSimUI {
                     return `<span data-cost-unpriced style="color:#ff9800;"> unknown: the replaced drink has no price (${escapeAttribute(r.costUnpricedBaseline.join(', '))})</span>`;
                 return `<span data-cost-unpriced style="color:#ff9800;" title="Counted as free in the profit, so this gain is only a ceiling."> ceiling: no price for ${escapeAttribute(r.costUnpriced.join(', '))}</span>`;
             }
-            const { noisePct, significant } = upgradeNoiseFor(r, key);
+            const { noisePct, rangePct, withinNoise } = upgradeNoiseFor(r, key);
             if (noisePct == null) return '';
+            // Two runs that fought the same fights left this figure exactly where it was: nothing to bound
+            if (noisePct === 0 && r.deltas?.[key] === 0) {
+                return `<span data-noise-none style="color:${GAME_COLORS.textDim};" title="Both runs fought the same fights, so this figure did not move at all."> no change</span>`;
+            }
+            // The ± is the 95% range (SIGNIFICANCE_Z standard errors), the same bar "within noise" is judged on
             // Profit's error is a share of the gold moving through the fight, not of the net profit the
             // percentage beside it is taken of, so it is given in gold per day like the delta it qualifies
             const profitGold = key === 'profit' ? profitNoiseGold(r, baseline) : null;
@@ -15325,15 +15343,15 @@ class CombatSimUI {
             const wasPct = r.resim?.noiseBefore?.[key];
             const was =
                 profitGold == null && Number.isFinite(wasPct)
-                    ? `<span data-resim-was style="color:${GAME_COLORS.textDim};" title="Error before the close call was simulated again at ${r.resim.hours}h"> (was ±${wasPct.toFixed(2)}%)</span>`
+                    ? `<span data-resim-was style="color:${GAME_COLORS.textDim};" title="95% range before the close call was simulated again at ${r.resim.hours}h"> (was ±${(SIGNIFICANCE_Z * wasPct).toFixed(2)}%)</span>`
                     : '';
             const bar =
                 profitGold != null
-                    ? `<span style="color:${GAME_COLORS.textDim};"> ±${formatKMB(profitGold * 24)}/day</span>`
-                    : `<span style="color:${GAME_COLORS.textDim};"> ±${noisePct.toFixed(2)}%</span>${was}`;
-            return significant
-                ? bar
-                : `${bar}<span style="color:#c9a227;" title="Smaller than this run's sampling error — sim for longer before trusting it."> within noise</span>`;
+                    ? `<span data-noise-range style="color:${GAME_COLORS.textDim};"> ±${formatKMB(SIGNIFICANCE_Z * profitGold * 24)}/day</span>`
+                    : `<span data-noise-range style="color:${GAME_COLORS.textDim};"> ±${rangePct.toFixed(2)}%</span>${was}`;
+            return withinNoise
+                ? `${bar}<span style="color:#c9a227;" title="${WITHIN_NOISE_TEXT}"> within noise</span>`
+                : bar;
         };
 
         const columnsCss = compact ? 'repeat(auto-fit, minmax(110px, 1fr))' : '1fr 1fr 1fr 1fr 1fr';
@@ -18064,8 +18082,11 @@ class CombatSimUI {
             .map((r) => {
                 const gain = gainOf(r);
                 const noise = noiseOf(r);
+                // A gain of exactly 0 (an order that fought the same fights) is not a measurement in doubt
                 const within =
-                    Number.isFinite(gain) && Number.isFinite(noise) ? Math.abs(gain) <= SIGNIFICANCE_Z * noise : false;
+                    Number.isFinite(gain) && Number.isFinite(noise) && gain !== 0
+                        ? Math.abs(gain) <= SIGNIFICANCE_Z * noise
+                        : false;
                 return { r, gain, noise, within };
             })
             .filter((e) => Number.isFinite(e.gain))
@@ -18123,12 +18144,13 @@ class CombatSimUI {
                 : rank === 'balanced'
                   ? `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)} pts`
                   : pct(value);
+        // The ± is the 95% range, SIGNIFICANCE_Z standard errors: the bar `within` is judged on
         const fmtNoise = (value) =>
             rank === 'profit'
-                ? `±${formatKMB(Math.round(value))}`
+                ? `±${formatKMB(Math.round(SIGNIFICANCE_Z * value))}`
                 : rank === 'balanced'
-                  ? `±${value.toFixed(2)} pts`
-                  : `±${value.toFixed(2)}%`;
+                  ? `±${(SIGNIFICANCE_Z * value).toFixed(2)} pts`
+                  : `±${(SIGNIFICANCE_Z * value).toFixed(2)}%`;
 
         const measured = this._abilityOrderRanking(orderRows, baseline, rank);
 
@@ -18314,7 +18336,7 @@ class CombatSimUI {
                 `Free to apply: set it in the game. Rank by ` +
                 `<select class="toolasha-select" id="mwi-csim-order-rank" style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; ` +
                 `border-radius:3px; padding:1px 4px; font-size:11px; font-family:inherit;">${options}</select>` +
-                `<span style="margin-left:6px;">± is one standard error of the ranked gain.</span></div>` +
+                `<span style="margin-left:6px;">± is the 95% range of the ranked gain.</span></div>` +
                 (verdict ? note(verdict, '#9ab') : '') +
                 verifyNote +
                 (partial
@@ -18611,8 +18633,8 @@ class CombatSimUI {
                     { key: 'scrollGoldPerXp', label: 'Scroll gold/hr per 0.01% EXP' },
                     { key: 'scrollGoldPerProfit', label: 'Scroll gold/hr per 0.01% Profit' },
                     { key: 'scrollNetPerHour', label: 'Scroll net gold/hr after tokens' },
-                    { key: 'dpsNoisePct', label: 'DPS error ±%' },
-                    { key: 'profitNoisePct', label: 'Profit error ±%' },
+                    { key: 'dpsNoisePct', label: 'DPS std error %' },
+                    { key: 'profitNoisePct', label: 'Profit std error %' },
                     { key: 'measured', label: 'Clears the noise' },
                     { key: 'costPartial', label: 'Price left out or guessed' },
                     { key: 'costUnpriced', label: 'Unpriced running cost' },
@@ -19172,7 +19194,7 @@ class CombatSimUI {
                             'Noise',
                             Number.isFinite(e.noise) ? fmtNoise(e.noise) : UNKNOWN_TEXT,
                             'muted',
-                            'One standard error of the ranked gain.'
+                            'The 95% range of the ranked gain.'
                         ),
                     ],
                 ],

@@ -17,7 +17,8 @@ export const UPGRADE_CARD_TOP = 5;
 export const UNKNOWN_TEXT = 'unknown';
 
 /** What "within noise" means, said where the table says it only on hover */
-export const WITHIN_NOISE_TEXT = "Smaller than this run's sampling error — sim for longer before trusting it.";
+export const WITHIN_NOISE_TEXT =
+    "Inside this run's 95% sampling range (the ± beside it) — sim for longer before trusting it.";
 
 /**
  * One labelled figure for a card.

@@ -842,6 +842,8 @@ const {
     upgradeCostCell,
     costSourceTagHtml,
     upgradeNoiseFor,
+    cardWithinNoise,
+    balancedScoreNoise,
     upgradeRowNotesHtml,
     resimSummaryText,
     abilityBookCount,
@@ -7657,11 +7659,17 @@ describe('the noise a row reports for one metric', () => {
     test('reads the bar and the verdict off the row', () => {
         const read = upgradeNoiseFor({ noise: { dps: 2.5 }, significantBy: { dps: false } }, 'dps');
 
-        expect(read).toEqual({ noisePct: 2.5, significant: false });
+        // One standard error stored; the ± printed is the 95% range the verdict is judged on
+        expect(read).toEqual({ noisePct: 2.5, rangePct: 4.9, significant: false, withinNoise: true });
     });
 
     test('and a row that never measured it is believed rather than discarded', () => {
-        expect(upgradeNoiseFor({}, 'dps')).toEqual({ noisePct: null, significant: true });
+        expect(upgradeNoiseFor({}, 'dps')).toEqual({
+            noisePct: null,
+            rangePct: null,
+            significant: true,
+            withinNoise: false,
+        });
     });
 });
 
@@ -11259,7 +11267,8 @@ describe('Re-sim close calls', () => {
             resim: { hours: 400, multiplier: 4, rounds: 2, noiseBefore: { dps: 1.12 } },
         });
         expect(html).toContain('re-simmed 4×');
-        expect(html).toContain('from ±1.12% to ±0.40%');
+        // Printed as 95% ranges (1.96 standard errors), like the ± in the row
+        expect(html).toContain('from ±2.20% to ±0.78%');
     });
 });
 
@@ -18425,8 +18434,8 @@ describe("a row's profit error is given on the gold scale it is judged on (#541)
         const html = ui._renderUpgradeDetailCells(noisy, base);
         const profitCell = html.split('Profit/day')[1].split('EPH')[0];
 
-        // 4.47% of the 50,000/hr gross, per day
-        expect(profitCell).toContain('±53.6K/day');
+        // 4.47% of the 50,000/hr gross, per day, at the 95% range (1.96 standard errors)
+        expect(profitCell).toContain('±105.1K/day');
         expect(profitCell).not.toContain('±4.47%');
         expect(profitCell).toContain('within noise');
     });
@@ -18486,6 +18495,120 @@ describe("a row's profit error is given on the gold scale it is judged on (#541)
 
         expect(plan.picks).toHaveLength(1);
         expect(plan.provisional).toBe(true);
+    });
+});
+
+describe("an order row's Balanced score error", () => {
+    test('is the mean of the four rate errors once each metric carries its own (a paired run)', () => {
+        const row = { noise: { xp: 1, profit: 3, dps: 1, encounters: 1, deaths: 0 }, metrics: { deathsPerHour: 0 } };
+        expect(balancedScoreNoise(row, { deathsPerHour: 0 })).toBeCloseTo(1.5, 9);
+    });
+
+    test('and the shared error when all four are the same (an independent run, as before)', () => {
+        const row = { noise: { xp: 2, profit: 2, dps: 2, encounters: 2, deaths: 0 }, metrics: { deathsPerHour: 0 } };
+        expect(balancedScoreNoise(row, { deathsPerHour: 0 })).toBeCloseTo(2, 9);
+        expect(balancedScoreNoise({ noise: {} }, {})).toBeNull();
+    });
+});
+
+describe('the ± beside a delta is the 95% range "within noise" is judged on (#856)', () => {
+    const Z = 1.96;
+    const base = {
+        dps: 368,
+        xpPerHour: 352_000,
+        profitPerHour: 10_000,
+        revenuePerHour: 50_000,
+        costPerHour: 40_000,
+        deathsPerHour: 0.5,
+        encountersPerHour: 100,
+    };
+    /** A row whose verdicts follow the advisor's rule: |delta| > Z × one standard error */
+    const rowWith = (deltas, noise) => ({
+        candidate: { description: 'Sword +6', slot: '/equipment_types/main_hand' },
+        cost: 100,
+        metrics: {
+            ...base,
+            dps: base.dps * (1 + (deltas.dps || 0) / 100),
+            xpPerHour: base.xpPerHour * (1 + (deltas.xp || 0) / 100),
+        },
+        deltas: { dps: 0, xp: 0, profit: 0, deaths: 0, encounters: 0, ...deltas },
+        noise: { dps: 0.5, xp: 0.5, profit: 0.5, deaths: 20, encounters: 0.5, ...noise },
+        significantBy: Object.fromEntries(
+            ['dps', 'xp', 'profit', 'deaths', 'encounters'].map((key) => [
+                key,
+                Math.abs({ dps: 0, xp: 0, profit: 0, deaths: 0, encounters: 0, ...deltas }[key]) >
+                    Z * { dps: 0.5, xp: 0.5, profit: 0.5, deaths: 20, encounters: 0.5, ...noise }[key],
+            ])
+        ),
+    });
+    const cellOf = (html, key) => html.split(`data-delta="${key}"`)[1].split('</div>')[0];
+
+    test('a +1.36% DPS gain against one standard error of 0.79% prints ±1.55% and says within noise', () => {
+        const dps = cellOf(ui._renderUpgradeDetailCells(rowWith({ dps: 1.36 }, { dps: 0.79 }), base), 'dps');
+        expect(dps).toContain('(+1.36%)');
+        expect(dps).toContain('±1.55%');
+        expect(dps).toContain('within noise');
+    });
+
+    test('the same gain against an error of 0.6% prints ±1.18% and is a finding', () => {
+        const dps = cellOf(ui._renderUpgradeDetailCells(rowWith({ dps: 1.36 }, { dps: 0.6 }), base), 'dps');
+        expect(dps).toContain('±1.18%');
+        expect(dps).not.toContain('within noise');
+    });
+
+    test('"within noise" shows exactly when the delta is inside the ± printed beside it', () => {
+        for (const [delta, noise] of [
+            [0.3, 0.2],
+            [0.39, 0.2],
+            [0.4, 0.2],
+            [-0.5, 0.2],
+            [2, 1.5],
+            [0.01, 0.003],
+        ]) {
+            const dps = cellOf(ui._renderUpgradeDetailCells(rowWith({ dps: delta }, { dps: noise }), base), 'dps');
+            const printed = Number(dps.match(/±([\d.]+)%/)[1]);
+            expect([delta, noise, dps.includes('within noise')]).toEqual([delta, noise, Math.abs(delta) <= Z * noise]);
+            expect(printed).toBeCloseTo(Z * noise, 2);
+        }
+    });
+
+    test('two runs that fought the same fights: unchanged figures read "no change", the EXP gain ±0.00% and real', () => {
+        // "All non-combat rooms +1": DPS, EPH, DPH and profit identical, EXP up by a fixed multiplier
+        const row = rowWith({ xp: 0.34 }, { dps: 0, xp: 0, profit: 0, deaths: 0, encounters: 0 });
+        const html = ui._renderUpgradeDetailCells(row, base);
+
+        for (const key of ['dps', 'encounters', 'deaths', 'profit']) {
+            expect([key, cellOf(html, key).includes('no change')]).toEqual([key, true]);
+            expect([key, cellOf(html, key).includes('within noise')]).toEqual([key, false]);
+        }
+        const xp = cellOf(html, 'xp');
+        expect(xp).toContain('(+0.34%)');
+        expect(xp).toContain('±0.00%');
+        expect(xp).not.toContain('within noise');
+        expect(html).not.toContain('within noise');
+    });
+
+    test('a delta of exactly zero with an error still prints the ± but is not called noise', () => {
+        const dps = cellOf(ui._renderUpgradeDetailCells(rowWith({ dps: 0 }, { dps: 0.4 }), base), 'dps');
+        expect(dps).toContain('±0.78%');
+        expect(dps).not.toContain('within noise');
+        expect(upgradeNoiseFor(rowWith({ dps: 0 }, { dps: 0.4 }), 'dps').withinNoise).toBe(false);
+    });
+
+    test('a remembered row from before the paired error renders its stored error at the 95% range', () => {
+        // One standard error from the independent formula, no `pairedBy`
+        const old = rowWith({ dps: 0.34 }, { dps: 2.2563, xp: 2.2563 });
+        const dps = cellOf(ui._renderUpgradeDetailCells(old, base), 'dps');
+        expect(dps).toContain('±4.42%');
+        expect(dps).toContain('within noise');
+    });
+
+    test('the card says "within noise" for an in-noise gain and not for a figure that did not move', () => {
+        ui._upgradeHiddenColumns = new Set();
+        expect(cardWithinNoise(rowWith({ dps: 1.36 }, { dps: 0.79 }), 'dps')).toBe(true);
+        expect(cardWithinNoise(rowWith({ dps: 1.36 }, { dps: 0.6 }), 'dps')).toBe(false);
+        expect(cardWithinNoise(rowWith({ dps: 0 }, { dps: 0 }), 'dps')).toBe(false);
+        expect(cardWithinNoise(rowWith({ dps: 0 }, { dps: 0.4 }), 'dps')).toBe(false);
     });
 });
 
@@ -19663,7 +19786,25 @@ describe('upgrade results as cards', () => {
             showCards();
             const card = cardsOf()[0];
             expect(card.querySelector('.mwi-ucard-within')?.textContent).toBe('within noise');
-            expect(card.querySelector('.mwi-ucard-detail').textContent).toContain('sampling error');
+            expect(card.querySelector('.mwi-ucard-detail').textContent).toContain('95% sampling range');
+            // The detail cells inside the card print the ± at the same 95% range: 1.96 × 2%
+            expect(card.querySelector('.mwi-ucard-detail').textContent).toMatch(/±/);
+        });
+
+        test('a card whose headline did not move at all (same fights) is not called noise (#856)', () => {
+            const list = [row('Skilling rooms', { cost: 100, profitGain: 0 })];
+            list[0].deltas = { dps: 0, xp: 0.34, profit: 0, deaths: 0, encounters: 0 };
+            list[0].noise = { dps: 0, xp: 0, profit: 0, deaths: 0, encounters: 0 };
+            list[0].significantBy = { dps: false, xp: true, profit: false, deaths: false, encounters: false };
+            ui._upgradeHiddenColumns = new Set();
+            ui._upgradeSort = { key: 'deltaProfit', asc: true };
+            draw({}, list);
+            showCards();
+            const card = cardsOf()[0];
+            expect(card.querySelector('.mwi-ucard-within')).toBeNull();
+            const detail = card.querySelector('.mwi-ucard-detail').textContent;
+            expect(detail).toContain('no change');
+            expect(detail).not.toContain('within noise');
         });
 
         test('an unpriced outgoing drink is unknown on cards too, with its reason in Details', () => {
