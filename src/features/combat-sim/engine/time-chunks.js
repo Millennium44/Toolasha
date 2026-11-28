@@ -24,7 +24,7 @@ export const TIME_CHUNKS_PER_RUN = 50;
 
 /**
  * Shortest chunk, in sim-ns. A chunk must be long against anything that carries over from one to the next (a buff
- * or cooldown cycle, a dungeon run of several minutes, a death and its respawn), or neighbouring chunks are not
+ * or cooldown cycle, a dungeon run of several minutes, a death and its respawn), or neighboring chunks are not
  * independent and their spread understates the error. Fifteen minutes is several of the longest of those.
  */
 export const MIN_TIME_CHUNK_NS = 15 * 60 * 1e9;
@@ -51,19 +51,25 @@ function copyTally(tally) {
 }
 
 /**
- * `current - previous` over the numeric leaves, without the leaves that did not move (and without branches left
- * empty). Null when nothing moved.
+ * `current - previous` over the numeric leaves of both, without the leaves that did not move (and without branches
+ * left empty). Null when nothing moved. Walks the union of keys: a revive takes a kill back and deletes a loot bucket
+ * that drops to zero, and that bucket's -1 belongs to the chunk the revive landed in.
  */
 function diffTally(current, previous) {
     let out = null;
-    for (const [key, value] of Object.entries(current || {})) {
+    const keys = new Set([...Object.keys(current || {}), ...Object.keys(previous || {})]);
+    for (const key of keys) {
+        const value = current?.[key];
         const before = previous?.[key];
         let delta = null;
-        if (typeof value === 'number') {
-            const d = value - (typeof before === 'number' ? before : 0);
+        if (typeof value === 'number' || (value === undefined && typeof before === 'number')) {
+            const d = (typeof value === 'number' ? value : 0) - (typeof before === 'number' ? before : 0);
             if (d !== 0) delta = d;
-        } else if (value && typeof value === 'object') {
-            delta = diffTally(value, before && typeof before === 'object' ? before : null);
+        } else if ((value && typeof value === 'object') || (before && typeof before === 'object')) {
+            delta = diffTally(
+                value && typeof value === 'object' ? value : null,
+                before && typeof before === 'object' ? before : null
+            );
         }
         if (delta !== null) (out ??= {})[key] = delta;
     }

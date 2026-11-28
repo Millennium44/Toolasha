@@ -193,6 +193,24 @@ describe('the recorder on its own', () => {
         expect(sum(chunks, (c) => c.t)).toBeCloseTo(100 * MIN_TIME_CHUNK_NS, 0);
     });
 
+    test('a loot bucket a revive deleted (it fell to zero) is a -1 in the chunk the revive landed in', () => {
+        const tally = { deaths: { m: 0 }, lootStates: { player1: { m: {} } } };
+        const recorder = new TimeChunkRecorder(100 * MIN_TIME_CHUNK_NS, () => structuredClone(tally));
+        const width = (100 * MIN_TIME_CHUNK_NS) / recorder.count;
+
+        tally.deaths.m = 1;
+        tally.lootStates.player1.m['0|0|0'] = 1;
+        recorder.advanceTo(width * 1.5);
+        // undoDeath: the kill is taken back and the bucket, now 0, is deleted
+        tally.deaths.m = 0;
+        delete tally.lootStates.player1.m['0|0|0'];
+        const chunks = recorder.finish(100 * MIN_TIME_CHUNK_NS);
+
+        expect(chunks[0].lootStates).toEqual({ player1: { m: { '0|0|0': 1 } } });
+        expect(chunks[1]).toEqual({ t: width, deaths: { m: -1 }, lootStates: { player1: { m: { '0|0|0': -1 } } } });
+        expect(sum(chunks, (c) => c.lootStates?.player1?.m?.['0|0|0'])).toBe(0);
+    });
+
     test('a run stopped short of its limit ends its last chunk where it stopped', () => {
         const recorder = new TimeChunkRecorder(10 * ONE_HOUR, () => ({ encounters: 0 }));
         const chunks = recorder.finish(ONE_HOUR);

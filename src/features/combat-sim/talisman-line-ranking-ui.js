@@ -948,7 +948,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                 (result.paired
                     ? 'one shared seed (each line is measured against the same fights).'
                     : 'shared seed off: every sim is an independent sample, so the error bars are wider.') +
-                ' ± is 1.96 standard errors; gray rows are within noise.';
+                ' ± is the 95% range (t-adjusted when measured from paired chunks); gray rows are within noise.';
         }
         if (metric.balanced && result.balanceWeights) {
             const w = result.balanceWeights;

@@ -217,6 +217,57 @@ describe('two runs that went separate ways', () => {
         expect(noise.pairedBy.profit).toBe(true);
     });
 
+    test('a chunk whose revive took back a kill from an earlier chunk is valued negative, so the chunks add up', () => {
+        const KEY = '0|0|0';
+        const run = runOf(wobbly(20));
+        // Chunk 3 gains three kills; chunk 4 only takes one of them back (its bucket was deleted at zero)
+        run.timeChunks[3] = {
+            t: HOUR,
+            encounters: 0,
+            deaths: { [RAT]: 3 },
+            lootStates: { [P]: { [RAT]: { [KEY]: 3 } } },
+        };
+        run.timeChunks[4] = {
+            t: HOUR,
+            encounters: 0,
+            deaths: { [RAT]: -1 },
+            lootStates: { [P]: { [RAT]: { [KEY]: -1 } } },
+        };
+        const kills = run.timeChunks.reduce((s, c) => s + (c.deaths?.[RAT] || 0), 0);
+        run.deaths[RAT] = kills;
+        run.consumablesUsed = {
+            [P]: { [CAKE]: run.timeChunks.reduce((s, c) => s + (c.consumables?.[P]?.[CAKE] || 0), 0) },
+        };
+        const metrics = metricsOf(run);
+        const profits = chunkProfits(run, metrics, {
+            gameData: GAME_DATA,
+            playerHrid: P,
+            hours: 20,
+            priceCache: PRICES,
+        });
+
+        expect(profits[4]).toBe(-100);
+        expect(profits.reduce((s, p) => s + p, 0)).toBeCloseTo(metrics.profitPerHour * 20, 6);
+    });
+
+    test('the per-result chunk prices are kept only for the same inputs', () => {
+        const run = runOf(wobbly(20));
+        const metrics = metricsOf(run);
+        const pricing = { gameData: GAME_DATA, playerHrid: P, hours: 20, priceCache: PRICES };
+        const first = chunkProfits(run, metrics, pricing);
+        expect(chunkProfits(run, metrics, pricing)).toBe(first);
+        // Other metrics (the 0.5% check reads them) or other game data reprice the run
+        const off = { ...metrics, profitPerHour: metrics.profitPerHour * 10 };
+        expect(chunkProfits(run, off, pricing)).toBeNull();
+        const dearer = {
+            combatMonsterDetailMap: {
+                [RAT]: { ...GAME_DATA.combatMonsterDetailMap[RAT], dropTable: [] },
+            },
+        };
+        expect(chunkProfits(run, metrics, { ...pricing, gameData: dearer })).toBeNull();
+        expect(chunkProfits(run, metrics, pricing)).toEqual(first);
+    });
+
     test('chunks that do not price to the run (a profit input they lack) keep the independent profit error', () => {
         const a = runOf(wobbly(50));
         const b = runOf(wobbly(50, { shift: 1 }));

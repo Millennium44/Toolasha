@@ -1902,7 +1902,9 @@ function lootBuckets(buckets) {
     if (!buckets || typeof buckets !== 'object') return null;
     const out = [];
     for (const [key, kills] of Object.entries(buckets)) {
-        if (!(kills > 0)) continue;
+        // A whole run's buckets are never below zero; one time chunk's can be (a revive took back a kill landed in
+        // an earlier chunk), and that -1 is part of the chunk's value
+        if (!kills) continue;
         const [dr, rf, qty] = key.split('|').map(Number);
         out.push({
             kills,
@@ -2339,7 +2341,9 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
 
     const dropMap = calculateExpectedDrops(simResult, gameData, playerHrid);
     for (const [itemHrid, total] of dropMap.entries()) {
-        if (total <= 0) continue;
+        // Zero is skipped; below zero only happens in one time chunk of a run (a revive undoing a kill from an
+        // earlier chunk) and is counted, so a run's chunks add up to the run
+        if (total === 0) continue;
         // The finished per-unit value is what is held, so the sale tax is held with the price
         const { priced, unitValue } = held(`${dropKey}${itemHrid}`, () => dropUnitValue(itemHrid, saleTaxRate));
         const perHour = (total / hours) * unitValue;

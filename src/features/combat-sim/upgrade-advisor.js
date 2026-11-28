@@ -7045,7 +7045,11 @@ function ratioNoisePct(pairs, read) {
     return (Math.sqrt((n / (n - 1)) * squares) / sumB) * 100 * tInflation(n - 1);
 }
 
-/** Per-result profit of each chunk, held for the price cache it was valued on (the baseline is valued once) */
+/**
+ * Per-result profit of each chunk, held for everything it was valued from: the game data, the price cache, the sale
+ * tax, the player, the hours and the metrics the 0.5% check read. The baseline is valued once per analysis; any other
+ * input reprices it
+ */
 const chunkProfitCache = new WeakMap();
 
 /**
@@ -7063,9 +7067,8 @@ export function chunkProfits(result, metrics, { gameData, playerHrid, hours, pri
     if (!Array.isArray(chunks) || !gameData || !metrics) return null;
     const rate = Number.isFinite(saleTaxRate) ? saleTaxRate : null;
     const held = chunkProfitCache.get(result);
-    if (held && held.priceCache === priceCache && held.saleTaxRate === rate && held.playerHrid === playerHrid) {
-        return held.profits;
-    }
+    const inputs = { gameData, metrics, priceCache, saleTaxRate: rate, playerHrid, hours };
+    if (held && Object.keys(inputs).every((key) => held.inputs[key] === inputs[key])) return held.profits;
     let profits = null;
     try {
         const options = { ...(priceCache ? { priceCache } : {}), ...(rate != null ? { saleTaxRate: rate } : {}) };
@@ -7092,7 +7095,7 @@ export function chunkProfits(result, metrics, { gameData, playerHrid, hours, pri
         console.error('[UpgradeAdvisor] Pricing time chunks failed:', error);
         profits = null;
     }
-    chunkProfitCache.set(result, { priceCache, saleTaxRate: rate, playerHrid, profits });
+    chunkProfitCache.set(result, { inputs, profits });
     return profits;
 }
 
@@ -7234,10 +7237,10 @@ export function deathCountsDiffer(baselineDeaths, upgradedDeaths) {
  * two runs' metrics in hand the gold change is held against the error on `profitScale` (the larger of
  * revenue, cost and |profit| per hour), the scale Ability order and verify already use.
  *
- * @param {Object} deltas - Percentage deltas from `computeDeltas`
  * An error of exactly 0 (two runs that fought the same fights) makes any nonzero delta significant and a zero
  * delta not: the strict `>` never divides by the error.
  *
+ * @param {Object} deltas - Percentage deltas from `computeDeltas`
  * @param {Object} noise - Percentage standard errors from `rateDeltaNoisePct`
  * @param {Object} [metrics] - `{ baseline, upgraded }` metrics from `computeMetrics`, for the profit verdict
  * @returns {Object} Per-metric booleans

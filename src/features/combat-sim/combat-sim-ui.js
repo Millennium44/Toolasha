@@ -46,7 +46,6 @@ import {
     UPGRADE_CARD_CSS,
     UPGRADE_CARD_STYLE_ID,
     UNKNOWN_TEXT,
-    WITHIN_NOISE_TEXT,
     buildUpgradeCards,
     upgradeCardsHtml,
     viewSwitchHtml,
@@ -304,6 +303,16 @@ const VERIFY_BTN_ATTR =
     'padding:1px 8px; border-radius:3px; font-size:10px; font-weight:600; cursor:pointer; font-family:inherit;"';
 
 /** The gold table's sort columns that name a verifiable metric (the Ability order Rank-by keys) */
+/**
+ * Most rows one auto-verify re-measures in all, across its rounds: the budget plan's picks first, then the gold
+ * table's and the Ability order section's leaders, then up to `VERIFY_DEFAULTS.top` close calls. A row costs
+ * `VERIFY_DEFAULTS.seeds` paired runs at `VERIFY_DEFAULTS.hoursMultiplier` times the hours.
+ */
+export const AUTO_VERIFY_MAX_ROWS = 6;
+
+/** Rounds one auto-verify takes: a plan pick that does not hold up is replaced, and the replacement verified */
+const AUTO_VERIFY_ROUNDS = 3;
+
 const GOLD_SORT_VERIFY_METRIC = {
     profit: 'profit',
     deltaProfit: 'profit',
@@ -341,6 +350,55 @@ function verifyKeyOf(row) {
         // fall through to the description
     }
     return row?.key ?? row?.candidate?.description ?? '';
+}
+
+/**
+ * The verify metric a budget plan's axis is checked on: the Budget "for" axis calls encounters/hr 'encounters'
+ * (the verify key is 'eph'), and Score, which has no percentage delta, is checked on the Balanced score.
+ * @param {string} metricKey - An UPGRADE_PLAN_METRICS key
+ * @returns {string} A VERIFY_METRICS key
+ */
+export function planVerifyMetric(metricKey) {
+    if (metricKey === 'score') return 'balanced';
+    if (metricKey === 'encounters') return 'eph';
+    return metricKey;
+}
+
+/**
+ * The chip beside a budget pick: confirmed on fresh seeds, not confirmed (a pin kept with no gain), unverified, or
+ * an estimate (inside the run's sampling error). A plan that is estimated throughout says so once, below the picks.
+ * @param {Object} pick - A `planUpgradeBudget` pick
+ * @param {Object} plan - Its plan
+ * @returns {string} HTML
+ */
+function budgetPickChipHtml(pick, plan) {
+    const chip = (attr, color, title, text) =>
+        `<span ${attr} style="color:${color}; font-size:9px; margin-left:4px;" title="${title}">${text}</span>`;
+    if (pick.confirmed)
+        return chip('data-pick-confirmed', '#8bc34a', 'Confirmed by a re-sim on fresh seeds.', 'confirmed');
+    if (pick.notConfirmed) {
+        return chip(
+            'data-pick-not-confirmed',
+            '#e8a87c',
+            `Pinned, but it did not hold up on ${plan.metric.label} when verified on fresh seeds, so no gain is counted for it.`,
+            'not confirmed'
+        );
+    }
+    if (!pick.provisional || plan.provisional) return '';
+    if (pick.unverified) {
+        return chip(
+            'data-pick-unverified',
+            '#e8a87c',
+            'Cleared its error bar in one run, but no re-sim on fresh seeds has confirmed it yet.',
+            'unverified'
+        );
+    }
+    return chip(
+        'data-pick-estimate',
+        '#e8a87c',
+        `This gain on ${plan.metric.label} is inside the simulation's sampling error, so it is ranked on its expected value like every other pick.`,
+        'estimate'
+    );
 }
 
 /** What each refusal of a combat verify says in the status line */
@@ -1047,11 +1105,21 @@ export const UPGRADE_PLAN_METRICS = [
  * pass buys nothing the whole plan is estimated and the plan itself is flagged
  * `provisional`.
  *
+ * ## Verified picks
+ *
+ * A gain one run measured is still one run: with honest error bars about one row in forty clears its bar on luck
+ * alone, and a plan is the best of many rows, so it is where the lucky ones collect. With `verdictOf` (the screen
+ * passes the verify verdicts measured on the plan's axis) a pick is a gain only once a re-sim on fresh paired seeds
+ * confirmed it: a confirmed pick is firm; an unverified one is `provisional` with `unverified: true` (auto-verify
+ * off, or not reached yet); a row whose finished verify did not hold up (not confirmed, or worse) is left out of
+ * the plan with `kind: 'not-confirmed'`, or, when pinned, kept with `notConfirmed: true` and no gain counted.
+ *
  * @param {Array<Object>} rows - Upgrade results (`{candidate, cost, metrics, economics}`)
  * @param {number} budget - Coins available
- * @param {Object} [options] - `{ baseline, metricKey, required, excluded }`; the last two are Sets or arrays of
- *   `candidateKey`s the player pinned or excluded (see `planWithinBudget`). One DTO is worn, so pins are checked
- *   as a single loadout. A plan that cannot honor its pins comes back with `blocked` set and no picks.
+ * @param {Object} [options] - `{ baseline, metricKey, required, excluded, verdictOf }`; `required` and `excluded`
+ *   are Sets or arrays of `candidateKey`s the player pinned or excluded (see `planWithinBudget`). One DTO is worn,
+ *   so pins are checked as a single loadout. A plan that cannot honor its pins comes back with `blocked` set and
+ *   no picks. `verdictOf(row)` returns the row's verify verdict on the plan's axis, or null
  * @returns {{picks: Array<Object>, totalCost: number, gainTotal: number,
  *   skipped: Array<Object>, budget: number, metric: Object, provisional: boolean}} `provisional` is true only
  *   when every pick is estimated; a pick carries its own `provisional: true` when it was ranked on an estimate
@@ -1059,11 +1127,28 @@ export const UPGRADE_PLAN_METRICS = [
 export function planUpgradeBudget(
     rows,
     budget,
-    { baseline = {}, metricKey = 'profit', required = null, excluded = null } = {}
+    { baseline = {}, metricKey = 'profit', required = null, excluded = null, verdictOf = null } = {}
 ) {
     const metric = UPGRADE_PLAN_METRICS.find((m) => m.key === metricKey) || UPGRADE_PLAN_METRICS[0];
+    // A finished verify's verdict; an error, a verify cut short or an unvalued profit proves nothing
+    const judged = (row) => {
+        const entry = verdictOf ? verdictOf(row) : null;
+        return entry && !verdictUnjudged(entry) ? entry.verdict : null;
+    };
+    const refutedVerdict = (row) => {
+        const verdict = judged(row);
+        return verdict === 'not-confirmed' || verdict === 'worse';
+    };
+    const pinnedIds = new Set(required || []);
+    const refuted = [];
     const planRows = (rows || [])
         .filter((row) => row?.candidate && row.candidate.type !== 'combat_level')
+        .filter((row) => {
+            // A row that did not hold up is no gain to plan around; a pinned one stays (the pin is the player's)
+            if (!refutedVerdict(row) || pinnedIds.has(candidateKey(row))) return true;
+            refuted.push(row);
+            return false;
+        })
         .map((row) => ({
             ...row,
             attemptsDelta: -metric.gain(row, baseline),
@@ -1075,7 +1160,9 @@ export function planUpgradeBudget(
             significant: metric.significant
                 ? metric.significant(row, baseline)
                 : (row.significantBy?.[metric.key] ?? row.significant ?? true),
-        }));
+        }))
+        // A pinned row that did not hold up is bought, but its gain is not counted
+        .map((row) => (refutedVerdict(row) ? { ...row, attemptsDelta: 0, notConfirmed: true } : row));
     const coins = Number.isFinite(budget) ? budget : 0;
 
     // One pass over every row, whatever the metric. The noise check is kept as
@@ -1092,10 +1179,25 @@ export function planUpgradeBudget(
         // Profit (and the Score blend that includes it) counts an unpriced running cost as free
         excludeCostUnpriced: metric.key === 'profit' || metric.key === 'score',
     });
-    const picks = plan.picks.map((pick) => (pick.significant === false ? { ...pick, provisional: true } : pick));
+    const picks = plan.picks.map((pick) => {
+        if (pick.notConfirmed) return pick;
+        if (verdictOf && judged(pick) === 'confirmed') return { ...pick, confirmed: true };
+        if (pick.significant === false) return { ...pick, provisional: true };
+        // Cleared its bar in one run, but nothing re-measured it: a reading, not yet a finding
+        if (verdictOf) return { ...pick, provisional: true, unverified: true };
+        return pick;
+    });
     return {
         ...plan,
         picks,
+        skipped: [
+            ...(plan.skipped || []),
+            ...refuted.map((result) => ({
+                kind: 'not-confirmed',
+                result,
+                reason: 'did not hold up when verified on fresh seeds',
+            })),
+        ],
         gainTotal: plan.attemptsSaved,
         metric,
         provisional: picks.length > 0 && picks.every((pick) => pick.provisional === true),
@@ -15354,7 +15456,7 @@ class CombatSimUI {
                     ? `<span data-noise-range style="color:${GAME_COLORS.textDim};"> ±${formatKMB(SIGNIFICANCE_Z * profitGold * 24)}/day</span>`
                     : `<span data-noise-range style="color:${GAME_COLORS.textDim};"> ±${rangePct.toFixed(2)}%</span>${was}`;
             return withinNoise
-                ? `${bar}<span style="color:#c9a227;" title="${WITHIN_NOISE_TEXT}"> within noise</span>`
+                ? `${bar}<span style="color:#c9a227;" title="Inside the ± beside it, this run's 95% sampling range: sim for longer before trusting it."> within noise</span>`
                 : bar;
         };
 
@@ -16677,15 +16779,18 @@ class CombatSimUI {
         // is not one (parseKMB answers NaN for it) and shows nothing.
         if (budget > 0 || Number.isFinite(parseKMB(this._upgradeBudgetText))) {
             const { pins, excludes } = this._budgetConstraints();
+            // Verdicts on the plan's own axis: a pick counts as a gain once a verify on fresh seeds confirmed it
+            const verdictOf = this._planVerdictOf(metricKey);
             const plan = planUpgradeBudget(rows, budget, {
                 baseline,
                 metricKey,
                 required: [...pins.keys()],
                 excluded: [...excludes.keys()],
+                verdictOf,
             });
             // The plan with no pins or exclusions, so the constraints can say what they cost
             const constrained = pins.size > 0 || excludes.size > 0;
-            const free = constrained ? planUpgradeBudget(rows, budget, { baseline, metricKey }) : null;
+            const free = constrained ? planUpgradeBudget(rows, budget, { baseline, metricKey, verdictOf }) : null;
             // A pin or exclusion can decide whether an ability order rides along, and the shown total
             // includes it, so both sides of the comparison count their own compatible order
             const orderGainOf = (p) => (p && !p.blocked ? this._planAbilityOrder(p, orderRows, baseline).gain : 0);
@@ -16723,14 +16828,7 @@ class CombatSimUI {
                         (pick) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:1px 0;">
                             <span style="color:#e0e0e0;">${simCandidateLabelHtml(pick.candidate)}${cheaperSwapChipHtml(
                                 rows.find((row) => row.candidate === pick.candidate)
-                            )}${
-                                pick.provisional && !plan.provisional
-                                    ? `<span style="color:#e8a87c; font-size:9px; margin-left:4px;"
-                                        title="This gain on ${plan.metric.label} is inside the simulation's
-                                        sampling error, so it is ranked on its expected value like every other pick.">
-                                        estimate</span>`
-                                    : ''
-                            }</span>
+                            )}${budgetPickChipHtml(pick, plan)}</span>
                             <span style="white-space:nowrap; color:#aaa;">${partialCostMarkHtml(pick, money(pick.cost))}
                                 <span style="color:${budgetGainColor(pick.marginalAttemptsSaved)};">${plan.metric.format(pick.marginalAttemptsSaved)}</span>
                                 ${this._budgetToggleButtons(pick)}
@@ -16741,13 +16839,19 @@ class CombatSimUI {
                 // A plan built from gains that never cleared their error bar is
                 // still the best reading of what was measured — it just must not
                 // be presented as a measurement
-                const provisional = plan.provisional
-                    ? `<div style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
+                const provisional = !plan.provisional
+                    ? ''
+                    : plan.picks.some((pick) => pick.unverified)
+                      ? `<div data-budget-unverified style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
+                        title="A gain one run measured can be luck, and a plan is the best of many rows. Each pick
+                        counts as a gain once a re-sim on fresh seeds confirms it: turn on auto-verify in Sim settings,
+                        or verify the rows.">Not yet confirmed on fresh seeds: nothing here is proven on
+                        ${plan.metric.label}.</div>`
+                      : `<div style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
                         title="Every gain on this axis is smaller than the simulation's own sampling error, so
                         nothing here is proven. Ranked on the point estimates, which is the best the run can say.
                         Simulate for longer to separate them.">Ranked on estimates: no gain on
-                        ${plan.metric.label} clears the run's error bar.</div>`
-                    : '';
+                        ${plan.metric.label} clears the run's error bar.</div>`;
                 body =
                     picks +
                     orderPlan.html +
@@ -16767,6 +16871,13 @@ class CombatSimUI {
                     </div>${provisional}${partialNote}${constraintsHtml}${this._renderBudgetConfirm(plan, baseline)}`;
             }
             // Rows left out because nothing prices a running cost: named, with the reason, never planned around
+            const refutedSkips = (plan.skipped || []).filter((entry) => entry.kind === 'not-confirmed');
+            if (!plan.blocked && refutedSkips.length) {
+                body += `<div data-budget-not-confirmed style="margin-top:4px; color:${GAME_COLORS.textDim}; font-size:10px; line-height:1.35;"
+                    title="${escapeAttribute(refutedSkips.map((entry) => entry.result.candidate.description).join('; '))}">
+                    ${refutedSkips.length} upgrade${refutedSkips.length === 1 ? '' : 's'} left out: not confirmed when
+                    verified on fresh seeds.</div>`;
+            }
             const unpricedSkips = (plan.skipped || []).filter((entry) => entry.kind === 'cost-unpriced');
             if (!plan.blocked && unpricedSkips.length) {
                 body += `<div data-budget-cost-unpriced style="margin-top:4px; color:#ff9800; font-size:10px; line-height:1.35;"
@@ -16852,7 +16963,7 @@ class CombatSimUI {
             .filter((e) => Number.isFinite(e.gain))
             .sort((a, b) => b.gain - a.gain);
         // The Budget "for" axis calls encounters/hr 'encounters'; the section's rank key is 'eph'
-        const planKey = isScore ? 'balanced' : metric.key === 'encounters' ? 'eph' : metric.key;
+        const planKey = planVerifyMetric(metric.key);
         // Verdicts measured on this same axis: a confirmed order wins over a merely significant one, and an
         // order verified worse (or not confirmed by a finished verify) is not recommended. An error or a
         // verify cut short proves nothing either way, so those rows stay as the analysis ranked them.
@@ -17670,6 +17781,118 @@ class CombatSimUI {
     }
 
     /**
+     * The verify verdict of a row on a budget plan's axis, read off the analysis on screen.
+     * @param {string} metricKey - An UPGRADE_PLAN_METRICS key
+     * @param {Object|null} [results] - The analysis (the one on screen by default)
+     * @returns {Function} `row => entry|null`
+     * @private
+     */
+    _planVerdictOf(metricKey, results = this._upgradeResultsData) {
+        const verdicts = this._verifyEntries(results, planVerifyMetric(metricKey));
+        return (row) => verdicts[verifyKeyOf(row)] || null;
+    }
+
+    /**
+     * The budget plan the Budget section would draw for this analysis, or null when no budget is set or the pins
+     * block it. The same rows, axis, pins and exclusions and verdicts the section uses.
+     * @param {Object} results - The analysis
+     * @returns {Object|null} A `planUpgradeBudget` plan
+     * @private
+     */
+    _currentBudgetPlan(results) {
+        const budget = this._upgradeBudget ?? 0;
+        if (!(budget > 0) && !Number.isFinite(parseKMB(this._upgradeBudgetText))) return null;
+        const metricKey = this._upgradePlanMetric || UPGRADE_PLAN_METRICS[0].key;
+        const rows = (results?.results || []).filter(
+            (r) => r.candidate?.type !== 'combat_level' && !r.candidate?.abilityOrder && r.cost != null
+        );
+        const { pins, excludes } = this._budgetConstraints();
+        const plan = planUpgradeBudget(rows, budget, {
+            baseline: results?.baseline || {},
+            metricKey,
+            required: [...pins.keys()],
+            excluded: [...excludes.keys()],
+            verdictOf: this._planVerdictOf(metricKey, results),
+        });
+        return plan.blocked ? null : plan;
+    }
+
+    /**
+     * What one auto-verify round re-measures, grouped by the metric each is verified on. Every budget pick and both
+     * leaders are verified whatever their noise, since a plan and a leader are the best of many rows and a lucky
+     * gain collects there; the close calls (`_autoVerifyPicks`) fill what is left. A row already judged on that
+     * metric is not measured again, and no row is measured twice in one round.
+     * @param {Object} results - The finished analysis
+     * @param {number} limit - Rows this round may take
+     * @param {{closeCalls?: boolean}} [options] - Whether the close calls take part (the first round only)
+     * @returns {Array<{metric: string, rows: Array<Object>, why: string}>} `why` is 'close' for a group of close
+     *   calls only
+     * @private
+     */
+    _autoVerifyGroups(results, limit, { closeCalls = true } = {}) {
+        const groups = new Map();
+        let taken = 0;
+        const judged = (metric, row) => {
+            const entry = this._verifyEntries(results, metric)[verifyKeyOf(row)];
+            return Boolean(entry) && !verdictUnjudged(entry);
+        };
+        // Grouped by table and metric: the gold rows and the orders are verified in separate runs, as before
+        const add = (metric, row, why) => {
+            if (!row || taken >= limit || judged(metric, row)) return;
+            const table = row.candidate?.abilityOrder ? 'order' : 'gold';
+            const key = `${table}|${metric}`;
+            if (
+                [...groups.values()].some(
+                    (g) => g.metric === metric && g.rows.some((r) => verifyKeyOf(r) === verifyKeyOf(row))
+                )
+            ) {
+                return;
+            }
+            const group = groups.get(key) || { metric, rows: [], why };
+            group.rows.push(row);
+            if (why !== 'close') group.why = why;
+            groups.set(key, group);
+            taken++;
+        };
+        const all = results.results || [];
+        const baseline = results.baseline || {};
+
+        // 1. Every pick of the budget plan, on the plan's axis
+        const plan = this._currentBudgetPlan(results);
+        if (plan) {
+            const metric = planVerifyMetric(plan.metric.key);
+            for (const pick of plan.picks) {
+                if (pick.notConfirmed) continue;
+                add(metric, all.find((r) => r.candidate === pick.candidate) || pick, 'plan');
+            }
+        }
+
+        // 2. The gold table's leader (its top row by the table's order), on the table's verify metric
+        const { metric: goldMetric } = this._goldVerifyMetric();
+        const goldLeader = results === this._upgradeResultsData ? this._goldVerifyRows?.[0] : null;
+        if (goldLeader) {
+            const ranked = this._abilityOrderRanking([goldLeader], baseline, goldMetric)[0];
+            if (ranked && ranked.gain > 0) add(goldMetric, goldLeader, 'leader');
+        }
+
+        // 3. The Ability order section's leader, on its Rank-by
+        const rank = ABILITY_ORDER_RANKS.some((r) => r.key === this._abilityOrderRank)
+            ? this._abilityOrderRank
+            : DEFAULT_ABILITY_ORDER_RANK;
+        const orderRows = all.filter((r) => r.candidate?.abilityOrder);
+        const orderLeader = this._abilityOrderRanking(orderRows, baseline, rank)[0];
+        if (orderLeader && orderLeader.gain > 0) add(rank, orderLeader.r, 'leader');
+
+        // 4. The close calls, as before: at most VERIFY_DEFAULTS.top
+        if (closeCalls) {
+            const close = this._autoVerifyPicks(results);
+            for (const row of close.order) add(close.rank, row, 'close');
+            for (const row of close.gold) add(close.goldMetric, row, 'close');
+        }
+        return [...groups.values()];
+    }
+
+    /**
      * Whether the analysis on screen can be re-measured: it must carry the live context a verify simulates
      * from, and not be a remembered run (which has none, whatever it carries).
      * @param {Object|null} results - The analysis result on screen
@@ -17929,25 +18152,32 @@ class CombatSimUI {
      * @private
      */
     async _autoVerifyCloseCalls(ownerId, results) {
-        if (!this._stillSameCharacter(ownerId) || results !== this._upgradeResultsData) return;
+        const live = () => this._stillSameCharacter(ownerId) && results === this._upgradeResultsData;
+        if (!live()) return;
         if (!this._canVerifyResults(results) || results.abilityOrder?.stopped) return;
-        const picks = this._autoVerifyPicks(results);
-        const total = picks.order.length + picks.gold.length;
-        if (!total) return;
-        const statusPrefix = `Auto-verifying ${total} close call${total === 1 ? '' : 's'}…`;
-        let outcome = null;
-        if (picks.order.length) {
-            outcome = await this._verifyRows({
-                results,
-                rows: picks.order,
-                metric: picks.rank,
-                statusPrefix,
-            });
-            // Stop (or a refusal) ends the whole auto-verify, not only its first half
-            if (!outcome || outcome.stopped || outcome.refused) return;
-        }
-        if (picks.gold.length && this._stillSameCharacter(ownerId) && results === this._upgradeResultsData) {
-            await this._verifyRows({ results, rows: picks.gold, metric: picks.goldMetric, statusPrefix });
+        let left = AUTO_VERIFY_MAX_ROWS;
+        for (let round = 0; round < AUTO_VERIFY_ROUNDS && left > 0; round++) {
+            // After the first round only what the verdicts changed is left: a plan pick that did not hold up is
+            // replaced, and its replacement is a pick nothing has verified yet
+            const groups = this._autoVerifyGroups(results, left, { closeCalls: round === 0 });
+            const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
+            if (!total) return;
+            const onlyClose = groups.every((g) => g.why === 'close');
+            const statusPrefix = onlyClose
+                ? `Auto-verifying ${total} close call${total === 1 ? '' : 's'}…`
+                : `Auto-verifying ${total} pick${total === 1 ? '' : 's'}…`;
+            for (const group of groups) {
+                if (!live()) return;
+                const outcome = await this._verifyRows({
+                    results,
+                    rows: group.rows,
+                    metric: group.metric,
+                    statusPrefix,
+                });
+                // Stop (or a refusal) ends the whole auto-verify, not only this part of it
+                if (!outcome || outcome.stopped || outcome.refused) return;
+                left -= group.rows.length;
+            }
         }
     }
 
@@ -18637,8 +18867,8 @@ class CombatSimUI {
                     { key: 'scrollGoldPerXp', label: 'Scroll gold/hr per 0.01% EXP' },
                     { key: 'scrollGoldPerProfit', label: 'Scroll gold/hr per 0.01% Profit' },
                     { key: 'scrollNetPerHour', label: 'Scroll net gold/hr after tokens' },
-                    { key: 'dpsNoisePct', label: 'DPS std error %' },
-                    { key: 'profitNoisePct', label: 'Profit std error %' },
+                    { key: 'dpsNoisePct', label: 'DPS std error % (t-adjusted)' },
+                    { key: 'profitNoisePct', label: 'Profit std error % (t-adjusted)' },
                     { key: 'measured', label: 'Clears the noise' },
                     { key: 'costPartial', label: 'Price left out or guessed' },
                     { key: 'costUnpriced', label: 'Unpriced running cost' },

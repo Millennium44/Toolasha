@@ -844,6 +844,8 @@ const {
     upgradeNoiseFor,
     cardWithinNoise,
     balancedScoreNoise,
+    AUTO_VERIFY_MAX_ROWS,
+    planVerifyMetric,
     upgradeRowNotesHtml,
     resimSummaryText,
     abilityBookCount,
@@ -7652,6 +7654,68 @@ describe('a budget the measured picks leave mostly unspent', () => {
 
         expect(plan.picks.every((p) => p.provisional === undefined)).toBe(true);
         expect(plan.picks.length).toBeGreaterThan(1);
+    });
+});
+
+describe('a budget plan counts a pick as a gain only once a verify confirmed it (#856)', () => {
+    const sig = (name, slot, profitGain, cost = 100) => ({
+        ...row(name, { slot, cost, profitGain }),
+        significantBy: { dps: true, xp: true, profit: true, encounters: true, deaths: true },
+    });
+    const verdicts = (map) => (r) => (map[r.candidate.description] ? { verdict: map[r.candidate.description] } : null);
+    const plan = (rows, map, extra = {}) =>
+        planUpgradeBudget(rows, 1000, { baseline: BASELINE, metricKey: 'profit', verdictOf: verdicts(map), ...extra });
+
+    test('confirmed is firm, unverified is provisional, and a refuted row is left out with its reason', () => {
+        const rows = [
+            sig('A', '/equipment_types/ring', 400),
+            sig('B', '/equipment_types/neck', 300),
+            sig('C', '/equipment_types/back', 200),
+        ];
+        const p = plan(rows, { A: 'confirmed', C: 'not-confirmed' });
+        const byName = Object.fromEntries(p.picks.map((pick) => [pick.candidate.description, pick]));
+
+        expect(byName.A).toMatchObject({ confirmed: true });
+        expect(byName.A.provisional).toBeUndefined();
+        expect(byName.B).toMatchObject({ provisional: true, unverified: true });
+        expect(byName.C).toBeUndefined();
+        expect(p.skipped).toContainEqual(expect.objectContaining({ kind: 'not-confirmed', result: rows[2] }));
+        expect(p.provisional).toBe(false);
+    });
+
+    test('a row verified worse is left out too; an error or a cut-short verify proves nothing', () => {
+        const rows = [sig('A', '/equipment_types/ring', 400), sig('B', '/equipment_types/neck', 300)];
+        const p = planUpgradeBudget(rows, 1000, {
+            baseline: BASELINE,
+            metricKey: 'profit',
+            verdictOf: (r) =>
+                r.candidate.description === 'A' ? { verdict: 'worse' } : { verdict: 'not-confirmed', stopped: true },
+        });
+        expect(p.picks.map((pick) => pick.candidate.description)).toEqual(['B']);
+        expect(p.picks[0]).toMatchObject({ unverified: true });
+    });
+
+    test('a pinned row that did not hold up is still bought, with no gain counted for it', () => {
+        const rows = [sig('A', '/equipment_types/ring', 400), sig('B', '/equipment_types/neck', 300)];
+        const pinned = plan(rows, { A: 'not-confirmed', B: 'confirmed' }, { required: [candidateKey(rows[0])] });
+        const a = pinned.picks.find((pick) => pick.candidate.description === 'A');
+        expect(a).toMatchObject({ notConfirmed: true });
+        expect(a.marginalAttemptsSaved || 0).toBe(0);
+        const alone = plan([rows[1]], { B: 'confirmed' });
+        expect(pinned.gainTotal).toBeCloseTo(alone.gainTotal, 9);
+    });
+
+    test('without verdicts the plan reads exactly as before', () => {
+        const rows = [sig('A', '/equipment_types/ring', 400)];
+        const p = planUpgradeBudget(rows, 1000, { baseline: BASELINE, metricKey: 'profit' });
+        expect(p.picks[0].provisional).toBeUndefined();
+        expect(p.picks[0].unverified).toBeUndefined();
+    });
+
+    test('Score is verified on the Balanced score and encounters on EPH', () => {
+        expect(planVerifyMetric('score')).toBe('balanced');
+        expect(planVerifyMetric('encounters')).toBe('eph');
+        expect(planVerifyMetric('profit')).toBe('profit');
     });
 });
 
@@ -18036,7 +18100,7 @@ describe('verifying close calls on fresh seeds', () => {
             expect(mocks.verifyCalls).toHaveLength(0);
         });
 
-        test('verifies up to three close improving order rows, by the Rank-by metric', async () => {
+        test('verifies the order leader and up to three close improving order rows, by the Rank-by metric', async () => {
             mocks.autoVerify = true;
             await run({
                 baseline: BASELINE,
@@ -18053,17 +18117,19 @@ describe('verifying close calls on fresh seeds', () => {
                 food: null,
                 context: CONTEXT,
             });
-            expect(mocks.verifyCalls).toHaveLength(1);
-            expect(mocks.verifyCalls[0].metric).toBe('profit');
-            expect(mocks.verifyCalls[0].rows.map((r) => r.candidate.description)).toEqual([
+            // The leader is verified whatever its noise (#856): it is the best of many rows
+            const orderCall = mocks.verifyCalls.find((call) => call.rows.every((r) => r.candidate.abilityOrder));
+            expect(orderCall.metric).toBe('profit');
+            expect(orderCall.rows.map((r) => r.candidate.description)).toEqual([
+                'Order: S → T',
                 'Order: A → B',
                 'Order: C → D',
                 'Order: E → F',
             ]);
-            expect(ui.panel.querySelectorAll('#mwi-csim-order-section [data-verify-chip]')).toHaveLength(3);
+            expect(ui.panel.querySelectorAll('#mwi-csim-order-section [data-verify-chip]')).toHaveLength(4);
         });
 
-        test('verifies at most three rows in all across the order and gold tables', async () => {
+        test('verifies at most three close calls across the order and gold tables, beside the leaders', async () => {
             mocks.autoVerify = true;
             await run({
                 baseline: BASELINE,
@@ -18078,8 +18144,12 @@ describe('verifying close calls on fresh seeds', () => {
                 food: null,
                 context: CONTEXT,
             });
-            const verified = mocks.verifyCalls.flatMap((call) => call.rows);
-            expect(verified).toHaveLength(3);
+            const verified = mocks.verifyCalls.flatMap((call) => call.rows).map((r) => r.candidate.description);
+            // The two leaders (R1 tops the gold table, A → B the orders), then three close calls by closeness
+            expect(verified).toHaveLength(4);
+            expect(verified).toContain('R1');
+            expect(verified).toContain('Order: A → B');
+            expect(verified.length).toBeLessThanOrEqual(AUTO_VERIFY_MAX_ROWS);
         });
 
         test('says it is auto-verifying while it runs, and a close gold row is verified too', async () => {
@@ -18099,8 +18169,8 @@ describe('verifying close calls on fresh seeds', () => {
             };
             await ui._onUpgradeAnalyze();
             expect(mocks.verifyCalls).toHaveLength(2);
-            expect(seen[0]).toContain('Auto-verifying 2 close calls…');
-            expect(mocks.verifyCalls[1].rows[0].candidate.description).toBe('R1');
+            expect(seen[0]).toContain('Auto-verifying 2 picks…');
+            expect(mocks.verifyCalls.map((call) => call.rows[0].candidate.description)).toContain('R1');
         });
 
         test('never on a stopped run', async () => {
@@ -18136,6 +18206,116 @@ describe('verifying close calls on fresh seeds', () => {
             };
             await ui._onUpgradeAnalyze();
             expect(mocks.verifyCalls).toHaveLength(1);
+        });
+
+        describe('every budget pick is verified before it counts as a gain (#856)', () => {
+            /** A gain that clears its bar in the analysis: not a close call, so only the plan sends it to verify */
+            const solid = (name, slot, profitGain) => {
+                const r = row(name, { slot, cost: 100, profitGain });
+                r.deltas = { ...r.deltas, profit: profitGain / 10 };
+                r.noise = { dps: 0.1, xp: 0.1, profit: 0.1, encounters: 0.1, deaths: 0.1 };
+                r.significantBy = { dps: true, xp: true, profit: true, encounters: true, deaths: true };
+                return r;
+            };
+            const withBudget = (text) => {
+                ui._upgradeBudgetText = text;
+                ui._upgradeBudget = Number(text.replace(/k$/, '000'));
+                ui._upgradePlanMetric = 'profit';
+            };
+            const budgetBox = () => ui.panel.querySelector('#mwi-csim-upgrade-budget');
+            afterEach(() => {
+                ui._upgradeBudgetText = '';
+            });
+
+            test('a significant plan pick is re-measured on the plan axis, and reads confirmed once it holds', async () => {
+                mocks.autoVerify = true;
+                withBudget('1000');
+                await run({
+                    baseline: BASELINE,
+                    results: [
+                        solid('Ring A', '/equipment_types/ring', 400),
+                        solid('Neck B', '/equipment_types/neck', 300),
+                    ],
+                    food: null,
+                    context: CONTEXT,
+                });
+                const verified = mocks.verifyCalls.flatMap((call) => call.rows.map((r) => r.candidate.description));
+                expect(verified).toEqual(expect.arrayContaining(['Ring A', 'Neck B']));
+                expect(mocks.verifyCalls.every((call) => call.metric === 'profit')).toBe(true);
+                expect(budgetBox().querySelectorAll('[data-pick-confirmed]')).toHaveLength(2);
+                expect(budgetBox().querySelector('[data-budget-unverified]')).toBeNull();
+            });
+
+            test('a pick that does not hold up is left out, and the pick that replaces it is verified next', async () => {
+                mocks.autoVerify = true;
+                withBudget('150');
+                // One ring fits the budget: A is planned, fails its verify, and B takes its place
+                const a = solid('Ring A', '/equipment_types/ring', 400);
+                const b = solid('Ring B', '/equipment_types/ring', 300);
+                mocks.upgradeResult = { baseline: BASELINE, results: [a, b], food: null, context: CONTEXT };
+                selectZone();
+                mocks.verifyImpl = answer({ 'Ring A': 'not-confirmed' });
+                await ui._onUpgradeAnalyze();
+
+                const rounds = mocks.verifyCalls.map((call) => call.rows.map((r) => r.candidate.description));
+                expect(rounds[0]).toContain('Ring A');
+                expect(rounds.flat()).toContain('Ring B');
+                const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                expect(plan.picks.map((p) => p.candidate.description)).toEqual(['Ring B']);
+                expect(plan.picks[0].confirmed).toBe(true);
+                expect(plan.skipped.find((e) => e.kind === 'not-confirmed').result.candidate.description).toBe(
+                    'Ring A'
+                );
+                expect(budgetBox().querySelector('[data-budget-not-confirmed]').textContent).toContain(
+                    '1 upgrade left out'
+                );
+            });
+
+            test(`at most ${AUTO_VERIFY_MAX_ROWS} rows in all, however many picks the plan holds`, async () => {
+                mocks.autoVerify = true;
+                withBudget('10k');
+                const slots = ['ring', 'neck', 'earrings', 'back', 'head', 'body', 'legs', 'feet', 'hands'];
+                await run({
+                    baseline: BASELINE,
+                    results: slots.map((slot, i) => solid(`Gear ${i}`, `/equipment_types/${slot}`, 500 - i * 10)),
+                    food: null,
+                    context: CONTEXT,
+                });
+                const verified = mocks.verifyCalls.flatMap((call) => call.rows);
+                expect(verified).toHaveLength(AUTO_VERIFY_MAX_ROWS);
+            });
+
+            test('with auto-verify off nothing runs, and every pick reads unverified rather than proven', async () => {
+                withBudget('1000');
+                await run({
+                    baseline: BASELINE,
+                    results: [solid('Ring A', '/equipment_types/ring', 400)],
+                    food: null,
+                    context: CONTEXT,
+                });
+                expect(mocks.verifyCalls).toHaveLength(0);
+                const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                expect(plan.picks[0]).toMatchObject({ provisional: true, unverified: true });
+                expect(plan.provisional).toBe(true);
+                expect(budgetBox().querySelector('[data-budget-unverified]').textContent).toContain(
+                    'Not yet confirmed on fresh seeds'
+                );
+            });
+
+            test('never on a stopped run, budget or not', async () => {
+                mocks.autoVerify = true;
+                withBudget('1000');
+                mocks.onRun = () => {
+                    ui._upgradeAborted = true;
+                };
+                await run({
+                    baseline: BASELINE,
+                    results: [solid('Ring A', '/equipment_types/ring', 400)],
+                    food: null,
+                    context: CONTEXT,
+                });
+                expect(mocks.verifyCalls).toHaveLength(0);
+            });
         });
     });
 

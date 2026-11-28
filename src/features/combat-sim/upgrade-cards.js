@@ -16,9 +16,8 @@ export const UPGRADE_CARD_TOP = 5;
 /** What an unpriced or unmeasured figure reads as. Never "0", never "free" */
 export const UNKNOWN_TEXT = 'unknown';
 
-/** What "within noise" means, said where the table says it only on hover */
-export const WITHIN_NOISE_TEXT =
-    "Inside this run's 95% sampling range (the ± beside it) — sim for longer before trusting it.";
+/** What "within noise" means, said where the table says it only on hover (a card headline has no ± beside it) */
+export const WITHIN_NOISE_TEXT = "Inside this run's 95% sampling range — sim for longer before trusting it.";
 
 /**
  * One labelled figure for a card.

@@ -4068,7 +4068,7 @@ export const settingsGroups = {
                 label: 'Combat & Lab Simulator: Auto-verify close calls',
                 type: 'checkbox',
                 default: false,
-                help: 'After an analysis finishes, re-runs up to 3 "within noise" winners longer on fresh paired seeds and marks each confirmed, not confirmed or worse. Slower when it triggers; never runs on a stopped or remembered result. The Verify buttons do the same on demand.',
+                help: 'After an analysis, re-runs rows longer on fresh paired seeds and marks each confirmed, not confirmed or worse: Combat Sim budget picks and top rows (6 at most; a budget pick counts as a gain once confirmed) and up to 3 "within noise" winners. Never on a stopped or remembered result.',
             },
             combatSim_soloMode: {
                 id: 'combatSim_soloMode',
