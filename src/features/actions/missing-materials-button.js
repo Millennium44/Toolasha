@@ -1332,7 +1332,9 @@ async function claimOpenBill(materials) {
         RESERVATION_OWNER,
         (materials || []).map((material) => ({
             itemHrid: material.itemHrid,
-            count: material.required,
+            // What a still-open credited order has delivered is this bill's stock too, though `required` is
+            // netted by the order and `have` already has those units taken off
+            count: material.required + (material.openFilled || 0),
             enhancementLevel: material.enhancementLevel || 0,
         })),
         { label: 'Missing materials panel' }
@@ -2427,6 +2429,10 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map())
             ...(level > 0 ? { enhancementLevel: level } : {}),
             required,
             have,
+            // Units a still-open credited order has delivered since the open: held, this bill's, but already
+            // taken off `have` (and so never in `required`). The claim must cover them too. Only when there
+            // are some, so every other line keeps its shape.
+            ...(openFilled > 0 ? { openFilled } : {}),
             queued,
             available,
             missing,

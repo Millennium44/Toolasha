@@ -369,3 +369,98 @@ describe('a craft bill opened with buy orders resting (#1024)', () => {
         expect(materialsFromList([{ itemHrid: LOGS, count: 600 }])[0]).toMatchObject({ required: 600, have: 100 });
     });
 });
+
+describe('what the open bill claims in the reservation ledger', () => {
+    const claimed = () => ledger.claims.missingMats?.[`${LOGS}|0`];
+
+    beforeEach(() => {
+        state.items = { [LOGS]: { name: 'Cedar Lumber', isTradable: true } };
+        state.inventory = [];
+        state.settingsEnabled = false;
+        state.queuedInputs = new Map();
+        ledger.claims = {};
+        setListings([order()]);
+    });
+
+    afterEach(() => {
+        missingMaterials.cleanup?.();
+        state.listings = [];
+        state.unclaimed = {};
+        ledger.claims = {};
+    });
+
+    test('at the open, with the order resting unfilled: the required total', async () => {
+        buildMarketplaceDom();
+        await openBill();
+        expect(claimed()).toBe(600);
+    });
+
+    test('an open order part filled: required plus the units it delivered (they are this bill’s, held, unreserved before)', async () => {
+        buildMarketplaceDom();
+        await openBill();
+        await fire(() => setListings([order({ filledQuantity: 150, unclaimedItemCount: 150 })]));
+        expect(claimed()).toBe(750);
+        // Collected into the bag, the order still open: the same 150
+        await fire(() => {
+            state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 150 }];
+            setListings([order({ filledQuantity: 150, unclaimedItemCount: 0 })]);
+        });
+        expect(claimed()).toBe(750);
+    });
+
+    test('a purchase on top of the part fill is claimed as well, once', async () => {
+        buildMarketplaceDom();
+        await openBill();
+        await fire(() => {
+            state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 250 }];
+            setListings([order({ filledQuantity: 150, unclaimedItemCount: 150 })]);
+        });
+        // 600 required, 150 delivered by the order: 750, and the 250 bought are inside the 600
+        expect(claimed()).toBe(750);
+    });
+
+    test('an order that has ended (filled and collected): the required total with its units added back, no extra', async () => {
+        buildMarketplaceDom();
+        await openBill();
+        await fire(() => {
+            state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 400 }];
+            setListings([]);
+        });
+        // 600 + the 400 the order was netted by (now ordinary held stock): the whole 1,000 wanted, not 1,400
+        expect(claimed()).toBe(1000);
+    });
+
+    test('an order cancelled after a part fill: the shortfall comes back, nothing extra is claimed', async () => {
+        buildMarketplaceDom();
+        await openBill();
+        await fire(() => setListings([order({ filledQuantity: 150, unclaimedItemCount: 150 })]));
+        await fire(() => {
+            state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 150 }];
+            setListings([]);
+        });
+        // required 600 + the order's whole 400 added back; the 150 delivered are held stock inside it
+        expect(claimed()).toBe(1000);
+    });
+
+    test('a line with no credit claims exactly its required total', async () => {
+        buildMarketplaceDom();
+        setListings([order({ filledQuantity: 100, unclaimedItemCount: 100 })]);
+        await openMaterialsList([{ itemHrid: LOGS, count: 600 }]);
+        expect(claimed()).toBe(600);
+    });
+
+    test('materialsFromList exposes the delivered units and leaves required, have and missing as they were', () => {
+        // Open at 400 on order, then 150 delivered while it is still open
+        const credit = {
+            itemHrid: LOGS,
+            orders: [{ id: 900212, r0: 400, filled0: 0 }],
+            unbacked: 0,
+        };
+        setListings([order({ filledQuantity: 150, unclaimedItemCount: 150 })]);
+        const [line] = materialsFromList([{ itemHrid: LOGS, count: 600, orderCredit: credit }]);
+        expect(line).toMatchObject({ required: 600, have: 0, missing: 600, openFilled: 150 });
+        const [plain] = materialsFromList([{ itemHrid: LOGS, count: 600 }]);
+        expect(plain).toMatchObject({ required: 600, have: 150 });
+        expect(plain).not.toHaveProperty('openFilled');
+    });
+});
