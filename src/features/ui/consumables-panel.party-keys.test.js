@@ -388,7 +388,19 @@ describe('the craft route', () => {
 
         click(craftCell);
         await settled();
-        expect(openBill).toHaveBeenCalledWith([{ actionHrid: '/actions/crafting/sinister_key', numActions: 34 }], []);
+        expect(openBill).toHaveBeenCalledWith(
+            [
+                {
+                    actionHrid: '/actions/crafting/sinister_key',
+                    numActions: 34,
+                    keyHrid: KEY,
+                    perCraft: 1,
+                    count: 34,
+                    onOrder: 0,
+                },
+            ],
+            []
+        );
         expect(shopping.calls).toHaveLength(0);
     });
 
@@ -407,8 +419,22 @@ describe('the craft route', () => {
         expect(openBill).toHaveBeenCalledTimes(1);
         expect(openBill).toHaveBeenCalledWith(
             [
-                { actionHrid: '/actions/crafting/sinister_key', numActions: 34 },
-                { actionHrid: '/actions/crafting/sinister_key', numActions: 187 },
+                {
+                    actionHrid: '/actions/crafting/sinister_key',
+                    numActions: 34,
+                    keyHrid: KEY,
+                    perCraft: 1,
+                    count: 34,
+                    onOrder: 0,
+                },
+                {
+                    actionHrid: '/actions/crafting/sinister_key',
+                    numActions: 187,
+                    keyHrid: CHEST_KEY,
+                    perCraft: 1,
+                    count: 187,
+                    onOrder: 0,
+                },
             ],
             [{ itemHrid: CAKE, count: 10 + 77 }]
         );

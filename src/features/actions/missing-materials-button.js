@@ -2344,7 +2344,9 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map())
     const out = [];
     for (const line of lines || []) {
         const baseRequired = Math.max(0, Math.floor(Number(line?.count) || 0));
-        if (!line?.itemHrid || baseRequired <= 0) continue;
+        // `keepZero`: a craft bill's line whose crafts have fallen to none still reports, so its tab does not
+        // keep showing the old figure
+        if (!line?.itemHrid || (baseRequired <= 0 && !line.keepZero)) continue;
         const details = itemDetailMap[line.itemHrid];
         const level = Math.max(0, Math.floor(Number(line.enhancementLevel) || 0));
         // A line opened with an `orderCredit` was netted by buy orders that were then resting: the units
@@ -2472,7 +2474,103 @@ function listMaterials(context) {
                 missing > 0,
         });
     }
-    return [...materialsFromList(context.lines, ownerId, ownedInBag), ...ownedMaterials];
+    const lines = context.craftBill ? craftBillLinesNow(context) : context.lines;
+    return [...materialsFromList(lines, ownerId, ownedInBag), ...ownedMaterials];
+}
+
+/**
+ * Unenhanced copies of an item sitting in the bag, by the rule `materialsFromList` counts stock by.
+ * @param {string} itemHrid - The item
+ * @returns {number} Units held
+ */
+function bagCount(itemHrid) {
+    return (dataManager.getInventory?.() || [])
+        .filter(
+            (i) =>
+                i.itemHrid === itemHrid &&
+                (i.enhancementLevel || 0) === 0 &&
+                (!i.itemLocationHrid || i.itemLocationHrid === INVENTORY_LOCATION)
+        )
+        .reduce((sum, i) => sum + (i.count || 0), 0);
+}
+
+/**
+ * How many actions a craft needs now. A craft that makes a key the player is short of is re-derived from
+ * the key's live stock, the way every other bill line is, so a cancelled key order brings its materials
+ * back: the keys still to make are `requiredKeys` (held and uncollected at the open, plus what was short),
+ * with ended orders' remainders added back and the open orders' own fills taken off the stock (they are
+ * held but were never bought). Any other craft is the fixed count it was opened with.
+ * @param {Object} craft - A craft of the open bill
+ * @returns {number} Actions to craft
+ */
+function craftActionsNow(craft) {
+    if (!craft.keyHrid) return Math.max(0, Math.floor(Number(craft.numActions) || 0));
+    const { openFilled, addBack } = orderCreditState(craft.orderCredit);
+    const have = Math.max(0, bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid) - openFilled);
+    const short = Math.max(0, craft.requiredKeys + addBack - have);
+    return Math.ceil(short / craft.perCraft);
+}
+
+/**
+ * The lines of a craft bill: each craft's material requirement summed per stack, plus the `direct` items.
+ * @param {{crafts: Array<Object>, direct: Array<Object>, queued: Object}} bill - The craft bill's descriptors
+ * @returns {Array<Object>} Lines for `materialsFromList`
+ */
+function craftBillLines(bill) {
+    const totals = new Map();
+    for (const craft of bill.crafts || []) {
+        const numActions = craftActionsNow(craft);
+        if (!craft?.actionHrid || numActions <= 0) continue;
+        for (const line of calculateMaterialRequirements(craft.actionHrid, numActions, false)) {
+            // A line that names an enhancement level is a different stack
+            const level = Math.max(0, Math.floor(Number(line.enhancementLevel) || 0));
+            const key = `${line.itemHrid}@${level}`;
+            const total = totals.get(key) || { itemHrid: line.itemHrid, enhancementLevel: level, count: 0 };
+            total.count += line.required;
+            totals.set(key, total);
+        }
+    }
+    for (const item of bill.direct || []) {
+        const count = Math.max(0, Math.floor(Number(item?.count) || 0));
+        if (!item?.itemHrid || !count) continue;
+        const key = `${item.itemHrid}@0`;
+        const total = totals.get(key) || { itemHrid: item.itemHrid, enhancementLevel: 0, count: 0 };
+        total.count += count;
+        const onOrder = Math.max(0, Math.floor(Number(item?.onOrder) || 0));
+        if (onOrder > 0) total.onOrder = (total.onOrder || 0) + onOrder;
+        totals.set(key, total);
+    }
+    // What the finite action queue had already committed at the open, deducted once per aggregated line
+    // unless "Ignore queued actions" is on: 10 lumber held for queued crafts is not free for the keys.
+    // The queue map keys a +0 input by hrid and an enhanced one by `hrid@level`.
+    return [...totals.values()].map((line) => {
+        const queueKey = line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid;
+        const queued = bill.queued?.[queueKey] || 0;
+        return {
+            itemHrid: line.itemHrid,
+            count: line.count,
+            ...(line.enhancementLevel > 0 ? { enhancementLevel: line.enhancementLevel } : {}),
+            ...(queued > 0 ? { queued } : {}),
+            ...(line.onOrder > 0 ? { onOrder: line.onOrder } : {}),
+        };
+    });
+}
+
+/**
+ * A craft bill's lines as of now: the stacks the bill opened with (the only ones with tabs), recounted
+ * from the crafts as they stand, each keeping the order credit snapshotted at the open.
+ * @param {Object} context - The open bill's stored context
+ * @returns {Array<Object>} Lines for `materialsFromList`
+ */
+function craftBillLinesNow(context) {
+    const fresh = new Map(
+        craftBillLines(context.craftBill).map((l) => [`${l.itemHrid}@${l.enhancementLevel || 0}`, l])
+    );
+    return context.lines.map((open) => ({
+        ...open,
+        count: fresh.get(`${open.itemHrid}@${open.enhancementLevel || 0}`)?.count || 0,
+        keepZero: true,
+    }));
 }
 
 /** A stale source must never silently turn into a purchase absent from the quote. */
@@ -2501,11 +2599,11 @@ function assertOwnedListAvailable(materials) {
  *   enhancementLevel, count and sourceLocation. They are claimed but never offered as purchases.
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
-export async function openMaterialsList(lines, { ownerId = null, ownedInputs = [] } = {}) {
+export async function openMaterialsList(lines, { ownerId = null, ownedInputs = [], craftBill = null } = {}) {
     const wanted = (lines || []).filter((line) => line?.itemHrid && Number(line.count) > 0);
     if (!wanted.length) return false;
     const characterId = dataManager.getCurrentCharacterId?.();
-    const context = structuredClone({ lines: wanted, ownerId, ownedInputs, characterId });
+    const context = structuredClone({ lines: wanted, ownerId, ownedInputs, characterId, craftBill });
     // A line may carry `onOrder`, resting buy-order units its count was already netted by. Snapshot those
     // orders now, before anything awaits, so their own fills are not subtracted a second time as stock
     for (const line of context.lines) {
@@ -2618,48 +2716,39 @@ export async function openMissingMaterials(
  * @returns {Promise<boolean>} Whether the marketplace opened with at least one line
  */
 export async function openCraftBill(crafts, direct = []) {
-    const totals = new Map();
+    // A craft that makes an item the player is short of (`keyHrid`, with the count still short as `count`
+    // and the item's `perCraft` output) is kept as a description, not a fixed number of actions, so every
+    // recount works out how many are still needed (see `craftActionsNow`). `onOrder` is the resting
+    // buy-order units that count was already netted by, snapshotted now, before anything awaits.
+    const specs = [];
     for (const craft of crafts || []) {
-        const numActions = Math.max(0, Math.floor(Number(craft?.numActions) || 0));
-        if (!craft?.actionHrid || numActions <= 0) continue;
-        for (const line of calculateMaterialRequirements(craft.actionHrid, numActions, false)) {
-            // A line that names an enhancement level is a different stack
-            const level = Math.max(0, Math.floor(Number(line.enhancementLevel) || 0));
-            const key = `${line.itemHrid}@${level}`;
-            const total = totals.get(key) || { itemHrid: line.itemHrid, enhancementLevel: level, count: 0 };
-            total.count += line.required;
-            totals.set(key, total);
+        if (!craft?.actionHrid) continue;
+        const short = Math.max(0, Math.floor(Number(craft.count) || 0));
+        if (craft.keyHrid && short > 0) {
+            const onOrder = Math.max(0, Math.floor(Number(craft.onOrder) || 0));
+            specs.push({
+                actionHrid: craft.actionHrid,
+                keyHrid: craft.keyHrid,
+                perCraft: Math.max(1, Math.floor(Number(craft.perCraft) || 1)),
+                requiredKeys: bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid) + short,
+                orderCredit: onOrder > 0 ? snapshotOrderCredit(craft.keyHrid, onOrder) : null,
+            });
+        } else {
+            specs.push({ actionHrid: craft.actionHrid, numActions: craft.numActions });
         }
     }
-    for (const item of direct || []) {
-        const count = Math.max(0, Math.floor(Number(item?.count) || 0));
-        if (!item?.itemHrid || !count) continue;
-        const key = `${item.itemHrid}@0`;
-        const total = totals.get(key) || { itemHrid: item.itemHrid, enhancementLevel: 0, count: 0 };
-        total.count += count;
-        const onOrder = Math.max(0, Math.floor(Number(item?.onOrder) || 0));
-        if (onOrder > 0) total.onOrder = (total.onOrder || 0) + onOrder;
-        totals.set(key, total);
-    }
-    // What the finite action queue has already committed, deducted once per
-    // aggregated line exactly as the panel button does unless "Ignore queued
-    // actions" is on: 10 lumber held for queued crafts is not 10 lumber free
-    // for the keys. The queue map keys a +0 input by hrid and an enhanced one
-    // by `hrid@level`.
     const ignoreQueue = config.getSetting('actions_missingMaterialsButton_ignoreQueue') || false;
     const queuedMap = ignoreQueue ? null : calculateQueuedMaterialsForAction(null);
-    const lines = [...totals.values()].map((line) => {
-        const queueKey = line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid;
-        const queued = queuedMap?.get(queueKey) || 0;
-        return {
-            itemHrid: line.itemHrid,
-            count: line.count,
-            ...(line.enhancementLevel > 0 ? { enhancementLevel: line.enhancementLevel } : {}),
-            ...(queued > 0 ? { queued } : {}),
-            ...(line.onOrder > 0 ? { onOrder: line.onOrder } : {}),
-        };
-    });
-    return openMaterialsList(lines);
+    const bill = {
+        crafts: specs,
+        direct: (direct || []).map((item) => ({
+            itemHrid: item?.itemHrid,
+            count: item?.count,
+            ...(item?.onOrder ? { onOrder: item.onOrder } : {}),
+        })),
+        queued: queuedMap ? Object.fromEntries(queuedMap) : {},
+    };
+    return openMaterialsList(craftBillLines(bill), { craftBill: specs.some((spec) => spec.keyHrid) ? bill : null });
 }
 
 /**

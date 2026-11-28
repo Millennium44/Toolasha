@@ -1628,7 +1628,15 @@ class ConsumablesPanel {
                 (item) => item?.itemHrid === row.itemHrid
             );
             const perCraft = Math.max(1, Number(output?.count) || 1);
-            crafts.push({ actionHrid: row.craftActionHrid, numActions: Math.ceil(need.count / perCraft) });
+            crafts.push({
+                actionHrid: row.craftActionHrid,
+                numActions: Math.ceil(need.count / perCraft),
+                // The bill re-derives the crafts from the key's live stock and the buy orders it was netted by
+                keyHrid: row.itemHrid,
+                perCraft,
+                count: need.count,
+                onOrder: row.onOrder || 0,
+            });
         }
         if (!crafts.length) return;
 

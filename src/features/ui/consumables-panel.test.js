@@ -1446,6 +1446,28 @@ describe('the Buy all craft bill with buy orders resting', () => {
         );
         expect(openCraftBill.mock.calls[0][1]).toEqual([{ itemHrid: '/items/cheese', count: 600, onOrder: 400 }]);
     });
+
+    test('a key on the craft route is handed over as a description, with the orders its count was netted by (#1135)', async () => {
+        const openCraftBill = vi.fn();
+        window.Toolasha = { Actions: { missingMaterialsButton: { openCraftBill } } };
+        game.actionDetail = { outputItems: [{ itemHrid: '/items/key', count: 3 }] };
+        const row = {
+            itemHrid: '/items/key',
+            name: 'Key',
+            craftActionHrid: '/actions/x',
+            rateKnown: true,
+            perDay: 1e9,
+            held: 0,
+            onOrder: 40,
+            price: 1,
+        };
+        await consumablesPanel._openKeyMaterials([row]);
+        const [craft] = openCraftBill.mock.calls[0][0];
+        // The bill re-derives the crafts from the key's stock, so it needs the key, its output and what is short
+        expect(craft).toMatchObject({ actionHrid: '/actions/x', keyHrid: '/items/key', perCraft: 3, onOrder: 40 });
+        expect(craft.numActions).toBe(Math.ceil(craft.count / 3));
+        expect(craft.count).toBeGreaterThan(0);
+    });
 });
 
 describe('the labyrinth buy all', () => {
