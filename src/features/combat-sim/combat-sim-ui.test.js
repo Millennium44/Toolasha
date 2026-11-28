@@ -18752,7 +18752,7 @@ describe('the ± beside a delta is the 95% range "within noise" is judged on (#8
         }
     });
 
-    test('two runs that fought the same fights: unchanged figures read "no change", the EXP gain ±0.00% and real', () => {
+    test('two runs that fought the same fights: unchanged figures read "no change", the EXP gain exact and real', () => {
         // "All non-combat rooms +1": DPS, EPH, DPH and profit identical, EXP up by a fixed multiplier
         const row = rowWith({ xp: 0.34 }, { dps: 0, xp: 0, profit: 0, deaths: 0, encounters: 0 });
         const html = ui._renderUpgradeDetailCells(row, base);
@@ -18763,9 +18763,36 @@ describe('the ± beside a delta is the 95% range "within noise" is judged on (#8
         }
         const xp = cellOf(html, 'xp');
         expect(xp).toContain('(+0.34%)');
-        expect(xp).toContain('±0.00%');
+        expect(xp).toContain('data-noise-exact');
+        expect(xp).not.toContain('±');
         expect(xp).not.toContain('within noise');
         expect(html).not.toContain('within noise');
+    });
+
+    test('a gain whose 95% range rounds to 0.00% reads "exact", never "±0.00%" (Scholar Shrine 15 → 20)', () => {
+        // +19.1K EXP (+1.36%) with a paired error of 0.001%: a range of ±0.002%, shown as 0.00
+        const shrine = rowWith({ xp: 1.36 }, { xp: 0.001 });
+        const xp = cellOf(ui._renderUpgradeDetailCells(shrine, base), 'xp');
+        expect(xp).toContain('(+1.36%)');
+        expect(xp).not.toContain('±0.00%');
+        expect(xp).toContain('exact');
+        expect(xp).toContain('carries no sampling error');
+        // A range that still shows at two decimals keeps its ±
+        const shown = cellOf(ui._renderUpgradeDetailCells(rowWith({ xp: 1.36 }, { xp: 0.003 }), base), 'xp');
+        expect(shown).toContain('±0.01%');
+        expect(shown).not.toContain('exact');
+    });
+
+    test('a profit change whose range is under one gold a day reads "exact", not "±0/day"', () => {
+        // 1e-7% of the 50,000/hr gross: 0.0002 gold a day at 1.96 standard errors
+        const row = { ...rowWith({ profit: 2 }, { profit: 1e-7 }), metrics: { ...base, profitPerHour: 10_200 } };
+        row.significantBy.profit = true;
+        const profit = cellOf(ui._renderUpgradeDetailCells(row, base), 'profit');
+        expect(profit).not.toContain('±0/day');
+        expect(profit).toContain('data-noise-exact');
+        // A real error in gold keeps its ±
+        const noisy = { ...row, noise: { ...row.noise, profit: 0.5 } };
+        expect(cellOf(ui._renderUpgradeDetailCells(noisy, base), 'profit')).toMatch(/±[\d.]+K?\/day/);
     });
 
     test('no deaths in either run: DPH prints no ± at all (a percentage of nothing)', () => {
@@ -20001,6 +20028,9 @@ describe('upgrade results as cards', () => {
             const detail = card.querySelector('.mwi-ucard-detail').textContent;
             expect(detail).toContain('no change');
             expect(detail).not.toContain('within noise');
+            // The EXP gain inside the card's details is exact, not ±0.00%
+            expect(detail).toContain('exact');
+            expect(detail).not.toContain('±0.00%');
         });
 
         test('an unpriced outgoing drink is unknown on cards too, with its reason in Details', () => {

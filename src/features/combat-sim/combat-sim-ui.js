@@ -15451,6 +15451,15 @@ class CombatSimUI {
                 profitGold == null && Number.isFinite(wasPct)
                     ? `<span data-resim-was style="color:${GAME_COLORS.textDim};" title="95% range before the close call was simulated again at ${r.resim.hours}h"> (was ±${(SIGNIFICANCE_Z * wasPct).toFixed(2)}%)</span>`
                     : '';
+            // A change whose 95% range rounds to nothing at the precision shown (the same fights, an EXP-only
+            // change) is exact: "±0.00%" would read as a measured bar of zero width
+            const roundsToZero =
+                profitGold != null
+                    ? Math.abs(SIGNIFICANCE_Z * profitGold * 24) < 0.5
+                    : rangePct.toFixed(2) === '0.00' || rangePct.toFixed(2) === '-0.00';
+            if (roundsToZero && !withinNoise) {
+                return `<span data-noise-exact style="color:${GAME_COLORS.textDim};" title="Both runs fought the same fights, so this change carries no sampling error."> exact</span>${was}`;
+            }
             const bar =
                 profitGold != null
                     ? `<span data-noise-range style="color:${GAME_COLORS.textDim};"> ±${formatKMB(SIGNIFICANCE_Z * profitGold * 24)}/day</span>`
