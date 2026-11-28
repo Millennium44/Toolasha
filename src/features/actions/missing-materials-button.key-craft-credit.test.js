@@ -516,6 +516,27 @@ describe('a key its open order covers at the open (#1139)', () => {
         expect(claimed(ORE)).toBe(20);
     });
 
+    test('two orders covering a need with surplus: cancelling the small one brings back nothing, both brings back the need', async () => {
+        // 10 keys needed, 5 + 95 on order: 10 credited
+        setListings([order(501, { orderQuantity: 5 }), order(502, { orderQuantity: 95 })]);
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), entryCraft({ count: 0, numActions: 0, onOrder: 10 })]);
+        await fire(() => setListings([order(502, { orderQuantity: 95 })]));
+        expect(tabFor(container, ORE)).toBeNull();
+        // Then the 95 is cancelled too: nothing left on order, the whole 10-key need comes back
+        await fire(() => setListings([]));
+        expect(missingNow(container, ORE)).toBe(20);
+    });
+
+    test('two orders with surplus: cancelling the big one leaves the small one short of the need', async () => {
+        setListings([order(501, { orderQuantity: 5 }), order(502, { orderQuantity: 95 })]);
+        const container = buildMarketplaceDom();
+        await openCraftBill([chestCraft(), entryCraft({ count: 0, numActions: 0, onOrder: 10 })]);
+        await fire(() => setListings([order(501, { orderQuantity: 5 })]));
+        // 5 still on order for a 10-key need: 5 keys to craft, 2 ore each
+        expect(missingNow(container, ORE)).toBe(10);
+    });
+
     test('a surplus order part filled past the need, then cancelled, brings back nothing', async () => {
         const container = buildMarketplaceDom();
         await openCraftBill([chestCraft(), entryCraft({ count: 0, numActions: 0, onOrder: 10 })]);

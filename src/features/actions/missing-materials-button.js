@@ -2537,12 +2537,15 @@ function bagCount(itemHrid) {
  */
 function craftActionsNow(craft) {
     if (!craft.keyHrid) return Math.max(0, Math.floor(Number(craft.numActions) || 0));
-    const state = orderCreditState(craft.orderCredit);
-    const { openFilled } = state;
-    // An ended order brings back at most the units the count was netted by, never a surplus beyond the target
-    const addBack = Number.isFinite(craft.creditCap) ? Math.min(state.addBack, craft.creditCap) : state.addBack;
+    const { openFilled, addBack } = orderCreditState(craft.orderCredit);
     const have = Math.max(0, bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid) - openFilled);
-    const short = Math.max(0, craft.requiredKeys + addBack - have);
+    // Orders bigger than the target (more on order than the count was netted by) keep covering it after part of
+    // them ends: their surplus comes off before anything is brought back, so cancelling a 5-key order while 95 more
+    // are on their way for a 10-key need brings back nothing, and an order bigger than the need never brings back
+    // more than the need
+    const ordered = (craft.orderCredit?.orders || []).reduce((sum, order) => sum + (Number(order.r0) || 0), 0);
+    const surplus = Number.isFinite(craft.creditCap) ? Math.max(0, ordered - craft.creditCap) : 0;
+    const short = Math.max(0, craft.requiredKeys + addBack - have - surplus);
     return Math.ceil(short / craft.perCraft);
 }
 
