@@ -15331,6 +15331,10 @@ class CombatSimUI {
             }
             const { noisePct, rangePct, withinNoise } = upgradeNoiseFor(r, key);
             if (noisePct == null) return '';
+            // Zero in both runs (no deaths either side): a percentage of nothing has no error to print
+            const RATE_OF = { dps: 'dps', xp: 'xpPerHour', profit: 'profitPerHour', encounters: 'encountersPerHour' };
+            const rateKey = RATE_OF[key] || 'deathsPerHour';
+            if (r.deltas?.[key] === 0 && baseline?.[rateKey] === 0 && r.metrics?.[rateKey] === 0) return '';
             // Two runs that fought the same fights left this figure exactly where it was: nothing to bound
             if (noisePct === 0 && r.deltas?.[key] === 0) {
                 return `<span data-noise-none style="color:${GAME_COLORS.textDim};" title="Both runs fought the same fights, so this figure did not move at all."> no change</span>`;

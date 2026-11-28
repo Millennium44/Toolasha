@@ -229,6 +229,60 @@ describe('two runs that went separate ways', () => {
     });
 });
 
+describe('a dungeon run', () => {
+    const DEN = '/actions/combat/chimerical_den';
+    const CHEST = '/items/chimerical_chest';
+    const DUNGEON_DATA = {
+        combatMonsterDetailMap: {},
+        actionDetailMap: {
+            [DEN]: {
+                combatZoneInfo: {
+                    dungeonInfo: { rewardDropTable: [{ itemHrid: CHEST, dropRate: 1, minCount: 1, maxCount: 1 }] },
+                },
+            },
+        },
+    };
+    const DUNGEON_PRICES = new Map([
+        [`drop|${CHEST}`, { priced: true, unitValue: 10_000 }],
+        ['key|/items/chimerical_entry_key', 1000],
+        ['key|/items/chimerical_chest_key', 2000],
+    ]);
+    /** Completions per chunk; a completion pays one chest and spends its entry and chest keys */
+    const dungeonRun = (completions) => ({
+        deaths: {},
+        dropRateMultiplier: { [P]: 1 },
+        rareFindMultiplier: { [P]: 1 },
+        combatDropQuantity: { [P]: 0 },
+        debuffOnLevelGap: { [P]: 0 },
+        numberOfPlayers: 1,
+        difficultyTier: 0,
+        isDungeon: true,
+        zoneName: DEN,
+        dungeonsCompleted: completions.reduce((s, c) => s + c, 0),
+        consumablesUsed: {},
+        simulatedTime: completions.length * HOUR,
+        timeChunks: completions.map((dungeons) => ({ t: HOUR, ...(dungeons ? { dungeons } : {}) })),
+    });
+
+    test('each chunk is priced on its own completions, chests and keys, and the chunks add up to the run', () => {
+        const run = dungeonRun(Array.from({ length: 20 }, (_, i) => 2 + (i % 3)));
+        const metrics = computeMetrics(run, DUNGEON_DATA, P, 20, { priceCache: DUNGEON_PRICES });
+        const profits = chunkProfits(run, metrics, {
+            gameData: DUNGEON_DATA,
+            playerHrid: P,
+            hours: 20,
+            priceCache: DUNGEON_PRICES,
+        });
+
+        expect(profits).not.toBeNull();
+        const perCompletion = profits[0] / run.timeChunks[0].dungeons;
+        // A solo completion pays CHESTS_PER_COMPLETION (5) chests at 10,000, each less its entry and chest keys
+        expect(perCompletion).toBeCloseTo(5 * (10_000 - 3000), 6);
+        expect(profits[1]).toBeCloseTo(perCompletion * run.timeChunks[1].dungeons, 6);
+        expect(profits.reduce((s, p) => s + p, 0)).toBeCloseTo(metrics.profitPerHour * 20, 4);
+    });
+});
+
 describe('deaths', () => {
     test('none in either run: no change, judged as before', () => {
         const a = runOf(wobbly(50));

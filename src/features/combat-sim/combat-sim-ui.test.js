@@ -18588,6 +18588,22 @@ describe('the ± beside a delta is the 95% range "within noise" is judged on (#8
         expect(html).not.toContain('within noise');
     });
 
+    test('no deaths in either run: DPH prints no ± at all (a percentage of nothing)', () => {
+        const zeroDeaths = { ...base, deathsPerHour: 0 };
+        // The independent error with no deaths either side: √2 × 100%, which printed as ±277.19%
+        const row = { ...rowWith({ dps: 1 }, { deaths: 141.42 }), metrics: { ...zeroDeaths, dps: base.dps * 1.01 } };
+        const deaths = cellOf(ui._renderUpgradeDetailCells(row, zeroDeaths), 'deaths');
+        expect(deaths).not.toContain('±');
+        expect(deaths).not.toContain('within noise');
+        // One run with a death keeps its ±
+        const one = {
+            ...row,
+            metrics: { ...row.metrics, deathsPerHour: 0.01 },
+            deltas: { ...row.deltas, deaths: 100 },
+        };
+        expect(cellOf(ui._renderUpgradeDetailCells(one, zeroDeaths), 'deaths')).toContain('±');
+    });
+
     test('a delta of exactly zero with an error still prints the ± but is not called noise', () => {
         const dps = cellOf(ui._renderUpgradeDetailCells(rowWith({ dps: 0 }, { dps: 0.4 }), base), 'dps');
         expect(dps).toContain('±0.78%');
