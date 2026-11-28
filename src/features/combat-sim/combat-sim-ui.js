@@ -198,6 +198,7 @@ import {
 } from './upgrade-advisor.js';
 import {
     VERIFY_DEFAULTS,
+    VERIFY_METRICS,
     verifyCombatCandidates,
     verifyTriggerChanges,
     canVerifyTriggerResult,
@@ -354,14 +355,15 @@ function verifyKeyOf(row) {
 
 /**
  * The verify metric a budget plan's axis is checked on: the Budget "for" axis calls encounters/hr 'encounters'
- * (the verify key is 'eph'), and Score, which has no percentage delta, is checked on the Balanced score.
+ * (the verify key is 'eph'), and Score, which has no percentage delta, is checked on the Balanced score. An axis a
+ * verify cannot judge (Deaths/hr: deaths are counted, and the verify runner has no lower-is-better count verdict)
+ * has none: its picks stay unverified and nothing is scheduled for them.
  * @param {string} metricKey - An UPGRADE_PLAN_METRICS key
- * @returns {string} A VERIFY_METRICS key
+ * @returns {string|null} A VERIFY_METRICS key, or null
  */
 export function planVerifyMetric(metricKey) {
-    if (metricKey === 'score') return 'balanced';
-    if (metricKey === 'encounters') return 'eph';
-    return metricKey;
+    const metric = metricKey === 'score' ? 'balanced' : metricKey === 'encounters' ? 'eph' : metricKey;
+    return VERIFY_METRICS.includes(metric) ? metric : null;
 }
 
 /**
@@ -17797,7 +17799,8 @@ class CombatSimUI {
      * @private
      */
     _planVerdictOf(metricKey, results = this._upgradeResultsData) {
-        const verdicts = this._verifyEntries(results, planVerifyMetric(metricKey));
+        const metric = planVerifyMetric(metricKey);
+        const verdicts = metric ? this._verifyEntries(results, metric) : {};
         return (row) => verdicts[verifyKeyOf(row)] || null;
     }
 
@@ -17868,8 +17871,10 @@ class CombatSimUI {
 
         // 1. Every pick of the budget plan, on the plan's axis
         const plan = this._currentBudgetPlan(results);
-        if (plan) {
-            const metric = planVerifyMetric(plan.metric.key);
+        // An axis no verify can judge is not scheduled: its picks stay unverified, and the plan says so
+        const planMetric = plan ? planVerifyMetric(plan.metric.key) : null;
+        if (plan && planMetric) {
+            const metric = planMetric;
             for (const pick of plan.picks) {
                 if (pick.notConfirmed) continue;
                 add(metric, all.find((r) => r.candidate === pick.candidate) || pick, 'plan');
@@ -18175,6 +18180,7 @@ class CombatSimUI {
             const statusPrefix = onlyClose
                 ? `Auto-verifying ${total} close call${total === 1 ? '' : 's'}…`
                 : `Auto-verifying ${total} pick${total === 1 ? '' : 's'}…`;
+            let refusedAll = true;
             for (const group of groups) {
                 if (!live()) return;
                 const outcome = await this._verifyRows({
@@ -18183,10 +18189,15 @@ class CombatSimUI {
                     metric: group.metric,
                     statusPrefix,
                 });
-                // Stop (or a refusal) ends the whole auto-verify, not only this part of it
-                if (!outcome || outcome.stopped || outcome.refused) return;
+                // Stop ends the whole auto-verify, not only this part of it
+                if (!outcome || outcome.stopped) return;
+                // A refusal is about this group only (its metric, its rows): the other groups still run
+                if (outcome.refused) continue;
+                refusedAll = false;
                 left -= group.rows.length;
             }
+            // Every group refused: the next round would schedule the same rows and be refused again
+            if (refusedAll) return;
         }
     }
 

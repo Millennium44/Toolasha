@@ -7716,6 +7716,8 @@ describe('a budget plan counts a pick as a gain only once a verify confirmed it 
         expect(planVerifyMetric('score')).toBe('balanced');
         expect(planVerifyMetric('encounters')).toBe('eph');
         expect(planVerifyMetric('profit')).toBe('profit');
+        // Deaths are counted, and verify has no lower-is-better count verdict: nothing to schedule
+        expect(planVerifyMetric('deaths')).toBeNull();
     });
 });
 
@@ -18300,6 +18302,61 @@ describe('verifying close calls on fresh seeds', () => {
                 expect(budgetBox().querySelector('[data-budget-unverified]').textContent).toContain(
                     'Not yet confirmed on fresh seeds'
                 );
+            });
+
+            test('a Deaths/hr plan is not sent to a verify that cannot judge it, and the leaders still are', async () => {
+                mocks.autoVerify = true;
+                withBudget('1000');
+                ui._upgradePlanMetric = 'deaths';
+                // A pick that lowers deaths, beside a gold close call and an order leader
+                const safer = solid('Ring A', '/equipment_types/ring', 0);
+                safer.metrics = { ...safer.metrics, deathsPerHour: 0 };
+                const results = [safer, closeGold('R2'), orderRow('A → B', { profit: 900, se: 1 })];
+                const base = { ...BASELINE, deathsPerHour: 2 };
+                mocks.upgradeResult = { baseline: base, results, food: null, context: CONTEXT };
+                selectZone();
+                // The real runner refuses any metric outside VERIFY_METRICS
+                mocks.verifyImpl = (params) =>
+                    ['profit', 'xp', 'dps', 'eph', 'balanced'].includes(params.metric)
+                        ? answer({})(params)
+                        : { rows: [], refused: 'metric' };
+                await ui._onUpgradeAnalyze();
+
+                expect(mocks.verifyCalls.map((call) => call.metric)).not.toContain('deaths');
+                const verified = mocks.verifyCalls.flatMap((call) => call.rows.map((r) => r.candidate.description));
+                expect(verified).toContain('Order: A → B');
+                const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                expect(plan.picks.length).toBeGreaterThan(0);
+                expect(plan.picks.every((pick) => pick.unverified || pick.provisional)).toBe(true);
+                expect(budgetBox().querySelector('[data-budget-unverified]')).not.toBeNull();
+            });
+
+            test('a refusal of one group never stops the others', async () => {
+                mocks.autoVerify = true;
+                withBudget('1000');
+                await (async () => {
+                    mocks.upgradeResult = {
+                        baseline: BASELINE,
+                        results: [
+                            solid('Ring A', '/equipment_types/ring', 400),
+                            orderRow('A → B', { profit: 900, se: 1 }),
+                        ],
+                        food: null,
+                        context: CONTEXT,
+                    };
+                    selectZone();
+                    // The gold rows' verify is refused; the order section's must still run
+                    mocks.verifyImpl = (params) =>
+                        params.rows.some((r) => r.candidate.abilityOrder)
+                            ? answer({})(params)
+                            : { rows: [], refused: 'rows' };
+                    await ui._onUpgradeAnalyze();
+                })();
+                const groups = mocks.verifyCalls.map((call) => call.rows.every((r) => r.candidate.abilityOrder));
+                expect(groups).toContain(false);
+                expect(groups).toContain(true);
+                // Refused every round would repeat the same refusal: it stops instead
+                expect(mocks.verifyCalls.length).toBeLessThanOrEqual(3);
             });
 
             test('never on a stopped run, budget or not', async () => {
