@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Key craft list follows your key orders and stock
+
+The materials list for crafting missing dungeon keys now adds back the materials for a key buy order you cancel, instead of staying short. It also follows the keys you hold while it is open, so keys you buy or craft meanwhile take their materials off the list.
+
 ### Retransmute figure for Transmute
 
 A Transmute now also shows what it earns if you transmute again the outputs worth more that way than sold, and sell the rest, with the extra time charged at your gold rate. Ability books gain the most. Best Items has a matching Retransmute/hr sort, and there is no figure until you set a gold rate.
