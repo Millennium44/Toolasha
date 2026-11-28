@@ -255,6 +255,9 @@ Every brief to a sub-agent carries these lines:
 - **Test a callback through its real caller.** A test of an `onChange`, `onReset` or similar callback presses
   the real button or calls the real method that fires it, never the callback by hand. In #1123 hand-fired
   callbacks passed while Reset to Party never fired the callback at all (a P1).
+- **A new `vi.mock` of `bundle-bridge.js` spreads the original**: its factory takes `importOriginal` and returns
+  `{ ...(await importOriginal()), <your accessor> }`, then run `src/utils/bundle-bridge-mocks.test.js`. A bare
+  factory drops the accessors every mock must carry; it failed the gates on 2026-11-21, 11-23 and 11-28.
 - Adding an export to a shared module means updating every `vi.mock` factory of it
   (`grep -rn "vi.mock.*<module>" src/`). Run every suite the change can reach — `<module>*.test.js`, not
   only `<module>.test.js`.

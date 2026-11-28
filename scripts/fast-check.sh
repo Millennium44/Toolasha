@@ -47,5 +47,19 @@ if [ "${#bridgeMocks[@]}" -gt 0 ]; then
     rm -f /tmp/fast-check-bridge.$$
 fi
 
+# A setting help edit can break a test that pins a phrase of it in another module's suite. The AGENTS rule to
+# run every `.help` test was skipped in a builder's fix round (2026-11-28, tooltip-prices pinned "time value").
+if printf '%s\n' "${jsfiles[@]}" | grep -qx 'src/core/settings-schema.js'; then
+    mapfile -t helpTests < <(grep -rlE '\.help' --include='*.test.js' src scripts 2>/dev/null)
+    if [ "${#helpTests[@]}" -gt 0 ]; then
+        "$bin/vitest" run "${helpTests[@]}" >/tmp/fast-check-help.$$ 2>&1 || {
+            grep -E 'FAIL|Expected|Received' /tmp/fast-check-help.$$ | head -20 >&2
+            echo "[fast-check] a test reading setting help text fails (settings-schema.js changed)" >&2
+            code=1
+        }
+        rm -f /tmp/fast-check-help.$$
+    fi
+fi
+
 [ "$code" = 0 ] && echo "[fast-check] ${#files[@]} changed files pass Prettier and ESLint"
 exit "$code"
