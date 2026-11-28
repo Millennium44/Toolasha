@@ -87,6 +87,18 @@ let heading = '';
 /** The open list, each with the holdings it opened against, so buys move the badges */
 let watchedItems = [];
 let inventoryHandler = null;
+/** The character the open list belongs to: its baselines and credits are that character's stock */
+let listCharacterId = null;
+let characterHandler = null;
+
+/**
+ * Whether the open list still belongs to the character in the game. A list is a snapshot of one character's
+ * stock, so against another's it would badge, and arm a buy quantity, from the wrong bag.
+ * @returns {boolean}
+ */
+function isListCurrent() {
+    return (dataManager.getCurrentCharacterId?.() ?? null) === listCharacterId;
+}
 
 /**
  * What the character effectively holds of an item right now: the inventory,
@@ -123,6 +135,10 @@ function remainingFor(item) {
 
 /** Redraw every built tab's badge from what has been bought since the open */
 function refreshTabBadges() {
+    if (!isListCurrent()) {
+        clearShoppingList();
+        return;
+    }
     for (const tab of tabs) {
         const itemHrid = tab.getAttribute?.('data-item-hrid');
         if (!itemHrid) continue;
@@ -181,6 +197,13 @@ export function openShoppingList(items, { heading: headingText = '' } = {}) {
     autofill.initialize?.();
     heading = headingText;
 
+    // Read before anything else: the baselines below are this character's stock. A switch closes the list
+    // (one listener, replaced on every open, removed on every close)
+    listCharacterId = dataManager.getCurrentCharacterId?.() ?? null;
+    if (characterHandler) dataManager.off?.('character_switching', characterHandler);
+    characterHandler = () => clearShoppingList();
+    dataManager.on?.('character_switching', characterHandler);
+
     // Each line remembers the holdings it opened against, so what is bought
     // from here on moves its badge — and only what is bought from here on:
     // the caller already netted (or chose not to net) what was held before
@@ -208,6 +231,9 @@ export function clearShoppingList() {
     clearInterval(watchTimer);
     watchTimer = null;
     stopInventoryWatch();
+    if (characterHandler) dataManager.off?.('character_switching', characterHandler);
+    characterHandler = null;
+    listCharacterId = null;
     watchedItems = [];
     removeMaterialTabs({ owner: TAB_OWNER });
     tabs = [];
@@ -231,6 +257,11 @@ function watchForTabBar(items) {
     const until = Date.now() + WATCH_MS;
 
     watchTimer = setInterval(() => {
+        // A switch the event missed must not leave tabs for the old character's list
+        if (!isListCurrent()) {
+            clearShoppingList();
+            return;
+        }
         const container = visibleTabsContainer();
         const reference =
             container && Array.from(container.children).find((tab) => tab.textContent.includes('My Listings'));

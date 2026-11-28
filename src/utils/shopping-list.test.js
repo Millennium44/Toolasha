@@ -15,7 +15,15 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const tabsModule = vi.hoisted(() => ({ navigations: [], cleanupObservers: 0, badgeUpdates: [] }));
-const game = vi.hoisted(() => ({ inventory: [], unclaimed: {}, listings: [], wsHandlers: new Set(), quantities: [] }));
+const game = vi.hoisted(() => ({
+    inventory: [],
+    unclaimed: {},
+    listings: [],
+    wsHandlers: new Set(),
+    quantities: [],
+    characterId: 'char1',
+    switching: new Set(),
+}));
 
 vi.mock('../core/websocket.js', () => ({
     default: {
@@ -24,7 +32,13 @@ vi.mock('../core/websocket.js', () => ({
     },
 }));
 vi.mock('../core/data-manager.js', () => ({
-    default: { getInventory: () => game.inventory, getMarketListings: () => game.listings },
+    default: {
+        getInventory: () => game.inventory,
+        getMarketListings: () => game.listings,
+        getCurrentCharacterId: () => game.characterId,
+        on: (event, fn) => event === 'character_switching' && game.switching.add(fn),
+        off: (event, fn) => event === 'character_switching' && game.switching.delete(fn),
+    },
 }));
 vi.mock('./material-calculator.js', () => ({
     unclaimedBoughtCount: (itemHrid) => game.unclaimed[itemHrid] || 0,
@@ -94,6 +108,7 @@ beforeEach(() => {
     game.unclaimed = {};
     game.listings = [];
     game.quantities = [];
+    game.characterId = 'char1';
     vi.useFakeTimers();
 });
 
@@ -272,6 +287,75 @@ describe('purchases move the badges', () => {
 
         document.querySelector('[data-item-hrid="/items/cheese"]').click();
         expect(game.quantities).toEqual([25]);
+    });
+});
+
+describe('a list open across a character switch', () => {
+    const fireWs = (data) => {
+        for (const fn of game.wsHandlers) fn(data);
+    };
+    /** What the game does: announces the switch, then the new character's data arrives */
+    const switchTo = (characterId) => {
+        for (const fn of [...game.switching]) fn();
+        game.characterId = characterId;
+    };
+
+    test('closes the list: its tabs, watcher and listeners are gone', () => {
+        tabBar();
+        openShoppingList(items);
+        vi.advanceTimersByTime(200);
+        expect(game.switching.size).toBe(1);
+
+        switchTo('char2');
+
+        expect(document.querySelectorAll('[data-item-hrid]')).toHaveLength(0);
+        expect(game.switching.size).toBe(0);
+        expect(game.wsHandlers.size).toBe(0);
+        expect(tabsModule.cleanupObservers).toBe(0);
+    });
+
+    test('the new character’s stock never moves a badge of the old list', () => {
+        game.inventory = [{ itemHrid: '/items/cheese', count: 100, enhancementLevel: 0 }];
+        tabBar();
+        openShoppingList(items);
+        vi.advanceTimersByTime(200);
+
+        // The switch event was missed: the stock changes under a list opened for another character
+        game.characterId = 'char2';
+        game.inventory = [{ itemHrid: '/items/cheese', count: 500, enhancementLevel: 0 }];
+        fireWs({ type: 'items_updated' });
+
+        expect(tabText()).not.toContain('Cheese: 0');
+        expect(document.querySelectorAll('[data-item-hrid]')).toHaveLength(0);
+    });
+
+    test('a list opened after the switch works against the new character', () => {
+        tabBar();
+        openShoppingList(items);
+        vi.advanceTimersByTime(200);
+        switchTo('char2');
+        game.inventory = [{ itemHrid: '/items/cheese', count: 30, enhancementLevel: 0 }];
+
+        openShoppingList(items);
+        vi.advanceTimersByTime(200);
+        expect(tabText()).toContain('Cheese: 40');
+
+        game.inventory = [{ itemHrid: '/items/cheese', count: 45, enhancementLevel: 0 }];
+        fireWs({ type: 'items_updated' });
+        expect(tabText()).toContain('Cheese: 25');
+    });
+
+    test('repeated opens keep one listener, and closing removes it', () => {
+        tabBar();
+        for (let i = 0; i < 4; i++) openShoppingList(items);
+        expect(game.switching.size).toBe(1);
+        clearShoppingList();
+        expect(game.switching.size).toBe(0);
+    });
+
+    test('a list that was never opened has no listener to switch', () => {
+        expect(game.switching.size).toBe(0);
+        expect(() => switchTo('char2')).not.toThrow();
     });
 });
 
