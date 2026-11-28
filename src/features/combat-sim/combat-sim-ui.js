@@ -15301,12 +15301,9 @@ class CombatSimUI {
         const deltaColor = (val) => (val > 0.5 ? '#4caf50' : val < -0.5 ? '#f44336' : '#888');
         // For deaths, lower is better (inverted color)
         const deathDeltaColor = (val) => (val < -0.01 ? '#4caf50' : val > 0.01 ? '#f44336' : '#888');
-        // A delta that has not cleared its own error bar is gray, whichever way it points: a red or green
-        // figure reads as a finding, and a +0.3% damage level inside a ±0.7% run came out red as often as green
-        const tone = (key, color) => {
-            const { noisePct, significant } = upgradeNoiseFor(r, key);
-            return noisePct != null && !significant ? '#888' : color;
-        };
+        // A delta keeps its sign's color even inside its error bar (maintainer, 2026-11-28: the gray read as
+        // "nothing happened"); the "within noise" note beside it says the run could not settle it
+        const tone = (_key, color) => color;
 
         // The error bar on each percentage, and a note when the delta has not
         // cleared it. Without this a 0.2% "gain" off ninety encounters reads

@@ -18448,21 +18448,25 @@ describe("a row's profit error is given on the gold scale it is judged on (#541)
         };
         const KEYS = ['dps', 'xp', 'profit', 'encounters', 'deaths'];
 
-        test('a drop inside the error bar is gray, not red, on all five figures', () => {
+        test('a drop inside the error bar stays red on all five figures, with the within-noise note', () => {
             const html = ui._renderUpgradeDetailCells(worse, base);
-            for (const key of KEYS) expect([key, colorOf(html, key)]).toEqual([key, '#888']);
+            for (const key of KEYS) expect([key, colorOf(html, key)]).toEqual([key, '#f44336']);
+            expect(html).toContain('within noise');
         });
 
-        test('a gain inside the error bar is gray, not green', () => {
-            expect(colorOf(ui._renderUpgradeDetailCells(noisy, base), 'profit')).toBe('#888');
+        test('a gain inside the error bar stays green', () => {
+            expect(colorOf(ui._renderUpgradeDetailCells(noisy, base), 'profit')).toBe('#4caf50');
         });
 
-        test('the same drop is red once it clears the error bar, per figure', () => {
-            const mixed = { ...worse, significantBy: { ...worse.significantBy, dps: true, deaths: true } };
-            const html = ui._renderUpgradeDetailCells(mixed, base);
+        test('a drop that clears the error bar is red too, and loses the note', () => {
+            const clear = {
+                ...worse,
+                significantBy: { dps: true, xp: true, profit: true, deaths: true, encounters: true },
+            };
+            const html = ui._renderUpgradeDetailCells(clear, base);
             expect(colorOf(html, 'dps')).toBe('#f44336');
             expect(colorOf(html, 'deaths')).toBe('#f44336');
-            expect(colorOf(html, 'xp')).toBe('#888');
+            expect(html).not.toContain('within noise');
         });
 
         test('a row with no noise measured keeps its colors', () => {

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim upgrade rows color changes within noise again
+
+In an expanded upgrade row, a change inside the run's error bar is red or green by its direction again instead of gray. The "within noise" note beside it still says the run could not settle it.
+
 ### Key craft list follows your key orders and stock
 
 The materials list for crafting missing dungeon keys now adds back the materials for a key buy order you cancel, instead of staying short. It also follows the keys you hold while it is open, so keys you buy or craft meanwhile take their materials off the list.
