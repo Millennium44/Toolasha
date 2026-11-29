@@ -19,10 +19,55 @@
  * see {@link messageIdentity}) when it is evicted, and a restore leaves out
  * whatever the game is already showing live.
  *
- * What cannot be saved is what this page never rendered: a message that
- * arrived while its tab was not the open one and was pushed out of the game's
- * own list before that tab was next opened, or anything sent while the page
- * was closed or disconnected.
+ * Rendering is not enough on its own, because the game mounts only the open
+ * tab's pane: a line that arrives on Party or Trade while Global is open never
+ * reaches the DOM. Normally the ~100-line backlog the server sends at login
+ * hides that, but after a server restart the backlog is empty or short, and
+ * every tab that was not being looked at came back nearly empty (issue #1147).
+ * So every line is also recorded from the websocket — see "Lines no pane
+ * rendered" below.
+ *
+ * What still cannot be saved is anything sent while the page was closed or
+ * disconnected and gone from the server's backlog by the next login, and a
+ * whisper that only ever arrived on the wire.
+ *
+ * ## Lines no pane rendered
+ *
+ * `chat-history-extender.js` hands every `chat_message_received` and every
+ * backlog of `init_character_data` to {@link ChatHistoryPersistence#recordWire}.
+ * Each message becomes a *data line* (`chat-wire-line.js`): a string in the same
+ * per-tab list as the rendered markup, so the caps, merges, tombstones, the
+ * guild quarantine and the record routing below treat it like any other line.
+ * It is filed under `tab2:ch:<chan>` — the key the tab gets when the mention
+ * tracker names its channel — and so it is restored only into a tab keyed that
+ * way; a tab named by its text (every tab while the tracker is off) never shows
+ * one, and Help, which the tracker cannot name, is not kept from the socket at
+ * all. Whispers are never recorded from the wire: every conversation
+ * shares one channel while each has its own tab named by the partner, and no
+ * guess at which tab a whisper belongs to is safe. Party and Moderator lines
+ * fall to the character's own record, as `tabScope` puts every channel it does
+ * not know as public there.
+ *
+ * When the same message later renders, the rendered markup replaces the data
+ * line: matched by the game's id when the rendered line carries one, and
+ * otherwise by sender, prose and link count within two seconds of the stamp,
+ * only when exactly one line matches (see {@link mergeMessage}); the matched
+ * markup is given the id. A data line is never put in place of markup; when a
+ * record is over its total budget data lines go first, down to
+ * {@link WIRE_FLOOR_PER_TAB} per tab, and a system line pairs by id only. A line
+ * the match cannot pair (two identical messages in one second, a system line
+ * the game translated) may be shown twice; nothing is dropped on a guess.
+ *
+ * On disk data lines are kept out of `tabs`, in a sibling `wire` map of plain
+ * objects per tab (and `legacyWire` beside `legacy`), each with `at`, its place
+ * among the tab's markup, since a stamp drawn without a date cannot order the two
+ * again on the next read. An older build reads
+ * every `tabs` string as markup, and a data line holds text another player
+ * typed. An older build ignores `wire` on read, so it neither crashes nor draws
+ * anything odd; it drops the field on its next write of that record, so a
+ * rollback costs the data lines only, never a rendered one. `RECORD_VERSION` is
+ * unchanged for the same reason: an older build discards a record of another
+ * version outright.
  *
  * ## Why the markup, and why the links have to be rebuilt
  *
@@ -168,6 +213,15 @@ import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownershi
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { openPlayerProfile, VALID_PLAYER_NAME_RE } from '../../utils/profile-command.js';
 import { RANK_BADGE_ATTR, RANK_BADGE_SELECTOR } from '../../utils/rank-badge-data.js';
+import {
+    isWireLine,
+    wireEntryFrom,
+    wireEntryOf,
+    wireLineFacts,
+    wireLineFrom,
+    wireLineFromStored,
+    wireLineTime,
+} from './chat-wire-line.js';
 
 /**
  * Unscoped storage key. The `toolasha_local_` prefix is the load-bearing part:
@@ -221,6 +275,13 @@ export const MAX_TOTAL_CHARS = 1024 * 1024;
 
 /** How long writes are coalesced before one hits storage. */
 const WRITE_DEBOUNCE_MS = 5000;
+
+/**
+ * How long lines from the socket alone are coalesced. They arrive for every
+ * channel at once, and every game tab writes the shared public record, so they
+ * wait longer than a rendered line; a page-close flush lands them either way.
+ */
+const WIRE_WRITE_DEBOUNCE_MS = 30000;
 
 /** Attributes stripped on the way in — stale handles into a dead session. */
 /**
@@ -661,8 +722,214 @@ export function dropForeignKeys(tabs) {
  */
 export function extractStoredMessageId(html) {
     if (typeof html !== 'string') return null;
+    // A data line names its id in its entry; see "Lines no pane rendered".
+    if (isWireLine(html)) return wireEntryOf(html)?.id ?? null;
+    // Every merge of a tab looks up ids line by line, so each string is only searched once.
+    const cached = idMemo.get(html);
+    if (cached !== undefined) return cached;
     const match = html.match(/\sdata-mwi-msg-id="([^"]*)"/);
-    return match ? match[1] : null;
+    const id = match ? match[1] : null;
+    if (idMemo.size >= LINE_MEMO_MAX) idMemo.clear();
+    idMemo.set(html, id);
+    return id;
+}
+
+/** Bound on the per-line memos below: a little over every tab of every record a page holds. */
+const LINE_MEMO_MAX = 8000;
+
+/** @type {Map<string, string|null>} Markup → its `data-mwi-msg-id` */
+const idMemo = new Map();
+
+/** An id as the game sends it, safe to write into an attribute. */
+const MESSAGE_ID_RE = /^[0-9A-Za-z_-]+$/;
+
+/**
+ * Stored markup with the game's message id written onto its root element, so a
+ * later deletion finds it; unchanged when it already carries one.
+ * @param {string} html
+ * @param {string|null} id
+ * @returns {string}
+ */
+function withMessageId(html, id) {
+    if (!id || !MESSAGE_ID_RE.test(id) || isWireLine(html) || extractStoredMessageId(html)) return html;
+    return html.replace(/^<([A-Za-z][A-Za-z0-9-]*)/, `<$1 data-mwi-msg-id="${id}"`);
+}
+
+/** @type {Map<string, object|null>} Markup → {@link markupFacts} */
+const factsMemo = new Map();
+
+/** A link inside a rendered line; its text is not part of the prose the socket sends. */
+const LINK_CONTAINER_SELECTOR = '[class*="ChatMessage_linkContainer"]';
+
+/**
+ * What a rendered line says, in the terms a data line can be compared by: the
+ * sender, the prose after the name with every link and rank badge taken out and
+ * whitespace collapsed (the same reading `chat-history-extender.js`'s id
+ * correlator makes of a live node), how many links it shows, and when its stamp
+ * says it was sent. A line with no sender element is a system line.
+ * @param {string} html - Stored markup
+ * @returns {{sender: string, body: string, linkCount: number, system: boolean, time: number|null}|null}
+ */
+function markupFacts(html) {
+    if (typeof html !== 'string' || !html || isWireLine(html)) return null;
+    const cached = factsMemo.get(html);
+    if (cached !== undefined) return cached;
+    let facts = null;
+    try {
+        // A template's content is inert: nothing in it loads or runs, and it is never put in the page.
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const el = template.content.firstElementChild;
+        if (el) {
+            const senderEl = el.querySelector(SENDER_SELECTOR);
+            const sender = senderEl ? senderNameFrom(senderEl) : '';
+            const linkCount = el.querySelectorAll(LINK_CONTAINER_SELECTOR).length;
+            el.querySelectorAll(`${LINK_CONTAINER_SELECTOR}, ${RANK_BADGE_SELECTOR}`).forEach((node) => node.remove());
+            const text = el.textContent || '';
+            const at = sender ? text.indexOf(sender) : -1;
+            const body =
+                at >= 0
+                    ? text
+                          .slice(at + sender.length)
+                          .replace(/^\s*:\s*/, '')
+                          .replace(/\s+/g, ' ')
+                          .trim()
+                    : '';
+            const time = stampTime(html, new Date());
+            facts = { sender, body, linkCount, system: !sender, time, tod: time === null ? timeOfDayOf(html) : null };
+        }
+    } catch {
+        facts = null;
+    }
+    if (factsMemo.size >= LINE_MEMO_MAX) factsMemo.clear();
+    factsMemo.set(html, facts);
+    return facts;
+}
+
+/** Day periods a stamp may carry, before or after the time; see `chat-24hr-timestamps.js`. */
+const DAY_PERIODS = 'AM|PM|上午|下午|午前|午後|오전|오후';
+const PM_PERIODS = new Set(['PM', '下午', '午後', '오후']);
+
+/**
+ * A stamp with no date (`[1:37:39 PM]`, `[13:37:39]`, `[下午1:37:39]`), which
+ * the game also draws and the date-reading stamp parser does not read.
+ */
+const TIME_OF_DAY_RE = new RegExp(
+    String.raw`^\s*\[\s*(?:(${DAY_PERIODS})\s*)?(\d{1,2}):(\d{2}):(\d{2})\s*(${DAY_PERIODS})?\s*\]`,
+    'i'
+);
+
+/**
+ * The time of day a line's stamp names when it names no date, in seconds since
+ * local midnight. Only for pairing a rendered line with a data line, and for
+ * telling a restore when the live pane starts: nothing else reads it.
+ * @param {string} html - Stored markup
+ * @returns {number|null}
+ */
+function timeOfDayOf(html) {
+    const text = messageIdentity(html);
+    const match = text && text.match(TIME_OF_DAY_RE);
+    if (!match) return null;
+    let hour = Number(match[2]);
+    const minute = Number(match[3]);
+    const second = Number(match[4]);
+    const period = (match[1] || match[5] || '').toUpperCase();
+    if (period) {
+        const pm = PM_PERIODS.has(period);
+        if (pm && hour !== 12) hour += 12;
+        if (!pm && hour === 12) hour = 0;
+    }
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    return hour * 3600 + minute * 60 + second;
+}
+
+/**
+ * When a line was sent, as a restore's gate on data lines reads it: a data
+ * line's own time, a rendered line's full stamp, or, for a stamp with no date,
+ * that time of day at its most recent past occurrence.
+ * @param {string} html
+ * @param {number} [now] - Epoch milliseconds
+ * @returns {number|null} Epoch milliseconds
+ */
+export function lineGateTime(html, now = Date.now()) {
+    const time = stampTime(html, new Date(now));
+    if (time !== null) return time;
+    const tod = timeOfDayOf(html);
+    if (tod === null) return null;
+    const date = new Date(now);
+    date.setHours(Math.floor(tod / 3600), Math.floor(tod / 60) % 60, tod % 60, 0);
+    // A minute of slack for a clock a little behind the game's, as the dated reading allows.
+    if (date.getTime() > now + 60000) date.setDate(date.getDate() - 1);
+    return date.getTime();
+}
+
+/** How far a rendered line's stamp may be from a data line's time for the two to be one message. */
+const WIRE_MATCH_WINDOW_MS = 2000;
+
+/**
+ * Whether a data line and a rendered line say the same thing at the same time:
+ * the same sender, prose and link count, stamped within
+ * {@link WIRE_MATCH_WINDOW_MS}. A system line never matches this way.
+ * @param {ReturnType<typeof wireLineFacts>} wire
+ * @param {ReturnType<typeof markupFacts>} markup
+ * @returns {boolean}
+ */
+function factsMatch(wire, markup) {
+    if (!wire || !markup || !Number.isFinite(wire.time)) return false;
+    if (typeof markup.time === 'number') {
+        if (Math.abs(wire.time - markup.time) > WIRE_MATCH_WINDOW_MS) return false;
+    } else if (typeof markup.tod === 'number') {
+        // A stamp with no date says only the time of day; the data line's own time is read the same way.
+        const date = new Date(wire.time);
+        const wireTod =
+            date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000;
+        const apart = Math.abs(wireTod - markup.tod);
+        if (Math.min(apart, 86400 - apart) * 1000 > WIRE_MATCH_WINDOW_MS) return false;
+    } else {
+        return false;
+    }
+    // A system line says nothing the two forms share but the time, and two system lines a second apart (a
+    // burst of level-ups) are told apart by nothing at all: such a line pairs by its id or not at all.
+    if (wire.system || markup.system) return false;
+    return wire.sender === markup.sender && wire.body === markup.body && wire.linkCount === markup.linkCount;
+}
+
+/**
+ * Where in a tab's list the other form of one message is: the data line a
+ * rendered line replaces, or the rendered line a data line is already shown
+ * as. By id first; then, for a line without one, by {@link factsMatch} — and
+ * only when exactly one line in the list matches, since a second candidate
+ * means the two cannot be told apart.
+ * @param {Array<string>} list
+ * @param {string} line - Markup or a data line
+ * @returns {number} Index into `list`, or -1
+ */
+function counterpartIndex(list, line) {
+    const wire = isWireLine(line);
+    const id = extractStoredMessageId(line);
+    if (id) {
+        for (let i = 0; i < list.length; i += 1) {
+            if (isWireLine(list[i]) === wire) continue;
+            if (extractStoredMessageId(list[i]) === id) return i;
+        }
+    }
+    // Content is the fallback for a rendered line that has no id, so only such a line is a candidate.
+    if (!wire && id) return -1;
+    const wireFacts = wire ? wireLineFacts(line) : null;
+    const lineFacts = wire ? null : markupFacts(line);
+    if (wire ? !wireFacts : !lineFacts) return -1;
+    let found = -1;
+    for (let i = 0; i < list.length; i += 1) {
+        const other = list[i];
+        if (isWireLine(other) === wire) continue;
+        const matched = wire
+            ? !extractStoredMessageId(other) && factsMatch(wireFacts, markupFacts(other))
+            : factsMatch(wireLineFacts(other), lineFacts);
+        if (!matched) continue;
+        if (found >= 0) return -1;
+        found = i;
+    }
+    return found;
 }
 
 /**
@@ -688,6 +955,12 @@ export function extractStoredMessageId(html) {
  */
 export function messageIdentity(html) {
     if (typeof html !== 'string' || !html) return null;
+    // A data line is its message id: two receipts of one message are one line, and no rendered line's text
+    // can read the same (a stamp comes first). Its rendered form is paired with it by `counterpartIndex`.
+    if (isWireLine(html)) {
+        const id = wireEntryOf(html)?.id;
+        return id ? `wire:${id}` : null;
+    }
     // `record()` compares a new message against every one a tab holds, and a
     // tab switch records a whole backlog at once; the same strings come round
     // again and again, so they are only stripped once.
@@ -724,6 +997,8 @@ const stampMemo = new Map();
  * @returns {number|null} Epoch milliseconds, or null when the line opens with no stamp this can read
  */
 function stampTime(html, now) {
+    // A data line carries the server's own time; it sorts among rendered lines by the same clock.
+    if (isWireLine(html)) return wireLineTime(html);
     const identity = messageIdentity(html);
     if (!identity) return null;
     let fields = stampMemo.get(identity);
@@ -849,13 +1124,19 @@ export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null
             tabs[key] = list;
         }
         const limit = liveCounts ? base + clampLive(liveCounts[key]) : base;
-        if (list.length > limit) list.splice(0, list.length - limit);
+        if (list.length > limit) capTab(list, limit);
         if (!list.length) {
             delete tabs[key];
             continue;
         }
         total += list.reduce((sum, html) => sum + html.length, 0);
     }
+
+    // Lines no pane rendered (see "Lines no pane rendered") come out of the budget first, the oldest of
+    // whichever tab holds most of them, down to a floor per tab: a dozen unopened channels filling from the
+    // socket must not trim the history of the tabs the player reads, and those tabs must not empty the
+    // channels nobody opened either. Past the floors, the rule below takes from the largest tab.
+    if (total > MAX_TOTAL_CHARS) total = trimWireLines(tabs, total);
 
     // Guard the loop as well as the budget: an empty map cannot get smaller, and
     // a run of zero-length entries must not spin.
@@ -879,6 +1160,88 @@ export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null
     return tabs;
 }
 
+/** Data lines a tab keeps whatever the total budget, before the budget trims by tab size alone. */
+export const WIRE_FLOOR_PER_TAB = 50;
+
+/**
+ * Take data lines out of a capped map until it fits {@link MAX_TOTAL_CHARS},
+ * oldest first from the tab holding the most of them, never below
+ * {@link WIRE_FLOOR_PER_TAB} in a tab.
+ * @param {Record<string, Array<string>>} tabs - Mutated
+ * @param {number} total - Characters the map holds now
+ * @returns {number} Characters it holds after
+ */
+function trimWireLines(tabs, total) {
+    const wireSize = {};
+    const wireCount = {};
+    for (const [key, list] of Object.entries(tabs)) {
+        const lines = list.filter(isWireLine);
+        if (lines.length <= WIRE_FLOOR_PER_TAB) continue;
+        wireSize[key] = lines.reduce((sum, line) => sum + line.length, 0);
+        wireCount[key] = lines.length;
+    }
+    let guard = 0;
+    while (total > MAX_TOTAL_CHARS && guard++ < 100000) {
+        let biggestKey = null;
+        for (const [key, size] of Object.entries(wireSize)) {
+            if (biggestKey === null || size > wireSize[biggestKey]) biggestKey = key;
+        }
+        if (biggestKey === null) break;
+        const list = tabs[biggestKey];
+        const at = list.findIndex(isWireLine);
+        if (at < 0) {
+            delete wireSize[biggestKey];
+            continue;
+        }
+        const [removed] = list.splice(at, 1);
+        total -= removed.length;
+        wireSize[biggestKey] -= removed.length;
+        wireCount[biggestKey] -= 1;
+        if (wireCount[biggestKey] <= WIRE_FLOOR_PER_TAB) delete wireSize[biggestKey];
+        if (!list.length) delete tabs[biggestKey];
+    }
+    return total;
+}
+
+/**
+ * Cut a tab's list to `limit` lines, oldest first, in place — except that a data
+ * line within {@link WIRE_MATCH_WINDOW_MS} of a rendered line the cut would take
+ * goes in its place. The two are as old as each other, and the data line may be
+ * that line's own unpaired twin (a system line pairs by id only); a rendered line
+ * is not given up for it.
+ * @param {Array<string>} list - Mutated; in send order
+ * @param {number} limit
+ */
+function capTab(list, limit) {
+    const excess = list.length - limit;
+    if (excess <= 0) return;
+    if (!list.some(isWireLine)) {
+        list.splice(0, excess);
+        return;
+    }
+    const drop = new Set();
+    for (let i = 0; i < excess; i += 1) drop.add(i);
+    let next = excess;
+    for (let i = 0; i < excess; i += 1) {
+        if (isWireLine(list[i])) continue;
+        const time = stampTime(list[i], new Date());
+        if (time === null) continue;
+        while (next < list.length) {
+            const other = list[next];
+            const otherTime = stampTime(other, new Date());
+            if (otherTime !== null && otherTime > time + WIRE_MATCH_WINDOW_MS) break;
+            next += 1;
+            if (isWireLine(other) && otherTime !== null && Math.abs(otherTime - time) <= WIRE_MATCH_WINDOW_MS) {
+                drop.delete(i);
+                drop.add(next - 1);
+                break;
+            }
+        }
+    }
+    const kept = list.filter((_, i) => !drop.has(i));
+    list.splice(0, list.length, ...kept);
+}
+
 /**
  * Put one message into a tab's list: update it in place when the list already
  * holds it (see {@link messageIdentity}), append it otherwise.
@@ -896,13 +1259,72 @@ function mergeMessage(list, html) {
         for (let i = list.length - 1; i >= 0; i -= 1) {
             if (messageIdentity(list[i]) !== identity) continue;
             if (list[i] === html) return 'same';
+            if (isWireLine(html)) return 'same';
             if (extractStoredMessageId(list[i]) && !extractStoredMessageId(html)) return 'same';
             list[i] = html;
+            dropWireTwins(list, i);
             return 'updated';
         }
     }
+    // The other form of the same message: a rendered line takes a data line's place, keeping its id;
+    // a data line already shown as markup is not added, and gives the markup its id.
+    const at = counterpartIndex(list, html);
+    if (at >= 0) {
+        const held = list[at];
+        if (isWireLine(html)) {
+            const named = withMessageId(held, extractStoredMessageId(html));
+            if (named === held) return 'same';
+            list[at] = named;
+            return 'updated';
+        }
+        list[at] = withMessageId(html, extractStoredMessageId(held));
+        dropWireTwins(list, at);
+        return 'updated';
+    }
     list.push(html);
     return 'appended';
+}
+
+/**
+ * Take out any data line for the message the markup at `index` now shows.
+ * @param {Array<string>} list - Mutated
+ * @param {number} index - A rendered line
+ */
+function dropWireTwins(list, index) {
+    const id = extractStoredMessageId(list[index]);
+    if (!id || isWireLine(list[index])) return;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+        if (i !== index && isWireLine(list[i]) && extractStoredMessageId(list[i]) === id) list.splice(i, 1);
+    }
+}
+
+/**
+ * Drop every data line whose message a rendered line in the list already shows
+ * (by id), and every later receipt of one data line.
+ * @param {Array<string>} list - Not mutated
+ * @returns {Array<string>} `list` itself when nothing was dropped
+ */
+function foldWireLines(list) {
+    if (!list.some(isWireLine)) return list;
+    const shown = new Set();
+    for (const html of list) {
+        if (isWireLine(html)) continue;
+        const id = extractStoredMessageId(html);
+        if (id) shown.add(id);
+    }
+    const seen = new Set();
+    let dropped = false;
+    const out = list.filter((html) => {
+        if (!isWireLine(html)) return true;
+        const id = extractStoredMessageId(html);
+        if (!id || shown.has(id) || seen.has(id)) {
+            dropped = true;
+            return false;
+        }
+        seen.add(id);
+        return true;
+    });
+    return dropped ? out : list;
 }
 
 /**
@@ -927,11 +1349,18 @@ function mergeMessage(list, html) {
 export function mergeLists(base, incoming, incomingNewer = true) {
     const out = [];
     const index = new Map();
+    // A message's two forms (a data line and its rendered markup) share the game's id, not their text. Only
+    // the two forms are paired by it: two rendered lines are two lines unless their text agrees, since an id
+    // a content match put on markup can be wrong, and pairing two markups by it would drop a real line.
+    const idIndex = { wire: new Map(), markup: new Map() };
     for (const html of base || []) {
         if (typeof html !== 'string') continue;
         const identity = messageIdentity(html);
         if (identity && index.has(identity)) continue;
         if (identity) index.set(identity, out.length);
+        const id = extractStoredMessageId(html);
+        const byForm = isWireLine(html) ? idIndex.wire : idIndex.markup;
+        if (id && !byForm.has(id)) byForm.set(id, out.length);
         out.push(html);
     }
 
@@ -942,15 +1371,18 @@ export function mergeLists(base, incoming, incomingNewer = true) {
     for (const html of incoming || []) {
         if (typeof html !== 'string' || !html) continue;
         const identity = messageIdentity(html);
-        const at = identity ? index.get(identity) : undefined;
+        let at = identity ? index.get(identity) : undefined;
+        if (at === undefined) {
+            const id = extractStoredMessageId(html);
+            if (id) at = (isWireLine(html) ? idIndex.markup : idIndex.wire).get(id);
+        }
         if (at !== undefined) {
             anchored = true;
             if (waiting.length) {
                 before.set(at, [...(before.get(at) || []), ...waiting]);
                 waiting = [];
             }
-            const held = out[at];
-            if (held !== html && !(extractStoredMessageId(held) && !extractStoredMessageId(html))) out[at] = html;
+            out[at] = preferredForm(out[at], html);
             continue;
         }
         if (identity) {
@@ -969,7 +1401,43 @@ export function mergeLists(base, incoming, incomingNewer = true) {
     if (anchored || incomingNewer) merged.push(...waiting);
     // Anchors keep each side's order, not the two sides' order against each other: a line only one side holds
     // lands after every line the base holds before the next anchor, newer or not. The stamps settle that.
-    return orderByStamp(merged);
+    return settleForms(orderByStamp(merged));
+}
+
+/**
+ * A merged list with each message in one form: data lines a rendered line in
+ * the list already shows are dropped (by id, then, for markup with no id, by
+ * what it says, through {@link mergeMessage}). The lists merged may each hold
+ * one form of a message the other holds in the other form, and anchors only
+ * pair lines whose text or id agree.
+ * @param {Array<string>} list - In send order; not mutated
+ * @returns {Array<string>}
+ */
+function settleForms(list) {
+    const folded = foldWireLines(list);
+    if (!folded.some(isWireLine)) return folded;
+    if (!folded.some((html) => !isWireLine(html) && !extractStoredMessageId(html))) return folded;
+    // In list order, so whichever form comes first keeps the place: a later rendered line takes its data
+    // line's place, a later data line folds into the markup before it.
+    const unique = [];
+    for (const html of folded) mergeMessage(unique, html);
+    return unique;
+}
+
+/**
+ * Which of two copies of one message a merge keeps: rendered markup over a data
+ * line, then (as before data lines) a copy carrying the game's id over one
+ * without, then the incoming copy.
+ * @param {string} held
+ * @param {string} incoming
+ * @returns {string}
+ */
+function preferredForm(held, incoming) {
+    if (held === incoming) return held;
+    if (isWireLine(incoming) && !isWireLine(held)) return withMessageId(held, extractStoredMessageId(incoming));
+    if (isWireLine(held) && !isWireLine(incoming)) return withMessageId(incoming, extractStoredMessageId(held));
+    if (extractStoredMessageId(held) && !extractStoredMessageId(incoming)) return held;
+    return incoming;
 }
 
 /** Message ids a shared record remembers as deleted, newest last. */
@@ -1160,10 +1628,12 @@ export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TA
 
     const keptAt = {};
     for (const key of Object.keys(tabs)) if (at[key] !== undefined) keptAt[key] = at[key];
+    const disk = splitForDisk(tabs);
     return {
         v: RECORD_VERSION,
         savedAt: Date.now(),
-        tabs,
+        tabs: disk.tabs,
+        ...(disk.wire ? { wire: disk.wire } : {}),
         live: liveForRecord(live, tabs),
         deleted,
         decidedAt,
@@ -1346,9 +1816,13 @@ function groupByRecord(tabs, context) {
 function legacyFrom(record, perTab) {
     if (!record || record.v !== RECORD_VERSION) return {};
     const held = {};
-    for (const field of [record.legacy, record.guildLegacy]) {
+    for (const [field, wire] of [
+        [record.legacy, record.legacyWire],
+        [record.guildLegacy, null],
+    ]) {
         if (!field || typeof field !== 'object') continue;
-        for (const [tabKey, list] of Object.entries(tabsFromRecord({ v: RECORD_VERSION, tabs: field }, perTab, {}))) {
+        const view = { v: RECORD_VERSION, tabs: field, ...(wire ? { wire } : {}) };
+        for (const [tabKey, list] of Object.entries(tabsFromRecord(view, perTab, {}))) {
             if (tabScope(tabKey) === 'character' || !list.length) continue;
             held[tabKey] = mergeLists(held[tabKey] || [], list, true);
         }
@@ -1438,13 +1912,19 @@ function tabsFromRecord(record, perTab, live) {
     // half-read; the cost is one session's history.
     const stored = record && record.v === RECORD_VERSION && record.tabs ? record.tabs : {};
     const tabs = dropForeignKeys(stored);
+    // Data lines are kept beside the markup on disk (see "Lines no pane rendered") and rejoin it here at the
+    // place each was written from; a data line whose message was rendered since folds into that markup.
+    const wire = wireFrom(record);
+    for (const key of Object.keys(wire)) {
+        if (!Array.isArray(tabs[key])) tabs[key] = [];
+    }
     // Builds before rank badges were left out of the identity stored one line
     // up to once per badge state it was seen in. Folded here, those copies stop
     // rendering twice and stop holding the cap against older history.
     for (const [key, list] of Object.entries(tabs)) {
         if (!Array.isArray(list)) continue;
         const unique = [];
-        for (const html of list) {
+        for (const html of joinForms(list, wire[key])) {
             if (typeof html === 'string') mergeMessage(unique, html);
         }
         // Those copies, and merges before this build ordered by stamp, also left lines out of send order; read
@@ -1452,6 +1932,92 @@ function tabsFromRecord(record, perTab, live) {
         tabs[key] = orderByStamp(unique);
     }
     return applyCaps(tabs, perTab, live);
+}
+
+/**
+ * The data lines a stored record keeps beside its markup, as in-memory lines per tab.
+ * @param {*} record - Whatever the read returned
+ * Each comes with `at`, how many of its tab's markup lines were before it when
+ * it was written: a stamp the game draws without a date cannot place a data
+ * line among the markup again, so the place is kept.
+ * @param {*} record - Whatever the read returned
+ * @param {string} [field='wire'] - `wire`, or `legacyWire` for the legacy lines
+ * @returns {Record<string, Array<{line: string, at: number|null}>>}
+ */
+function wireFrom(record, field = 'wire') {
+    const stored = record && record.v === RECORD_VERSION ? record[field] : null;
+    if (!stored || typeof stored !== 'object') return {};
+    const out = {};
+    const channelPrefix = `${TAB_KEY_PREFIX}ch:`;
+    for (const [key, list] of Object.entries(dropForeignKeys(stored))) {
+        // A data line lives only under its own channel's key; one filed anywhere else is not trusted.
+        if (!Array.isArray(list) || !key.startsWith(channelPrefix)) continue;
+        const chan = key.slice(channelPrefix.length);
+        const items = [];
+        for (const entry of list) {
+            const line = wireLineFromStored(entry);
+            if (!line || wireEntryOf(line)?.chan !== chan) continue;
+            const at = Number.isInteger(entry.at) && entry.at >= 0 ? entry.at : null;
+            items.push({ line, at });
+        }
+        if (items.length) out[key] = items;
+    }
+    return out;
+}
+
+/**
+ * A tab's markup with its data lines put back where they were written, each
+ * before the markup line it preceded; one with no place, or a place past the
+ * end, goes last.
+ * @param {Array<string>} markup - Not mutated
+ * @param {Array<{line: string, at: number|null}>} [items]
+ * @returns {Array<string>}
+ */
+function joinForms(markup, items) {
+    if (!items || !items.length) return markup;
+    const before = new Map();
+    const after = [];
+    for (const { line, at } of items) {
+        if (at === null || at >= markup.length) {
+            after.push(line);
+            continue;
+        }
+        if (!before.has(at)) before.set(at, []);
+        before.get(at).push(line);
+    }
+    const out = [];
+    markup.forEach((html, i) => {
+        if (before.has(i)) out.push(...before.get(i));
+        out.push(html);
+    });
+    out.push(...after);
+    return out;
+}
+
+/**
+ * A `{tabKey: [line]}` map in its on-disk form: the markup under `tabs`, the
+ * data lines as plain objects under `wire`. Never puts a data line in `tabs`,
+ * which an older build would parse as markup.
+ * @param {Record<string, Array<string>>} tabs - Not mutated
+ * @returns {{tabs: Record<string, Array<string>>, wire: Record<string, Array<object>>|null}}
+ */
+function splitForDisk(tabs) {
+    const markup = {};
+    const wire = {};
+    for (const [key, list] of Object.entries(tabs || {})) {
+        if (!Array.isArray(list)) continue;
+        for (const line of list) {
+            if (typeof line !== 'string' || !line) continue;
+            if (isWireLine(line)) {
+                const entry = wireEntryOf(line);
+                // Its place among the markup, which is all a dateless stamp leaves to order it by; see `wireFrom`.
+                if (entry) (wire[key] = wire[key] || []).push({ ...entry, at: (markup[key] || []).length });
+                continue;
+            }
+            (markup[key] = markup[key] || []).push(line);
+        }
+    }
+    return { tabs: markup, wire: Object.keys(wire).length ? wire : null };
 }
 
 /**
@@ -1501,6 +2067,8 @@ class ChatHistoryPersistence {
         this.snapshot = null;
         this.enabled = false;
         this.writeTimer = null;
+        /** When the pending write timer fires; see {@link ChatHistoryPersistence#_scheduleWrite}. */
+        this.writeDueAt = 0;
         this.loadPromise = null;
         /** @type {Set<() => void>} Called once per successful read; see {@link ChatHistoryPersistence#onLoaded} */
         this.loadListeners = new Set();
@@ -1561,6 +2129,14 @@ class ChatHistoryPersistence {
         this.guildOverride = null;
         /** @type {Record<string, number>} Live allowances the shared records hold, as last read or written */
         this.sharedLive = {};
+        /**
+         * Whether the socket has said which guild this session's Guild lines belong to since the last login
+         * or reconnect: a login whose guild is this session's, or a roster naming the character's guild. Until
+         * it has, Guild lines from the socket are held in {@link ChatHistoryPersistence#guildWireHold}.
+         */
+        this.guildConfirmed = false;
+        /** @type {Record<string, Array<string>>|null} Guild data lines held until the guild is confirmed */
+        this.guildWireHold = null;
     }
 
     /**
@@ -1630,8 +2206,9 @@ class ChatHistoryPersistence {
         }
         // The character record's budget: its own tabs first, the oldest legacy lines giving way.
         const context = this.context || this._contextNow();
+        const own = groupByRecord(this.tabs, context)[context.charKey] || {};
         let total = 0;
-        for (const list of Object.values(groupByRecord(this.tabs, context)[context.charKey] || {})) {
+        for (const list of Object.values(own)) {
             for (const html of list) total += html.length;
         }
         for (const list of Object.values(this.legacy)) {
@@ -1676,10 +2253,16 @@ class ChatHistoryPersistence {
 
         const context = this.context;
         const guildKey = guildRecordKey(this.guildOverride);
-        if (!context) return false;
+        this.guildConfirmed = true;
+        if (!context) {
+            // No record context yet: the first read takes this guild, and so do the lines held for it.
+            this._releaseWireHold();
+            return false;
+        }
         if (context.guildKey === guildKey) {
             // The roster says the guild did not change: what was held back is this guild's.
             this._releaseQuarantine();
+            this._releaseWireHold();
             return false;
         }
         // Taken before the old guild's lines are: the working record holds nothing recorded since the
@@ -1730,8 +2313,45 @@ class ChatHistoryPersistence {
             this.dirtyTabs.add(tabKey);
             this.dirty = true;
         }
+        // Held since the last login because no guild was confirmed; the roster names it now.
+        this._releaseWireHold();
         if (this.dirty) this._scheduleWrite();
         return true;
+    }
+
+    /**
+     * A login or reconnect named the character's guild: Guild lines from the
+     * socket are this session's guild's only when it is the guild the records
+     * are for. Otherwise they are held until a roster says which guild it is.
+     * @param {string|number|null|undefined} guildId - The guild the `init_character_data` names
+     */
+    noteLoginGuild(guildId) {
+        if (!this.enabled) return;
+        const context = this.context || this._contextNow();
+        const key = guildId == null || guildId === '' ? null : guildRecordKey(guildId);
+        this.guildConfirmed = key !== null && key === context.guildKey;
+        if (this.guildConfirmed) this._releaseWireHold();
+    }
+
+    /** Put the Guild data lines held for want of a confirmed guild into the working record, for the guild now. */
+    _releaseWireHold() {
+        const held = this.guildWireHold;
+        this.guildWireHold = null;
+        if (!held) return;
+        let released = false;
+        for (const [tabKey, list] of Object.entries(held)) {
+            if (!list.length) continue;
+            if (!this.tabs) this.tabs = {};
+            if (!this.tabs[tabKey]) this.tabs[tabKey] = [];
+            for (const line of list) mergeMessage(this.tabs[tabKey], line);
+            this.tabs[tabKey] = orderByStamp(this.tabs[tabKey]);
+            this.dirtyTabs.add(tabKey);
+            released = true;
+        }
+        if (!released) return;
+        this.dirty = true;
+        this._capMemory();
+        this._scheduleWrite(WIRE_WRITE_DEBOUNCE_MS);
     }
 
     /**
@@ -1749,6 +2369,8 @@ class ChatHistoryPersistence {
      */
     beginGuildTransition() {
         if (!this.enabled || this.guildQuarantine) return;
+        // The guild may have changed: socket lines wait for the socket to say which it is now.
+        this.guildConfirmed = false;
         const ticket = captureOwner(this);
         this.guildQuarantine = {
             lines: {},
@@ -2013,6 +2635,9 @@ class ChatHistoryPersistence {
                     // the last session, which also recorded it live.
                     if (!this.tabs[key]) this.tabs[key] = [];
                     for (const html of list) mergeMessage(this.tabs[key], html);
+                    // A backlog recorded from the socket during the read holds lines older than ones on disk
+                    // (a tab nobody was looking at); appended, they would sit after newer history.
+                    this.tabs[key] = orderByStamp(this.tabs[key]);
                     if (!this.tabs[key].length) delete this.tabs[key];
                 }
                 this._capMemory();
@@ -2089,6 +2714,109 @@ class ChatHistoryPersistence {
     }
 
     /**
+     * Record lines straight off the socket, for every channel whether or not its
+     * tab is mounted; see "Lines no pane rendered" in the file header.
+     *
+     * Synchronous from the caller's receipt to the working record, so no switch
+     * can land in between; the caller checks the payload is this character's.
+     * Each entry goes under `tab2:ch:<chan>` and through the same quarantine,
+     * caps and routing as a rendered line. A guild backlog is taken only when
+     * `guildId` names the guild this session's records are for: a login's
+     * backlog belongs to the guild of that login, and this session may have
+     * moved on.
+     *
+     * @param {string} chan - The channel the entries are for
+     * @param {Array<*>} entries - `chat_message_received` messages or backlog entries
+     * @param {{guildId?: string|number|null}} [options] - The guild the entries came with, for a guild backlog
+     * @returns {number} How many lines the working record took in
+     */
+    recordWire(chan, entries, options = {}) {
+        if (!this.enabled || typeof chan !== 'string' || !Array.isArray(entries) || !entries.length) return 0;
+        const tabKey = `${TAB_KEY_PREFIX}ch:${chan}`;
+        if (tabScope(tabKey) === 'guild' && 'guildId' in options) {
+            const context = this.context || this._contextNow();
+            if (options.guildId == null || context.guildKey !== guildRecordKey(options.guildId)) return 0;
+        }
+        const lines = [];
+        for (const message of entries) {
+            const line = wireLineFrom(wireEntryFrom(message, chan));
+            if (line) lines.push(line);
+        }
+        if (!lines.length) return 0;
+
+        // A live Guild line while no guild is confirmed (a reconnect naming another guild, a pane that just
+        // replaced its backlog): held, never filed under a guild the socket has not named.
+        if (tabScope(tabKey) === 'guild' && !('guildId' in options) && !this.guildConfirmed) {
+            if (!this.guildWireHold) this.guildWireHold = {};
+            const held = this.guildWireHold[tabKey] || [];
+            let taken = 0;
+            for (const line of lines) if (mergeMessage(held, line) !== 'same') taken += 1;
+            const limit = MAX_MESSAGES_PER_TAB + MAX_LIVE_ALLOWANCE;
+            if (held.length > limit) held.splice(0, held.length - limit);
+            this.guildWireHold[tabKey] = held;
+            return taken;
+        }
+
+        const quarantined = this.guildQuarantine && tabScope(tabKey) === 'guild';
+        let list;
+        if (quarantined) {
+            const held = this.guildQuarantine.lines;
+            if (!held[tabKey]) held[tabKey] = [];
+            list = held[tabKey];
+        } else {
+            if (!this.tabs) this.tabs = {};
+            if (!this.tabs[tabKey]) this.tabs[tabKey] = [];
+            list = this.tabs[tabKey];
+        }
+        let taken = 0;
+        for (const line of lines) {
+            if (mergeMessage(list, line) !== 'same') taken += 1;
+        }
+        if (!taken) return 0;
+        // A backlog holds lines older than some already held; a restore draws the list in order.
+        const ordered = orderByStamp(list);
+        if (quarantined) {
+            this.guildQuarantine.lines[tabKey] = ordered;
+            return taken;
+        }
+        this.tabs[tabKey] = ordered;
+        this._capMemory();
+        this.dirtyTabs.add(tabKey);
+        this.dirty = true;
+        this._scheduleWrite(WIRE_WRITE_DEBOUNCE_MS);
+        // A record that no pane ever mounted for would otherwise never be read, and never written but at page close.
+        if (!this.loaded && !this.loadPromise) {
+            this.load().catch((error) => {
+                console.error('[ChatHistoryPersistence] Could not read chat history for socket lines:', error);
+            });
+        }
+        return taken;
+    }
+
+    /**
+     * The id of the data line a rendered line without one stands for, when
+     * exactly one in its tab matches it; see {@link counterpartIndex}. Lets the
+     * extender stamp the id on the live node, so a deletion finds it and the
+     * buffer drops the data line it was drawn from.
+     * @param {string} tabKey
+     * @param {string} html - The rendered line, as {@link serializeMessage} produced it
+     * @returns {string|null}
+     */
+    wireIdFor(tabKey, html) {
+        if (!this.enabled || !tabKey || typeof html !== 'string' || isWireLine(html)) return null;
+        if (extractStoredMessageId(html)) return null;
+        // Wherever a data line for the tab may be: the quarantine, the hold or the working record. An empty
+        // list in one says nothing about the others.
+        const places = [this.guildQuarantine?.lines[tabKey], this.guildWireHold?.[tabKey], this.tabs?.[tabKey]];
+        for (const list of places) {
+            if (!list || !list.some(isWireLine)) continue;
+            const at = counterpartIndex(list, html);
+            if (at >= 0 && isWireLine(list[at])) return extractStoredMessageId(list[at]);
+        }
+        return null;
+    }
+
+    /**
      * Write now if a write is waiting, and otherwise do nothing.
      *
      * For the moments the page or the socket is going away: the coalescing
@@ -2134,12 +2862,16 @@ class ChatHistoryPersistence {
      * Coalesce the burst of evictions a busy channel produces into one write.
      * Stands down until the first read has merged — `load()` reschedules.
      */
-    _scheduleWrite() {
-        if (this.writeTimer) return;
+    _scheduleWrite(delay = WRITE_DEBOUNCE_MS) {
+        const due = Date.now() + delay;
+        // A write already due sooner covers this one; a rendered line brings a slower socket-only write forward.
+        if (this.writeTimer && this.writeDueAt <= due) return;
+        if (this.writeTimer) clearTimeout(this.writeTimer);
+        this.writeDueAt = due;
         this.writeTimer = setTimeout(() => {
             this.writeTimer = null;
             if (this.loaded) this.flush();
-        }, WRITE_DEBOUNCE_MS);
+        }, delay);
     }
 
     /**
@@ -2208,6 +2940,8 @@ class ChatHistoryPersistence {
      */
     async _writeOwn(key, tabs, immediate) {
         try {
+            const disk = splitForDisk(tabs);
+            const legacy = this.legacy ? splitForDisk(this.legacy) : null;
             // `set` reports a refused write by resolving false, not by throwing.
             return (
                 (await storage.set(
@@ -2215,9 +2949,11 @@ class ChatHistoryPersistence {
                     {
                         v: RECORD_VERSION,
                         savedAt: Date.now(),
-                        tabs,
+                        tabs: disk.tabs,
+                        ...(disk.wire ? { wire: disk.wire } : {}),
                         live: liveForRecord(this.liveCounts, tabs),
-                        ...(this.legacy ? { legacy: this.legacy } : {}),
+                        ...(legacy ? { legacy: legacy.tabs } : {}),
+                        ...(legacy?.wire ? { legacyWire: legacy.wire } : {}),
                     },
                     CHAT_HISTORY_STORE,
                     immediate
@@ -2371,7 +3107,11 @@ class ChatHistoryPersistence {
      */
     _adopt(key, written, context) {
         Object.assign(this.sharedLive, liveFromRecord(written));
-        const stored = written && written.tabs && typeof written.tabs === 'object' ? written.tabs : {};
+        const stored = { ...(written && written.tabs && typeof written.tabs === 'object' ? written.tabs : {}) };
+        // The data lines it holds beside them, back in their places; the merge below folds the two forms.
+        for (const [tabKey, items] of Object.entries(wireFrom(written))) {
+            stored[tabKey] = joinForms(Array.isArray(stored[tabKey]) ? stored[tabKey] : [], items);
+        }
         const deleted = new Set(tombstonesFrom(written));
         const tabKeys = new Set([...Object.keys(stored), ...Object.keys(this.tabs)]);
         for (const tabKey of tabKeys) {
@@ -2464,16 +3204,19 @@ class ChatHistoryPersistence {
         applyCaps(tabs, perTab, live);
 
         try {
+            const disk = splitForDisk(tabs);
             return (
                 (await storage.set(
                     key,
                     {
                         v: RECORD_VERSION,
                         savedAt: Date.now(),
-                        tabs,
+                        tabs: disk.tabs,
+                        ...(disk.wire ? { wire: disk.wire } : {}),
                         live: liveForRecord(live, tabs),
                         // Not this path's to drop; only a load reads them.
                         ...(read.record?.legacy ? { legacy: read.record.legacy } : {}),
+                        ...(read.record?.legacyWire ? { legacyWire: read.record.legacyWire } : {}),
                         ...(read.record?.guildLegacy ? { guildLegacy: read.record.guildLegacy } : {}),
                     },
                     CHAT_HISTORY_STORE,
@@ -2548,6 +3291,8 @@ class ChatHistoryPersistence {
                 this._scheduleWrite();
             }
         }
+        const wireHeld = this.guildWireHold?.[tabKey];
+        if (wireHeld) this.guildWireHold[tabKey] = wireHeld.filter((html) => extractStoredMessageId(html) !== key);
         const quarantined = this.guildQuarantine?.lines[tabKey];
         if (quarantined) {
             this.guildQuarantine.lines[tabKey] = quarantined.filter((html) => extractStoredMessageId(html) !== key);
@@ -2608,6 +3353,7 @@ class ChatHistoryPersistence {
             clearTimeout(this.writeTimer);
             this.writeTimer = null;
         }
+        this.writeDueAt = 0;
         this.tabs = null;
         this.snapshot = null;
         this.loadPromise = null;
@@ -2625,6 +3371,8 @@ class ChatHistoryPersistence {
         this.heldGuildWrites = new Map();
         this.guildOverride = null;
         this.sharedLive = {};
+        this.guildConfirmed = false;
+        this.guildWireHold = null;
     }
 }
 

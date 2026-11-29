@@ -8,11 +8,12 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import domObserver from '../../core/dom-observer.js';
-import { formatKMB, isTwelveHourClock } from '../../utils/formatters.js';
+import { isTwelveHourClock } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { initVisualViewportTracking } from '../../utils/visual-viewport.js';
 import { chatBlockList } from './chat-block-list.js';
 import { ANNOUNCE_RE, KICK_RE, PARTY_RE, UPGRADE_RE, VALID_NAME_RE, getProfileLinkNames } from './chat-profile-link.js';
+import { resolveLink, resolveSystemMessage } from './chat-wire-line.js';
 
 const RELAY_CHANNEL = 'mwi-chat-relay';
 const SEND_CHANNEL = 'mwi-chat-send';
@@ -54,92 +55,6 @@ const CHANNELS = [
 ];
 
 const CHANNEL_NAME_MAP = Object.fromEntries(CHANNELS.map((c) => [c.hrid, c.name]));
-
-const SKILL_HRID_TO_NAME = {
-    '/skills/total_level': 'Total Level',
-    '/skills/milking': 'Milking',
-    '/skills/foraging': 'Foraging',
-    '/skills/woodcutting': 'Woodcutting',
-    '/skills/cheesesmithing': 'Cheesesmithing',
-    '/skills/crafting': 'Crafting',
-    '/skills/tailoring': 'Tailoring',
-    '/skills/cooking': 'Cooking',
-    '/skills/brewing': 'Brewing',
-    '/skills/alchemy': 'Alchemy',
-    '/skills/enhancing': 'Enhancing',
-    '/skills/stamina': 'Stamina',
-    '/skills/intelligence': 'Intelligence',
-    '/skills/attack': 'Attack',
-    '/skills/melee': 'Melee',
-    '/skills/defense': 'Defense',
-    '/skills/ranged': 'Ranged',
-    '/skills/magic': 'Magic',
-};
-
-/**
- * Resolve a system message with systemMetadata into a human-readable string.
- * @param {string} messageKey - e.g. "systemChatMessage.characterLeveledUp"
- * @param {Object} meta - Parsed systemMetadata
- * @returns {string|null} Rendered string, or null if unrecognized
- */
-function resolveSystemMessage(messageKey, meta) {
-    if (messageKey === 'systemChatMessage.characterLeveledUp') {
-        const skillName = SKILL_HRID_TO_NAME[meta.skillHrid] || meta.skillHrid.split('/').pop().replace(/_/g, ' ');
-        return `🎉 ${meta.name} reached ${skillName} ${meta.level}!`;
-    }
-    return null;
-}
-
-/**
- * Resolve a single linksMetadata link entry to a display string.
- * @param {Object} link
- * @returns {string}
- */
-function resolveLink(link) {
-    if (link.linkType === '/chat_link_types/market_listing') {
-        const itemDetails = dataManager.getItemDetails(link.itemHrid);
-        const itemName = itemDetails?.name || link.itemHrid.split('/').pop().replace(/_/g, ' ');
-        const enhancement = link.itemEnhancementLevel > 0 ? ` +${link.itemEnhancementLevel}` : '';
-        const count = link.itemCount > 1 ? ` ×${link.itemCount}` : '';
-        const price = formatKMB(link.price);
-        const side = link.isSell ? 'Sell' : 'Buy';
-        return `[${itemName}${enhancement}${count} @ ${price} ${side}]`;
-    }
-    if (link.linkType === '/chat_link_types/item') {
-        const itemDetails = dataManager.getItemDetails(link.itemHrid);
-        const itemName = itemDetails?.name || link.itemHrid.split('/').pop().replace(/_/g, ' ');
-        const enhancement = link.itemEnhancementLevel > 0 ? ` +${link.itemEnhancementLevel}` : '';
-        const count = link.itemCount > 1 ? ` ×${link.itemCount}` : '';
-        return `[${itemName}${enhancement}${count}]`;
-    }
-    if (link.linkType === '/chat_link_types/ability') {
-        const abilityDetails = dataManager.getInitClientData()?.abilityDetailMap?.[link.abilityHrid];
-        const abilityName = abilityDetails?.name || link.abilityHrid.split('/').pop().replace(/_/g, ' ');
-        return `[${abilityName} Lv.${link.abilityLevel}]`;
-    }
-    if (link.linkType === '/chat_link_types/skill') {
-        const skillName = SKILL_HRID_TO_NAME[link.skillHrid] || link.skillHrid.split('/').pop().replace(/_/g, ' ');
-        return `[${skillName} Lv.${link.skillLevel}]`;
-    }
-    if (link.linkType === '/chat_link_types/party') {
-        const actionDetails = dataManager.getActionDetails(link.partyActionHrid);
-        const zoneName = actionDetails?.name || link.partyActionHrid.split('/').pop().replace(/_/g, ' ');
-        const tier = ` T${link.partyDifficultyTier ?? 0}`;
-        return `[Party: ${zoneName}${tier}]`;
-    }
-    if (link.linkType === '/chat_link_types/collection') {
-        const itemDetails = dataManager.getItemDetails(link.itemHrid);
-        const itemName = itemDetails?.name || link.itemHrid.split('/').pop().replace(/_/g, ' ');
-        return `[Collection: ${itemName} ×${formatKMB(link.itemCount)}]`;
-    }
-    if (link.linkType === '/chat_link_types/bestiary') {
-        const monsterDetails = dataManager.getInitClientData()?.combatMonsterDetailMap?.[link.monsterHrid];
-        const monsterName = monsterDetails?.name || link.monsterHrid.split('/').pop().replace(/_/g, ' ');
-        return `[Bestiary: ${monsterName} ×${link.monsterCount}]`;
-    }
-    // Fallback: humanize the HRID
-    return `[${link.linkType.split('/').pop().replace(/_/g, ' ')}]`;
-}
 
 /**
  * Resolve a raw WebSocket message into a serializable relay object.

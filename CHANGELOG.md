@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Chat history keeps tabs you were not looking at
+
+Chat history now saves lines on every channel as they arrive, not only on the tab you have open, so Party, Trade and Guild keep their history after a game server restart empties the game's own backlog. Lines saved this way come back with their item, market, party and guild links drawn like the game's.
+
 ### Combat Sim Score stops crediting what Verify could not confirm
 
 When Verify finds an upgrade row not confirmed or worse on fresh seeds, its Score no longer counts the columns that verify covered, so the row drops in the table and the Score budget plan. The Score hover names the uncredited columns, and a later confirming verify restores them.
