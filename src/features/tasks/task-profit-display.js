@@ -3372,6 +3372,7 @@ class TaskProfitDisplay {
             if (!ratingData || ratingData.value === null) {
                 const warningText = ratingData?.error ? ' ⚠' : '';
                 ratingLine.style.color = config.COLOR_WARNING;
+                if (ratingData?.error) ratingLine.title = ratingData.error;
                 ratingLine.textContent = `⚡ --${warningText} ${ratingData?.unitLabel || ''}`.trim();
             } else {
                 const ratingValue = formatKMB(ratingData.value);

@@ -14,6 +14,8 @@ import { calculateDrinkRemainingSeconds, calculateQueueTimeSeconds } from '../..
 import { runningAction } from '../../utils/combat-actions.js';
 
 const SECONDS_PER_HOUR = 3600;
+const LOW_DRINK_SUPPLY_TITLE =
+    'Running low: less of this drink is left than your warning threshold (Settings: Drink timer: warning threshold).';
 /** The consumables sections the timer lives in, for the one-time scan at start-up */
 const CONTAINER_SELECTOR = [
     '[class*="GatheringProductionSkillPanel_consumablesContainer"]',
@@ -169,8 +171,10 @@ class DrinkTimer {
         const drinkParts = drinks.map(({ name, totalSeconds }) => {
             const color =
                 totalSeconds < SECONDS_PER_HOUR ? '#ef4444' : totalSeconds < thresholdSeconds ? '#f0a830' : '#9ca3af';
-            const prefix = totalSeconds < thresholdSeconds ? '⚠ ' : '';
-            return `<span style="color:${color};">${prefix}${name}: ${this._formatTime(totalSeconds)}</span>`;
+            const low = totalSeconds < thresholdSeconds;
+            const prefix = low ? '⚠ ' : '';
+            const titleAttr = low ? ` title="${LOW_DRINK_SUPPLY_TITLE}"` : '';
+            return `<span style="color:${color};"${titleAttr}>${prefix}${name}: ${this._formatTime(totalSeconds)}</span>`;
         });
         const drinkRow = document.createElement('div');
         drinkRow.innerHTML = drinkParts.join('<span style="color:#4b5563;"> · </span>');

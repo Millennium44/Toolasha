@@ -280,3 +280,27 @@ describe('drink timer updates', () => {
         expect(game.listeners.size).toBe(0);
     });
 });
+
+describe('drink timer low-supply mark', () => {
+    test('a drink under the warning threshold carries an explanation on its mark', () => {
+        drinkTimer.initialize();
+        const container = mountContainer();
+        observer.handlers.get('GatheringProductionSkillPanel_consumablesContainer')(container);
+
+        const span = [...container.querySelectorAll('.mwi-drink-timer span')].find((s) => s.textContent.includes('⚠'));
+        expect(span).toBeDefined();
+        expect(span.title).toMatch(/Running low/);
+        expect(span.title).toMatch(/warning threshold/);
+    });
+
+    test('a drink above the threshold has no mark and no title', () => {
+        calc.drinks = [{ itemHrid: '/items/wisdom_tea', name: 'Wisdom Tea', totalSeconds: 100 * 3600 }];
+        drinkTimer.initialize();
+        const container = mountContainer();
+        observer.handlers.get('GatheringProductionSkillPanel_consumablesContainer')(container);
+
+        const row = container.querySelector('.mwi-drink-timer');
+        expect(row.textContent).not.toContain('⚠');
+        expect(row.querySelector('[title]')).toBeNull();
+    });
+});

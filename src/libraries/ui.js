@@ -13,6 +13,7 @@ import combatLevelProgress from '../features/ui/combat-level-progress.js';
 import externalLinks from '../features/ui/external-links.js';
 import hideLabyrinthBadge from '../features/ui/hide-labyrinth-badge.js';
 import hideGuildBadge from '../features/ui/hide-guild-badge.js';
+import warningHoverTips from '../features/ui/warning-hover-tips.js';
 import panelSizeMemory from '../features/ui/panel-size-memory.js';
 import tabReorder from '../features/ui/tab-reorder.js';
 import draggableModals from '../features/ui/draggable-modals.js';
@@ -215,6 +216,7 @@ toolashaRoot.UI = {
     externalLinks,
     hideLabyrinthBadge,
     hideGuildBadge,
+    warningHoverTips,
     panelSizeMemory,
     tabReorder,
     draggableModals,

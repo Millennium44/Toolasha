@@ -2168,6 +2168,16 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            // Always on: no setting, it only adds a title where an element has none
+            key: 'warningHoverTips',
+            name: 'Warning Hover Tips',
+            category: 'UI',
+            module: UI.warningHoverTips,
+            customCheck: () => true,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'combatScale',
             name: 'Combat Panel Scale',
             category: 'UI',
