@@ -327,9 +327,9 @@ describe('the Lab Sim Verify controls', () => {
             topButton().click();
             await settle();
             const text = chips().map((c) => c.textContent);
-            expect(text[0]).toBe('✓ confirmed −0.84 ±0.21 attempts');
+            expect(text[0]).toBe('✓ confirmed −0.84 ±0.50 attempts (95%)');
             expect(text[1]).toContain('not confirmed');
-            expect(text[2]).toBe('✗ worse +0.50 ±0.10 attempts');
+            expect(text[2]).toBe('✗ worse +0.50 ±0.24 attempts (95%)');
             expect(statusText()).toContain('1 confirmed, 1 not confirmed, 1 worse of 3');
 
             const errorChip = verifyChipHtml({ verdict: 'error', error: 'boom' });
@@ -743,6 +743,8 @@ describe('the Lab Sim Verify controls', () => {
             await settle();
             const text = orderEl().textContent;
             expect(text).toContain('Confirmed on fresh seeds');
+            // The note prints the 95% bound (t 2.365 for 8 seeds x 0.2), not one standard error
+            expect(text).toMatch(/Confirmed on fresh seeds: [^(]*\([^)]*±0\.47 attempts \(95%\)\)/);
             expect(text).toContain('best confirmed −0.9 attempts');
             expect(orderEl().querySelector('[data-verify-chip="confirmed"]')).not.toBeNull();
         });
@@ -1058,7 +1060,7 @@ describe('the Lab Sim Verify controls', () => {
             const call = verify.triggerCalls[0];
             expect(call.result.verifyContext.kind).toBe('lab');
             const text = triggerEl().textContent;
-            expect(text).toContain('✓ confirmed −0.62 ±0.20 attempts');
+            expect(text).toContain('✓ confirmed −0.62 ±0.47 attempts (95%)');
             expect(text).toContain('basis: recommended changes');
             expect(text).toContain('Baseline 3.20 → tuned 2.58');
         });
