@@ -11,7 +11,7 @@
  * missing field must read as "no data point here", never a fabricated zero.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BUTTON_LOOK } from '../../utils/game-look.js';
 
 vi.mock('../../core/config.js', () => ({
@@ -503,5 +503,66 @@ describe('a button promoted to the selected look hovers to the selected look', (
         bars.click();
         expect(fills(gaps)).toEqual({ hover: QUIET.hover, rest: QUIET.rest });
         expect(fills(bars)).toEqual({ hover: QUIET.hover, rest: QUIET.rest });
+    });
+});
+
+describe('the rate divides by the span its change covers', () => {
+    const HOUR = 3_600_000;
+    const NOW = Date.parse('2026-11-28T12:00:00Z');
+    const marked = (step) => ({
+        changes: [{ id: 'networth_includeLabyrinthTokens', from: false, to: true }],
+        step,
+        unseparated: [],
+        raw: step,
+    });
+    const live = (total) => ({ totalNetworth: total, excluded: { total: 0 } });
+    const statsText = () => document.getElementById('mwi-nw-chart-stats').textContent;
+    const stat = (prefix) =>
+        [...document.querySelectorAll('#mwi-nw-chart-stats span')].find((s) => s.textContent.startsWith(prefix));
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(NOW);
+        networthHistoryChart.networthFeature = null;
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        networthHistoryChart.networthFeature = null;
+    });
+
+    // First reading 23.2 h ago, last reading 50 minutes ago: hourly snapshots leave the last one stale
+    const stale = (extra = {}) => [
+        { t: NOW - 23.2 * HOUR, total: 1_000_000_000, nonExcluded: 1_000_000_000 },
+        { t: NOW - 12 * HOUR, total: 1_050_000_000, nonExcluded: 1_050_000_000, ...extra },
+        { t: NOW - (50 / 60) * HOUR, total: 1_100_000_000, nonExcluded: 1_100_000_000 },
+    ];
+
+    test('with live data the rate runs first reading to now, and the hover says that span', async () => {
+        getHistory.mockReturnValue(stale());
+        networthHistoryChart.networthFeature = { currentData: live(1_232_000_000) };
+        await networthHistoryChart.openModal();
+        // +232M over 23.2 h = 10M/hr (over first-to-last-reading, 22.35 h, it would read 10.38M)
+        expect(statsText()).toContain('+232.00M');
+        expect(statsText()).toContain('+10.00M/hr');
+        expect(stat('Rate:').title).toBe('Since the first reading in this range, 23.2 h ago');
+        expect(stat('Last ').title).toContain('23.2 h ago');
+    });
+
+    test('without live data the rate runs first reading to last reading', async () => {
+        getHistory.mockReturnValue(stale());
+        await networthHistoryChart.openModal();
+        // +100M over 22.3667 h
+        expect(statsText()).toContain('+100.00M');
+        expect(statsText()).toContain('+4.47M/hr');
+        expect(stat('Rate:').title).toBe('Since the first reading in this range, 22.4 h ago');
+    });
+
+    test('a marked step leaves the change and the rate by the same amount, over the same span', async () => {
+        getHistory.mockReturnValue(stale({ marker: marked(100_000_000) }));
+        networthHistoryChart.networthFeature = { currentData: live(1_232_000_000) };
+        await networthHistoryChart.openModal();
+        // (232M - 100M step) = +132M, over 23.2 h = 5.69M/hr
+        expect(statsText()).toContain('+132.00M');
+        expect(statsText()).toContain('+5.69M/hr');
     });
 });
