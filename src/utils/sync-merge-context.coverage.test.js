@@ -228,6 +228,29 @@ const FIXTURES = {
         listing(190000000 + n, t)
     ),
 
+    'Queue snapshots': {
+        store: 'queueSnapshots',
+        key: `queueSnapshot_${CHAR}`,
+        a: {
+            characterId: CHAR,
+            characterName: 'Tester',
+            timestamp: EARLIER,
+            actions: [{ actionHrid: '/actions/milking/cow', maxCount: 10, currentCount: 2, hasMaxCount: true }],
+            totalQueueSeconds: 600,
+            hasInfiniteAction: false,
+            hasUnknownAction: false,
+        },
+        b: {
+            characterId: CHAR,
+            characterName: 'Tester',
+            timestamp: LATER,
+            actions: [{ actionHrid: '/actions/foraging/farmland', maxCount: null, currentCount: 0, isInfinite: true }],
+            totalQueueSeconds: 0,
+            hasInfiniteAction: true,
+            hasUnknownAction: false,
+        },
+    },
+
     'Inventory reservations': {
         store: 'settings',
         key: `inventoryReservationLedger_${CHAR}`,
