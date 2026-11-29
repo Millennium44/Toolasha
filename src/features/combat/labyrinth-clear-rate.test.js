@@ -7739,6 +7739,9 @@ describe('labyrinth toolbar placement above the header', () => {
 
 describe('the game header keeps one arrangement whatever the toolbar shows', () => {
     let panel;
+    let tabStrip;
+    let tabPanel;
+    let activeRun;
     let header;
     let left;
     let entries;
@@ -7751,8 +7754,10 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         panel = document.createElement('div');
         panel.className = 'LabyrinthPanel_labyrinthPanel__fixture';
         header = document.createElement('div');
+        header.className = 'LabyrinthPanel_chargeDisplay__fixture';
         header.style.display = 'flex';
         left = document.createElement('div');
+        left.className = 'LabyrinthPanel_chargeLeft__fixture';
         entries = document.createElement('div');
         entries.textContent = '4 / 5 Entries';
         maxPath = document.createElement('div');
@@ -7767,14 +7772,35 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         column = document.createElement('div');
         grid = document.createElement('div');
         column.append(grid);
-        panel.append(header, column);
+        // The game's real nesting: the tab strip and the tab panels are siblings inside the tabs component
+        const tabsContainer = document.createElement('div');
+        tabsContainer.className = 'LabyrinthPanel_tabsComponentContainer__fixture';
+        const tabsComponent = document.createElement('div');
+        tabsComponent.className = 'TabsComponent_tabsComponent__fixture';
+        tabStrip = document.createElement('div');
+        tabStrip.className = 'TabsComponent_tabsContainer__fixture';
+        const panels = document.createElement('div');
+        panels.className = 'TabsComponent_tabPanelsContainer__fixture';
+        tabPanel = document.createElement('div');
+        tabPanel.className = 'TabPanel_tabPanel__fixture';
+        const labTab = document.createElement('div');
+        labTab.className = 'LabyrinthPanel_labyrinthTab__fixture';
+        activeRun = document.createElement('div');
+        activeRun.className = 'LabyrinthPanel_activeRun__fixture';
+        activeRun.append(header, column);
+        labTab.append(activeRun);
+        tabPanel.append(labTab);
+        panels.append(tabPanel);
+        tabsComponent.append(tabStrip, panels);
+        tabsContainer.append(tabsComponent);
+        panel.append(tabsContainer);
         document.body.appendChild(panel);
         vi.spyOn(labyrinthClearRate, 'findRoomGridParent').mockReturnValue(grid);
         labyrinthClearRate.roomData = [[null, null]];
         labyrinthClearRate._tileControlsCollapsed = false;
     };
     const shape = () => [
-        [...panel.children].map((c) => c.className || c.tagName),
+        [...activeRun.children].map((c) => c.className || c.tagName),
         [...left.children].map((c) => c.textContent),
         left.className,
         header.children.length,
@@ -7795,9 +7821,14 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         build();
         labyrinthClearRate.injectTileControls();
         const bar = document.querySelector('.mwi-labyrinth-tile-controls');
-        expect(panel.firstElementChild).toBe(bar);
+        // Inside the Labyrinth tab's panel, right before the charge display; never above the tab strip
+        expect(bar.parentElement).toBe(activeRun);
+        expect(tabPanel.contains(bar)).toBe(true);
+        expect(activeRun.firstElementChild).toBe(bar);
         expect(bar.nextElementSibling).toBe(header);
         expect(header.nextElementSibling).toBe(column);
+        expect(panel.firstElementChild.className).toBe('LabyrinthPanel_tabsComponentContainer__fixture');
+        expect(panel.querySelectorAll(':scope > .mwi-labyrinth-tile-controls')).toHaveLength(0);
         // Entries then Max Path, one under the other, in the row that holds only those two
         expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
         expect(header.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
@@ -7824,19 +7855,21 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
             apply();
             expect(shape()).toEqual(first);
             expect(document.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
-            expect(panel.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+            expect(activeRun.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+            expect(tabPanel.contains(activeRun.firstElementChild)).toBe(true);
+            expect(tabStrip.nextElementSibling.contains(activeRun.firstElementChild)).toBe(true);
         }
         // The class is ours alone and goes with the toolbar's layout
         labyrinthClearRate._detachTileControlsLayout();
         labyrinthClearRate._detachTileControlsLayout = null;
-        expect(left.className).toBe('');
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
     });
 
     test('a header row that also holds the Next Entry readout is not turned into a column', () => {
         build({ nextEntryInLeft: true });
         labyrinthClearRate.injectTileControls();
-        expect(left.className).toBe('');
-        expect(panel.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        expect(activeRun.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
     });
 
     test('the summary line is a fixed one-line row ahead of the progress bar, never over it', () => {

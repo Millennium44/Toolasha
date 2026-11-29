@@ -3343,7 +3343,7 @@ class LabyrinthClearRate {
         if (!gridParent || !gridParent.parentElement) return;
 
         const host = this.findEntriesRowHost(gridParent);
-        // The toolbar is always its own row at the top of the panel, above the game's header (Entries, Max Path,
+        // The toolbar is always its own row at the top of the Labyrinth tab, above the game's header (Entries, Max Path,
         // Next Entry) whatever the width, so the header never rearranges around it
         const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
         const top = this.findHeaderTop(panelRoot, host);
@@ -4753,10 +4753,23 @@ class LabyrinthClearRate {
      * @returns {Element|null}
      */
     findHeaderTop(panelRoot, host) {
-        if (!panelRoot || !host || host === panelRoot || !panelRoot.contains(host)) return null;
+        if (!panelRoot) return null;
+        // The game's charge display (Entries, Max Path, Next Entry) sits inside the Labyrinth tab's content: the
+        // toolbar goes right before it, so it shows on that tab only and never above the tab strip
+        const display = panelRoot.querySelector('[class*="LabyrinthPanel_chargeDisplay__"]');
+        if (display?.parentElement) return display;
+        if (!host || host === panelRoot || !panelRoot.contains(host)) return null;
+        // Fallback: the topmost ancestor of the header row that is still inside the tab's content
+        const tabContent = /LabyrinthPanel_labyrinthTab|TabPanel_|TabsComponent_/;
         let node = host;
-        while (node.parentElement && node.parentElement !== panelRoot) node = node.parentElement;
-        return node.parentElement === panelRoot ? node : null;
+        while (
+            node.parentElement &&
+            node.parentElement !== panelRoot &&
+            !tabContent.test(node.parentElement.className)
+        ) {
+            node = node.parentElement;
+        }
+        return node.parentElement ? node : null;
     }
 
     /**
