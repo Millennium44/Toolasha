@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth Next draws the route first, and the panel holds still
+
+Pressing Next before Path now draws the route instead of asking you to press Path; the next press takes the first step. Entries, Max Path and Next Entry now stack on the left with the lab tools beside them, the tile board moves up into any free space beside the header, and the buttons and status line keep a fixed size, so nothing shifts as labels change.
+
 ### Chat box works out sums on Tab
 
 Type a sum such as 12*350k in the chat box and press Tab to replace it with the answer; end it with = to keep the sum and add the answer. Plain text and lone numbers leave Tab alone, and nothing is ever sent for you. Idea from Ranged Way Idle by AlphB.
