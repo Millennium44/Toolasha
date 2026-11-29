@@ -568,7 +568,8 @@ describe('queue snapshot', () => {
             ];
             await flush();
             const written = game.stored.queueSnapshot_char1.timestamp;
-            game.actions[0].currentCount = 40;
+            // Six 10 s actions in the minute: the count moves at the rate the projection assumed, so the end holds
+            game.actions[0].currentCount = 7;
             await vi.advanceTimersByTimeAsync(60_000);
             expect(game.stored.queueSnapshot_char1.timestamp).toBe(written);
         });
@@ -683,6 +684,20 @@ describe('queue snapshot', () => {
                 game.stats = { totalEfficiency: 0, actionTime: 11 };
                 await vi.advanceTimersByTimeAsync(60_000);
                 expect(game.stored.queueSnapshot_char1.timestamp).toBe(first);
+            });
+
+            test('a speed-up that brings the end well forward is a new reading', async () => {
+                game.actions = counted(0);
+                game.dmHandlers.character_initialized({});
+                await flush();
+                const first = game.stored.queueSnapshot_char1;
+                expect(first.totalQueueSeconds).toBe(1000);
+
+                // Same queue, twice as fast: the end moves about eight minutes earlier, not ordinary jitter
+                game.stats = { totalEfficiency: 0, actionTime: 5 };
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(first.timestamp);
+                expect(game.stored.queueSnapshot_char1.totalQueueSeconds).toBe(500);
             });
         });
 

@@ -68,13 +68,14 @@ function shapeOf(snapshot) {
     ]);
 }
 
-/** How much later a queue's projected end may move before the same-shaped queue counts as restarted */
+/** How far a queue's projected end may move, either way, before the same-shaped queue counts as changed */
 const RESTART_TOLERANCE_MS = 60_000;
 
 /**
  * Whether a queue of the same shape is further from done than the held one was: a counted action
- * cancelled and queued again with the same goal (a count that went down), or an end that moved later
- * by more than the tolerance (a buff ending, a restart that kept its count). An ordinary tick, where the
+ * cancelled and queued again with the same goal (a count that went down), or an end that moved by more
+ * than the tolerance either way (a buff ending or starting, new gear, a restart that kept its count), so
+ * another tab never shows an overstated or understated time left for up to an hour. An ordinary tick, where the
  * count rises and the end holds, and rate jitter inside the tolerance, are not restarts.
  * @param {Object} held
  * @param {Object} snapshot
@@ -91,7 +92,7 @@ function restartedSince(held, snapshot) {
     if (!(Number(held.totalQueueSeconds) > 0) || !(Number(snapshot.totalQueueSeconds) > 0)) return false;
     const heldEnd = held.timestamp + (Number(held.totalQueueSeconds) || 0) * 1000;
     const end = snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000;
-    return end > heldEnd + RESTART_TOLERANCE_MS;
+    return Math.abs(end - heldEnd) > RESTART_TOLERANCE_MS;
 }
 
 class QueueSnapshot {
