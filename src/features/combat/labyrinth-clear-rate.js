@@ -209,6 +209,12 @@ const BEACON_COUNT_TITLE =
     'new floor starts back there';
 /** Width of the step buttons, so a changing label never moves the controls beside them */
 const STEP_BUTTON_WIDTH_PX = 126;
+/** Fixed widths of the toolbar's other buttons whose label changes, for the same reason (bold 11 px text) */
+const PATH_BUTTON_WIDTH_PX = 116; // "Path (waiting...)"
+const CALC_BUTTON_WIDTH_PX = 92; // "Cancel 64/64"
+const TOGGLE_BUTTON_WIDTH_PX = 88; // "▸ Labyrinth" / "▾ Labyrinth"
+/** Held by every fixed-width button: the label is cut with an ellipsis, never wrapped or grown */
+const FIXED_BUTTON_STYLE = 'box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; text-align:center; ';
 /** The Next button's background by the step it will press */
 const NEXT_STEP_COLORS = {
     route: '#2e8b57',
@@ -3481,7 +3487,9 @@ class LabyrinthClearRate {
         pathButton.title =
             'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches';
         pathButton.style.cssText =
-            'min-width:44px; padding:0 10px; height:20px; border:0; border-radius:5px; background:#8e5bd8; ' +
+            // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
+            `width:${PATH_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 6px; height:20px; border:0; ` +
+            'border-radius:5px; background:#8e5bd8; ' +
             'color:#fff; font-size:11px; font-weight:700; line-height:1; white-space:nowrap; cursor:pointer;';
         pathButton.addEventListener('click', () => this.runPathCalculation());
 
@@ -3665,12 +3673,20 @@ class LabyrinthClearRate {
         const status = document.createElement('span');
         status.className = `${TILE_CONTROLS_CLASS}-status`;
         status.style.cssText =
-            'display:none; flex:1 1 100%; width:0; min-width:100%; min-height:13px; line-height:13px; ' +
-            'font-size:10px; color:#9ab0d8; ' +
-            (isMobileMode()
-                ? 'overflow-wrap:anywhere;'
-                : 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;');
-        status.dataset.reserve = isMobileMode() ? '' : '1';
+            'display:none; flex:1 1 100%; width:0; min-width:100%; height:13px; line-height:13px; ' +
+            'font-size:10px; color:#9ab0d8; box-sizing:border-box; white-space:nowrap; overflow:hidden; ' +
+            'text-overflow:ellipsis;';
+        // One line high in every state, so a longer summary never wraps or moves the map. The whole text is in the
+        // hover; a phone cannot hover, so a tap opens it out to its full height and a second tap folds it back.
+        status.dataset.reserve = '1';
+        status.addEventListener('click', () => {
+            if (!isMobileMode()) return;
+            const open = status.dataset.open !== '1';
+            status.dataset.open = open ? '1' : '';
+            status.style.whiteSpace = open ? 'normal' : 'nowrap';
+            status.style.height = open ? 'auto' : '13px';
+            status.style.overflowWrap = open ? 'anywhere' : '';
+        });
         container.appendChild(status);
 
         const track = document.createElement('div');
@@ -3696,7 +3712,8 @@ class LabyrinthClearRate {
         const toggle = document.createElement('button');
         toggle.className = `${TILE_CONTROLS_CLASS}-toggle`;
         toggle.style.cssText =
-            'flex:0 0 auto; padding:0 8px; height:20px; border:0; border-radius:5px; background:rgba(120,134,160,0.85); ' +
+            `width:${TOGGLE_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 8px; height:20px; border:0; ` +
+            'border-radius:5px; background:rgba(120,134,160,0.85); ' +
             'color:#fff; font-size:11px; font-weight:700; line-height:1; white-space:nowrap; cursor:pointer;';
         if (this._tileControlsCollapsed === undefined) this._tileControlsCollapsed = isMobileMode();
 
@@ -3711,7 +3728,8 @@ class LabyrinthClearRate {
         const calcButton = document.createElement('button');
         calcButton.className = `${TILE_CONTROLS_CLASS}-button`;
         calcButton.style.cssText =
-            'flex:0 0 auto; padding:0 8px; height:20px; border:0; border-radius:5px; background:#3a88ff; ' +
+            `width:${CALC_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 8px; height:20px; border:0; ` +
+            'border-radius:5px; background:#3a88ff; ' +
             'color:#fff; font-size:11px; font-weight:700; line-height:1; white-space:nowrap; cursor:pointer;';
         // Mid-run the same button is the Cancel, so the press that started a
         // long uncapped calculation is the press that stops it
@@ -4356,6 +4374,14 @@ class LabyrinthClearRate {
             this.planExitBeacons();
             return;
         }
+        if (!d.kind && ['no-plan', 'stale'].includes(d.code)) {
+            // No usable route yet: draw it, exactly as the Path button does (same function, same settings). The
+            // press ends there, so the player sees the route before the next press acts on it. When pathing finds
+            // no route its own status line says so.
+            await this.runPathCalculation();
+            this.refreshStepButtons();
+            return;
+        }
         if (!d.kind) {
             this.setTileStatus(d.reason, !['done', 'queued', 'nothing-needed'].includes(d.code));
             return;
@@ -4447,6 +4473,10 @@ class LabyrinthClearRate {
                 const descent = this.descentStep();
                 if (descent) return descent;
             }
+            // Next draws the route itself, so the hover says so rather than sending the player to Path
+            none.reason = String(none.reason ?? '')
+                .replace('Press Path first to draw a route', 'Press to draw the route first')
+                .replace('press Path again', 'press to draw it again');
             none = this.withDescentHint(none);
         }
         return none;
@@ -4815,7 +4845,8 @@ class LabyrinthClearRate {
         const running = !!this.tileCalcRunning;
         // With auto-calc on there is nothing for a manual press to add, and a
         // cancelled auto pass would just be re-triggered by the next re-render
-        btn.style.display = config.getSetting('labyrinthAutoCalcTiles') && !running ? 'none' : '';
+        // Hidden, not removed: the button comes and goes with every auto run, and its room stays so nothing moves
+        btn.style.visibility = config.getSetting('labyrinthAutoCalcTiles') && !running ? 'hidden' : '';
         btn.disabled = false;
         btn.style.opacity = '1';
         if (running) {

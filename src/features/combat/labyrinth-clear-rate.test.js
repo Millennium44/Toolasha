@@ -4111,7 +4111,7 @@ describe('refreshRoomDataFromLive', () => {
 describe('one calculate button, however often the strip is injected', () => {
     const strips = () => document.querySelectorAll('.mwi-labyrinth-tile-controls');
     const calcButtons = () => document.querySelectorAll('.mwi-labyrinth-tile-controls-button');
-    const visibleCalcButtons = () => Array.from(calcButtons()).filter((b) => b.style.display !== 'none');
+    const visibleCalcButtons = () => Array.from(calcButtons()).filter((b) => b.style.visibility !== 'hidden');
 
     /** A grid the strip can attach itself above */
     function buildGrid(side = 2) {
@@ -8244,7 +8244,7 @@ describe('labyrinth toolbar layout', () => {
             // Path, then Next; Beacons, then Beacon
             expect(next[0].previousElementSibling).toBe(q('path-button'));
             expect(beacon[0].previousElementSibling).toBe(q('beacon-button'));
-            expect(next[0].title).toContain('Press Path first');
+            expect(next[0].title).toContain('Press to draw the route first');
             expect(next[0].textContent).toMatch(/^Next ▸/);
             expect(beacon[0].title).toContain('Press Beacons first');
             // The two buttons it replaced are gone, and one left by an older build is removed
@@ -8287,6 +8287,89 @@ describe('labyrinth toolbar layout', () => {
             flip(false);
             expect(sw.textContent).toBe('Step buttons: off');
             configMock.setSetting.mockReset();
+        });
+
+        test('the toolbar holds its layout: fixed-size buttons and a one-line status in every state', () => {
+            flip(true);
+            labyrinthClearRate.injectTileControls();
+            const fixed = (el) => ({
+                width: el.style.width,
+                flex: el.style.flex,
+                boxSizing: el.style.boxSizing,
+                overflow: el.style.overflow,
+                textOverflow: el.style.textOverflow,
+                whiteSpace: el.style.whiteSpace,
+            });
+            const next = document.querySelector('.mwi-labyrinth-step-next');
+            const beacon = document.querySelector('.mwi-labyrinth-step-beacon');
+            const path = q('path-button');
+            const calc = q('button');
+            const toggle = q('toggle');
+            const status = q('status');
+            const all = () => [next, beacon, path, calc, toggle].map(fixed);
+            const before = all();
+            for (const f of before) {
+                expect(f.width).toMatch(/^\d+px$/);
+                expect(f.boxSizing).toBe('border-box');
+                expect(f.overflow).toBe('hidden');
+                expect(f.textOverflow).toBe('ellipsis');
+                expect(f.whiteSpace).toBe('nowrap');
+                expect(f.flex).toMatch(/^0 0 auto/);
+            }
+            const labels = new Set();
+            const note = () => {
+                labels.add(`${next.textContent}|${beacon.textContent}|${path.textContent}|${calc.textContent}`);
+                expect(all()).toEqual(before);
+                expect(status.style.height).toBe('13px');
+                expect(status.style.whiteSpace).toBe('nowrap');
+            };
+            note();
+            // Next and Beacon labels as plans come and go
+            labyrinthClearRate._beaconPlanCells = { fills: [], centers: [{ idx: 1, later: true, watch: [] }] };
+            note();
+            labyrinthClearRate.clearBeaconOverlays();
+            note();
+            labyrinthClearRate.currentFloor = 4;
+            labyrinthClearRate.storeShroudStepPlan(8, [10], [10, 20]);
+            note();
+            // Path: running, waiting, idle
+            labyrinthClearRate.setPathButtonRunning(true);
+            expect(path.textContent).toBe('Pathing...');
+            note();
+            labyrinthClearRate.setPathButtonRunning(false);
+            labyrinthClearRate._pathQueued = true;
+            labyrinthClearRate.setPathButtonRunning(false);
+            expect(path.textContent).toBe('Path (waiting...)');
+            note();
+            labyrinthClearRate._pathQueued = false;
+            labyrinthClearRate.setPathButtonRunning(false);
+            // Calc: running with progress, idle, hidden by auto-calc (kept in place, not removed)
+            labyrinthClearRate.tileCalcRunning = true;
+            labyrinthClearRate.syncTileCalcButton(64, 64);
+            expect(calc.textContent).toBe('Cancel 64/64');
+            note();
+            labyrinthClearRate.tileCalcRunning = false;
+            labyrinthClearRate.syncTileCalcButton();
+            note();
+            configMock.getSetting.mockImplementation((key) => key === 'labyrinthAutoCalcTiles');
+            labyrinthClearRate.syncTileCalcButton();
+            expect(calc.style.visibility).toBe('hidden');
+            expect(calc.style.display).not.toBe('none');
+            note();
+            // Collapsing swaps the toggle's glyph and the Calc label
+            q('toggle').click();
+            note();
+            q('toggle').click();
+            // A long or short summary never changes the line's height
+            labyrinthClearRate.setTileStatus('x'.repeat(400));
+            note();
+            labyrinthClearRate.setTileStatus('');
+            note();
+            // The labels really did change across those states
+            expect(labels.size).toBeGreaterThan(4);
+            // The whole text stays reachable in the hover
+            labyrinthClearRate.setTileStatus('Shrouded room 2,1');
+            expect(status.title).toBe('Shrouded room 2,1');
         });
 
         test('drawing or clearing a plan redraws the label without a click', () => {

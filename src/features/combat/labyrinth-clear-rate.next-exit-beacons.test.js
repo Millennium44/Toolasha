@@ -798,7 +798,7 @@ describe('Next offers the descent once the exit is cleared', () => {
         expect(next.kind).toBeNull();
         expect(next.label).toBe('Next ▸');
         expect(next.reason).toBe(
-            'Press Path first to draw a route. 3 treasure rooms are still unvisited and forfeited if you descend. ' +
+            'Press to draw the route first. 3 treasure rooms are still unvisited and forfeited if you descend. ' +
                 "The game's orange Next Floor tile descends early."
         );
         expect(next.reason).toContain('orange Next Floor tile descends early');
@@ -809,7 +809,7 @@ describe('Next offers the descent once the exit is cleared', () => {
         delete lab.remainingTreasureRooms;
         const next = labyrinthClearRate.describeNextStep();
         expect(next.kind).toBeNull();
-        expect(next.reason).toBe("Press Path first to draw a route. The game's orange Next Floor tile descends early.");
+        expect(next.reason).toBe("Press to draw the route first. The game's orange Next Floor tile descends early.");
     });
 
     test('stale plan, exit cleared: descent only with 0 treasure rooms left', () => {
@@ -928,6 +928,105 @@ describe('Next offers the descent once the exit is cleared', () => {
         const next = labyrinthClearRate.describeNextStep();
         expect(next.kind).not.toBe('descend');
         expect(next.code).toBe('stale');
+    });
+
+    describe('Next with no route drawn draws it first, as Path does', () => {
+        let runPathSpy;
+        let nextBtn;
+        let statusEl;
+        const settleAll = async () => {
+            await Promise.resolve();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        /** The real toolbar anchors, then the real Next button the stepper adds beside Path */
+        const mountToolbar = () => {
+            for (const suffix of ['path-button', 'beacon-button']) {
+                const anchor = document.createElement('button');
+                anchor.className = `mwi-labyrinth-tile-controls-${suffix}`;
+                document.body.appendChild(anchor);
+            }
+            statusEl = document.createElement('div');
+            statusEl.className = 'mwi-labyrinth-tile-controls-status';
+            document.body.appendChild(statusEl);
+            labyrinthClearRate.syncStepButtons();
+            nextBtn = document.querySelector('.mwi-labyrinth-step-next');
+            labyrinthClearRate.refreshStepButtons();
+        };
+
+        beforeEach(() => {
+            mount({ cleared: [0], remaining: 3 });
+            mountToolbar();
+            runPathSpy = vi.spyOn(labyrinthClearRate, 'runPathCalculation').mockImplementation(async () => {
+                plan(4, [1, 2, 3, 7, 11, 15]);
+            });
+        });
+        afterEach(() => {
+            vi.restoreAllMocks();
+            document
+                .querySelectorAll('[class^="mwi-labyrinth-tile-controls"], .mwi-labyrinth-step-next')
+                .forEach((el) => el.remove());
+            document.querySelector('.mwi-labyrinth-step-beacon')?.remove();
+            labyrinthClearRate.disposeStepper();
+            labyrinthClearRate._shroudStepPlan = null;
+        });
+
+        test('no plan: pressing the real Next button runs Path once, sends nothing to the game, then shows a step', async () => {
+            expect(nextBtn.title).toContain('Press to draw the route first');
+            const press = vi.spyOn(labyrinthClearRate.getStepper(), 'press');
+            const { panel } = mount({ cleared: [0], remaining: 3 });
+            labyrinthClearRate.refreshStepButtons();
+            nextBtn.click();
+            await settleAll();
+            expect(runPathSpy).toHaveBeenCalledTimes(1);
+            expect(press).not.toHaveBeenCalled();
+            expect(panel.props.updateLabyrinthPathHandler).not.toHaveBeenCalled();
+            expect(tileClick).not.toHaveBeenCalled();
+            expect(nextBtn.textContent).toBe('Next ▸ queue 2,1');
+        });
+
+        test('a plan for another floor (stale) is redrawn the same way', async () => {
+            plan(5, [1, 2, 24], 24);
+            labyrinthClearRate._shroudStepPlan.floor = 2;
+            labyrinthClearRate.refreshStepButtons();
+            expect(labyrinthClearRate.describeNextStep().code).toBe('stale');
+            nextBtn.click();
+            await settleAll();
+            expect(runPathSpy).toHaveBeenCalledTimes(1);
+            expect(nextBtn.textContent).toBe('Next ▸ queue 2,1');
+        });
+
+        test('with a plan drawn, Next presses the step as before and does not run Path', async () => {
+            plan(4, [1, 2, 3, 7, 11, 15]);
+            labyrinthClearRate.refreshStepButtons();
+            const press = vi.spyOn(labyrinthClearRate.getStepper(), 'press').mockResolvedValue(undefined);
+            nextBtn.click();
+            await settleAll();
+            expect(runPathSpy).not.toHaveBeenCalled();
+            expect(press).toHaveBeenCalledWith('route');
+        });
+
+        test('pathing that finds no route leaves the Path message and still sends nothing', async () => {
+            runPathSpy.mockImplementation(async () => {
+                labyrinthClearRate.setTileStatus('No route to the exit');
+            });
+            const press = vi.spyOn(labyrinthClearRate.getStepper(), 'press');
+            nextBtn.click();
+            await settleAll();
+            expect(runPathSpy).toHaveBeenCalledTimes(1);
+            expect(statusEl.textContent).toBe('No route to the exit');
+            expect(press).not.toHaveBeenCalled();
+            expect(nextBtn.dataset.stepAction).toBe('none');
+        });
+
+        test('the descent offer still wins when no plan is drawn and no chests are left', async () => {
+            lab.remainingTreasureRooms = 0;
+            mount({ cleared: DONE_4X4, remaining: 0 });
+            labyrinthClearRate.refreshStepButtons();
+            nextBtn.click();
+            await settleAll();
+            expect(runPathSpy).not.toHaveBeenCalled();
+        });
     });
 
     describe('the descent dialog going away', () => {
