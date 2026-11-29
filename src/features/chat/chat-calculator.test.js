@@ -6,6 +6,7 @@
 
 import { describe, test, expect, afterEach, beforeEach } from 'vitest';
 import calculatorFeature, { evaluateExpression, calculate, formatResult } from './chat-calculator.js';
+import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
 
 const value = (text) => evaluateExpression(text)?.value ?? null;
 
@@ -39,6 +40,19 @@ describe('evaluateExpression', () => {
         expect(value('1,50+1')).toBe(2.5);
         expect(value('1,5000+1')).toBe(2.5);
         expect(value('1.2.3+1')).toBe(null);
+    });
+
+    test('results are written in the game locale, so they read back the same in the next sum', () => {
+        localStorage.setItem('i18nextLng', 'de');
+        _resetGameNumberSeparators();
+        try {
+            expect(formatResult(1234)).toBe('1.234');
+            expect(value(formatResult(1234) + '+1')).toBe(1235);
+            expect(value(formatResult(1234.5) + '+0,5')).toBe(1235);
+        } finally {
+            localStorage.removeItem('i18nextLng');
+            _resetGameNumberSeparators();
+        }
     });
 
     test('negative numbers and whitespace', () => {

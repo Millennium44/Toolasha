@@ -186,8 +186,15 @@ export function evaluateExpression(text) {
  */
 export function formatResult(value) {
     const clean = Number(value.toPrecision(12));
-    if (Number.isInteger(clean)) return formatWithSeparator(clean);
-    const text = formatWithSeparator(clean);
+    // The game's locale, the same one parseOperand reads separators by, so a result typed into the next sum
+    // reads back as the same number even when the browser's own locale groups differently.
+    let text;
+    try {
+        text = new Intl.NumberFormat(gameNumberSeparators().locale, { maximumFractionDigits: 3 }).format(clean);
+    } catch {
+        text = formatWithSeparator(clean);
+    }
+    if (Number.isInteger(clean)) return text;
     // A real but tiny value would round to a misleading 0 at three decimals
     return /^-?0$/.test(text) ? String(clean) : text;
 }

@@ -314,8 +314,11 @@ class QueueLengthEstimator {
         // from this same side's listings (a sell queue from the asks, a buy queue from the bids). Null,
         // never 0, when the book is too thin or has no time span to measure.
         let fillSeconds = null;
-        if (config.getSetting('market_showQueueFillTime') && listings.length >= MIN_LISTINGS_FOR_FILL_TIME) {
-            const seconds = estimateFillSeconds(listings, 0);
+        // Only the listings at the displayed price: the count, the threshold and the time span all describe
+        // that queue, and a worse-priced listing from weeks ago says nothing about how fast it arrives.
+        const atTopPrice = listings.filter((listing) => listing.price === topPrice);
+        if (config.getSetting('market_showQueueFillTime') && atTopPrice.length >= MIN_LISTINGS_FOR_FILL_TIME) {
+            const seconds = estimateFillSeconds(atTopPrice, 0);
             if (Number.isFinite(seconds) && seconds > 0) {
                 fillSeconds = seconds;
             }

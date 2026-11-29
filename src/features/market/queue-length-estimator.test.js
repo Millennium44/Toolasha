@@ -572,4 +572,17 @@ describe('estimated fill time after the queue length', () => {
         const stack = [...level(6, 4, 60 * MIN), askListing(120, 50, new Date(NOW).toISOString())];
         expect(show(stack).textContent).toBe('24 (~1h)');
     });
+
+    test('worse-priced listings neither pass the threshold nor stretch the time span', () => {
+        // One order at the best price, four worse ones, the oldest a month back: no rate at that price
+        const old = new Date(NOW - 31 * 86400_000).toISOString();
+        const book = [
+            askListing(100, 1, new Date(NOW).toISOString()),
+            askListing(110, 1, old),
+            askListing(120, 1, old),
+            askListing(130, 1, old),
+            askListing(140, 1, old),
+        ];
+        expect(show(book).textContent).toBe('1');
+    });
 });
