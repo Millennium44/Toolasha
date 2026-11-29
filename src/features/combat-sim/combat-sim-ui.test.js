@@ -17688,6 +17688,15 @@ describe('verifying close calls on fresh seeds', () => {
             expect(section().textContent).toContain('Confirmed on fresh seeds');
         });
 
+        test('the confirmed note prints the 95% range (1.96 standard errors), the band the rows show', async () => {
+            draw([orderRow('A → B', { profit: 900 })]);
+            mocks.verifyImpl = answer({});
+            await verifyOrders();
+            // The engine's standard error is 120 (the chip beside the row prints it as the figure it measured)
+            expect(section().textContent).toContain('+640 ±235 (95%)');
+            expect(section().textContent).not.toContain('+640 ±120.');
+        });
+
         test('with nothing confirmed the summary says so', async () => {
             draw([orderRow('A → B', { profit: 900 }), orderRow('C → D', { profit: 800 })]);
             mocks.verifyImpl = answer({ 'Order: A → B': 'not-confirmed', 'Order: C → D': 'worse' });

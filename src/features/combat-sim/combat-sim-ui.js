@@ -18452,7 +18452,7 @@ class CombatSimUI {
             summary = `best confirmed: ${nameOf(top.r)}${verifyStopped ? ' (verify stopped)' : ''}`;
             verifyNote = note(
                 `Confirmed on fresh seeds: ${escapeAttribute(nameOf(top.r))} ` +
-                    `${formatVerifyFigure(v.mean, v.unit)} ±${formatVerifyFigure(v.se, v.unit, { signed: false })}. ` +
+                    `${formatVerifyFigure(v.mean, v.unit)} ±${formatVerifyFigure(SIGNIFICANCE_Z * v.se, v.unit, { signed: false })} (95%). ` +
                     `Free to apply: set it in the game.`,
                 '#8bc34a'
             );
