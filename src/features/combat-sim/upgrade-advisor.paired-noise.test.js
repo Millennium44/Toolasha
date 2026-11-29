@@ -33,10 +33,12 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () 
 const {
     PAIRED_MIN_CHUNKS,
     PAIRED_MIN_DEATHS,
+    PAIRED_SPREAD_FLOOR,
     SIGNIFICANCE_Z,
     chunkProfits,
     computeDeltas,
     computeMetrics,
+    pairedSpread,
     rateDeltaNoisePct,
     significantDeltas,
     tInflation,
@@ -147,6 +149,19 @@ function measure(a, b) {
     return { deltas, noise, significantBy };
 }
 
+/**
+ * The variance of a run's summed residuals and its degrees of freedom, worked by hand: the sum of squares plus twice
+ * the neighbor products (unbiased for independent residuals), held at 0.36 of batch means, with floor(n/2) - 1 df
+ */
+function spreadByHand(residuals) {
+    const n = residuals.length;
+    const squares = residuals.reduce((s, e) => s + e * e, 0);
+    let neighbors = 0;
+    for (let i = 1; i < n; i++) neighbors += residuals[i] * residuals[i - 1];
+    const corrected = ((n * n) / ((n - 1) * (n - 2))) * (squares + 2 * neighbors);
+    return { variance: Math.max(corrected, 0.36 * (n / (n - 1)) * squares), df: Math.floor(n / 2) - 1 };
+}
+
 describe('two runs that fought the same fights', () => {
     const base = runOf(wobbly(50));
     // An XP-only change (a house room that does not touch combat): every chunk's experience is a fixed multiple
@@ -175,7 +190,7 @@ describe('two runs that fought the same fights', () => {
 });
 
 describe('two runs that went separate ways', () => {
-    test('the error is the spread of the chunk differences over the root of their number', () => {
+    test('the error is the spread of the chunk differences, neighbors included, over the root of their number', () => {
         const a = runOf(wobbly(50));
         const b = runOf(wobbly(50, { shift: 2, scale: 1.01 }));
         const noise = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
@@ -185,8 +200,8 @@ describe('two runs that went separate ways', () => {
         const xb = b.timeChunks.map((c) => c.damage[P]);
         const sa = xa.reduce((s, v) => s + v, 0);
         const ratio = xb.reduce((s, v) => s + v, 0) / sa;
-        const squares = xa.reduce((s, v, i) => s + (xb[i] - ratio * v) ** 2, 0);
-        const expected = (Math.sqrt((50 / 49) * squares) / sa) * 100 * tInflation(49);
+        const { variance, df } = spreadByHand(xa.map((v, i) => xb[i] - ratio * v));
+        const expected = (Math.sqrt(variance) / sa) * 100 * tInflation(df);
         expect(noise.dps).toBeCloseTo(expected, 10);
         expect(noise.pairedBy.dps).toBe(true);
     });
@@ -209,11 +224,11 @@ describe('two runs that went separate ways', () => {
         expect(profitA[0]).toBe(a.timeChunks[0].deaths[RAT] * 100 - a.timeChunks[0].consumables[P][CAKE] * 50);
         const diffs = profitB.map((p, i) => p - profitA[i]);
         const whole = diffs.reduce((s, d) => s + d, 0);
-        const squares = diffs.reduce((s, d) => s + (d - whole / 50) ** 2, 0);
+        const { variance, df } = spreadByHand(diffs.map((d) => d - whole / 50));
         const base = metricsOf(a);
         const scale = profitScale({ profit: base.profitPerHour, revenue: base.revenuePerHour, cost: base.costPerHour });
-        const goldPerHour = Math.sqrt((50 / 49) * squares) / 50;
-        expect(noise.profit).toBeCloseTo((goldPerHour / scale) * 100 * tInflation(49), 10);
+        const goldPerHour = Math.sqrt(variance) / 50;
+        expect(noise.profit).toBeCloseTo((goldPerHour / scale) * 100 * tInflation(df), 10);
         expect(noise.pairedBy.profit).toBe(true);
     });
 
@@ -331,6 +346,51 @@ describe('a dungeon run', () => {
         expect(perCompletion).toBeCloseTo(5 * (10_000 - 3000), 6);
         expect(profits[1]).toBeCloseTo(perCompletion * run.timeChunks[1].dungeons, 6);
         expect(profits.reduce((s, p) => s + p, 0)).toBeCloseTo(metrics.profitPerHour * 20, 4);
+    });
+});
+
+describe('an event that crosses a chunk boundary in one run and not the other', () => {
+    /**
+     * Two runs whose XP differs only by kills landing on the other side of a boundary: chunk i of the candidate
+     * gains s_i and gives back s_(i-1), so the swings cancel from the run's total except the last.
+     */
+    function straddled(count) {
+        const swing = (i) => (i < 0 ? 0 : 25 * (((i * 7) % 5) - 2));
+        const a = runOf(Array.from({ length: count }, () => ({ xp: 500 })));
+        const b = runOf(Array.from({ length: count }, (_, i) => ({ xp: 500 + swing(i) - swing(i - 1) })));
+        return { a, b };
+    }
+
+    test('is not counted as error twice: the neighbor products put the cancellation back', () => {
+        const { a, b } = straddled(20);
+        const noise = rateDeltaNoisePct(a, b, P, pairedOptions(a, b));
+        const xa = a.timeChunks.map((c) => c.xp[P]);
+        const xb = b.timeChunks.map((c) => c.xp[P]);
+        const sa = xa.reduce((s, v) => s + v, 0);
+        const ratio = xb.reduce((s, v) => s + v, 0) / sa;
+        const residuals = xa.map((v, i) => xb[i] - ratio * v);
+        const squares = residuals.reduce((s, e) => s + e * e, 0);
+        const batchMeans = (Math.sqrt((20 / 19) * squares) / sa) * 100 * tInflation(19);
+        // Batch means read every swing as error; the total moved by one swing at most
+        expect(noise.xp).toBeLessThan(0.7 * batchMeans);
+        const { variance, df } = spreadByHand(residuals);
+        expect(noise.xp).toBeCloseTo((Math.sqrt(variance) / sa) * 100 * tInflation(df), 10);
+    });
+
+    test('never below the floor: a correction estimated from the same chunks cannot take the error to nothing', () => {
+        // Strictly alternating residuals: the neighbor products cancel the squares entirely
+        const residuals = Array.from({ length: 20 }, (_, i) => (i % 2 ? -30 : 30));
+        const batchMeans = (20 / 19) * residuals.reduce((s, e) => s + e * e, 0);
+        expect(pairedSpread(residuals).variance).toBeCloseTo(PAIRED_SPREAD_FLOOR * batchMeans, 9);
+        expect(pairedSpread(residuals).df).toBe(9);
+    });
+
+    test('neighbors that move together widen the error, and the same fights stay exactly 0', () => {
+        // Residuals in runs of four (+ + + + - - - - ...): positively correlated neighbors
+        const residuals = Array.from({ length: 20 }, (_, i) => (Math.floor(i / 4) % 2 ? -30 : 30));
+        const batchMeans = (20 / 19) * residuals.reduce((s, e) => s + e * e, 0);
+        expect(pairedSpread(residuals).variance).toBeGreaterThan(1.5 * batchMeans);
+        expect(pairedSpread(Array(50).fill(0))).toEqual({ variance: 0, df: 24 });
     });
 });
 

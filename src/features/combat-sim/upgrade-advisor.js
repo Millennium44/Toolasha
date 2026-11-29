@@ -6965,7 +6965,7 @@ export function rateDeltaNoisePct(baselineResult, upgradedResult, playerHrid, pa
     return pairedDeltaNoise(baselineResult, upgradedResult, playerHrid, paired, independent);
 }
 
-/** Fewest chunk pairs whose spread is trusted as an error bar (9 degrees of freedom; see `tInflation`) */
+/** Fewest chunk pairs whose spread is trusted as an error bar (4 degrees of freedom; see `pairedSpread`) */
 export const PAIRED_MIN_CHUNKS = 10;
 
 /**
@@ -7019,9 +7019,45 @@ export function pairedTimeChunks(baselineResult, upgradedResult) {
 }
 
 /**
- * Batch-means error of a ratio of two totals, in percent: the delta `(ΣC/ΣB − 1)` of a metric summed over paired
- * chunks. Each chunk's residual `c − R·b` (R the run ratio) has mean zero, so their sum of squares, corrected for
- * the one fitted ratio, is the variance of `ΣC − R·ΣB`; divided by ΣB it is the error of R. A residual that is
+ * Least share of the batch-means variance the neighbor correction in {@link pairedSpread} may leave: the corrected
+ * error is never under 0.6 of the uncorrected one. The correction is estimated from the same handful of chunks it
+ * corrects, and with no floor one replicate in five to ten came out far too narrow (coverage 76-84% on 5 h runs).
+ */
+export const PAIRED_SPREAD_FLOOR = 0.36;
+
+/**
+ * The variance of the sum of a run's per-chunk paired residuals, and the degrees of freedom of that estimate.
+ *
+ * Batch means (the sum of squares) takes the chunks as independent. They are not quite: an event that lands just
+ * before a boundary in one run and just after it in the other (a kill, its XP and drops, a dungeon clear) is +1 in
+ * one chunk and -1 in the next. That swing inflates each chunk's residual and cancels from the run's total, so the
+ * sum of squares overstated the error, by up to 1.9x for XP on 15-minute chunks (scripts/calibrate-paired-noise.mjs;
+ * the residuals' lag-1 autocorrelation was -0.12 to -0.29 there). The neighbor products put the cancellation back:
+ * `Σe² + 2·Σe_i·e_(i+1)` is the variance of the total when chunks two apart are independent, scaled by
+ * `n² / ((n−1)(n−2))` so it is unbiased for independent residuals around one fitted ratio. A positive lag-1
+ * correlation widens the error the same way. The estimate is held at {@link PAIRED_SPREAD_FLOOR} of the batch-means
+ * one, and its noisier neighbor term gets half the degrees of freedom (`⌊n/2⌋ − 1`), so the 95% range stays at or
+ * above 90% coverage in every calibrated scenario. All-zero residuals (the same fights) are a variance of 0.
+ * @param {Array<number>} residuals - Per chunk, in order
+ * @returns {{variance: number, df: number}}
+ */
+export function pairedSpread(residuals) {
+    const n = residuals.length;
+    let squares = 0;
+    let neighbors = 0;
+    for (let i = 0; i < n; i++) {
+        squares += residuals[i] ** 2;
+        if (i > 0) neighbors += residuals[i] * residuals[i - 1];
+    }
+    const batchMeans = (n / (n - 1)) * squares;
+    const corrected = ((n * n) / ((n - 1) * (n - 2))) * (squares + 2 * neighbors);
+    return { variance: Math.max(corrected, PAIRED_SPREAD_FLOOR * batchMeans), df: Math.floor(n / 2) - 1 };
+}
+
+/**
+ * Paired error of a ratio of two totals, in percent: the delta `(ΣC/ΣB − 1)` of a metric summed over paired
+ * chunks. Each chunk's residual `c − R·b` (R the run ratio) has mean zero, and the variance of their sum (see
+ * {@link pairedSpread}) is the variance of `ΣC − R·ΣB`; divided by ΣB it is the error of R. A residual that is
  * zero in every chunk (the two runs identical, or one a fixed multiple of the other) is an error of exactly zero.
  * @param {Array<[Object, Object]>} pairs - From {@link pairedTimeChunks}
  * @param {Function} read - Chunk → its tally of the metric
@@ -7039,10 +7075,8 @@ function ratioNoisePct(pairs, read) {
     });
     if (!(sumB > 0)) return null;
     const ratio = sumC / sumB;
-    let squares = 0;
-    for (const [vb, vc] of values) squares += (vc - ratio * vb) ** 2;
-    const n = values.length;
-    return (Math.sqrt((n / (n - 1)) * squares) / sumB) * 100 * tInflation(n - 1);
+    const { variance, df } = pairedSpread(values.map(([vb, vc]) => vc - ratio * vb));
+    return (Math.sqrt(variance) / sumB) * 100 * tInflation(df);
 }
 
 /**
@@ -7123,7 +7157,7 @@ function sameTally(a, b) {
  *   count test, and their error becomes the count test's own (√(a+b) deaths, in percent of the baseline's), so the
  *   ± printed beside them is the one the verdict used. Runs whose every window dealt the same damage, met the same
  *   encounters and lost the same units fought the same fights: their deaths error is 0.
- * - Each error carries {@link tInflation} for the windows it was estimated from.
+ * - Each error carries {@link tInflation} for the degrees of freedom of its estimate ({@link pairedSpread}).
  *
  * A metric that cannot be measured (too few or misaligned chunks, a zero baseline, chunks that do not price to the
  * run's profit) keeps its independent error, and `pairedBy[metric]` says which were measured.
@@ -7194,18 +7228,14 @@ export function pairedDeltaNoise(baselineResult, upgradedResult, playerHrid, pai
         const totalTime = pairs.reduce((sum, [b]) => sum + Number(b.t), 0);
         const diffs = pairs.map((_, i) => profitsB[i] - profitsA[i]);
         const whole = diffs.reduce((sum, d) => sum + d, 0);
-        let squares = 0;
-        pairs.forEach(([b], i) => {
-            squares += (diffs[i] - (Number(b.t) / totalTime) * whole) ** 2;
-        });
-        const n = pairs.length;
-        const goldPerHour = Math.sqrt((n / (n - 1)) * squares) / (totalTime / (3600 * 1e9));
+        const { variance, df } = pairedSpread(pairs.map(([b], i) => diffs[i] - (Number(b.t) / totalTime) * whole));
+        const goldPerHour = Math.sqrt(variance) / (totalTime / (3600 * 1e9));
         const scale = profitScale({
             profit: base?.profitPerHour,
             revenue: base?.revenuePerHour,
             cost: base?.costPerHour,
         });
-        if (scale > 0) take('profit', (goldPerHour / scale) * 100 * tInflation(n - 1));
+        if (scale > 0) take('profit', (goldPerHour / scale) * 100 * tInflation(df));
     }
     return noise;
 }

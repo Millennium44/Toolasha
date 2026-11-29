@@ -8,8 +8,8 @@
  * off, `deriveSeed(seed, 0)`, the result cloned as a worker's postMessage clones it), and reports per metric:
  * - the empirical sd of the delta across replicates;
  * - the mean paired error (one SE, as stored in `noise`; the printed ± is SIGNIFICANCE_Z x it);
- * - their ratio (the stored error carries Student's t for n-1 df, so a calibrated ratio is `tInflation(n-1)`, about
- *   1.025 at 50 chunks and 1.07 at 20, not 1.00);
+ * - their ratio (the stored error carries Student's t for the df of its estimate, floor(n/2)-1 (`pairedSpread`), so a
+ *   calibrated ratio is that t factor, about 1.05 at 50 chunks and 1.15 at 20, not 1.00);
  * - coverage: the share of replicates whose delta lies within its own printed 95% ± of the mean delta (target 95%),
  *   with a Wilson 95% interval;
  * - the spread (CV) of the error across replicates, and the mean lag-1 autocorrelation of the per-chunk paired
@@ -514,6 +514,7 @@ function replicate(name, index, hours) {
             noise: noise[key],
             paired: Boolean(noise.pairedBy?.[key]),
             lag1: residuals[key] ? lag1(residuals[key]) : null,
+            residuals: residuals[key] || null,
         };
     }
     return row;
@@ -590,7 +591,7 @@ function summarize(rows) {
         const unpriced = [...new Set(group.flatMap((r) => r.unpriced))];
         if (unpriced.length) info += `; UNPRICED ${unpriced.join(', ')}`;
         lines.push(info);
-        const expected = first.chunks > 1 ? tInflation(first.chunks - 1) : NaN;
+        const expected = first.chunks > 3 ? tInflation(Math.floor(first.chunks / 2) - 1) : NaN;
         lines.push(
             `  metric      paired  meanΔ%   empSD%  meanSE%  SE/emp (calibrated ${fixed(expected, 3, 0)})  SE cv  coverage [95% CI]     lag1 r`
         );
