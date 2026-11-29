@@ -49,7 +49,12 @@ class QueueAlerts {
         if (!config.getSetting('notifications_otherCharacterIdle')) return;
 
         this.running = true;
-        this.timers.registerInterval(setInterval(() => this.check(), CHECK_INTERVAL_MS));
+        this.timers.registerInterval(
+            setInterval(async () => {
+                await queueSnapshot.refresh();
+                this.check();
+            }, CHECK_INTERVAL_MS)
+        );
 
         // Once immediately: an alt that ran out while the page was closed is
         // exactly the thing worth being told about on the way back in

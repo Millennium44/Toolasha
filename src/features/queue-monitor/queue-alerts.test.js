@@ -26,7 +26,12 @@ vi.mock('../notifications/notification-service.js', () => ({
 }));
 
 vi.mock('./queue-snapshot.js', () => ({
-    default: { getOtherCharacterSnapshots: () => game.snapshots },
+    default: {
+        getOtherCharacterSnapshots: () => game.snapshots,
+        refresh: async () => {
+            game.refreshes = (game.refreshes || 0) + 1;
+        },
+    },
 }));
 
 const { default: queueAlerts } = await import('./queue-alerts.js');
@@ -137,5 +142,16 @@ describe('queue alerts', () => {
 
         expect(game.notified).toHaveLength(1);
         queueAlerts.disable();
+    });
+
+    test('each poll re-reads the stored snapshots before judging them', async () => {
+        vi.useFakeTimers();
+        game.refreshes = 0;
+        queueAlerts.initialize();
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(game.refreshes).toBe(1);
+        queueAlerts.disable();
+        vi.useRealTimers();
     });
 });

@@ -68,7 +68,13 @@ class QueueMonitorUI {
         this._updateDisplay();
 
         // Refresh display periodically
-        this.timers.registerInterval(setInterval(() => this._updateDisplay(), UPDATE_INTERVAL));
+        this.timers.registerInterval(
+            setInterval(async () => {
+                // Other tabs write their own character's entry as they play; pick those up first
+                await queueSnapshot.refresh();
+                this._updateDisplay();
+            }, UPDATE_INTERVAL)
+        );
 
         // Also refresh when switching characters (new snapshot available after re-init)
         this._boundOnInit = () => {

@@ -61,7 +61,7 @@ vi.mock('../../utils/panel-z-index.js', () => ({
     unregisterFloatingPanel: () => {},
     bringPanelToFront: () => {},
 }));
-vi.mock('./queue-snapshot.js', () => ({ default: { getOtherCharacterSnapshots: () => [] } }));
+vi.mock('./queue-snapshot.js', () => ({ default: { getOtherCharacterSnapshots: () => [], refresh: async () => {} } }));
 
 const queueMonitorUI = (await import('./queue-monitor-ui.js')).default;
 

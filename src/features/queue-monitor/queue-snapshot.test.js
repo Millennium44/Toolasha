@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     currentCharacterId: 'char1',
@@ -12,11 +12,19 @@ const game = vi.hoisted(() => ({
     stored: {},
     dmHandlers: {},
     calls: [],
+    currentName: 'Me',
+    switching: false,
+    teardown: [],
+    updateFails: false,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => game.currentCharacterId,
+        getCurrentCharacterName: () => game.currentName,
+        get isCharacterSwitching() {
+            return game.switching;
+        },
         getCurrentActions: () => game.actions,
         getSkills: () => game.skills,
         getEquipment: () => game.equipment,
@@ -35,6 +43,18 @@ vi.mock('../../core/storage.js', () => ({
         set: (key, value, _storeName) => {
             game.stored[key] = value;
             if (!game.storedKeys.includes(key)) game.storedKeys.push(key);
+        },
+        update: async (key, mutate) => {
+            if (game.updateFails) return null;
+            const next = mutate(game.stored[key]);
+            if (next === undefined) return { written: false, value: game.stored[key] };
+            game.stored[key] = next;
+            if (!game.storedKeys.includes(key)) game.storedKeys.push(key);
+            return { written: true, value: next };
+        },
+        onBeforeTeardown: (listener) => {
+            game.teardown.push(listener);
+            return () => {};
         },
         get: async (key) => game.stored[key],
         getAllKeys: async () => game.storedKeys,
@@ -71,6 +91,18 @@ describe('queue snapshot', () => {
         game.calls = [];
         queueSnapshot.snapshots = new Map();
         queueSnapshot._boundOnSwitching = null;
+        queueSnapshot._boundOnQueueChange = null;
+        queueSnapshot._boundOnInit = null;
+        queueSnapshot._unsubscribeTeardown = null;
+        queueSnapshot._cancelRecord();
+        game.currentName = 'Me';
+        game.switching = false;
+        game.teardown = [];
+        game.updateFails = false;
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     test('a finite action estimates remaining seconds from stats and remaining count', async () => {
@@ -457,6 +489,165 @@ describe('queue snapshot', () => {
         await Promise.resolve();
 
         expect(queueSnapshot._boundOnSwitching).toBe(firstHandler);
+    });
+
+    describe('each tab records its own character', () => {
+        const queued = (hrid = '/actions/milking/basic') => [
+            { actionHrid: hrid, isDone: false, hasMaxCount: false, maxCount: 0, currentCount: 0 },
+        ];
+        const flush = async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+        };
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(1_000_000);
+            game.actionDetails['/actions/milking/basic'] = { name: 'Basic Milking' };
+            game.actions = queued();
+            queueSnapshot.initialize();
+        });
+
+        test('a queue change writes the current character after the debounce, bursts coalesced', async () => {
+            game.dmHandlers.actions_updated({});
+            await vi.advanceTimersByTimeAsync(2000);
+            game.dmHandlers.actions_updated({});
+            await vi.advanceTimersByTimeAsync(4000);
+            expect(game.stored.queueSnapshot_char1).toBeUndefined();
+
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(game.stored.queueSnapshot_char1).toMatchObject({
+                characterId: 'char1',
+                characterName: 'Me',
+                hasInfiniteAction: true,
+            });
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(1_000_000 + 7000);
+        });
+
+        test('login records a running queue but not an empty one', async () => {
+            game.dmHandlers.character_initialized({});
+            await flush();
+            expect(game.stored.queueSnapshot_char1).toBeDefined();
+
+            game.stored = {};
+            game.storedKeys = [];
+            queueSnapshot.snapshots = new Map();
+            game.actions = [];
+            game.dmHandlers.character_initialized({});
+            await flush();
+            expect(game.stored.queueSnapshot_char1).toBeUndefined();
+        });
+
+        test('closing the page writes at once, from the teardown listener', async () => {
+            expect(game.teardown).toHaveLength(1);
+            game.teardown[0]('pagehide');
+            await Promise.resolve();
+            expect(game.stored.queueSnapshot_char1).toMatchObject({ characterId: 'char1' });
+        });
+
+        test('a newer stored entry from another tab is never replaced by an older write', async () => {
+            game.stored.queueSnapshot_char1 = {
+                characterId: 'char1',
+                characterName: 'Me',
+                timestamp: 5_000_000,
+                actions: [{ actionName: 'Other tab', isInfinite: true }],
+                totalQueueSeconds: 0,
+                hasInfiniteAction: true,
+            };
+            game.dmHandlers.actions_updated({});
+            await flush();
+
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(5_000_000);
+            expect(queueSnapshot.getSnapshot('char1').timestamp).toBe(5_000_000);
+        });
+
+        test('an older stored entry never replaces a newer one in memory on refresh', async () => {
+            queueSnapshot.snapshots.set('char2', { characterId: 'char2', timestamp: 900, actions: [{}] });
+            game.stored.queueSnapshot_char2 = { characterId: 'char2', timestamp: 100, actions: [] };
+            game.storedKeys = ['queueSnapshot_char2'];
+            await queueSnapshot.refresh();
+            expect(queueSnapshot.getSnapshot('char2').timestamp).toBe(900);
+
+            game.stored.queueSnapshot_char2 = { characterId: 'char2', timestamp: 2000, actions: [] };
+            await queueSnapshot.refresh();
+            expect(queueSnapshot.getSnapshot('char2').timestamp).toBe(2000);
+        });
+
+        test("another tab's write shows up in getOtherCharacterSnapshots after a refresh", async () => {
+            expect(queueSnapshot.getOtherCharacterSnapshots()).toEqual([]);
+            game.stored.queueSnapshot_char2 = {
+                characterId: 'char2',
+                characterName: 'Alt',
+                timestamp: Date.now(),
+                actions: [{}],
+                totalQueueSeconds: 0,
+            };
+            game.storedKeys = ['queueSnapshot_char2'];
+            await queueSnapshot.refresh();
+            expect(queueSnapshot.getOtherCharacterSnapshots().map((x) => x.characterId)).toEqual(['char2']);
+        });
+
+        test('a switch mid-debounce writes the departing character only, nothing for the arriving one', async () => {
+            game.dmHandlers.actions_updated({});
+            await vi.advanceTimersByTimeAsync(2000);
+
+            await game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Me', newId: 'char2' });
+            game.currentCharacterId = 'char2';
+            game.currentName = 'Alt';
+            game.actions = queued('/actions/milking/other');
+            await flush();
+
+            expect(Object.keys(game.stored)).toEqual(['queueSnapshot_char1']);
+            expect(game.stored.queueSnapshot_char1.characterName).toBe('Me');
+        });
+
+        test('a timer that fires after the character changed writes nothing for either', async () => {
+            game.dmHandlers.actions_updated({});
+            game.currentCharacterId = 'char2';
+            await flush();
+            expect(game.stored).toEqual({});
+        });
+
+        test('nothing is written while a switch is in progress', async () => {
+            game.switching = true;
+            game.dmHandlers.actions_updated({});
+            await flush();
+            game.teardown[0]('pagehide');
+            await Promise.resolve();
+            expect(game.stored).toEqual({});
+        });
+
+        test('a queue that empties is recorded, but empty over empty keeps the earlier time', async () => {
+            game.dmHandlers.actions_updated({});
+            await flush();
+            game.actions = [];
+            game.dmHandlers.actions_updated({});
+            await flush();
+            const emptied = game.stored.queueSnapshot_char1;
+            expect(emptied.actions).toEqual([]);
+
+            game.dmHandlers.actions_updated({});
+            await flush();
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(emptied.timestamp);
+        });
+
+        test('a failed storage write leaves the in-memory entry and does not throw', async () => {
+            game.updateFails = true;
+            game.dmHandlers.actions_updated({});
+            await flush();
+            expect(queueSnapshot.getSnapshot('char1')).not.toBeNull();
+            expect(game.stored.queueSnapshot_char1).toBeUndefined();
+        });
+
+        test('recording survives disable() and is registered once across re-initialize', async () => {
+            queueSnapshot.disable();
+            const handler = queueSnapshot._boundOnQueueChange;
+            queueSnapshot.initialize();
+            expect(queueSnapshot._boundOnQueueChange).toBe(handler);
+            expect(game.teardown).toHaveLength(1);
+            game.dmHandlers.actions_updated({});
+            await flush();
+            expect(game.stored.queueSnapshot_char1).toBeDefined();
+        });
     });
 
     test('each alchemy action is measured from its own item level, enhanced or not', async () => {

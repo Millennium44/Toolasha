@@ -59,7 +59,12 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 }));
 
 vi.mock('./queue-snapshot.js', () => ({
-    default: { getOtherCharacterSnapshots: () => game.snapshots },
+    default: {
+        getOtherCharacterSnapshots: () => game.snapshots,
+        refresh: async () => {
+            game.refreshes = (game.refreshes || 0) + 1;
+        },
+    },
 }));
 
 const { default: queueMonitorUI } = await import('./queue-monitor-ui.js');
@@ -332,6 +337,32 @@ describe('snapshot freshness', () => {
 afterEach(() => {
     queueMonitorUI.disable();
     vi.useRealTimers();
+});
+
+describe('other tabs', () => {
+    test('each tick re-reads the stored snapshots, so a character played in another tab reads fresh', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [
+            {
+                characterId: 'other',
+                characterName: 'Alt Cow',
+                timestamp: Date.now() - 18 * 24 * 60 * 60 * 1000,
+                totalQueueSeconds: 0,
+                hasInfiniteAction: true,
+                actions: [{ actionName: 'Milking', isInfinite: true }],
+            },
+        ];
+        game.refreshes = 0;
+        await queueMonitorUI.initialize();
+        expect(document.querySelector('.toolasha-qm-age')?.textContent).toContain('stale');
+
+        // The other tab writes its entry; the next tick reads it
+        game.snapshots = [{ ...game.snapshots[0], timestamp: Date.now() }];
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(game.refreshes).toBe(1);
+        expect(document.querySelector('.toolasha-qm-age')?.textContent).not.toContain('stale');
+    });
 });
 
 describe('initialize is idempotent', () => {
