@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim budget plan has a Verify plan picks button
+
+The budget plan can now confirm its own picks on fresh seeds with one press, without turning on auto-verify. A pick that does not hold up is dropped and the next best is verified in its place. Verify top 3 is unchanged.
+
+### Combat Sim Verify can confirm a Deaths/hr plan
+
+Verify now judges deaths per hour, so a budget plan on Deaths/hr can be confirmed like any other axis. Its chips read "fewer" or "more", and a pick with too few deaths on fresh seeds to tell stays an estimate.
+
+### Combat Sim Verify shows the range its verdict is judged on
+
+A verify chip's ± is now the 95% range the confirmed or not-confirmed call actually uses, labeled "(95%)", instead of one standard error. A re-simmed row whose earlier figure had no error now says "(was exact)" instead of "(was ±0.00%)".
+
 ### Combat Sim upgrade rows say "within noise" far less often
 
 Each row's ± is now measured from how the two runs actually differ, about 4× tighter, and shown as the 95% range the "within noise" call uses. A change that leaves the fights untouched, such as a house room adding EXP, reads "exact". Budget picks and the top row count as gains only once a Verify on fresh seeds confirms them.
