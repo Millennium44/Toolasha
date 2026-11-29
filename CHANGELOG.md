@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Hide gathering prompts for Non-Gathering Iron Cows
+
+A new setting, off by default, hides the XP readouts on the Milking, Foraging and Woodcutting links, removes their glow and blocks clicks on them, and hides the tutorial quest in the header while it is unfinished. Idea from brandlythebozo's MWI NGIC QoL script, by way of upstream Toolasha.
+
+### Crafted protection copies cost what crafting costs
+
+With "use crafting cost for the base item" on, enhancement costs now also price copies of the item used as protection at its crafting cost when that is cheaper, not only the base item.
+
+### Charm missing materials show as one tab
+
+An item needed both as an input and for the upgrade now gets one Missing Mats tab with the combined amount, and that tab keeps the right count as your inventory changes.
+
+### Every warning mark explains itself
+
+Hovering a ⚠ after a value, such as "-- ⚠" or "123K ⚠", now says whether the price is missing or estimated. The drink timer's low-supply mark and the task rating mark get their own explanation.
+
 ### Chat history keeps tabs you were not looking at
 
 Chat history now saves lines on every channel as they arrive, not only on the tab you have open, so Party, Trade and Guild keep their history after a game server restart empties the game's own backlog. Lines saved this way come back with their item, market, party and guild links drawn like the game's.
