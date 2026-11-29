@@ -1,6 +1,13 @@
 import { describe, test, expect } from 'vitest';
 
-import { labTriggerLoadoutsHtml, renderLabTriggerResultsHtml, summarizeLabTriggerRun } from './lab-trigger-view.js';
+import {
+    labTriggerLoadoutsHtml,
+    renderLabTriggerResultsHtml,
+    summarizeLabTriggerRun,
+    verifyChipHtml,
+    verifyAttemptsRange,
+} from './lab-trigger-view.js';
+import { classifyVerdict } from './verify-runner.js';
 
 const FROM_ROW = {
     dependencyHrid: '/combat_trigger_dependencies/self',
@@ -204,5 +211,39 @@ describe('the Verify controls on a condition-only loadout', () => {
         const html = renderVerify(condGroup({ verifyContext: undefined }));
         expect(html).not.toContain('data-lab-trigger-verify=');
         expect(html).toContain('Re-run the tuning to verify');
+    });
+});
+
+describe('Lab verify prints the 95% bound its verdict was judged on', () => {
+    const row = (extra) => ({ key: 'x', verdict: 'confirmed', mean: -0.8, se: 0.2, seeds: 8, ...extra });
+
+    test('the chip prints t x se for its own seeds, labeled 95%', () => {
+        // 8 seeds is 7 degrees of freedom: t 2.365 x 0.2 = 0.47
+        expect(verifyChipHtml(row())).toContain('−0.80 ±0.47 attempts (95%)');
+        expect(verifyChipHtml(row())).not.toContain('±0.20 attempts');
+    });
+
+    test('two seeds, the degrees-of-freedom floor, print the 12.706 bound', () => {
+        expect(verifyChipHtml(row({ seeds: 2, verdict: 'not-confirmed' }))).toContain('±2.54 attempts (95%)');
+    });
+
+    test('a stopped row prints the wider bound of the seeds it finished', () => {
+        expect(verifyAttemptsRange({ se: 0.2, seeds: 4 })).toBe('±0.64 attempts (95%)');
+    });
+
+    test('zero spread prints ±0.00', () => {
+        expect(verifyChipHtml(row({ se: 0 }))).toContain('±0.00 attempts (95%)');
+    });
+
+    test('a single run has no error to print, so the chip carries no figure', () => {
+        expect(verifyChipHtml(row({ se: null, seeds: 1, verdict: 'not-confirmed' }))).not.toContain('attempts');
+        expect(verifyAttemptsRange({ se: Infinity, seeds: 1 })).toBe('±— attempts (95%)');
+    });
+
+    test('the printed bound is the one classifyVerdict judges on', () => {
+        const { se, seeds } = row();
+        const bound = Number(verifyAttemptsRange({ se, seeds }).match(/±([\d.]+)/)[1]);
+        expect(classifyVerdict({ mean: -(bound + 0.02), se, seeds, betterIsHigher: false })).toBe('confirmed');
+        expect(classifyVerdict({ mean: -(bound - 0.02), se, seeds, betterIsHigher: false })).toBe('not-confirmed');
     });
 });

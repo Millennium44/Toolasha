@@ -3,7 +3,7 @@
  * the panel stays a thin wire-up and the markup can be tested without one.
  */
 
-import { PRECISIONS, DEFAULT_PRECISION, describeRow } from './trigger-tuning.js';
+import { PRECISIONS, DEFAULT_PRECISION, describeRow, verdictBound } from './trigger-tuning.js';
 import { esc } from './trigger-optimizer-view.js';
 import { LAB_TRIGGER_SCOPE, describeTriggerRows } from './lab-condition-search.js';
 import { canVerifyTriggerResult } from './verify-runner.js';
@@ -273,6 +273,17 @@ function triggerBestHtml(result, gameData) {
     );
 }
 
+/**
+ * The ± a Lab verify prints, in attempts: the bound the verdict was judged on (the 95% t value for the seeds that
+ * produced it times the standard error, the Combat Sim verify's `verdictBound`), labeled as the 95% range.
+ * @param {{se: number, seeds: number}} row - A verify row
+ * @returns {string} e.g. `±0.46 attempts (95%)`, or `±— attempts (95%)` when there is no bound
+ */
+export function verifyAttemptsRange({ se, seeds }) {
+    const bound = verdictBound(se, seeds);
+    return `±${Number.isFinite(bound) ? bound.toFixed(2) : '—'} attempts (95%)`;
+}
+
 /** The verdict colors, shared by every Lab verify chip */
 const VERDICT_COLORS = { confirmed: '#4caf50', worse: '#f44336', 'not-confirmed': '#9aa4b2', error: '#f44336' };
 
@@ -294,7 +305,7 @@ export function verifyChipHtml(row, { savedIsPositive = false, partial = false }
         const improvement = savedIsPositive ? row.mean : -row.mean;
         const sign = improvement > 0 ? '−' : improvement < 0 ? '+' : '';
         // "−0.80" always reads as the improvement, whichever way the engine's figure points
-        figure = ` ${sign}${Math.abs(row.mean).toFixed(2)} ±${row.se.toFixed(2)} attempts`;
+        figure = ` ${sign}${Math.abs(row.mean).toFixed(2)} ${verifyAttemptsRange(row)}`;
     }
     let label;
     if (row.verdict === 'confirmed') label = `✓ confirmed${figure}`;

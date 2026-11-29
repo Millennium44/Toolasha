@@ -101,6 +101,7 @@ import {
     summarizeLabTriggerRun,
     sanitizeLabTriggerChoices,
     verifyChipHtml,
+    verifyAttemptsRange,
 } from './lab-trigger-view.js';
 import {
     VERIFY_DEFAULTS,
@@ -9108,7 +9109,7 @@ class LabSimUI {
             if (confirmed) {
                 verdict = note(
                     `Confirmed on fresh seeds: ${escapeHtmlAttribute(confirmed.order.name)} (` +
-                        `${attemptsText(confirmed.verdict.mean)} ± ${confirmed.verdict.se.toFixed(2)} attempts).`,
+                        `${attemptsText(confirmed.verdict.mean)} ${verifyAttemptsRange(confirmed.verdict)}).`,
                     '#4caf50'
                 );
             } else if (!orders.length) {
