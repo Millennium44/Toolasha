@@ -535,10 +535,16 @@ describe('queue snapshot', () => {
             expect(game.stored.queueSeen_char1.seenAt).toBe(1_120_000);
         });
 
-        test('the synced snapshot is rewritten once it is ten minutes old, and when the queue shape changes', async () => {
+        test('the synced snapshot is rewritten once it is an hour old, and when the queue shape changes', async () => {
             await flush();
+            // Under the 60-min sync clean point an unchanged queue leaves the synced copy alone, so an idle
+            // device's 15-min automatic push stays skippable
+            await vi.advanceTimersByTimeAsync(60_000);
+            const first = game.stored.queueSnapshot_char1.timestamp;
+            await vi.advanceTimersByTimeAsync(50 * 60_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(first);
             await vi.advanceTimersByTimeAsync(11 * 60_000);
-            expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(1_005_000 + 10 * 60_000 - 1);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(first + 60 * 60_000 - 1);
 
             const before = game.stored.queueSnapshot_char1.timestamp;
             game.actions = queued('/actions/milking/other');

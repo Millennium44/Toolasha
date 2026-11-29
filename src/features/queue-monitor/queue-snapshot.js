@@ -27,7 +27,9 @@ const HEARTBEAT_MS = 60_000;
  * idle device from ever skipping a push. The projection stays right in between: it counts from the
  * snapshot's own timestamp.
  */
-const SYNC_REFRESH_MS = 10 * 60_000;
+// At least the sync clean point (sync-dirty.js CLEAN_POINT_MAX_AGE_MS, 60 min): a shorter refresh dirties every
+// 15-min automatic push for a queue that has not changed. This device reads its own age from queueSeen_
+const SYNC_REFRESH_MS = 60 * 60_000;
 
 /**
  * Device-only key (see DEVICE_ONLY_STORE_KEY_PREFIXES in sync-ownership.js) holding when this device last
