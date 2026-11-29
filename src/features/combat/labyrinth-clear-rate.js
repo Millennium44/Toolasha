@@ -205,8 +205,12 @@ const BEACON_OVERLAY_CLASS = 'mwi-labyrinth-beacon-overlay';
 const STEP_TARGET_CLASS = 'mwi-labyrinth-step-target';
 /** Put on the game's row holding "N / M Entries" and "Max Path", so the two always sit one under the other */
 const HEADER_STACK_CLASS = 'mwi-labyrinth-header-stack';
-/** Put on the game's header row, so it stays one non-wrapping row: the stack, our toolbar, then Next Entry */
+/** Put on the game's header row, so it stays one non-wrapping row: a grid with the stack and the Next Entry readout in column 1 and our toolbar in column 2 */
 const HEADER_ROW_CLASS = 'mwi-labyrinth-header-row';
+/** Put on the game's Next Entry readout in that row, so it sits as the third row under the stack */
+const HEADER_NEXT_CLASS = 'mwi-labyrinth-header-next';
+/** Room kept between the board and whatever it was pulled up beside */
+const BOARD_LIFT_GAP_PX = 4;
 const BEACON_COUNT_TITLE =
     'Beacons to place on this floor — 0 uses the fewest that cover a path to the exit, and every ' +
     'new floor starts back there';
@@ -628,7 +632,10 @@ class LabyrinthClearRate {
             .${BADGE_CLASS} { order: 1; }
             .${RECOMMEND_CLASS} { order: 2; }
             .${HEADER_STACK_CLASS} { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: flex-start !important; flex: 0 0 auto !important; }
-            .${HEADER_ROW_CLASS} { display: flex !important; flex-wrap: nowrap !important; align-items: flex-start !important; gap: 8px !important; }
+            .${HEADER_ROW_CLASS} { display: grid !important; grid-template-columns: auto minmax(0, 1fr) !important; column-gap: 8px !important; align-items: start !important; justify-content: start !important; }
+            .${HEADER_ROW_CLASS} > .${HEADER_STACK_CLASS} { grid-column: 1 !important; grid-row: 1 !important; }
+            .${HEADER_ROW_CLASS} > .${HEADER_NEXT_CLASS} { grid-column: 1 !important; grid-row: 2 !important; justify-self: start !important; margin: 0 !important; text-align: left !important; }
+            .${HEADER_ROW_CLASS} > .${TILE_CONTROLS_CLASS} { grid-column: 2 !important; grid-row: 1 / span 2 !important; align-self: start !important; }
         `;
         document.head.appendChild(this.styleEl);
 
@@ -4818,6 +4825,53 @@ class LabyrinthClearRate {
     }
 
     /**
+     * Pull the map board up into the header's vertical space where it fits beside it. The board is moved up (a
+     * negative top margin) as far as the header's top, but never past the bottom of anything of the header that
+     * overlaps the board's horizontal span: the stack, the Next Entry readout, the toolbar with its summary line
+     * and progress bar. Measured after layout and again on every resize and toolbar change; the margin is put back
+     * to what it was on teardown.
+     * @param {Element} gridParent - The tile board
+     * @param {Element} row - The stack
+     * @param {Element|null} header - The header row
+     * @param {Element[]} others - The header's other game elements (Next Entry)
+     * @returns {function(): void} Puts the board back and stops listening
+     */
+    attachBoardLift(gridParent, row, header, others) {
+        const board = gridParent.closest('[class*="LabyrinthPanel_gridContainer"]') || gridParent.parentElement;
+        if (!board || !header || board.contains(header) || header.contains(board)) return () => {};
+        const original = board.style.marginTop;
+        const update = () => {
+            board.style.marginTop = original;
+            const bar = document.querySelector(`.${TILE_CONTROLS_CLASS}`);
+            if (!bar || !board.isConnected || !header.isConnected) return;
+            const top = board.getBoundingClientRect().top;
+            const span = gridParent.getBoundingClientRect();
+            let floor = header.getBoundingClientRect().top;
+            for (const el of [row, bar, ...others]) {
+                const r = el.getBoundingClientRect();
+                const beside = r.left < span.right && r.right > span.left;
+                if (beside) floor = Math.max(floor, r.bottom + BOARD_LIFT_GAP_PX);
+            }
+            const lift = Math.max(0, Math.floor(top - floor));
+            if (lift > 0) board.style.marginTop = `${-lift}px`;
+        };
+        const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+        for (const el of [panelRoot, header, row, document.querySelector(`.${TILE_CONTROLS_CLASS}`)]) {
+            if (el) observer?.observe(el);
+        }
+        window.addEventListener('resize', update);
+        this._syncBoardLift = update;
+        update();
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', update);
+            if (this._syncBoardLift === update) this._syncBoardLift = null;
+            board.style.marginTop = original;
+        };
+    }
+
+    /**
      * Keep "N / M Entries" and "Max Path" one under the other, always, and their header row one row that does not
      * wrap: classes of ours (rules in the style block) on the stack and on its parent. Releases the previous ones
      * first; undone on teardown.
@@ -4831,9 +4885,17 @@ class LabyrinthClearRate {
         const parent = row.parentElement;
         row.classList.add(HEADER_STACK_CLASS);
         parent?.classList.add(HEADER_ROW_CLASS);
+        // Whatever else the game keeps in that row (the Next Entry readout) moves under the stack, by layout only
+        const others = Array.from(parent?.children || []).filter(
+            (el) => el !== row && !el.classList.contains(TILE_CONTROLS_CLASS)
+        );
+        others.forEach((el) => el.classList.add(HEADER_NEXT_CLASS));
+        const releaseBoard = this.attachBoardLift(gridParent, row, parent, others);
         this._detachTileControlsLayout = () => {
+            releaseBoard();
             row.classList.remove(HEADER_STACK_CLASS);
             parent?.classList.remove(HEADER_ROW_CLASS);
+            others.forEach((el) => el.classList.remove(HEADER_NEXT_CLASS));
         };
     }
 
@@ -4888,6 +4950,7 @@ class LabyrinthClearRate {
         status.title = message || '';
         status.style.color = warn ? '#ff8a80' : '';
         this.syncTileStatusRoom();
+        this._syncBoardLift?.();
     }
 
     /**

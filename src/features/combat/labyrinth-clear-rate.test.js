@@ -7876,6 +7876,95 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(false);
     });
 
+    test('Next Entry joins the stack as its third row, by our classes alone, and the game node stays the game', () => {
+        build();
+        const next = header.lastElementChild;
+        labyrinthClearRate.injectTileControls();
+        // Column 1 is Entries, Max Path, then Next Entry; the toolbar is column 2 and nothing is left at the far right
+        expect(next.textContent).toBe('Next Entry: 1d 23h');
+        expect(next.classList.contains('mwi-labyrinth-header-next')).toBe(true);
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+        expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(true);
+        expect([...left.children]).toEqual([entries, maxPath]);
+        // The same node, live: the game updating its text is seen where it now sits
+        next.textContent = 'Next Entry: 15h 52m';
+        expect(header.lastElementChild).toBe(next);
+        labyrinthClearRate._detachTileControlsLayout();
+        labyrinthClearRate._detachTileControlsLayout = null;
+        expect(next.classList.contains('mwi-labyrinth-header-next')).toBe(false);
+    });
+
+    describe("the board shares the header's vertical space when nothing overlaps", () => {
+        const box = (left, top, right, bottom) => ({
+            left,
+            top,
+            right,
+            bottom,
+            width: right - left,
+            height: bottom - top,
+        });
+        const rects = new Map();
+        const place = (el, r) => {
+            rects.set(el, r);
+            el.getBoundingClientRect = () => rects.get(el) || box(0, 0, 0, 0);
+        };
+        let next;
+        let bar;
+        const setup = ({ gridLeft, gridRight, boardTop }) => {
+            build();
+            next = header.lastElementChild;
+            labyrinthClearRate.injectTileControls();
+            bar = document.querySelector('.mwi-labyrinth-tile-controls');
+            place(header, box(0, 100, 800, 160));
+            place(left, box(0, 100, 150, 145));
+            place(next, box(0, 145, 150, 160));
+            place(bar, box(160, 100, 800, 140));
+            place(column, box(0, boardTop, 800, boardTop + 400));
+            place(grid, box(gridLeft, boardTop, gridRight, boardTop + 400));
+            window.dispatchEvent(new Event('resize'));
+        };
+
+        test('room to rise: the board is pulled up to the bottom of what it sits beside', () => {
+            // Beside the toolbar only (left column ends at 150, board starts at 300): up to the toolbar's bottom
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 170 });
+            expect(column.style.marginTop).toBe('-26px');
+        });
+
+        test('clear of both the column and the toolbar: up to the top of the header', () => {
+            setup({ gridLeft: 820, gridRight: 1000, boardTop: 170 });
+            expect(column.style.marginTop).toBe('-70px');
+        });
+
+        test('it moves again when the toolbar or the width changes', () => {
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 170 });
+            place(bar, box(160, 100, 800, 120));
+            labyrinthClearRate.setTileStatus('Path: 12 rooms');
+            expect(column.style.marginTop).toBe('-46px');
+            place(grid, box(100, 170, 500, 570));
+            window.dispatchEvent(new Event('resize'));
+            // Now it reaches under the column too: only up to the Next Entry row
+            expect(column.style.marginTop).toBe('-6px');
+        });
+
+        test('overlapping the column or the toolbar leaves it where it is', () => {
+            setup({ gridLeft: 100, gridRight: 500, boardTop: 164 });
+            expect(column.style.marginTop).toBe('');
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 144 });
+            expect(column.style.marginTop).toBe('');
+        });
+
+        test('teardown puts the margin back', () => {
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 170 });
+            expect(column.style.marginTop).toBe('-26px');
+            labyrinthClearRate._detachTileControlsLayout();
+            labyrinthClearRate._detachTileControlsLayout = null;
+            expect(column.style.marginTop).toBe('');
+            // And no listener is left to set it again
+            window.dispatchEvent(new Event('resize'));
+            expect(column.style.marginTop).toBe('');
+        });
+    });
+
     test('a header row that also holds the Next Entry readout is not turned into a column', () => {
         build({ nextEntryInLeft: true });
         labyrinthClearRate.injectTileControls();
