@@ -76,7 +76,7 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 
-const dm = vi.hoisted(() => ({ current: '101', data: null, switching: false }));
+const dm = vi.hoisted(() => ({ current: '101', data: null, switching: false, staleSocket: null }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => dm.current,
@@ -84,6 +84,7 @@ vi.mock('../../core/data-manager.js', () => ({
             return dm.data;
         },
         getIsCharacterSwitching: () => dm.switching,
+        isFromActiveSocket: (context) => !(context && context.socket && context.socket === dm.staleSocket),
         getBlockedCharacterMap: () => dm.data?.blockedCharacterMap || {},
         getItemDetails: (hrid) => (hrid === '/items/basic_ranged_charm' ? { name: 'Basic Ranged Charm' } : null),
     },
@@ -327,6 +328,22 @@ describe('lines no pane rendered', () => {
         expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['2647597']);
         expect(wireIds(ownKey('101'), PARTY)).toEqual(['9100001']);
         expect(JSON.stringify(db.settings)).not.toContain('9200001');
+    });
+
+    test('a message the departing character socket delivers after a switch is not recorded', async () => {
+        await startSession(loginData({ chatHistoryByChannelMap: { trade: [] } }));
+        const stale = { id: 'old-socket' };
+        dm.staleSocket = stale;
+        try {
+            wsHandlers.chat_message_received({ message: PARTY_ENTRY }, { socket: stale });
+            wsHandlers.init_character_data(loginData({ partyChatHistory: [PARTY_ENTRY] }), { socket: stale });
+            wsHandlers.chat_message_received({ message: TRADE_ENTRY }, { socket: { id: 'active' } });
+            await chatHistoryPersistence.flush(true);
+        } finally {
+            dm.staleSocket = null;
+        }
+        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['2647597']);
+        expect(JSON.stringify(db.settings)).not.toContain('9100001');
     });
 
     test('a short backlog adds to the history already on disk, in send order', async () => {

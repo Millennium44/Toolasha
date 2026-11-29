@@ -1821,7 +1821,7 @@ class ChatHistoryExtender {
 
         this.messageIds = new PendingMessageIds();
         this.deletedIds = new DeletedMessageIds();
-        this._onChatMessageReceived = (data) => this._handleMessageReceived(data?.message);
+        this._onChatMessageReceived = (data, context) => this._handleMessageReceived(data?.message, context);
         webSocketHook.on('chat_message_received', this._onChatMessageReceived);
         this._onChatMessageUpdated = (data) => this._handleMessageUpdated(data?.message);
         webSocketHook.on('chat_message_updated', this._onChatMessageUpdated);
@@ -1840,7 +1840,11 @@ class ChatHistoryExtender {
         webSocketHook.on('guild_characters_updated', this._onGuildCharacters);
         // Every channel's backlog, whatever tab is open: the login's, already received before features start,
         // and a reconnect's. See "Lines no pane rendered" in chat-history-persistence.js.
-        this._onInitCharacterData = (data) => this._recordBacklogs(data);
+        this._onInitCharacterData = (data, context) => {
+            // A socket the departing character still holds can deliver its own payload after a switch
+            if (dataManager.isFromActiveSocket?.(context) === false) return;
+            this._recordBacklogs(data);
+        };
         webSocketHook.on('init_character_data', this._onInitCharacterData);
         this._recordBacklogs(dataManager.characterData);
 
@@ -1953,7 +1957,7 @@ class ChatHistoryExtender {
      * {@link PendingMessageIds}.
      * @param {{id?: string|number, chan?: string, isDeleted?: boolean, sName?: string, m?: string, linksMetadata?: string}|null} message
      */
-    _handleMessageReceived(message) {
+    _handleMessageReceived(message, context) {
         if (!message || message.id == null || !message.chan || !this.messageIds) return;
         this.messageIds.note(
             message.chan,
@@ -1967,6 +1971,9 @@ class ChatHistoryExtender {
         // replaces it later. Whispers, deleted lines and blocked senders are refused here or by the entry check.
         if (message.isDeleted || this.deletedIds?.has(message.id)) return;
         if (dataManager.getIsCharacterSwitching?.()) return;
+        // After a switch completes, the departing character's socket can still deliver its messages: they are
+        // that character's, not this one's, and must not reach this character's records
+        if (dataManager.isFromActiveSocket?.(context) === false) return;
         if (this._isBlockedSender(message, dataManager.getBlockedCharacterMap?.())) return;
         if (!socketLinesRestorable()) return;
         chatHistoryPersistence.recordWire(message.chan, [message]);
