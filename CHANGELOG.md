@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim upgrade ± is tighter on short runs
+
+On 5–10 hour runs, an upgrade row's EXP, EPH and profit ± is now about 10–30% narrower, so fewer real changes read as "within noise". A kill landing just before a time slice in one run and just after it in the other was being counted as error twice. Long runs are unchanged, and the ± still covers the true change about 95% of the time.
+
 ### Combat Sim budget plan has a Verify plan picks button
 
 The budget plan can now confirm its own picks on fresh seeds with one press, without turning on auto-verify. A pick that does not hold up is dropped and the next best is verified in its place. Hovering a verified pick, or the line of picks left out, shows what the re-sim measured. Verify top 3 is unchanged.
