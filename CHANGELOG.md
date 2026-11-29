@@ -8263,6 +8263,126 @@ The marketplace layout change gave the price row its own "Max" button and put it
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
 
+## [3.94.0](https://github.com/Millennium44/Toolasha/compare/v3.93.0...v3.94.0) (2026-11-29)
+
+
+### Features
+
+* combat sim budget picks and leaders count as gains only once verified on fresh seeds ([3f5a02a](https://github.com/Millennium44/Toolasha/commit/3f5a02ae8963ba39a76293340fdfdb82f5025a1b))
+* combat sim budget plan gets a Verify plan picks button ([50ba779](https://github.com/Millennium44/Toolasha/commit/50ba7791e21c88835fe60485ba39ce7744653cc6))
+* combat sim budget plan pick hovers say what the verify measured ([382a53c](https://github.com/Millennium44/Toolasha/commit/382a53c636369f9f880531c60c845e0e14dd3d78))
+* combat sim upgrade ± shows the 95% range "within noise" is judged on ([fd67ae9](https://github.com/Millennium44/Toolasha/commit/fd67ae9342043021822319597cbbe9de61ca9d36))
+* combat sim upgrade rows measure their error from paired time chunks ([a882107](https://github.com/Millennium44/Toolasha/commit/a882107b9fd685fb1273be0903411e3cb60b5bfc))
+* combat sim verify judges deaths per hour, so a Deaths/hr budget plan can be verified ([c1ef848](https://github.com/Millennium44/Toolasha/commit/c1ef848262df89e1260e5add5c3c9ac6453c3528))
+* retransmute figure for transmute profit, in the alchemy panel and Best Items ([616e7f3](https://github.com/Millennium44/Toolasha/commit/616e7f38056ffc85175a8764fdcd5dd4aec25e9c))
+
+
+### Bug Fixes
+
+* a covered key's order credit is capped at what the target needed ([a8147ac](https://github.com/Millennium44/Toolasha/commit/a8147acbadef37cef5647c917dfe02b61956df88))
+* a key craft covered by its order at open gets its material tabs when the order is cancelled ([d361d8e](https://github.com/Millennium44/Toolasha/commit/d361d8e4b2b0e98442a2efb38b53bd2ed8f845b7))
+* artisan help says only hybrid averages in craft & enhance ([3276f6c](https://github.com/Millennium44/Toolasha/commit/3276f6c01db25caf6905e8de27f76ce1bb3d5793))
+* chat profile link help says a click opens the profile ([7ed1d66](https://github.com/Millennium44/Toolasha/commit/7ed1d66cc8ee7671792078503c3c2f5d2a63c3da))
+* chat profile link styling and click now come back after the setting is toggled off and on ([21a82c5](https://github.com/Millennium44/Toolasha/commit/21a82c51552993af27766c450a1f3cc2be47a788))
+* combat sim ability order note prints the verify 95% range, not one standard error ([58b5818](https://github.com/Millennium44/Toolasha/commit/58b5818808702bbaa215b99f509bb6eadbe71820))
+* combat sim all players put-back skips a panel destroyed mid-run ([9e04ca6](https://github.com/Millennium44/Toolasha/commit/9e04ca668b91423e55ce5dac383dae75f7aad259))
+* combat sim all players run puts the previous table back when nothing is drawn ([833d4a8](https://github.com/Millennium44/Toolasha/commit/833d4a85937f7b1273c03f945b2e35af9def95a4))
+* combat sim auto-verify skips a deaths budget axis and keeps going past a refused group ([917e28c](https://github.com/Millennium44/Toolasha/commit/917e28c6504243aec529f7c6c9add45f070f2dfd))
+* combat sim deaths verify prints no t-bound ± and the plan button verifies a Deaths/hr plan ([2d1869f](https://github.com/Millennium44/Toolasha/commit/2d1869f73754c4ed963fba755ac18510369b0b3e))
+* combat sim export keeps slotted talismans ([23148ef](https://github.com/Millennium44/Toolasha/commit/23148ef2d6bd78a59b115794d5262071bde363a9))
+* combat sim export writes no talismans when combat cannot be told apart ([2e76d98](https://github.com/Millennium44/Toolasha/commit/2e76d98a80b568eb112738520de5f2b64dc34e24))
+* combat sim never remembers a run that was stopped in any phase ([53feeb9](https://github.com/Millennium44/Toolasha/commit/53feeb93675d467302da043963d9411b48f5852e))
+* combat sim put-back keeps the previous table's verify verdicts and basket confirmation ([f395c04](https://github.com/Millennium44/Toolasha/commit/f395c0469556e33d768a735c04a89f8f634bac69))
+* combat sim re-simmed rows print "was exact" instead of "was ±0.00%" ([1e79dd7](https://github.com/Millennium44/Toolasha/commit/1e79dd7c187b85d81410988c7d205d84eb53de4a))
+* combat sim remembers a table whose candidates were all measured when stop landed later ([c7c05dd](https://github.com/Millennium44/Toolasha/commit/c7c05dd21406fd12fb564e7962deff9bcdede44c))
+* combat sim stopped upgrade run no longer replaces the saved full analysis ([60d8fb5](https://github.com/Millennium44/Toolasha/commit/60d8fb55da9ae7d3c143f36dcd2b8f7132abca13))
+* combat sim upgrade ± stops counting a kill near a chunk boundary as error twice ([01b2180](https://github.com/Millennium44/Toolasha/commit/01b21809a93950a05ba967529bf61e0c13f7b256))
+* combat sim upgrade rows color changes within noise again ([85f587a](https://github.com/Millennium44/Toolasha/commit/85f587adf4404af1923eb22621452f15b179def7))
+* combat sim upgrade rows mark an error-free change "exact" instead of ±0.00% ([a7b4eb6](https://github.com/Millennium44/Toolasha/commit/a7b4eb69e5476b79cf6365d324f76bac0f323e2c))
+* combat sim upgrade rows print no ± on a figure that is zero in both runs ([e2e4400](https://github.com/Millennium44/Toolasha/commit/e2e4400673133daa91310b42d1d96c7de348a11f))
+* combat sim verify plan picks skips too-few-deaths picks and a replaced analysis frees its latch ([1f6294b](https://github.com/Millennium44/Toolasha/commit/1f6294b111d39ae0891310716402bbc0747723aa))
+* combat sim verify prints the exact 95% bound its verdict is judged on ([4e3410f](https://github.com/Millennium44/Toolasha/commit/4e3410fd4ebf1d05040f594979da5281c5a23431))
+* craft & enhance board sorts by craft cost ([4417007](https://github.com/Millennium44/Toolasha/commit/4417007e43aefb2d5d2d2c8f524f0ee95767990e))
+* dungeon roi runs cap matches the blank box and handles runs over a day ([4e36815](https://github.com/Millennium44/Toolasha/commit/4e3681594fd0cd39b924be5b5010421f20c0a10c))
+* dungeon roi what-if caps typed runs per day at what fits in 24 h ([705c610](https://github.com/Millennium44/Toolasha/commit/705c6101dbd5b77b8ea818eb6d9fb9a10a9ac305))
+* guild messages wait for the incoming character to be installed ([27fd709](https://github.com/Millennium44/Toolasha/commit/27fd70922d6c4a950c55abfe5fea30b11eeaffb5))
+* held-materials tooltip line compares each Invigoration outcome before mixing them ([37bfa52](https://github.com/Millennium44/Toolasha/commit/37bfa52abe2536cd733dc4db5ca468d9cd3cad1f))
+* holding a labyrinth tile on a phone shows its info window instead of opening the sim ([dccb16d](https://github.com/Millennium44/Toolasha/commit/dccb16dbcf54fd29617af16754ab67a888d9191b))
+* keep the guild and its roster current after leaving, creating or joining a guild ([431e5fb](https://github.com/Millennium44/Toolasha/commit/431e5fbce2f8cf6f03c4b54fe42131cb8d0fce43))
+* key craft bill recounts its crafts from the key's stock and orders ([445b09a](https://github.com/Millennium44/Toolasha/commit/445b09ae0c6521b3b2f14cde1c26d53d5e5e816a))
+* key pricing help names the craft and synced options instead of "the last option" ([17b2ae9](https://github.com/Millennium44/Toolasha/commit/17b2ae93507c6b55ef7d75d4ae60db84a169c52a))
+* lab sim put-back adds the cancelled note once across repeated stops ([dfb6f73](https://github.com/Millennium44/Toolasha/commit/dfb6f73bc333462d530d044e94fdbaf7bc47c8ad))
+* lab sim put-back restores verify state before it redraws ([2fad7f3](https://github.com/Millennium44/Toolasha/commit/2fad7f3ce85ae86cca187c14a88cd95e485aa31d))
+* lab sim remembers an upgrade run only when no pass was stopped ([dfacbe0](https://github.com/Millennium44/Toolasha/commit/dfacbe0700d8cef17ca3e497f02f27050e536c30))
+* lab sim stop or failure before any row puts the previous view back ([bfb0869](https://github.com/Millennium44/Toolasha/commit/bfb0869ee638c9cdbc59f8bd8529a9fe832d5ce4))
+* lab sim stopped single-fight run no longer replaces the remembered record ([3c92c80](https://github.com/Millennium44/Toolasha/commit/3c92c801dbc36ab7153ae2c317f00b62710c29d6))
+* marketplace action and add to tab options work on a touch press ([6268619](https://github.com/Millennium44/Toolasha/commit/62686195abc7dee48bb4eb06238e2ff2e0dd8c5c))
+* net worth history retries after exclusions load, never skips on a failed read ([891312a](https://github.com/Millennium44/Toolasha/commit/891312a896ca5ff22c74b138746d25c24e822019))
+* net worth history skips readings priced before exclusions loaded ([200d18f](https://github.com/Millennium44/Toolasha/commit/200d18f3f6c1f6c7a5ad5e4bc606adabb3b3a202))
+* networth chart rate divides by the span its change covers ([7c9b4df](https://github.com/Millennium44/Toolasha/commit/7c9b4df5c27d4597fa7cdaa6e1e7676b2c860c22))
+* open bill reserves the units a still-open credited order delivered ([aa9bb4d](https://github.com/Millennium44/Toolasha/commit/aa9bb4db7e53ea84ea3953e407c2bad94b38188e))
+* price merge lets a skewed entry lose to any real reading ([d39768d](https://github.com/Millennium44/Toolasha/commit/d39768daf56c2653370d48218aedc17f1cc323ae))
+* price merge treats a future-dated entry as stamped now ([791aa4a](https://github.com/Millennium44/Toolasha/commit/791aa4a86f34717dc9379f1736c694137fdba1a5))
+* price target alert description says again that it is quiet without pooled data ([fc52d55](https://github.com/Millennium44/Toolasha/commit/fc52d551f0998c21416a1ec1fc3f4628cbc468a1))
+* queue monitor re-stamps a running character every minute ([95ec50c](https://github.com/Millennium44/Toolasha/commit/95ec50c3cee415124246b6c91dab7b2cf7ae5f82))
+* queue monitor reads other tabs' characters live instead of the last in-page switch ([6290454](https://github.com/Millennium44/Toolasha/commit/6290454627a9ac91c71b4d2fad3d8dbe84ff30aa))
+* queue monitor snapshots land at login and on page close ([49273cb](https://github.com/Millennium44/Toolasha/commit/49273cb93ee74d33c61ac271473113aabea83fec))
+* queue snapshot also rewrites when the projected end moves well earlier ([092c0b4](https://github.com/Millennium44/Toolasha/commit/092c0b42654d587073351c3423d7c1fa90e8a36e))
+* queue snapshot dates a queue that ran out offline at its projected end ([1e60957](https://github.com/Millennium44/Toolasha/commit/1e609570173f8986d83b483cb869f9694730ca1f))
+* queue snapshot retries a failed write and treats a restarted counted action as a change ([c11f06d](https://github.com/Millennium44/Toolasha/commit/c11f06d0a45f8031f2554249adb528d051b127c7))
+* queue snapshot sync refresh waits an hour, so an idle device's sync push stays skippable ([b711925](https://github.com/Millennium44/Toolasha/commit/b71192506f6b93b78de6f0ef3acb4c3dbdb022c0))
+* queue snapshots sync as newest-wins and stop dirtying the sync every minute ([ab70926](https://github.com/Millennium44/Toolasha/commit/ab709269663f4b65a729d31d6b91287fb766d930))
+* restore possessives and dropped meaning in trimmed setting descriptions ([45dbf6a](https://github.com/Millennium44/Toolasha/commit/45dbf6acdc4ad3ff99b98bd4f941f029a115e063))
+* retransmute figure marks estimate-only outputs as estimated, not as a lower bound ([c6a09a7](https://github.com/Millennium44/Toolasha/commit/c6a09a727768ebc9b8c381f19bf0c5091db98bea))
+* retransmute figure refuses divergent cycles, pays for tea and follows setup and setting changes ([fd06dc1](https://github.com/Millennium44/Toolasha/commit/fd06dc1ee16f85a60ee1b4b6a2943476c03e0373))
+* retransmute test inherits the bridge, gold-rate help keeps "time value" ([4f64a60](https://github.com/Millennium44/Toolasha/commit/4f64a60324003b1414b417ed6ec22e0becccc4c5))
+* setting descriptions match what the code does ([1f1b419](https://github.com/Millennium44/Toolasha/commit/1f1b4197dde6f16de56ef5892d88f7910c961a15))
+* setting descriptions trimmed to 300 characters ([aa8fa40](https://github.com/Millennium44/Toolasha/commit/aa8fa40f8f51987e7b5aedd91ae41bf339833080))
+* seven trimmed setting descriptions get back the scope or condition they lost ([fa268d1](https://github.com/Millennium44/Toolasha/commit/fa268d1c64bba98ae702ddd90ac50d4f5293ffa6))
+* shopping list closes on a character switch instead of comparing the new bag to the old baseline ([e03e223](https://github.com/Millennium44/Toolasha/commit/e03e223d6658b1ac4001c42b455e579bd8ddb09e))
+* shopping lists and craft bills credit the buy orders they were netted by, per order ([4dbf147](https://github.com/Millennium44/Toolasha/commit/4dbf147673fe7ac2e3850c1d20da93f21785741f))
+* surplus key orders keep covering the need when one of them ends ([05f57c9](https://github.com/Millennium44/Toolasha/commit/05f57c99bfd2d7881cdc580964cad00edf8d8715))
+* treasure tracker no longer caches the cowbell default before a character is known ([ec48409](https://github.com/Millennium44/Toolasha/commit/ec484098eda2dc6c6d7cd7a11ed3393014c782c5))
+
+
+### Code Refactoring
+
+* remove the dead labSimUI accessor from the bundle bridge ([efe2511](https://github.com/Millennium44/Toolasha/commit/efe2511ffb4539ce4a2a5ac6d48d23a00f752bd0))
+* token valuation reuses the shared scroll token cost ([c774cc1](https://github.com/Millennium44/Toolasha/commit/c774cc1f01277fdb5e5fbc0fa2e1438b6d00b89d))
+
+
+### Documentation
+
+* agent briefs test a callback through its real caller ([e5c095b](https://github.com/Millennium44/Toolasha/commit/e5c095bfbca3a6e09077d705dbe0393d40ff2874))
+* changelog entries for combat sim verify plan picks, deaths verdict and 95% range ([f29e980](https://github.com/Millennium44/Toolasha/commit/f29e98067e2fff7b99e4d85fb2a409a989b0f00e))
+* changelog entries for the bill follow-ups ([748a34e](https://github.com/Millennium44/Toolasha/commit/748a34e5fb611a2f4c76e99bbaf8e709a701acf0))
+* changelog entries for the figure fixes ([c2b8826](https://github.com/Millennium44/Toolasha/commit/c2b8826cb6081c75dc7cb83cb55e6280fe821e34))
+* changelog entries for the sim stop fixes ([3a22ca5](https://github.com/Millennium44/Toolasha/commit/3a22ca5955c66039751bde558d01d38cc53a111a))
+* changelog entries for the small leftover fixes ([6c23e4a](https://github.com/Millennium44/Toolasha/commit/6c23e4af15c2d5ece75a6fa08fc32157a4fbbf47))
+* changelog entry for queue monitor freshness ([a3f402d](https://github.com/Millennium44/Toolasha/commit/a3f402d96cc662bb89136946c2854bffdafb081c))
+* changelog entry for the key craft list following key orders ([6370fae](https://github.com/Millennium44/Toolasha/commit/6370faedf9619edfe3e6c15a4749479bc3d22d1a))
+* changelog entry for the net worth chart rate ([bc29c69](https://github.com/Millennium44/Toolasha/commit/bc29c694abd2e14a4a8f998bf672fb823d820afb))
+* changelog entry for the paired sim error ([f52ca10](https://github.com/Millennium44/Toolasha/commit/f52ca10feed5903db3dbe2e58b8e32b84aaa32fa))
+* changelog entry for the tighter short-run upgrade ± ([1576bdc](https://github.com/Millennium44/Toolasha/commit/1576bdcd1845c06fc1fa8795049fb95d8efec67f))
+* changelog entry for the trimmed setting descriptions ([c18f56d](https://github.com/Millennium44/Toolasha/commit/c18f56d84237b91f843666c7cefcfdd40a4fd5dc))
+* changelog says any stop keeps the saved analysis ([d4d4fa9](https://github.com/Millennium44/Toolasha/commit/d4d4fa90e86d985016b695018b96ee8713b22574))
+* deaths verify changelog entry says what the plan shows ([2396447](https://github.com/Millennium44/Toolasha/commit/2396447583d580610e0f6a27e5f1ae86792cf44d))
+* probe a data-shape leftover live first; run every .help test on a help edit ([9874e06](https://github.com/Millennium44/Toolasha/commit/9874e06c76e3b590f2ae4c1235ebf5cd0c56c497))
+
+
+### Tests
+
+* calibration harness for the combat sim's paired upgrade error on zones, dungeons and parties ([98486fd](https://github.com/Millennium44/Toolasha/commit/98486fd073f03eab6473d0c4f3aac68144f4a30e))
+* date the live-prices snapshot a second back so a same-second patch cannot tie ([6bd3064](https://github.com/Millennium44/Toolasha/commit/6bd306454e3827001718d982d14c41c122cfbb5c))
+* held-materials line reads real calculateProfit output through the tooltip path ([b9dec6c](https://github.com/Millennium44/Toolasha/commit/b9dec6cb4916a59c8a75eccd654e1467e9ab731c))
+* queue snapshots sync merge gets its coverage fixture ([687e1ad](https://github.com/Millennium44/Toolasha/commit/687e1ada0cd31373507cbb7d555673ec30d7351f))
+
+
+### Miscellaneous Chores
+
+* fast-check runs the .help tests on a settings-schema change; brief rule for bridge mocks ([2d0fe91](https://github.com/Millennium44/Toolasha/commit/2d0fe91d6bc4a0336b5b2ee7a8f0f79fbc81b249))
+* land-stack syncs a CHANGELOG.md-only conflict so CI runs on the sibling PR ([60c1872](https://github.com/Millennium44/Toolasha/commit/60c18729954ee554a4aef50abd899cc050b5e70d))
+
 ## [3.93.0](https://github.com/Millennium44/Toolasha/compare/v3.92.0...v3.93.0) (2026-11-25)
 
 ### Features
