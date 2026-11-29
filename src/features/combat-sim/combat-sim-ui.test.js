@@ -18840,6 +18840,27 @@ describe('the ± beside a delta is the 95% range "within noise" is judged on (#8
         expect(shown).not.toContain('exact');
     });
 
+    test('a re-simmed row whose range before the longer run rounded to 0.00% says "was exact", not "was ±0.00%"', () => {
+        // A re-simmed row with a real bar now (±0.01%) and an exact one before (0.001% x 1.96 rounds to 0.00)
+        const resimRow = (before) => ({
+            ...rowWith({ dps: 1.36 }, { dps: 0.003 }),
+            resim: { hours: 400, multiplier: 4, rounds: 1, noiseBefore: { dps: before } },
+        });
+        const exactBefore = cellOf(ui._renderUpgradeDetailCells(resimRow(0.001), base), 'dps');
+        expect(exactBefore).toContain('(was exact)');
+        expect(exactBefore).not.toContain('±0.00%');
+        const realBefore = cellOf(ui._renderUpgradeDetailCells(resimRow(0.6), base), 'dps');
+        expect(realBefore).toContain('(was ±1.18%)');
+        // The chip's tooltip reads the same way
+        const chip = upgradeRowNotesHtml({
+            candidate: { type: 'enhancement', description: 'Sword +5 → +7' },
+            noise: { dps: 0.4 },
+            resim: { hours: 400, multiplier: 4, rounds: 1, noiseBefore: { dps: 0.001 } },
+        });
+        expect(chip).toContain('went from exact to ±0.78%');
+        expect(chip).not.toContain('±0.00%');
+    });
+
     test('a profit change whose range is under one gold a day reads "exact", not "±0/day"', () => {
         // 1e-7% of the 50,000/hr gross: 0.0002 gold a day at 1.96 standard errors
         const row = { ...rowWith({ profit: 2 }, { profit: 1e-7 }), metrics: { ...base, profitPerHour: 10_200 } };

@@ -354,6 +354,17 @@ function verifyKeyOf(row) {
 }
 
 /**
+ * A 95% range in percent as a row prints it: "±1.23%", or "exact" when it rounds to 0.00 (two runs that fought the
+ * same fights), since "±0.00%" would read as a measured bar of zero width.
+ * @param {number} rangePct - The 95% range, percent
+ * @returns {string}
+ */
+function formatRangePct(rangePct) {
+    const text = rangePct.toFixed(2);
+    return text === '0.00' || text === '-0.00' ? 'exact' : `±${text}%`;
+}
+
+/**
  * The verify metric a budget plan's axis is checked on: the Budget "for" axis calls encounters/hr 'encounters'
  * (the verify key is 'eph'), and Score, which has no percentage delta, is checked on the Balanced score. An axis a
  * verify cannot judge (Deaths/hr: deaths are counted, and the verify runner has no lower-is-better count verdict)
@@ -1524,7 +1535,7 @@ export function upgradeRowNotesHtml(result) {
         const after = result?.noise?.dps;
         const tightened =
             Number.isFinite(before) && Number.isFinite(after)
-                ? ` The DPS error (95% range) went from ±${(SIGNIFICANCE_Z * before).toFixed(2)}% to ±${(SIGNIFICANCE_Z * after).toFixed(2)}%.`
+                ? ` The DPS error (95% range) went from ${formatRangePct(SIGNIFICANCE_Z * before)} to ${formatRangePct(SIGNIFICANCE_Z * after)}.`
                 : '';
         const title =
             `A close call with the leader, so it was simulated again at ${result.resim.hours}h ` +
@@ -15451,7 +15462,7 @@ class CombatSimUI {
             const wasPct = r.resim?.noiseBefore?.[key];
             const was =
                 profitGold == null && Number.isFinite(wasPct)
-                    ? `<span data-resim-was style="color:${GAME_COLORS.textDim};" title="95% range before the close call was simulated again at ${r.resim.hours}h"> (was ±${(SIGNIFICANCE_Z * wasPct).toFixed(2)}%)</span>`
+                    ? `<span data-resim-was style="color:${GAME_COLORS.textDim};" title="95% range before the close call was simulated again at ${r.resim.hours}h"> (was ${formatRangePct(SIGNIFICANCE_Z * wasPct)})</span>`
                     : '';
             // A change whose 95% range rounds to nothing at the precision shown (the same fights, an EXP-only
             // change) is exact: "±0.00%" would read as a measured bar of zero width
