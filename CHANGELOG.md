@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Credits name three more scripts this fork draws on
+
+The script's credits now name Scaley Way Idle by Frotty, Ranged Way Idle by AlphB and Trade Volume Display by baozhi, and spell the combat-sim team's names one way throughout. The listing's description also mentions the market, crafting, trial and queue tools.
+
 <!-- shipped in 3.94.0 -->
 
 ### Combat Sim upgrade ± is tighter on short runs
