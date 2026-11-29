@@ -205,6 +205,8 @@ const BEACON_OVERLAY_CLASS = 'mwi-labyrinth-beacon-overlay';
 const STEP_TARGET_CLASS = 'mwi-labyrinth-step-target';
 /** Put on the game's row holding "N / M Entries" and "Max Path", so the two always sit one under the other */
 const HEADER_STACK_CLASS = 'mwi-labyrinth-header-stack';
+/** Put on the game's header row, so it stays one non-wrapping row: the stack, our toolbar, then Next Entry */
+const HEADER_ROW_CLASS = 'mwi-labyrinth-header-row';
 const BEACON_COUNT_TITLE =
     'Beacons to place on this floor — 0 uses the fewest that cover a path to the exit, and every ' +
     'new floor starts back there';
@@ -625,7 +627,8 @@ class LabyrinthClearRate {
             [class*="LabyrinthPanel_skipThreshold"] { display: flex; align-items: center; flex-wrap: wrap; }
             .${BADGE_CLASS} { order: 1; }
             .${RECOMMEND_CLASS} { order: 2; }
-            .${HEADER_STACK_CLASS} { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: flex-start !important; }
+            .${HEADER_STACK_CLASS} { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: flex-start !important; flex: 0 0 auto !important; }
+            .${HEADER_ROW_CLASS} { display: flex !important; flex-wrap: nowrap !important; align-items: flex-start !important; gap: 8px !important; }
         `;
         document.head.appendChild(this.styleEl);
 
@@ -3346,7 +3349,9 @@ class LabyrinthClearRate {
         // The toolbar is always its own row at the top of the Labyrinth tab, above the game's header (Entries, Max Path,
         // Next Entry) whatever the width, so the header never rearranges around it
         const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
-        const top = this.findHeaderTop(panelRoot, host);
+        // Beside the Entries / Max Path stack, in the header row, when that stack can be found
+        const stack = this.findStackRow(gridParent);
+        const top = stack ? null : this.findHeaderTop(panelRoot, host);
         // Every copy, not just the first. `querySelector` inspected only the
         // one it happened to find: if that one was placed correctly it returned
         // and left any other copy standing, and a stale copy the game's grid
@@ -3356,9 +3361,11 @@ class LabyrinthClearRate {
         // the rest, so any number of re-injections settles on a single strip.
         const placedCorrectly = (el) =>
             el.isConnected &&
-            (top
-                ? el.nextElementSibling === top && el.parentElement === top.parentElement
-                : el.nextElementSibling === gridParent);
+            (stack
+                ? el.previousElementSibling === stack && el.parentElement === stack.parentElement
+                : top
+                  ? el.nextElementSibling === top && el.parentElement === top.parentElement
+                  : el.nextElementSibling === gridParent);
         const copies = Array.from(document.querySelectorAll(`.${TILE_CONTROLS_CLASS}`));
         const keep = copies.find(placedCorrectly) || null;
         for (const copy of copies) {
@@ -3964,7 +3971,11 @@ class LabyrinthClearRate {
         container.appendChild(body);
         applyCollapsed();
 
-        if (top) {
+        if (stack) {
+            stack.after(container);
+            // Part of the header row: it takes what room is left, and its controls wrap inside it
+            Object.assign(container.style, { flex: '1 1 auto', minWidth: '0', width: 'auto', margin: '0' });
+        } else if (top) {
             top.before(container);
         } else {
             gridParent.parentElement.insertBefore(container, gridParent);
@@ -4773,16 +4784,17 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Keep "N / M Entries" and "Max Path" one under the other, always: tag the lowest element holding both with a
-     * class of ours (its rule lives in the style block). A row that also holds the "Next Entry" readout is left
-     * alone, since stacking it would stack that too. Releases the previous row first; undone on teardown.
+     * The element holding "N / M Entries" over "Max Path": the game's charge-left block, else the lowest element
+     * holding both (found by their text). A row that also holds the "Next Entry" readout is not returned, since
+     * stacking it would stack that too. Null when it cannot be found.
      * @param {Element} gridParent
+     * @returns {Element|null}
      */
-    stackHeaderRows(gridParent) {
-        this._detachTileControlsLayout?.();
-        this._detachTileControlsLayout = null;
+    findStackRow(gridParent) {
         const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
-        if (!panelRoot) return;
+        if (!panelRoot) return null;
+        const byClass = panelRoot.querySelector('[class*="LabyrinthPanel_chargeLeft__"]');
+        if (byClass?.parentElement) return /next entry/i.test(byClass.textContent || '') ? null : byClass;
         const own = (node) =>
             Array.from(node.childNodes)
                 .filter((c) => c.nodeType === 3)
@@ -4797,13 +4809,32 @@ class LabyrinthClearRate {
             if (!entries && /entries/i.test(text) && /\d/.test(text)) entries = node;
             if (!maxPath && /max path/i.test(text)) maxPath = node;
         }
-        if (!entries || !maxPath) return;
+        if (!entries || !maxPath) return null;
         let row = entries.contains(maxPath) ? entries : maxPath.contains(entries) ? maxPath : entries.parentElement;
         while (row && row !== panelRoot && !row.contains(maxPath)) row = row.parentElement;
-        if (!row || row === panelRoot || row.classList.contains(TILE_CONTROLS_CLASS)) return;
-        if (/next entry/i.test(row.textContent || '')) return;
+        if (!row || row === panelRoot || row.classList.contains(TILE_CONTROLS_CLASS)) return null;
+        if (/next entry/i.test(row.textContent || '')) return null;
+        return row;
+    }
+
+    /**
+     * Keep "N / M Entries" and "Max Path" one under the other, always, and their header row one row that does not
+     * wrap: classes of ours (rules in the style block) on the stack and on its parent. Releases the previous ones
+     * first; undone on teardown.
+     * @param {Element} gridParent
+     */
+    stackHeaderRows(gridParent) {
+        this._detachTileControlsLayout?.();
+        this._detachTileControlsLayout = null;
+        const row = this.findStackRow(gridParent);
+        if (!row) return;
+        const parent = row.parentElement;
         row.classList.add(HEADER_STACK_CLASS);
-        this._detachTileControlsLayout = () => row.classList.remove(HEADER_STACK_CLASS);
+        parent?.classList.add(HEADER_ROW_CLASS);
+        this._detachTileControlsLayout = () => {
+            row.classList.remove(HEADER_STACK_CLASS);
+            parent?.classList.remove(HEADER_ROW_CLASS);
+        };
     }
 
     /**

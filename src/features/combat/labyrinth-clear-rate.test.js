@@ -7800,10 +7800,11 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         labyrinthClearRate._tileControlsCollapsed = false;
     };
     const shape = () => [
-        [...activeRun.children].map((c) => c.className || c.tagName),
+        [...activeRun.children].map((c) => c.className),
+        [...header.children].map((c) => c.className || c.tagName),
+        header.className,
         [...left.children].map((c) => c.textContent),
         left.className,
-        header.children.length,
     ];
 
     afterEach(() => {
@@ -7817,16 +7818,21 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         configMock.getSetting.mockImplementation(() => true);
     });
 
-    test('toolbar first, then the header with Entries over Max Path, then the map, in every toolbar state', () => {
+    test('the toolbar sits in the header row between Entries over Max Path and Next Entry, in every toolbar state', () => {
         build();
         labyrinthClearRate.injectTileControls();
         const bar = document.querySelector('.mwi-labyrinth-tile-controls');
-        // Inside the Labyrinth tab's panel, right before the charge display; never above the tab strip
-        expect(bar.parentElement).toBe(activeRun);
+        // In the game's header row, between the stack and the Next Entry side; inside the Labyrinth tab's panel and
+        // never above the tab strip
+        expect(bar.parentElement).toBe(header);
+        expect(bar.previousElementSibling).toBe(left);
+        expect(bar.nextElementSibling.textContent).toContain('Next Entry');
         expect(tabPanel.contains(bar)).toBe(true);
-        expect(activeRun.firstElementChild).toBe(bar);
-        expect(bar.nextElementSibling).toBe(header);
+        expect(activeRun.firstElementChild).toBe(header);
         expect(header.nextElementSibling).toBe(column);
+        expect(bar.style.flex).toBe('1 1 auto');
+        expect(Number.parseFloat(bar.style.minWidth)).toBe(0);
+        expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(true);
         expect(panel.firstElementChild.className).toBe('LabyrinthPanel_tabsComponentContainer__fixture');
         expect(panel.querySelectorAll(':scope > .mwi-labyrinth-tile-controls')).toHaveLength(0);
         // Entries then Max Path, one under the other, in the row that holds only those two
@@ -7855,21 +7861,28 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
             apply();
             expect(shape()).toEqual(first);
             expect(document.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
-            expect(activeRun.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
-            expect(tabPanel.contains(activeRun.firstElementChild)).toBe(true);
-            expect(tabStrip.nextElementSibling.contains(activeRun.firstElementChild)).toBe(true);
+            const now = document.querySelector('.mwi-labyrinth-tile-controls');
+            expect(now.parentElement).toBe(header);
+            expect(now.previousElementSibling).toBe(left);
+            expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+            expect(tabPanel.contains(now)).toBe(true);
+            expect(tabStrip.nextElementSibling.contains(now)).toBe(true);
+            expect(panel.querySelectorAll(':scope > .mwi-labyrinth-tile-controls')).toHaveLength(0);
         }
         // The class is ours alone and goes with the toolbar's layout
         labyrinthClearRate._detachTileControlsLayout();
         labyrinthClearRate._detachTileControlsLayout = null;
         expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(false);
     });
 
     test('a header row that also holds the Next Entry readout is not turned into a column', () => {
         build({ nextEntryInLeft: true });
         labyrinthClearRate.injectTileControls();
         expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        // Falls back to a row right above the charge display, still inside the tab
         expect(activeRun.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+        expect(tabPanel.contains(activeRun.firstElementChild)).toBe(true);
     });
 
     test('the summary line is a fixed one-line row ahead of the progress bar, never over it', () => {
