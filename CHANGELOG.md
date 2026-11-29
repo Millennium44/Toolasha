@@ -12,7 +12,7 @@ The budget plan can now confirm its own picks on fresh seeds with one press, wit
 
 ### Combat Sim Verify can confirm a Deaths/hr plan
 
-Verify now judges deaths per hour, so a budget plan on Deaths/hr can be confirmed like any other axis. Its chips read "fewer" or "more", and a pick with too few deaths on fresh seeds to tell stays an estimate.
+Verify now judges deaths per hour, so a budget plan on Deaths/hr can be confirmed like any other axis. A pick that does not cut deaths on fresh seeds is left out, and one with too few deaths to tell stays an estimate.
 
 ### Combat Sim Verify shows the range its verdict is judged on
 
