@@ -1557,7 +1557,7 @@ export const settingsGroups = {
                 // so it cannot represent a real preference. See that entry for
                 // the reasoning.
                 default: true,
-                help: 'When enabled, uses the lower of crafting cost or market price for the base item in enhancement path calculations, applied independently to both the Ask and Bid columns',
+                help: 'When enabled, uses the lower of crafting cost or market price for the base item and for copies of it used as protection in enhancement path calculations, applied independently to both the Ask and Bid columns',
             },
             enhanceSim_autoTargetLevel: {
                 id: 'enhanceSim_autoTargetLevel',

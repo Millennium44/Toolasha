@@ -312,22 +312,30 @@ export function priceMirror(options = {}) {
  * @param {boolean} [options.includeSelf=true] - Whether a second copy of the item counts
  * @param {'profit'|'networth'} [options.context='profit'] - Whose pricing mode to read
  * @param {'ask'|'bid'|'average'} [options.mode] - Force one book side
- * @returns {{price: number|null, itemHrid: string|null, unpriced: boolean, estimated: boolean}}
+ * @returns {{price: number|null, itemHrid: string|null, unpriced: boolean, estimated: boolean, crafted: boolean}}
+ *   `crafted` is true when the pick is a copy of the item itself priced at its craft cost
  */
 export function priceProtection(itemHrid, { includeSelf = true, context = 'profit', mode } = {}) {
     const pricing = { context, mode };
+    // A second copy of the item is the same thing as the base item, so it follows the base-item rule
+    // (the cheaper of market and craft cost when `enhanceSim_baseItemCraftingCost` is on); every other
+    // option is a plain guarded market price
+    const priceOption = (hrid) => (hrid === itemHrid ? priceBase(hrid, pricing) : priceGuarded(hrid, pricing));
     const best = getCheapestProtectionPriceFrom(itemHrid, {
         includeSelf,
-        priceOf: (hrid) => priceGuarded(hrid, pricing).price || 0,
+        priceOf: (hrid) => priceOption(hrid).price || 0,
     });
-    if (!(best.price > 0)) return { price: null, itemHrid: null, unpriced: true, estimated: false, partial: false };
-    const picked = priceGuarded(best.itemHrid, pricing);
+    if (!(best.price > 0)) {
+        return { price: null, itemHrid: null, unpriced: true, estimated: false, partial: false, crafted: false };
+    }
+    const picked = priceOption(best.itemHrid);
     return {
         price: best.price,
         itemHrid: best.itemHrid,
         unpriced: false,
         estimated: picked.estimated,
         partial: picked.partial,
+        crafted: Boolean(picked.crafted),
     };
 }
 

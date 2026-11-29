@@ -505,7 +505,12 @@ function priceEnhancementInputs(itemHrid, itemDetails, priceContext = 'profit') 
         protectionInfo.price > 0 ? [{ itemHrid: protectionInfo.itemHrid, price: protectionInfo.price }] : [];
     let protectionBidPrice = 0;
     if (protectionInfo.price > 0) {
-        protectionBidPrice = priceGuarded(protectionInfo.itemHrid, { mode: 'bid' }).price || protectionInfo.price;
+        // A copy of the item itself follows the base-item rule on the bid side too
+        const bidPick =
+            protectionInfo.itemHrid === itemHrid
+                ? priceBase(itemHrid, { mode: 'bid' })
+                : priceGuarded(protectionInfo.itemHrid, { mode: 'bid' });
+        protectionBidPrice = bidPick.price || protectionInfo.price;
     }
 
     // Base item cost (initial investment): the guarded profit-mode price, or the cheaper of that and

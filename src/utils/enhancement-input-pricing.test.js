@@ -305,6 +305,75 @@ describe('priceProtection', () => {
     });
 });
 
+describe('priceProtection with the crafting setting on', () => {
+    const forge = (inputPrice = 100, withDust = true) => {
+        game.books['/items/ore'] = { ask: inputPrice, bid: inputPrice };
+        game.items['/items/ore'] = { name: 'Ore' };
+        game.items['/items/dust'] = { name: 'Dust' };
+        if (withDust) game.books['/items/dust'] = { ask: 10, bid: 10 };
+        game.actions['/actions/forge'] = {
+            type: '/action_types/smithing',
+            inputItems: [
+                { itemHrid: '/items/ore', count: 4 },
+                { itemHrid: '/items/dust', count: 1 },
+            ],
+            outputItems: [{ itemHrid: SWORD, count: 1 }],
+        };
+    };
+
+    test('a copy of the item costs its craft cost when that beats the market, on the pricing mode side', () => {
+        forge();
+        game.books[SWORD] = { ask: 1000, bid: 950 };
+        game.craftingSetting = true;
+        expect(priceProtection(SWORD)).toMatchObject({ price: 410, itemHrid: SWORD, crafted: true, estimated: true });
+        // Optimistic mode buys at the bid, so the craft cost is read at the bid as well
+        game.mode = 'optimistic';
+        game.books['/items/ore'] = { ask: 100, bid: 50 };
+        expect(priceProtection(SWORD)).toMatchObject({ price: 210, itemHrid: SWORD, crafted: true });
+        expect(priceProtection(SWORD, { mode: 'ask' })).toMatchObject({ price: 410, crafted: true });
+    });
+
+    test('setting off, or a craft cost above the market, keeps the market price', () => {
+        forge();
+        game.books[SWORD] = { ask: 300, bid: 290 };
+        game.craftingSetting = true;
+        expect(priceProtection(SWORD)).toMatchObject({ price: 300, itemHrid: SWORD, crafted: false });
+        game.books[SWORD] = { ask: 1000, bid: 950 };
+        game.craftingSetting = false;
+        expect(priceProtection(SWORD)).toMatchObject({ price: 1000, itemHrid: SWORD, crafted: false });
+    });
+
+    test('an unpriced craft input is flagged partial, never treated as free', () => {
+        forge(100, false);
+        game.books[SWORD] = { ask: 1000, bid: 950 };
+        game.craftingSetting = true;
+        expect(priceProtection(SWORD)).toMatchObject({ price: 400, crafted: true, partial: true });
+    });
+
+    test('a cheaper listed protection item still wins, and includeSelf: false never crafts the item', () => {
+        forge();
+        game.books[SWORD] = { ask: 1000, bid: 950 };
+        game.books[PROTECT_ITEM] = { ask: 200, bid: 190 };
+        game.craftingSetting = true;
+        expect(priceProtection(SWORD)).toMatchObject({ price: 200, itemHrid: PROTECT_ITEM, crafted: false });
+        expect(priceProtection(SWORD, { includeSelf: false })).toMatchObject({ itemHrid: PROTECT_ITEM });
+    });
+
+    test('a custom price on the item wins over the craft cost, as for the base', () => {
+        forge();
+        game.craftingSetting = true;
+        game.custom[`${SWORD}:buy`] = 900;
+        expect(priceProtection(SWORD)).toMatchObject({ price: 900, itemHrid: SWORD, crafted: false });
+    });
+
+    test('the drop-in carries the crafted price', () => {
+        forge();
+        game.books[SWORD] = { ask: 1000, bid: 950 };
+        game.craftingSetting = true;
+        expect(getCheapestProtectionPrice(SWORD)).toMatchObject({ price: 410, itemHrid: SWORD });
+    });
+});
+
 describe('priceBase', () => {
     test('with the crafting setting off it is the guarded price', () => {
         game.books[SWORD] = { ask: 200, bid: 100 };
