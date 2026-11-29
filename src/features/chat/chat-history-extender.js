@@ -3,11 +3,13 @@
  * Preserves chat messages that the game evicts from the live buffer,
  * keeping them visible in a history section above the live messages, and
  * records every rendered message for chat-history-persistence.js — see that
- * module's "When a message is recorded" section.
+ * module's "When a message is recorded" section — and every message the socket
+ * delivers, for the tabs whose pane is not mounted ("Lines no pane rendered").
  * Based on the original script by SilkyPanda.
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import webSocketHook from '../../core/websocket.js';
@@ -19,6 +21,7 @@ import chatHistoryPersistence, {
     extractStoredMessageId,
     handleRestoredClick,
     itemHridFrom,
+    lineGateTime,
     messageIdentity,
     parseStoredMessage,
     rewireRestoredMessage,
@@ -28,6 +31,20 @@ import chatHistoryPersistence, {
     TAB_KEY_PREFIX,
     tabScope,
 } from './chat-history-persistence.js';
+import { backlogsOf, buildWireLineElement, isWireLine, parseWireTime, wireEntryOf } from './chat-wire-line.js';
+
+/** The game's guild channel; its backlog is taken only for the guild this session's records are for. */
+const GUILD_CHANNEL = '/chat_channel_types/guild';
+
+/**
+ * Whether a line kept from the socket could ever be restored. It is filed under
+ * `tab2:ch:<chan>`, a key a tab only has when the mention tracker tags its button
+ * with its channel (`chatTabKey`); with the tracker off, no tab has one.
+ * @returns {boolean}
+ */
+function socketLinesRestorable() {
+    return Boolean(config.getSetting('chat_mentionTracker'));
+}
 
 /** How long after a guild change the game's re-render of the pane is still taken for it. */
 const GUILD_SWITCH_WINDOW_MS = 3000;
@@ -926,8 +943,22 @@ class ChatTabHandler {
         if (!tabKey || !node.isConnected || node.parentNode !== this.container) return null;
         if (node.dataset.mwiSkipStore === '1') return null;
         if (node.dataset.mwiMsgId && this.deletedIds?.has(node.dataset.mwiMsgId)) return null;
-        const html = serializeMessage(node);
+        let html = serializeMessage(node);
         if (!html) return null;
+        // A line the socket already delivered (a backlog the queue's id correlator never saw, say) is held as a
+        // data line; when exactly one matches, this node is that message and takes its id, so the record swaps
+        // the data line for this markup and a later deletion finds the node.
+        if (!node.dataset.mwiMsgId) {
+            const id = chatHistoryPersistence.wireIdFor(tabKey, html);
+            if (id) {
+                node.dataset.mwiMsgId = id;
+                if (this.deletedIds?.has(id)) {
+                    node.dataset.mwiSkipStore = '1';
+                    return null;
+                }
+                html = serializeMessage(node) || html;
+            }
+        }
         chatHistoryPersistence.record(tabKey, html);
         return messageIdentity(html);
     }
@@ -964,32 +995,44 @@ class ChatTabHandler {
      * Restored lines from the start of the live backlog on go too (see
      * {@link liveBoundary}): the backlog rendered after the restore landed, and
      * those lines are not older than it.
+     * A line restored from a data line (`chat-wire-line.js`) never reads like the
+     * game's rendering of it, so it is matched by the message id instead.
      * @param {Set<string>} identities - Of the messages just rendered live
+     * @param {Set<string>} [ids] - Message ids of the messages just rendered live
      */
-    _dropBufferedDuplicates(identities) {
-        if (!identities.size) return;
+    _dropBufferedDuplicates(identities, ids = new Set()) {
+        if (!identities.size && !ids.size) return;
+        const repeats = (entry) =>
+            (Boolean(entry.identity) && identities.has(entry.identity)) || (Boolean(entry.id) && ids.has(entry.id));
         const nodes = this._messageNodes().map((node) => ({
             node,
             restored: Boolean(node.compareDocumentPosition(this.restoreAnchor) & Node.DOCUMENT_POSITION_FOLLOWING),
             identity: this._bufferIdentity(node),
+            id: node.dataset.mwiMsgId || null,
         }));
         const restoredNodes = nodes.filter((entry) => entry.restored);
         // Restored history ends where the live backlog begins, as in `restore`.
         // Every batch of a live chat passes through here, so the live pane is
         // only read once a restored line has actually come round again.
         let tailStart = Infinity;
-        const firstRepeat = restoredNodes.findIndex((entry) => entry.identity && identities.has(entry.identity));
+        const firstRepeat = restoredNodes.findIndex(repeats);
         if (firstRepeat >= 0) {
+            // A restored line drawn from a data line stands at its live copy's place, found by id.
+            const liveById = new Map();
+            for (const live of this._liveMessageNodes()) {
+                if (live.dataset.mwiMsgId) liveById.set(live.dataset.mwiMsgId, messageIdentity(serializeMessage(live)));
+            }
             const boundary = liveBoundary(
-                restoredNodes.map((entry) => entry.identity),
+                restoredNodes.map((entry) => (entry.id && liveById.get(entry.id)) || entry.identity),
                 this._liveIdentityList()
             );
             tailStart = boundary >= 0 ? boundary : firstRepeat;
         }
         let restoredIndex = 0;
-        for (const { node, restored, identity } of nodes) {
+        for (const entry of nodes) {
+            const { node, restored } = entry;
             const index = restored ? restoredIndex++ : -1;
-            const renderedLive = Boolean(identity) && identities.has(identity);
+            const renderedLive = repeats(entry);
             if (!renderedLive && !(restored && index >= tailStart)) continue;
             node.querySelectorAll('[data-mwi-uid]').forEach((u) => {
                 this.interactionCache.delete(u.getAttribute('data-mwi-uid'));
@@ -1183,11 +1226,21 @@ class ChatTabHandler {
         }
         const storedIdentities = stored.map((html) => messageIdentity(html));
         const end = restoreBoundary(storedIdentities, this._liveIdentityList(), buffered);
+        const wire = stored.some(isWireLine) ? this._wireRestoreGate() : null;
+        /** Data lines drawn so far, with their times, in buffer order. */
+        const drawnWire = [];
 
         let restored = 0;
         for (let index = 0; index < end; index += 1) {
             const html = stored[index];
             try {
+                // A line no pane rendered, kept from the socket: drawn as Toolasha's own plain line, and only
+                // when it is older than everything the game is showing, since its text never reads like the
+                // game's copy and so cannot be told apart from it the way markup is below.
+                if (isWireLine(html)) {
+                    if (this._drawWireLine(html, wire, drawnWire, false)) restored += 1;
+                    continue;
+                }
                 // A copy of a line the game shows again is the live one's to
                 // draw. It is skipped, not a stopping point: two messages can
                 // share an identity, and the store keeps one entry at the
@@ -1212,12 +1265,71 @@ class ChatTabHandler {
                 console.error('[ChatHistoryExtender] Skipped an unrestorable message:', error);
             }
         }
+        // A data line stored past the live boundary can still be older than every live line: with stamps
+        // drawn without a date, stored order cannot place it against the markup around it. Its own time
+        // can, so it is drawn too, among the data lines already drawn in time order. Only against a live
+        // pane whose start is known: with none, the boundary already took every stored line.
+        if (wire && wire.liveStart !== null) {
+            for (let index = end; index < stored.length; index += 1) {
+                try {
+                    if (isWireLine(stored[index]) && this._drawWireLine(stored[index], wire, drawnWire, true)) {
+                        restored += 1;
+                    }
+                } catch (error) {
+                    console.error('[ChatHistoryExtender] Skipped an unrestorable message:', error);
+                }
+            }
+        }
 
         // Allows for the overlap still ahead (see `_pendingOverlap`): trimming to
         // the bare cap now and then dropping the duplicates would leave the cap
         // minus the overlap.
         this._trim(this.getMaxHistory());
         return restored;
+    }
+
+    /**
+     * Draw one stored data line into the restored history, when the gate lets it.
+     * @param {string} html - A data line
+     * @param {{ids: Set<string>, liveStart: number|null}} gate - From {@link ChatTabHandler#_wireRestoreGate}
+     * @param {Array<{el: Element, time: number}>} drawn - Data lines drawn so far this restore; appended to
+     * @param {boolean} byTime - Place it before the first drawn data line sent after it, not at the end
+     * @returns {boolean} Whether it was drawn
+     */
+    _drawWireLine(html, gate, drawn, byTime) {
+        const entry = wireEntryOf(html);
+        if (!entry || gate.ids.has(entry.id) || this.deletedIds?.has(entry.id)) return false;
+        const time = parseWireTime(entry.t);
+        if (gate.liveStart !== null && time >= gate.liveStart) return false;
+        const el = buildWireLineElement(html);
+        if (!el) return false;
+        rewireRestoredMessage(el);
+        const at = byTime ? drawn.findIndex((other) => other.time > time) : -1;
+        this.bufferEl.insertBefore(el, at >= 0 ? drawn[at].el : this.restoreAnchor);
+        if (at >= 0) drawn.splice(at, 0, { el, time });
+        else drawn.push({ el, time });
+        gate.ids.add(entry.id);
+        return true;
+    }
+
+    /**
+     * What a restore checks a data line against: the ids the pane and buffer
+     * already show, and when the oldest line the game is showing was sent (null
+     * when it shows none, or none whose stamp reads).
+     * @returns {{ids: Set<string>, liveStart: number|null}}
+     */
+    _wireRestoreGate() {
+        const ids = new Set();
+        let liveStart = null;
+        for (const node of this._liveMessageNodes()) {
+            if (node.dataset.mwiMsgId) ids.add(node.dataset.mwiMsgId);
+            const time = lineGateTime(serializeMessage(node));
+            if (time !== null && (liveStart === null || time < liveStart)) liveStart = time;
+        }
+        for (const node of this._messageNodes()) {
+            if (node.dataset.mwiMsgId) ids.add(node.dataset.mwiMsgId);
+        }
+        return { ids, liveStart };
     }
 
     /**
@@ -1541,6 +1653,7 @@ class ChatTabHandler {
             !switched && Boolean(tabKey) && tabScope(tabKey) === 'guild' && this._replacesWholeBacklog(mutations);
         if (guildBacklogReplaced) chatHistoryPersistence.beginGuildTransition();
         const renderedLive = new Set();
+        const renderedIds = new Set();
         // Before anything is recorded: the observer delivers a batch after the
         // DOM has changed, so the pane already holds the batch's new lines, and
         // each one reaches the record's cap before the end of the loop. With
@@ -1563,6 +1676,7 @@ class ChatTabHandler {
                     this._tagMessageId(node, tabKey);
                     const identity = this._recordLive(node, tabKey);
                     if (identity) renderedLive.add(identity);
+                    if (identity && node.dataset.mwiMsgId) renderedIds.add(node.dataset.mwiMsgId);
                 }
             });
 
@@ -1631,7 +1745,7 @@ class ChatTabHandler {
             }
         });
 
-        this._dropBufferedDuplicates(renderedLive);
+        this._dropBufferedDuplicates(renderedLive, renderedIds);
         // The restore's surplus is released once the live suffix is known. A delayed backlog that renders
         // smaller than the saved allowance has still identified its size, so the overlap held for it ends
         if (renderedLive.size) {
@@ -1676,6 +1790,8 @@ class ChatHistoryExtender {
         this._onChatMessageUpdated = null;
         /** @type {Function|null} The `guild_characters_updated` listener */
         this._onGuildCharacters = null;
+        /** @type {Function|null} The `init_character_data` listener: a reconnect's backlogs */
+        this._onInitCharacterData = null;
         this._onPageLeaving = null;
         this._onVisibilityChange = null;
         /** @type {Function|null} Unsubscribes the pre-teardown flush */
@@ -1705,7 +1821,7 @@ class ChatHistoryExtender {
 
         this.messageIds = new PendingMessageIds();
         this.deletedIds = new DeletedMessageIds();
-        this._onChatMessageReceived = (data) => this._handleMessageReceived(data?.message);
+        this._onChatMessageReceived = (data, context) => this._handleMessageReceived(data?.message, context);
         webSocketHook.on('chat_message_received', this._onChatMessageReceived);
         this._onChatMessageUpdated = (data) => this._handleMessageUpdated(data?.message);
         webSocketHook.on('chat_message_updated', this._onChatMessageUpdated);
@@ -1722,6 +1838,15 @@ class ChatHistoryExtender {
             }
         };
         webSocketHook.on('guild_characters_updated', this._onGuildCharacters);
+        // Every channel's backlog, whatever tab is open: the login's, already received before features start,
+        // and a reconnect's. See "Lines no pane rendered" in chat-history-persistence.js.
+        this._onInitCharacterData = (data, context) => {
+            // A socket the departing character still holds can deliver its own payload after a switch
+            if (dataManager.isFromActiveSocket?.(context) === false) return;
+            this._recordBacklogs(data);
+        };
+        webSocketHook.on('init_character_data', this._onInitCharacterData);
+        this._recordBacklogs(dataManager.characterData);
 
         // Recording is coalesced for a few seconds; these are the moments that
         // window has to be closed early. A socket closing is how a server
@@ -1832,7 +1957,7 @@ class ChatHistoryExtender {
      * {@link PendingMessageIds}.
      * @param {{id?: string|number, chan?: string, isDeleted?: boolean, sName?: string, m?: string, linksMetadata?: string}|null} message
      */
-    _handleMessageReceived(message) {
+    _handleMessageReceived(message, context) {
         if (!message || message.id == null || !message.chan || !this.messageIds) return;
         this.messageIds.note(
             message.chan,
@@ -1842,6 +1967,67 @@ class ChatHistoryExtender {
             message.m,
             message.linksMetadata
         );
+        // Recorded whether or not its tab is mounted; the game renders only the open one. A rendered copy
+        // replaces it later. Whispers, deleted lines and blocked senders are refused here or by the entry check.
+        if (message.isDeleted || this.deletedIds?.has(message.id)) return;
+        if (dataManager.getIsCharacterSwitching?.()) return;
+        // After a switch completes, the departing character's socket can still deliver its messages: they are
+        // that character's, not this one's, and must not reach this character's records
+        if (dataManager.isFromActiveSocket?.(context) === false) return;
+        if (this._isBlockedSender(message, dataManager.getBlockedCharacterMap?.())) return;
+        if (!socketLinesRestorable()) return;
+        chatHistoryPersistence.recordWire(message.chan, [message]);
+    }
+
+    /**
+     * Record every backlog an `init_character_data` carries, for the character
+     * this session is for only.
+     *
+     * The departing session still listens when the arriving character's payload
+     * lands, and `getCurrentCharacterId()` names the departing character until
+     * the switch settles, so the payload's own character is compared against
+     * it. Synchronous from here to the working record.
+     *
+     * @param {*} data - The `init_character_data` payload
+     */
+    _recordBacklogs(data) {
+        if (!this.isInitialized || !data || typeof data !== 'object') return;
+        const characterId = dataManager.getCurrentCharacterId?.();
+        if (characterId == null || data.character?.id == null || String(data.character.id) !== String(characterId)) {
+            return;
+        }
+        if (dataManager.getIsCharacterSwitching?.()) return;
+        const guildId = data.guildCharacterMap?.[characterId]?.guildID ?? data.guild?.id ?? null;
+        // Whether this login's guild is the one the records are for decides where live Guild lines go next.
+        chatHistoryPersistence.noteLoginGuild(guildId);
+        if (!socketLinesRestorable()) return;
+        for (const { chan, entries } of backlogsOf(data)) {
+            // A line deleted this session does not come back with a reconnect's backlog.
+            const kept = entries.filter(
+                (entry) => !this._isBlockedSender(entry, data.blockedCharacterMap) && !this.deletedIds?.has(entry?.id)
+            );
+            try {
+                chatHistoryPersistence.recordWire(chan, kept, chan === GUILD_CHANNEL ? { guildId } : {});
+            } catch (error) {
+                console.error('[ChatHistoryExtender] Could not record a chat backlog:', error);
+            }
+        }
+    }
+
+    /**
+     * Whether a socket message is from a player this character blocked: the
+     * game never shows those, so nothing here may keep one.
+     * @param {*} message
+     * @param {Record<string, string>|null|undefined} blockedMap - `blockedCharacterMap`: character id → name
+     * @returns {boolean}
+     */
+    _isBlockedSender(message, blockedMap) {
+        if (!blockedMap || typeof blockedMap !== 'object') return false;
+        if (message?.cId != null && Object.prototype.hasOwnProperty.call(blockedMap, String(message.cId))) {
+            return true;
+        }
+        const name = typeof message?.sName === 'string' ? message.sName.toLowerCase() : '';
+        return Boolean(name) && Object.values(blockedMap).some((blocked) => String(blocked).toLowerCase() === name);
     }
 
     /**
@@ -1955,6 +2141,10 @@ class ChatHistoryExtender {
             if (this._onGuildCharacters) {
                 webSocketHook.off('guild_characters_updated', this._onGuildCharacters);
                 this._onGuildCharacters = null;
+            }
+            if (this._onInitCharacterData) {
+                webSocketHook.off('init_character_data', this._onInitCharacterData);
+                this._onInitCharacterData = null;
             }
             if (this._onPageLeaving) {
                 window.removeEventListener('pagehide', this._onPageLeaving);
