@@ -167,7 +167,9 @@ push to `main` or merge.
   commit or every thread resolved. **`--merge` or `--rebase`, never `--squash`** — squash replaces the
   `fix:`/`feat:` subjects with the PR title, and release-please drops a non-conventional one. Several
   ready PRs conflict with each other on `CHANGELOG.md`: re-sync each with `main` keeping every entry, or
-  merge them all locally in one pass, resolve the changelog once, run gates, and push.
+  merge them all locally in one pass, resolve the changelog once, run gates, and push. **When two or more PRs
+  are ready at once, land them in one `land-stack.sh` call**, not one by one: on 2026-11-28 four PRs merged
+  singly needed three changelog re-syncs and three extra CI waits.
   `bash scripts/land-stack.sh [--push] <pr> ...` does this in `../Toolasha-integ`: it checks each PR (open, CI,
   Codex review or carry-over, no unresolved threads), cherry-picks them in order with `HUSKY=0` (restacking a PR cut from an older head of the PR below it), verifies each
   stacked patch equals its PR head's, runs the full gates, and with `--push` pushes the PR branches atomically, then main (one push for both makes GitHub close the PRs instead of merging them).
@@ -307,6 +309,10 @@ Every brief to a sub-agent carries these lines:
   "New settings start turned off" setting (`whatsNew_newDefaultsOff`). Bug fixes are on.
 - **No call to a third-party server without a plainly labelled opt-in** whose setting names the host.
   Reusing data already fetched is fine.
+- **A layout request gets a sketch before a build.** When the maintainer asks to move or arrange things on screen,
+  answer first with a small ASCII sketch of the arrangement you understood (what sits left, right, above, in which
+  row) and build only after they confirm it. On 2026-11-28 "lab tools up top" was built three ways before the
+  arrangement they meant (Entries, Max Path, Next Entry stacked left, the toolbar beside them).
 - **A movable panel resizes through `makeResizable`** (`src/utils/floating-panel.js`), never CSS `resize: both`,
   which is dead on touch. Lift opening caps (max-height, min-width) in `onStart`, reset in `onReset`, and save the
   size with `saveGeometry` and clear it with `clearSize`. Never use `clearGeometry`, since the key may also hold
