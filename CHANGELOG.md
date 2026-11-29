@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth Next draws the route first, and the toolbar holds still
+
+Pressing Next before Path now draws the route instead of asking you to press Path; the next press takes the first step. The Path, Calc and collapse buttons and the status line keep a fixed size, so the toolbar no longer shifts as their labels change.
+
 ### Combat Sim Score stops crediting what Verify could not confirm
 
 When Verify finds an upgrade row not confirmed or worse on fresh seeds, its Score no longer counts the columns that verify covered, so the row drops in the table and the Score budget plan. The Score hover names the uncredited columns, and a later confirming verify restores them.
