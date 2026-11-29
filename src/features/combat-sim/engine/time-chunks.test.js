@@ -5,7 +5,7 @@
 import { describe, test, expect, afterEach } from 'vitest';
 
 import CombatSimulator from './combat-simulator.js';
-import { setGameData } from './game-data.js';
+import { getGameData, setGameData } from './game-data.js';
 import Player from './player.js';
 import { clearSimRng, seedSimRng } from './rng.js';
 import { MIN_TIME_CHUNK_NS, TIME_CHUNKS_PER_RUN, TimeChunkRecorder, timeChunkCount } from './time-chunks.js';
@@ -150,6 +150,78 @@ describe('a run cut into chunks', () => {
         // Nothing consumed, no dungeon: those keys are absent rather than zero
         expect(chunks.every((chunk) => chunk.consumables === undefined && chunk.dungeons === undefined)).toBe(true);
         expect(JSON.stringify(chunks).length / chunks.length).toBeLessThan(400);
+    });
+
+    test("a party's dungeon run: every player's chunks add up to that player's totals, completions to the run's", () => {
+        // What the paired error of a party member's or a dungeon's upgrade row is built from (pairedDeltaNoise
+        // reads each tally under the analysed player's hrid, and prices each chunk's completions)
+        installGameData();
+        const DUNGEON_HRID = '/actions/combat/test_den';
+        const data = getGameData();
+        setGameData({
+            ...data,
+            actionDetailMap: {
+                ...data.actionDetailMap,
+                [DUNGEON_HRID]: {
+                    buffs: null,
+                    combatZoneInfo: {
+                        isDungeon: true,
+                        fightInfo: { bossSpawns: null },
+                        dungeonInfo: {
+                            maxWaves: 2,
+                            fixedSpawnsMap: {
+                                1: [{ combatMonsterHrid: RAT_HRID, difficultyTier: 0 }],
+                                2: [{ combatMonsterHrid: TOAD_HRID, difficultyTier: 0 }],
+                            },
+                            randomSpawnInfoMap: null,
+                        },
+                    },
+                },
+            },
+        });
+        seedSimRng(7);
+        const zone = new Zone(DUNGEON_HRID, 0);
+        const players = ['player1', 'player2'].map((hrid) => {
+            const player = Player.createFromDTO({
+                hrid,
+                staminaLevel: 70,
+                intelligenceLevel: 40,
+                attackLevel: 70,
+                meleeLevel: 70,
+                defenseLevel: 60,
+                rangedLevel: 1,
+                magicLevel: 1,
+                equipment: {},
+                food: [null, null, null],
+                drinks: [null, null, null],
+                abilities: [null, null, null, null],
+                houseRooms: {},
+                debuffOnLevelGap: 0,
+            });
+            player.zoneBuffs = zone.buffs;
+            player.extraBuffs = [];
+            return player;
+        });
+        const result = new CombatSimulator(players, zone).simulate(2 * ONE_HOUR);
+        const chunks = result.timeChunks;
+
+        expect(chunks).toHaveLength(8);
+        expect(result.dungeonsCompleted).toBeGreaterThan(0);
+        expect(sum(chunks, (c) => c.dungeons)).toBe(result.dungeonsCompleted);
+        expect(sum(chunks, (c) => c.encounters)).toBe(result.encounters);
+        for (const hrid of ['player1', 'player2']) {
+            expect(result.totalDamageDealt[hrid]).toBeGreaterThan(0);
+            expect(sum(chunks, (c) => c.damage?.[hrid])).toBeCloseTo(result.totalDamageDealt[hrid], 6);
+            const xp = Object.values(result.experienceGained[hrid]).reduce((s, v) => s + v, 0);
+            expect(sum(chunks, (c) => c.xp?.[hrid])).toBeCloseTo(xp, 6);
+            expect(Object.keys(result.dungeonQtyStates?.[hrid] || {}).length).toBeGreaterThan(0);
+            for (const [key, count] of Object.entries(result.dungeonQtyStates[hrid])) {
+                expect(sum(chunks, (c) => c.dungeonQtyStates?.[hrid]?.[key])).toBe(count);
+            }
+        }
+        for (const [hrid, count] of Object.entries(result.deaths)) {
+            expect(sum(chunks, (c) => c.deaths?.[hrid])).toBe(count);
+        }
     });
 
     test('a buff that only changes experience leaves every other chunk tally exactly where it was', () => {
