@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Labyrinth Next draws the route first, and the panel holds still
 
-Pressing Next before Path now draws the route instead of asking you to press Path; the next press takes the first step. The lab tools always sit on their own row at the top, Entries and Max Path always stack on two rows, and the buttons and status line keep a fixed size, so nothing shifts as labels change.
+Pressing Next before Path now draws the route instead of asking you to press Path; the next press takes the first step. Entries, Max Path and Next Entry now stack on the left with the lab tools beside them, the tile board moves up into any free space beside the header, and the buttons and status line keep a fixed size, so nothing shifts as labels change.
 
 ### Combat Sim Score stops crediting what Verify could not confirm
 
