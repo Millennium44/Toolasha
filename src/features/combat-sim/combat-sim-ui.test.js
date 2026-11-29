@@ -18518,7 +18518,7 @@ describe('verifying close calls on fresh seeds', () => {
                     expect(verifiedNames()).toHaveLength(AUTO_VERIFY_MAX_ROWS);
                 });
 
-                test('a Deaths/hr plan has the button disabled, with the reason on hover, and nothing runs', async () => {
+                test('a Deaths/hr plan verifies its picks on deaths through the button', async () => {
                     withBudget('1000');
                     ui._upgradePlanMetric = 'deaths';
                     const safer = solid('Ring A', '/equipment_types/ring', 0);
@@ -18530,15 +18530,29 @@ describe('verifying close calls on fresh seeds', () => {
                         context: CONTEXT,
                     };
                     selectZone();
-                    mocks.verifyImpl = answer({});
+                    mocks.verifyImpl = (params) => ({
+                        rows: params.rows.map((r) => ({
+                            key: candidateAssignmentKey(r.candidate),
+                            description: r.candidate.description,
+                            mean: -0.5,
+                            se: 0.1,
+                            seeds: 8,
+                            verdict: 'confirmed',
+                            deaths: { baseline: 40, candidate: 4 },
+                        })),
+                        metric: params.metric,
+                        unit: 'deaths/hr',
+                        seeds: 8,
+                        hoursPerSeed: 1,
+                        stopped: false,
+                    });
                     await ui._onUpgradeAnalyze();
-                    expect(btn().disabled).toBe(true);
-                    expect(btn().title).toContain('cannot be verified');
+                    expect(btn().disabled).toBe(false);
                     await press();
-                    expect(mocks.verifyCalls).toHaveLength(0);
-                    expect(budgetBox().querySelector('[data-budget-unverified]').getAttribute('title')).not.toContain(
-                        'Verify plan picks'
-                    );
+                    expect(mocks.verifyCalls.length).toBeGreaterThan(0);
+                    expect(mocks.verifyCalls.every((call) => call.metric === 'deaths')).toBe(true);
+                    expect(budgetBox().textContent).toContain('fewer');
+                    expect(budgetBox().textContent).not.toContain('±');
                 });
 
                 test('a remembered analysis cannot be verified: the button is disabled', async () => {
