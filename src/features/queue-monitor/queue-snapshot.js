@@ -56,6 +56,11 @@ class QueueSnapshot {
             this._unsubscribeTeardown = storage.onBeforeTeardown(() => this._recordOnTeardown());
         }
 
+        // Features start after login, so character_initialized has already fired for this
+        // character (and for every re-init after a switch): record what is live right now.
+        // Checked again when the timer fires, like any other scheduled write.
+        this._scheduleRecord(true);
+
         // Load existing snapshots from storage
         this._loadPromise = this._loadSnapshots();
     }
@@ -310,7 +315,15 @@ class QueueSnapshot {
             if (!id || dataManager.isCharacterSwitching) return;
             this._cancelRecord();
             const snapshot = this._buildSnapshot(id, dataManager.getCurrentCharacterName?.() ?? null);
-            if (snapshot) this._persist(snapshot).catch(() => {});
+            if (!snapshot) return;
+            const existing = this.snapshots.get(id);
+            if (snapshot.actions.length === 0 && existing?.actions?.length === 0) return;
+            this.snapshots.set(id, snapshot);
+            // A plain put, issued now. storage.update reads first and writes from the read's
+            // callback, which a page that is closing never runs (the live teardown write never
+            // landed); a put already queued on the transaction commits after the page is gone.
+            // The entry is stamped now, so it is not older than anything this tab has seen.
+            storage.set(`queueSnapshot_${id}`, snapshot, STORE_NAME, true);
         } catch (error) {
             console.error('[QueueSnapshot] Failed to record snapshot on teardown:', error);
         }

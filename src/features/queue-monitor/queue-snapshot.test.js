@@ -16,6 +16,7 @@ const game = vi.hoisted(() => ({
     switching: false,
     teardown: [],
     updateFails: false,
+    updateCalls: 0,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -45,6 +46,7 @@ vi.mock('../../core/storage.js', () => ({
             if (!game.storedKeys.includes(key)) game.storedKeys.push(key);
         },
         update: async (key, mutate) => {
+            game.updateCalls += 1;
             if (game.updateFails) return null;
             const next = mutate(game.stored[key]);
             if (next === undefined) return { written: false, value: game.stored[key] };
@@ -99,6 +101,7 @@ describe('queue snapshot', () => {
         game.switching = false;
         game.teardown = [];
         game.updateFails = false;
+        game.updateCalls = 0;
     });
 
     afterEach(() => {
@@ -504,7 +507,23 @@ describe('queue snapshot', () => {
             vi.setSystemTime(1_000_000);
             game.actionDetails['/actions/milking/basic'] = { name: 'Basic Milking' };
             game.actions = queued();
+            // Features start after login; the tests below drive the events themselves
+            game.currentCharacterId = null;
             queueSnapshot.initialize();
+            game.currentCharacterId = 'char1';
+        });
+
+        test('initialize on a character already logged in records its running queue', async () => {
+            queueSnapshot.initialize();
+            await flush();
+            expect(game.stored.queueSnapshot_char1).toMatchObject({ characterId: 'char1', hasInfiniteAction: true });
+        });
+
+        test('initialize on a logged-in character with an empty queue writes nothing', async () => {
+            game.actions = [];
+            queueSnapshot.initialize();
+            await flush();
+            expect(game.stored).toEqual({});
         });
 
         test('a queue change writes the current character after the debounce, bursts coalesced', async () => {
@@ -540,8 +559,9 @@ describe('queue snapshot', () => {
         test('closing the page writes at once, from the teardown listener', async () => {
             expect(game.teardown).toHaveLength(1);
             game.teardown[0]('pagehide');
-            await Promise.resolve();
+            // Nothing after the listener returns is guaranteed to run on a closing page
             expect(game.stored.queueSnapshot_char1).toMatchObject({ characterId: 'char1' });
+            expect(game.updateCalls).toBe(0);
         });
 
         test('a newer stored entry from another tab is never replaced by an older write', async () => {
