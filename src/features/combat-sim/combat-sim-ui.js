@@ -16866,8 +16866,11 @@ class CombatSimUI {
                     : plan.picks.some((pick) => pick.unverified)
                       ? `<div data-budget-unverified style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
                         title="A gain one run measured can be luck, and a plan is the best of many rows. Each pick
-                        counts as a gain once a re-sim on fresh seeds confirms it: turn on auto-verify in Sim settings,
-                        or verify the rows.">Not yet confirmed on fresh seeds: nothing here is proven on
+                        counts as a gain once a re-sim on fresh seeds confirms it: ${
+                            planVerifyMetric(plan.metric.key)
+                                ? 'press Verify plan picks, or turn on auto-verify in Sim settings'
+                                : 'this axis has no verdict to verify on'
+                        }.">Not yet confirmed on fresh seeds: nothing here is proven on
                         ${plan.metric.label}.</div>`
                       : `<div style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
                         title="Every gain on this axis is smaller than the simulation's own sampling error, so
@@ -16890,7 +16893,7 @@ class CombatSimUI {
                         } ·
                         <span style="color:${budgetGainColor(plan.gainTotal + orderPlan.gain)}; font-weight:600;">${plan.metric.format(plan.gainTotal + orderPlan.gain)}</span>
                         <span style="color:${GAME_COLORS.textDim};"> if gains in different slots add up</span>
-                    </div>${provisional}${partialNote}${constraintsHtml}${this._renderBudgetConfirm(plan, baseline)}`;
+                    </div>${this._planVerifyButtonHtml(plan, btnStyle)}${provisional}${partialNote}${constraintsHtml}${this._renderBudgetConfirm(plan, baseline)}`;
             }
             // Rows left out because nothing prices a running cost: named, with the reason, never planned around
             const refutedSkips = (plan.skipped || []).filter((entry) => entry.kind === 'not-confirmed');
@@ -17847,12 +17850,13 @@ class CombatSimUI {
      * metric is not measured again, and no row is measured twice in one round.
      * @param {Object} results - The finished analysis
      * @param {number} limit - Rows this round may take
-     * @param {{closeCalls?: boolean}} [options] - Whether the close calls take part (the first round only)
+     * @param {{closeCalls?: boolean, planOnly?: boolean}} [options] - Whether the close calls take part (the first
+     *   round only), and whether only the budget plan's picks do (the Verify plan picks button)
      * @returns {Array<{metric: string, rows: Array<Object>, why: string}>} `why` is 'close' for a group of close
      *   calls only
      * @private
      */
-    _autoVerifyGroups(results, limit, { closeCalls = true } = {}) {
+    _autoVerifyGroups(results, limit, { closeCalls = true, planOnly = false } = {}) {
         const groups = new Map();
         let taken = 0;
         const judged = (metric, row) => {
@@ -17881,16 +17885,11 @@ class CombatSimUI {
         const baseline = results.baseline || {};
 
         // 1. Every pick of the budget plan, on the plan's axis
-        const plan = this._currentBudgetPlan(results);
         // An axis no verify can judge is not scheduled: its picks stay unverified, and the plan says so
-        const planMetric = plan ? planVerifyMetric(plan.metric.key) : null;
-        if (plan && planMetric) {
-            const metric = planMetric;
-            for (const pick of plan.picks) {
-                if (pick.notConfirmed) continue;
-                add(metric, all.find((r) => r.candidate === pick.candidate) || pick, 'plan');
-            }
-        }
+        const planTargets = this._planVerifyTargets(results, this._currentBudgetPlan(results));
+        for (const row of planTargets.rows) add(planTargets.metric, row, 'plan');
+        // The Verify plan picks button asks for the plan's picks and nothing else
+        if (planOnly) return [...groups.values()];
 
         // 2. The gold table's leader (its top row by the table's order), on the table's verify metric
         const { metric: goldMetric } = this._goldVerifyMetric();
@@ -17915,6 +17914,110 @@ class CombatSimUI {
             for (const row of close.gold) add(close.goldMetric, row, 'close');
         }
         return [...groups.values()];
+    }
+
+    /**
+     * The budget plan's picks a verify would still measure: on the plan's axis, skipping a pick already refuted
+     * (the plan has dropped it) and any pick that already holds a judged verdict on that axis.
+     * @param {Object|null} results - The analysis on screen
+     * @param {Object|null} plan - Its `planUpgradeBudget` plan
+     * @returns {{metric: string|null, rows: Array<Object>}} `metric` is null when the axis cannot be verified
+     *   (or there is no plan); `rows` are rows of `results.results`
+     * @private
+     */
+    _planVerifyTargets(results, plan) {
+        const metric = plan ? planVerifyMetric(plan.metric.key) : null;
+        if (!plan || !metric) return { metric: null, rows: [] };
+        const all = results?.results || [];
+        const verdicts = this._verifyEntries(results, metric);
+        const rows = [];
+        for (const pick of plan.picks) {
+            if (pick.notConfirmed) continue;
+            const row = all.find((r) => r.candidate === pick.candidate) || pick;
+            const entry = verdicts[verifyKeyOf(row)];
+            if (entry && !verdictUnjudged(entry)) continue;
+            rows.push(row);
+        }
+        return { metric, rows };
+    }
+
+    /**
+     * The budget plan's Verify plan picks button: enabled when a verify can still judge a pick, else disabled with
+     * the reason on hover.
+     * @param {Object} plan - The plan drawn
+     * @param {string} btnStyle - The panel's button style
+     * @returns {string} HTML
+     * @private
+     */
+    _planVerifyButtonHtml(plan, btnStyle) {
+        const results = this._upgradeResultsData;
+        const { metric, rows } = this._planVerifyTargets(results, plan);
+        let label = 'Verify plan picks';
+        let why = '';
+        if (!metric) {
+            why = `${plan.metric.label} cannot be verified: a verify re-measures a gain and has no verdict for this axis.`;
+        } else if (this._verifyLoop) {
+            label = 'Verifying…';
+            why = 'A verify of the plan is running.';
+        } else if (!this._canVerifyResults(results)) {
+            why = 'A remembered analysis has nothing live to re-measure from. Analyze again.';
+        } else if (!rows.length) {
+            why = 'Every pick is already verified (or was not confirmed).';
+        }
+        const title = why
+            ? why
+            : `Re-measure the ${rows.length} unverified pick${rows.length === 1 ? '' : 's'} on fresh seeds, on ` +
+              `${plan.metric.label}. A pick that does not hold up is dropped and replaced. Takes minutes.`;
+        const count = !why && rows.length ? ` (${rows.length})` : '';
+        return `<div style="margin-top:4px;"><button id="mwi-csim-budget-verify" style="${btnStyle}${
+            why ? ' opacity:0.5; cursor:default;' : ''
+        }"${why ? ' disabled' : ''} title="${escapeAttribute(title)}">${label}${count}</button></div>`;
+    }
+
+    /**
+     * Wire the budget plan's Verify plan picks button.
+     * @param {HTMLElement} container - Upgrade results container
+     * @private
+     */
+    _wirePlanVerify(container) {
+        container.querySelector('#mwi-csim-budget-verify')?.addEventListener('click', () => {
+            this._onVerifyPlanPicks();
+        });
+    }
+
+    /**
+     * Verify the budget plan's picks on the plan's axis, through the same loop auto-verify uses: verdicts land on
+     * the analysis, the plan and chips redraw, a pick refuted on fresh seeds is replaced and its replacement is
+     * verified in the next round. Every way it can end says so in the status line.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _onVerifyPlanPicks() {
+        const results = this._upgradeResultsData;
+        if (!results || this._verifyLoop) return;
+        if (!this._canVerifyResults(results)) {
+            this._setStatus('Cannot verify: a remembered analysis has nothing live to re-measure from. Analyze again.');
+            return;
+        }
+        if (this._isBusy()) {
+            this._setStatus('Another run is going. Verify when it finishes.');
+            return;
+        }
+        const plan = this._currentBudgetPlan(results);
+        if (!plan) {
+            this._setStatus('No budget plan to verify.');
+            return;
+        }
+        const targets = this._planVerifyTargets(results, plan);
+        if (!targets.metric) {
+            this._setStatus(`${plan.metric.label} cannot be verified: there is no verdict for this axis.`);
+            return;
+        }
+        if (!targets.rows.length) {
+            this._setStatus('Every pick of the plan is already verified.');
+            return;
+        }
+        await this._autoVerifyCloseCalls(dataManager.getCurrentCharacterId(), results, { planOnly: true });
     }
 
     /**
@@ -18176,21 +18279,52 @@ class CombatSimUI {
      * @param {Object} results - The finished analysis
      * @private
      */
-    async _autoVerifyCloseCalls(ownerId, results) {
+    async _autoVerifyCloseCalls(ownerId, results, { planOnly = false } = {}) {
         const live = () => this._stillSameCharacter(ownerId) && results === this._upgradeResultsData;
         if (!live()) return;
-        if (!this._canVerifyResults(results) || results.abilityOrder?.stopped) return;
+        if (!this._canVerifyResults(results)) return;
+        // A stopped Ability order search is a partial run: auto-verify leaves it alone; a press on the plan's own
+        // button is the player asking, as Verify top 3 is
+        if (!planOnly && results.abilityOrder?.stopped) return;
+        // One verify loop at a time: between two groups nothing is "busy", and a second press (or the auto
+        // loop starting beside a press) would run the same rows twice
+        if (this._verifyLoop) return;
+        const loop = {};
+        this._verifyLoop = loop;
+        let drew = false;
+        try {
+            await this._verifyLoopRounds(results, live, planOnly, () => {
+                drew = true;
+            });
+        } finally {
+            if (this._verifyLoop === loop) this._verifyLoop = null;
+            // The buttons drawn while the loop ran read "Verifying…": draw them as they are now
+            if (drew && live() && this.panel) this._renderUpgradeResults(results);
+        }
+    }
+
+    /**
+     * The rounds of an auto-verify, or of a Verify plan picks press.
+     * @param {Object} results - The analysis being verified
+     * @param {Function} live - Whether the character and the analysis on screen are still the ones it began with
+     * @param {boolean} planOnly - Only the budget plan's picks
+     * @param {Function} onRan - Called once a group has run (and so redrawn the results)
+     * @private
+     */
+    async _verifyLoopRounds(results, live, planOnly, onRan) {
         let left = AUTO_VERIFY_MAX_ROWS;
         for (let round = 0; round < AUTO_VERIFY_ROUNDS && left > 0; round++) {
             // After the first round only what the verdicts changed is left: a plan pick that did not hold up is
             // replaced, and its replacement is a pick nothing has verified yet
-            const groups = this._autoVerifyGroups(results, left, { closeCalls: round === 0 });
+            const groups = this._autoVerifyGroups(results, left, { closeCalls: round === 0 && !planOnly, planOnly });
             const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
             if (!total) return;
             const onlyClose = groups.every((g) => g.why === 'close');
-            const statusPrefix = onlyClose
-                ? `Auto-verifying ${total} close call${total === 1 ? '' : 's'}…`
-                : `Auto-verifying ${total} pick${total === 1 ? '' : 's'}…`;
+            const statusPrefix = planOnly
+                ? `Verifying ${total} plan pick${total === 1 ? '' : 's'}…`
+                : onlyClose
+                  ? `Auto-verifying ${total} close call${total === 1 ? '' : 's'}…`
+                  : `Auto-verifying ${total} pick${total === 1 ? '' : 's'}…`;
             let refusedAll = true;
             for (const group of groups) {
                 if (!live()) return;
@@ -18200,6 +18334,7 @@ class CombatSimUI {
                     metric: group.metric,
                     statusPrefix,
                 });
+                if (outcome) onRan();
                 // Stop ends the whole auto-verify, not only this part of it
                 if (!outcome || outcome.stopped) return;
                 // A refusal is about this group only (its metric, its rows): the other groups still run
@@ -18856,6 +18991,7 @@ class CombatSimUI {
         this._wireUpgradeColumnMenu(container);
         this._wireUpgradeBudget(container);
         this._wireBudgetConfirm(container);
+        this._wirePlanVerify(container);
         wireUpgradeRowActions(container);
         this._wireAbilityOrder(container);
         this._wireCards(container);

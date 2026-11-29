@@ -18382,6 +18382,211 @@ describe('verifying close calls on fresh seeds', () => {
                 });
                 expect(mocks.verifyCalls).toHaveLength(0);
             });
+
+            describe('the Verify plan picks button', () => {
+                const btn = () => budgetBox().querySelector('#mwi-csim-budget-verify');
+                const press = async () => {
+                    btn().click();
+                    await settle();
+                };
+                const plain = async (results, extra = {}) => {
+                    withBudget('1000');
+                    await run({ baseline: BASELINE, results, food: null, context: CONTEXT, ...extra });
+                };
+                const verifiedNames = () =>
+                    mocks.verifyCalls.flatMap((call) => call.rows.map((r) => r.candidate.description));
+
+                test('verifies the plan picks on the plan axis only, and the chips and plan redraw as after auto-verify', async () => {
+                    await plain([
+                        solid('Ring A', '/equipment_types/ring', 400),
+                        solid('Neck B', '/equipment_types/neck', 300),
+                        closeGold('Close C'),
+                        orderRow('A → B', { profit: 900, se: 1 }),
+                    ]);
+                    expect(mocks.verifyCalls).toHaveLength(0);
+                    expect(btn().disabled).toBe(false);
+                    expect(btn().textContent).toContain('Verify plan picks');
+                    await press();
+                    // No leader, no close call: the plan's picks, on profit
+                    expect(verifiedNames().sort()).toEqual(['Neck B', 'Ring A']);
+                    expect(mocks.verifyCalls.every((call) => call.metric === 'profit')).toBe(true);
+                    expect(budgetBox().querySelectorAll('[data-pick-confirmed]')).toHaveLength(2);
+                    expect(budgetBox().querySelector('[data-budget-unverified]')).toBeNull();
+                    expect(statusText()).toContain('complete');
+                    // Everything verified: the button has nothing left to do and says why
+                    expect(btn().disabled).toBe(true);
+                    expect(btn().title).toContain('already verified');
+                });
+
+                test('a pick that does not hold up is dropped and its replacement is verified in the same press', async () => {
+                    withBudget('150');
+                    const a = solid('Ring A', '/equipment_types/ring', 400);
+                    const b = solid('Ring B', '/equipment_types/ring', 300);
+                    mocks.upgradeResult = { baseline: BASELINE, results: [a, b], food: null, context: CONTEXT };
+                    selectZone();
+                    mocks.verifyImpl = answer({ 'Ring A': 'not-confirmed' });
+                    await ui._onUpgradeAnalyze();
+                    expect(mocks.verifyCalls).toHaveLength(0);
+                    await press();
+                    expect(verifiedNames()).toEqual(['Ring A', 'Ring B']);
+                    const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                    expect(plan.picks.map((p) => p.candidate.description)).toEqual(['Ring B']);
+                    expect(budgetBox().querySelector('[data-budget-not-confirmed]').textContent).toContain(
+                        '1 upgrade left out'
+                    );
+                });
+
+                test('Verify top 3 is unchanged: it still takes the top table rows, not the plan', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400), closeGold('Close C')]);
+                    ui.panel.querySelector('#mwi-csim-gold-verify').click();
+                    await settle();
+                    expect(verifiedNames()).toEqual(expect.arrayContaining(['Close C']));
+                    expect(mocks.verifyCalls).toHaveLength(1);
+                });
+
+                test('at most the auto-verify row cap, over every round of one press', async () => {
+                    withBudget('10k');
+                    const slots = ['ring', 'neck', 'earrings', 'back', 'head', 'body', 'legs', 'feet', 'hands'];
+                    await run({
+                        baseline: BASELINE,
+                        results: slots.map((slot, i) => solid(`Gear ${i}`, `/equipment_types/${slot}`, 500 - i * 10)),
+                        food: null,
+                        context: CONTEXT,
+                    });
+                    await press();
+                    expect(verifiedNames()).toHaveLength(AUTO_VERIFY_MAX_ROWS);
+                });
+
+                test('a Deaths/hr plan has the button disabled, with the reason on hover, and nothing runs', async () => {
+                    withBudget('1000');
+                    ui._upgradePlanMetric = 'deaths';
+                    const safer = solid('Ring A', '/equipment_types/ring', 0);
+                    safer.metrics = { ...safer.metrics, deathsPerHour: 0 };
+                    mocks.upgradeResult = {
+                        baseline: { ...BASELINE, deathsPerHour: 2 },
+                        results: [safer],
+                        food: null,
+                        context: CONTEXT,
+                    };
+                    selectZone();
+                    mocks.verifyImpl = answer({});
+                    await ui._onUpgradeAnalyze();
+                    expect(btn().disabled).toBe(true);
+                    expect(btn().title).toContain('cannot be verified');
+                    await press();
+                    expect(mocks.verifyCalls).toHaveLength(0);
+                    expect(budgetBox().querySelector('[data-budget-unverified]').getAttribute('title')).not.toContain(
+                        'Verify plan picks'
+                    );
+                });
+
+                test('a remembered analysis cannot be verified: the button is disabled', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    ui._rememberedResults = ui._upgradeResultsData;
+                    ui._renderUpgradeResults(ui._upgradeResultsData);
+                    expect(btn().disabled).toBe(true);
+                    expect(btn().title).toContain('Analyze again');
+                    await press();
+                    expect(mocks.verifyCalls).toHaveLength(0);
+                    ui._rememberedResults = null;
+                });
+
+                test('while another run owns the panel the press says so and runs nothing', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    ui._upgradeRunning = true;
+                    await press();
+                    ui._upgradeRunning = false;
+                    expect(mocks.verifyCalls).toHaveLength(0);
+                    expect(statusText()).toContain('Another run is going');
+                });
+
+                test('a second press while the first is running does not start a second verify', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    let release;
+                    const gate = new Promise((resolve) => {
+                        release = resolve;
+                    });
+                    const real = answer({});
+                    mocks.verifyImpl = async (params) => {
+                        await gate;
+                        return real(params);
+                    };
+                    const first = btn();
+                    first.click();
+                    await settle();
+                    // Between two groups nothing is "busy": the loop's own latch is what holds the second press off
+                    ui._upgradeRunning = false;
+                    first.click();
+                    await settle();
+                    release();
+                    await settle();
+                    await settle();
+                    expect(mocks.verifyCalls).toHaveLength(1);
+                    expect(budgetBox().querySelectorAll('[data-pick-confirmed]')).toHaveLength(1);
+                    // The latch is given back: the button is not left on "Verifying…"
+                    expect(btn().textContent).not.toContain('Verifying');
+                });
+
+                test('Stop keeps what finished, says the verify stopped, and ends the press', async () => {
+                    await plain([
+                        solid('Ring A', '/equipment_types/ring', 400),
+                        solid('Neck B', '/equipment_types/neck', 300),
+                    ]);
+                    mocks.verifyImpl = (params) => {
+                        ui._upgradeAborted = true;
+                        return { ...answer({})(params), stopped: true };
+                    };
+                    await press();
+                    expect(mocks.verifyCalls).toHaveLength(1);
+                    expect(statusText()).toContain('stopped');
+                    expect(ui._verifyLoop ?? null).toBeNull();
+                });
+
+                test('an analysis replaced mid-verify discards the outcome and frees the latch', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    const old = ui._upgradeResultsData;
+                    const real = answer({});
+                    mocks.verifyImpl = (params) => {
+                        ui._upgradeResultsData = { ...old };
+                        return real(params);
+                    };
+                    await press();
+                    expect(mocks.verifyCalls).toHaveLength(1);
+                    expect(old.verifyVerdicts).toBeUndefined();
+                    expect(ui._verifyLoop ?? null).toBeNull();
+                });
+
+                test('a character switch mid-verify stores nothing and ends the press', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    const results = ui._upgradeResultsData;
+                    const real = answer({});
+                    mocks.verifyImpl = (params) => {
+                        mocks.characterId = 'char2';
+                        return real(params);
+                    };
+                    await press();
+                    expect(results.verifyVerdicts).toBeUndefined();
+                    expect(ui._verifyLoop ?? null).toBeNull();
+                });
+
+                test('a failed verify shows as an error chip and is counted in the status line', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    mocks.verifyImpl = answer({ 'Ring A': 'error' });
+                    await press();
+                    expect(budgetBox().querySelector('[data-pick-confirmed]')).toBeNull();
+                    expect(statusText()).toContain('1 failed');
+                    // An error proves nothing: the pick can be tried again
+                    expect(btn().disabled).toBe(false);
+                });
+
+                test('a refusal is said in the status line and does not loop', async () => {
+                    await plain([solid('Ring A', '/equipment_types/ring', 400)]);
+                    mocks.verifyImpl = () => ({ rows: [], refused: 'rows' });
+                    await press();
+                    expect(mocks.verifyCalls).toHaveLength(1);
+                    expect(statusText()).toMatch(/Cannot verify|verify/i);
+                });
+            });
         });
     });
 
