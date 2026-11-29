@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Chat box works out sums on Tab
+
+Type a sum such as 12*350k in the chat box and press Tab to replace it with the answer; end it with = to keep the sum and add the answer. Plain text and lone numbers leave Tab alone, and nothing is ever sent for you. Idea from Ranged Way Idle by AlphB.
+
+### Queue length shows an estimated fill time
+
+The marketplace queue-length figure now adds a rough time to fill, such as "1.2K (~2h 10m)", worked out from how fast the visible listings at that price arrived. Nothing is shown when there are too few listings to tell. Idea from Ranged Way Idle by AlphB.
+
 ### Credits name three more scripts this fork draws on
 
 The script's credits now name Scaley Way Idle by Frotty, Ranged Way Idle by AlphB and Trade Volume Display by baozhi, and spell the combat-sim team's names one way throughout. The listing's description also mentions the market, crafting, trial and queue tools.
