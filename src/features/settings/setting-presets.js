@@ -56,6 +56,7 @@ const ESSENTIALS = [
     'chatCommands',
     'chat_mentionTracker',
     'chat_profileLink',
+    'chat_calculator',
     'profileGuildBackButton',
     'chatHistoryExtender',
     'altClickNavigation',
@@ -256,6 +257,7 @@ const MARKET_EXTRAS = [
     'market_showHistoryViewer',
     'market_showPhiloCalculator',
     'market_showQueueLength',
+    'market_showQueueFillTime',
     // Pricing & profit
     'profitCalc_craftUpgradeItems',
     'actionPanel_showPricingMode',
