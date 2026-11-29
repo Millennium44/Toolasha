@@ -1,4 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { verifyRangeText } from './trigger-optimizer-view.js';
+import { verdictBound } from './trigger-tuning.js';
 
 const sim = vi.hoisted(() => ({
     /** Every runSimulation call: { seed, hours, workers, preempt, precision, marker } */
@@ -209,6 +211,20 @@ beforeEach(() => {
 });
 
 describe('classifyVerdict', () => {
+    test('the printed ± is the bound the verdict is judged on, for every seed count', () => {
+        for (const seeds of [2, 3, 5, 8, 12, 30, 40]) {
+            const se = 10;
+            const bound = verdictBound(se, seeds);
+            expect(verifyRangeText({ se, seeds, unit: '%' })).toBe(`±${bound.toFixed(2)}% (95%)`);
+            // A gain just over the printed bound is confirmed, just under it is not, whatever the seed count
+            expect(classifyVerdict({ mean: bound + 0.01, se, seeds })).toBe('confirmed');
+            expect(classifyVerdict({ mean: bound - 0.01, se, seeds })).toBe('not-confirmed');
+            expect(classifyVerdict({ mean: -bound - 0.01, se, seeds })).toBe('worse');
+        }
+        // Fewer than two seeds proves nothing and prints no bound
+        expect(verifyRangeText({ se: 1, seeds: 1, unit: '%' })).toBe('±— (95%)');
+    });
+
     // 5 seeds: 4 degrees of freedom, t = 2.776, so the bound for se = 1 is 2.776
     test('confirms only a gain strictly above the t bound', () => {
         expect(classifyVerdict({ mean: 2.777, se: 1, seeds: 5 })).toBe('confirmed');

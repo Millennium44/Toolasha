@@ -15,6 +15,7 @@ import {
     OBJECTIVES,
     DEFAULT_OBJECTIVE,
     describeRow,
+    verdictBound,
 } from './trigger-tuning.js';
 import { describeTriggerRows, buildConditionEditorChanges } from './lab-condition-search.js';
 import { chatCopyBarHtml, triggerHasChatContent } from './chat-summary.js';
@@ -323,6 +324,16 @@ export function formatVerifyFigure(value, unit, { signed = true } = {}) {
 }
 
 /**
+ * The ± a verify prints: the bound the verdict was judged on (the 95% t value for the seeds that produced it times
+ * the standard error), labeled so it reads as the same 95% range the row bars show.
+ * @param {{se: number, seeds: number, unit: string}} entry - A verify entry or row
+ * @returns {string} e.g. `±2.36 pts (95%)`, or `±— (95%)` when there is no bound
+ */
+export function verifyRangeText({ se, seeds, unit }) {
+    return `±${formatVerifyFigure(verdictBound(se, seeds), unit, { signed: false })} (95%)`;
+}
+
+/**
  * The chip a verified row carries: confirmed, not confirmed, worse or error, with the measured figure.
  * @param {Object} entry - `{ verdict, mean, se, unit, stopped, error }`
  * @returns {string} HTML
@@ -331,7 +342,7 @@ export function verifyChipHtml(entry) {
     const stopped = entry?.stopped ? ' (stopped)' : '';
     const base = 'display:inline-block; margin-left:6px; padding:0 5px; border-radius:3px; font-size:10px; ';
     const figure = Number.isFinite(entry?.mean)
-        ? `${formatVerifyFigure(entry.mean, entry.unit)} ±${formatVerifyFigure(entry.se, entry.unit, { signed: false })}`
+        ? `${formatVerifyFigure(entry.mean, entry.unit)} ${verifyRangeText(entry)}`
         : '';
     const tip = `Re-measured on fresh seeds${figure ? `: ${figure}` : ''}${entry?.seeds ? ` over ${entry.seeds} seeds` : ''}`;
     let style;
@@ -409,7 +420,7 @@ export function triggerVerifyHtml(result, { canVerify = false, cached = false, r
             inner += verifyChipHtml({ ...row, unit: out.unit, stopped: Boolean(out.stopped) && row.seeds < out.seeds });
             if (row.verdict !== 'error') {
                 inner += ` ${muted(
-                    `${formatVerifyFigure(row.mean, out.unit)} ± ${formatVerifyFigure(row.se, out.unit, { signed: false })} ` +
+                    `${formatVerifyFigure(row.mean, out.unit)} ${verifyRangeText({ se: row.se, seeds: row.seeds, unit: out.unit })} ` +
                         `over ${row.seeds} fresh seeds${basis ? ` · ${basis}` : ''}`
                 )}`;
                 if (row.meetsMinGain === false) inner += ` ${muted('below your minimum gain')}`;

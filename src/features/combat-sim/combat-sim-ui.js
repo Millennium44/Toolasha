@@ -249,6 +249,7 @@ import {
     triggerVerifyHtml,
     triggerFineTuneHtml,
     verifyChipHtml,
+    verifyRangeText,
     formatVerifyFigure,
 } from './trigger-optimizer-view.js';
 import { collapseHeaderHtml, enhanceCollapsibles } from './collapsible-sections.js';
@@ -18587,7 +18588,7 @@ class CombatSimUI {
             summary = `best confirmed: ${nameOf(top.r)}${verifyStopped ? ' (verify stopped)' : ''}`;
             verifyNote = note(
                 `Confirmed on fresh seeds: ${escapeAttribute(nameOf(top.r))} ` +
-                    `${formatVerifyFigure(v.mean, v.unit)} ±${formatVerifyFigure(SIGNIFICANCE_Z * v.se, v.unit, { signed: false })} (95%). ` +
+                    `${formatVerifyFigure(v.mean, v.unit)} ${verifyRangeText(v)}. ` +
                     `Free to apply: set it in the game.`,
                 '#8bc34a'
             );

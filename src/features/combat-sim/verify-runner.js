@@ -36,7 +36,7 @@ import {
     pairedDiff,
     profitValuation,
     scopeMetrics,
-    tCritical,
+    verdictBound,
 } from './trigger-tuning.js';
 import {
     PAIRED_TIME_HEADROOM,
@@ -81,7 +81,7 @@ const COMBAT_AXES = ['dps', 'profit', 'xp'];
 export function classifyVerdict({ mean: diff, se, seeds, betterIsHigher = true }) {
     if (!Number.isFinite(diff) || !Number.isFinite(se) || !(seeds >= 2)) return 'not-confirmed';
     const gain = betterIsHigher ? diff : -diff;
-    const bound = tCritical(seeds - 1) * se;
+    const bound = verdictBound(se, seeds);
     if (gain > 0 && gain > bound) return 'confirmed';
     if (gain < 0 && -gain > bound) return 'worse';
     return 'not-confirmed';

@@ -885,6 +885,17 @@ export function tCritical(df) {
 }
 
 /**
+ * The bound a paired gain must clear to be believed: the 95% t critical value for its own number of seeds times
+ * its standard error. The verify verdicts and the ± they print both read this, so they cannot drift apart.
+ * @param {number} se - The paired difference's standard error
+ * @param {number} seeds - Seeds the difference was measured on
+ * @returns {number} Infinity with fewer than two seeds
+ */
+export function verdictBound(se, seeds) {
+    return tCritical(seeds - 1) * se;
+}
+
+/**
  * The acceptance rule: a paired gain is believed only when it is at least
  * `minGain` points and exceeds the 95% t bound for its own number of seeds.
  * @param {{mean: number, se: number, n?: number}} diff - From `pairedDiff`

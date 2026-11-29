@@ -17664,9 +17664,9 @@ describe('verifying close calls on fresh seeds', () => {
                 [...section().querySelectorAll('[data-order-row]')]
                     .find((tr) => tr.children[0].textContent.startsWith(name))
                     ?.querySelector('[data-verify-chip]')?.textContent;
-            expect(chipOf('A → B')).toBe('✓ confirmed +640 ±120');
+            expect(chipOf('A → B')).toBe('✓ confirmed +640 ±284 (95%)');
             expect(chipOf('C → D')).toBe('not confirmed');
-            expect(chipOf('E → F')).toBe('✗ worse −300 ±120');
+            expect(chipOf('E → F')).toBe('✗ worse −300 ±284 (95%)');
         });
 
         test('an error is a chip of its own, and a failed row is not read as a verdict', async () => {
@@ -17688,13 +17688,13 @@ describe('verifying close calls on fresh seeds', () => {
             expect(section().textContent).toContain('Confirmed on fresh seeds');
         });
 
-        test('the confirmed note prints the 95% range (1.96 standard errors), the band the rows show', async () => {
+        test('the confirmed note prints the 95% bound the verdict is judged on (t for 8 seeds, not 1.96)', async () => {
             draw([orderRow('A → B', { profit: 900 })]);
             mocks.verifyImpl = answer({});
             await verifyOrders();
-            // The engine's standard error is 120 (the chip beside the row prints it as the figure it measured)
-            expect(section().textContent).toContain('+640 ±235 (95%)');
-            expect(section().textContent).not.toContain('+640 ±120.');
+            // The engine's standard error is 120 over 8 seeds: t(7) = 2.365, so the bound is 284
+            expect(section().textContent).toContain('Confirmed on fresh seeds: A → B +640 ±284 (95%).');
+            expect(section().textContent).not.toContain('+640 ±120');
         });
 
         test('with nothing confirmed the summary says so', async () => {
@@ -17730,7 +17730,7 @@ describe('verifying close calls on fresh seeds', () => {
             await settle();
 
             expect(signalDuring).toBe(true);
-            expect(chips()).toEqual(['✓ confirmed +640 ±120 (stopped)']);
+            expect(chips()).toEqual(['✓ confirmed +640 ±333 (95%) (stopped)']);
             expect(section().textContent).toContain('Verify stopped partway');
             expect(statusText()).toContain('stopped');
             expect(ui._isBusy()).toBe(false);
@@ -18653,7 +18653,7 @@ describe('verifying close calls on fresh seeds', () => {
 
             expect(mocks.triggerVerifyCalls).toHaveLength(1);
             expect(typeof mocks.triggerVerifyCalls[0].abortSignal).toBe('function');
-            expect(block().textContent).toContain('✓ confirmed +4.25 pts ±1.50 pts');
+            expect(block().textContent).toContain('✓ confirmed +4.25 pts ±3.55 pts (95%)');
             expect(block().textContent).toContain('over 8 fresh seeds');
             expect(block().textContent).toContain('recommended changes');
             // the button is back for another go

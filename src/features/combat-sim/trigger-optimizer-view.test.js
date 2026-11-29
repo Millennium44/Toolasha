@@ -501,7 +501,7 @@ describe('the Verify block', () => {
             },
             { canVerify: true }
         );
-        expect(html).toContain('✓ confirmed +3.00 pts ±1.00 pts');
+        expect(html).toContain('✓ confirmed +3.00 pts ±2.37 pts (95%)');
         expect(html).toContain('best found');
         expect(html).toContain('over 8 fresh seeds');
     });
@@ -566,8 +566,8 @@ describe('the Verify block', () => {
 describe('verify chips and figures', () => {
     test('each verdict has its own wording, in the result unit', () => {
         const chip = (verdict, mean) => verifyChipHtml({ verdict, mean, se: 2, unit: '%', seeds: 8 });
-        expect(chip('confirmed', 1.5)).toContain('✓ confirmed +1.50% ±2.00%');
-        expect(chip('worse', -1.5)).toContain('✗ worse −1.50% ±2.00%');
+        expect(chip('confirmed', 1.5)).toContain('✓ confirmed +1.50% ±4.73% (95%)');
+        expect(chip('worse', -1.5)).toContain('✗ worse −1.50% ±4.73% (95%)');
         expect(chip('not-confirmed', 0.1)).toContain('not confirmed');
         expect(verifyChipHtml({ verdict: 'error', error: '<b>' })).toContain('&lt;b&gt;');
         expect(verifyChipHtml({ verdict: 'confirmed', mean: 1, se: 1, unit: '%', stopped: true })).toContain(
