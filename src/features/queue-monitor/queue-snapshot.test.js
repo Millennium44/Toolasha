@@ -701,6 +701,35 @@ describe('queue snapshot', () => {
             });
         });
 
+        test('a queue that ran out offline keeps its idle start when the first beat records it empty', async () => {
+            // Saved two hours ago with ten minutes left: it emptied 1h50m ago
+            vi.setSystemTime(10_000_000);
+            const savedAt = 10_000_000 - 2 * 3_600_000;
+            game.stored.queueSnapshot_char1 = {
+                characterId: 'char1',
+                characterName: 'Tester',
+                timestamp: savedAt,
+                actions: [{ actionHrid: '/actions/milking/basic', maxCount: 100, currentCount: 40, hasMaxCount: true }],
+                totalQueueSeconds: 600,
+                hasInfiniteAction: false,
+                hasUnknownAction: false,
+            };
+            game.storedKeys = [...(game.storedKeys || []), 'queueSnapshot_char1'];
+            game.actions = [];
+            queueSnapshot.initialize();
+            await flush();
+            await vi.advanceTimersByTimeAsync(60_000);
+
+            const stored = game.stored.queueSnapshot_char1;
+            expect(stored.actions).toEqual([]);
+            expect(stored.timestamp).toBe(savedAt + 600_000);
+            expect(queueSnapshot.getSnapshot('char1').timestamp).toBe(savedAt + 600_000);
+
+            // A later beat of the same empty queue leaves it there
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 600_000);
+        });
+
         test('initialize on a logged-in character with an empty queue writes nothing', async () => {
             game.actions = [];
             queueSnapshot.initialize();

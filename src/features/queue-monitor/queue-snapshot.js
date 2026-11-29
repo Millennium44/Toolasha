@@ -95,6 +95,22 @@ function restartedSince(held, snapshot) {
     return Math.abs(end - heldEnd) > RESTART_TOLERANCE_MS;
 }
 
+/**
+ * An empty reading of a queue that ran out before this tab saw it (offline, or between beats) is dated at
+ * the held queue's projected end, not now: the briefing's "idle since" reads timestamp + total, and
+ * dating it now would reset hours of idle time to the first beat after login.
+ * @param {Object} snapshot - The reading just built
+ * @param {Object|undefined} held - The last reading for this character
+ * @returns {Object} The reading to write
+ */
+function emptiedAtProjectedEnd(snapshot, held) {
+    if (snapshot.actions.length !== 0 || !held?.actions?.length) return snapshot;
+    if (held.hasInfiniteAction || held.hasUnknownAction) return snapshot;
+    const end = held.timestamp + (Number(held.totalQueueSeconds) || 0) * 1000;
+    if (!(end > held.timestamp) || !(end < snapshot.timestamp)) return snapshot;
+    return { ...snapshot, timestamp: end };
+}
+
 class QueueSnapshot {
     constructor() {
         this.persisted = new Map(); // characterId -> the snapshot last confirmed stored (or loaded)
@@ -450,10 +466,14 @@ class QueueSnapshot {
         ) {
             return;
         }
-        const snapshot = this._buildSnapshot(characterId, dataManager.getCurrentCharacterName?.() ?? null);
-        if (!snapshot || (onlyIfQueued && snapshot.actions.length === 0)) return;
+        const built = this._buildSnapshot(characterId, dataManager.getCurrentCharacterName?.() ?? null);
+        if (!built || (onlyIfQueued && built.actions.length === 0)) return;
+        const snapshot = emptiedAtProjectedEnd(
+            built,
+            this.persisted.get(characterId) || this.snapshots.get(characterId)
+        );
         await this._persist(snapshot);
-        this._markSeen(characterId, snapshot.timestamp);
+        this._markSeen(characterId, built.timestamp);
     }
 
     /**
