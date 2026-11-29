@@ -4111,7 +4111,7 @@ describe('refreshRoomDataFromLive', () => {
 describe('one calculate button, however often the strip is injected', () => {
     const strips = () => document.querySelectorAll('.mwi-labyrinth-tile-controls');
     const calcButtons = () => document.querySelectorAll('.mwi-labyrinth-tile-controls-button');
-    const visibleCalcButtons = () => Array.from(calcButtons()).filter((b) => b.style.display !== 'none');
+    const visibleCalcButtons = () => Array.from(calcButtons()).filter((b) => b.style.visibility !== 'hidden');
 
     /** A grid the strip can attach itself above */
     function buildGrid(side = 2) {
@@ -7670,9 +7670,12 @@ describe('narrow labyrinth toolbar', () => {
         labyrinthClearRate.injectTileControls();
         labyrinthClearRate.injectTileControls();
         const controls = panel.querySelector('.mwi-labyrinth-tile-controls');
-        // A full-width row in the column above the map row, never a flex sibling squeezing the map
-        expect(controls.parentElement).toBe(column);
-        expect(controls.nextElementSibling).toBe(gridContainer);
+        // Its own row at the top of the panel, above the game's header, at every width: never a flex child of the
+        // header row and never moved by the panel's width
+        expect(controls.parentElement).toBe(panel);
+        expect(controls.nextElementSibling).toBe(entries);
+        expect(panel.firstElementChild).toBe(controls);
+        expect(entries.children).toHaveLength(0);
         expect(gridContainer.children).toHaveLength(1);
         expect(gridContainer.firstElementChild).toBe(grid);
         expect(panel.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
@@ -7682,7 +7685,8 @@ describe('narrow labyrinth toolbar', () => {
         expect(grid.getAttribute('style')).toBeNull();
         rect.mockReturnValue({ width: 1000 });
         window.dispatchEvent(new Event('resize'));
-        expect(controls.parentElement).toBe(entries);
+        expect(controls.parentElement).toBe(panel);
+        expect(controls.nextElementSibling).toBe(entries);
         labyrinthClearRate._detachTileControlsLayout?.();
         labyrinthClearRate._detachTileControlsLayout = null;
         panel.remove();
@@ -7693,8 +7697,8 @@ describe('narrow labyrinth toolbar', () => {
     });
 });
 
-describe('docked labyrinth toolbar placement', () => {
-    test('a wide bar left beside the map is not mistaken for a correctly placed one', () => {
+describe('labyrinth toolbar placement above the header', () => {
+    test('a bar left beside the map is not mistaken for a correctly placed one', () => {
         const panel = document.createElement('div');
         panel.className = 'LabyrinthPanel_labyrinthPanel__fixture';
         const entries = document.createElement('div');
@@ -7711,9 +7715,9 @@ describe('docked labyrinth toolbar placement', () => {
         labyrinthClearRate.roomData = [[null, null]];
         labyrinthClearRate.injectTileControls();
         const controls = panel.querySelector('.mwi-labyrinth-tile-controls');
-        expect(controls.parentElement).toBe(entries);
+        expect(controls.nextElementSibling).toBe(entries);
 
-        // A stranded undocked bar sitting where the docked one would be
+        // A stranded bar sitting beside the map is replaced by the one above the header
         controls.remove();
         const stray = document.createElement('div');
         stray.className = 'mwi-labyrinth-tile-controls';
@@ -7721,7 +7725,7 @@ describe('docked labyrinth toolbar placement', () => {
         labyrinthClearRate.injectTileControls();
         const bars = panel.querySelectorAll('.mwi-labyrinth-tile-controls');
         expect(bars).toHaveLength(1);
-        expect(bars[0].parentElement).toBe(entries);
+        expect(bars[0].nextElementSibling).toBe(entries);
 
         labyrinthClearRate._detachTileControlsLayout?.();
         labyrinthClearRate._detachTileControlsLayout = null;
@@ -7730,6 +7734,276 @@ describe('docked labyrinth toolbar placement', () => {
         findGrid.mockRestore();
         findHost.mockRestore();
         labyrinthClearRate.roomData = null;
+    });
+});
+
+describe('the game header keeps one arrangement whatever the toolbar shows', () => {
+    let panel;
+    let tabStrip;
+    let tabPanel;
+    let activeRun;
+    let header;
+    let left;
+    let entries;
+    let maxPath;
+    let column;
+    let grid;
+
+    const build = ({ nextEntryInLeft = false } = {}) => {
+        document.body.innerHTML = '';
+        panel = document.createElement('div');
+        panel.className = 'LabyrinthPanel_labyrinthPanel__fixture';
+        header = document.createElement('div');
+        header.className = 'LabyrinthPanel_chargeDisplay__fixture';
+        header.style.display = 'flex';
+        left = document.createElement('div');
+        left.className = 'LabyrinthPanel_chargeLeft__fixture';
+        entries = document.createElement('div');
+        entries.textContent = '4 / 5 Entries';
+        maxPath = document.createElement('div');
+        maxPath.style.display = 'flex';
+        maxPath.append('12 Max Path', document.createElement('button'));
+        left.append(entries, maxPath);
+        const next = document.createElement('div');
+        next.textContent = 'Next Entry: 1d 23h';
+        if (nextEntryInLeft) left.append(next);
+        header.append(left);
+        if (!nextEntryInLeft) header.append(next);
+        column = document.createElement('div');
+        grid = document.createElement('div');
+        column.append(grid);
+        // The game's real nesting: the tab strip and the tab panels are siblings inside the tabs component
+        const tabsContainer = document.createElement('div');
+        tabsContainer.className = 'LabyrinthPanel_tabsComponentContainer__fixture';
+        const tabsComponent = document.createElement('div');
+        tabsComponent.className = 'TabsComponent_tabsComponent__fixture';
+        tabStrip = document.createElement('div');
+        tabStrip.className = 'TabsComponent_tabsContainer__fixture';
+        const panels = document.createElement('div');
+        panels.className = 'TabsComponent_tabPanelsContainer__fixture';
+        tabPanel = document.createElement('div');
+        tabPanel.className = 'TabPanel_tabPanel__fixture';
+        const labTab = document.createElement('div');
+        labTab.className = 'LabyrinthPanel_labyrinthTab__fixture';
+        activeRun = document.createElement('div');
+        activeRun.className = 'LabyrinthPanel_activeRun__fixture';
+        activeRun.append(header, column);
+        labTab.append(activeRun);
+        tabPanel.append(labTab);
+        panels.append(tabPanel);
+        tabsComponent.append(tabStrip, panels);
+        tabsContainer.append(tabsComponent);
+        panel.append(tabsContainer);
+        document.body.appendChild(panel);
+        vi.spyOn(labyrinthClearRate, 'findRoomGridParent').mockReturnValue(grid);
+        labyrinthClearRate.roomData = [[null, null]];
+        labyrinthClearRate._tileControlsCollapsed = false;
+    };
+    const shape = () => [
+        [...activeRun.children].map((c) => c.className),
+        [...header.children].map((c) => c.className || c.tagName),
+        header.className,
+        [...left.children].map((c) => c.textContent),
+        left.className,
+    ];
+
+    afterEach(() => {
+        labyrinthClearRate._detachTileControlsLayout?.();
+        labyrinthClearRate._detachTileControlsLayout = null;
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate._tileControlsCollapsed = undefined;
+        labyrinthClearRate.tileCalcRunning = false;
+        configMock.getSetting.mockImplementation(() => true);
+    });
+
+    test('the toolbar sits in the header row between Entries over Max Path and Next Entry, in every toolbar state', () => {
+        build();
+        labyrinthClearRate.injectTileControls();
+        const bar = document.querySelector('.mwi-labyrinth-tile-controls');
+        // In the game's header row, between the stack and the Next Entry side; inside the Labyrinth tab's panel and
+        // never above the tab strip
+        expect(bar.parentElement).toBe(header);
+        expect(bar.previousElementSibling).toBe(left);
+        expect(bar.nextElementSibling.textContent).toContain('Next Entry');
+        expect(tabPanel.contains(bar)).toBe(true);
+        expect(activeRun.firstElementChild).toBe(header);
+        expect(header.nextElementSibling).toBe(column);
+        expect(bar.style.flex).toBe('1 1 auto');
+        expect(Number.parseFloat(bar.style.minWidth)).toBe(0);
+        expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(true);
+        expect(panel.firstElementChild.className).toBe('LabyrinthPanel_tabsComponentContainer__fixture');
+        expect(panel.querySelectorAll(':scope > .mwi-labyrinth-tile-controls')).toHaveLength(0);
+        // Entries then Max Path, one under the other, in the row that holds only those two
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+        expect(header.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        const first = shape();
+        const states = [
+            () => labyrinthClearRate.setTileStatus('x'.repeat(300)),
+            () => labyrinthClearRate.setTileStatus('Path: 17 rooms'),
+            () => {
+                labyrinthClearRate.tileCalcRunning = true;
+                labyrinthClearRate.syncTileCalcButton(11, 12);
+            },
+            () => {
+                labyrinthClearRate.tileCalcRunning = false;
+                labyrinthClearRate.syncTileCalcButton();
+            },
+            () => labyrinthClearRate.setPathButtonRunning(true),
+            () => labyrinthClearRate.setPathButtonRunning(false),
+            () => document.querySelector('.mwi-labyrinth-tile-controls-toggle').click(),
+            () => document.querySelector('.mwi-labyrinth-tile-controls-toggle').click(),
+            // The game re-renders and the toolbar is injected again
+            () => labyrinthClearRate.injectTileControls(),
+        ];
+        for (const apply of states) {
+            apply();
+            expect(shape()).toEqual(first);
+            expect(document.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
+            const now = document.querySelector('.mwi-labyrinth-tile-controls');
+            expect(now.parentElement).toBe(header);
+            expect(now.previousElementSibling).toBe(left);
+            expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+            expect(tabPanel.contains(now)).toBe(true);
+            expect(tabStrip.nextElementSibling.contains(now)).toBe(true);
+            expect(panel.querySelectorAll(':scope > .mwi-labyrinth-tile-controls')).toHaveLength(0);
+        }
+        // The class is ours alone and goes with the toolbar's layout
+        labyrinthClearRate._detachTileControlsLayout();
+        labyrinthClearRate._detachTileControlsLayout = null;
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(false);
+    });
+
+    test('Next Entry joins the stack as its third row, by our classes alone, and the game node stays the game', () => {
+        build();
+        const next = header.lastElementChild;
+        labyrinthClearRate.injectTileControls();
+        // Column 1 is Entries, Max Path, then Next Entry; the toolbar is column 2 and nothing is left at the far right
+        expect(next.textContent).toBe('Next Entry: 1d 23h');
+        expect(next.classList.contains('mwi-labyrinth-header-next')).toBe(true);
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+        expect(header.classList.contains('mwi-labyrinth-header-row')).toBe(true);
+        expect([...left.children]).toEqual([entries, maxPath]);
+        // The same node, live: the game updating its text is seen where it now sits
+        next.textContent = 'Next Entry: 15h 52m';
+        expect(header.lastElementChild).toBe(next);
+        labyrinthClearRate._detachTileControlsLayout();
+        labyrinthClearRate._detachTileControlsLayout = null;
+        expect(next.classList.contains('mwi-labyrinth-header-next')).toBe(false);
+    });
+
+    describe("the board shares the header's vertical space when nothing overlaps", () => {
+        const box = (left, top, right, bottom) => ({
+            left,
+            top,
+            right,
+            bottom,
+            width: right - left,
+            height: bottom - top,
+        });
+        const rects = new Map();
+        const place = (el, r) => {
+            rects.set(el, r);
+            el.getBoundingClientRect = () => rects.get(el) || box(0, 0, 0, 0);
+        };
+        let next;
+        let bar;
+        const setup = ({ gridLeft, gridRight, boardTop }) => {
+            build();
+            next = header.lastElementChild;
+            labyrinthClearRate.injectTileControls();
+            bar = document.querySelector('.mwi-labyrinth-tile-controls');
+            place(header, box(0, 100, 800, 160));
+            place(left, box(0, 100, 150, 145));
+            place(next, box(0, 145, 150, 160));
+            place(bar, box(160, 100, 800, 140));
+            place(column, box(0, boardTop, 800, boardTop + 400));
+            place(grid, box(gridLeft, boardTop, gridRight, boardTop + 400));
+            window.dispatchEvent(new Event('resize'));
+        };
+
+        test('room to rise: the board is pulled up to the bottom of what it sits beside', () => {
+            // Beside the toolbar only (left column ends at 150, board starts at 300): up to the toolbar's bottom
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 170 });
+            expect(column.style.marginTop).toBe('-26px');
+        });
+
+        test('clear of both the column and the toolbar: up to the top of the header', () => {
+            setup({ gridLeft: 820, gridRight: 1000, boardTop: 170 });
+            expect(column.style.marginTop).toBe('-70px');
+        });
+
+        test('it moves again when the toolbar or the width changes', () => {
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 170 });
+            place(bar, box(160, 100, 800, 120));
+            labyrinthClearRate.setTileStatus('Path: 12 rooms');
+            expect(column.style.marginTop).toBe('-46px');
+            place(grid, box(100, 170, 500, 570));
+            window.dispatchEvent(new Event('resize'));
+            // Now it reaches under the column too: only up to the Next Entry row
+            expect(column.style.marginTop).toBe('-6px');
+        });
+
+        test('overlapping the column or the toolbar leaves it where it is', () => {
+            setup({ gridLeft: 100, gridRight: 500, boardTop: 164 });
+            expect(column.style.marginTop).toBe('');
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 144 });
+            expect(column.style.marginTop).toBe('');
+        });
+
+        test('teardown puts the margin back', () => {
+            setup({ gridLeft: 300, gridRight: 500, boardTop: 170 });
+            expect(column.style.marginTop).toBe('-26px');
+            labyrinthClearRate._detachTileControlsLayout();
+            labyrinthClearRate._detachTileControlsLayout = null;
+            expect(column.style.marginTop).toBe('');
+            // And no listener is left to set it again
+            window.dispatchEvent(new Event('resize'));
+            expect(column.style.marginTop).toBe('');
+        });
+    });
+
+    test('a header row that also holds the Next Entry readout is not turned into a column', () => {
+        build({ nextEntryInLeft: true });
+        labyrinthClearRate.injectTileControls();
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        // Falls back to a row right above the charge display, still inside the tab
+        expect(activeRun.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+        expect(tabPanel.contains(activeRun.firstElementChild)).toBe(true);
+    });
+
+    test('the summary line is a fixed one-line row ahead of the progress bar, never over it', () => {
+        build();
+        labyrinthClearRate.injectTileControls();
+        const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
+        const bar = document.querySelector('.mwi-labyrinth-tile-controls-bar').parentElement;
+        labyrinthClearRate.setTileStatus('y'.repeat(500));
+        expect(status.nextElementSibling).toBe(bar);
+        expect(status.style.height).toBe('13px');
+        expect(status.style.overflow).toBe('hidden');
+        expect(status.style.position).toBe('');
+        expect(bar.style.flex).toBe('1 1 100%');
+    });
+
+    test('the fixed widths hold the longest labels, two-digit coordinates and counts included', () => {
+        // Bold 11 px text runs about 6.4 px a character; each button also has 16 px of padding
+        const fits = (label, width) => label.length * 6.4 + 16 <= width;
+        for (const label of [
+            'Next ▸ shroud 12,12',
+            'Next ▸ queue 12,12',
+            'Next ▸ pick 12,12',
+            'Use beacon ▸ 12,12',
+            'Beacon room 12,12',
+            'Beacon ▸ later',
+            'No beacons planned',
+        ]) {
+            expect(fits(label, 140)).toBe(true);
+        }
+        expect(fits('Cancel 11/12', 96)).toBe(true);
+        expect(fits('Cancel 64/64', 96)).toBe(true);
+        expect(fits('Path (waiting...)', 126)).toBe(true);
     });
 });
 
@@ -8238,13 +8512,13 @@ describe('labyrinth toolbar layout', () => {
             expect(next).toHaveLength(1);
             expect(beacon).toHaveLength(1);
             // One fixed width for both, whatever the label says, so nothing beside them moves between presses
-            expect(next[0].style.width).toBe('126px');
+            expect(next[0].style.width).toBe('140px');
             expect(beacon[0].style.width).toBe(next[0].style.width);
             expect(next[0].style.boxSizing).toBe('border-box');
             // Path, then Next; Beacons, then Beacon
             expect(next[0].previousElementSibling).toBe(q('path-button'));
             expect(beacon[0].previousElementSibling).toBe(q('beacon-button'));
-            expect(next[0].title).toContain('Press Path first');
+            expect(next[0].title).toContain('Press to draw the route first');
             expect(next[0].textContent).toMatch(/^Next ▸/);
             expect(beacon[0].title).toContain('Press Beacons first');
             // The two buttons it replaced are gone, and one left by an older build is removed
@@ -8287,6 +8561,89 @@ describe('labyrinth toolbar layout', () => {
             flip(false);
             expect(sw.textContent).toBe('Step buttons: off');
             configMock.setSetting.mockReset();
+        });
+
+        test('the toolbar holds its layout: fixed-size buttons and a one-line status in every state', () => {
+            flip(true);
+            labyrinthClearRate.injectTileControls();
+            const fixed = (el) => ({
+                width: el.style.width,
+                flex: el.style.flex,
+                boxSizing: el.style.boxSizing,
+                overflow: el.style.overflow,
+                textOverflow: el.style.textOverflow,
+                whiteSpace: el.style.whiteSpace,
+            });
+            const next = document.querySelector('.mwi-labyrinth-step-next');
+            const beacon = document.querySelector('.mwi-labyrinth-step-beacon');
+            const path = q('path-button');
+            const calc = q('button');
+            const toggle = q('toggle');
+            const status = q('status');
+            const all = () => [next, beacon, path, calc, toggle].map(fixed);
+            const before = all();
+            for (const f of before) {
+                expect(f.width).toMatch(/^\d+px$/);
+                expect(f.boxSizing).toBe('border-box');
+                expect(f.overflow).toBe('hidden');
+                expect(f.textOverflow).toBe('ellipsis');
+                expect(f.whiteSpace).toBe('nowrap');
+                expect(f.flex).toMatch(/^0 0 auto/);
+            }
+            const labels = new Set();
+            const note = () => {
+                labels.add(`${next.textContent}|${beacon.textContent}|${path.textContent}|${calc.textContent}`);
+                expect(all()).toEqual(before);
+                expect(status.style.height).toBe('13px');
+                expect(status.style.whiteSpace).toBe('nowrap');
+            };
+            note();
+            // Next and Beacon labels as plans come and go
+            labyrinthClearRate._beaconPlanCells = { fills: [], centers: [{ idx: 1, later: true, watch: [] }] };
+            note();
+            labyrinthClearRate.clearBeaconOverlays();
+            note();
+            labyrinthClearRate.currentFloor = 4;
+            labyrinthClearRate.storeShroudStepPlan(8, [10], [10, 20]);
+            note();
+            // Path: running, waiting, idle
+            labyrinthClearRate.setPathButtonRunning(true);
+            expect(path.textContent).toBe('Pathing...');
+            note();
+            labyrinthClearRate.setPathButtonRunning(false);
+            labyrinthClearRate._pathQueued = true;
+            labyrinthClearRate.setPathButtonRunning(false);
+            expect(path.textContent).toBe('Path (waiting...)');
+            note();
+            labyrinthClearRate._pathQueued = false;
+            labyrinthClearRate.setPathButtonRunning(false);
+            // Calc: running with progress, idle, hidden by auto-calc (kept in place, not removed)
+            labyrinthClearRate.tileCalcRunning = true;
+            labyrinthClearRate.syncTileCalcButton(64, 64);
+            expect(calc.textContent).toBe('Cancel 64/64');
+            note();
+            labyrinthClearRate.tileCalcRunning = false;
+            labyrinthClearRate.syncTileCalcButton();
+            note();
+            configMock.getSetting.mockImplementation((key) => key === 'labyrinthAutoCalcTiles');
+            labyrinthClearRate.syncTileCalcButton();
+            expect(calc.style.visibility).toBe('hidden');
+            expect(calc.style.display).not.toBe('none');
+            note();
+            // Collapsing swaps the toggle's glyph and the Calc label
+            q('toggle').click();
+            note();
+            q('toggle').click();
+            // A long or short summary never changes the line's height
+            labyrinthClearRate.setTileStatus('x'.repeat(400));
+            note();
+            labyrinthClearRate.setTileStatus('');
+            note();
+            // The labels really did change across those states
+            expect(labels.size).toBeGreaterThan(4);
+            // The whole text stays reachable in the hover
+            labyrinthClearRate.setTileStatus('Shrouded room 2,1');
+            expect(status.title).toBe('Shrouded room 2,1');
         });
 
         test('drawing or clearing a plan redraws the label without a click', () => {

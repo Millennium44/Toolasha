@@ -106,7 +106,6 @@ import {
 } from './labyrinth-room-distribution.js';
 import { createScaleControl } from './labyrinth-grid-scale.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { dockWhenNarrow } from '../../utils/responsive-dock.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -204,11 +203,25 @@ const CLEAR_CHANCE_LABEL = 'Clear Chance';
 const BEACON_OVERLAY_CLASS = 'mwi-labyrinth-beacon-overlay';
 /** The light on the room the Next or Beacon step button acts on next */
 const STEP_TARGET_CLASS = 'mwi-labyrinth-step-target';
+/** Put on the game's row holding "N / M Entries" and "Max Path", so the two always sit one under the other */
+const HEADER_STACK_CLASS = 'mwi-labyrinth-header-stack';
+/** Put on the game's header row, so it stays one non-wrapping row: a grid with the stack and the Next Entry readout in column 1 and our toolbar in column 2 */
+const HEADER_ROW_CLASS = 'mwi-labyrinth-header-row';
+/** Put on the game's Next Entry readout in that row, so it sits as the third row under the stack */
+const HEADER_NEXT_CLASS = 'mwi-labyrinth-header-next';
+/** Room kept between the board and whatever it was pulled up beside */
+const BOARD_LIFT_GAP_PX = 4;
 const BEACON_COUNT_TITLE =
     'Beacons to place on this floor — 0 uses the fewest that cover a path to the exit, and every ' +
     'new floor starts back there';
 /** Width of the step buttons, so a changing label never moves the controls beside them */
-const STEP_BUTTON_WIDTH_PX = 126;
+const STEP_BUTTON_WIDTH_PX = 140; // longest: "Next ▸ shroud 12,12", "Use beacon ▸ 12,12", "Beacon room 12,12"
+/** Fixed widths of the toolbar's other buttons whose label changes, for the same reason (bold 11 px text) */
+const PATH_BUTTON_WIDTH_PX = 126; // "Path (waiting...)"
+const CALC_BUTTON_WIDTH_PX = 96; // "Cancel 64/64"
+const TOGGLE_BUTTON_WIDTH_PX = 88; // "▸ Labyrinth" / "▾ Labyrinth"
+/** Held by every fixed-width button: the label is cut with an ellipsis, never wrapped or grown */
+const FIXED_BUTTON_STYLE = 'box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; text-align:center; ';
 /** The Next button's background by the step it will press */
 const NEXT_STEP_COLORS = {
     route: '#2e8b57',
@@ -618,6 +631,11 @@ class LabyrinthClearRate {
             [class*="LabyrinthPanel_skipThreshold"] { display: flex; align-items: center; flex-wrap: wrap; }
             .${BADGE_CLASS} { order: 1; }
             .${RECOMMEND_CLASS} { order: 2; }
+            .${HEADER_STACK_CLASS} { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: flex-start !important; flex: 0 0 auto !important; }
+            .${HEADER_ROW_CLASS} { display: grid !important; grid-template-columns: auto minmax(0, 1fr) !important; column-gap: 8px !important; align-items: start !important; justify-content: start !important; }
+            .${HEADER_ROW_CLASS} > .${HEADER_STACK_CLASS} { grid-column: 1 !important; grid-row: 1 !important; }
+            .${HEADER_ROW_CLASS} > .${HEADER_NEXT_CLASS} { grid-column: 1 !important; grid-row: 2 !important; justify-self: start !important; margin: 0 !important; text-align: left !important; }
+            .${HEADER_ROW_CLASS} > .${TILE_CONTROLS_CLASS} { grid-column: 2 !important; grid-row: 1 / span 2 !important; align-self: start !important; }
         `;
         document.head.appendChild(this.styleEl);
 
@@ -3335,6 +3353,12 @@ class LabyrinthClearRate {
         if (!gridParent || !gridParent.parentElement) return;
 
         const host = this.findEntriesRowHost(gridParent);
+        // The toolbar is always its own row at the top of the Labyrinth tab, above the game's header (Entries, Max Path,
+        // Next Entry) whatever the width, so the header never rearranges around it
+        const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
+        // Beside the Entries / Max Path stack, in the header row, when that stack can be found
+        const stack = this.findStackRow(gridParent);
+        const top = stack ? null : this.findHeaderTop(panelRoot, host);
         // Every copy, not just the first. `querySelector` inspected only the
         // one it happened to find: if that one was placed correctly it returned
         // and left any other copy standing, and a stale copy the game's grid
@@ -3342,17 +3366,13 @@ class LabyrinthClearRate {
         // button built while auto-calc was off, which is how two of them ended
         // up on screen at once. Keep at most one correctly-placed bar and drop
         // the rest, so any number of re-injections settles on a single strip.
-        const gridContainer = gridParent.parentElement;
-        // On a phone the bar is docked in the column holding the grid's own container, as a row above it
-        const dockHost = gridContainer.parentElement || gridContainer;
-        const dockBefore = gridContainer.parentElement ? gridContainer : gridParent;
         const placedCorrectly = (el) =>
             el.isConnected &&
-            ((el.dataset.toolashaDocked === 'true' &&
-                el.parentElement === dockHost &&
-                el.nextElementSibling === dockBefore) ||
-                (el.dataset.toolashaDocked !== 'true' &&
-                    (host ? el.parentElement === host : el.nextElementSibling === gridParent)));
+            (stack
+                ? el.previousElementSibling === stack && el.parentElement === stack.parentElement
+                : top
+                  ? el.nextElementSibling === top && el.parentElement === top.parentElement
+                  : el.nextElementSibling === gridParent);
         const copies = Array.from(document.querySelectorAll(`.${TILE_CONTROLS_CLASS}`));
         const keep = copies.find(placedCorrectly) || null;
         for (const copy of copies) {
@@ -3361,6 +3381,7 @@ class LabyrinthClearRate {
         if (keep) {
             // Already there and in the right place — only the auto-calc-driven
             // visibility can have gone stale under it
+            this.stackHeaderRows(gridParent);
             this.syncTileCalcButton();
             return;
         }
@@ -3481,7 +3502,9 @@ class LabyrinthClearRate {
         pathButton.title =
             'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches';
         pathButton.style.cssText =
-            'min-width:44px; padding:0 10px; height:20px; border:0; border-radius:5px; background:#8e5bd8; ' +
+            // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
+            `width:${PATH_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 6px; height:20px; border:0; ` +
+            'border-radius:5px; background:#8e5bd8; ' +
             'color:#fff; font-size:11px; font-weight:700; line-height:1; white-space:nowrap; cursor:pointer;';
         pathButton.addEventListener('click', () => this.runPathCalculation());
 
@@ -3665,12 +3688,20 @@ class LabyrinthClearRate {
         const status = document.createElement('span');
         status.className = `${TILE_CONTROLS_CLASS}-status`;
         status.style.cssText =
-            'display:none; flex:1 1 100%; width:0; min-width:100%; min-height:13px; line-height:13px; ' +
-            'font-size:10px; color:#9ab0d8; ' +
-            (isMobileMode()
-                ? 'overflow-wrap:anywhere;'
-                : 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;');
-        status.dataset.reserve = isMobileMode() ? '' : '1';
+            'display:none; flex:1 1 100%; width:0; min-width:100%; height:13px; line-height:13px; ' +
+            'font-size:10px; color:#9ab0d8; box-sizing:border-box; white-space:nowrap; overflow:hidden; ' +
+            'text-overflow:ellipsis;';
+        // One line high in every state, so a longer summary never wraps or moves the map. The whole text is in the
+        // hover; a phone cannot hover, so a tap opens it out to its full height and a second tap folds it back.
+        status.dataset.reserve = '1';
+        status.addEventListener('click', () => {
+            if (!isMobileMode()) return;
+            const open = status.dataset.open !== '1';
+            status.dataset.open = open ? '1' : '';
+            status.style.whiteSpace = open ? 'normal' : 'nowrap';
+            status.style.height = open ? 'auto' : '13px';
+            status.style.overflowWrap = open ? 'anywhere' : '';
+        });
         container.appendChild(status);
 
         const track = document.createElement('div');
@@ -3696,7 +3727,8 @@ class LabyrinthClearRate {
         const toggle = document.createElement('button');
         toggle.className = `${TILE_CONTROLS_CLASS}-toggle`;
         toggle.style.cssText =
-            'flex:0 0 auto; padding:0 8px; height:20px; border:0; border-radius:5px; background:rgba(120,134,160,0.85); ' +
+            `width:${TOGGLE_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 8px; height:20px; border:0; ` +
+            'border-radius:5px; background:rgba(120,134,160,0.85); ' +
             'color:#fff; font-size:11px; font-weight:700; line-height:1; white-space:nowrap; cursor:pointer;';
         if (this._tileControlsCollapsed === undefined) this._tileControlsCollapsed = isMobileMode();
 
@@ -3711,7 +3743,8 @@ class LabyrinthClearRate {
         const calcButton = document.createElement('button');
         calcButton.className = `${TILE_CONTROLS_CLASS}-button`;
         calcButton.style.cssText =
-            'flex:0 0 auto; padding:0 8px; height:20px; border:0; border-radius:5px; background:#3a88ff; ' +
+            `width:${CALC_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 8px; height:20px; border:0; ` +
+            'border-radius:5px; background:#3a88ff; ' +
             'color:#fff; font-size:11px; font-weight:700; line-height:1; white-space:nowrap; cursor:pointer;';
         // Mid-run the same button is the Cancel, so the press that started a
         // long uncapped calculation is the press that stops it
@@ -3945,19 +3978,16 @@ class LabyrinthClearRate {
         container.appendChild(body);
         applyCollapsed();
 
-        if (host) {
-            container.style.margin = '2px 0 2px 12px';
-            host.appendChild(container);
+        if (stack) {
+            stack.after(container);
+            // Part of the header row: it takes what room is left, and its controls wrap inside it
+            Object.assign(container.style, { flex: '1 1 auto', minWidth: '0', width: 'auto', margin: '0' });
+        } else if (top) {
+            top.before(container);
         } else {
             gridParent.parentElement.insertBefore(container, gridParent);
         }
-        // In a narrow panel this is a separate flow row above the map, not a
-        // flex child squeezing the native Entries / Max Path / Upgrade row.
-        this._detachTileControlsLayout = dockWhenNarrow(container, {
-            host: dockHost,
-            before: dockBefore,
-            measure: gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]') || gridParent.parentElement,
-        });
+        this.stackHeaderRows(gridParent);
         // After the bar is in the page: both look their buttons up in the
         // document, and a bar rebuilt mid-calculation must show a queued or
         // running path rather than an idle button whose press cancels the wait
@@ -4356,6 +4386,14 @@ class LabyrinthClearRate {
             this.planExitBeacons();
             return;
         }
+        if (!d.kind && ['no-plan', 'stale'].includes(d.code)) {
+            // No usable route yet: draw it, exactly as the Path button does (same function, same settings). The
+            // press ends there, so the player sees the route before the next press acts on it. When pathing finds
+            // no route its own status line says so.
+            await this.runPathCalculation();
+            this.refreshStepButtons();
+            return;
+        }
         if (!d.kind) {
             this.setTileStatus(d.reason, !['done', 'queued', 'nothing-needed'].includes(d.code));
             return;
@@ -4447,6 +4485,10 @@ class LabyrinthClearRate {
                 const descent = this.descentStep();
                 if (descent) return descent;
             }
+            // Next draws the route itself, so the hover says so rather than sending the player to Path
+            none.reason = String(none.reason ?? '')
+                .replace('Press Path first to draw a route', 'Press to draw the route first')
+                .replace('press Path again', 'press to draw it again');
             none = this.withDescentHint(none);
         }
         return none;
@@ -4722,6 +4764,142 @@ class LabyrinthClearRate {
     }
 
     /**
+     * The child of the panel root that holds the game's header row (found by `findEntriesRowHost`): the toolbar
+     * goes right before it. Null when there is no header to sit above, and the toolbar sits above the map instead.
+     * @param {Element|null} panelRoot
+     * @param {Element|null} host
+     * @returns {Element|null}
+     */
+    findHeaderTop(panelRoot, host) {
+        if (!panelRoot) return null;
+        // The game's charge display (Entries, Max Path, Next Entry) sits inside the Labyrinth tab's content: the
+        // toolbar goes right before it, so it shows on that tab only and never above the tab strip
+        const display = panelRoot.querySelector('[class*="LabyrinthPanel_chargeDisplay__"]');
+        if (display?.parentElement) return display;
+        if (!host || host === panelRoot || !panelRoot.contains(host)) return null;
+        // Fallback: the topmost ancestor of the header row that is still inside the tab's content
+        const tabContent = /LabyrinthPanel_labyrinthTab|TabPanel_|TabsComponent_/;
+        let node = host;
+        while (
+            node.parentElement &&
+            node.parentElement !== panelRoot &&
+            !tabContent.test(node.parentElement.className)
+        ) {
+            node = node.parentElement;
+        }
+        return node.parentElement ? node : null;
+    }
+
+    /**
+     * The element holding "N / M Entries" over "Max Path": the game's charge-left block, else the lowest element
+     * holding both (found by their text). A row that also holds the "Next Entry" readout is not returned, since
+     * stacking it would stack that too. Null when it cannot be found.
+     * @param {Element} gridParent
+     * @returns {Element|null}
+     */
+    findStackRow(gridParent) {
+        const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
+        if (!panelRoot) return null;
+        const byClass = panelRoot.querySelector('[class*="LabyrinthPanel_chargeLeft__"]');
+        if (byClass?.parentElement) return /next entry/i.test(byClass.textContent || '') ? null : byClass;
+        const own = (node) =>
+            Array.from(node.childNodes)
+                .filter((c) => c.nodeType === 3)
+                .map((c) => c.textContent)
+                .join('')
+                .trim();
+        let entries = null;
+        let maxPath = null;
+        for (const node of panelRoot.querySelectorAll('div, span')) {
+            const text = own(node);
+            if (!text || text.length >= 40) continue;
+            if (!entries && /entries/i.test(text) && /\d/.test(text)) entries = node;
+            if (!maxPath && /max path/i.test(text)) maxPath = node;
+        }
+        if (!entries || !maxPath) return null;
+        let row = entries.contains(maxPath) ? entries : maxPath.contains(entries) ? maxPath : entries.parentElement;
+        while (row && row !== panelRoot && !row.contains(maxPath)) row = row.parentElement;
+        if (!row || row === panelRoot || row.classList.contains(TILE_CONTROLS_CLASS)) return null;
+        if (/next entry/i.test(row.textContent || '')) return null;
+        return row;
+    }
+
+    /**
+     * Pull the map board up into the header's vertical space where it fits beside it. The board is moved up (a
+     * negative top margin) as far as the header's top, but never past the bottom of anything of the header that
+     * overlaps the board's horizontal span: the stack, the Next Entry readout, the toolbar with its summary line
+     * and progress bar. Measured after layout and again on every resize and toolbar change; the margin is put back
+     * to what it was on teardown.
+     * @param {Element} gridParent - The tile board
+     * @param {Element} row - The stack
+     * @param {Element|null} header - The header row
+     * @param {Element[]} others - The header's other game elements (Next Entry)
+     * @returns {function(): void} Puts the board back and stops listening
+     */
+    attachBoardLift(gridParent, row, header, others) {
+        const board = gridParent.closest('[class*="LabyrinthPanel_gridContainer"]') || gridParent.parentElement;
+        if (!board || !header || board.contains(header) || header.contains(board)) return () => {};
+        const original = board.style.marginTop;
+        const update = () => {
+            board.style.marginTop = original;
+            const bar = document.querySelector(`.${TILE_CONTROLS_CLASS}`);
+            if (!bar || !board.isConnected || !header.isConnected) return;
+            const top = board.getBoundingClientRect().top;
+            const span = gridParent.getBoundingClientRect();
+            let floor = header.getBoundingClientRect().top;
+            for (const el of [row, bar, ...others]) {
+                const r = el.getBoundingClientRect();
+                const beside = r.left < span.right && r.right > span.left;
+                if (beside) floor = Math.max(floor, r.bottom + BOARD_LIFT_GAP_PX);
+            }
+            const lift = Math.max(0, Math.floor(top - floor));
+            if (lift > 0) board.style.marginTop = `${-lift}px`;
+        };
+        const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+        for (const el of [panelRoot, header, row, document.querySelector(`.${TILE_CONTROLS_CLASS}`)]) {
+            if (el) observer?.observe(el);
+        }
+        window.addEventListener('resize', update);
+        this._syncBoardLift = update;
+        update();
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', update);
+            if (this._syncBoardLift === update) this._syncBoardLift = null;
+            board.style.marginTop = original;
+        };
+    }
+
+    /**
+     * Keep "N / M Entries" and "Max Path" one under the other, always, and their header row one row that does not
+     * wrap: classes of ours (rules in the style block) on the stack and on its parent. Releases the previous ones
+     * first; undone on teardown.
+     * @param {Element} gridParent
+     */
+    stackHeaderRows(gridParent) {
+        this._detachTileControlsLayout?.();
+        this._detachTileControlsLayout = null;
+        const row = this.findStackRow(gridParent);
+        if (!row) return;
+        const parent = row.parentElement;
+        row.classList.add(HEADER_STACK_CLASS);
+        parent?.classList.add(HEADER_ROW_CLASS);
+        // Whatever else the game keeps in that row (the Next Entry readout) moves under the stack, by layout only
+        const others = Array.from(parent?.children || []).filter(
+            (el) => el !== row && !el.classList.contains(TILE_CONTROLS_CLASS)
+        );
+        others.forEach((el) => el.classList.add(HEADER_NEXT_CLASS));
+        const releaseBoard = this.attachBoardLift(gridParent, row, parent, others);
+        this._detachTileControlsLayout = () => {
+            releaseBoard();
+            row.classList.remove(HEADER_STACK_CLASS);
+            parent?.classList.remove(HEADER_ROW_CLASS);
+            others.forEach((el) => el.classList.remove(HEADER_NEXT_CLASS));
+        };
+    }
+
+    /**
      * Find the "N / M Entries · Max Path" info row at the top-left of the
      * labyrinth panel so the control bar can live there like the reference UI
      */
@@ -4772,6 +4950,7 @@ class LabyrinthClearRate {
         status.title = message || '';
         status.style.color = warn ? '#ff8a80' : '';
         this.syncTileStatusRoom();
+        this._syncBoardLift?.();
     }
 
     /**
@@ -4815,7 +4994,8 @@ class LabyrinthClearRate {
         const running = !!this.tileCalcRunning;
         // With auto-calc on there is nothing for a manual press to add, and a
         // cancelled auto pass would just be re-triggered by the next re-render
-        btn.style.display = config.getSetting('labyrinthAutoCalcTiles') && !running ? 'none' : '';
+        // Hidden, not removed: the button comes and goes with every auto run, and its room stays so nothing moves
+        btn.style.visibility = config.getSetting('labyrinthAutoCalcTiles') && !running ? 'hidden' : '';
         btn.disabled = false;
         btn.style.opacity = '1';
         if (running) {
