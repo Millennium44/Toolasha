@@ -1227,6 +1227,8 @@ class ChatTabHandler {
         const storedIdentities = stored.map((html) => messageIdentity(html));
         const end = restoreBoundary(storedIdentities, this._liveIdentityList(), buffered);
         const wire = stored.some(isWireLine) ? this._wireRestoreGate() : null;
+        /** Data lines drawn so far, with their times, in buffer order. */
+        const drawnWire = [];
 
         let restored = 0;
         for (let index = 0; index < end; index += 1) {
@@ -1236,14 +1238,7 @@ class ChatTabHandler {
                 // when it is older than everything the game is showing, since its text never reads like the
                 // game's copy and so cannot be told apart from it the way markup is below.
                 if (isWireLine(html)) {
-                    const entry = wireEntryOf(html);
-                    if (!entry || wire.ids.has(entry.id) || this.deletedIds?.has(entry.id)) continue;
-                    if (wire.liveStart !== null && parseWireTime(entry.t) >= wire.liveStart) continue;
-                    const el = buildWireLineElement(html);
-                    if (!el) continue;
-                    rewireRestoredMessage(el);
-                    this.bufferEl.insertBefore(el, this.restoreAnchor);
-                    restored += 1;
+                    if (this._drawWireLine(html, wire, drawnWire, false)) restored += 1;
                     continue;
                 }
                 // A copy of a line the game shows again is the live one's to
@@ -1270,12 +1265,51 @@ class ChatTabHandler {
                 console.error('[ChatHistoryExtender] Skipped an unrestorable message:', error);
             }
         }
+        // A data line stored past the live boundary can still be older than every live line: with stamps
+        // drawn without a date, stored order cannot place it against the markup around it. Its own time
+        // can, so it is drawn too, among the data lines already drawn in time order. Only against a live
+        // pane whose start is known: with none, the boundary already took every stored line.
+        if (wire && wire.liveStart !== null) {
+            for (let index = end; index < stored.length; index += 1) {
+                try {
+                    if (isWireLine(stored[index]) && this._drawWireLine(stored[index], wire, drawnWire, true)) {
+                        restored += 1;
+                    }
+                } catch (error) {
+                    console.error('[ChatHistoryExtender] Skipped an unrestorable message:', error);
+                }
+            }
+        }
 
         // Allows for the overlap still ahead (see `_pendingOverlap`): trimming to
         // the bare cap now and then dropping the duplicates would leave the cap
         // minus the overlap.
         this._trim(this.getMaxHistory());
         return restored;
+    }
+
+    /**
+     * Draw one stored data line into the restored history, when the gate lets it.
+     * @param {string} html - A data line
+     * @param {{ids: Set<string>, liveStart: number|null}} gate - From {@link ChatTabHandler#_wireRestoreGate}
+     * @param {Array<{el: Element, time: number}>} drawn - Data lines drawn so far this restore; appended to
+     * @param {boolean} byTime - Place it before the first drawn data line sent after it, not at the end
+     * @returns {boolean} Whether it was drawn
+     */
+    _drawWireLine(html, gate, drawn, byTime) {
+        const entry = wireEntryOf(html);
+        if (!entry || gate.ids.has(entry.id) || this.deletedIds?.has(entry.id)) return false;
+        const time = parseWireTime(entry.t);
+        if (gate.liveStart !== null && time >= gate.liveStart) return false;
+        const el = buildWireLineElement(html);
+        if (!el) return false;
+        rewireRestoredMessage(el);
+        const at = byTime ? drawn.findIndex((other) => other.time > time) : -1;
+        this.bufferEl.insertBefore(el, at >= 0 ? drawn[at].el : this.restoreAnchor);
+        if (at >= 0) drawn.splice(at, 0, { el, time });
+        else drawn.push({ el, time });
+        gate.ids.add(entry.id);
+        return true;
     }
 
     /**

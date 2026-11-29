@@ -547,6 +547,69 @@ describe('lines no pane rendered', () => {
         expect(ids).not.toContain('1000');
     });
 
+    test('an older data line stored after undated markup is still drawn, ahead of newer data lines', async () => {
+        stampStyle.dated = false;
+        const older = tradeAt(83, -100, 'one pm line from the backlog');
+        const between = tradeAt(84, -70, 'also from the backlog');
+        const stored = tradeAt(85, -50, 'two pm markup');
+        const newer = tradeAt(86, -10, 'newest');
+        const entry = (line, at) => ({
+            id: String(line.id),
+            chan: TRADE_CHAN,
+            t: line.t,
+            cId: 1,
+            sName: 'Seller',
+            m: line.m,
+            sys: false,
+            links: '',
+            meta: '',
+            at,
+        });
+        // The older backlog line was appended after the newer markup, and saved there.
+        db.settings[PUBLIC_RECORD_KEY] = {
+            v: 1,
+            savedAt: 1,
+            tabs: { [TRADE]: [rendered(stored).outerHTML] },
+            wire: { [TRADE]: [entry(older, 1), entry(between, 1)] },
+            live: {},
+        };
+        const container = mountTrade([rendered(stored), rendered(newer)]);
+        await startSession(loginData({ chatHistoryByChannelMap: { trade: [] } }));
+
+        expect(bufferLines(container).map((el) => el.dataset.mwiMsgId)).toEqual(['83', '84']);
+    });
+
+    test('a reconnect that re-renders the Guild pane keeps its confirmed guild once the quarantine ends', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        vi.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+        await startSession(loginData({ guildChatHistory: [GUILD_ENTRY] }));
+        // The reconnect's login names this session's guild; then the pane replaces its backlog, no roster follows.
+        wsHandlers.init_character_data(loginData());
+        chatHistoryPersistence.beginGuildTransition();
+        wsHandlers.chat_message_received({ message: levelUp(2651600, '2026-11-29T02:00:00.5Z', 'Later') });
+        vi.advanceTimersByTime(16000);
+        wsHandlers.chat_message_received({ message: levelUp(2651601, '2026-11-29T02:00:05.5Z', 'Later') });
+        await chatHistoryPersistence.flush(true);
+
+        expect(wireIds(guildRecordKey('g1'), GUILD)).toEqual(['2651258', '2651600', '2651601']);
+    });
+
+    test('a quarantine that began unconfirmed does not confirm a guild when it ends', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        vi.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+        await startSession(loginData({ guildChatHistory: [GUILD_ENTRY] }));
+        // A reconnect naming another guild, no roster yet.
+        wsHandlers.init_character_data(
+            loginData({ guild: { id: 'g2' }, guildCharacterMap: { 101: { guildID: 'g2' } } })
+        );
+        chatHistoryPersistence.beginGuildTransition();
+        wsHandlers.chat_message_received({ message: levelUp(2651700, '2026-11-29T02:00:00.5Z', 'Newbie') });
+        vi.advanceTimersByTime(16000);
+        await chatHistoryPersistence.flush(true);
+
+        expect(JSON.stringify(db.settings)).not.toContain('2651700');
+    });
+
     test('after a reload with undated stamps, a data line older than the live lines is still drawn', async () => {
         stampStyle.dated = false;
         const unseen = tradeAt(80, -100, 'arrived while Global was open');

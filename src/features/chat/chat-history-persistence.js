@@ -2135,6 +2135,8 @@ class ChatHistoryPersistence {
          * it has, Guild lines from the socket are held in {@link ChatHistoryPersistence#guildWireHold}.
          */
         this.guildConfirmed = false;
+        /** Counts each login and roster that decided the guild; a quarantine checks none came since it began. */
+        this.guildDecisions = 0;
         /** @type {Record<string, Array<string>>|null} Guild data lines held until the guild is confirmed */
         this.guildWireHold = null;
     }
@@ -2254,6 +2256,7 @@ class ChatHistoryPersistence {
         const context = this.context;
         const guildKey = guildRecordKey(this.guildOverride);
         this.guildConfirmed = true;
+        this.guildDecisions += 1;
         if (!context) {
             // No record context yet: the first read takes this guild, and so do the lines held for it.
             this._releaseWireHold();
@@ -2330,6 +2333,7 @@ class ChatHistoryPersistence {
         const context = this.context || this._contextNow();
         const key = guildId == null || guildId === '' ? null : guildRecordKey(guildId);
         this.guildConfirmed = key !== null && key === context.guildKey;
+        this.guildDecisions += 1;
         if (this.guildConfirmed) this._releaseWireHold();
     }
 
@@ -2370,12 +2374,22 @@ class ChatHistoryPersistence {
     beginGuildTransition() {
         if (!this.enabled || this.guildQuarantine) return;
         // The guild may have changed: socket lines wait for the socket to say which it is now.
+        const confirmedBefore = this.guildConfirmed;
+        const decision = this.guildDecisions;
         this.guildConfirmed = false;
         const ticket = captureOwner(this);
         this.guildQuarantine = {
             lines: {},
             timer: setTimeout(() => {
-                if (stillOurs(ticket)) this._releaseQuarantine();
+                if (!stillOurs(ticket)) return;
+                this._releaseQuarantine();
+                // No roster or login has spoken since (a reconnect re-rendering the pane, say): the guild the
+                // session had confirmed still stands, as it does for the pane's own lines just released. One that
+                // was not confirmed before stays unconfirmed.
+                if (confirmedBefore && this.guildDecisions === decision) {
+                    this.guildConfirmed = true;
+                    this._releaseWireHold();
+                }
             }, GUILD_QUARANTINE_MS),
         };
     }
@@ -3372,6 +3386,7 @@ class ChatHistoryPersistence {
         this.guildOverride = null;
         this.sharedLive = {};
         this.guildConfirmed = false;
+        this.guildDecisions = 0;
         this.guildWireHold = null;
     }
 }
