@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim Score stops crediting what Verify could not confirm
+
+When Verify finds an upgrade row not confirmed or worse on fresh seeds, its Score no longer counts the columns that verify covered, so the row drops in the table and the Score budget plan. The Score hover names the uncredited columns, and a later confirming verify restores them.
+
+### Lab Sim Verify shows the range its verdict is judged on
+
+The Lab Sim verify chip and the ability-order note now print the 95% range the verdict uses, such as "±0.47 attempts (95%)", instead of one standard error, matching the Combat Sim.
+
 ### Credits name three more scripts this fork draws on
 
 The script's credits now name Scaley Way Idle by Frotty, Ranged Way Idle by AlphB and Trade Volume Display by baozhi, and spell the combat-sim team's names one way throughout. The listing's description also mentions the market, crafting, trial and queue tools.
