@@ -7,7 +7,7 @@
  * mean anything to a planner written for the labyrinth.
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 vi.mock('../profile/build-score-row.js', () => ({
     readOwnScore: () => null,
@@ -18389,6 +18389,36 @@ describe('verifying close calls on fresh seeds', () => {
                     );
                     // And it is not re-measured in a later round for the same answer
                     expect(mocks.verifyCalls.filter((c) => c.metric === 'deaths')).toHaveLength(1);
+                });
+
+                test('a plan whose picks all had too few deaths offers no Verify plan picks press, and says why', async () => {
+                    await setup({ 'Ring A': { verdict: 'not-confirmed', tooFew: true } });
+                    const btn = budgetBox().querySelector('#mwi-csim-budget-verify');
+                    expect(btn.disabled).toBe(true);
+                    expect(btn.title).toContain('too few deaths');
+                    expect(btn.textContent).toBe('Verify plan picks');
+                    expect(budgetBox().querySelector('[data-budget-unverified]').getAttribute('title')).not.toContain(
+                        'press Verify plan picks'
+                    );
+                });
+
+                test('a verify loop left from a replaced analysis does not hold the new one back', async () => {
+                    onTestFinished(() => {
+                        ui._verifyLoop = null;
+                    });
+                    ui._verifyLoop = { results: { stale: true } };
+                    await setup({});
+                    expect(mocks.verifyCalls.filter((c) => c.metric === 'deaths')).toHaveLength(1);
+                    expect(ui._currentBudgetPlan(ui._upgradeResultsData).picks[0]).toMatchObject({ confirmed: true });
+                });
+
+                test('destroy frees the verify loop latch', () => {
+                    onTestFinished(() => {
+                        ui._verifyLoop = null;
+                    });
+                    ui._verifyLoop = { results: {} };
+                    ui.destroy();
+                    expect(ui._verifyLoop).toBeNull();
                 });
 
                 test('does not stop the order leader or a refused group from running', async () => {

@@ -4016,6 +4016,8 @@ class CombatSimUI {
         this._runStarting = false;
         this._runStartToken = 0;
         this._upgradeRunning = false;
+        // The verify loop running (Verify plan picks or auto-verify), so a second one cannot start beside it
+        this._verifyLoop = null;
         // The Tune triggers section: open or closed, and what its last result said (shown on the closed header)
         this._triggerOpen = false;
         this._triggerTouched = false;
@@ -11906,6 +11908,7 @@ class CombatSimUI {
         this._runStartToken++;
         this._runStarting = false;
         this._upgradeRunning = false;
+        this._verifyLoop = null;
 
         // Clear cached character data so next open loads fresh state
         if (this._editor) this._editor.reset();
@@ -16887,9 +16890,11 @@ class CombatSimUI {
                       ? `<div data-budget-unverified style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
                         title="A gain one run measured can be luck, and a plan is the best of many rows. Each pick
                         counts as a gain once a re-sim on fresh seeds confirms it: ${
-                            planVerifyMetric(plan.metric.key)
-                                ? 'press Verify plan picks, or turn on auto-verify in Sim settings'
-                                : 'this axis has no verdict to verify on'
+                            !planVerifyMetric(plan.metric.key)
+                                ? 'this axis has no verdict to verify on'
+                                : this._planVerifyTargets(this._upgradeResultsData, plan).rows.length
+                                  ? 'press Verify plan picks, or turn on auto-verify in Sim settings'
+                                  : 'the picks left had too few deaths on fresh seeds to tell'
                         }.">Not yet confirmed on fresh seeds: nothing here is proven on
                         ${plan.metric.label}.</div>`
                       : `<div style="margin-top:4px; color:#e8a87c; font-size:10px; line-height:1.35;"
@@ -17948,18 +17953,25 @@ class CombatSimUI {
      */
     _planVerifyTargets(results, plan) {
         const metric = plan ? planVerifyMetric(plan.metric.key) : null;
-        if (!plan || !metric) return { metric: null, rows: [] };
+        if (!plan || !metric) return { metric: null, rows: [], tooFew: 0 };
         const all = results?.results || [];
         const verdicts = this._verifyEntries(results, metric);
         const rows = [];
+        let tooFew = 0;
         for (const pick of plan.picks) {
             if (pick.notConfirmed) continue;
             const row = all.find((r) => r.candidate === pick.candidate) || pick;
             const entry = verdicts[verifyKeyOf(row)];
             if (entry && !verdictUnjudged(entry)) continue;
+            // A deaths verify that could not tell (too few deaths) would only say so again, so it is not
+            // offered as still to verify (auto-verify's judged() skips it the same way)
+            if (entry?.tooFew) {
+                tooFew++;
+                continue;
+            }
             rows.push(row);
         }
-        return { metric, rows };
+        return { metric, rows, tooFew };
     }
 
     /**
@@ -17972,16 +17984,20 @@ class CombatSimUI {
      */
     _planVerifyButtonHtml(plan, btnStyle) {
         const results = this._upgradeResultsData;
-        const { metric, rows } = this._planVerifyTargets(results, plan);
+        const { metric, rows, tooFew } = this._planVerifyTargets(results, plan);
         let label = 'Verify plan picks';
         let why = '';
         if (!metric) {
             why = `${plan.metric.label} cannot be verified: a verify re-measures a gain and has no verdict for this axis.`;
-        } else if (this._verifyLoop) {
+        } else if (this._verifyLoopHeld(results)) {
             label = 'Verifying…';
             why = 'A verify of the plan is running.';
         } else if (!this._canVerifyResults(results)) {
             why = 'A remembered analysis has nothing live to re-measure from. Analyze again.';
+        } else if (!rows.length && tooFew) {
+            why =
+                `${tooFew} pick${tooFew === 1 ? '' : 's'} had too few deaths on fresh seeds to tell; verifying ` +
+                'again would say the same. Every other pick is already verified (or was not confirmed).';
         } else if (!rows.length) {
             why = 'Every pick is already verified (or was not confirmed).';
         }
@@ -18015,7 +18031,7 @@ class CombatSimUI {
      */
     async _onVerifyPlanPicks() {
         const results = this._upgradeResultsData;
-        if (!results || this._verifyLoop) return;
+        if (!results || this._verifyLoopHeld(results)) return;
         if (!this._canVerifyResults(results)) {
             this._setStatus('Cannot verify: a remembered analysis has nothing live to re-measure from. Analyze again.');
             return;
@@ -18296,6 +18312,17 @@ class CombatSimUI {
     }
 
     /**
+     * Whether a verify loop (Verify plan picks or auto-verify) is running for these results. A loop left from an
+     * analysis since replaced does not count: it stops at its next group, and must not hold the new one back.
+     * @param {Object} results - The analysis asked about
+     * @returns {boolean}
+     * @private
+     */
+    _verifyLoopHeld(results) {
+        return Boolean(this._verifyLoop) && this._verifyLoop.results === results;
+    }
+
+    /**
      * After a finished analysis, with the auto-verify setting on, re-measure its close calls. Never for a
      * stopped or remembered run (the caller passes only a completed one, and this checks again).
      * @param {string|null|undefined} ownerId - Character captured when the analysis began
@@ -18311,8 +18338,8 @@ class CombatSimUI {
         if (!planOnly && results.abilityOrder?.stopped) return;
         // One verify loop at a time: between two groups nothing is "busy", and a second press (or the auto
         // loop starting beside a press) would run the same rows twice
-        if (this._verifyLoop) return;
-        const loop = {};
+        if (this._verifyLoopHeld(results)) return;
+        const loop = { results };
         this._verifyLoop = loop;
         let drew = false;
         try {
