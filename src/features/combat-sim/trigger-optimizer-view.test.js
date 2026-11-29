@@ -575,6 +575,19 @@ describe('verify chips and figures', () => {
         );
     });
 
+    test('a deaths verdict reads a reduction as an improvement, and too few deaths as "cannot tell"', () => {
+        const chip = (extra) => verifyChipHtml({ se: 0.01, unit: 'deaths/hr', seeds: 8, ...extra });
+        const fewer = chip({ verdict: 'confirmed', mean: -0.05, deaths: { baseline: 40, candidate: 4 } });
+        expect(fewer).toContain('✓ confirmed 0.050 deaths/hr fewer');
+        expect(fewer).toContain('Deaths: 40 before, 4 after');
+        expect(chip({ verdict: 'worse', mean: 0.05 })).toContain('✗ worse 0.050 deaths/hr more');
+        const tooFew = chip({ verdict: 'not-confirmed', mean: 0, tooFew: true, deaths: { baseline: 0, candidate: 0 } });
+        expect(tooFew).toContain('too few deaths to tell');
+        expect(tooFew).not.toContain('confirmed </');
+        expect(tooFew).toContain('not a confirmation');
+        expect(chip({ verdict: 'not-confirmed', mean: 0 })).toContain('not confirmed');
+    });
+
     test('a row whose profit could not be valued says so, and names the unpriced items', () => {
         const chip = verifyChipHtml({
             verdict: 'not-confirmed',

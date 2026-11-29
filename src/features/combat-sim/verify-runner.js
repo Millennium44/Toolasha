@@ -47,6 +47,7 @@ import {
     candidateAssignmentKey,
     computeDeltas,
     computeMetrics,
+    deathCountsDiffer,
     expectedFightAttempts,
     pairedTrialRule,
     withLevelGapsFor,
@@ -59,7 +60,15 @@ import {
 export const VERIFY_DEFAULTS = { seeds: 8, hoursMultiplier: 4, top: 3 };
 
 /** The metrics a combat verify can judge on (the Ability order section's Rank-by keys) */
-export const VERIFY_METRICS = ['profit', 'xp', 'dps', 'eph', 'balanced'];
+export const VERIFY_METRICS = ['profit', 'xp', 'dps', 'eph', 'balanced', 'deaths'];
+
+/**
+ * Fewest deaths (both runs together, every seed pooled) a deaths verify needs before it can say anything. The count
+ * test calls two counts different only when |a - b| > 1.96 * sqrt(a + b); the widest gap is one side at zero, and
+ * 3 deaths against 0 gives 3 > 3.39 false, while 4 against 0 gives 4 > 3.92 true. Below 4 no outcome can confirm
+ * or refute, so the verify reports "too few deaths" instead.
+ */
+const MIN_DEATHS_TO_JUDGE = 4;
 
 /** Simulated-time ceiling per labyrinth attempt, as the Lab trigger tuner sizes its runs (a fight times out at 120 s) */
 const CEILING_SECONDS_PER_TRIAL = 240;
@@ -210,6 +219,8 @@ function rowKey(row, index) {
  */
 function combatGain(metric, base, cand, withProfit = true) {
     if (metric === 'profit') return (cand.profitPerHour ?? NaN) - (base.profitPerHour ?? NaN);
+    // Lower is better: the change in deaths per hour, candidate minus baseline (negative is the improvement)
+    if (metric === 'deaths') return (cand.deathsPerHour ?? NaN) - (base.deathsPerHour ?? NaN);
     const deltas = computeDeltas(base, cand);
     if (metric === 'xp') return deltas.xp;
     if (metric === 'dps') return deltas.dps;
@@ -227,7 +238,44 @@ function combatGain(metric, base, cand, withProfit = true) {
     return balancedScore(asScore(cand), asScore(base), { withProfit });
 }
 
-const UNIT_OF = { profit: 'gold/hr', xp: '%', dps: '%', eph: '%', balanced: 'points' };
+/** Deaths a sim result counts for the player */
+const deathCountOf = (result, playerHrid) => Math.max(0, Number(result?.deaths?.[playerHrid]) || 0);
+
+/** A side's deaths summed over the seeds measured */
+const sumOf = (measured, side) => measured.reduce((sum, m) => sum + (m?.[side]?.deathCount || 0), 0);
+
+/**
+ * One row's deaths verdict. The figure (`mean`, `se`) is the paired change in deaths per hour, candidate minus
+ * baseline, so negative is the improvement, as for attempts. The verdict is not a t bound: with a handful of
+ * seeds most per-seed differences are 0 or +-1, which no normal error describes. It is the Poisson count test the
+ * Upgrade rows use (`deathCountsDiffer`, on the deaths of every seed pooled), so a row reads the same in both.
+ * Fewer deaths that clear it is `confirmed`, more is `worse`. Under `MIN_DEATHS_TO_JUDGE` deaths in both runs
+ * together nothing can clear it: `not-confirmed` with `tooFew`, which the UI reads as "cannot tell", never as a
+ * confirmation and never as a refutation.
+ * @param {string} key - Row key
+ * @param {Array<number>} diffs - Per-seed change in deaths/hr
+ * @param {{baseline: number, candidate: number}} counts - Pooled deaths of each side
+ * @param {number} requestedSeeds - Seeds asked for
+ * @param {boolean} partial - A stop (or an unusable seed) left fewer seeds than asked: never judged
+ * @returns {Object} The row (without its description)
+ */
+function deathsRow(key, diffs, counts, requestedSeeds, partial) {
+    const base = rowFromDiffs(key, diffs, false, requestedSeeds);
+    const total = counts.baseline + counts.candidate;
+    const tooFew = !partial && total < MIN_DEATHS_TO_JUDGE;
+    let verdict = 'not-confirmed';
+    if (!partial && !tooFew && deathCountsDiffer(counts.baseline, counts.candidate)) {
+        verdict = counts.candidate < counts.baseline ? 'confirmed' : 'worse';
+    }
+    return {
+        ...base,
+        verdict,
+        ...(tooFew ? { tooFew: true } : {}),
+        deaths: { baseline: counts.baseline, candidate: counts.candidate },
+    };
+}
+
+const UNIT_OF = { profit: 'gold/hr', xp: '%', dps: '%', eph: '%', balanced: 'points', deaths: 'deaths/hr' };
 
 /**
  * Re-measure Combat Sim upgrade rows on a fresh seed block.
@@ -318,10 +366,13 @@ export async function verifyCombatCandidates({
         simulate(playerDTOs, communityBuffs, seedOf(k)).then((result) => {
             report('Verify: baseline');
             return result
-                ? computeMetrics(result, gameData, playerHrid, hoursPerSeed, {
-                      priceCache,
-                      saleTaxRate: context.saleTaxRate,
-                  })
+                ? {
+                      ...computeMetrics(result, gameData, playerHrid, hoursPerSeed, {
+                          priceCache,
+                          saleTaxRate: context.saleTaxRate,
+                      }),
+                      deathCount: deathCountOf(result, playerHrid),
+                  }
                 : null;
         })
     );
@@ -394,10 +445,13 @@ export async function verifyCombatCandidates({
                     report(`Verify: ${description ?? key}`);
                     return {
                         base: baseMetrics[k],
-                        cand: computeMetrics(result, gameData, playerHrid, hoursPerSeed, {
-                            priceCache,
-                            saleTaxRate: context.saleTaxRate,
-                        }),
+                        cand: {
+                            ...computeMetrics(result, gameData, playerHrid, hoursPerSeed, {
+                                priceCache,
+                                saleTaxRate: context.saleTaxRate,
+                            }),
+                            deathCount: deathCountOf(result, playerHrid),
+                        },
                     };
                 } catch (error) {
                     // A simulation Stop terminated is a seed that did not finish, not a broken candidate
@@ -419,8 +473,17 @@ export async function verifyCombatCandidates({
             return Number.isFinite(gain) ? gain : null;
         });
         const finished = gains.filter((g) => g !== null);
+        const usable = measured.filter((m, k) => m && gains[k] !== null);
         // Every gain unusable (non-finite) on a run nobody stopped: nothing was measured, which is a failure
         if (finished.length === 0 && !stopped()) return failure(new Error('No seed produced a usable result'));
+        if (metric === 'deaths') {
+            // Deaths do not depend on prices: no profit flag, and the verdict is the count test, not a t bound
+            const counted = { baseline: sumOf(usable, 'base'), candidate: sumOf(usable, 'cand') };
+            return {
+                ...deathsRow(key, finished, counted, seeds, finished.length < seeds || stopped()),
+                description,
+            };
+        }
         const out = { ...rowFromDiffs(key, finished, true, seeds), description };
         if (!profitLeftOut) return out;
         out.profitLeftOut = true;

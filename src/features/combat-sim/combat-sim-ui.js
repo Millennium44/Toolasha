@@ -336,6 +336,8 @@ const GOLD_SORT_VERIFY_METRIC = {
 function verdictUnjudged(entry) {
     if (!entry) return true;
     if (entry.verdict === 'error') return true;
+    // A deaths verify with too few deaths in both runs could not tell: neither a confirmation nor a refutation
+    if (entry.tooFew) return true;
     if (entry.verdict !== 'not-confirmed') return false;
     return Boolean(entry.stopped) || (Boolean(entry.profitLeftOut) && !Number.isFinite(entry.mean));
 }
@@ -354,6 +356,12 @@ function verifyKeyOf(row) {
     return row?.key ?? row?.candidate?.description ?? '';
 }
 
+/** A verify metric's name for a status line: the Rank-by label, or Deaths/hr (which is no Rank-by) */
+function verifyMetricLabel(metric) {
+    if (metric === 'deaths') return 'Deaths/hr';
+    return ABILITY_ORDER_RANKS.find((x) => x.key === metric)?.label ?? metric;
+}
+
 /**
  * A 95% range in percent as a row prints it: "±1.23%", or "exact" when it rounds to 0.00 (two runs that fought the
  * same fights), since "±0.00%" would read as a measured bar of zero width.
@@ -367,9 +375,9 @@ function formatRangePct(rangePct) {
 
 /**
  * The verify metric a budget plan's axis is checked on: the Budget "for" axis calls encounters/hr 'encounters'
- * (the verify key is 'eph'), and Score, which has no percentage delta, is checked on the Balanced score. An axis a
- * verify cannot judge (Deaths/hr: deaths are counted, and the verify runner has no lower-is-better count verdict)
- * has none: its picks stay unverified and nothing is scheduled for them.
+ * (the verify key is 'eph'), and Score, which has no percentage delta, is checked on the Balanced score. Deaths/hr
+ * is checked on `deaths`, a lower-is-better count verdict. An axis outside VERIFY_METRICS would have none (null):
+ * its picks stay unverified and nothing is scheduled for them.
  * @param {string} metricKey - An UPGRADE_PLAN_METRICS key
  * @returns {string|null} A VERIFY_METRICS key, or null
  */
@@ -390,6 +398,14 @@ function budgetPickChipHtml(pick, plan) {
         `<span ${attr} style="color:${color}; font-size:9px; margin-left:4px;" title="${title}">${text}</span>`;
     if (pick.confirmed)
         return chip('data-pick-confirmed', '#8bc34a', 'Confirmed by a re-sim on fresh seeds.', 'confirmed');
+    if (pick.tooFewDeaths) {
+        return chip(
+            'data-pick-too-few-deaths',
+            '#e8a87c',
+            'Verified on fresh seeds, but there were too few deaths in either run to tell whether it helps. Kept as an estimate.',
+            'too few deaths to confirm'
+        );
+    }
     if (pick.notConfirmed) {
         return chip(
             'data-pick-not-confirmed',
@@ -1196,6 +1212,9 @@ export function planUpgradeBudget(
     const picks = plan.picks.map((pick) => {
         if (pick.notConfirmed) return pick;
         if (verdictOf && judged(pick) === 'confirmed') return { ...pick, confirmed: true };
+        // A deaths verify with too few deaths could not tell: the pick is neither dropped nor firm
+        if (verdictOf && verdictOf(pick)?.tooFew)
+            return { ...pick, provisional: true, unverified: true, tooFewDeaths: true };
         if (pick.significant === false) return { ...pick, provisional: true };
         // Cleared its bar in one run, but nothing re-measured it: a reading, not yet a finding
         if (verdictOf) return { ...pick, provisional: true, unverified: true };
@@ -17862,7 +17881,8 @@ class CombatSimUI {
         let taken = 0;
         const judged = (metric, row) => {
             const entry = this._verifyEntries(results, metric)[verifyKeyOf(row)];
-            return Boolean(entry) && !verdictUnjudged(entry);
+            // A deaths verify that could not tell (too few deaths) would only say so again
+            return Boolean(entry) && (!verdictUnjudged(entry) || Boolean(entry.tooFew));
         };
         // Grouped by table and metric: the gold rows and the orders are verified in separate runs, as before
         const add = (metric, row, why) => {
@@ -18145,9 +18165,7 @@ class CombatSimUI {
         this._upgradeRunning = true;
         this._upgradeAborted = false;
         this._setVerifyBusy(true);
-        const prefix =
-            statusPrefix ||
-            `Verifying ${rows.length} on ${ABILITY_ORDER_RANKS.find((x) => x.key === metric)?.label ?? metric}`;
+        const prefix = statusPrefix || `Verifying ${rows.length} on ${verifyMetricLabel(metric)}`;
         this._setStatus(prefix);
         let outcome;
         try {
@@ -18210,18 +18228,22 @@ class CombatSimUI {
                 error: row.error ?? null,
                 profitLeftOut: Boolean(row.profitLeftOut),
                 unpriced: row.unpriced ?? [],
+                ...(row.tooFew ? { tooFew: true } : {}),
+                ...(row.deaths ? { deaths: row.deaths } : {}),
             };
         }
         const count = (verdict) => outcome.rows.filter((r) => r.verdict === verdict).length;
+        const tooFew = outcome.rows.filter((r) => r.tooFew).length;
         const parts = [
             `${count('confirmed')} confirmed`,
-            `${count('not-confirmed')} not confirmed`,
+            `${count('not-confirmed') - tooFew} not confirmed`,
             `${count('worse')} worse`,
         ];
+        if (tooFew) parts.push(`${tooFew} with too few deaths to tell`);
         if (count('error')) parts.push(`${count('error')} failed`);
         this._setStatus(
             `Verify ${outcome.stopped ? 'stopped: partial result, ' : 'complete: '}${parts.join(', ')} ` +
-                `(${ABILITY_ORDER_RANKS.find((x) => x.key === metric)?.label ?? metric}).`
+                `(${verifyMetricLabel(metric)}).`
         );
         this._renderUpgradeResults(results);
         return outcome;

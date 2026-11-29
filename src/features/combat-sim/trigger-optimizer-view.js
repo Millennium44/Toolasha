@@ -308,7 +308,7 @@ function headlineText(result) {
 /**
  * A verify figure in the unit the engine measured it in, signed.
  * @param {number} value - A mean or standard error
- * @param {string} unit - `gold/hr`, `%`, `points` or `attempts`
+ * @param {string} unit - `gold/hr`, `%`, `points`, `attempts` or `deaths/hr`
  * @param {Object} [options]
  * @param {boolean} [options.signed] - Prefix a plus or minus (default); false for a standard error
  * @returns {string}
@@ -320,6 +320,7 @@ export function formatVerifyFigure(value, unit, { signed = true } = {}) {
     if (unit === 'gold/hr') return `${sign}${formatKMB(Math.round(abs))}`;
     if (unit === '%') return `${sign}${abs.toFixed(2)}%`;
     if (unit === 'attempts') return `${sign}${abs.toFixed(2)} attempts`;
+    if (unit === 'deaths/hr') return `${sign}${abs.toFixed(3)} deaths/hr`;
     return `${sign}${abs.toFixed(2)} pts`;
 }
 
@@ -341,10 +342,18 @@ export function verifyRangeText({ se, seeds, unit }) {
 export function verifyChipHtml(entry) {
     const stopped = entry?.stopped ? ' (stopped)' : '';
     const base = 'display:inline-block; margin-left:6px; padding:0 5px; border-radius:3px; font-size:10px; ';
+    // Deaths are measured as a change (candidate minus baseline) where fewer is better: said in words, so a
+    // reduction does not read as a loss behind its minus sign
+    const deathsWord = entry?.unit === 'deaths/hr' && Number.isFinite(entry?.mean) && entry.mean !== 0;
     const figure = Number.isFinite(entry?.mean)
-        ? `${formatVerifyFigure(entry.mean, entry.unit)} ${verifyRangeText(entry)}`
+        ? deathsWord
+            ? `${formatVerifyFigure(entry.mean, entry.unit, { signed: false })}${entry.mean < 0 ? ' fewer' : ' more'}`
+            : entry?.unit === 'deaths/hr'
+              ? formatVerifyFigure(entry.mean, entry.unit)
+              : `${formatVerifyFigure(entry.mean, entry.unit)} ${verifyRangeText(entry)}`
         : '';
-    const tip = `Re-measured on fresh seeds${figure ? `: ${figure}` : ''}${entry?.seeds ? ` over ${entry.seeds} seeds` : ''}`;
+    const counts = entry?.deaths ? ` Deaths: ${entry.deaths.baseline} before, ${entry.deaths.candidate} after.` : '';
+    const tip = `Re-measured on fresh seeds${figure ? `: ${figure}` : ''}${entry?.seeds ? ` over ${entry.seeds} seeds` : ''}${counts ? `.${counts}` : ''}`;
     let style;
     let text;
     if (entry?.verdict === 'confirmed') {
@@ -358,10 +367,13 @@ export function verifyChipHtml(entry) {
         text = 'error';
     } else {
         style = 'background:rgba(150,150,150,0.2); color:#999;';
-        text = 'not confirmed';
+        text = entry?.tooFew ? 'too few deaths to tell' : 'not confirmed';
     }
     // Profit counted an unpriced item at zero: the verdict (or the balanced score's profit term) cannot stand on it
     let title = entry?.verdict === 'error' ? `Verify failed${entry.error ? `: ${entry.error}` : ''}` : tip;
+    if (entry?.tooFew) {
+        title = `Too few deaths in either run to tell the two apart (${entry.deaths?.baseline ?? 0} before, ${entry.deaths?.candidate ?? 0} after): this is not a confirmation.`;
+    }
     if (entry?.profitLeftOut && entry.verdict !== 'error') {
         const items = entry.unpriced?.length ? ` (${entry.unpriced.join(', ')})` : '';
         text = entry.verdict === 'not-confirmed' && !figure ? 'profit could not be valued' : `${text}, profit left out`;

@@ -17,6 +17,8 @@ const sim = vi.hoisted(() => ({
     unpriced: {},
     /** The market price the mocked valuation reads; a price cache holds the first value it saw */
     price: 0,
+    /** Deaths the player has in a run, by (marker, seed); undefined means none */
+    deaths: null,
 }));
 
 vi.mock('./combat-sim-runner.js', () => ({
@@ -31,7 +33,14 @@ vi.mock('./combat-sim-runner.js', () => ({
             marker,
         });
         sim.onRun?.(marker, params);
-        return { seed: params.seed, marker, hours: params.hours, unpriced: sim.unpriced[marker] ?? [] };
+        const count = sim.deaths ? sim.deaths(marker, params.seed) : 0;
+        return {
+            seed: params.seed,
+            marker,
+            hours: params.hours,
+            unpriced: sim.unpriced[marker] ?? [],
+            deaths: { p1: count },
+        };
     }),
     runLabyrinthSimulation: vi.fn(async (params) => {
         const marker = params.playerDTOs[0].applied ?? 'base';
@@ -110,10 +119,11 @@ vi.mock('./upgrade-advisor.js', () => ({
             costPerHour: sim.gross,
             dps: 100 + luck / 10 + effect / 10,
             encountersPerHour: 50 + luck / 10 + effect / 10,
-            deathsPerHour: 0,
+            deathsPerHour: (result.deaths?.p1 ?? 0) / hours,
             hours,
         };
     },
+    deathCountsDiffer: (a, b) => a !== b && Math.abs(a - b) > 1.96 * Math.sqrt(a + b),
     expectedFightAttempts: (winRate) => 1 / Math.max(winRate, 0.001),
     pairedTrialRule: (result) => ({ minTrials: result.labyAttemptCount, maxTrials: result.labyAttemptCount }),
 }));
@@ -175,6 +185,7 @@ const { runSimulation, runLabyrinthSimulation } = await import('./combat-sim-run
 const tuning = await import('./trigger-tuning.js');
 const {
     VERIFY_DEFAULTS,
+    VERIFY_METRICS,
     canVerifyTriggerResult,
     classifyVerdict,
     isCloseCall,
@@ -207,6 +218,7 @@ beforeEach(() => {
     sim.seeds = [];
     sim.unpriced = {};
     sim.price = 0;
+    sim.deaths = null;
     vi.clearAllMocks();
 });
 
@@ -1219,5 +1231,89 @@ describe('Stop never reads as a confirmation or a failure', () => {
         });
         expect(out.stopped).toBe(false);
         expect(out.rows[0].verdict).toBe('error');
+    });
+});
+
+describe('verifyCombatCandidates on deaths (fewer is better)', () => {
+    // Deaths per seed by marker: `base` and the candidate named in each case
+    const run = async (deaths, { seeds = 4, rows = [row('cand', 'cand')], ...rest } = {}) => {
+        sim.deaths = deaths;
+        return verifyCombatCandidates({ context: makeContext(), rows, seeds, metric: 'deaths', ...rest });
+    };
+
+    test('is a verify metric, measured in deaths per hour', async () => {
+        expect(VERIFY_METRICS).toContain('deaths');
+        const out = await run(() => 0);
+        expect(out.refused).toBeUndefined();
+        expect(out.unit).toBe('deaths/hr');
+    });
+
+    test('a large drop is confirmed, and the figure is negative (fewer deaths)', async () => {
+        const out = await run((marker) => (marker === 'base' ? 20 : 2));
+        const r = out.rows[0];
+        expect(r.verdict).toBe('confirmed');
+        expect(r.mean).toBeLessThan(0);
+        expect(r.deaths).toEqual({ baseline: 80, candidate: 8 });
+        expect(r.tooFew).toBeUndefined();
+    });
+
+    test('a rise is worse', async () => {
+        const out = await run((marker) => (marker === 'base' ? 2 : 20));
+        expect(out.rows[0]).toMatchObject({ verdict: 'worse', deaths: { baseline: 8, candidate: 80 } });
+        expect(out.rows[0].mean).toBeGreaterThan(0);
+    });
+
+    test('equal counts are not confirmed, and not "too few" when there are plenty', async () => {
+        const out = await run(() => 10);
+        expect(out.rows[0].verdict).toBe('not-confirmed');
+        expect(out.rows[0].tooFew).toBeUndefined();
+    });
+
+    test('a gap inside the Poisson error is not confirmed: 6 -> 3 pooled', async () => {
+        const out = await run((marker) => (marker === 'base' ? 3 : 1), { seeds: 2 });
+        // 6 against 2: a gap of 4 against 1.96 * sqrt(8) = 5.5, inside the error
+        expect(out.rows[0]).toMatchObject({ verdict: 'not-confirmed', deaths: { baseline: 6, candidate: 2 } });
+        expect(out.rows[0].tooFew).toBeUndefined();
+    });
+
+    test('zero deaths on both sides cannot tell: not confirmed, flagged too few', async () => {
+        const out = await run(() => 0);
+        expect(out.rows[0]).toMatchObject({ verdict: 'not-confirmed', tooFew: true });
+        expect(out.rows[0].deaths).toEqual({ baseline: 0, candidate: 0 });
+    });
+
+    test('3 deaths against none is still too few; 4 against none is confirmed', async () => {
+        // Seeds are derived, so index them by first sight: three of the four seeds see one baseline death
+        const order = new Map();
+        const few = await run(
+            (marker, seed) => {
+                if (!order.has(seed)) order.set(seed, order.size);
+                return marker === 'base' && order.get(seed) < 3 ? 1 : 0;
+            },
+            { seeds: 4 }
+        );
+        expect(few.rows[0].tooFew).toBe(true);
+        expect(few.rows[0].verdict).toBe('not-confirmed');
+        const enough = await run((marker) => (marker === 'base' ? 1 : 0), { seeds: 4 });
+        expect(enough.rows[0]).toMatchObject({ verdict: 'confirmed', deaths: { baseline: 4, candidate: 0 } });
+    });
+
+    test('a stopped run is never confirmed and never "too few"', async () => {
+        let stop = false;
+        sim.onRun = () => {
+            stop = true;
+        };
+        const out = await run((marker) => (marker === 'base' ? 20 : 0), { abortSignal: () => stop });
+        for (const r of out.rows) {
+            expect(r.verdict).not.toBe('confirmed');
+            expect(r.tooFew).toBeUndefined();
+        }
+    });
+
+    test('an unpriced item never turns the deaths verdict into a profit-left-out one', async () => {
+        sim.unpriced = { cand: ['/items/mystery'] };
+        const out = await run((marker) => (marker === 'base' ? 20 : 2));
+        expect(out.rows[0].verdict).toBe('confirmed');
+        expect(out.rows[0].profitLeftOut).toBeUndefined();
     });
 });

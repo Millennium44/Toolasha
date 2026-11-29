@@ -7716,8 +7716,9 @@ describe('a budget plan counts a pick as a gain only once a verify confirmed it 
         expect(planVerifyMetric('score')).toBe('balanced');
         expect(planVerifyMetric('encounters')).toBe('eph');
         expect(planVerifyMetric('profit')).toBe('profit');
-        // Deaths are counted, and verify has no lower-is-better count verdict: nothing to schedule
-        expect(planVerifyMetric('deaths')).toBeNull();
+        // Deaths have their own lower-is-better count verdict
+        expect(planVerifyMetric('deaths')).toBe('deaths');
+        expect(planVerifyMetric('nonsense')).toBeNull();
     });
 });
 
@@ -18313,31 +18314,91 @@ describe('verifying close calls on fresh seeds', () => {
                 );
             });
 
-            test('a Deaths/hr plan is not sent to a verify that cannot judge it, and the leaders still are', async () => {
-                mocks.autoVerify = true;
-                withBudget('1000');
-                ui._upgradePlanMetric = 'deaths';
-                // A pick that lowers deaths, beside a gold close call and an order leader
-                const safer = solid('Ring A', '/equipment_types/ring', 0);
-                safer.metrics = { ...safer.metrics, deathsPerHour: 0 };
-                const results = [safer, closeGold('R2'), orderRow('A → B', { profit: 900, se: 1 })];
-                const base = { ...BASELINE, deathsPerHour: 2 };
-                mocks.upgradeResult = { baseline: base, results, food: null, context: CONTEXT };
-                selectZone();
-                // The real runner refuses any metric outside VERIFY_METRICS
-                mocks.verifyImpl = (params) =>
-                    ['profit', 'xp', 'dps', 'eph', 'balanced'].includes(params.metric)
-                        ? answer({})(params)
-                        : { rows: [], refused: 'metric' };
-                await ui._onUpgradeAnalyze();
+            describe('a Deaths/hr plan', () => {
+                // `answerDeaths({description: verdict | {verdict, tooFew}})`: what the real runner returns for deaths
+                const answerDeaths =
+                    (verdicts = {}) =>
+                    (params) => ({
+                        rows: params.rows.map((r) => {
+                            const spec = verdicts[r.candidate.description] || 'confirmed';
+                            const verdict = typeof spec === 'string' ? spec : spec.verdict;
+                            const tooFew = typeof spec === 'object' && spec.tooFew;
+                            return {
+                                key: candidateAssignmentKey(r.candidate),
+                                description: r.candidate.description,
+                                mean: verdict === 'confirmed' ? -0.5 : verdict === 'worse' ? 0.5 : 0,
+                                se: 0.1,
+                                seeds: 8,
+                                verdict,
+                                ...(tooFew ? { tooFew: true } : {}),
+                                deaths: tooFew ? { baseline: 0, candidate: 0 } : { baseline: 40, candidate: 4 },
+                            };
+                        }),
+                        metric: params.metric,
+                        unit: 'deaths/hr',
+                        seeds: 8,
+                        hoursPerSeed: 1,
+                        stopped: false,
+                    });
+                const safer = (name, slot, deathsPerHour) => {
+                    const r = solid(name, slot, 0);
+                    r.metrics = { ...r.metrics, deathsPerHour };
+                    return r;
+                };
+                const setup = async (verdicts, rows) => {
+                    mocks.autoVerify = true;
+                    withBudget('1000');
+                    ui._upgradePlanMetric = 'deaths';
+                    mocks.upgradeResult = {
+                        baseline: { ...BASELINE, deathsPerHour: 2 },
+                        results: rows || [safer('Ring A', '/equipment_types/ring', 0)],
+                        food: null,
+                        context: CONTEXT,
+                    };
+                    selectZone();
+                    mocks.verifyImpl = answerDeaths(verdicts);
+                    await ui._onUpgradeAnalyze();
+                };
 
-                expect(mocks.verifyCalls.map((call) => call.metric)).not.toContain('deaths');
-                const verified = mocks.verifyCalls.flatMap((call) => call.rows.map((r) => r.candidate.description));
-                expect(verified).toContain('Order: A → B');
-                const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
-                expect(plan.picks.length).toBeGreaterThan(0);
-                expect(plan.picks.every((pick) => pick.unverified || pick.provisional)).toBe(true);
-                expect(budgetBox().querySelector('[data-budget-unverified]')).not.toBeNull();
+                test('is verified on deaths, the same runner call as every other axis', async () => {
+                    await setup({});
+                    const calls = mocks.verifyCalls.filter((c) => c.metric === 'deaths');
+                    expect(calls).toHaveLength(1);
+                    expect(calls[0].rows.map((r) => r.candidate.description)).toContain('Ring A');
+                    const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                    expect(plan.picks[0]).toMatchObject({ confirmed: true });
+                    expect(budgetBox().querySelector('[data-pick-confirmed]')).not.toBeNull();
+                });
+
+                test('a refuted pick (more deaths) is dropped from the plan', async () => {
+                    await setup({ 'Ring A': 'worse' });
+                    const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                    expect(plan.picks.map((p) => p.candidate.description)).not.toContain('Ring A');
+                    expect(plan.skipped.some((x) => x.kind === 'not-confirmed')).toBe(true);
+                });
+
+                test('too few deaths to tell keeps the pick as an estimate, never confirmed, and says why', async () => {
+                    await setup({ 'Ring A': { verdict: 'not-confirmed', tooFew: true } });
+                    const plan = ui._currentBudgetPlan(ui._upgradeResultsData);
+                    expect(plan.picks).toHaveLength(1);
+                    expect(plan.picks[0]).toMatchObject({ unverified: true, provisional: true, tooFewDeaths: true });
+                    expect(plan.picks[0].confirmed).toBeUndefined();
+                    expect(plan.skipped.some((x) => x.kind === 'not-confirmed')).toBe(false);
+                    expect(budgetBox().querySelector('[data-pick-too-few-deaths]').textContent).toContain(
+                        'too few deaths'
+                    );
+                    // And it is not re-measured in a later round for the same answer
+                    expect(mocks.verifyCalls.filter((c) => c.metric === 'deaths')).toHaveLength(1);
+                });
+
+                test('does not stop the order leader or a refused group from running', async () => {
+                    await setup({}, [
+                        safer('Ring A', '/equipment_types/ring', 0),
+                        orderRow('A → B', { profit: 900, se: 1 }),
+                    ]);
+                    const verified = mocks.verifyCalls.flatMap((call) => call.rows.map((r) => r.candidate.description));
+                    expect(verified).toContain('Order: A → B');
+                });
             });
 
             test('a refusal of one group never stops the others', async () => {
