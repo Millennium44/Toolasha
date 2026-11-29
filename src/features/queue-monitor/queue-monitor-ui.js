@@ -379,7 +379,10 @@ class QueueMonitorUI {
         let html = '';
         for (const snap of snapshots) {
             const elapsed = (Date.now() - snap.timestamp) / 1000;
-            const ageMs = Math.max(0, Date.now() - snap.timestamp);
+            // How current the reading is: the later of the snapshot and this device's last look at the queue.
+            // The time left still counts from the snapshot itself
+            const lastSeen = Math.max(snap.timestamp, queueSnapshot.getSeenAt(snap.characterId));
+            const ageMs = Math.max(0, Date.now() - lastSeen);
             const { seconds: remaining, isLowerBound } = queueTimeLeft(snap, elapsed);
             const isStale = ageMs > STALE_THRESHOLD;
             const isExpanded = this._expandedChars.has(String(snap.characterId));

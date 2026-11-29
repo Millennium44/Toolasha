@@ -61,6 +61,7 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 vi.mock('./queue-snapshot.js', () => ({
     default: {
         getOtherCharacterSnapshots: () => game.snapshots,
+        getSeenAt: (id) => game.seen?.[id] || 0,
         refresh: async () => {
             game.refreshes = (game.refreshes || 0) + 1;
         },

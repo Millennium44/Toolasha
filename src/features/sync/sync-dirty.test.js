@@ -209,6 +209,16 @@ describe('writes no payload carries', () => {
         expect(builds()).toBe(0);
     });
 
+    test("the queue monitor's seen stamp does not make the push build, its snapshot does", async () => {
+        write('queueSnapshots', ['queueSeen_603281']);
+        expect((await autoPush()).reason).toBe('unchanged');
+        expect(builds()).toBe(0);
+
+        write('queueSnapshots', ['queueSnapshot_603281']);
+        await autoPush();
+        expect(builds()).toBe(1);
+    });
+
     test('a real setting does', async () => {
         write('settings', ['script_settingsMap_603281'], 'remote');
         await autoPush();

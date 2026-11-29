@@ -14,9 +14,9 @@ const game = vi.hoisted(() => ({
     calls: [],
     currentName: 'Me',
     switching: false,
-    teardown: [],
     updateFails: false,
     updateCalls: 0,
+    connected: true,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -39,6 +39,7 @@ vi.mock('../../core/data-manager.js', () => ({
         },
     },
 }));
+vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () => game.connected } }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         set: (key, value, _storeName) => {
@@ -53,10 +54,6 @@ vi.mock('../../core/storage.js', () => ({
             game.stored[key] = next;
             if (!game.storedKeys.includes(key)) game.storedKeys.push(key);
             return { written: true, value: next };
-        },
-        onBeforeTeardown: (listener) => {
-            game.teardown.push(listener);
-            return () => {};
         },
         get: async (key) => game.stored[key],
         getAllKeys: async () => game.storedKeys,
@@ -78,7 +75,8 @@ vi.mock('../../utils/action-calculator.js', () => ({
     },
 }));
 
-const queueSnapshot = (await import('./queue-snapshot.js')).default;
+const { default: queueSnapshot, mergeQueueSnapshots } = await import('./queue-snapshot.js');
+const { mergeForKey, isLiveSafeKey } = await import('../../utils/sync-merge-registry.js');
 
 describe('queue snapshot', () => {
     beforeEach(() => {
@@ -95,15 +93,15 @@ describe('queue snapshot', () => {
         queueSnapshot._boundOnSwitching = null;
         queueSnapshot._boundOnQueueChange = null;
         queueSnapshot._boundOnInit = null;
-        queueSnapshot._unsubscribeTeardown = null;
+        queueSnapshot.seen = new Map();
         queueSnapshot._cancelRecord();
         clearInterval(queueSnapshot._heartbeat);
         queueSnapshot._heartbeat = null;
         game.currentName = 'Me';
         game.switching = false;
-        game.teardown = [];
         game.updateFails = false;
         game.updateCalls = 0;
+        game.connected = true;
     });
 
     afterEach(() => {
@@ -521,27 +519,90 @@ describe('queue snapshot', () => {
             expect(game.stored.queueSnapshot_char1).toMatchObject({ characterId: 'char1', hasInfiniteAction: true });
         });
 
-        test('a running queue with no changes is re-stamped every minute, for the character live then', async () => {
-            await vi.advanceTimersByTimeAsync(60_000);
-            const first = game.stored.queueSnapshot_char1.timestamp;
-            expect(first).toBe(1_000_000 + 60_000);
+        test('a running queue with no changes moves the device-only seen stamp each minute, not the snapshot', async () => {
+            game.dmHandlers.character_initialized({});
+            await flush();
+            const written = game.stored.queueSnapshot_char1.timestamp;
+            expect(written).toBe(1_005_000);
 
             await vi.advanceTimersByTimeAsync(60_000);
-            expect(game.stored.queueSnapshot_char1.timestamp).toBe(first + 60_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(written);
+            expect(game.stored.queueSeen_char1.seenAt).toBe(1_060_000);
+            expect(queueSnapshot.getSeenAt('char1')).toBe(1_060_000);
 
-            game.currentCharacterId = 'char2';
-            game.currentName = 'Alt';
             await vi.advanceTimersByTimeAsync(60_000);
-            expect(Object.keys(game.stored)).toEqual(['queueSnapshot_char1', 'queueSnapshot_char2']);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(written);
+            expect(game.stored.queueSeen_char1.seenAt).toBe(1_120_000);
         });
 
-        test('the beat leaves an already-empty queue alone, keeping when it ran out', async () => {
-            game.actions = [];
+        test('the synced snapshot is rewritten once it is ten minutes old, and when the queue shape changes', async () => {
+            await flush();
+            await vi.advanceTimersByTimeAsync(11 * 60_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(1_005_000 + 10 * 60_000 - 1);
+
+            const before = game.stored.queueSnapshot_char1.timestamp;
+            game.actions = queued('/actions/milking/other');
             game.dmHandlers.actions_updated({});
             await flush();
-            const at = game.stored.queueSnapshot_char1.timestamp;
-            await vi.advanceTimersByTimeAsync(120_000);
-            expect(game.stored.queueSnapshot_char1.timestamp).toBe(at);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(before);
+            expect(game.stored.queueSnapshot_char1.actions[0].actionHrid).toBe('/actions/milking/other');
+        });
+
+        test('progress alone (a count moving) is not a change worth a write', async () => {
+            game.dmHandlers.character_initialized({});
+            game.actions = [
+                {
+                    actionHrid: '/actions/milking/basic',
+                    isDone: false,
+                    hasMaxCount: true,
+                    maxCount: 100,
+                    currentCount: 1,
+                },
+            ];
+            await flush();
+            const written = game.stored.queueSnapshot_char1.timestamp;
+            game.actions[0].currentCount = 40;
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(written);
+        });
+
+        test('a character switch always writes the departing reading, even over the same shape', async () => {
+            game.dmHandlers.character_initialized({});
+            await flush();
+            const written = game.stored.queueSnapshot_char1.timestamp;
+            await vi.advanceTimersByTimeAsync(60_000);
+            await game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Me', newId: 'char2' });
+            expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(written);
+        });
+
+        test('a disconnected tab records nothing on any path: not the beat, not a change, not login', async () => {
+            game.connected = false;
+            game.dmHandlers.actions_updated({});
+            game.dmHandlers.character_initialized({});
+            queueSnapshot.initialize();
+            await vi.advanceTimersByTimeAsync(5 * 60_000);
+            expect(game.stored).toEqual({});
+        });
+
+        test('a timer armed while connected writes nothing if the socket is gone when it fires', async () => {
+            game.dmHandlers.actions_updated({});
+            game.connected = false;
+            await flush();
+            expect(game.stored).toEqual({});
+        });
+
+        test('the seen stamps are read back from storage and never mistaken for snapshots', async () => {
+            game.stored.queueSeen_char2 = { seenAt: 777 };
+            game.stored.queueSnapshot_char2 = {
+                characterId: 'char2',
+                characterName: 'Alt',
+                timestamp: 100,
+                actions: [],
+            };
+            game.storedKeys = ['queueSeen_char2', 'queueSnapshot_char2'];
+            await queueSnapshot.refresh();
+            expect(queueSnapshot.getSeenAt('char2')).toBe(777);
+            expect(queueSnapshot.getOtherCharacterSnapshots().map((x) => x.characterId)).toEqual(['char2']);
         });
 
         test('initialize on a logged-in character with an empty queue writes nothing', async () => {
@@ -551,20 +612,20 @@ describe('queue snapshot', () => {
             expect(game.stored).toEqual({});
         });
 
-        test('a queue change writes the current character after the debounce, bursts coalesced', async () => {
+        test('a queue change writes after the debounce, and a burst does not push it back', async () => {
             game.dmHandlers.actions_updated({});
             await vi.advanceTimersByTimeAsync(2000);
             game.dmHandlers.actions_updated({});
-            await vi.advanceTimersByTimeAsync(4000);
+            await vi.advanceTimersByTimeAsync(2500);
             expect(game.stored.queueSnapshot_char1).toBeUndefined();
 
-            await vi.advanceTimersByTimeAsync(1500);
+            await vi.advanceTimersByTimeAsync(1000);
             expect(game.stored.queueSnapshot_char1).toMatchObject({
                 characterId: 'char1',
                 characterName: 'Me',
                 hasInfiniteAction: true,
             });
-            expect(game.stored.queueSnapshot_char1.timestamp).toBe(1_000_000 + 7000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(1_000_000 + 5000);
         });
 
         test('login records a running queue but not an empty one', async () => {
@@ -579,14 +640,6 @@ describe('queue snapshot', () => {
             game.dmHandlers.character_initialized({});
             await flush();
             expect(game.stored.queueSnapshot_char1).toBeUndefined();
-        });
-
-        test('closing the page writes at once, from the teardown listener', async () => {
-            expect(game.teardown).toHaveLength(1);
-            game.teardown[0]('pagehide');
-            // Nothing after the listener returns is guaranteed to run on a closing page
-            expect(game.stored.queueSnapshot_char1).toMatchObject({ characterId: 'char1' });
-            expect(game.updateCalls).toBe(0);
         });
 
         test('a newer stored entry from another tab is never replaced by an older write', async () => {
@@ -656,8 +709,6 @@ describe('queue snapshot', () => {
             game.switching = true;
             game.dmHandlers.actions_updated({});
             await flush();
-            game.teardown[0]('pagehide');
-            await Promise.resolve();
             expect(game.stored).toEqual({});
         });
 
@@ -688,7 +739,6 @@ describe('queue snapshot', () => {
             const handler = queueSnapshot._boundOnQueueChange;
             queueSnapshot.initialize();
             expect(queueSnapshot._boundOnQueueChange).toBe(handler);
-            expect(game.teardown).toHaveLength(1);
             game.dmHandlers.actions_updated({});
             await flush();
             expect(game.stored.queueSnapshot_char1).toBeDefined();
@@ -718,5 +768,40 @@ describe('queue snapshot', () => {
         game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Someone' });
 
         expect(game.calls.map((c) => c.options.levelRequirementOverride)).toEqual([10, 100, undefined]);
+    });
+});
+
+describe('mergeQueueSnapshots', () => {
+    const snap = (timestamp, extra = {}) => ({ characterId: 'c', timestamp, actions: [], ...extra });
+
+    test('the newer reading wins whole, whichever side holds it', () => {
+        const older = snap(100, { totalQueueSeconds: 1 });
+        const newer = snap(200, { totalQueueSeconds: 2 });
+        expect(mergeQueueSnapshots(older, newer)).toBe(newer);
+        expect(mergeQueueSnapshots(newer, older)).toBe(newer);
+    });
+
+    test('a tie goes to the incoming copy, per the registry contract', () => {
+        const a = snap(100, { totalQueueSeconds: 1 });
+        const b = snap(100, { totalQueueSeconds: 2 });
+        expect(mergeQueueSnapshots(a, b)).toBe(b);
+    });
+
+    test('a missing or malformed side never wins over a real one', () => {
+        const real = snap(100);
+        expect(mergeQueueSnapshots(real, null)).toBe(real);
+        expect(mergeQueueSnapshots(null, real)).toBe(real);
+        expect(mergeQueueSnapshots(real, snap(undefined))).toBe(real);
+        expect(mergeQueueSnapshots(snap(undefined), real)).toBe(real);
+        expect(mergeQueueSnapshots(real, 'junk')).toBe(real);
+    });
+
+    test('is registered live-safe for queueSnapshot_ keys and not for the device-only seen keys', () => {
+        expect(mergeForKey('queueSnapshots', 'queueSnapshot_123')?.merge).toBeTypeOf('function');
+        expect(mergeForKey('queueSnapshots', 'queueSnapshot_123').merge({ timestamp: 5 }, { timestamp: 1 })).toEqual({
+            timestamp: 5,
+        });
+        expect(isLiveSafeKey('queueSnapshots', 'queueSnapshot_123')).toBe(true);
+        expect(mergeForKey('queueSnapshots', 'queueSeen_123')).toBeNull();
     });
 });

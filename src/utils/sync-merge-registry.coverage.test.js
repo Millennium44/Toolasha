@@ -83,6 +83,7 @@ await import('../features/alchemy/transmute-history-tracker.js');
 await import('../features/alchemy/decompose-history-tracker.js');
 await import('../features/alchemy/coinify-history-tracker.js');
 await import('../features/alchemy/alchemy-best-items-hidden.js');
+await import('../features/queue-monitor/queue-snapshot.js');
 
 const CHAR = 'char-A';
 
@@ -270,6 +271,11 @@ const corpus = [
     { store: 'settings', key: 'watchlist', label: 'Watchlist' },
     { store: 'settings', key: `watchlist_${CHAR}`, label: 'Watchlist' },
     { store: 'settings', key: 'watchlistPanel', label: null },
+
+    // queue-monitor/queue-snapshot.js — one reading per character; the device-only seen stamp beside it
+    // (`queueSeen_`) is not a snapshot and must stay unclaimed
+    { store: 'queueSnapshots', key: `queueSnapshot_${CHAR}`, label: 'Queue snapshots' },
+    { store: 'queueSnapshots', key: `queueSeen_${CHAR}`, label: null },
 
     // actions/loot-log-history.js — chunked, plus its legacy pre-split key
     { store: 'lootLogHistory', key: `lootLogRec_${CHAR}_2026-01`, label: 'LootLogHistory records' },
@@ -526,7 +532,7 @@ const STORE_CLAIMS = {
     // is a history anyone can be the sole holder of, and both are rewritten
     // whole by the next export or snapshot.
     combatExport: 'a hand-triggered export blob, rewritten whole by the next export',
-    queueSnapshots: 'a rolling debug snapshot ring, rewritten whole as it turns over',
+    queueSnapshots: null,
 
     // Curated by the user: what is in a collection is what they put there, so
     // deletions are meaningful and whole-key replacement is the correct pull.

@@ -18,7 +18,9 @@ vi.mock('../../utils/panel-z-index.js', () => ({
     unregisterFloatingPanel: vi.fn(),
     bringPanelToFront: vi.fn(),
 }));
-vi.mock('./queue-snapshot.js', () => ({ default: { getOtherCharacterSnapshots: () => [], refresh: async () => {} } }));
+vi.mock('./queue-snapshot.js', () => ({
+    default: { getOtherCharacterSnapshots: () => [], getSeenAt: () => 0, refresh: async () => {} },
+}));
 vi.mock('../../utils/panel-geometry.js', () => ({
     markPanelInteracted: vi.fn(),
     saveGeometry: vi.fn(async () => {}),

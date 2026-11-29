@@ -122,6 +122,10 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // One device's look at a book, rebuilt by browsing it, and kept out of the synced `mooketPrices` entries so
     // their shape is the one every build reads.
     marketListings: ['mooketDepth'],
+    // `queueSeen_<id>`: when this device last saw a character's queue, rewritten every minute while the
+    // character is played (features/queue-monitor/queue-snapshot.js). The synced `queueSnapshot_<id>` is
+    // rewritten only when the queue changes, so the minute-level "updated" age lives here instead.
+    queueSnapshots: ['queueSeen_'],
 };
 
 /**

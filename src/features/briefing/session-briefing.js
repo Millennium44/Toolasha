@@ -283,8 +283,12 @@ let unwatchModal = null;
  */
 let queueSnapshotUsable = true;
 
-/** Presence stamps this close after the snapshot are the switch pipeline itself, not later play */
-const SNAPSHOT_SWITCH_SLACK_MS = 30_000;
+/**
+ * Presence stamps this close after the snapshot's last look are the switch pipeline itself, not later
+ * play. Wider than the queue snapshot's one-minute beat plus its debounced write and the 12 s presence
+ * beat, so a page closed between two beats is not read as played since
+ */
+const SNAPSHOT_SWITCH_SLACK_MS = 90_000;
 
 /** Whether this arrival's away diff has been marked read */
 let awayDiffMarked = false;
@@ -996,10 +1000,15 @@ export default {
         // Judged here, before anything stamps this character or the queue changes: the snapshot only
         // projects an idle start when the character was not played between it and now
         const snapshotAt = queueSnapshot.getSnapshot?.(characterId)?.timestamp;
+        // The queue is synced and stamped only when it changes, so the snapshot can be minutes older than
+        // the last time this device looked at an unchanged queue: judge "played since" from that look.
+        // (queueEmptySince still projects from the snapshot's own timestamp, which is what the queue time
+        // was measured at.)
+        const lookedAt = Math.max(snapshotAt || 0, queueSnapshot.getSeenAt?.(characterId) || 0);
         const playedSince =
             Number.isFinite(lastAlive) &&
             Number.isFinite(snapshotAt) &&
-            lastAlive > snapshotAt + SNAPSHOT_SWITCH_SLACK_MS;
+            lastAlive > lookedAt + SNAPSHOT_SWITCH_SLACK_MS;
         const queueAtArrival = attempt('the action queue', () => queueTimeLeft());
         queueSnapshotUsable = !playedSince && !(queueAtArrival?.queued > 0);
 

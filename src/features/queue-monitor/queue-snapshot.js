@@ -4,11 +4,13 @@
  * Pre-computes per-action times while the departing character's data is still live.
  */
 
+import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { alchemyLevelRequirement } from '../../utils/alchemy-level.js';
 import { compareActionQueueOrder } from '../../utils/combat-actions.js';
+import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeLegacySnapshot } from './queue-snapshot-legacy.js';
 
 const STORE_NAME = 'queueSnapshots';
@@ -16,8 +18,53 @@ const STORE_NAME = 'queueSnapshots';
 /** How long a queue change waits for the next one before the tab writes its own snapshot */
 const RECORD_DEBOUNCE_MS = 5000;
 
-/** How often a tab re-stamps its own character while nothing changes */
+/** How often a tab checks on its own character while nothing changes */
 const HEARTBEAT_MS = 60_000;
+
+/**
+ * The synced snapshot is rewritten only when the queue's shape changed or the stored one is this old.
+ * Every write to it is a change the cross-device sync pushes, so a minute-by-minute stamp would keep an
+ * idle device from ever skipping a push. The projection stays right in between: it counts from the
+ * snapshot's own timestamp.
+ */
+const SYNC_REFRESH_MS = 10 * 60_000;
+
+/**
+ * Device-only key (see DEVICE_ONLY_STORE_KEY_PREFIXES in sync-ownership.js) holding when this device last
+ * saw the character's queue as stored: `{seenAt}`. Cheap to rewrite every minute because no sync carries it.
+ */
+const SEEN_PREFIX = 'queueSeen_';
+
+/**
+ * Fold two copies of one character's snapshot: the newer reading wins whole. A tie goes to `incoming`
+ * (the registry's contract). Not a field-by-field merge on purpose: a snapshot is one reading of one
+ * queue, and mixing the rows of two readings would describe a queue nobody had.
+ * @param {Object|null} local - This device's copy
+ * @param {Object|null} incoming - The copy being folded in
+ * @returns {Object|null} The newer of the two
+ */
+export function mergeQueueSnapshots(local, incoming) {
+    const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+    if (!isObject(incoming)) return isObject(local) ? local : incoming;
+    if (!isObject(local)) return incoming;
+    const held = Number(local.timestamp);
+    const fresh = Number(incoming.timestamp);
+    if (Number.isFinite(held) && (!Number.isFinite(fresh) || held > fresh)) return local;
+    return incoming;
+}
+
+/**
+ * The part of a snapshot that says what the queue is, not how far along it is.
+ * @param {Object} snapshot
+ * @returns {string}
+ */
+function shapeOf(snapshot) {
+    return JSON.stringify([
+        (snapshot.actions || []).map((a) => [a.actionHrid, a.maxCount, a.hasMaxCount, a.isInfinite]),
+        Boolean(snapshot.hasInfiniteAction),
+        Boolean(snapshot.hasUnknownAction),
+    ]);
+}
 
 class QueueSnapshot {
     constructor() {
@@ -25,8 +72,8 @@ class QueueSnapshot {
         this._boundOnSwitching = null;
         this._boundOnQueueChange = null;
         this._boundOnInit = null;
-        this._unsubscribeTeardown = null;
         this._heartbeat = null;
+        this.seen = new Map(); // String(characterId) -> epoch ms this device last saw the queue
         this._loadPromise = null;
         this._refreshPromise = null;
         this._recordTimer = null;
@@ -56,23 +103,21 @@ class QueueSnapshot {
             this._boundOnInit = () => this._scheduleRecord(true);
             dataManager.on('character_initialized', this._boundOnInit);
         }
-        if (!this._unsubscribeTeardown && typeof storage.onBeforeTeardown === 'function') {
-            this._unsubscribeTeardown = storage.onBeforeTeardown(() => this._recordOnTeardown());
-        }
 
         // Features start after login, so character_initialized has already fired for this
         // character (and for every re-init after a switch): record what is live right now.
         // Checked again when the timer fires, like any other scheduled write.
         this._scheduleRecord(true);
 
-        // A running queue with no changes (an endless action) raises no event, and the page-close
-        // write is best effort — live, a write begun in pagehide did not commit. So re-stamp the
-        // live character on a slow beat: another tab reads it at most a minute behind. Kept for
-        // good like the listeners; the id is captured now and checked when the write runs.
+        // A running queue with no changes (an endless action) raises no event, and a write begun in
+        // pagehide does not commit (checked live), so a beat stamps the live character as seen once a
+        // minute: another tab reads it at most a minute behind. The beat writes the synced snapshot
+        // only when its shape changed or it is old (see SYNC_REFRESH_MS). Kept for good like the
+        // listeners; the id is captured now and checked when the write runs.
         if (!this._heartbeat) {
             this._heartbeat = setInterval(() => {
                 const id = dataManager.getCurrentCharacterId();
-                if (!id || dataManager.isCharacterSwitching) return;
+                if (!id || dataManager.isCharacterSwitching || !connectionState.isConnected()) return;
                 this._recordCurrent(id, false).catch((error) =>
                     console.error('[QueueSnapshot] Failed to record snapshot:', error)
                 );
@@ -236,24 +281,41 @@ class QueueSnapshot {
 
             // Persisted *awaited*: this must land before _loadSnapshots re-runs on re-init.
             // dataManager awaits the character_switching listeners for this reason.
-            await this._persist(snapshot);
+            await this._persist(snapshot, { force: true });
         } catch (error) {
             console.error('[QueueSnapshot] Failed to create snapshot:', error);
         }
     }
 
     /**
+     * Whether writing `snapshot` over `held` would change nothing worth syncing: an empty queue over
+     * an empty one (that would move "idle since" later and hide when it ran out), or, unless forced,
+     * the same queue shape inside the refresh window.
+     * @param {Object|null} held - What is stored or in memory
+     * @param {Object} snapshot - The candidate
+     * @param {boolean} force - A departing character's final reading is always written
+     * @returns {boolean}
+     */
+    _isRedundant(held, snapshot, force) {
+        if (!held || held.timestamp > snapshot.timestamp) return false;
+        if (snapshot.actions.length === 0 && held.actions?.length === 0) return true;
+        if (force) return false;
+        return shapeOf(held) === shapeOf(snapshot) && snapshot.timestamp - held.timestamp < SYNC_REFRESH_MS;
+    }
+
+    /**
      * Write a snapshot, never replacing a newer stored entry for the same character (another
-     * tab on the same character may have written since), and never replacing an empty queue
-     * with another empty one — that would move "idle since" later and hide when it ran out.
+     * tab on the same character may have written since) and skipping a write that changes nothing
+     * worth syncing. The decision is made again inside the storage transaction, against what is
+     * stored then.
      * @param {Object} snapshot
+     * @param {{force?: boolean}} [options]
      * @returns {Promise<void>}
      */
-    async _persist(snapshot) {
+    async _persist(snapshot, { force = false } = {}) {
         const id = snapshot.characterId;
         const existing = this.snapshots.get(id);
-        const emptyOverEmpty = snapshot.actions.length === 0 && existing && existing.actions?.length === 0;
-        if (emptyOverEmpty && existing.timestamp <= snapshot.timestamp) return;
+        if (this._isRedundant(existing, snapshot, force)) return;
 
         if (!existing || existing.timestamp <= snapshot.timestamp) this.snapshots.set(id, snapshot);
 
@@ -262,7 +324,7 @@ class QueueSnapshot {
             (current) => {
                 if (!current) return snapshot;
                 if (current.timestamp > snapshot.timestamp) return undefined;
-                if (snapshot.actions.length === 0 && current.actions?.length === 0) return undefined;
+                if (this._isRedundant(current, snapshot, force)) return undefined;
                 return snapshot;
             },
             STORE_NAME
@@ -273,6 +335,19 @@ class QueueSnapshot {
             const mine = this.snapshots.get(id);
             if (!mine || mine.timestamp < stored.timestamp) this.snapshots.set(id, normalizeLegacySnapshot(stored));
         }
+    }
+
+    /**
+     * Note that this device has just seen the character's queue as it is stored. Device-only, so it
+     * is written every beat without touching the sync.
+     * @param {string|number} characterId
+     * @param {number} at - When the queue was read
+     */
+    _markSeen(characterId, at) {
+        const key = String(characterId);
+        if ((this.seen.get(key) || 0) >= at) return;
+        this.seen.set(key, at);
+        storage.set(`${SEEN_PREFIX}${key}`, { seenAt: at }, STORE_NAME);
     }
 
     /** Drop a pending debounced write */
@@ -291,12 +366,16 @@ class QueueSnapshot {
      */
     _scheduleRecord(onlyIfQueued = false) {
         const id = dataManager.getCurrentCharacterId();
-        if (!id || dataManager.isCharacterSwitching) return;
-        // A login must not let a plain queue change's pending write lose its empty-queue allowance
-        const keepEmptyAllowed = this._recordTimer && this._recordForId === id && !this._recordOnlyIfQueued;
+        if (!id || dataManager.isCharacterSwitching || !connectionState.isConnected()) return;
+        // One already waiting for this character fires on its own clock: resetting it on every change
+        // would starve it while actions keep reporting. A plain change lifts a login's empty-queue skip.
+        if (this._recordTimer && this._recordForId === id) {
+            if (!onlyIfQueued) this._recordOnlyIfQueued = false;
+            return;
+        }
         this._cancelRecord();
         this._recordForId = id;
-        this._recordOnlyIfQueued = onlyIfQueued && !keepEmptyAllowed;
+        this._recordOnlyIfQueued = onlyIfQueued;
         this._recordTimer = setTimeout(() => {
             const wanted = this._recordForId;
             const onlyQueued = this._recordOnlyIfQueued;
@@ -315,36 +394,18 @@ class QueueSnapshot {
      * @returns {Promise<void>}
      */
     async _recordCurrent(characterId, onlyIfQueued) {
-        if (!characterId || dataManager.getCurrentCharacterId() !== characterId || dataManager.isCharacterSwitching) {
+        if (
+            !characterId ||
+            dataManager.getCurrentCharacterId() !== characterId ||
+            dataManager.isCharacterSwitching ||
+            !connectionState.isConnected()
+        ) {
             return;
         }
         const snapshot = this._buildSnapshot(characterId, dataManager.getCurrentCharacterName?.() ?? null);
         if (!snapshot || (onlyIfQueued && snapshot.actions.length === 0)) return;
         await this._persist(snapshot);
-    }
-
-    /**
-     * Page is closing: write now. Runs synchronously up to the storage call, which opens its
-     * transaction before its first await — nothing after that point is guaranteed to run.
-     */
-    _recordOnTeardown() {
-        try {
-            const id = dataManager.getCurrentCharacterId();
-            if (!id || dataManager.isCharacterSwitching) return;
-            this._cancelRecord();
-            const snapshot = this._buildSnapshot(id, dataManager.getCurrentCharacterName?.() ?? null);
-            if (!snapshot) return;
-            const existing = this.snapshots.get(id);
-            if (snapshot.actions.length === 0 && existing?.actions?.length === 0) return;
-            this.snapshots.set(id, snapshot);
-            // A plain put, issued now. storage.update reads first and writes from the read's
-            // callback, which a page that is closing never runs (the live teardown write never
-            // landed); a put already queued on the transaction commits after the page is gone.
-            // The entry is stamped now, so it is not older than anything this tab has seen.
-            storage.set(`queueSnapshot_${id}`, snapshot, STORE_NAME, true);
-        } catch (error) {
-            console.error('[QueueSnapshot] Failed to record snapshot on teardown:', error);
-        }
+        this._markSeen(characterId, snapshot.timestamp);
     }
 
     /**
@@ -369,6 +430,13 @@ class QueueSnapshot {
             // One transaction for the whole store rather than one read per
             // key: this runs on every re-init, including every character switch.
             const snapshots = await storage.getAll(STORE_NAME);
+            for (const [key, value] of Object.entries(snapshots)) {
+                if (key.startsWith(SEEN_PREFIX)) {
+                    const seenAt = Number(value?.seenAt);
+                    const id = key.slice(SEEN_PREFIX.length);
+                    if (Number.isFinite(seenAt) && seenAt > (this.seen.get(id) || 0)) this.seen.set(id, seenAt);
+                }
+            }
             for (let snapshot of Object.values(snapshots)) {
                 if (snapshot?.characterId) {
                     snapshot = normalizeLegacySnapshot(snapshot);
@@ -399,6 +467,17 @@ class QueueSnapshot {
     }
 
     /**
+     * When this device last saw a character's queue as stored (0 when never). A caller showing "last
+     * seen" takes the later of this and the snapshot's timestamp; anything projected from the queue
+     * (time left, idle since) keeps counting from the snapshot's own timestamp.
+     * @param {string|number} characterId
+     * @returns {number} Epoch ms, 0 if none
+     */
+    getSeenAt(characterId) {
+        return this.seen.get(String(characterId)) || 0;
+    }
+
+    /**
      * Get a specific character's snapshot
      * @param {string} characterId
      * @returns {Object|null}
@@ -416,6 +495,21 @@ class QueueSnapshot {
         await storage.delete(`queueSnapshot_${characterId}`, STORE_NAME);
     }
 }
+
+/*
+ * A pull combines two readings by taking the newer instead of overwriting whole keys, so an older
+ * value in the gist never wins and the pull has no reason to ask for a reload. Live-safe: every
+ * writer here (`_persist`) re-reads the stored entry inside its transaction and keeps a newer one, and
+ * `refresh()` folds storage under what is in memory by the same newer-wins rule. The device-only
+ * `queueSeen_` keys are outside this prefix and outside the sync.
+ */
+registerSyncMerge({
+    store: STORE_NAME,
+    prefix: 'queueSnapshot_',
+    merge: mergeQueueSnapshots,
+    label: 'Queue snapshots',
+    liveSafe: true,
+});
 
 const queueSnapshot = new QueueSnapshot();
 export default queueSnapshot;

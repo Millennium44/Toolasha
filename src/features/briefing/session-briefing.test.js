@@ -120,6 +120,7 @@ vi.mock('../queue-monitor/queue-snapshot.js', () => ({
         whenLoaded: async () => {
             await game.snapshotLoad;
         },
+        getSeenAt: () => game.ownSeenAt || 0,
         getOtherCharacterSnapshots: () => game.snapshots,
     },
 }));
@@ -1061,6 +1062,36 @@ describe('how long the queue has been idle', () => {
         await feature.initialize();
 
         expect(collectFacts().queue.emptySince).toBe(left + 3_600_000);
+    });
+
+    test('a queue unchanged since the snapshot, last looked at just before the page closed, is not "played since"', async () => {
+        const wrote = Date.now() - 30 * 3_600_000;
+        const lookedAt = Date.now() - 5 * 3_600_000;
+        game.ownSnapshot = { timestamp: wrote, totalQueueSeconds: 3600, hasInfiniteAction: false };
+        game.ownSeenAt = lookedAt;
+        // the page was alive 70 s after the last look: one queue beat and a presence beat apart
+        game.stored.set('sessionBriefingLastAlive_char-1', lookedAt + 70_000);
+        game.queue = { queued: 0, seconds: 0 };
+
+        await feature.initialize();
+
+        // still projected from the snapshot's own timestamp, not the look
+        expect(collectFacts().queue.emptySince).toBe(wrote + 3_600_000);
+        game.ownSeenAt = 0;
+    });
+
+    test('presence well past the last look is play, even when a look is newer than the snapshot', async () => {
+        const wrote = Date.now() - 30 * 3_600_000;
+        const lookedAt = Date.now() - 6 * 3_600_000;
+        game.ownSnapshot = { timestamp: wrote, totalQueueSeconds: 3600, hasInfiniteAction: false };
+        game.ownSeenAt = lookedAt;
+        game.stored.set('sessionBriefingLastAlive_char-1', lookedAt + 10 * 60_000);
+        game.queue = { queued: 0, seconds: 0 };
+
+        await feature.initialize();
+
+        expect(collectFacts().queue.emptySince).toBeNull();
+        game.ownSeenAt = 0;
     });
 
     test('a character played after its snapshot does not report an idle time from it', async () => {

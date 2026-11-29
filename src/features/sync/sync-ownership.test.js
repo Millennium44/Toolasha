@@ -56,6 +56,9 @@ describe('the declared store list', () => {
         expect(ownsKey('marketListings', 'mooketDepth')).toBe(false);
         expect(ownsKey('marketListings', 'mooketDepthHistory')).toBe(false);
         expect(ownsKey('marketListings', 'mooketPrices')).toBe(true);
+        // the queue monitor's minute-level "seen" stamp stays here; the snapshot beside it syncs
+        expect(ownsKey('queueSnapshots', 'queueSeen_12345')).toBe(false);
+        expect(ownsKey('queueSnapshots', 'queueSnapshot_12345')).toBe(true);
         const entries = { latestCombatRun_1: { a: 1 }, kept: 2 };
         const result = partitionOwnedKeys('combatStats', entries);
         expect(result.owned).toEqual({ kept: 2 });
