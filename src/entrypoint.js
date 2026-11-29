@@ -2434,6 +2434,16 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'chatCalculator',
+            name: 'Chat Calculator',
+            category: 'Chat',
+            module: UI.chatCalculator,
+            async: false,
+            // The module adds one document listener and its disable() removes it
+            setting: 'chat_calculator',
+            liveStop: true,
+        },
+        {
             key: 'shop_maxBuyButton',
             name: 'Shop Max Buy Button',
             category: 'Shop',

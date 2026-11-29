@@ -109,6 +109,13 @@ export const settingsGroups = {
                 default: '150',
                 requires: 'chatHistoryExtender',
             },
+            chat_calculator: {
+                id: 'chat_calculator',
+                label: 'Chat: Calculator on Tab',
+                type: 'checkbox',
+                default: true,
+                help: 'Press Tab in the chat box to turn the sum before the cursor, or the selected text, into its result: 3k*4 becomes 12,000. End it with = to keep the sum: 3k*4= becomes 3k*4=12,000. Uses + - * / % ^ and ( ).',
+            },
             chat_24hrTimestamps: {
                 id: 'chat_24hrTimestamps',
                 label: 'Chat: Reformat message timestamps',
