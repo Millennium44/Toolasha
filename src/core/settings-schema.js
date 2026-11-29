@@ -2454,6 +2454,15 @@ export const settingsGroups = {
                 default: true,
                 help: 'Displays total quantity at best price below Buy/Sell buttons. Estimated values (20+ orders at same price) are shown in a different color.',
             },
+            market_showQueueFillTime: {
+                id: 'market_showQueueFillTime',
+                needsPrices: true,
+                requires: 'market_showQueueLength',
+                label: 'Market: Show estimated fill time in queue length',
+                type: 'checkbox',
+                default: true,
+                help: 'Adds a rough fill time, like "1.2K (~2h 10m)", after each queue length. Worked out from the listing timestamps in the order book; shown only when the book has enough listings to measure.',
+            },
             market_depthCapEnabled: {
                 id: 'market_depthCapEnabled',
                 needsPrices: true,
