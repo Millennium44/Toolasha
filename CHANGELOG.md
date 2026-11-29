@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Combat Sim budget plan has a Verify plan picks button
 
-The budget plan can now confirm its own picks on fresh seeds with one press, without turning on auto-verify. A pick that does not hold up is dropped and the next best is verified in its place. Verify top 3 is unchanged.
+The budget plan can now confirm its own picks on fresh seeds with one press, without turning on auto-verify. A pick that does not hold up is dropped and the next best is verified in its place. Hovering a verified pick, or the line of picks left out, shows what the re-sim measured. Verify top 3 is unchanged.
 
 ### Combat Sim Verify can confirm a Deaths/hr plan
 

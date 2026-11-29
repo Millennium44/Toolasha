@@ -339,9 +339,23 @@ export function verifyRangeText({ se, seeds, unit }) {
  * @param {Object} entry - `{ verdict, mean, se, unit, stopped, error }`
  * @returns {string} HTML
  */
-export function verifyChipHtml(entry) {
-    const stopped = entry?.stopped ? ' (stopped)' : '';
-    const base = 'display:inline-block; margin-left:6px; padding:0 5px; border-radius:3px; font-size:10px; ';
+/**
+ * What a verify measured, for a hover: the figure (with its 95% range, or the deaths change in words), the seeds
+ * and, for deaths, the pooled counts. Empty for no entry.
+ * @param {Object|null} entry - A verify verdict entry
+ * @returns {string} Plain text
+ */
+export function verifyTipText(entry) {
+    if (!entry) return '';
+    return verifyFigureParts(entry).tip;
+}
+
+/**
+ * The figure and hover text of a verify entry, shared by the chip and `verifyTipText`.
+ * @param {Object} entry - A verify verdict entry
+ * @returns {{figure: string, tip: string}}
+ */
+function verifyFigureParts(entry) {
     // Deaths are measured as a change (candidate minus baseline) where fewer is better: said in words, so a
     // reduction does not read as a loss behind its minus sign
     const deathsWord = entry?.unit === 'deaths/hr' && Number.isFinite(entry?.mean) && entry.mean !== 0;
@@ -354,6 +368,18 @@ export function verifyChipHtml(entry) {
         : '';
     const counts = entry?.deaths ? ` Deaths: ${entry.deaths.baseline} before, ${entry.deaths.candidate} after.` : '';
     const tip = `Re-measured on fresh seeds${figure ? `: ${figure}` : ''}${entry?.seeds ? ` over ${entry.seeds} seeds` : ''}${counts ? `.${counts}` : ''}`;
+    return { figure, tip };
+}
+
+/**
+ * A verify verdict as a small chip.
+ * @param {Object} entry - A verify verdict entry
+ * @returns {string} HTML
+ */
+export function verifyChipHtml(entry) {
+    const stopped = entry?.stopped ? ' (stopped)' : '';
+    const base = 'display:inline-block; margin-left:6px; padding:0 5px; border-radius:3px; font-size:10px; ';
+    const { figure, tip } = verifyFigureParts(entry);
     let style;
     let text;
     if (entry?.verdict === 'confirmed') {

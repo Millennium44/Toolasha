@@ -18370,6 +18370,22 @@ describe('verifying close calls on fresh seeds', () => {
                     expect(budgetBox().querySelector('[data-pick-confirmed]')).not.toBeNull();
                 });
 
+                test('a confirmed pick says on hover what the verify measured, deaths counts included', async () => {
+                    await setup({});
+                    const title = budgetBox().querySelector('[data-pick-confirmed]').getAttribute('title');
+                    expect(title).toContain('Confirmed by a re-sim on fresh seeds.');
+                    expect(title).toContain('deaths/hr fewer');
+                    expect(title).toContain('over 8 seeds');
+                    expect(title).toContain('Deaths: 40 before, 4 after');
+                });
+
+                test('the left-out line says on hover what each refuted pick measured', async () => {
+                    await setup({ 'Ring A': 'worse' });
+                    const title = budgetBox().querySelector('[data-budget-not-confirmed]').getAttribute('title');
+                    expect(title).toContain('Ring A: Re-measured on fresh seeds');
+                    expect(title).toContain('deaths/hr more');
+                });
+
                 test('a refuted pick (more deaths) is dropped from the plan', async () => {
                     await setup({ 'Ring A': 'worse' });
                     const plan = ui._currentBudgetPlan(ui._upgradeResultsData);

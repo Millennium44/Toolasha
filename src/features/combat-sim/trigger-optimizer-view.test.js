@@ -12,6 +12,7 @@ import {
     esc,
     triggerVerifyHtml,
     verifyChipHtml,
+    verifyTipText,
     formatVerifyFigure,
     triggerFineTuneHtml,
 } from './trigger-optimizer-view.js';
@@ -863,5 +864,15 @@ describe('a fine-tune result', () => {
         expect(triggerHeadline(result)).toContain('Fine-tune of the applied conditions only');
         expect(renderTriggerResultsHtml(result, gameData)).toContain('fine-tune of the applied conditions only');
         expect(triggerHeadline({ ...result, fineTuneOnly: undefined })).not.toContain('Fine-tune');
+    });
+});
+
+describe('verifyTipText', () => {
+    test('gives the measured figure with its 95% range and seeds, and nothing for no entry', () => {
+        expect(verifyTipText(null)).toBe('');
+        const tip = verifyTipText({ verdict: 'confirmed', mean: 640, se: 120, seeds: 8, unit: 'gold/day' });
+        expect(tip).toContain('Re-measured on fresh seeds');
+        expect(tip).toContain('(95%)');
+        expect(tip).toContain('over 8 seeds');
     });
 });

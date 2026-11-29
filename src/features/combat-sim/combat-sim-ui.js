@@ -249,6 +249,7 @@ import {
     triggerVerifyHtml,
     triggerFineTuneHtml,
     verifyChipHtml,
+    verifyTipText,
     verifyRangeText,
     formatVerifyFigure,
 } from './trigger-optimizer-view.js';
@@ -393,9 +394,13 @@ export function planVerifyMetric(metricKey) {
  * @param {Object} plan - Its plan
  * @returns {string} HTML
  */
-function budgetPickChipHtml(pick, plan) {
+function budgetPickChipHtml(pick, plan, entry = null) {
+    // What the verify measured, so a "confirmed" says by how much (and, for deaths, from how many deaths)
+    const measured = verifyTipText(entry);
     const chip = (attr, color, title, text) =>
-        `<span ${attr} style="color:${color}; font-size:9px; margin-left:4px;" title="${title}">${text}</span>`;
+        `<span ${attr} style="color:${color}; font-size:9px; margin-left:4px;" title="${escapeAttribute(
+            measured ? `${title} ${measured}.` : title
+        )}">${text}</span>`;
     if (pick.confirmed)
         return chip('data-pick-confirmed', '#8bc34a', 'Confirmed by a re-sim on fresh seeds.', 'confirmed');
     if (pick.tooFewDeaths) {
@@ -16873,7 +16878,11 @@ class CombatSimUI {
                         (pick) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:1px 0;">
                             <span style="color:#e0e0e0;">${simCandidateLabelHtml(pick.candidate)}${cheaperSwapChipHtml(
                                 rows.find((row) => row.candidate === pick.candidate)
-                            )}${budgetPickChipHtml(pick, plan)}</span>
+                            )}${budgetPickChipHtml(
+                                pick,
+                                plan,
+                                verdictOf(rows.find((row) => row.candidate === pick.candidate) || pick)
+                            )}</span>
                             <span style="white-space:nowrap; color:#aaa;">${partialCostMarkHtml(pick, money(pick.cost))}
                                 <span style="color:${budgetGainColor(pick.marginalAttemptsSaved)};">${plan.metric.format(pick.marginalAttemptsSaved)}</span>
                                 ${this._budgetToggleButtons(pick)}
@@ -16924,7 +16933,14 @@ class CombatSimUI {
             const refutedSkips = (plan.skipped || []).filter((entry) => entry.kind === 'not-confirmed');
             if (!plan.blocked && refutedSkips.length) {
                 body += `<div data-budget-not-confirmed style="margin-top:4px; color:${GAME_COLORS.textDim}; font-size:10px; line-height:1.35;"
-                    title="${escapeAttribute(refutedSkips.map((entry) => entry.result.candidate.description).join('; '))}">
+                    title="${escapeAttribute(
+                        refutedSkips
+                            .map((entry) => {
+                                const measured = verifyTipText(verdictOf(entry.result));
+                                return `${entry.result.candidate.description}${measured ? `: ${measured}` : ''}`;
+                            })
+                            .join('; ')
+                    )}">
                     ${refutedSkips.length} upgrade${refutedSkips.length === 1 ? '' : 's'} left out: not confirmed when
                     verified on fresh seeds.</div>`;
             }
