@@ -16,6 +16,9 @@ const STORE_NAME = 'queueSnapshots';
 /** How long a queue change waits for the next one before the tab writes its own snapshot */
 const RECORD_DEBOUNCE_MS = 5000;
 
+/** How often a tab re-stamps its own character while nothing changes */
+const HEARTBEAT_MS = 60_000;
+
 class QueueSnapshot {
     constructor() {
         this.snapshots = new Map(); // characterId -> snapshot
@@ -23,6 +26,7 @@ class QueueSnapshot {
         this._boundOnQueueChange = null;
         this._boundOnInit = null;
         this._unsubscribeTeardown = null;
+        this._heartbeat = null;
         this._loadPromise = null;
         this._refreshPromise = null;
         this._recordTimer = null;
@@ -60,6 +64,20 @@ class QueueSnapshot {
         // character (and for every re-init after a switch): record what is live right now.
         // Checked again when the timer fires, like any other scheduled write.
         this._scheduleRecord(true);
+
+        // A running queue with no changes (an endless action) raises no event, and the page-close
+        // write is best effort — live, a write begun in pagehide did not commit. So re-stamp the
+        // live character on a slow beat: another tab reads it at most a minute behind. Kept for
+        // good like the listeners; the id is captured now and checked when the write runs.
+        if (!this._heartbeat) {
+            this._heartbeat = setInterval(() => {
+                const id = dataManager.getCurrentCharacterId();
+                if (!id || dataManager.isCharacterSwitching) return;
+                this._recordCurrent(id, false).catch((error) =>
+                    console.error('[QueueSnapshot] Failed to record snapshot:', error)
+                );
+            }, HEARTBEAT_MS);
+        }
 
         // Load existing snapshots from storage
         this._loadPromise = this._loadSnapshots();

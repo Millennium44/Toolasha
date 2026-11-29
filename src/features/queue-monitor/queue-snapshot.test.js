@@ -97,6 +97,8 @@ describe('queue snapshot', () => {
         queueSnapshot._boundOnInit = null;
         queueSnapshot._unsubscribeTeardown = null;
         queueSnapshot._cancelRecord();
+        clearInterval(queueSnapshot._heartbeat);
+        queueSnapshot._heartbeat = null;
         game.currentName = 'Me';
         game.switching = false;
         game.teardown = [];
@@ -517,6 +519,29 @@ describe('queue snapshot', () => {
             queueSnapshot.initialize();
             await flush();
             expect(game.stored.queueSnapshot_char1).toMatchObject({ characterId: 'char1', hasInfiniteAction: true });
+        });
+
+        test('a running queue with no changes is re-stamped every minute, for the character live then', async () => {
+            await vi.advanceTimersByTimeAsync(60_000);
+            const first = game.stored.queueSnapshot_char1.timestamp;
+            expect(first).toBe(1_000_000 + 60_000);
+
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(first + 60_000);
+
+            game.currentCharacterId = 'char2';
+            game.currentName = 'Alt';
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(Object.keys(game.stored)).toEqual(['queueSnapshot_char1', 'queueSnapshot_char2']);
+        });
+
+        test('the beat leaves an already-empty queue alone, keeping when it ran out', async () => {
+            game.actions = [];
+            game.dmHandlers.actions_updated({});
+            await flush();
+            const at = game.stored.queueSnapshot_char1.timestamp;
+            await vi.advanceTimersByTimeAsync(120_000);
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(at);
         });
 
         test('initialize on a logged-in character with an empty queue writes nothing', async () => {
