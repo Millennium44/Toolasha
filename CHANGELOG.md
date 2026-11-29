@@ -18,6 +18,10 @@ Verify now judges deaths per hour, so a budget plan on Deaths/hr can be confirme
 
 A verify chip's ± is now the 95% range the confirmed or not-confirmed call actually uses, labeled "(95%)", instead of one standard error. A re-simmed row whose earlier figure had no error now says "(was exact)" instead of "(was ±0.00%)".
 
+### Net worth chart rate matches its change
+
+The chart's Rate now divides the change by the time it actually covers, up to now, instead of stopping at the last hourly reading, which made the rate up to an hour's worth too high. Hovering either figure shows how long ago the range's first reading was.
+
 ### Combat Sim upgrade rows say "within noise" far less often
 
 Each row's ± is now measured from how the two runs actually differ, about 4× tighter, and shown as the 95% range the "within noise" call uses. A change that leaves the fights untouched, such as a house room adding EXP, reads "exact". Budget picks and the top row count as gains only once a Verify on fresh seeds confirms them.
