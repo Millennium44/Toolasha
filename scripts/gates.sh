@@ -14,6 +14,8 @@
 # push. Run from anywhere: `bash scripts/gates.sh`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/gates-lib.sh
+. scripts/gates-lib.sh
 
 # While this runs, switching branches here would gate a mix of two branches and build the wrong dev
 # file. The lock in this checkout's own git dir lets the session's guard refuse a switch (2026-11-11).
@@ -69,11 +71,11 @@ tests_log=$(mktemp)
 set +e
 "$VITEST" run >"$tests_log" 2>&1
 tests_status=$?
-# Vitest itself can die with a segfault (exit 139) before running a test, under load on Windows
-# (2026-11-14, a landing run). That is no test result: run the suite once more rather than fail the gates.
-# A crash after results were printed, or any other failure, is reported as it is.
-if [ "$tests_status" -eq 139 ] && ! grep -qE '^ *(Test Files|Tests) ' "$tests_log"; then
-    echo "Vitest crashed before reporting (exit 139); running the suite once more"
+# Vitest itself can die before reporting under load on Windows: a segfault (exit 139, 2026-11-14) or a V8 native
+# crash ("Native stack trace", exit 3, 2026-11-28). That is no test result: run the suite once more rather than
+# fail the gates. A run that printed a summary, whatever its result, is reported as it is.
+if gates_crashed "$tests_status" "$tests_log"; then
+    echo "Vitest crashed before reporting (exit $tests_status); running the suite once more"
     "$VITEST" run >"$tests_log" 2>&1
     tests_status=$?
 fi
@@ -111,3 +113,4 @@ step '@require URLs (classic scripts, not ES modules)'
 node scripts/check-require-urls.mjs
 
 printf '\nAll gates passed.\n'
+gates_write_stamp

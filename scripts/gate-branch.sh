@@ -52,5 +52,11 @@ fi
 ALLOW_INTEGRATION=1 bash scripts/gates.sh >"$log" 2>&1
 code=$?
 tail -n 3 "$log"
+# The pass stamp guard-bash looks for. Written here as well as by gates.sh because the gates.sh that just ran is the
+# branch's own copy, and a branch cut before the stamp existed has none. Needs the exit code AND the line, and a clean tree.
+if [ "$code" -eq 0 ] && grep -q '^All gates passed\.' "$log"; then
+    # shellcheck source=scripts/gates-lib.sh
+    . "$repo_root/scripts/gates-lib.sh" && gates_write_stamp
+fi
 echo "[gate-branch] gates exit code: $code"
 exit "$code"

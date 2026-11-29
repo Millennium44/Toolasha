@@ -357,6 +357,12 @@ A review fix pushed to an already-open PR branch runs only the suites it reaches
 the touched files: the PR's CI checks it, and `land-stack.sh` runs the full gates on the whole stack before
 anything reaches `main`. One chat ran the full gates about seven times for a two-PR stack.
 
+**The pass stamp**: when the gates print `All gates passed.` on a clean tracked tree, `gates.sh` (and
+`gate-branch.sh`) write a file named after the head sha in `<git common dir>/gates-passed/`. Claude's `guard-bash`
+hook refuses `gh pr create` and a `git push` to main from the main session unless the head has a stamp; the
+maintainer-approved exception is `ALLOW_UNGATED=1` on the command. A test run that dies in a V8 crash with no summary
+line is retried once by the script; a run that printed a summary keeps its result.
+
 While `gates.sh` runs it holds a lock in the checkout's git dir (`.git/gates-running`); Claude's
 `guard-bash` hook refuses `git switch`/`checkout` there until it finishes, since a switch mid-run gates and
 builds a mix of two branches.
