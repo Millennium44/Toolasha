@@ -17598,6 +17598,175 @@ describe('verifying close calls on fresh seeds', () => {
         vi.restoreAllMocks();
     });
 
+    describe('a verify that did not confirm a row lowers its Score', () => {
+        /** Three purchases; row i is i+1 times dearer per 0.01% on dps and profit, repays i+1 hours, ROI 100-i */
+        const goldRows = () =>
+            [0, 1, 2].map((i) => {
+                const r = row(`Gear ${i}`, { slot: `/equipment_types/s${i}`, cost: (i + 1) * 100, profitGain: 50 });
+                r.economics = { ...r.economics, repayHours: i + 1, roiAnnualPct: 100 - i };
+                return r;
+            });
+        const scoreOf = (name) => ui._upgradeResultsData.results.find((r) => r.candidate.description === name).score;
+        const verify = async (metric, verdicts, extra = {}, only = ['Gear 0']) => {
+            mocks.verifyImpl = answer(verdicts, extra);
+            const results = ui._upgradeResultsData;
+            await ui._verifyRows({
+                results,
+                rows: results.results.filter((r) => only.includes(r.candidate.description)),
+                metric,
+            });
+        };
+        const drawGold = (rows = goldRows()) => {
+            draw(rows.slice(), {});
+            ui._upgradeResultsData.results = ui._upgradeResultsData.results.filter(
+                (r) => r.candidate.description !== 'Cheap ring'
+            );
+            ui._rescoreUpgrades();
+        };
+
+        test('not confirmed on profit takes the profit, repay and ROI credit off the row and gives it to the next', async () => {
+            drawGold();
+            const before = scoreOf('Gear 0');
+            const second = scoreOf('Gear 1');
+            expect(before).toBeGreaterThan(second);
+
+            await verify('profit', { 'Gear 0': 'not-confirmed' });
+            // Gear 0 keeps its dps placing only; Gear 1 now leads profit, repay and ROI
+            expect(scoreOf('Gear 0')).toBeLessThan(before);
+            expect(scoreOf('Gear 0')).toBeLessThan(scoreOf('Gear 1'));
+            const gear0 = ui._upgradeResultsData.results.find((r) => r.candidate.description === 'Gear 0');
+            expect(gear0.verifyRefuted).toEqual(['profit', 'repay', 'roi']);
+            expect(gear0.rankPoints.dps).toBeTruthy();
+            expect(gear0.rankPoints.profit).toBeUndefined();
+            expect(gear0.rankPoints.repay).toBeUndefined();
+            expect(gear0.rankPoints.roi).toBeUndefined();
+        });
+
+        test('worse is treated like not confirmed, and the breakdown says which columns went uncredited', async () => {
+            drawGold();
+            await verify('profit', { 'Gear 0': 'worse' });
+            const gear0 = ui._upgradeResultsData.results.find((r) => r.candidate.description === 'Gear 0');
+            expect(gear0.verifyRefuted).toContain('profit');
+            expect(ui._renderUpgradeScoreBreakdown(gear0)).toContain('verify did not confirm: Gold/0.01% Profit');
+        });
+
+        test('confirmed, an error, a stopped partial and an unvalued profit leave the Score where it was', async () => {
+            drawGold();
+            const before = scoreOf('Gear 0');
+            await verify('profit', { 'Gear 0': 'confirmed' });
+            expect(scoreOf('Gear 0')).toBe(before);
+            await verify('profit', { 'Gear 0': 'error' });
+            expect(scoreOf('Gear 0')).toBe(before);
+            // A stopped run cut the row short: its "not confirmed" proves nothing
+            mocks.verifyImpl = (params) => {
+                const out = answer({ 'Gear 0': 'not-confirmed' })(params);
+                return { ...out, rows: out.rows.map((r) => ({ ...r, seeds: 3 })), stopped: true };
+            };
+            ui._upgradeAborted = false;
+            await ui._verifyRows({
+                results: ui._upgradeResultsData,
+                rows: [ui._upgradeResultsData.results[0]],
+                metric: 'profit',
+            });
+            expect(scoreOf('Gear 0')).toBe(before);
+            // Profit that could not be valued is not a refutation
+            mocks.verifyImpl = (params) => {
+                const out = answer({ 'Gear 0': 'not-confirmed' })(params);
+                return { ...out, rows: out.rows.map((r) => ({ ...r, mean: null, profitLeftOut: true })) };
+            };
+            await ui._verifyRows({
+                results: ui._upgradeResultsData,
+                rows: [ui._upgradeResultsData.results[0]],
+                metric: 'profit',
+            });
+            expect(scoreOf('Gear 0')).toBe(before);
+        });
+
+        test('a later confirming verify of the same row restores its credit', async () => {
+            drawGold();
+            const before = scoreOf('Gear 0');
+            await verify('profit', { 'Gear 0': 'not-confirmed' });
+            expect(scoreOf('Gear 0')).toBeLessThan(before);
+            await verify('profit', { 'Gear 0': 'confirmed' });
+            expect(scoreOf('Gear 0')).toBe(before);
+            expect(ui._upgradeResultsData.results[0].verifyRefuted).toBeUndefined();
+        });
+
+        test('the deaths axis refutes only the deaths column; too few deaths refutes nothing', async () => {
+            drawGold();
+            const rows = ui._upgradeResultsData.results;
+            rows[0].goldPer.deaths = 100;
+            rows[1].goldPer.deaths = 200;
+            ui._rescoreUpgrades();
+            const before = scoreOf('Gear 0');
+            await verify('deaths', { 'Gear 0': 'not-confirmed' }, {}, ['Gear 0']);
+            expect(rows[0].verifyRefuted).toEqual(['deaths']);
+            expect(scoreOf('Gear 0')).toBeLessThan(before);
+
+            await verify('deaths', { 'Gear 0': 'not-confirmed' });
+            // Re-run with a too-few-deaths answer on the same row
+            mocks.verifyImpl = (params) => {
+                const out = answer({ 'Gear 0': 'not-confirmed' })(params);
+                return { ...out, rows: out.rows.map((r) => ({ ...r, tooFew: true })) };
+            };
+            await ui._verifyRows({ results: ui._upgradeResultsData, rows: [rows[0]], metric: 'deaths' });
+            expect(rows[0].verifyRefuted).toBeUndefined();
+            expect(scoreOf('Gear 0')).toBe(before);
+        });
+
+        test('balanced refuted leaves nothing to credit; ties and the other rows are untouched', async () => {
+            drawGold();
+            const rows = ui._upgradeResultsData.results;
+            // Gear 2 ties Gear 1 on every column
+            rows[2].goldPer = { ...rows[1].goldPer };
+            rows[2].economics = { ...rows[1].economics };
+            ui._rescoreUpgrades();
+            expect(scoreOf('Gear 1')).toBe(scoreOf('Gear 2'));
+            const untouched = scoreOf('Gear 1');
+
+            await verify('balanced', { 'Gear 0': 'not-confirmed' });
+            expect(scoreOf('Gear 0')).toBe(0);
+            // Gear 0 no longer holds the best places: the others can only gain, and stay tied
+            expect(scoreOf('Gear 1')).toBeGreaterThanOrEqual(untouched);
+            expect(scoreOf('Gear 1')).toBe(scoreOf('Gear 2'));
+        });
+
+        test('percent of best does the same, and an unpriced row (no cost) keeps scoring without a verdict', async () => {
+            ui._upgradeScoreDepth = SCORE_PERCENT;
+            try {
+                const rows = goldRows();
+                const unpriced = row('Unpriced', { slot: '/equipment_types/s9', cost: 100 });
+                unpriced.cost = null;
+                unpriced.goldPer = {
+                    dps: Infinity,
+                    xp: Infinity,
+                    profit: Infinity,
+                    deaths: Infinity,
+                    encounters: Infinity,
+                };
+                unpriced.economics = { repayHours: Infinity, roiAnnualPct: null };
+                drawGold([...rows, unpriced]);
+                const before = scoreOf('Gear 0');
+                expect(scoreOf('Unpriced')).toBe(0);
+                await verify('profit', { 'Gear 0': 'not-confirmed' });
+                expect(scoreOf('Gear 0')).toBeLessThan(before);
+                expect(scoreOf('Unpriced')).toBe(0);
+                expect(scoreOf('Gear 1')).toBeGreaterThan(0);
+            } finally {
+                ui._upgradeScoreDepth = undefined;
+            }
+        });
+
+        test('a verdict on one axis does not touch a row it was not asked about', async () => {
+            drawGold();
+            const before1 = scoreOf('Gear 1');
+            await verify('xp', { 'Gear 0': 'not-confirmed' });
+            expect(ui._upgradeResultsData.results[0].verifyRefuted).toEqual(['xp']);
+            expect(ui._upgradeResultsData.results[1].verifyRefuted).toBeUndefined();
+            expect(scoreOf('Gear 1')).toBe(before1);
+        });
+    });
+
     describe('the Ability order section', () => {
         test('Verify top 3 is offered with a live context, and not for a remembered run or one without a context', () => {
             draw([orderRow('B → A')]);

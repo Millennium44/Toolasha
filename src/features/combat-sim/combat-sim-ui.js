@@ -185,6 +185,7 @@ import {
     COST_SOURCES,
     RANK_PLACES,
     SCORE_METRICS,
+    VERIFY_SCORE_KEYS,
     DEFAULT_SCORE_KEYS,
     MAX_GUILD_SHRINE_LEVEL,
     getGuildShrineMaxLevel,
@@ -355,6 +356,33 @@ function verifyKeyOf(row) {
         // fall through to the description
     }
     return row?.key ?? row?.candidate?.description ?? '';
+}
+
+/**
+ * Mark each row with the Score columns a finished verify refuted (`row.verifyRefuted`, read by the Score metrics),
+ * from the verdicts held for the analysis (`verifyVerdicts`, metric then row key). A verdict that is `not-confirmed`
+ * or `worse` and not unjudged (see `verdictUnjudged`: an error, a verify Stop cut short, too few deaths, an unvalued
+ * profit) removes the row's credit on the axes that metric speaks for (`VERIFY_SCORE_KEYS`). A `confirmed` verdict,
+ * no verdict, and an unjudged one leave the analysis' figures as they were. The mark is rewritten on every call, so a
+ * verdict that is gone (a new analysis, a re-verify that confirmed) clears it.
+ * @param {Array<Object>} rows - Result rows (mutated)
+ * @param {Object|null|undefined} verdicts - `results.verifyVerdicts`
+ * @returns {Array<Object>} The same rows
+ */
+export function stampVerifyRefuted(rows, verdicts) {
+    for (const row of rows || []) {
+        const refuted = new Set();
+        const key = verifyKeyOf(row);
+        for (const [metric, byRow] of Object.entries(verdicts || {})) {
+            const entry = byRow?.[key];
+            if (!entry || verdictUnjudged(entry)) continue;
+            if (entry.verdict !== 'not-confirmed' && entry.verdict !== 'worse') continue;
+            for (const scoreKey of VERIFY_SCORE_KEYS[metric] || []) refuted.add(scoreKey);
+        }
+        if (refuted.size) row.verifyRefuted = [...refuted];
+        else delete row.verifyRefuted;
+    }
+    return rows;
 }
 
 /** A verify metric's name for a status line: the Rank-by label, or Deaths/hr (which is no Rank-by) */
@@ -15737,8 +15765,13 @@ class CombatSimUI {
             return '';
         }
 
+        // Columns a verify refuted earn nothing: say so, or the missing placings read as a bug
+        const refutedLabels = SCORE_METRICS.filter((m) => r.verifyRefuted?.includes(m.key)).map((m) => m.label);
+        const refutedNote = refutedLabels.length
+            ? ` &nbsp;·&nbsp; not credited, verify did not confirm: ${refutedLabels.join(', ')}`
+            : '';
         return `<div style="margin-top:4px; color:${GAME_COLORS.textDim}; font-size:10px;">
-            Score ${formatScore(r.score)}: ${parts.join(' &nbsp;·&nbsp; ')}
+            Score ${formatScore(r.score)}: ${parts.join(' &nbsp;·&nbsp; ')}${refutedNote}
         </div>`;
     }
 
@@ -17708,7 +17741,10 @@ class CombatSimUI {
         // A run start takes the table's verify verdicts and the basket confirmation; both describe this same
         // analysis object, which is what comes back. A confirmation still running cannot have been taken (a run
         // does not start under one), and the Confirm button re-checks the build when pressed
-        if (prev.verdicts && !prev.data.verifyVerdicts) prev.data.verifyVerdicts = prev.verdicts;
+        if (prev.verdicts && !prev.data.verifyVerdicts) {
+            prev.data.verifyVerdicts = prev.verdicts;
+            this._rescoreUpgrades(prev.data);
+        }
         if (prev.budgetConfirm && prev.budgetConfirm.status !== 'running') this._budgetConfirm = prev.budgetConfirm;
         if (prev.allPlayers) {
             this._allPlayersRun = prev.allPlayers;
@@ -18264,6 +18300,8 @@ class CombatSimUI {
                 ...(row.deaths ? { deaths: row.deaths } : {}),
             };
         }
+        // The verdicts just stored change what the Score may credit: re-rank before anything is drawn from it
+        this._rescoreUpgrades(results);
         const count = (verdict) => outcome.rows.filter((r) => r.verdict === verdict).length;
         const tooFew = outcome.rows.filter((r) => r.tooFew).length;
         const parts = [
@@ -19939,6 +19977,8 @@ class CombatSimUI {
         const rows = results?.results;
         if (!rows) return;
         const scorable = rows.filter((r) => r.candidate?.type !== 'combat_level' && !r.candidate?.abilityOrder);
+        // A row a verify did not confirm stops earning Score on the axis that verify measured
+        stampVerifyRefuted(scorable, results.verifyVerdicts);
         applyScoreScale(scorable, this._upgradeScoreDepth || DEFAULT_SCORE_DEPTH, {
             keys: this._upgradeScoreKeys || DEFAULT_SCORE_KEYS,
         });

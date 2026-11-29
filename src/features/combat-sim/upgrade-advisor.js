@@ -7515,6 +7515,37 @@ export function computeEconomics(cost, baseline, upgraded) {
 export const RANK_PLACES = 5;
 
 /**
+ * Score keys each verify metric speaks for. A verify re-measures one axis on fresh seeds; when it judges that the
+ * row did not hold up, the Score stops crediting the row for that axis. Repay and ROI are the profit gain over the
+ * cost, so a profit verdict covers them. `balanced` is the blend of every axis (it is what the Score itself
+ * measures), so a refutation there leaves the row with none of them.
+ */
+export const VERIFY_SCORE_KEYS = {
+    profit: ['profit', 'repay', 'roi'],
+    xp: ['xp'],
+    dps: ['dps'],
+    eph: ['encounters'],
+    deaths: ['deaths'],
+    balanced: ['dps', 'xp', 'profit', 'encounters', 'deaths', 'repay', 'roi'],
+};
+
+/**
+ * A row's figure in one Score column, or no figure when a verify refuted that axis (`row.verifyRefuted`, stamped
+ * by the screen from the verdicts it holds). No figure is `Infinity` where cheaper is better and null for ROI:
+ * what the column already gives a row that did not move the axis. A verify that did not confirm a row measured
+ * its gain inside its own error of zero, and a worse one below it, so the verified gain the Score may credit is
+ * none: the figure is replaced, not docked by a made-up penalty.
+ * @param {Object} row - A result row
+ * @param {string} key - A SCORE_METRICS key
+ * @param {number|null|undefined} figure - The figure the row had from the analysis
+ * @returns {number|null|undefined}
+ */
+function axisFigure(row, key, figure) {
+    if (!row?.verifyRefuted?.includes(key)) return figure;
+    return key === 'roi' ? null : Infinity;
+}
+
+/**
  * Metrics the Score can be built from, and which direction is good.
  *
  * Only value metrics appear here — every one weighs a result against what it
@@ -7522,17 +7553,27 @@ export const RANK_PLACES = 5;
  * whatever is most expensive, which is the opposite of what the score is for.
  */
 export const SCORE_METRICS = [
-    { key: 'dps', label: 'Gold/0.01% DPS', lowerIsBetter: true, value: (r) => r.goldPer?.dps },
-    { key: 'xp', label: 'Gold/0.01% EXP', lowerIsBetter: true, value: (r) => r.goldPer?.xp },
-    { key: 'profit', label: 'Gold/0.01% Profit', lowerIsBetter: true, value: (r) => r.goldPer?.profit },
-    { key: 'encounters', label: 'Gold/0.01% EPH', lowerIsBetter: true, value: (r) => r.goldPer?.encounters },
+    { key: 'dps', label: 'Gold/0.01% DPS', lowerIsBetter: true, value: (r) => axisFigure(r, 'dps', r.goldPer?.dps) },
+    { key: 'xp', label: 'Gold/0.01% EXP', lowerIsBetter: true, value: (r) => axisFigure(r, 'xp', r.goldPer?.xp) },
+    {
+        key: 'profit',
+        label: 'Gold/0.01% Profit',
+        lowerIsBetter: true,
+        value: (r) => axisFigure(r, 'profit', r.goldPer?.profit),
+    },
+    {
+        key: 'encounters',
+        label: 'Gold/0.01% EPH',
+        lowerIsBetter: true,
+        value: (r) => axisFigure(r, 'encounters', r.goldPer?.encounters),
+    },
     {
         key: 'deaths',
         label: 'Gold/0.01% DPH',
         lowerIsBetter: true,
         // A deaths change inside its Poisson error bar is a count of one or two deaths, not a measurement: it
         // scores nothing. A row with no verdict (an older run) keeps the figure it had.
-        value: (r) => (r.significantBy?.deaths === false ? Infinity : r.goldPer?.deaths),
+        value: (r) => axisFigure(r, 'deaths', r.significantBy?.deaths === false ? Infinity : r.goldPer?.deaths),
     },
     {
         key: 'repay',
@@ -7541,9 +7582,20 @@ export const SCORE_METRICS = [
         // A free row reads repay 0 whatever it earns (see computeEconomics). One that earns nothing, or loses
         // profit, repays nothing: it must not take the best repay placing over a row that does.
         value: (r) =>
-            r.economics?.repayHours === 0 && r.economics?.profitGainPerHour <= 0 ? Infinity : r.economics?.repayHours,
+            axisFigure(
+                r,
+                'repay',
+                r.economics?.repayHours === 0 && r.economics?.profitGainPerHour <= 0
+                    ? Infinity
+                    : r.economics?.repayHours
+            ),
     },
-    { key: 'roi', label: 'ROI (1yr)', lowerIsBetter: false, value: (r) => r.economics?.roiAnnualPct },
+    {
+        key: 'roi',
+        label: 'ROI (1yr)',
+        lowerIsBetter: false,
+        value: (r) => axisFigure(r, 'roi', r.economics?.roiAnnualPct),
+    },
 ];
 
 /**
