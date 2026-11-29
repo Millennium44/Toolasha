@@ -7670,9 +7670,12 @@ describe('narrow labyrinth toolbar', () => {
         labyrinthClearRate.injectTileControls();
         labyrinthClearRate.injectTileControls();
         const controls = panel.querySelector('.mwi-labyrinth-tile-controls');
-        // A full-width row in the column above the map row, never a flex sibling squeezing the map
-        expect(controls.parentElement).toBe(column);
-        expect(controls.nextElementSibling).toBe(gridContainer);
+        // Its own row at the top of the panel, above the game's header, at every width: never a flex child of the
+        // header row and never moved by the panel's width
+        expect(controls.parentElement).toBe(panel);
+        expect(controls.nextElementSibling).toBe(entries);
+        expect(panel.firstElementChild).toBe(controls);
+        expect(entries.children).toHaveLength(0);
         expect(gridContainer.children).toHaveLength(1);
         expect(gridContainer.firstElementChild).toBe(grid);
         expect(panel.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
@@ -7682,7 +7685,8 @@ describe('narrow labyrinth toolbar', () => {
         expect(grid.getAttribute('style')).toBeNull();
         rect.mockReturnValue({ width: 1000 });
         window.dispatchEvent(new Event('resize'));
-        expect(controls.parentElement).toBe(entries);
+        expect(controls.parentElement).toBe(panel);
+        expect(controls.nextElementSibling).toBe(entries);
         labyrinthClearRate._detachTileControlsLayout?.();
         labyrinthClearRate._detachTileControlsLayout = null;
         panel.remove();
@@ -7693,8 +7697,8 @@ describe('narrow labyrinth toolbar', () => {
     });
 });
 
-describe('docked labyrinth toolbar placement', () => {
-    test('a wide bar left beside the map is not mistaken for a correctly placed one', () => {
+describe('labyrinth toolbar placement above the header', () => {
+    test('a bar left beside the map is not mistaken for a correctly placed one', () => {
         const panel = document.createElement('div');
         panel.className = 'LabyrinthPanel_labyrinthPanel__fixture';
         const entries = document.createElement('div');
@@ -7711,9 +7715,9 @@ describe('docked labyrinth toolbar placement', () => {
         labyrinthClearRate.roomData = [[null, null]];
         labyrinthClearRate.injectTileControls();
         const controls = panel.querySelector('.mwi-labyrinth-tile-controls');
-        expect(controls.parentElement).toBe(entries);
+        expect(controls.nextElementSibling).toBe(entries);
 
-        // A stranded undocked bar sitting where the docked one would be
+        // A stranded bar sitting beside the map is replaced by the one above the header
         controls.remove();
         const stray = document.createElement('div');
         stray.className = 'mwi-labyrinth-tile-controls';
@@ -7721,7 +7725,7 @@ describe('docked labyrinth toolbar placement', () => {
         labyrinthClearRate.injectTileControls();
         const bars = panel.querySelectorAll('.mwi-labyrinth-tile-controls');
         expect(bars).toHaveLength(1);
-        expect(bars[0].parentElement).toBe(entries);
+        expect(bars[0].nextElementSibling).toBe(entries);
 
         labyrinthClearRate._detachTileControlsLayout?.();
         labyrinthClearRate._detachTileControlsLayout = null;
@@ -7730,6 +7734,141 @@ describe('docked labyrinth toolbar placement', () => {
         findGrid.mockRestore();
         findHost.mockRestore();
         labyrinthClearRate.roomData = null;
+    });
+});
+
+describe('the game header keeps one arrangement whatever the toolbar shows', () => {
+    let panel;
+    let header;
+    let left;
+    let entries;
+    let maxPath;
+    let column;
+    let grid;
+
+    const build = ({ nextEntryInLeft = false } = {}) => {
+        document.body.innerHTML = '';
+        panel = document.createElement('div');
+        panel.className = 'LabyrinthPanel_labyrinthPanel__fixture';
+        header = document.createElement('div');
+        header.style.display = 'flex';
+        left = document.createElement('div');
+        entries = document.createElement('div');
+        entries.textContent = '4 / 5 Entries';
+        maxPath = document.createElement('div');
+        maxPath.style.display = 'flex';
+        maxPath.append('12 Max Path', document.createElement('button'));
+        left.append(entries, maxPath);
+        const next = document.createElement('div');
+        next.textContent = 'Next Entry: 1d 23h';
+        if (nextEntryInLeft) left.append(next);
+        header.append(left);
+        if (!nextEntryInLeft) header.append(next);
+        column = document.createElement('div');
+        grid = document.createElement('div');
+        column.append(grid);
+        panel.append(header, column);
+        document.body.appendChild(panel);
+        vi.spyOn(labyrinthClearRate, 'findRoomGridParent').mockReturnValue(grid);
+        labyrinthClearRate.roomData = [[null, null]];
+        labyrinthClearRate._tileControlsCollapsed = false;
+    };
+    const shape = () => [
+        [...panel.children].map((c) => c.className || c.tagName),
+        [...left.children].map((c) => c.textContent),
+        left.className,
+        header.children.length,
+    ];
+
+    afterEach(() => {
+        labyrinthClearRate._detachTileControlsLayout?.();
+        labyrinthClearRate._detachTileControlsLayout = null;
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate._tileControlsCollapsed = undefined;
+        labyrinthClearRate.tileCalcRunning = false;
+        configMock.getSetting.mockImplementation(() => true);
+    });
+
+    test('toolbar first, then the header with Entries over Max Path, then the map, in every toolbar state', () => {
+        build();
+        labyrinthClearRate.injectTileControls();
+        const bar = document.querySelector('.mwi-labyrinth-tile-controls');
+        expect(panel.firstElementChild).toBe(bar);
+        expect(bar.nextElementSibling).toBe(header);
+        expect(header.nextElementSibling).toBe(column);
+        // Entries then Max Path, one under the other, in the row that holds only those two
+        expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+        expect(header.classList.contains('mwi-labyrinth-header-stack')).toBe(false);
+        const first = shape();
+        const states = [
+            () => labyrinthClearRate.setTileStatus('x'.repeat(300)),
+            () => labyrinthClearRate.setTileStatus('Path: 17 rooms'),
+            () => {
+                labyrinthClearRate.tileCalcRunning = true;
+                labyrinthClearRate.syncTileCalcButton(11, 12);
+            },
+            () => {
+                labyrinthClearRate.tileCalcRunning = false;
+                labyrinthClearRate.syncTileCalcButton();
+            },
+            () => labyrinthClearRate.setPathButtonRunning(true),
+            () => labyrinthClearRate.setPathButtonRunning(false),
+            () => document.querySelector('.mwi-labyrinth-tile-controls-toggle').click(),
+            () => document.querySelector('.mwi-labyrinth-tile-controls-toggle').click(),
+            // The game re-renders and the toolbar is injected again
+            () => labyrinthClearRate.injectTileControls(),
+        ];
+        for (const apply of states) {
+            apply();
+            expect(shape()).toEqual(first);
+            expect(document.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
+            expect(panel.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+        }
+        // The class is ours alone and goes with the toolbar's layout
+        labyrinthClearRate._detachTileControlsLayout();
+        labyrinthClearRate._detachTileControlsLayout = null;
+        expect(left.className).toBe('');
+    });
+
+    test('a header row that also holds the Next Entry readout is not turned into a column', () => {
+        build({ nextEntryInLeft: true });
+        labyrinthClearRate.injectTileControls();
+        expect(left.className).toBe('');
+        expect(panel.firstElementChild.className).toBe('mwi-labyrinth-tile-controls');
+    });
+
+    test('the summary line is a fixed one-line row ahead of the progress bar, never over it', () => {
+        build();
+        labyrinthClearRate.injectTileControls();
+        const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
+        const bar = document.querySelector('.mwi-labyrinth-tile-controls-bar').parentElement;
+        labyrinthClearRate.setTileStatus('y'.repeat(500));
+        expect(status.nextElementSibling).toBe(bar);
+        expect(status.style.height).toBe('13px');
+        expect(status.style.overflow).toBe('hidden');
+        expect(status.style.position).toBe('');
+        expect(bar.style.flex).toBe('1 1 100%');
+    });
+
+    test('the fixed widths hold the longest labels, two-digit coordinates and counts included', () => {
+        // Bold 11 px text runs about 6.4 px a character; each button also has 16 px of padding
+        const fits = (label, width) => label.length * 6.4 + 16 <= width;
+        for (const label of [
+            'Next ▸ shroud 12,12',
+            'Next ▸ queue 12,12',
+            'Next ▸ pick 12,12',
+            'Use beacon ▸ 12,12',
+            'Beacon room 12,12',
+            'Beacon ▸ later',
+            'No beacons planned',
+        ]) {
+            expect(fits(label, 140)).toBe(true);
+        }
+        expect(fits('Cancel 11/12', 96)).toBe(true);
+        expect(fits('Cancel 64/64', 96)).toBe(true);
+        expect(fits('Path (waiting...)', 126)).toBe(true);
     });
 });
 
@@ -8238,7 +8377,7 @@ describe('labyrinth toolbar layout', () => {
             expect(next).toHaveLength(1);
             expect(beacon).toHaveLength(1);
             // One fixed width for both, whatever the label says, so nothing beside them moves between presses
-            expect(next[0].style.width).toBe('126px');
+            expect(next[0].style.width).toBe('140px');
             expect(beacon[0].style.width).toBe(next[0].style.width);
             expect(next[0].style.boxSizing).toBe('border-box');
             // Path, then Next; Beacons, then Beacon
