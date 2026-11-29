@@ -14,7 +14,7 @@
  */
 
 import { formatWithSeparator } from '../../utils/formatters.js';
-import { isAmountText, parseItemCount } from '../../utils/number-parser.js';
+import { gameNumberSeparators } from '../../utils/number-parser.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 
 const CHAT_INPUT_SELECTOR = '[class*="Chat_chatInput__"]';
@@ -23,6 +23,59 @@ const MAX_LENGTH = 200;
 
 /** A number with grouping/decimal separators and at most one magnitude suffix, e.g. 1,500 / 1.5k / 2M. */
 const NUMBER_TOKEN = /\d[\d.,]*(?:[kmbtq](?![a-z0-9]))?/iy;
+
+const SUFFIX_MULTIPLIERS = { k: 1e3, m: 1e6, b: 1e9, t: 1e12, q: 1e15 };
+
+/**
+ * Read one operand: digits with at most one kind of grouping and one decimal
+ * point, then an optional magnitude suffix.
+ *
+ * A calculator operand is not an item count: "0.125" and the calculator's own
+ * "0.001" are decimals, which the item-count parser would read as thousands
+ * grouping. So a lone separator is the decimal point unless it is the game's
+ * own grouping character between a non-zero lead and exactly three digits
+ * ("1,500" in English, "1.500" in German). Two different separators are
+ * grouping then decimal ("1,234.5", "1.234,5"); one separator used more than
+ * once is grouping ("1,000,000").
+ *
+ * @param {string} token - A match of {@link NUMBER_TOKEN}
+ * @returns {number} The value, or NaN when it is not a well-formed number
+ */
+export function parseOperand(token) {
+    const suffixMatch = /[kmbtq]$/i.exec(token);
+    const multiplier = suffixMatch ? SUFFIX_MULTIPLIERS[suffixMatch[0].toLowerCase()] : 1;
+    const body = suffixMatch ? token.slice(0, -1) : token;
+    const separators = [...new Set(body.replace(/\d/g, ''))];
+    const isGrouped = (parts) => /^[1-9]\d{0,2}$/.test(parts[0]) && parts.slice(1).every((p) => /^\d{3}$/.test(p));
+    let plain;
+    if (separators.length === 0) {
+        plain = body;
+    } else if (separators.length === 1) {
+        const sep = separators[0];
+        const parts = body.split(sep);
+        if (parts.length > 2) {
+            if (!isGrouped(parts)) return NaN;
+            plain = parts.join('');
+        } else if (sep === gameNumberSeparators().group && isGrouped(parts)) {
+            plain = parts.join('');
+        } else {
+            if (!parts[0] || !parts[1]) return NaN;
+            plain = `${parts[0]}.${parts[1]}`;
+        }
+    } else if (separators.length === 2) {
+        const decimalSep = body.match(/[.,]/g).pop();
+        const groupSep = separators.find((s) => s !== decimalSep);
+        const [whole, fraction, ...rest] = body.split(decimalSep);
+        if (rest.length || !fraction) return NaN;
+        const groups = whole.split(groupSep);
+        if (!isGrouped(groups)) return NaN;
+        plain = `${groups.join('')}.${fraction}`;
+    } else {
+        return NaN;
+    }
+    const n = Number(plain) * multiplier;
+    return Number.isFinite(n) ? n : NaN;
+}
 
 /**
  * Evaluate a plain arithmetic expression.
@@ -68,8 +121,7 @@ export function evaluateExpression(text) {
         const match = NUMBER_TOKEN.exec(source);
         if (!match) return NaN;
         pos += match[0].length;
-        if (!isAmountText(match[0])) return NaN;
-        return parseItemCount(match[0], NaN);
+        return parseOperand(match[0]);
     };
 
     const parseUnary = () => {

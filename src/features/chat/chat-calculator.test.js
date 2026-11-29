@@ -29,6 +29,18 @@ describe('evaluateExpression', () => {
         expect(value('1,000,000*2')).toBe(2000000);
     });
 
+    test('three-place decimals stay decimals, and the calculator reads its own output back', () => {
+        expect(value('0.125*8')).toBe(1);
+        expect(value('2.125*8')).toBe(17);
+        expect(value('1/1000')).toBe(0.001);
+        expect(value(formatResult(1 / 1000) + '+1')).toBe(1.001);
+        expect(value('1,234.5*2')).toBe(2469);
+        expect(value('1,500.25+0.75')).toBe(1501);
+        expect(value('1,50+1')).toBe(2.5);
+        expect(value('1,5000+1')).toBe(2.5);
+        expect(value('1.2.3+1')).toBe(null);
+    });
+
     test('negative numbers and whitespace', () => {
         expect(value('-5+3')).toBe(-2);
         expect(value('5*-3')).toBe(-15);
