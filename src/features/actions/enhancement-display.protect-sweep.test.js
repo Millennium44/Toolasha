@@ -31,7 +31,8 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
             return quoted.unpriced ? answer(state.bids[hrid]) : quoted;
         },
         priceMirror: () => via('/items/philosophers_mirror'),
-        priceBase: (hrid) => via(hrid),
+        // A base the shared rule prices apart from the market (the crafting-cost choice)
+        priceBase: (hrid) => (hrid in state.baseOverride ? answer(state.baseOverride[hrid]) : via(hrid)),
     };
 });
 import * as mathjs from 'mathjs';
@@ -50,6 +51,8 @@ const state = vi.hoisted(() => ({
     partialMaterials: new Set(),
     // Bids for items whose ask is missing (a one-sided book)
     bids: {},
+    // Bases priced apart from the market, as with crafting cost on
+    baseOverride: {},
     // Copies claimed by other plans in the reservation ledger
     reservedElsewhere: {},
     // The market tax a sale pays (0 keeps the other tests' figures round)
@@ -157,6 +160,7 @@ beforeEach(() => {
     state.sellPrices = {};
     state.craftPrices = {};
     state.bids = {};
+    state.baseOverride = {};
     state.prices = { ...BASE_PRICES };
 });
 
@@ -386,6 +390,19 @@ describe('protect-from sweep in the enhancing panel', () => {
                 delete state.bids[MIRROR];
             }
         });
+    });
+
+    test('a copy of the item in the slot is priced as its base, crafted below market', async () => {
+        // The tooltip prices a self copy with the base rule (crafting cost when cheaper); the panel
+        // must quote the same number, not the market price
+        state.baseOverride['/items/cheese_sword'] = 30_000;
+        const panel = buildPanel({ protection: 'cheese_sword' });
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+        const stats = panel.querySelector('#mwi-enhancement-stats');
+        const table = stats.querySelector('#mwi-enhancement-table-scroll');
+        expect(table.textContent).toContain('× 30,000 →');
+        expect(table.textContent).not.toContain('× 50,000 →');
+        expect(stats.textContent).toContain('(if used) (@30,000)');
     });
 
     test('protectSweepHTML returns nothing without an item', () => {

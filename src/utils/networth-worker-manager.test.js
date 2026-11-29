@@ -6,7 +6,15 @@ const shop = vi.hoisted(() => ({ costs: {} }));
 // What the main thread's shared input rule reads: this suite has no market feed, so the price map
 // each test hands the batch stands in for the book, and the recipes for the craft-cost walk
 const yielded = vi.hoisted(() => ({ count: 0 }));
-const ctx = vi.hoisted(() => ({ priceMap: {}, recipes: {}, assumedBases: new Set(), capeBase: 0, capes: new Set() }));
+// baseOverride: a base the shared rule prices apart from its guarded price (the crafting-cost choice)
+const ctx = vi.hoisted(() => ({
+    priceMap: {},
+    recipes: {},
+    assumedBases: new Set(),
+    capeBase: 0,
+    capes: new Set(),
+    baseOverride: {},
+}));
 // The player's Artisan bonus per action type, and every task the pool was handed
 const artisan = vi.hoisted(() => ({ byType: {}, asked: [], tasks: [] }));
 
@@ -70,10 +78,13 @@ vi.mock('./enhancement-input-pricing.js', async () => {
         },
         priceGuarded: guarded,
         // An untradable cape's base the main thread values by assumption: unpriced, but marked
-        priceBase: (hrid) =>
-            ctx.assumedBases.has(hrid)
-                ? { price: null, unpriced: true, estimated: false, partial: true, assumed: true }
-                : guarded(hrid),
+        priceBase: (hrid) => {
+            if (ctx.assumedBases.has(hrid)) {
+                return { price: null, unpriced: true, estimated: false, partial: true, assumed: true };
+            }
+            if (hrid in ctx.baseOverride) return { ...answer(ctx.baseOverride[hrid]), crafted: true };
+            return guarded(hrid);
+        },
     };
 });
 
@@ -308,6 +319,38 @@ describe('the worker with nothing shipped', () => {
         expect(posted[0].error).toBeUndefined();
         // At least one attempt at 250,000 on top of the 1,000 base
         expect(posted[0].result[0].value).toBeGreaterThan(250_000);
+    });
+});
+
+describe('a copy of the item used as protection is priced as its base', () => {
+    const market = (price) => ({ [`${ITEM}:0`]: price, [`${ITEM}:0_ask`]: price, [`${ITEM}:0_bid`]: price });
+    const level8 = async (priceMap) => {
+        const [v] = await runBatch(
+            [{ itemHrid: ITEM, enhancementLevel: 8, count: 1 }],
+            priceMap,
+            {
+                useHighEnhancementCost: false,
+                minLevel: 99,
+                enhancementParams: { enhancingLevel: 60, toolBonus: 10, blessedTeaBonus: 0, guzzlingBonus: 1 },
+            },
+            { itemDetailMap, actionDetailMap: {} }
+        );
+        return v;
+    };
+
+    test('a base crafted below market prices the protection copies at the crafted price too', async () => {
+        // The main thread prices the self copy with priceBase (the crafting-cost choice); the worker
+        // must not price it at the guarded market price while the base itself is crafted
+        ctx.baseOverride = { [ITEM]: 100 };
+        try {
+            const crafted = await level8(market(1000));
+            ctx.baseOverride = {};
+            const atHundred = await level8(market(100));
+            expect(crafted).toBeCloseTo(atHundred, 6);
+            expect(crafted).toBeLessThan(await level8(market(1000)));
+        } finally {
+            ctx.baseOverride = {};
+        }
     });
 });
 

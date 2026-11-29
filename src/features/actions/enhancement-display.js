@@ -386,7 +386,7 @@ function generateCostsByLevelTable(
             // so this table, the sweep's options and the tooltip read one number. No quote leaves the
             // protection unpriced - the vendor price is far below what one costs to buy, and a low
             // number there reads as a cheap run
-            const protectionPrice = protectionUnitPrice(protectionItemHrid);
+            const protectionPrice = protectionUnitPrice(protectionItemHrid, itemDetails.hrid);
             protectionUnpriced = !(protectionPrice > 0);
 
             protectionCost = calc.protectionCount * protectionPrice;
@@ -932,11 +932,15 @@ function materialUnitPrice(itemHrid) {
 }
 
 /**
- * Unit price of a protection item: the shared guarded profit price. 0 is unpriced.
+ * Unit price of a protection item: the shared guarded profit price, except a copy of the item being
+ * enhanced, which is priced as its base is (the crafting-cost choice included), as the tooltip prices it.
+ * 0 is unpriced.
  * @param {string} itemHrid - Protection item hrid
+ * @param {string} [enhancedHrid] - The item being enhanced
  * @returns {number} Coins per unit
  */
-function protectionUnitPrice(itemHrid) {
+function protectionUnitPrice(itemHrid, enhancedHrid) {
+    if (enhancedHrid && itemHrid === enhancedHrid) return priceBase(itemHrid).price || 0;
     return priceGuarded(itemHrid).price || 0;
 }
 
@@ -1079,7 +1083,7 @@ export function protectSweepHTML({
         const candidates = protectionCandidates({
             itemHrid: itemDetails.hrid,
             itemDetails,
-            priceOf: protectionUnitPrice,
+            priceOf: (hrid) => protectionUnitPrice(hrid, itemDetails.hrid),
             nameOf,
         });
         // A pick equal to the slot item is ignored by the sweep and drawn as Auto, so drop it: left
@@ -1093,7 +1097,7 @@ export function protectSweepHTML({
             itemDetails,
             selectedHrid: protectionItemHrid,
             pickedHrid: chosen,
-            priceOf: protectionUnitPrice,
+            priceOf: (hrid) => protectionUnitPrice(hrid, itemDetails.hrid),
             nameOf,
             ...(stockSettings.enabled
                 ? { holdingsOf, reserve: stockSettings.reserve, sellPriceOf: sweepSellPrice }
@@ -1686,7 +1690,7 @@ function formatEnhancementDisplay(
                 const protectionItemName = protectionItemDetail?.name || protectionItemHrid;
 
                 // Get protection item price
-                const protectionPrice = protectionUnitPrice(protectionItemHrid);
+                const protectionPrice = protectionUnitPrice(protectionItemHrid, itemDetails.hrid);
                 const priceText = protectionPrice > 0 ? `@${protectionPrice.toLocaleString()}` : 'no price';
 
                 lines.push(

@@ -401,15 +401,22 @@ function calculateStrategyRealCost(
         }
         protectionPrice = Infinity;
         let chosen = null;
+        // A copy of the item itself is priced as its base is (the crafting-cost choice included), as the
+        // main thread prices it; every other option at the shared rule's guarded price
+        const shippedSelf = Boolean(inputPrices && inputPrices.base && itemHrid in inputPrices.base);
         for (const hrid of options) {
-            const price = getRealisticPrice(hrid, hrid === itemHrid ? baseItemPrice : null, priceMap, recipes, undefined, inputPrices);
+            const price =
+                hrid === itemHrid && shippedSelf
+                    ? inputPrices.base[itemHrid] || 0
+                    : getRealisticPrice(hrid, hrid === itemHrid ? baseItemPrice : null, priceMap, recipes, undefined, inputPrices);
             if (price > 0 && price < protectionPrice) {
                 protectionPrice = price;
                 chosen = hrid;
             }
         }
-        if (info && chosen && inputPrices && inputPrices.guardedPartial) {
-            info.protectionPartial = Boolean(inputPrices.guardedPartial[chosen]);
+        if (info && chosen && inputPrices) {
+            const partials = chosen === itemHrid && shippedSelf ? inputPrices.basePartial : inputPrices.guardedPartial;
+            if (partials) info.protectionPartial = Boolean(partials[chosen]);
         }
         if (protectionPrice === Infinity) return Infinity;
     }
