@@ -68,8 +68,35 @@ function shapeOf(snapshot) {
     ]);
 }
 
+/** How much later a queue's projected end may move before the same-shaped queue counts as restarted */
+const RESTART_TOLERANCE_MS = 60_000;
+
+/**
+ * Whether a queue of the same shape is further from done than the held one was: a counted action
+ * cancelled and queued again with the same goal (a count that went down), or an end that moved later
+ * by more than the tolerance (a buff ending, a restart that kept its count). An ordinary tick, where the
+ * count rises and the end holds, and rate jitter inside the tolerance, are not restarts.
+ * @param {Object} held
+ * @param {Object} snapshot
+ * @returns {boolean}
+ */
+function restartedSince(held, snapshot) {
+    const heldRows = held.actions || [];
+    const rows = snapshot.actions || [];
+    for (let i = 0; i < rows.length; i++) {
+        if (Number(rows[i].currentCount) < Number(heldRows[i]?.currentCount)) return true;
+    }
+    // Nothing is counting down when the total is zero (an endless action first, or nothing timed), so
+    // its "end" is just the clock and would always read as later
+    if (!(Number(held.totalQueueSeconds) > 0) || !(Number(snapshot.totalQueueSeconds) > 0)) return false;
+    const heldEnd = held.timestamp + (Number(held.totalQueueSeconds) || 0) * 1000;
+    const end = snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000;
+    return end > heldEnd + RESTART_TOLERANCE_MS;
+}
+
 class QueueSnapshot {
     constructor() {
+        this.persisted = new Map(); // characterId -> the snapshot last confirmed stored (or loaded)
         this.snapshots = new Map(); // characterId -> snapshot
         this._boundOnSwitching = null;
         this._boundOnQueueChange = null;
@@ -302,7 +329,11 @@ class QueueSnapshot {
         if (!held || held.timestamp > snapshot.timestamp) return false;
         if (snapshot.actions.length === 0 && held.actions?.length === 0) return true;
         if (force) return false;
-        return shapeOf(held) === shapeOf(snapshot) && snapshot.timestamp - held.timestamp < SYNC_REFRESH_MS;
+        return (
+            shapeOf(held) === shapeOf(snapshot) &&
+            snapshot.timestamp - held.timestamp < SYNC_REFRESH_MS &&
+            !restartedSince(held, snapshot)
+        );
     }
 
     /**
@@ -316,9 +347,12 @@ class QueueSnapshot {
      */
     async _persist(snapshot, { force = false } = {}) {
         const id = snapshot.characterId;
-        const existing = this.snapshots.get(id);
-        if (this._isRedundant(existing, snapshot, force)) return;
+        // Judged against what is known to be stored, not against memory: a write that failed left its
+        // candidate in memory, and comparing with that would suppress the retry. A forced write always
+        // goes to storage, which decides again inside the transaction.
+        if (!force && this._isRedundant(this.persisted.get(id), snapshot, false)) return;
 
+        const existing = this.snapshots.get(id);
         if (!existing || existing.timestamp <= snapshot.timestamp) this.snapshots.set(id, snapshot);
 
         const result = await storage.update(
@@ -333,10 +367,21 @@ class QueueSnapshot {
         );
         // A newer entry from another tab is what is stored; take it rather than keep ours
         const stored = result?.value;
+        if (stored?.characterId === id) this._notePersisted(id, stored);
         if (stored?.characterId === id && stored.timestamp > snapshot.timestamp) {
             const mine = this.snapshots.get(id);
             if (!mine || mine.timestamp < stored.timestamp) this.snapshots.set(id, normalizeLegacySnapshot(stored));
         }
+    }
+
+    /**
+     * Remember what is known to be in storage for a character; the newer reading is kept.
+     * @param {string|number} id
+     * @param {Object} snapshot
+     */
+    _notePersisted(id, snapshot) {
+        const held = this.persisted.get(id);
+        if (!held || held.timestamp <= snapshot.timestamp) this.persisted.set(id, snapshot);
     }
 
     /**
@@ -442,6 +487,7 @@ class QueueSnapshot {
             for (let snapshot of Object.values(snapshots)) {
                 if (snapshot?.characterId) {
                     snapshot = normalizeLegacySnapshot(snapshot);
+                    this._notePersisted(snapshot.characterId, snapshot);
                     const existing = this.snapshots.get(snapshot.characterId);
                     if (!existing || existing.timestamp <= snapshot.timestamp) {
                         this.snapshots.set(snapshot.characterId, snapshot);
@@ -494,6 +540,7 @@ class QueueSnapshot {
      */
     async deleteSnapshot(characterId) {
         this.snapshots.delete(characterId);
+        this.persisted.delete(characterId);
         await storage.delete(`queueSnapshot_${characterId}`, STORE_NAME);
     }
 }

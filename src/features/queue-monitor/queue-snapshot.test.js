@@ -90,6 +90,7 @@ describe('queue snapshot', () => {
         game.dmHandlers = {};
         game.calls = [];
         queueSnapshot.snapshots = new Map();
+        queueSnapshot.persisted = new Map();
         queueSnapshot._boundOnSwitching = null;
         queueSnapshot._boundOnQueueChange = null;
         queueSnapshot._boundOnInit = null;
@@ -611,6 +612,80 @@ describe('queue snapshot', () => {
             expect(queueSnapshot.getOtherCharacterSnapshots().map((x) => x.characterId)).toEqual(['char2']);
         });
 
+        test('a write that failed is retried at the next record, not suppressed as already written', async () => {
+            game.updateFails = true;
+            game.dmHandlers.character_initialized({});
+            await flush();
+            expect(game.stored.queueSnapshot_char1).toBeUndefined();
+
+            game.updateFails = false;
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(game.stored.queueSnapshot_char1).toBeDefined();
+        });
+
+        test('a failed write of an empty queue is retried too, and a switch always reaches storage', async () => {
+            game.actions = [];
+            game.updateFails = true;
+            game.dmHandlers.actions_updated({});
+            await flush();
+            expect(game.stored.queueSnapshot_char1).toBeUndefined();
+
+            const calls = game.updateCalls;
+            game.updateFails = false;
+            await game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Me', newId: 'char2' });
+            expect(game.updateCalls).toBe(calls + 1);
+            expect(game.stored.queueSnapshot_char1.actions).toEqual([]);
+        });
+
+        describe('a counted action', () => {
+            const counted = (currentCount) => [
+                {
+                    actionHrid: '/actions/milking/basic',
+                    isDone: false,
+                    hasMaxCount: true,
+                    maxCount: 100,
+                    currentCount,
+                },
+            ];
+
+            test('cancelled and queued again with the same goal inside the debounce is a new reading', async () => {
+                game.actions = counted(90);
+                game.dmHandlers.character_initialized({});
+                await flush();
+                const first = game.stored.queueSnapshot_char1;
+                expect(first.totalQueueSeconds).toBe(100);
+
+                game.actions = counted(0);
+                game.dmHandlers.actions_updated({});
+                await flush();
+                expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(first.timestamp);
+                expect(game.stored.queueSnapshot_char1.totalQueueSeconds).toBe(1000);
+            });
+
+            test('an ordinary tick (count up, end steady) does not rewrite it', async () => {
+                game.actions = counted(90);
+                game.dmHandlers.character_initialized({});
+                await flush();
+                const first = game.stored.queueSnapshot_char1.timestamp;
+
+                game.actions = counted(96);
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.timestamp).toBe(first);
+            });
+
+            test('rate jitter inside a minute does not rewrite it', async () => {
+                game.actions = counted(90);
+                game.dmHandlers.character_initialized({});
+                await flush();
+                const first = game.stored.queueSnapshot_char1.timestamp;
+
+                game.actions = counted(96);
+                game.stats = { totalEfficiency: 0, actionTime: 11 };
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.timestamp).toBe(first);
+            });
+        });
+
         test('initialize on a logged-in character with an empty queue writes nothing', async () => {
             game.actions = [];
             queueSnapshot.initialize();
@@ -642,6 +717,7 @@ describe('queue snapshot', () => {
             game.stored = {};
             game.storedKeys = [];
             queueSnapshot.snapshots = new Map();
+            queueSnapshot.persisted = new Map();
             game.actions = [];
             game.dmHandlers.character_initialized({});
             await flush();
