@@ -19,9 +19,10 @@ vi.mock('../../core/data-manager.js', () => ({ default: dataManagerMock }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 
 const settingChangeCallbacks = vi.hoisted(() => ({}));
+const fillTimeSetting = vi.hoisted(() => ({ on: true }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => true,
+        getSetting: (key) => (key === 'market_showQueueFillTime' ? fillTimeSetting.on : true),
         getSettingValue: (key, fallback) => fallback,
         onSettingChange: (key, callback) => {
             (settingChangeCallbacks[key] ||= []).push(callback);
@@ -498,5 +499,90 @@ describe('switched back on after books moved while it was off', () => {
         queueLengthEstimator.initialize();
         expect(queueLengthEstimator.orderBooksCache).toEqual({});
         queueLengthEstimator.disable();
+    });
+});
+
+describe('estimated fill time after the queue length', () => {
+    const NOW = new Date('2026-01-01T10:00:00Z').getTime();
+    const MIN = 60_000;
+
+    /** `count` listings at one price, created evenly from `spanMs` ago up to now */
+    function level(count, quantity, spanMs, price = 100) {
+        return Array.from({ length: count }, (_, i) =>
+            askListing(price, quantity, new Date(NOW - spanMs + (spanMs * i) / (count - 1)).toISOString())
+        );
+    }
+
+    function show(listings, isAsk = true) {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+        const container = buttonContainer();
+        queueLengthEstimator.displayQueueLength(container, listings, isAsk);
+        return container.querySelector(`.mwi-queue-length-${isAsk ? 'ask' : 'bid'}`);
+    }
+
+    test('a normal queue gets its fill time, and the hover says what it is based on', () => {
+        // 20 listings of 1 arrived across an hour, nothing since: 20 deep at 20/hour
+        const el = show(level(20, 1, 60 * MIN));
+        expect(el.textContent).toBe('20 (~1h)');
+        expect(el.title).toMatch(/20 visible sell listings/);
+    });
+
+    test('says nothing, not zero, when the book is too thin or has no time span', () => {
+        expect(show(level(3, 5, 60 * MIN)).textContent).toBe('15'); // too few listings
+        const sameInstant = Array.from({ length: 8 }, () => askListing(100, 2, '2026-01-01T09:00:00Z'));
+        expect(show(sameInstant).textContent).toBe('16'); // no span to measure a rate over
+        const empty = level(8, 0, 60 * MIN);
+        expect(show(empty).textContent).toBe('0');
+    });
+
+    test('is not shown when the setting is off', () => {
+        fillTimeSetting.on = false;
+        try {
+            expect(show(level(20, 1, 60 * MIN)).textContent).toBe('20');
+        } finally {
+            fillTimeSetting.on = true;
+        }
+    });
+
+    test('each side is timed from its own listings, in the combined layout too', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+        const container = buttonContainer();
+        const asks = level(20, 1, 60 * MIN);
+        const bids = level(20, 1, 10 * MIN);
+        volumeStatsMock.active = true;
+        try {
+            queueLengthEstimator.renderQueueLengths(container, asks, bids);
+        } finally {
+            volumeStatsMock.active = false;
+        }
+        expect(container.querySelector('.mwi-queue-length-ask').textContent).toBe('Ask 20 (~1h)');
+        expect(container.querySelector('.mwi-queue-length-bid').textContent).toBe('Bid 20 (~10m)');
+        expect(container.querySelector('.mwi-queue-length-bid').title).toMatch(/buy order/);
+    });
+
+    test('a very long estimate is capped rather than printed to the minute', () => {
+        expect(show(level(20, 1, 400 * 86400_000)).textContent).toBe('20 (>1 year)');
+        expect(show(level(20, 1, 3 * 86400_000)).textContent).toMatch(/^20 \(~3 days\)$/);
+    });
+
+    test('a stack of several listings at one price counts all of them in the rate and the depth', () => {
+        // 6 listings of 4 at the best price, one worse-priced listing that must not count
+        const stack = [...level(6, 4, 60 * MIN), askListing(120, 50, new Date(NOW).toISOString())];
+        expect(show(stack).textContent).toBe('24 (~1h)');
+    });
+
+    test('worse-priced listings neither pass the threshold nor stretch the time span', () => {
+        // One order at the best price, four worse ones, the oldest a month back: no rate at that price
+        const old = new Date(NOW - 31 * 86400_000).toISOString();
+        const book = [
+            askListing(100, 1, new Date(NOW).toISOString()),
+            askListing(110, 1, old),
+            askListing(120, 1, old),
+            askListing(130, 1, old),
+            askListing(140, 1, old),
+        ];
+        expect(show(book).textContent).toBe('1');
     });
 });
