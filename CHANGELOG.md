@@ -6,9 +6,9 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Labyrinth Next draws the route first, and the toolbar holds still
+### Labyrinth Next draws the route first, and the panel holds still
 
-Pressing Next before Path now draws the route instead of asking you to press Path; the next press takes the first step. The Path, Calc and collapse buttons and the status line keep a fixed size, so the toolbar no longer shifts as their labels change.
+Pressing Next before Path now draws the route instead of asking you to press Path; the next press takes the first step. The lab tools always sit on their own row at the top, Entries and Max Path always stack on two rows, and the buttons and status line keep a fixed size, so nothing shifts as labels change.
 
 ### Combat Sim Score stops crediting what Verify could not confirm
 
