@@ -10,6 +10,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Chat history now saves lines on every channel as they arrive, not only on the tab you have open, so Party, Trade and Guild keep their history after a game server restart empties the game's own backlog. Lines saved this way come back with their item, market, party and guild links drawn like the game's.
 
+### Chat box works out sums on Tab
+
+Type a sum such as 12*350k in the chat box and press Tab to replace it with the answer; end it with = to keep the sum and add the answer. Plain text and lone numbers leave Tab alone, and nothing is ever sent for you. Idea from Ranged Way Idle by AlphB.
+
+### Queue length shows an estimated fill time
+
+The marketplace queue-length figure now adds a rough time to fill, such as "1.2K (~2h 10m)", worked out from how fast the visible listings at that price arrived. Nothing is shown when there are too few listings to tell. Idea from Ranged Way Idle by AlphB.
+
 ### Combat Sim Score stops crediting what Verify could not confirm
 
 When Verify finds an upgrade row not confirmed or worse on fresh seeds, its Score no longer counts the columns that verify covered, so the row drops in the table and the Score budget plan. The Score hover names the uncredited columns, and a later confirming verify restores them.

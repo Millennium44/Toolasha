@@ -20,7 +20,8 @@
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import config from '../../core/config.js';
-import { formatKMB } from '../../utils/formatters.js';
+import { formatKMB, timeReadable } from '../../utils/formatters.js';
+import { estimateFillSeconds } from '../../utils/order-book.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { GAME } from '../../utils/selectors.js';
 import {
@@ -38,6 +39,29 @@ import {
  * the moment it arrives; only the DOM pass waits for the burst to end.
  */
 const REPAINT_DEBOUNCE_MS = 50;
+
+/** Fewer visible listings than this say too little about how fast a side fills to put a time on it */
+const MIN_LISTINGS_FOR_FILL_TIME = 5;
+
+/** Past this a figure is only "a very long time"; the exact number would be false precision */
+const MAX_FILL_SECONDS = 365 * 86400;
+
+/**
+ * A fill time as short text: "<1m", "45m", "2h 10m", "3 days 4h", ">1 year".
+ * @param {number} seconds
+ * @returns {string}
+ */
+export function formatFillTime(seconds) {
+    if (seconds > MAX_FILL_SECONDS) return '>1 year';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 1) return '<1m';
+    if (minutes < 60) return `${minutes}m`;
+    if (minutes < 1440) {
+        const rest = minutes % 60;
+        return rest ? `${Math.floor(minutes / 60)}h ${rest}m` : `${Math.floor(minutes / 60)}h`;
+    }
+    return timeReadable(minutes * 60);
+}
 
 class QueueLengthEstimator {
     constructor() {
@@ -247,7 +271,7 @@ class QueueLengthEstimator {
      * Work out the displayed queue length and whether it is estimated, the
      * same RWI-derived formula for either side of the book.
      * @param {Array} listings - Array of listings (asks or bids)
-     * @returns {{queueLength: number, isEstimated: boolean, visibleCount: number}|null}
+     * @returns {{queueLength: number, isEstimated: boolean, visibleCount: number, fillSeconds: number|null}|null}
      *   null when there is nothing resting on this side.
      */
     computeQueueStats(listings) {
@@ -286,7 +310,21 @@ class QueueLengthEstimator {
             }
         }
 
-        return { queueLength, isEstimated, visibleCount: listings.length };
+        // How long an order joining this queue waits: the queue's depth over the rate it arrived at, read
+        // from this same side's listings (a sell queue from the asks, a buy queue from the bids). Null,
+        // never 0, when the book is too thin or has no time span to measure.
+        let fillSeconds = null;
+        // Only the listings at the displayed price: the count, the threshold and the time span all describe
+        // that queue, and a worse-priced listing from weeks ago says nothing about how fast it arrives.
+        const atTopPrice = listings.filter((listing) => listing.price === topPrice);
+        if (config.getSetting('market_showQueueFillTime') && atTopPrice.length >= MIN_LISTINGS_FOR_FILL_TIME) {
+            const seconds = estimateFillSeconds(atTopPrice, 0);
+            if (Number.isFinite(seconds) && seconds > 0) {
+                fillSeconds = seconds;
+            }
+        }
+
+        return { queueLength, isEstimated, visibleCount: listings.length, fillSeconds };
     }
 
     /**
@@ -311,7 +349,7 @@ class QueueLengthEstimator {
         displayElement.classList.add('mwi-queue-length', `mwi-queue-length-${isAsk ? 'ask' : 'bid'}`);
         displayElement.style.fontSize = '1.2rem';
         displayElement.style.textAlign = 'center';
-        displayElement.textContent = formatKMB(stats.queueLength, 1);
+        displayElement.textContent = this.textFor(stats);
         displayElement.style.color = this.colorFor(stats.isEstimated);
         displayElement.title = this.tooltipFor(stats, isAsk);
 
@@ -394,7 +432,7 @@ class QueueLengthEstimator {
         side.appendChild(labelEl);
 
         const valueEl = document.createElement('span');
-        valueEl.textContent = formatKMB(stats.queueLength, 1);
+        valueEl.textContent = this.textFor(stats);
         valueEl.style.color = this.colorFor(stats.isEstimated);
         side.appendChild(valueEl);
 
@@ -411,14 +449,34 @@ class QueueLengthEstimator {
     }
 
     /**
-     * @param {{isEstimated: boolean, visibleCount: number}} stats
+     * The figure, with the estimated fill time after it when there is one.
+     * @param {{queueLength: number, fillSeconds?: number|null}} stats
+     * @returns {string}
+     */
+    textFor(stats) {
+        const quantity = formatKMB(stats.queueLength, 1);
+        if (!(stats.fillSeconds > 0)) return quantity;
+        const time = formatFillTime(stats.fillSeconds);
+        return `${quantity} (${time.startsWith('>') ? '' : '~'}${time})`;
+    }
+
+    /**
+     * @param {{isEstimated: boolean, visibleCount: number, fillSeconds?: number|null}} stats
      * @param {boolean} isAsk
      * @returns {string}
      */
     tooltipFor(stats, isAsk) {
-        return stats.isEstimated
+        const base = stats.isEstimated
             ? `Estimated total queue depth (extrapolated from ${stats.visibleCount} visible orders)`
             : `Total quantity at best ${isAsk ? 'sell' : 'buy'} price`;
+        if (!(stats.fillSeconds > 0)) {
+            return base;
+        }
+        return (
+            `${base}. Time in brackets: how long a new ${isAsk ? 'sell' : 'buy'} order at this price would wait ` +
+            `if the queue is taken as fast as it was joined. Based on the timestamps of the ` +
+            `${stats.visibleCount} visible ${isAsk ? 'sell' : 'buy'} listings, a rough guide only.`
+        );
     }
 
     /**

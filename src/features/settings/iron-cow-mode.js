@@ -52,6 +52,7 @@ export const IRON_COW_SETTINGS = new Set([
     'market_showHistoryViewer',
     'market_showPhiloCalculator',
     'market_showQueueLength',
+    'market_showQueueFillTime',
     'market_enhanceProfitPerHour',
     'market_volumeStats',
     // Buy buttons: the marketplace buttons, and the "Buy supplies" buttons that open the buying panel

@@ -276,6 +276,21 @@ of Toolasha's own equivalents.
 
 <https://greasyfork.org/en/scripts/570243>
 
+## Ranged Way Idle
+
+The marketplace item counts (`src/features/market/item-count-display.js`), the listing price and age
+columns (`src/features/market/listing-price-display.js`) and the queue-length estimate
+(`src/features/market/queue-length-estimator.js`, with its queue extrapolation in
+`src/utils/order-book.js`) are adapted from **Ranged Way Idle** by AlphB (CC-BY-NC-SA-4.0 — same
+licence as this project; this entry is the attribution the BY clause requires). Its
+`visibleItemCountMarket`, `showListingInfo` and `estimateQueueLength` features were the source,
+read up to version 7.33. From version 8.20, the idea of a fill time after the queue length
+(`market_showQueueFillTime`, computed from the order book Toolasha already reads, not the script's
+server) and the Tab-to-calculate chat box (`src/features/chat/chat-calculator.js`, with Toolasha's own
+parser) were re-implemented.
+
+<https://greasyfork.org/en/scripts/535671>
+
 ## mooket I
 
 The mooket I pooled market-history endpoint by **IOMisaka** is one of the two sources the

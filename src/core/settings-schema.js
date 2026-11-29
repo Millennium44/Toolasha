@@ -109,6 +109,13 @@ export const settingsGroups = {
                 default: '150',
                 requires: 'chatHistoryExtender',
             },
+            chat_calculator: {
+                id: 'chat_calculator',
+                label: 'Chat: Calculator on Tab',
+                type: 'checkbox',
+                default: true,
+                help: 'Press Tab in the chat box to turn the sum before the cursor, or the selected text, into its result: 3k*4 becomes 12,000. End it with = to keep the sum: 3k*4= becomes 3k*4=12,000. Uses + - * / % ^ and ( ).',
+            },
             chat_24hrTimestamps: {
                 id: 'chat_24hrTimestamps',
                 label: 'Chat: Reformat message timestamps',
@@ -2446,6 +2453,15 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'Displays total quantity at best price below Buy/Sell buttons. Estimated values (20+ orders at same price) are shown in a different color.',
+            },
+            market_showQueueFillTime: {
+                id: 'market_showQueueFillTime',
+                needsPrices: true,
+                requires: 'market_showQueueLength',
+                label: 'Market: Show estimated fill time in queue length',
+                type: 'checkbox',
+                default: true,
+                help: 'Adds a rough fill time, like "1.2K (~2h 10m)", after each queue length. Worked out from the listing timestamps in the order book; shown only when the book has enough listings to measure.',
             },
             market_depthCapEnabled: {
                 id: 'market_depthCapEnabled',
