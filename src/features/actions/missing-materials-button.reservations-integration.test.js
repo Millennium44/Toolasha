@@ -76,6 +76,7 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
     }),
 }));
 vi.mock('../../utils/material-calculator.js', () => ({
+    mergeMaterialsByItem: (materials) => materials,
     calculateMaterialRequirements: (...args) => {
         state.calcCalls.push(args);
         return state.actionMaterials;

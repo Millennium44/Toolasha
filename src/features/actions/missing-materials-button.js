@@ -17,6 +17,7 @@ import {
 } from '../../utils/action-panel-helper.js';
 import {
     calculateMaterialRequirements,
+    mergeMaterialsByItem,
     calculateEnhancementMaterialRequirements,
     calculateEnhancementWholeAttempts,
     calculateQueuedMaterialsForAction,
@@ -1501,7 +1502,8 @@ function createTesterShopTabs(missingMaterials, testerTab) {
 
     attachRegularTabClearListener(tabsContainer, () => autofillManager.clearQuantity());
 
-    for (const material of missingMaterials) {
+    // One tab per item and level: a charm's input row and upgrade row are one purchase
+    for (const material of mergeMaterialsByItem(missingMaterials)) {
         if (material.ownedInput || material.acquisition?.kind.startsWith('owned')) continue;
         const tab = buildTesterMaterialTab(material, testerTab);
         insertTabInOrder(tabsContainer, tab, 'material');
@@ -2100,7 +2102,8 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
         currentMaterialsTabs.push(indicator);
     }
 
-    for (const material of missingMaterials) {
+    // One tab per item and level: a charm's input row and upgrade row are one purchase
+    for (const material of mergeMaterialsByItem(missingMaterials)) {
         if (material.ownedInput || material.acquisition?.kind.startsWith('owned')) continue;
         const tab = buildMarketplaceMaterialTab(material, referenceTab);
         insertTabInOrder(tabsContainer, tab, 'material');
@@ -2266,11 +2269,15 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
     // against itself.
     if (claim && !storedMaterialList?.ownerId) claimOpenBill(updatedMaterials);
 
+    // One row per item and level, as on the tabs: find() would otherwise return a charm's input row for
+    // both of its rows
+    const tabMaterials = mergeMaterialsByItem(updatedMaterials);
+
     // Update each existing tab
     currentMaterialsTabs.forEach((tab) => {
         const itemHrid = tab.getAttribute('data-item-hrid');
         const level = Number(tab.getAttribute('data-enhancement-level')) || 0;
-        const material = updatedMaterials.find((m) => m.itemHrid === itemHrid && (m.enhancementLevel || 0) === level);
+        const material = tabMaterials.find((m) => m.itemHrid === itemHrid && (m.enhancementLevel || 0) === level);
 
         if (material) {
             updateTabBadge(tab, material);

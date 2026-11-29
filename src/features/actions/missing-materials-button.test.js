@@ -82,7 +82,9 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
         actionDetails: null,
     }),
 }));
-vi.mock('../../utils/material-calculator.js', () => ({
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    // The real merge: the tabs' one-per-item rule is part of what these tests exercise
+    mergeMaterialsByItem: (await importOriginal()).mergeMaterialsByItem,
     calculateMaterialRequirements: (...args) => {
         state.calcCalls.push(args);
         return state.actionMaterials;
@@ -1531,6 +1533,97 @@ describe('a live inventory update redraws a tab without losing what it says', ()
         fireInventoryUpdate();
 
         expect(tab.title).toBe('Not sold in the Tester shop — opens the marketplace');
+    });
+});
+
+describe('a charm listed as both input and upgrade item is one tab', () => {
+    const CHARM = '/items/basic_attack_charm';
+    const inputRow = (extra) => ({
+        itemHrid: CHARM,
+        itemName: 'Basic Attack Charm',
+        required: 16,
+        have: 16,
+        queued: 0,
+        available: 16,
+        missing: 0,
+        isTradeable: true,
+        isUpgradeItem: false,
+        ...extra,
+    });
+    const upgradeRow = (extra) => inputRow({ required: 2, available: 0, missing: 2, isUpgradeItem: true, ...extra });
+
+    function domWithBadge() {
+        const dom = buildMarketplaceDom();
+        dom.myListings.innerHTML = '<span class="TabsComponent_badge__x">My Listings</span>';
+        return dom;
+    }
+
+    function fireInventoryUpdate() {
+        const [, handler] = state.wsOn.mock.calls.at(-1);
+        handler({ type: 'items_updated' });
+    }
+
+    beforeEach(() => {
+        ledger.claims = {};
+        ledger.reserved = [];
+        ledger.released = [];
+        state.items = { [CHARM]: { name: 'Basic Attack Charm', isTradable: true } };
+        state.inventory = [{ itemHrid: CHARM, enhancementLevel: 0, count: 16 }];
+        state.unclaimed = {};
+    });
+
+    test('the two rows open one tab showing the combined shortfall', async () => {
+        const { container } = domWithBadge();
+        state.actionMaterials = [inputRow(), upgradeRow()];
+
+        await openMissingMaterials('/actions/crafting/advanced_attack_charm', 2);
+
+        const tabs = container.querySelectorAll(`[data-item-hrid="${CHARM}"]`);
+        expect(tabs).toHaveLength(1);
+        expect(tabs[0].getAttribute('data-missing-quantity')).toBe('2');
+    });
+
+    test('an inventory change keeps the one tab on the combined amount, not the upgrade row amount', async () => {
+        const { container } = domWithBadge();
+        state.actionMaterials = [inputRow(), upgradeRow()];
+        await openMissingMaterials('/actions/crafting/advanced_attack_charm', 2);
+
+        // One more charm bought: 17 held against 18 needed is 1 short, not the upgrade row's 2
+        state.actionMaterials = [
+            inputRow({ have: 17, available: 17 }),
+            upgradeRow({ have: 17, available: 1, missing: 1 }),
+        ];
+        fireInventoryUpdate();
+
+        const tabs = container.querySelectorAll(`[data-item-hrid="${CHARM}"]`);
+        expect(tabs).toHaveLength(1);
+        expect(tabs[0].getAttribute('data-missing-quantity')).toBe('1');
+        expect(tabs[0].innerHTML).toContain('Missing: 1');
+    });
+
+    test('nothing missing reads as sufficient for the whole 18; zero held is all 18 missing', async () => {
+        const { container } = domWithBadge();
+        state.actionMaterials = [inputRow({ available: 18 }), upgradeRow({ available: 2, missing: 0 })];
+        await openMissingMaterials('/actions/crafting/advanced_attack_charm', 2);
+        let tab = container.querySelector(`[data-item-hrid="${CHARM}"]`);
+        expect(tab.getAttribute('data-missing-quantity')).toBe('0');
+
+        state.actionMaterials = [inputRow({ have: 0, available: 0, missing: 16 }), upgradeRow({ have: 0, missing: 2 })];
+        fireInventoryUpdate();
+        tab = container.querySelector(`[data-item-hrid="${CHARM}"]`);
+        expect(tab.getAttribute('data-missing-quantity')).toBe('18');
+    });
+
+    test('the same item at another enhancement level keeps its own tab', async () => {
+        const { container } = domWithBadge();
+        state.actionMaterials = [
+            inputRow({ missing: 0 }),
+            upgradeRow({ enhancementLevel: 10, missing: 1, required: 1 }),
+        ];
+
+        await openMissingMaterials('/actions/crafting/advanced_attack_charm', 1, { upgradeItemLevel: 10 });
+
+        expect(container.querySelectorAll(`[data-item-hrid="${CHARM}"]`)).toHaveLength(2);
     });
 });
 

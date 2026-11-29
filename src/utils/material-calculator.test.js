@@ -81,6 +81,7 @@ vi.mock('./inventory-reservations.js', () => ({
 
 const {
     calculateMaterialRequirements,
+    mergeMaterialsByItem,
     calculateQueuedMaterialsForAction,
     calculateArtisanBonus,
     isArtisanTeaOutOfStock,
@@ -995,5 +996,86 @@ describe('route-aware owned base preparation', () => {
                 upgradeBaseAcquisition: { ...upgradeBaseAcquisition, itemHrid: '/items/nail' },
             }).find((line) => line.itemHrid === base)
         ).toMatchObject({ missing: 1 });
+    });
+});
+
+describe('mergeMaterialsByItem', () => {
+    const row = (extra) => ({
+        itemHrid: '/items/basic_attack_charm',
+        itemName: 'Basic Attack Charm',
+        required: 16,
+        have: 16,
+        queued: 0,
+        available: 16,
+        missing: 0,
+        isTradeable: true,
+        isUpgradeItem: false,
+        ...extra,
+    });
+
+    test('the input and upgrade rows of a charm become one row with the combined need and shortfall, held counted once', () => {
+        const merged = mergeMaterialsByItem([
+            row(),
+            row({ required: 2, available: 0, missing: 2, isUpgradeItem: true }),
+        ]);
+        expect(merged).toHaveLength(1);
+        expect(merged[0]).toMatchObject({ required: 18, have: 16, available: 16, missing: 2, isUpgradeItem: false });
+    });
+
+    test('through the calculator: 16 held of an 18-unit need is one row, 18 required, 2 missing', () => {
+        state.gameData.itemDetailMap['/items/basic_attack_charm'] = { name: 'Basic Attack Charm', isTradable: true };
+        state.gameData.actionDetailMap['/actions/crafting/advanced_attack_charm'] = {
+            type: '/action_types/crafting',
+            inputItems: [{ itemHrid: '/items/basic_attack_charm', count: 8 }],
+            upgradeItemHrid: '/items/basic_attack_charm',
+        };
+        state.inventory = [{ itemHrid: '/items/basic_attack_charm', count: 16 }];
+        const merged = mergeMaterialsByItem(
+            calculateMaterialRequirements('/actions/crafting/advanced_attack_charm', 2)
+        );
+        expect(merged).toHaveLength(1);
+        expect(merged[0]).toMatchObject({ required: 18, have: 16, missing: 2 });
+    });
+
+    test('a third row of the same item folds in too', () => {
+        const merged = mergeMaterialsByItem([
+            row({ required: 8, available: 8, missing: 0 }),
+            row({ required: 8, available: 0, missing: 8 }),
+            row({ required: 2, available: 0, missing: 2, isUpgradeItem: true }),
+        ]);
+        expect(merged).toHaveLength(1);
+        expect(merged[0]).toMatchObject({ required: 18, missing: 10 });
+    });
+
+    test('the same item at two enhancement levels stays two rows', () => {
+        const merged = mergeMaterialsByItem([
+            row({ required: 1, missing: 1 }),
+            row({ required: 1, missing: 1, enhancementLevel: 10, isUpgradeItem: true }),
+        ]);
+        expect(merged).toHaveLength(2);
+        expect(merged.map((m) => m.enhancementLevel || 0)).toEqual([0, 10]);
+    });
+
+    test('nothing missing and zero held both merge without inventing a shortfall or a stock', () => {
+        const none = mergeMaterialsByItem([
+            row({ required: 2, available: 2, missing: 0 }),
+            row({ required: 1, missing: 0 }),
+        ]);
+        expect(none[0]).toMatchObject({ required: 3, missing: 0 });
+        const zero = mergeMaterialsByItem([
+            row({ required: 8, have: 0, available: 0, missing: 8 }),
+            row({ required: 2, have: 0, available: 0, missing: 2, isUpgradeItem: true }),
+        ]);
+        expect(zero[0]).toMatchObject({ required: 10, have: 0, missing: 10 });
+    });
+
+    test('different items, owned-route rows and an empty list pass through; inputs are not mutated', () => {
+        const a = row();
+        const owned = row({ acquisition: { kind: 'owned' }, isUpgradeItem: true });
+        const other = row({ itemHrid: '/items/other' });
+        const out = mergeMaterialsByItem([a, owned, other, row({ required: 2, missing: 2 })]);
+        expect(out).toHaveLength(3);
+        expect(a.required).toBe(16);
+        expect(mergeMaterialsByItem([])).toEqual([]);
     });
 });

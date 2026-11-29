@@ -80,6 +80,7 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
     }),
 }));
 vi.mock('../../utils/material-calculator.js', () => ({
+    mergeMaterialsByItem: (materials) => materials,
     calculateMaterialRequirements: (...args) => {
         state.calcCalls.push(args);
         // Per action inputs by recipe, so the count scales with the crafts asked for

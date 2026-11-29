@@ -439,6 +439,45 @@ export function calculateMaterialRequirements(
 }
 
 /**
+ * Combine rows for the same item at the same enhancement level into one, for workflows that buy each
+ * item once (one marketplace tab per item). A recipe can list an item twice (charms need the previous
+ * tier as an input and as the upgrade item). The rows already share one stock (see buildMaterialLine's
+ * claimedByItem), so required and missing add up and the stock figures are counted once.
+ *
+ * Rows of one item at different enhancement levels stay separate (different stacks). So do rows that
+ * carry an owned-copy route (`acquisition`) or are owned inputs: those draw on a different stock than
+ * a bought row of the same item.
+ *
+ * @param {Array<Object>} materials - Rows from a material calculator
+ * @returns {Array<Object>} One row per item and level, in first-seen order; the input rows are not mutated
+ */
+export function mergeMaterialsByItem(materials) {
+    const merged = new Map();
+    const out = [];
+    for (const material of materials || []) {
+        if (!material?.itemHrid || material.acquisition || material.ownedInput) {
+            out.push(material);
+            continue;
+        }
+        const key = `${material.itemHrid}@${material.enhancementLevel || 0}`;
+        const existing = merged.get(key);
+        if (!existing) {
+            const row = { ...material };
+            merged.set(key, row);
+            out.push(row);
+            continue;
+        }
+        existing.required += material.required;
+        existing.missing += material.missing;
+        if (material.openFilled) existing.openFilled = (existing.openFilled || 0) + material.openFilled;
+        existing.isUpgradeItem = Boolean(existing.isUpgradeItem && material.isUpgradeItem);
+        if (material.reserved > (existing.reserved || 0)) existing.reserved = material.reserved;
+        if (!existing.reservedNote && material.reservedNote) existing.reservedNote = material.reservedNote;
+    }
+    return out;
+}
+
+/**
  * Calculate artisan bonus (material reduction) for an action
  * With Invigoration (talisman, cooking and brewing) the reduction is the expected one over its two outcomes; a caller
  * that bills every craft rounded up asks for `worstCase` and gets the outcome that saves least.
