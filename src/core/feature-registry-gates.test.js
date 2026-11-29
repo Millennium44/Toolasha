@@ -177,6 +177,7 @@ describe('feature registry gates', () => {
         'marketItemHop',
         'hideLabyrinthBadge',
         'hideGuildBadge',
+        'hideGatheringPrompts',
         'externalLinks',
         'tabReorder',
         'draggableModals',

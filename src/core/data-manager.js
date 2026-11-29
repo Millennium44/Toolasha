@@ -2170,6 +2170,7 @@ class DataManager {
                     (q) => q.status !== '/quest_status/claimed' && q.status !== '/quest_status/discarded'
                 );
             }
+            this.emit('quests_updated', data);
         });
 
         // Handle item_marks_updated (Favorite/Lock marks on items).
@@ -3699,6 +3700,20 @@ class DataManager {
      */
     isItemFavorite(itemHrid, enhancementLevel = 0) {
         return this._hasItemMark(itemHrid, 'favorite', enhancementLevel);
+    }
+
+    /**
+     * Whether the character still has an unfinished tutorial quest. Claimed and discarded both count as
+     * finished (quests_updated also drops both from characterQuests).
+     * @returns {boolean}
+     */
+    hasTutorialQuest() {
+        return (this.characterQuests || []).some(
+            (quest) =>
+                quest.category === '/quest_category/tutorial' &&
+                quest.status !== '/quest_status/claimed' &&
+                quest.status !== '/quest_status/discarded'
+        );
     }
 
     /**

@@ -14,6 +14,7 @@ import externalLinks from '../features/ui/external-links.js';
 import hideLabyrinthBadge from '../features/ui/hide-labyrinth-badge.js';
 import hideGuildBadge from '../features/ui/hide-guild-badge.js';
 import warningHoverTips from '../features/ui/warning-hover-tips.js';
+import hideGatheringPrompts from '../features/ui/hide-gathering-prompts.js';
 import panelSizeMemory from '../features/ui/panel-size-memory.js';
 import tabReorder from '../features/ui/tab-reorder.js';
 import draggableModals from '../features/ui/draggable-modals.js';
@@ -217,6 +218,7 @@ toolashaRoot.UI = {
     hideLabyrinthBadge,
     hideGuildBadge,
     warningHoverTips,
+    hideGatheringPrompts,
     panelSizeMemory,
     tabReorder,
     draggableModals,

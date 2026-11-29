@@ -2653,3 +2653,63 @@ describe('character_stats_updated', () => {
         expect(dataManager.characterData.combatUnit.combatAbilities).toHaveLength(5);
     });
 });
+
+describe('DataManager quest tracking', () => {
+    const TUTORIAL = '/quest_category/tutorial';
+    const RANDOM_TASK = '/quest_category/random_task';
+
+    async function login(characterQuests) {
+        const { default: dataManager } = await import('./data-manager.js');
+        resetCharacter(dataManager);
+        await webSocketHandlers.get('init_character_data')(initPayload({ characterQuests }));
+        return dataManager;
+    }
+
+    test('hasTutorialQuest is true for an unfinished tutorial quest in any live status', async () => {
+        const dataManager = await login([{ id: 1, category: RANDOM_TASK, status: '/quest_status/in_progress' }]);
+        expect(dataManager.hasTutorialQuest()).toBe(false);
+
+        for (const status of ['new', 'in_progress', 'completed']) {
+            dataManager.characterQuests = [{ id: 2, category: TUTORIAL, status: `/quest_status/${status}` }];
+            expect(dataManager.hasTutorialQuest(), status).toBe(true);
+        }
+    });
+
+    test('hasTutorialQuest treats claimed and discarded as finished, and an empty list as none', async () => {
+        const dataManager = await login([]);
+        expect(dataManager.hasTutorialQuest()).toBe(false);
+
+        for (const status of ['claimed', 'discarded']) {
+            dataManager.characterQuests = [{ id: 2, category: TUTORIAL, status: `/quest_status/${status}` }];
+            expect(dataManager.hasTutorialQuest(), status).toBe(false);
+        }
+        dataManager.characterQuests = null;
+        expect(dataManager.hasTutorialQuest()).toBe(false);
+    });
+
+    test('a tutorial quest at login is seen without waiting for quests_updated', async () => {
+        const dataManager = await login([{ id: 2, category: TUTORIAL, status: '/quest_status/new' }]);
+        expect(dataManager.hasTutorialQuest()).toBe(true);
+    });
+
+    test('quests_updated applies the update, then tells listeners', async () => {
+        vi.useFakeTimers();
+        try {
+            const dataManager = await login([{ id: 2, category: TUTORIAL, status: '/quest_status/completed' }]);
+            const seen = [];
+            const listener = () => seen.push(dataManager.hasTutorialQuest());
+            dataManager.on('quests_updated', listener);
+
+            webSocketHandlers.get('quests_updated')({
+                endCharacterQuests: [{ id: 2, category: TUTORIAL, status: '/quest_status/claimed' }],
+            });
+            vi.runAllTimers();
+
+            // The listener already sees the claimed quest gone
+            expect(seen).toEqual([false]);
+            dataManager.off('quests_updated', listener);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

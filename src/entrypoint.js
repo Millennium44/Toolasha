@@ -2178,6 +2178,14 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'hideGatheringPrompts',
+            name: 'Hide Gathering Prompts',
+            category: 'UI',
+            module: UI.hideGatheringPrompts,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'combatScale',
             name: 'Combat Panel Scale',
             category: 'UI',

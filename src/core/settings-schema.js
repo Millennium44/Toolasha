@@ -4753,6 +4753,13 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
             },
+            hideGatheringPrompts: {
+                id: 'hideGatheringPrompts',
+                label: 'Left sidebar: Hide gathering prompts (Non-Gathering Iron Cow)',
+                type: 'checkbox',
+                default: false,
+                help: 'For characters who never gather. On the Milking, Foraging and Woodcutting links, hides the XP bar, XP percentage and remaining XP, removes the glow and blocks clicks. Also hides the tutorial quest in the header and its popup while the tutorial is unfinished.',
+            },
             panelSizeMemory: {
                 id: 'panelSizeMemory',
                 label: 'Layout: Remember panel sizes you drag',
