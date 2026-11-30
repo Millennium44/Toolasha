@@ -71,6 +71,7 @@ import {
     selectIronCowTargets,
 } from './character-modes.js';
 import { createDiagnosticsSection } from './diagnostics-section.js';
+import { watchDamagedRecords } from './damaged-records.js';
 import { exportEverythingJSON, importEverything } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import { askChoice } from '../../utils/choice-dialog.js';
@@ -242,6 +243,13 @@ class SettingsUI {
                     console.warn('[SettingsUI] Clearing the settings carry-over record failed:', error);
                 }
             })();
+        }
+
+        // A saved record the browser can no longer read is said once per record per page, whichever reader finds
+        // it (a feature's own read, or a sync reading its store key by key). Here because this runs on every page
+        if (!this._damagedRecordsWatched) {
+            this._damagedRecordsWatched = true;
+            watchDamagedRecords();
         }
 
         // Joins the tab census for the PFormance all-tabs list. Here rather than

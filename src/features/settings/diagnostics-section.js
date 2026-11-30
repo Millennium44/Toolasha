@@ -25,6 +25,8 @@ import * as defaultReloadLog from '../../core/reload-log.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { toolashaRoot } from '../../utils/bundle-bridge.js';
 import { buildDiagnosticReport, refreshStorageFacts } from '../dev/health-status.js';
+import storage from '../../core/storage.js';
+import { clearDamagedRecord, describeDamagedRecord } from './damaged-records.js';
 
 export const DIAGNOSTICS_GROUP_KEY = 'diagnostics';
 
@@ -402,6 +404,8 @@ function button(label, onClick) {
  * @param {Object} [options.reloadLog] - readEntries/formatReloadLog/clearLog for the reload prompt log
  * @param {Function} [options.writeClipboard] - Puts text on the clipboard
  * @param {Function} [options.now] - The clock
+ * @param {Object} [options.damaged] - `list()`, `subscribe(fn)` and `clear(record)` for damaged saved records, and
+ *   `describe(record)`; the defaults reach `core/storage.js` and `damaged-records.js`
  * @returns {{element: HTMLElement, open: Function, runChecks: Function, copyReport: Function, destroy: Function}}
  */
 export function createDiagnosticsSection(options = {}) {
@@ -412,6 +416,13 @@ export function createDiagnosticsSection(options = {}) {
     const writeClipboard = options.writeClipboard || defaultWriteClipboard;
     const reloadLog = options.reloadLog || defaultReloadLog;
     const now = options.now || (() => Date.now());
+    const damaged = {
+        list: () => storage.damagedRecords?.() || [],
+        subscribe: (fn) => storage.onDamagedRecord?.(fn) || (() => {}),
+        clear: (record) => clearDamagedRecord(record),
+        describe: (record) => describeDamagedRecord(record),
+        ...(options.damaged || {}),
+    };
 
     const group = document.createElement('div');
     group.className = 'toolasha-settings-group collapsed';
@@ -434,6 +445,10 @@ export function createDiagnosticsSection(options = {}) {
     let resultsEl = null;
     let errorsEl = null;
     let errorsTitle = null;
+    let damagedEl = null;
+    let unsubscribeDamaged = null;
+    /** The last clear's outcome, shown under the list until the next one */
+    let damagedNote = '';
 
     const currentErrors = () => {
         try {
@@ -471,6 +486,106 @@ export function createDiagnosticsSection(options = {}) {
             statusEl.textContent = statusLine(status(), currentErrors().length);
         } catch (error) {
             statusEl.textContent = `Status unavailable: ${error?.message || error}`;
+        }
+    };
+
+    /**
+     * Clear one damaged record (the confirm is `damaged.clear`'s), then redraw with what happened.
+     * @param {{store: string, key: string}} record - The record
+     * @param {HTMLButtonElement} btn - Its button, disabled while the clear runs
+     */
+    const clearOne = async (record, btn) => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        let outcome = null;
+        try {
+            outcome = await damaged.clear(record);
+        } catch (error) {
+            console.error('[Diagnostics] Clearing a damaged record failed:', error);
+        }
+        if (outcome?.cleared) {
+            damagedNote = outcome.storeReadable
+                ? `Cleared ${record.key}. The ${record.store} store reads in full again, so sync can resume.`
+                : `Cleared ${record.key}, but the ${record.store} store still could not be read in full.`;
+        } else if (outcome?.reason === 'cancelled') {
+            damagedNote = '';
+        } else {
+            damagedNote = `${record.key} was not cleared (${outcome?.reason || 'error'}).`;
+        }
+        btn.disabled = false;
+        renderDamaged();
+    };
+
+    /**
+     * Damaged saved records: each named in plain words, what clearing it loses, and a Clear button for the ones
+     * that may be cleared here. Nothing at all when there are none.
+     */
+    const renderDamaged = () => {
+        if (stopIfDetached()) return;
+        if (!damagedEl) return;
+        damagedEl.textContent = '';
+        let records = [];
+        try {
+            records = damaged.list() || [];
+        } catch {
+            records = [];
+        }
+        if (records.length === 0 && !damagedNote) return;
+        if (records.length > 0) {
+            damagedEl.appendChild(
+                el(
+                    'div',
+                    `font-size: 12px; color: ${BAD_COLOR}; font-weight: 600; margin: 8px 0 4px;`,
+                    `Damaged saved records (${records.length})`
+                )
+            );
+        }
+        for (const record of records) {
+            let info;
+            try {
+                info = damaged.describe(record);
+            } catch {
+                info = { what: `saved record "${record.key}"`, loses: 'whatever it held.', synced: true };
+            }
+            const row = el(
+                'div',
+                'padding: 6px 8px; border: 1px solid #3a2a2a; border-radius: 4px; margin-bottom: 4px;'
+            );
+            row.className = 'toolasha-diagnostics-damaged';
+            row.dataset.key = String(record.key);
+            const size = record.writtenBytes
+                ? `, written at about ${(record.writtenBytes / 1048576).toFixed(1)} MB`
+                : '';
+            row.appendChild(
+                el(
+                    'div',
+                    'font-size: 12px; color: #ddd;',
+                    `The ${info.what} cannot be read: the browser lost part of it on disk (${record.key}${size}).`
+                )
+            );
+            let advice;
+            if (info.synced) {
+                advice =
+                    'Sync carries this record, so while it is damaged sync (when on) pauses and the gist keeps its copy. ' +
+                    'It is not offered for clearing here: deleting it could remove it from the gist for every device.';
+            } else if (info.clearable) {
+                advice = `It never travels with sync. Clearing it loses ${info.loses}`;
+            } else {
+                advice = "It never travels with sync, so sync goes on without it. It is not Toolasha's to clear.";
+            }
+            row.appendChild(el('div', `${MUTED} margin-top: 2px;`, advice));
+            if (info.clearable && !info.synced) {
+                const clearDamagedBtn = button('Clear damaged record', () => clearOne(record, clearDamagedBtn));
+                clearDamagedBtn.className += ' toolasha-diagnostics-clear-damaged';
+                clearDamagedBtn.style.marginTop = '4px';
+                row.appendChild(clearDamagedBtn);
+            }
+            damagedEl.appendChild(row);
+        }
+        if (damagedNote) {
+            const note = el('div', `${MUTED} margin-top: 4px;`, damagedNote);
+            note.className = 'toolasha-diagnostics-damaged-note';
+            damagedEl.appendChild(note);
         }
     };
 
@@ -680,6 +795,10 @@ export function createDiagnosticsSection(options = {}) {
         buttons.appendChild(clearReloadBtn);
         content.appendChild(buttons);
 
+        damagedEl = el('div', '');
+        damagedEl.className = 'toolasha-diagnostics-damaged-list';
+        content.appendChild(damagedEl);
+
         resultsEl = el('div', 'margin-bottom: 8px;');
         resultsEl.className = 'toolasha-diagnostics-results';
         content.appendChild(resultsEl);
@@ -693,6 +812,12 @@ export function createDiagnosticsSection(options = {}) {
 
         renderStatus();
         renderErrors();
+        renderDamaged();
+        try {
+            unsubscribeDamaged = damaged.subscribe(() => renderDamaged());
+        } catch {
+            unsubscribeDamaged = null;
+        }
         try {
             unsubscribe = errorLog.subscribe(() => {
                 renderErrors();
@@ -716,6 +841,8 @@ export function createDiagnosticsSection(options = {}) {
     const destroy = () => {
         if (unsubscribe) unsubscribe();
         unsubscribe = null;
+        if (unsubscribeDamaged) unsubscribeDamaged();
+        unsubscribeDamaged = null;
     };
 
     return { element: group, open, runChecks, copyReport, destroy };
