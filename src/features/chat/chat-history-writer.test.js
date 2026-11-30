@@ -389,6 +389,92 @@ describe('when the writer or the page cannot be relied on', () => {
     });
 });
 
+describe('a shared record that cannot be written', () => {
+    /** When each `update` of a key was opened, from the fake clock. */
+    function attemptsOf(key, log) {
+        return log.filter((entry) => entry.key === key).map((entry) => entry.at);
+    }
+
+    test.each([
+        ['the writer', null],
+        ['a stale hand-off', 'handoff'],
+    ])('%s backs off, never loops, and leaves the character record alone', async (_, mode) => {
+        const env = profile();
+        let ada = null;
+        if (mode === 'handoff') {
+            ada = await openPage('101', null, env);
+            ada.persistence.record(TRADE, line('Tom', 'ada line', 1));
+            await settle();
+            await ada.persistence.flush();
+            ada.persistence.writers.channel.onmessage = null;
+        }
+        const bob = await openPage('202', null, env);
+        const { default: storage } = await import('../../core/storage.js');
+        const log = [];
+        const update = storage.update;
+        storage.update = async (key, mutate) => {
+            log.push({ key, at: Date.now() });
+            return update(key, mutate);
+        };
+        shared.unreadable.add(TRADE_KEY);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            bob.persistence.record(TRADE, line('Tom', 'bob line', 2));
+            if (mode === 'handoff') {
+                const handedOff = bob.persistence.flush();
+                await vi.advanceTimersByTimeAsync(50);
+                await handedOff;
+                expect(bob.persistence.unwritten.has(TRADE)).toBe(true);
+            }
+            const ownBefore = writesTo(`${BASE}_202`);
+            await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+            const attempts = attemptsOf(TRADE_KEY, log);
+            // Tried, but a bounded number of times over half an hour, each wait at least as long as the last.
+            expect(attempts.length).toBeGreaterThanOrEqual(2);
+            expect(attempts.length).toBeLessThanOrEqual(10);
+            const gaps = attempts.slice(1).map((at, i) => at - attempts[i]);
+            for (const [i, gap] of gaps.entries()) {
+                expect(gap).toBeGreaterThanOrEqual(30000);
+                if (i > 0) expect(gap).toBeGreaterThanOrEqual(gaps[i - 1]);
+            }
+            expect(Math.max(...gaps)).toBeLessThanOrEqual(10 * 60 * 1000 + 1000);
+            // The character's own record is not rewritten for every retry.
+            expect(writesTo(`${BASE}_202`) - ownBefore).toBeLessThanOrEqual(1);
+
+            // Readable again: the next retry lands it, and the backoff is gone.
+            shared.unreadable.delete(TRADE_KEY);
+            await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 1000);
+            expect(stored(TRADE_KEY, TRADE)).toContain('bob line');
+            expect(bob.persistence.sharedRetry.size).toBe(0);
+        } finally {
+            storage.update = update;
+        }
+    });
+
+    test('a deletion that cannot be written does not retry at once, over and over', async () => {
+        const bob = await openPage('202', null, null);
+        bob.persistence.record(TRADE, line('Tom', 'doomed', 1, 'x1'));
+        const { default: storage } = await import('../../core/storage.js');
+        const log = [];
+        const update = storage.update;
+        storage.update = async (key, mutate) => {
+            log.push({ key, at: Date.now() });
+            return update(key, mutate);
+        };
+        shared.unreadable.add(TRADE_KEY);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            await bob.persistence.purgeMessageById(TRADE, 'x1');
+            await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+            const attempts = attemptsOf(TRADE_KEY, log);
+            expect(attempts.length).toBeGreaterThanOrEqual(1);
+            expect(attempts.length).toBeLessThanOrEqual(5);
+        } finally {
+            storage.update = update;
+        }
+    });
+});
+
 describe('guild records', () => {
     test('two characters in one guild: one writer, and the other one’s lines still land', async () => {
         const env = profile();

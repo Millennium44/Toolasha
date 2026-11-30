@@ -331,6 +331,13 @@ const WRITE_DEBOUNCE_MS = 5000;
  */
 const SHARED_WRITE_DEBOUNCE_MS = 30000;
 
+/** First wait before a shared record whose write failed is tried again; doubles each failure. */
+const SHARED_RETRY_BASE_MS = 30000;
+/** The longest that wait grows to. */
+const SHARED_RETRY_MAX_MS = 10 * 60 * 1000;
+/** No retry or stale write is armed sooner than this. */
+const SHARED_RETRY_MIN_MS = 1000;
+
 /**
  * How long lines from the socket alone are coalesced. They arrive for every
  * channel at once, and every game tab writes the shared public record, so they
@@ -2421,6 +2428,10 @@ class ChatHistoryPersistence {
         this.sharedDirtySince = new Map();
         /** Whether the next timer write is owed now (a lock was just granted) rather than coalescing */
         this.writeOwed = false;
+        /** @type {Map<string, {failures: number, at: number}>} Shared records backing off after a failed write */
+        this.sharedRetry = new Map();
+        /** Whether the character's own record has something no landed write holds (set until the first write) */
+        this.ownStale = true;
         /** @type {Promise<boolean>|null} The split of the pre-split public record this session started, if any */
         this.migration = null;
         /** Reads in a row that failed, and the earliest time a socket line may start another; see `_noteLoadFailed`. */
@@ -2587,6 +2598,7 @@ class ChatHistoryPersistence {
                 this.legacy = this.legacy || {};
                 this.legacy[tabKey] = mergeLists(this.legacy[tabKey] || [], list, true);
                 this.dirty = true;
+                this.ownStale = true;
             }
         }
         for (const tabKey of Object.keys(this.tabs || {})) {
@@ -2937,6 +2949,7 @@ class ChatHistoryPersistence {
             this.legacy = Object.keys(legacy).length ? legacy : null;
             // The character's own record still holds them in `tabs` until it is written.
             if (Object.keys(outOfPlace).length) this.dirty = true;
+            this.ownStale = true;
 
             // What this session has reported wins over what was stored.
             const storedLive = {};
@@ -3386,34 +3399,100 @@ class ChatHistoryPersistence {
         const ticket = captureOwner(this);
 
         // The character's own record has one writer and is written whole, as it
-        // always was — and on every flush, because the first one after a load
-        // that moved shared tabs out is what removes them from it.
-        const ownTabs = { ...(groups[context.charKey] || {}) };
-        const writes = [this._writeOwn(context.charKey, ownTabs, immediate)];
+        // always was: on every flush but one the coalescing timer ran for a shared
+        // record alone (a retry, a stale hand-off), with nothing of the character's
+        // changed since its last write. A failing shared record must not rewrite it
+        // on every retry.
+        const ownChanged =
+            this.ownStale || [...dirtyTabs].some((tabKey) => recordKeyFor(tabKey, context) === context.charKey);
+        const writes = [];
+        if (!options.timer || ownChanged) {
+            const ownTabs = { ...(groups[context.charKey] || {}) };
+            this.ownStale = false;
+            writes.push(
+                (async () => {
+                    const ok = await this._writeOwn(context.charKey, ownTabs, immediate);
+                    if (!ok && stillOurs(ticket)) this.ownStale = true;
+                    return ok;
+                })()
+            );
+        }
+        const nowAt = Date.now();
+        const sharedWrites = [];
         for (const key of sharedKeys) {
             if (!groups[key] && !this._decisionsFor(key, context).length) continue;
             this.writers?.want(key);
+            // On the timer, a record whose last write failed waits out its backoff (see `_noteSharedWrite`); an
+            // explicit flush or leaving tries it anyway. Its lines stay waiting.
+            const retry = this.sharedRetry.get(key);
+            if (options.timer && !leaving && retry && retry.at > nowAt) {
+                for (const tabKey of dirtyTabs) {
+                    if (recordKeyFor(tabKey, context) === key) this.dirtyTabs.add(tabKey);
+                }
+                this.dirty = true;
+                continue;
+            }
             // A moderation decision is written by every tab that saw it, writer or not: it is small, and a
             // deleted line must not wait on another tab to leave disk.
             if (leaving || this._decisionsFor(key, context).length || this._mayWrite(key, context)) {
-                writes.push(this._writeShared(key, groups[key] || {}, context, ticket));
+                const write = this._writeShared(key, groups[key] || {}, context, ticket);
+                sharedWrites.push([key, write]);
+                writes.push(write);
             } else {
                 this._handOff(key, groups[key] || {}, context);
             }
         }
         for (const key of this.heldGuildWrites.keys()) writes.push(this._writeHeldGuild(key));
-        // An earlier, sooner timer may have stood in for the stale write `_handOff` asked for: re-arm it.
-        if (this.unwritten.size) {
-            const oldest = Math.min(...this.unwritten.values());
-            this._scheduleWrite(Math.max(0, oldest + STALE_HANDOFF_MS - Date.now()));
-        }
 
         const accepted = (await Promise.all(writes)).every(Boolean);
-        if (!accepted && stillOurs(ticket)) {
+        if (!stillOurs(ticket)) return accepted;
+        for (const [key, write] of sharedWrites) this._noteSharedWrite(key, await write);
+        if (!accepted) {
             this.dirty = true;
             for (const tabKey of dirtyTabs) this.dirtyTabs.add(tabKey);
         }
+        // Only now, with every write settled: the next look at what is still waiting.
+        this._scheduleRetry(context);
         return accepted;
+    }
+
+    /**
+     * Keep a shared record's write outcome: a failure backs the record off,
+     * doubling from {@link SHARED_RETRY_BASE_MS} to {@link SHARED_RETRY_MAX_MS};
+     * a success clears it.
+     * @param {string} key - Record key
+     * @param {boolean} ok
+     */
+    _noteSharedWrite(key, ok) {
+        if (ok) {
+            this.sharedRetry.delete(key);
+            return;
+        }
+        const failures = (this.sharedRetry.get(key)?.failures ?? 0) + 1;
+        const wait = Math.min(SHARED_RETRY_BASE_MS * 2 ** Math.min(failures - 1, 20), SHARED_RETRY_MAX_MS);
+        this.sharedRetry.set(key, { failures, at: Date.now() + wait });
+    }
+
+    /**
+     * Arm the next write for what still waits on a shared record without new
+     * lines to bring it: a backed-off record's retry, and a hand-off turning
+     * stale (an earlier, sooner timer may have stood in for the one
+     * `_handOff` asked for). Never sooner than a record's backoff allows.
+     * @param {RecordContext} context
+     */
+    _scheduleRetry(context) {
+        if (!this.enabled || !context) return;
+        const waiting = new Map();
+        const note = (key, due) => waiting.set(key, Math.min(waiting.get(key) ?? Infinity, due));
+        for (const tabKey of this.dirtyTabs) {
+            const key = recordKeyFor(tabKey, context);
+            if (this.sharedRetry.has(key)) note(key, this.sharedRetry.get(key).at);
+        }
+        for (const [tabKey, since] of this.unwritten) note(recordKeyFor(tabKey, context), since + STALE_HANDOFF_MS);
+        let due = Infinity;
+        for (const [key, at] of waiting) due = Math.min(due, Math.max(at, this.sharedRetry.get(key)?.at ?? 0));
+        if (due === Infinity) return;
+        this._scheduleWrite(Math.max(SHARED_RETRY_MIN_MS, due - Date.now()));
     }
 
     /**
@@ -3760,6 +3839,7 @@ class ChatHistoryPersistence {
         // working record is still unmerged, and the load that merges it is
         // what schedules the write that clears it.
         this.dirty = true;
+        const ticket = captureOwner(this);
 
         // Shared records are a merge whichever path writes them, so they need no
         // read of their own first; issued now, before the first await, which is
@@ -3771,14 +3851,24 @@ class ChatHistoryPersistence {
             if (recordKey === key) continue;
             // Another tab writes this record; this one writes its copy only on the way out.
             if (!leaving && this.writers && !this.writers.isWriter(recordKey)) continue;
+            // Backing off after a failed write, as in `flush`.
+            const retry = this.sharedRetry.get(recordKey);
+            if (sharedOnly && !leaving && retry && retry.at > Date.now()) continue;
             const incoming = {
                 tabs: Object.fromEntries(Object.entries(tabs).map(([tabKey, list]) => [tabKey, [...list]])),
                 live: liveForRecord(sessionLive, tabs),
                 decisions: this._decisionsFor(recordKey, context),
                 at: Date.now(),
             };
+            const write = updateRecord(recordKey, (stored) =>
+                mergeSharedRecord(stored, incoming, perTab, budgetFor(recordKey))
+            );
             shared.push(
-                updateRecord(recordKey, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(recordKey)))
+                (async () => {
+                    const ok = Boolean(await write);
+                    if (stillOurs(ticket)) this._noteSharedWrite(recordKey, ok);
+                    return ok;
+                })()
             );
         }
         for (const heldKey of this.heldGuildWrites.keys()) shared.push(this._writeHeldGuild(heldKey));
@@ -3786,6 +3876,8 @@ class ChatHistoryPersistence {
         // own record waits for that read, or for an explicit flush.
         const own = sharedOnly ? true : this._mergeOwnIntoStored(key, pending, perTab, sessionLive, prior, immediate);
         const results = await Promise.all([own, ...shared]);
+        // Settled: a record backing off gets its retry armed, never a zero-delay loop.
+        if (stillOurs(ticket)) this._scheduleRetry(context);
         return results.every(Boolean);
     }
 
@@ -3900,8 +3992,9 @@ class ChatHistoryPersistence {
                 if (kept.length) this.legacy[tabKey] = kept;
                 else delete this.legacy[tabKey];
                 if (!Object.keys(this.legacy).length) this.legacy = null;
-                // Held in the character's own record, which every flush writes.
+                // Held in the character's own record.
                 this.dirty = true;
+                this.ownStale = true;
                 this._scheduleWrite();
             }
         }
@@ -4061,6 +4154,8 @@ class ChatHistoryPersistence {
         this.unwritten = new Map();
         this.sharedDirtySince = new Map();
         this.writeOwed = false;
+        this.sharedRetry = new Map();
+        this.ownStale = true;
         // The split itself runs on to its end; it is storage only, and the next session must not wait on it.
         this.migration = null;
         clearLineMemos();
