@@ -264,6 +264,23 @@ describe('one writer per record', () => {
         expect(ada.persistence.unwritten.size).toBe(0);
     });
 
+    test('a character’s line does not pull a shared record’s write ahead of its 30 s', async () => {
+        const ada = await openPage('101', null, null);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            ada.persistence.record(TRADE, line('Tom', 'trade line', 1));
+            ada.persistence.record('tab2:ch:/chat_channel_types/party', line('Pal', 'party line', 2));
+            await vi.advanceTimersByTimeAsync(6000);
+            // The character's record went at 5 s; Trade waits for its own time.
+            expect(shared.db[`${BASE}_101`]).toBeDefined();
+            expect(writesTo(TRADE_KEY)).toBe(0);
+            await vi.advanceTimersByTimeAsync(25000);
+            expect(stored(TRADE_KEY, TRADE)).toEqual(['trade line']);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('without Web Locks every tab writes, as before', async () => {
         const ada = await openPage('101', null, null);
         const bob = await openPage('202', null, null);

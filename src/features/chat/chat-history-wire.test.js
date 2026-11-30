@@ -418,7 +418,9 @@ describe('lines no pane rendered', () => {
             // The rendered line's message came as data, and stays stored as data.
             expect(wireIds(TRADE_KEY, TRADE)).toEqual(['10', '11']);
             expect(tabsOf(TRADE_KEY, TRADE)).toEqual([]);
-            expect(container.querySelector('.ChatMessage_chatMessage__xyz').dataset.mwiMsgId).toBe('11');
+            expect(container.querySelector('.ChatMessage_chatMessage__xyz:not([data-mwi-wire])').dataset.mwiMsgId).toBe(
+                '11'
+            );
         }
     );
 
@@ -489,7 +491,9 @@ describe('lines no pane rendered', () => {
         expect(wireIds(TRADE_KEY, TRADE)).toEqual(['70']);
         expect(tabsOf(TRADE_KEY, TRADE)).toEqual([]);
         expect(bufferLines(container)).toHaveLength(0);
-        expect(container.querySelector('.ChatMessage_chatMessage__xyz').dataset.mwiMsgId).toBe('70');
+        expect(container.querySelector('.ChatMessage_chatMessage__xyz:not([data-mwi-wire])').dataset.mwiMsgId).toBe(
+            '70'
+        );
     });
 
     test('a rendered line with no data form is stored as markup', async () => {
@@ -523,7 +527,7 @@ describe('lines no pane rendered', () => {
         container = mountTrade([rendered(newer)]);
         await startSession(loginData({ chatHistoryByChannelMap: { trade: [newer] } }));
         expect(bufferLines(container).map((el) => el.textContent)).toEqual([expect.stringContaining('older line')]);
-        expect(container.querySelectorAll('.ChatMessage_chatMessage__xyz')).toHaveLength(1);
+        expect(container.querySelectorAll('.ChatMessage_chatMessage__xyz:not([data-mwi-wire])')).toHaveLength(1);
     });
 
     test('a switch while the first read is in flight files each backlog under its own character', async () => {

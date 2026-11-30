@@ -2391,6 +2391,10 @@ class ChatHistoryPersistence {
          * @type {Map<string, number>}
          */
         this.unwritten = new Map();
+        /** @type {Map<string, number>} When each dirty shared tab first had something to write */
+        this.sharedDirtySince = new Map();
+        /** Whether the next timer write is owed now (a lock was just granted) rather than coalescing */
+        this.writeOwed = false;
         /** @type {Promise<boolean>|null} The split of the pre-split public record this session started, if any */
         this.migration = null;
         /** Reads in a row that failed, and the earliest time a socket line may start another; see `_noteLoadFailed`. */
@@ -3256,6 +3260,15 @@ class ChatHistoryPersistence {
      * Stands down until the first read has merged — `load()` reschedules.
      */
     _scheduleWrite(delay = WRITE_DEBOUNCE_MS) {
+        // When each shared tab first had something to write; see the timer's deferral in `flush`.
+        if (this.context) {
+            const now = Date.now();
+            for (const tabKey of this.dirtyTabs) {
+                if (!this.sharedDirtySince.has(tabKey) && recordKeyFor(tabKey, this.context) !== this.context.charKey) {
+                    this.sharedDirtySince.set(tabKey, now);
+                }
+            }
+        }
         this._claimWriters();
         const due = Date.now() + delay;
         // A write already due sooner covers this one; a rendered line brings a slower socket-only write forward.
@@ -3264,7 +3277,9 @@ class ChatHistoryPersistence {
         this.writeDueAt = due;
         this.writeTimer = setTimeout(() => {
             this.writeTimer = null;
-            if (this.loaded) this.flush();
+            const owed = this.writeOwed;
+            this.writeOwed = false;
+            if (this.loaded) this.flush(false, { timer: !owed });
         }, delay);
     }
 
@@ -3299,6 +3314,26 @@ class ChatHistoryPersistence {
             const key = recordKeyFor(tabKey, context);
             if (key !== context.charKey) sharedKeys.add(key);
         }
+        // On the coalescing timer, a shared record dirty for less than its own coalescing time waits for it: a
+        // character's line, due sooner, must not pull every shared record's write forward with it.
+        const deferred = new Set();
+        let deferUntil = Infinity;
+        if (options.timer && !leaving) {
+            const nowAt = Date.now();
+            for (const key of [...sharedKeys]) {
+                let since = Infinity;
+                for (const tabKey of this.dirtyTabs) {
+                    if (recordKeyFor(tabKey, context) === key)
+                        since = Math.min(since, this.sharedDirtySince.get(tabKey) ?? 0);
+                }
+                if (nowAt - since >= SHARED_WRITE_DEBOUNCE_MS) continue;
+                sharedKeys.delete(key);
+                deferUntil = Math.min(deferUntil, since + SHARED_WRITE_DEBOUNCE_MS);
+                for (const tabKey of this.dirtyTabs) {
+                    if (recordKeyFor(tabKey, context) === key) deferred.add(tabKey);
+                }
+            }
+        }
         // Lines this tab only handed to another tab's writer: written by this tab as it leaves, or once they
         // have waited too long (see `_mayWrite`).
         const now = Date.now();
@@ -3310,8 +3345,10 @@ class ChatHistoryPersistence {
         // Cleared before the await so a line recorded while the write is in
         // flight marks the record dirty again; restored if the write fails.
         const dirtyTabs = this.dirtyTabs;
-        this.dirtyTabs = new Set();
-        this.dirty = false;
+        this.dirtyTabs = new Set(deferred);
+        this.dirty = deferred.size > 0;
+        for (const tabKey of dirtyTabs) if (!deferred.has(tabKey)) this.sharedDirtySince.delete(tabKey);
+        if (deferred.size) this._scheduleWrite(Math.max(0, deferUntil - Date.now()));
         const ticket = captureOwner(this);
 
         // The character's own record has one writer and is written whole, as it
@@ -3448,6 +3485,8 @@ class ChatHistoryPersistence {
         }
         if (!owed) return;
         this.dirty = true;
+        // Owed now, not after the coalescing time: these lines have waited on another tab already.
+        this.writeOwed = true;
         this._scheduleWrite(0);
     }
 
@@ -3975,6 +4014,8 @@ class ChatHistoryPersistence {
         this.writers?.close();
         this.writers = null;
         this.unwritten = new Map();
+        this.sharedDirtySince = new Map();
+        this.writeOwed = false;
         // The split itself runs on to its end; it is storage only, and the next session must not wait on it.
         this.migration = null;
         clearLineMemos();

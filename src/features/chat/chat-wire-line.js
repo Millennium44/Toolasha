@@ -52,6 +52,21 @@ const CHANNEL_PREFIX = '/chat_channel_types/';
  */
 export const WHISPER_CHANNEL = '/chat_channel_types/whisper';
 
+/**
+ * How the game draws a sender, as its message names it (read live on the test
+ * server 2026-11-30): `specIcon` and `icon` are chat icon hrids
+ * (`/chat_icons/holy_supporter`), drawn in that order before the name from
+ * the chat icon sprite, and `color` a name color hrid (`/name_colors/coral`),
+ * drawn as the name's `CharacterName_coral` class. No rank field was seen in a
+ * message; the rank badge on a name is Toolasha's own (`leaderboard-rank-badges.js`),
+ * which decorates every `CharacterName_name` element, a restored one included.
+ */
+const LOOK_FIELDS = [
+    ['specIcon', /^\/chat_icons\/[a-z0-9_]+$/],
+    ['icon', /^\/chat_icons\/[a-z0-9_]+$/],
+    ['color', /^\/name_colors\/[a-z0-9_]+$/],
+];
+
 /** A player name as the game allows it. */
 const PLAYER_NAME_RE = /^[A-Za-z0-9_]+$/;
 
@@ -238,6 +253,10 @@ export function wireEntryFrom(message, expectedChan) {
         links: typeof message.linksMetadata === 'string' ? message.linksMetadata : '',
         meta: typeof message.systemMetadata === 'string' ? message.systemMetadata : '',
     };
+    // How the sender is drawn, kept only as the game's own hrids, and only when present.
+    for (const [field, pattern] of LOOK_FIELDS) {
+        if (typeof message[field] === 'string' && pattern.test(message[field])) entry[field] = message[field];
+    }
     if (chan !== WHISPER_CHANNEL) return entry;
     // Both ends are needed to know whose conversation it is; a system line is never a whisper.
     const rId = Number(message.rId);
@@ -258,6 +277,8 @@ export function wireLineFrom(entry) {
     // Every other channel's line keeps exactly the string it had before whispers were kept.
     const fields = { id, chan, t, cId, sName, m, sys, links, meta };
     if (chan === WHISPER_CHANNEL) Object.assign(fields, { rId: entry.rId, rName: entry.rName });
+    // Last, and only when present: a line without them is the string it always was.
+    for (const [field] of LOOK_FIELDS) if (entry[field]) fields[field] = entry[field];
     const line = WIRE_LINE_PREFIX + JSON.stringify(fields);
     return line.length > MAX_WIRE_LINE_CHARS ? null : line;
 }
@@ -311,6 +332,9 @@ export function wireEntryOf(line) {
                 systemMetadata: parsed.meta,
                 rId: parsed.rId,
                 rName: parsed.rName,
+                specIcon: parsed.specIcon,
+                icon: parsed.icon,
+                color: parsed.color,
             }
         );
     } catch {
@@ -341,6 +365,9 @@ export function wireLineFromStored(stored) {
             systemMetadata: stored.meta,
             rId: stored.rId,
             rName: stored.rName,
+            specIcon: stored.specIcon,
+            icon: stored.icon,
+            color: stored.color,
         })
     );
 }
@@ -510,7 +537,64 @@ function appendProse(parent, text, links) {
 }
 
 /**
- * Draw a data line as a chat line.
+ * A class list naming a game class both bare and with the page's hash, so the
+ * game's styling applies and a `[class*="…"]` lookup finds it either way.
+ * @param {string} prefix - `Module_name`
+ * @param {string} [extra] - More classes
+ * @returns {string}
+ */
+function withGameClass(prefix, extra = '') {
+    const hashed = gameClass(prefix);
+    return [prefix, hashed && hashed !== prefix ? hashed : '', extra].filter(Boolean).join(' ');
+}
+
+/**
+ * The page's chat icon sprite file, read off an icon the game drew; null when
+ * none is on the page.
+ * @returns {string|null}
+ */
+function chatIconSprite() {
+    try {
+        for (const use of document.querySelectorAll('use')) {
+            const href = use.getAttribute('href') || use.getAttribute('xlink:href') || '';
+            if (href.includes('chat_icons_sprite')) return href.split('#')[0] || null;
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
+/**
+ * One chat icon as the game draws it before a name: a `CharacterName_chatIcon`
+ * box holding the sprite symbol. Null when the page shows no chat icon to take
+ * the sprite file from.
+ * @param {string} symbol - The icon's name, `holy_supporter`
+ * @returns {Element|null}
+ */
+function chatIconElement(symbol) {
+    const sprite = chatIconSprite();
+    if (!sprite || !/^[a-z0-9_]+$/.test(symbol)) return null;
+    const box = document.createElement('div');
+    box.className = withGameClass('CharacterName_chatIcon');
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('class', withGameClass('Icon_icon'));
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'chat icon');
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    const use = document.createElementNS(svgNs, 'use');
+    use.setAttribute('href', `${sprite}#${symbol}`);
+    svg.appendChild(use);
+    box.appendChild(svg);
+    return box;
+}
+
+/**
+ * Draw a data line as a chat line, the way the game draws one: its hashed
+ * classes read off the page, the sender's chat icons and name color when the
+ * line kept them.
  * @param {string} line - A data line
  * @returns {Element|null} A `ChatMessage_chatMessage` element, not yet in the document; null for anything else
  */
@@ -518,13 +602,13 @@ export function buildWireLineElement(line) {
     const entry = wireEntryOf(line);
     if (!entry) return null;
     const el = document.createElement('div');
-    el.className = 'ChatMessage_chatMessage mwi-wire-line';
+    el.className = withGameClass('ChatMessage_chatMessage', 'mwi-wire-line');
     el.dataset.mwiWire = '1';
     el.dataset.mwiMsgId = entry.id;
     el.dataset.mwiRestored = '1';
 
     const stamp = document.createElement('span');
-    stamp.className = 'ChatMessage_timestamp';
+    stamp.className = withGameClass('ChatMessage_timestamp');
     stamp.textContent = wireStampText(parseWireTime(entry.t));
     el.appendChild(stamp);
 
@@ -551,13 +635,20 @@ export function buildWireLineElement(line) {
     }
 
     const sender = document.createElement('span');
-    sender.className = 'ChatMessage_name ChatMessage_clickable';
-    const nameWrap = document.createElement('span');
-    nameWrap.className = 'CharacterName_characterName';
-    const name = document.createElement('span');
-    name.className = 'CharacterName_name';
+    sender.className = `${withGameClass('ChatMessage_name')} ${withGameClass('ChatMessage_clickable')}`;
+    const nameWrap = document.createElement('div');
+    nameWrap.className = withGameClass('CharacterName_characterName');
+    for (const hrid of [entry.specIcon, entry.icon]) {
+        const icon = hrid ? chatIconElement(hrid.split('/').pop()) : null;
+        if (icon) nameWrap.appendChild(icon);
+    }
+    const name = document.createElement('div');
+    const color = entry.color ? entry.color.split('/').pop() : null;
+    name.className = withGameClass('CharacterName_name', color ? withGameClass(`CharacterName_${color}`) : '');
     name.dataset.name = entry.sName;
-    name.textContent = entry.sName;
+    const nameText = document.createElement('span');
+    nameText.textContent = entry.sName;
+    name.appendChild(nameText);
     nameWrap.appendChild(name);
     sender.appendChild(nameWrap);
     el.appendChild(sender);

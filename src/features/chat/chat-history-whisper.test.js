@@ -100,7 +100,7 @@ vi.mock('./chat-history-writer.js', async (importOriginal) => ({
 
 import chatHistoryExtender from './chat-history-extender.js';
 import chatHistoryPersistence from './chat-history-persistence.js';
-import { parseWireTime } from './chat-wire-line.js';
+import { parseWireTime, wireEntryFrom, wireLineFrom } from './chat-wire-line.js';
 
 const BASE = 'toolasha_local_chatHistory';
 const ownKey = (id) => `${BASE}_${id}`;
@@ -252,6 +252,50 @@ describe('whispers from the socket', () => {
         expect(wireOf(ownKey('32030'), WHISPER)).toEqual([]);
         expect(tabsOf(ownKey('32030'), WHISPER)).toHaveLength(1);
         expect(tabsOf(ownKey('32030'), WHISPER)[0]).toContain('data-mwi-msg-id="2663090"');
+    });
+
+    test('a restored data line is drawn as the game draws it: chat icons, name color, hashed classes', async () => {
+        await startSession('32030');
+        wsHandlers.chat_message_received({ message: PROBE });
+        await chatHistoryPersistence.flush(true);
+        // Kept as the game's hrids, nothing more.
+        expect(wireOf(ownKey('32030'), WHISPER)[0]).toMatchObject({
+            specIcon: '/chat_icons/holy_supporter',
+            icon: '/chat_icons/salamander',
+            color: '/name_colors/coral',
+        });
+        await endSession();
+
+        const container = mountWhisper();
+        // Elsewhere on the page, a line the game drew, carrying its hashed classes and the icon sprite (live shapes).
+        document
+            .getElementById('root')
+            .insertAdjacentHTML(
+                'beforeend',
+                '<div class="ChatMessage_chatMessage__2wev4"><span class="ChatMessage_timestamp__1iRZO"></span>' +
+                    '<span class="ChatMessage_name__1W9tB ChatMessage_clickable__58ej2">' +
+                    '<div class="CharacterName_characterName__2FqyZ"><div class="CharacterName_chatIcon__22lxV">' +
+                    '<svg class="Icon_icon__2LtL_"><use href="/static/media/chat_icons_sprite.5a021815.svg#crimson_supporter"></use></svg>' +
+                    '</div><div class="CharacterName_name__1amXp CharacterName_coral__2HCZw"><span>Someone</span></div></div></span></div>'
+            );
+        await startSession('32030');
+        const [drawn] = bufferLines(container);
+        expect(drawn.className).toContain('ChatMessage_chatMessage__2wev4');
+        const icons = [...drawn.querySelectorAll('[class*="CharacterName_chatIcon__22lxV"] use')];
+        expect(icons.map((use) => use.getAttribute('href'))).toEqual([
+            '/static/media/chat_icons_sprite.5a021815.svg#holy_supporter',
+            '/static/media/chat_icons_sprite.5a021815.svg#salamander',
+        ]);
+        const name = drawn.querySelector('[class*="CharacterName_name"]');
+        expect(name.className).toContain('CharacterName_coral__2HCZw');
+        expect(name.className).toContain('CharacterName_name__1amXp');
+        expect(name.textContent).toBe('MillenniumTest');
+    });
+
+    test('a line without them keeps the data line it always had', () => {
+        const { specIcon: _s, icon: _i, color: _c, ...plain } = { ...PROBE, chan: '/chat_channel_types/trade' };
+        expect(wireLineFrom(wireEntryFrom(plain))).not.toMatch(/specIcon|"icon"|color/);
+        expect(wireLineFrom(wireEntryFrom({ ...plain, color: 'javascript:x' }))).not.toContain('color');
     });
 
     test('the Whisper tab draws a whisper recorded while it was closed, once', async () => {
