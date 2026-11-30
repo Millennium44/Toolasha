@@ -14,6 +14,14 @@ Each tab keeps the gist pieces it has already downloaded for the current revisio
 
 When 3.92.0 started valuing seal scrolls under "Include labyrinth tokens", history recorded the jump as growth. That reading is now marked and left out of the 7D change, Rate and gold sources (when it is still kept), and a later update that widens what a switch covers is marked the same way.
 
+### Lighter on the page during play
+
+Several always-on watchers now wake only for their own part of the page: the marketplace tabs (even while the marketplace is closed), the listing Next/Refresh and item-hop buttons, Bulk Sell and Overbid, and the labyrinth clear-rate badges on every room update. Net worth runs one recalculation at a time and builds its guild credit prices once per run. Some of this came from upstream Toolasha.
+
+### PFormance panel names what is slow
+
+The panel now shows a row per page watcher and per game-message handler, named after the feature behind it, splits the Equipment Watch tile's cost into its parts, and times DOM handlers one by one only when you press ⏱.
+
 ### Game updates that repeat an earlier state are no longer ignored
 
 Toolasha skipped any game update that matched one it had seen earlier in the session, so returning to a previous state (blocking a player again after an unblock, a guild sign-up redone) could leave its view stale. It now skips only an exact copy that arrives within a second.
