@@ -402,6 +402,67 @@ function syncLines(sync) {
     return lines;
 }
 
+/**
+ * The storage-health summary with names redacted and texts scrubbed.
+ * @param {Object|null} health - From the panel
+ * @returns {Object|null} Null when the caller collected none
+ */
+function safeStorageHealth(health) {
+    if (!health) return null;
+    const failures = Array.isArray(health.readFailures)
+        ? health.readFailures.map((entry) => ({
+              store: scrubErrorText(entry.store),
+              key: redactName(entry.key),
+              count: entry.count || 1,
+              lastAt: entry.lastAt ?? null,
+              error: scrubErrorText(entry.error),
+          }))
+        : null;
+    return {
+        readFailures: failures,
+        usage: Number.isFinite(health.usage) ? health.usage : null,
+        quota: Number.isFinite(health.quota) ? health.quota : null,
+        persisted: typeof health.persisted === 'boolean' ? health.persisted : null,
+        notes: (health.notes || []).map(scrubErrorText),
+    };
+}
+
+/**
+ * The storage-health section as text.
+ * @param {Object|null} health - Output of `safeStorageHealth`
+ * @returns {string[]} Lines, empty when none was collected
+ */
+function storageHealthLines(health) {
+    if (!health) return [];
+    const lines = titled('Storage health');
+    if (health.readFailures === null) {
+        lines.push('Unreadable keys: not available (the storage module is not reachable)');
+    } else if (!health.readFailures.length) {
+        lines.push('Unreadable keys this session: none');
+    } else {
+        const total = health.readFailures.reduce((sum, entry) => sum + entry.count, 0);
+        lines.push(`Unreadable keys this session: ${health.readFailures.length} (${total} failed reads)`);
+        for (const entry of health.readFailures.slice(0, 10)) {
+            lines.push(`  ${entry.store}:${entry.key} x${entry.count}  ${entry.error}`);
+        }
+        if (health.readFailures.length > 10) {
+            lines.push(`  ...and ${health.readFailures.length - 10} more (all of them are in the JSON copy)`);
+        }
+    }
+    if (health.usage !== null && health.quota) {
+        const percent = ((health.usage / health.quota) * 100).toFixed(1);
+        lines.push(`Origin usage: ${bytesText(health.usage)} of ${bytesText(health.quota)} (${percent}%)`);
+    } else if (health.usage !== null) {
+        lines.push(`Origin usage: ${bytesText(health.usage)} (quota unknown)`);
+    }
+    lines.push(
+        `Persistent storage: ${health.persisted === null ? 'unknown' : health.persisted ? 'granted' : 'not granted'}`
+    );
+    for (const note of health.notes) lines.push(`Note: ${note}`);
+    lines.push('');
+    return lines;
+}
+
 /** @param {string} title - Section title @returns {string[]} The title line and a rule */
 function titled(title) {
     return [title, '-'.repeat(60)];
@@ -512,7 +573,7 @@ function extraLines(extras) {
  * it for anyone who wants to sort it.
  *
  * @param {Object} data - `{ marks, snapshots, spans, stats, stalls, worstStallMs, panelDelays,
- *   timerCounters, leak, traffic, tabs, errors, sync, environment }`
+ *   timerCounters, leak, traffic, tabs, errors, sync, storageHealth, environment }`
  * @returns {string}
  */
 export function formatReport({
@@ -529,6 +590,7 @@ export function formatReport({
     tabs = null,
     errors = null,
     sync = null,
+    storageHealth = null,
     environment = {},
 } = {}) {
     const lines = [];
@@ -679,6 +741,7 @@ export function formatReport({
 
     lines.push(...errorLines(safeErrors(errors)));
     lines.push(...syncLines(safeSync(sync)));
+    lines.push(...storageHealthLines(safeStorageHealth(storageHealth)));
 
     if (wantsExtras) lines.push(...extraLines(extraSections({ timerCounters, leak, traffic, tabs })));
 
@@ -705,6 +768,7 @@ export function reportData({
     tabs = null,
     errors = null,
     sync = null,
+    storageHealth = null,
     environment = {},
 } = {}) {
     return {
@@ -713,6 +777,7 @@ export function reportData({
         stalls,
         ...(errors ? { errors: safeErrors(errors) } : {}),
         ...(sync ? { sync: safeSync(sync) } : {}),
+        ...(storageHealth ? { storageHealth: safeStorageHealth(storageHealth) } : {}),
         panelDelays,
         worstStallMs,
         marks: [...marks].sort((a, b) => a.at - b.at),

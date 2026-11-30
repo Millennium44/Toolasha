@@ -15,6 +15,7 @@ import {
     performanceMonitor,
     errorLog,
     syncDiagnostics,
+    storageModule,
     scriptBuildLabel,
     dataManager as bridgedDataManager,
 } from '../../utils/bundle-bridge.js';
@@ -66,6 +67,43 @@ async function collectSync() {
     } catch (error) {
         return { available: false, reason: `sync diagnostics could not be read (${error?.message || error})` };
     }
+}
+
+/**
+ * Storage health for the export: keys that failed to read this session, and the browser's own view of usage,
+ * quota and persistence. Each browser call is guarded on its own, since Firefox and Chrome differ.
+ * @returns {Promise<Object>} Never throws
+ */
+async function collectStorageHealth() {
+    const out = { readFailures: null, usage: null, quota: null, persisted: null, notes: [] };
+    try {
+        const diagnostics = storageModule()?.diagnostics?.();
+        if (diagnostics) out.readFailures = diagnostics.readFailures || [];
+        else out.notes.push('the storage module is not available');
+    } catch (error) {
+        out.notes.push(`storage diagnostics could not be read (${error?.message || error})`);
+    }
+    try {
+        if (typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function') {
+            const estimate = await navigator.storage.estimate();
+            out.usage = Number.isFinite(estimate?.usage) ? estimate.usage : null;
+            out.quota = Number.isFinite(estimate?.quota) ? estimate.quota : null;
+        } else {
+            out.notes.push('navigator.storage.estimate is not available');
+        }
+    } catch (error) {
+        out.notes.push(`storage.estimate failed (${error?.name || 'error'})`);
+    }
+    try {
+        if (typeof navigator !== 'undefined' && typeof navigator.storage?.persisted === 'function') {
+            out.persisted = await navigator.storage.persisted();
+        } else {
+            out.notes.push('navigator.storage.persisted is not available');
+        }
+    } catch (error) {
+        out.notes.push(`storage.persisted failed (${error?.name || 'error'})`);
+    }
+    return out;
 }
 
 function getPerformanceMonitor() {
@@ -1264,6 +1302,7 @@ class PFormancePanel {
             ...this._collectExtras(pm),
             errors: collectErrors(),
             sync: await collectSync(),
+            storageHealth: await collectStorageHealth(),
             environment: {
                 script: scriptBuildLabel() || 'unknown',
                 cores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 'unknown',

@@ -234,6 +234,52 @@ describe('the exported report', () => {
         expect(json.errors.entries).toBeNull();
     });
 
+    test('carries storage health: failed reads from the storage module and the browser estimate', async () => {
+        window.Toolasha.Core.storage = {
+            diagnostics: () => ({
+                readFailures: [
+                    {
+                        store: 'settings',
+                        key: 'toolasha_local_chatHistory_public',
+                        count: 7,
+                        lastAt: 1,
+                        error: 'UnknownError: x',
+                    },
+                ],
+            }),
+        };
+        const storageApi = {
+            estimate: async () => ({ usage: 1048576, quota: 104857600 }),
+            persisted: async () => true,
+        };
+        Object.defineProperty(navigator, 'storage', { value: storageApi, configurable: true });
+        try {
+            pformancePanel.initialize();
+            pformancePanel.show();
+            const { text, json } = await saved();
+            expect(text).toContain('settings:toolasha_local_chatHistory_public x7');
+            expect(text).toContain('Origin usage: 1.00 MB of 100.00 MB (1.0%)');
+            expect(json.storageHealth).toMatchObject({ usage: 1048576, quota: 104857600, persisted: true });
+            expect(json.storageHealth.readFailures[0].count).toBe(7);
+        } finally {
+            delete navigator.storage;
+        }
+    });
+
+    test('storage health survives a browser with no estimate or persisted, and no storage module', async () => {
+        Object.defineProperty(navigator, 'storage', { value: {}, configurable: true });
+        try {
+            pformancePanel.initialize();
+            pformancePanel.show();
+            const { text, json } = await saved();
+            expect(json.storageHealth.readFailures).toBeNull();
+            expect(json.storageHealth.notes.join(' ')).toContain('estimate is not available');
+            expect(text).toContain('Persistent storage: unknown');
+        } finally {
+            delete navigator.storage;
+        }
+    });
+
     test('carries the sync summary from the ui bundle, or says it is unavailable', async () => {
         window.Toolasha.UI = {
             syncDiagnostics: async () => ({

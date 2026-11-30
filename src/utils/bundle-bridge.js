@@ -69,6 +69,14 @@ export function dataManager() {
 }
 
 /**
+ * The storage module, for read-only diagnostics (`diagnostics()`).
+ * @returns {Object|null} The module, or null before Core has loaded
+ */
+export function storageModule() {
+    return toolashaRoot()?.Core?.storage || null;
+}
+
+/**
  * The performance monitor the startup timeline was recorded on.
  * @returns {Object|null} The monitor, or null before Core has loaded
  */

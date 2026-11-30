@@ -140,6 +140,9 @@ const MAX_FLUSH_ATTEMPTS = 3;
  */
 const READ_TIMEOUT_MS = 10_000;
 
+/** How many distinct unreadable keys the session keeps for the performance export */
+const READ_FAILURE_CAP = 50;
+
 /**
  * What a raced read resolves to when the timeout won.
  *
@@ -496,6 +499,12 @@ class Storage {
         this._nextOpId = 1;
         /** `store:key` → how many transactions that key has cost, for write amplification */
         this._writeCounts = new Map();
+        /**
+         * Keys whose reads failed this session (an errored request or an aborted transaction), as
+         * `store:key` → `{store, key, count, lastAt, error}`. Bounded: a key that keeps failing only raises its
+         * count, and past the cap the oldest entry makes room. Read through `diagnostics().readFailures`.
+         */
+        this._readFailures = new Map();
         /** Reads and writes slower than `SLOW_OP_THRESHOLD_MS`, newest last: what, how long, and what else was in flight */
         this._slowOps = [];
         /** The quota reading taken the first time an operation timed out */
@@ -1239,6 +1248,33 @@ class Storage {
     }
 
     /**
+     * Remember that a key could not be read, for the performance export. Never throws.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @param {*} error - The request's or transaction's error
+     * @private
+     */
+    _noteReadFailure(key, storeName, error) {
+        try {
+            const id = `${storeName}:${key}`;
+            const known = this._readFailures.get(id);
+            const text = error ? `${error.name || 'Error'}: ${error.message || ''}`.slice(0, 200) : 'unknown';
+            if (known) {
+                known.count += 1;
+                known.lastAt = Date.now();
+                known.error = text;
+                return;
+            }
+            if (this._readFailures.size >= READ_FAILURE_CAP) {
+                this._readFailures.delete(this._readFailures.keys().next().value);
+            }
+            this._readFailures.set(id, { store: storeName, key, count: 1, lastAt: Date.now(), error: text });
+        } catch {
+            // Bookkeeping for a diagnostic must never be what breaks a read
+        }
+    }
+
+    /**
      * Get a value from storage
      * @param {string} key - Storage key
      * @param {string} storeName - Object store name (default: 'settings')
@@ -1275,6 +1311,7 @@ class Storage {
 
                 request.onerror = () => {
                     console.error(`[Storage] Failed to get key ${key}:`, request.error);
+                    this._noteReadFailure(key, storeName, request.error);
                     resolve(defaultValue);
                 };
 
@@ -1284,6 +1321,7 @@ class Storage {
                 // caller hangs for the life of the page
                 transaction.onabort = () => {
                     console.warn(`[Storage] Get transaction aborted for key ${key}:`, transaction.error);
+                    this._noteReadFailure(key, storeName, transaction.error);
                     resolve(defaultValue);
                 };
             } catch (error) {
@@ -1412,6 +1450,7 @@ class Storage {
 
                 request.onerror = () => {
                     console.error(`[Storage] Failed to read key ${key}:`, request.error);
+                    this._noteReadFailure(key, storeName, request.error);
                     resolve(null);
                 };
 
@@ -1419,6 +1458,7 @@ class Storage {
                 // method exists to report, and it must not hang instead
                 transaction.onabort = () => {
                     console.warn(`[Storage] Read transaction aborted for key ${key}:`, transaction.error);
+                    this._noteReadFailure(key, storeName, transaction.error);
                     resolve(null);
                 };
             } catch (error) {
@@ -1486,6 +1526,7 @@ class Storage {
                     };
                     request.onerror = () => {
                         console.error(`[Storage] Failed to read key ${key}:`, request.error);
+                        this._noteReadFailure(key, storeName, request.error);
                         finish(null);
                     };
                 }
@@ -3861,6 +3902,7 @@ class Storage {
             dbVersion: this.dbVersion,
             reconnecting: this._reconnecting,
             lastNullReason: this._dbNulledReason,
+            readFailures: Array.from(this._readFailures.values()).map((entry) => ({ ...entry })),
             readTimeouts: this._readTimeouts,
             lastReadTimeout: this._lastReadTimeout,
             writeTimeouts: this._writeTimeouts,

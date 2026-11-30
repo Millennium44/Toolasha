@@ -562,6 +562,69 @@ describe('the script errors in the report', () => {
     });
 });
 
+describe('the storage health in the report', () => {
+    const health = {
+        readFailures: [
+            {
+                store: 'settings',
+                key: 'toolasha_local_chatHistory_public',
+                count: 300,
+                lastAt: 1,
+                error: 'UnknownError: The operation failed because the underlying storage containing the requested data could not be read',
+            },
+            { store: 'settings', key: 'toolasha_char_12345678_notes', count: 2, lastAt: 2, error: 'AbortError: x' },
+        ],
+        usage: 52 * 1048576,
+        quota: 2048 * 1048576,
+        persisted: false,
+        notes: [],
+    };
+
+    test('lists the unreadable keys with counts, the usage against the quota, and persistence', () => {
+        const text = formatReport({ storageHealth: health });
+
+        expect(text).toContain('Unreadable keys this session: 2 (302 failed reads)');
+        expect(text).toContain('settings:toolasha_local_chatHistory_public x300');
+        expect(text).toContain('could not be read');
+        expect(text).toContain('Origin usage: 52.00 MB of 2048.00 MB (2.5%)');
+        expect(text).toContain('Persistent storage: not granted');
+    });
+
+    test('masks id-like parts of a key name in both outputs', () => {
+        const both = formatReport({ storageHealth: health }) + JSON.stringify(reportData({ storageHealth: health }));
+
+        expect(both).not.toContain('12345678');
+        expect(reportData({ storageHealth: health }).storageHealth.readFailures[1].key).toBe('toolasha_char_#_notes');
+    });
+
+    test('notes what the browser could not tell, and says when the module is unreachable', () => {
+        const text = formatReport({
+            storageHealth: {
+                readFailures: null,
+                usage: null,
+                quota: null,
+                persisted: null,
+                notes: ['navigator.storage.persisted is not available'],
+            },
+        });
+
+        expect(text).toContain('Unreadable keys: not available');
+        expect(text).toContain('Persistent storage: unknown');
+        expect(text).toContain('Note: navigator.storage.persisted is not available');
+        expect(formatReport({})).not.toContain('Storage health');
+        expect(reportData({})).not.toHaveProperty('storageHealth');
+    });
+
+    test('a none-failed session says so', () => {
+        const text = formatReport({
+            storageHealth: { readFailures: [], usage: null, quota: null, persisted: true, notes: [] },
+        });
+
+        expect(text).toContain('Unreadable keys this session: none');
+        expect(text).toContain('Persistent storage: granted');
+    });
+});
+
 describe('the sync state in the report', () => {
     const sync = {
         available: true,
