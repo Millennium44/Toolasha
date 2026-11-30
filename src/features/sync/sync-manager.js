@@ -3296,7 +3296,10 @@ class SyncManager {
             const outcome = await (takingOver ? operation(token) : this._withCrossTabLock(silent, operation, token));
             // A push that went up read every store whole, so the next store that cannot be read is news again.
             // Not any success: a pull in step with the gist, or a skipped push, read nothing whole
-            if (label === 'push' && outcome?.ok && !outcome.skipped) this._toastedSilently?.delete('store-unreadable');
+            if (label === 'push' && outcome?.ok && !outcome.skipped) {
+                this._toastedSilently?.delete('store-unreadable');
+                this._toastedSilently?.delete(DAMAGED_RECORD_NOTICE);
+            }
             return outcome;
         } catch (error) {
             if (!this._stillOwns(token)) return this._supersededResult(silent, label, token);
@@ -3312,7 +3315,9 @@ class SyncManager {
                 // The other server's gist and an unclear choice of gist are the same: one sticky
                 // toast a session, for pushes and pulls alike, until the gist link changes
                 const once = ONCE_A_SESSION_KINDS.has(error.kind);
-                const repeat = error.kind === 'parse' ? `${error.kind}:${error.message}` : error.kind;
+                // A damaged record has its own key: a failed read that clears by itself must not use up the
+                // one notice of a record the player has to act on
+                const repeat = error.notice || (error.kind === 'parse' ? `${error.kind}:${error.message}` : error.kind);
                 this._toastedSilently = this._toastedSilently || new Set();
                 if (silent && once && this._toastedSilently.has(repeat)) {
                     return { ok: false, reason: error.kind };
@@ -3322,7 +3327,7 @@ class SyncManager {
                     kind: error.kind === 'rate-limit' ? 'warn' : 'error',
                     // A failure the player has to act on must not fade before
                     // they have read what to do about it
-                    duration: ACTIONABLE_KINDS.has(error.kind) ? 0 : undefined,
+                    duration: ACTIONABLE_KINDS.has(error.kind) || error.actionable ? 0 : undefined,
                 });
             } else {
                 console.error(`[Sync] ${label} failed:`, error);
@@ -3369,6 +3374,9 @@ const REMEDIES = {
 // A store that cannot be read whole (`store-unreadable`) is usually one that stays slow or wedged, and fails
 // every interval the same way until it recovers or the page reloads; said once, and again after a sync succeeds
 const ONCE_A_SESSION_KINDS = new Set(['parse', 'ambiguous', 'wrong-server', 'store-unreadable']);
+
+/** The once-a-session notice key of a sync record damaged on disk, apart from a read that failed for now */
+const DAMAGED_RECORD_NOTICE = 'store-unreadable:damaged';
 
 /** Failures the player has to do something about, so their toast stays up */
 const ACTIONABLE_KINDS = new Set(Object.keys(REMEDIES));
@@ -3525,12 +3533,15 @@ function bookkeepingUnreadable(key) {
         );
     }
     const remedy = unlinkRewritesKey(key)
-        ? ' "Unlink gist" in Settings → Cross-Device Sync rewrites it.'
+        ? ' "Unlink gist" in Settings → Cross-Device Sync rewrites it; changes made on this device since the ' +
+          "last sync may then take the gist's copy."
         : ' Settings → Diagnostics names it.';
     return new GistError(
         'store-unreadable',
         `This device's sync record "${key}" is damaged and cannot be read, so nothing was synced or ` +
-            `changed. The gist's copy is untouched.${remedy}`
+            `changed. The gist's copy is untouched.${remedy}`,
+        // Its own once-a-session notice, and one that stays up until read: only the player can clear it
+        { notice: DAMAGED_RECORD_NOTICE, actionable: true }
     );
 }
 

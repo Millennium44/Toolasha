@@ -217,9 +217,11 @@ const gist = vi.hoisted(() => ({
 }));
 
 class FakeGistError extends Error {
-    constructor(kind, message) {
+    // As the real one: extra context lands on the error
+    constructor(kind, message, details = {}) {
         super(message);
         this.kind = kind;
+        Object.assign(this, details);
     }
 }
 
@@ -3904,6 +3906,24 @@ describe('a sync record that cannot be read', () => {
         expect(stored.map.toolasha_sync_lastSyncedAt).toBe('2026-01-01T00:00:00.000Z');
         expect(toasts.at(-1).message).toContain('damaged');
         expect(toasts.at(-1).message).toContain('Unlink gist');
+        // What Unlink costs, said beside it, and a notice that stays up until read
+        expect(toasts.at(-1).message).toContain("may then take the gist's copy");
+        expect(toasts.at(-1).duration).toBe(0);
+    });
+
+    test('a read that failed for now does not use up the one notice of a damaged record', async () => {
+        stored.unreadable.add(BASELINE);
+        await syncManager.pull({ silent: true, startup: true });
+        expect(toasts).toHaveLength(1);
+        expect(toasts[0].message).toContain('tries again');
+
+        // Now found damaged: an automatic sync still says so, once
+        stored.damaged.push(BASELINE);
+        await syncManager.pull({ silent: true, startup: true });
+        expect(toasts).toHaveLength(2);
+        expect(toasts[1].message).toContain('damaged');
+        await syncManager.pull({ silent: true, startup: true });
+        expect(toasts).toHaveLength(2);
     });
 
     test('a baseline read that failed for now stops the pull too, and says it tries again', async () => {
