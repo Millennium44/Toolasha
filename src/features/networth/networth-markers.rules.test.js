@@ -273,6 +273,25 @@ describe('a reading merged in between a widening marker and the reading it was m
         expect(stepsAfter(history, 0).step).toBe(100_000_000);
     });
 
+    test('a later marker of the change that could not separate a step does not take the step away', () => {
+        const B = 1_000_000_000;
+        const unseparated = {
+            changes: [{ id: LAB_RULE, from: 0, to: 1, prevT: 3_000 }],
+            step: null,
+            stepCounted: null,
+            unseparated: [LAB_RULE],
+            raw: 5_000_000,
+        };
+        const history = [
+            { t: 1_000, total: B, nonExcluded: B },
+            { t: 2_000, total: B, nonExcluded: B },
+            { t: 3_000, total: B + 100_000_000, nonExcluded: B + 100_000_000, marker: coverage(100_000_000, 1_000) },
+            { t: 4_000, total: B + 105_000_000, nonExcluded: B + 105_000_000, marker: unseparated },
+        ];
+        expect(stepsAfter(history, 0).step).toBe(100_000_000);
+        expect(withoutSteps(history).map((p) => p.total)).toEqual([B, B, B, B + 5_000_000]);
+    });
+
     test('with the change marked where nothing lies between, it counts there and only there', () => {
         const history = [
             { t: 1_000, total: 1_000 },

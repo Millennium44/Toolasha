@@ -666,7 +666,11 @@ export function countedShares(history) {
     const placed = new Set();
     for (const point of marked) {
         for (const change of point.marker.changes || []) {
-            if (ruleOf(change.id) !== null && !intervened(change, point.t)) placed.add(changeKey(change));
+            // Only with a separated share: a marker that could not measure the step (no item map of the reading
+            // before) holds nothing that could take over another's
+            if (ruleOf(change.id) !== null && Number.isFinite(change.step) && !intervened(change, point.t)) {
+                placed.add(changeKey(change));
+            }
         }
     }
     /** Change key to the point that last counted it, and that change's share there */
