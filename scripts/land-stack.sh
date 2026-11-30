@@ -328,12 +328,65 @@ unresolved_threads() { # <pr>
     echo "${counts%% *}"
 }
 
+# A Dependabot PR that touches only package.json / package-lock.json never gets a Codex review. It passes
+# check_codex without --reviewed, still needing every review thread resolved; anything else it changes
+# (workflows, source) still needs --reviewed.
+is_dependabot_lockfile_only() { # <pr>
+    local n="$1" login count paths
+    login="$(gh pr view "$n" --json author --jq '.author.login' 2>/dev/null)" || return 1
+    case "$login" in app/dependabot | dependabot | 'dependabot[bot]') ;; *) return 1 ;; esac
+    count="$(gh pr view "$n" --json changedFiles --jq '.changedFiles' 2>/dev/null)" || return 1
+    paths="$(gh pr view "$n" --json files --jq '.files[].path' 2>/dev/null)" || return 1
+    [ -n "$paths" ] || return 1
+    # gh lists at most 100 files: the count must match what it listed, and every one must be a manifest
+    [ "$count" = "$(printf '%s\n' "$paths" | grep -c .)" ] || return 1
+    ! printf '%s\n' "$paths" | grep -qvE '^(package\.json|package-lock\.json)$'
+}
+
+# Reads a Dependabot PR body on stdin and prints the bumped package names, one per line
+# (table rows of the form: | [pkg](url) | `old` | `new` |, or an "Updates `pkg` from x to y" line).
+dependabot_bumped_packages() {
+    sed -n -E -e 's/^\| \[([^]]+)\]\([^)]*\) \| `[^`]*` \| `[^`]*` \|.*$/\1/p' \
+        -e 's/^Updates `([^`]+)` from .*$/\1/p' | sort -u
+}
+
+# Reads package names on stdin and says which reach players: imported from non-test src/, or named in a
+# @require of userscript-header.txt (both read from origin/main in the integration worktree).
+report_player_reach() { # <pr>
+    local n="$1" pkg any=0 hit reach=()
+    while IFS= read -r pkg; do
+        [ -n "$pkg" ] || continue
+        any=1
+        hit="$(git -C "$INTEG" grep -l -F -e "from '$pkg'" -e "from \"$pkg\"" -e "from '$pkg/" -e "from \"$pkg/" \
+            origin/main -- src ':!*.test.js' 2>/dev/null | head -1 || true)"
+        if [ -n "$hit" ]; then
+            reach+=("$pkg (imported from src)")
+        elif git -C "$INTEG" show origin/main:userscript-header.txt 2>/dev/null | grep -qF "/npm/$pkg@"; then
+            reach+=("$pkg (@require in userscript-header.txt)")
+        fi
+    done
+    if [ "$any" -eq 0 ]; then
+        echo "PR #$n: no bump table in the PR body; check by hand whether a bumped package reaches players"
+    elif [ "${#reach[@]}" -eq 0 ]; then
+        echo "PR #$n: no bumped package is imported from src/ or named in a @require (tooling only)"
+    else
+        echo "PR #$n: bumped packages that reach players: ${reach[*]}"
+    fi
+}
+
 check_codex() { # <pr>
     local n="$1" line sha flag threads total own counts head="${HEAD_SHA[$n]}"
     if [ -n "${REVIEWED_BY_HAND[$n]:-}" ]; then
         threads="$(unresolved_threads "$n")"
         [ "$threads" = "0" ] || die "PR #$n: $threads unresolved review thread(s)"
         echo "PR #$n: Codex check SKIPPED (--reviewed: head checked by hand, maintainer approved); no unresolved threads"
+        return
+    fi
+    if is_dependabot_lockfile_only "$n"; then
+        threads="$(unresolved_threads "$n")"
+        [ "$threads" = "0" ] || die "PR #$n: $threads unresolved review thread(s)"
+        echo "PR #$n: Codex check SKIPPED (Dependabot, lockfile-only); no unresolved threads"
+        gh pr view "$n" --json body --jq '.body' | dependabot_bumped_packages | report_player_reach "$n"
         return
     fi
     line="$(codex_review_state "$n")" || die "PR #$n: no Codex review summary (codex-review-state:v1) found"
