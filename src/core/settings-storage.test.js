@@ -3159,6 +3159,40 @@ describe('a settings map that cannot be read', () => {
         }
     });
 
+    test('a retry left from a character switched away from does not keep the next character save from retrying', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            // First character: a refused save schedules its retry
+            await config.loadSettings();
+            unreadable.add(MAP);
+            config.setSetting('xpTracker', defaults.xpTracker.isTrue);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(config._saveRetryTimer).toBeTruthy();
+
+            // A switch (a new load) before that retry fires, then this character's save is refused too
+            unreadable.clear();
+            await config.loadSettings();
+            expect(config.characterSettingsLoaded).toBe(true);
+            unreadable.add(MAP);
+            config.setSetting('chatCommands', !real.chatCommands.isTrue);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(config._dirtyKeys.has('chatCommands')).toBe(true);
+
+            // Readable again: this character's edit lands with no further edit behind it
+            unreadable.clear();
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(stored.get(`json:${MAP}`).chatCommands.isTrue).toBe(!real.chatCommands.isTrue);
+            expect(config._dirtyKeys.size).toBe(0);
+        } finally {
+            clearTimeout(config._saveRetryTimer);
+            config._saveRetryTimer = null;
+            config._saveRetryDelay = 0;
+            vi.useRealTimers();
+            warn.mockRestore();
+        }
+    });
+
     test('damaged after a working load: the real map in hand is written, other stamps kept', async () => {
         damage(MAP);
         const inHand = moved();

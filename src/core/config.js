@@ -901,7 +901,16 @@ class Config {
      * @private
      */
     _scheduleSaveRetry(generation) {
-        if (typeof setTimeout !== 'function' || this._saveRetryTimer) return;
+        if (typeof setTimeout !== 'function') return;
+        if (this._saveRetryTimer) {
+            // A pending retry for this character already covers it; one left from a character since switched
+            // away from would stand down when it fires, so it must not keep this character's retry out
+            if (this._saveRetryGeneration === generation) return;
+            clearTimeout(this._saveRetryTimer);
+            this._saveRetryTimer = null;
+            this._saveRetryDelay = 0;
+        }
+        this._saveRetryGeneration = generation;
         this._saveRetryDelay = Math.min(Math.max((this._saveRetryDelay || 0) * 2, 2000), 60_000);
         this._saveRetryTimer = setTimeout(() => {
             this._saveRetryTimer = null;
