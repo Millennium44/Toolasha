@@ -152,6 +152,87 @@ const READ_FAILURE_CAP = 50;
 const READ_WEDGED = Symbol('storage-read-wedged');
 
 /**
+ * A value written at or above this size is noted once per key per session (`largeWrites` in `diagnostics()`, and
+ * a console warning), so a record that later turns out damaged on disk can be named with the size it was written
+ * at. Firefox keeps large values in files of their own, and losing one of those files is what makes a record
+ * unreadable (`NotReadableError`).
+ */
+const LARGE_WRITE_BYTES = 1024 * 1024;
+
+/** How many values a size estimate walks before it settles for what it has counted */
+const SIZE_WALK_BUDGET = 20_000;
+
+/** The same walk once a value is known to be large, logged once per key, so it may look further */
+const SIZE_WALK_FULL_BUDGET = 500_000;
+
+/** How many large-write notes the session keeps */
+const LARGE_WRITE_CAP = 50;
+
+/** Keys per transaction while a store that could not be read whole is read key by key */
+const SCAN_BATCH = 50;
+
+/**
+ * The approximate stored size of a value, by walking it: a string counts its length, a number 8, anything else a
+ * little. Stops once `limit` is passed or `budget` values have been visited, so a write never pays for walking a
+ * huge record in full. Never throws.
+ * @param {*} value - The value being written
+ * @param {number} limit - Stop counting once past this many bytes
+ * @param {number} budget - Most values to visit
+ * @returns {{bytes: number, complete: boolean}} The count, and whether the whole value was walked
+ */
+export function approximateBytes(value, limit, budget) {
+    let bytes = 0;
+    let visited = 0;
+    const stack = [value];
+    try {
+        while (stack.length > 0) {
+            if (bytes > limit || visited >= budget) return { bytes, complete: false };
+            const next = stack.pop();
+            visited += 1;
+            if (typeof next === 'string') bytes += next.length;
+            else if (typeof next === 'number') bytes += 8;
+            else if (next && typeof next === 'object') {
+                if (ArrayBuffer.isView(next) || next instanceof ArrayBuffer) bytes += next.byteLength;
+                else if (Array.isArray(next)) {
+                    for (const item of next) stack.push(item);
+                } else {
+                    for (const [field, item] of Object.entries(next)) {
+                        bytes += field.length;
+                        stack.push(item);
+                    }
+                }
+            } else bytes += 4;
+        }
+    } catch {
+        return { bytes, complete: false };
+    }
+    return { bytes, complete: true };
+}
+
+/**
+ * Whether a read's error says the record itself is gone from disk, rather than the read being cut short.
+ * `NotReadableError` is what Firefox answers when the file holding a large value is missing; an abort, a timeout or
+ * a closed connection says nothing about the record.
+ * @param {*} error - The request's or transaction's error
+ * @returns {boolean} True for a damaged record
+ */
+function isDamagedRecordError(error) {
+    if (error?.name === 'NotReadableError') return true;
+    // Firefox's own wording for it, in case a build reports it under another name
+    return /underlying storage containing the requested data could not be read/i.test(String(error?.message || ''));
+}
+
+/**
+ * An error as one short line.
+ * @param {*} error - Any error
+ * @returns {string} `Name: message`, at most 200 characters
+ */
+function errorText(error) {
+    if (!error) return 'unknown error';
+    return `${error.name || 'Error'}: ${error.message || ''}`.slice(0, 200);
+}
+
+/**
  * Whether opening a transaction failed because the connection is gone, rather
  * than because the read itself cannot be made.
  *
@@ -505,6 +586,17 @@ class Storage {
          * count, and past the cap the oldest entry makes room. Read through `diagnostics().readFailures`.
          */
         this._readFailures = new Map();
+        /**
+         * Records whose own read failed this session with `NotReadableError`: the value is gone from disk, not
+         * merely slow. `store:key` → `{store, key, error, at, writtenBytes}`. Only a read of that key alone (its own
+         * transaction) flags one, since every other read batched with a damaged record aborts beside it. A key
+         * leaves the map when it is read, written or deleted successfully. Read through `damagedRecords()`.
+         */
+        this._damagedRecords = new Map();
+        /** @type {Set<Function>} Told once for each newly damaged record */
+        this._damagedListeners = new Set();
+        /** `store:key` → `{store, key, bytes, complete, at}`: values written at `LARGE_WRITE_BYTES` or more, once each */
+        this._largeWrites = new Map();
         /** Reads and writes slower than `SLOW_OP_THRESHOLD_MS`, newest last: what, how long, and what else was in flight */
         this._slowOps = [];
         /** The quota reading taken the first time an operation timed out */
@@ -1306,12 +1398,14 @@ class Storage {
                 const request = store.get(key);
 
                 request.onsuccess = () => {
+                    this._noteReadable(key, storeName);
                     resolve(request.result != null ? request.result : defaultValue);
                 };
 
                 request.onerror = () => {
                     console.error(`[Storage] Failed to get key ${key}:`, request.error);
                     this._noteReadFailure(key, storeName, request.error);
+                    this._noteDamagedRead(key, storeName, request.error);
                     resolve(defaultValue);
                 };
 
@@ -1322,6 +1416,8 @@ class Storage {
                 transaction.onabort = () => {
                     console.warn(`[Storage] Get transaction aborted for key ${key}:`, transaction.error);
                     this._noteReadFailure(key, storeName, transaction.error);
+                    // This key's own transaction: an abort for a damaged record is still this record's
+                    this._noteDamagedRead(key, storeName, transaction.error);
                     resolve(defaultValue);
                 };
             } catch (error) {
@@ -1445,12 +1541,14 @@ class Storage {
 
                 request.onsuccess = () => {
                     const value = request.result;
+                    this._noteReadable(key, storeName);
                     resolve(value != null ? { found: true, value } : { found: false, value: null });
                 };
 
                 request.onerror = () => {
                     console.error(`[Storage] Failed to read key ${key}:`, request.error);
                     this._noteReadFailure(key, storeName, request.error);
+                    this._noteDamagedRead(key, storeName, request.error);
                     resolve(null);
                 };
 
@@ -1459,6 +1557,7 @@ class Storage {
                 transaction.onabort = () => {
                     console.warn(`[Storage] Read transaction aborted for key ${key}:`, transaction.error);
                     this._noteReadFailure(key, storeName, transaction.error);
+                    this._noteDamagedRead(key, storeName, transaction.error);
                     resolve(null);
                 };
             } catch (error) {
@@ -1697,6 +1796,7 @@ class Storage {
                 const transaction = this.db.transaction([storeName], 'readwrite');
                 const store = transaction.objectStore(storeName);
                 const put = (next) => {
+                    if (next !== FOLD_DELETE) this._noteLargeWrite(key, storeName, next);
                     const request = next === FOLD_DELETE ? store.delete(key) : store.put(next, key);
 
                     // Not settled here: a request that succeeds can still be lost
@@ -1726,6 +1826,8 @@ class Storage {
                 transaction.oncomplete = () => {
                     this._noteWriteCommitted(failuresAtStart);
                     this._announceCommit(storeName, [key]);
+                    // Written over (or deleted): whatever was damaged on disk is not what the key holds now
+                    this._noteReadable(key, storeName);
                     settle(true, null);
                 };
                 transaction.onerror = () => {
@@ -1848,6 +1950,7 @@ class Storage {
                         unchanged = { written: false, value: read.result };
                         return;
                     }
+                    this._noteLargeWrite(key, storeName, next);
                     const write = store.put(next, key);
                     // Not settled here: a request that succeeds can still be lost
                     // to a transaction that aborts or fails at commit, and a caller
@@ -2577,6 +2680,7 @@ class Storage {
                     // Deleting is the one operation that makes "storage is full"
                     // untrue, so it is where standing-down recorders are let up
                     this.clearQuotaState();
+                    this._noteReadable(key, storeName);
                     resolve(true);
                 };
 
@@ -2902,8 +3006,10 @@ class Storage {
                 const values = {};
 
                 const put = (key, value) => {
+                    if (value !== FOLD_DELETE) this._noteLargeWrite(key, storeName, value);
                     const request = value === FOLD_DELETE ? store.delete(key) : store.put(value, key);
                     request.onsuccess = () => {
+                        this._noteReadable(key, storeName);
                         written.push(key);
                         values[key] = value;
                     };
@@ -3889,6 +3995,250 @@ class Storage {
      * failed to come back? See `_timeoutEvents` in the constructor.
      * @returns {Object}
      */
+    /**
+     * Remember a record whose own read failed with `NotReadableError`, and tell the listeners once. Never throws.
+     *
+     * Called only from reads of that one key in a transaction of its own (`get`, `tryGet`, the key-by-key scan),
+     * since a read batched with a damaged record aborts beside it and is not itself damaged.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @param {*} error - The request's or transaction's error
+     * @private
+     */
+    _noteDamagedRead(key, storeName, error) {
+        try {
+            if (!isDamagedRecordError(error)) return;
+            const id = `${storeName}:${key}`;
+            if (this._damagedRecords.has(id)) return;
+            const entry = {
+                store: storeName,
+                key,
+                error: errorText(error),
+                at: Date.now(),
+                writtenBytes: this._largeWrites.get(id)?.bytes ?? null,
+            };
+            this._damagedRecords.set(id, entry);
+            console.error(`[Storage] Saved record ${key} in ${storeName} is damaged and cannot be read:`, entry.error);
+            for (const listener of [...this._damagedListeners]) {
+                try {
+                    listener({ ...entry });
+                } catch (listenerError) {
+                    console.error('[Storage] A damaged-record listener failed:', listenerError);
+                }
+            }
+        } catch {
+            // Bookkeeping for a diagnostic must never be what breaks a read
+        }
+    }
+
+    /**
+     * Forget a damaged record once its key has been read, written or deleted successfully.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @private
+     */
+    _noteReadable(key, storeName) {
+        if (this._damagedRecords.size === 0) return;
+        this._damagedRecords.delete(`${storeName}:${key}`);
+    }
+
+    /**
+     * Note a value written at `LARGE_WRITE_BYTES` or more, once per key per session. Never throws.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @param {*} value - What is being written
+     * @private
+     */
+    _noteLargeWrite(key, storeName, value) {
+        try {
+            const id = `${storeName}:${key}`;
+            if (this._largeWrites.has(id)) return;
+            if (approximateBytes(value, LARGE_WRITE_BYTES, SIZE_WALK_BUDGET).bytes < LARGE_WRITE_BYTES) return;
+            const size = approximateBytes(value, Infinity, SIZE_WALK_FULL_BUDGET);
+            if (this._largeWrites.size >= LARGE_WRITE_CAP) {
+                this._largeWrites.delete(this._largeWrites.keys().next().value);
+            }
+            this._largeWrites.set(id, {
+                store: storeName,
+                key,
+                bytes: size.bytes,
+                complete: size.complete,
+                at: Date.now(),
+            });
+            const mb = (size.bytes / (1024 * 1024)).toFixed(1);
+            console.warn(
+                `[Storage] Large value written: ${key} in ${storeName}, about ${mb} MB${size.complete ? '' : ' or more'}`
+            );
+        } catch {
+            // A size note must never be what breaks a write
+        }
+    }
+
+    /**
+     * Records found damaged this session (their own read failed with `NotReadableError`), oldest first.
+     * @returns {Array<{store: string, key: string, error: string, at: number, writtenBytes: number|null}>} Copies
+     */
+    damagedRecords() {
+        return Array.from(this._damagedRecords.values()).map((entry) => ({ ...entry }));
+    }
+
+    /**
+     * Be told each time a record is newly found damaged.
+     * @param {Function} listener - Called with `{store, key, error, at, writtenBytes}`
+     * @returns {Function} Unsubscribe
+     */
+    onDamagedRecord(listener) {
+        if (typeof listener !== 'function') return () => {};
+        this._damagedListeners.add(listener);
+        return () => this._damagedListeners.delete(listener);
+    }
+
+    /**
+     * Values written at `LARGE_WRITE_BYTES` or more this session, one per key.
+     * @returns {Array<{store: string, key: string, bytes: number, complete: boolean, at: number}>} Copies
+     */
+    largeWrites() {
+        return Array.from(this._largeWrites.values()).map((entry) => ({ ...entry }));
+    }
+
+    /**
+     * Read a store that could not be read whole, key by key, and say which records are damaged.
+     *
+     * One damaged record (`NotReadableError`) fails every read batched with it, the whole-store cursor included.
+     * This lists the keys, reads them in batches, re-reads each key of a failed batch alone to find the record
+     * whose own read fails, and then reads every other key in one transaction, so the rows are one consistent
+     * picture of the store less the damaged records.
+     *
+     * Only a damaged record is ever left out. Any other failure — the keys could not be listed, a lone read timed
+     * out or aborted, the final read failed — answers `ok: false`, because a store with rows silently missing is
+     * exactly what a whole-store reader must never be handed.
+     * @param {string} storeName - Object store name
+     * @returns {Promise<{ok: true, rows: Object, damaged: Array<string>}|{ok: false, error: string}>} The rows less
+     *   the damaged records, and those records' keys
+     */
+    async readStoreKeyByKey(storeName = 'settings') {
+        if (!this.db && !(await this._awaitConnection())) {
+            return { ok: false, error: 'database not available' };
+        }
+        const keys = await this.tryGetAllKeys(storeName);
+        if (!Array.isArray(keys)) return { ok: false, error: 'the keys could not be listed' };
+
+        const damaged = [];
+        for (let index = 0; index < keys.length; index += SCAN_BATCH) {
+            const chunk = keys.slice(index, index + SCAN_BATCH);
+            const batch = await this.tryGetMany(chunk, storeName);
+            if (batch instanceof Map) continue;
+            for (const key of chunk) {
+                const read = await this._guardedRead(
+                    'probe',
+                    key,
+                    storeName,
+                    { ok: false, error: { name: 'TimeoutError', message: 'read timed out' } },
+                    () => this._runProbe(key, storeName)
+                );
+                if (read?.ok) continue;
+                if (isDamagedRecordError(read?.error)) {
+                    damaged.push(key);
+                    continue;
+                }
+                return { ok: false, error: `${key} could not be read: ${errorText(read?.error)}` };
+            }
+        }
+
+        const skip = new Set(damaged);
+        const whole = await this._guardedRead(
+            'readAllExcept',
+            storeName,
+            storeName,
+            { ok: false, error: 'read timed out' },
+            () => this._runReadAllExcept(storeName, skip)
+        );
+        if (!whole?.ok) return { ok: false, error: whole?.error || 'read failed' };
+        // A record of this store that read this time is not damaged any more
+        for (const [id, entry] of [...this._damagedRecords]) {
+            if (entry.store === storeName && !skip.has(entry.key)) this._damagedRecords.delete(id);
+        }
+        return { ok: true, rows: whole.rows, damaged };
+    }
+
+    /**
+     * One key read alone, answering the error rather than folding it into null.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @returns {Promise<{ok: true, found: boolean, value: *}|{ok: false, error: *}>} The read
+     * @private
+     */
+    _runProbe(key, storeName) {
+        return new Promise((resolve) => {
+            let settled = false;
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                resolve(value);
+            };
+            try {
+                const transaction = this.db.transaction([storeName], 'readonly');
+                const request = transaction.objectStore(storeName).get(key);
+                request.onsuccess = () => {
+                    this._noteReadable(key, storeName);
+                    finish({ ok: true, found: request.result != null, value: request.result });
+                };
+                request.onerror = () => {
+                    this._noteDamagedRead(key, storeName, request.error);
+                    finish({ ok: false, error: request.error });
+                };
+                transaction.onabort = () => {
+                    this._noteDamagedRead(key, storeName, transaction.error);
+                    finish({ ok: false, error: transaction.error });
+                };
+            } catch (error) {
+                finish(isConnectionGone(error) ? READ_WEDGED : { ok: false, error });
+            }
+        });
+    }
+
+    /**
+     * Every key of a store but `skip`, listed and read in one transaction.
+     * @param {string} storeName - Object store name
+     * @param {Set<*>} skip - Keys left unread
+     * @returns {Promise<{ok: true, rows: Object}|{ok: false, error: string}>} The rows
+     * @private
+     */
+    _runReadAllExcept(storeName, skip) {
+        return new Promise((resolve) => {
+            let settled = false;
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                resolve(value);
+            };
+            try {
+                const transaction = this.db.transaction([storeName], 'readonly');
+                const store = transaction.objectStore(storeName);
+                const rows = {};
+                const listing = store.getAllKeys();
+                listing.onsuccess = () => {
+                    const keys = (listing.result || []).filter((key) => !skip.has(key));
+                    const pending = { count: keys.length };
+                    if (pending.count === 0) finish({ ok: true, rows });
+                    for (const key of keys) {
+                        const request = store.get(key);
+                        request.onsuccess = () => {
+                            if (request.result !== undefined) rows[key] = request.result;
+                            pending.count -= 1;
+                            if (pending.count === 0) finish({ ok: true, rows });
+                        };
+                        request.onerror = () => finish({ ok: false, error: `${key}: ${errorText(request.error)}` });
+                    }
+                };
+                listing.onerror = () => finish({ ok: false, error: errorText(listing.error) });
+                transaction.onabort = () => finish({ ok: false, error: errorText(transaction.error) });
+            } catch (error) {
+                finish(isConnectionGone(error) ? READ_WEDGED : { ok: false, error: errorText(error) });
+            }
+        });
+    }
+
     diagnostics() {
         const now = Date.now();
         const writeRates = Array.from(this._writeCounts.entries())
@@ -3898,6 +4248,8 @@ class Storage {
         return {
             dbExists: this.db !== null,
             available: this.available,
+            damagedRecords: this.damagedRecords(),
+            largeWrites: this.largeWrites(),
             dbName: this.dbName,
             dbVersion: this.dbVersion,
             reconnecting: this._reconnecting,

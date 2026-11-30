@@ -525,11 +525,72 @@ async function readWholeStore(storeName) {
     const read = await storage.getAllChecked(storeName);
     if (read?.ok && read.rows && typeof read.rows === 'object') return read.rows;
     console.warn(`[Sync] The ${storeName} store could not be read whole:`, read?.error || 'unknown error');
+    // One record damaged on disk fails every read of the store. Read it key by key: when the only records left
+    // out are damaged ones no payload carries (device-local, another script's), the rows are exactly what a whole
+    // read would have handed this caller once filtered, so the sync goes on without them. Any other failure, or a
+    // damaged record a payload does carry, still stops it: a carried key missing from the read would go up as
+    // deleted and be taken off every other device
+    // Only for a failure that says a record is damaged: an abort, a timeout or a closed connection stops the sync as
+    // it always has, rather than being retried around
+    const damageShaped = DAMAGED_READ_ERROR.test(String(read?.error || ''));
+    const scan =
+        damageShaped && typeof storage.readStoreKeyByKey === 'function'
+            ? await storage.readStoreKeyByKey(storeName)
+            : null;
+    if (scan?.ok && scan.rows && typeof scan.rows === 'object') {
+        const damaged = Array.isArray(scan.damaged) ? scan.damaged : [];
+        const carried = damaged.filter((key) => !damagedRecordIsSkippable(storeName, key));
+        if (carried.length === 0) {
+            noteSkippedDamaged(storeName, damaged);
+            return scan.rows;
+        }
+        console.warn(`[Sync] Damaged record(s) a sync carries, in ${storeName}:`, carried.join(', '));
+        throw new GistError(
+            'store-unreadable',
+            `A saved record on this device (${carried[0]}${carried.length > 1 ? ` and ${carried.length - 1} more` : ''}) ` +
+                "is damaged and cannot be read, so nothing was synced: syncing without it could remove it from the gist. The gist's copy " +
+                'is untouched. Settings \u2192 Diagnostics names it.'
+        );
+    }
     throw new GistError(
         'store-unreadable',
         `This device's ${storeName} data could not be read in full, so nothing was synced. Sync tries again ` +
             'later; reload the page if it keeps happening.'
     );
+}
+
+/**
+ * Whether a damaged record can be left out of a sync's read of its store.
+ *
+ * Only a key no payload carries (`payloadCarriesKey`): device-local bookkeeping, another script's records, what the
+ * backup filter strips. A key-migration record is read from this device's store by a pull even though it never
+ * travels, so it is never skipped either.
+ * @param {string} storeName - Object store
+ * @param {string} key - The damaged record's key
+ * @returns {boolean} True when leaving it out changes nothing a sync sends or weighs
+ */
+function damagedRecordIsSkippable(storeName, key) {
+    return !payloadCarriesKey(storeName, key) && !String(key).startsWith(MIGRATION_RECORD_PREFIX);
+}
+
+/** A whole-store read's error that says a record is gone from disk (Firefox's `NotReadableError`, or its wording) */
+const DAMAGED_READ_ERROR = /NotReadableError|underlying storage containing the requested data could not be read/i;
+
+/** Damaged records already logged as left out of a sync read, `store:key`, so each is said once a page */
+const skippedDamagedLogged = new Set();
+
+/**
+ * Log, once per record per page, that a sync went on without a damaged record.
+ * @param {string} storeName - Object store
+ * @param {Array<string>} keys - The damaged records left out
+ */
+function noteSkippedDamaged(storeName, keys) {
+    for (const key of keys) {
+        const id = `${storeName}:${key}`;
+        if (skippedDamagedLogged.has(id)) continue;
+        skippedDamagedLogged.add(id);
+        console.warn(`[Sync] Left a damaged device-local record out of the ${storeName} read: ${key}`);
+    }
 }
 
 /**
@@ -559,6 +620,7 @@ export async function retryPendingDisplacedDeletes() {
 /** Test-only: forget the last logged "left out" summary. */
 export function resetLeftOutLogForTests() {
     lastLeftOutSummary = null;
+    skippedDamagedLogged.clear();
     pendingDisplacedDeletes.clear();
 }
 

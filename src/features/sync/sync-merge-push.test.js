@@ -63,7 +63,18 @@ vi.mock('../../core/storage.js', () => {
             // real store does (`world.shortRead`: the store, and how many rows in key order it got through)
             async getAllChecked(name) {
                 if (world.shortRead?.store === name) return { ok: false, error: 'AbortError: transaction aborted' };
+                // One record gone from disk fails the whole-store read, as Firefox's does
+                if (world.damaged?.store === name) return { ok: false, error: 'NotReadableError' };
                 return { ok: true, rows: await this.getAll(name) };
+            },
+            // The key-by-key read: everything but the damaged record, or a failure that names no record
+            async readStoreKeyByKey(name) {
+                world.scans = (world.scans || 0) + 1;
+                if (world.scanFails) return { ok: false, error: 'AbortError: read timed out' };
+                const rows = structuredClone(store(name));
+                if (world.damaged?.store !== name) return { ok: true, rows, damaged: [] };
+                delete rows[world.damaged.key];
+                return { ok: true, rows, damaged: [world.damaged.key] };
             },
             getAll: async (name) => {
                 const rows = structuredClone(store(name));
@@ -74,6 +85,7 @@ vi.mock('../../core/storage.js', () => {
             tryGet: async (key, name) => {
                 // Something that happens while one key is read, such as a takeover while a pull folds it
                 world.onRead?.(key);
+                if (world.damaged?.store === name && world.damaged.key === key) return null;
                 return Object.hasOwn(store(name), key)
                     ? { found: true, value: structuredClone(store(name)[key]) }
                     : { found: false, value: null };
@@ -416,6 +428,9 @@ function raceSixPushes(shape = () => {}) {
 beforeEach(() => {
     world.gzip = false;
     world.shortRead = null;
+    world.damaged = null;
+    world.scanFails = false;
+    world.scans = 0;
     world.onRestore = null;
     world.onRead = null;
     vi.useFakeTimers();
@@ -2212,5 +2227,101 @@ describe('a takeover while a pull folds its histories imports nothing (#960)', (
         expect((await as(a, auto.startup)).ok).toBe(true);
         expect(a.db.settings[MAP].X.isTrue).toBe(true);
         expect(new Set(a.db.xpHistory.flakyLog_c1)).toEqual(new Set(['a', 'b']));
+    });
+});
+
+describe('one damaged record on this device (2026-11-30, Firefox lost a large value)', () => {
+    const CHAT = 'toolasha_local_chatHistory_public';
+
+    test('a damaged device-local record: pushes and pulls go on without it, and the gist is unchanged by it', async () => {
+        const { a, b } = await syncedPair();
+        a.db.settings[CHAT] = { tabs: { a: ['private line'] } };
+        world.damaged = { store: 'settings', key: CHAT };
+
+        await as(a, () => changeSetting(a, 'X', true));
+        const push = await as(a, auto.push);
+
+        expect(push.ok).toBe(true);
+        expect(world.scans).toBeGreaterThan(0);
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+        expect(gistStores().settings[MAP].Y).toEqual({ id: 'Y', isTrue: false });
+        expect(Object.hasOwn(gistStores().settings, CHAT)).toBe(false);
+        expect(gistStores().xpHistory.testHistory_c1).toEqual(['s1']);
+
+        // Another device's change still lands here, and the damaged record is left exactly where it was
+        await as(b, async () => {
+            changeSetting(b, 'Y', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        const pull = await as(a, auto.pull);
+        expect(pull.ok).toBe(true);
+        expect(a.db.settings[MAP].Y.isTrue).toBe(true);
+        expect(a.db.settings[MAP].X.isTrue).toBe(true);
+        expect(a.db.settings[CHAT]).toEqual({ tabs: { a: ['private line'] } });
+    });
+
+    test('a damaged record a sync carries pauses the push with the reason, and the gist keeps its copy', async () => {
+        const { a } = await syncedPair();
+        const writes = gist.writes;
+        const remoteMap = structuredClone(gistStores().settings[MAP]);
+        world.damaged = { store: 'settings', key: MAP };
+        toasts.length = 0;
+
+        const push = await as(a, auto.push);
+
+        expect(push).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toBe(writes);
+        expect(gistStores().settings[MAP]).toEqual(remoteMap);
+        expect(toasts.some((toast) => toast.message.includes(MAP) && /damaged/.test(toast.message))).toBe(true);
+
+        // Said once, not every interval
+        toasts.length = 0;
+        expect((await as(a, auto.push)).ok).toBe(false);
+        expect(toasts).toHaveLength(0);
+
+        // Readable again (cleared or rewritten): the next push goes up whole
+        world.damaged = null;
+        expect((await as(a, auto.push)).ok).toBe(true);
+        expect(gistStores().settings[MAP]).toEqual(remoteMap);
+    });
+
+    test('a pull refuses to weigh a store with a carried record missing, and writes nothing over it', async () => {
+        const { a, b } = await syncedPair();
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        world.damaged = { store: 'settings', key: MAP };
+
+        const pull = await as(a, auto.pull);
+
+        expect(pull.ok).toBe(false);
+        expect(a.db.settings[MAP].X.isTrue).toBe(false);
+        expect(a.latches).toBe(0);
+    });
+
+    test('a whole-store read cut short by an abort is not read around: the push stops as before', async () => {
+        const { a } = await syncedPair();
+        const writes = gist.writes;
+        world.shortRead = { store: 'settings', keep: 1 };
+
+        const push = await as(a, auto.push);
+
+        expect(push).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(world.scans).toBe(0);
+        expect(gist.writes).toBe(writes);
+    });
+
+    test('a key-by-key read that fails for any other reason stops the push: nothing is ever skipped blind', async () => {
+        const { a } = await syncedPair();
+        const writes = gist.writes;
+        a.db.settings[CHAT] = { tabs: {} };
+        world.damaged = { store: 'settings', key: CHAT };
+        world.scanFails = true;
+
+        const push = await as(a, auto.push);
+
+        expect(push).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toBe(writes);
     });
 });

@@ -1,0 +1,271 @@
+/**
+ * A record the browser can no longer read.
+ *
+ * Firefox keeps large values in files of their own; when one is lost, the record's every read fails with
+ * `NotReadableError`, every read batched with it aborts, and a whole-store read fails. Live (2026-11-30) that was
+ * `toolasha_local_chatHistory_public`, and every sync push failed for over an hour.
+ *
+ * Drives the real `Storage` class against a hand-rolled fake connection that fails the way Firefox did. It proves
+ * the module's behavior, not the browser's.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const { default: storage, approximateBytes } = await import('./storage.js');
+
+const notReadable = () => ({
+    name: 'NotReadableError',
+    message: 'The operation failed because the underlying storage containing the requested data could not be read.',
+});
+const aborted = () => ({
+    name: 'AbortError',
+    message: 'A request was aborted, for example through a call to IDBTransaction.abort.',
+});
+
+/**
+ * A fake connection over one in-memory store.
+ *
+ * A read of a `damaged` key errors with `NotReadableError` and aborts its transaction, failing every other request
+ * in it with `AbortError`, as Firefox does. A key in `flaky` aborts its transaction with `AbortError` alone: a read
+ * that failed for a reason that says nothing about the record.
+ * @param {Object} data - key → value
+ * @param {Object} [options] - Which keys fail
+ * @param {Array<string>} [options.damaged] - Keys whose values are gone from disk
+ * @param {Array<string>} [options.flaky] - Keys whose reads abort without saying why
+ * @returns {{db: object, data: Map, damaged: Set}} The fake
+ */
+function fakeDb(data, { damaged = [], flaky = [] } = {}) {
+    const rows = new Map(Object.entries(data));
+    const broken = new Set(damaged);
+    const shaky = new Set(flaky);
+    const db = {
+        objectStoreNames: ['settings'],
+        version: 20,
+        close() {},
+        transaction(_stores, mode = 'readonly') {
+            const tx = { onabort: null, onerror: null, oncomplete: null, error: null, mode };
+            const queue = [];
+            let finished = false;
+            const abort = (error) => {
+                tx.error = error;
+                finished = true;
+                for (const pending of queue.splice(0)) {
+                    pending.request.error = aborted();
+                    pending.request.onerror?.();
+                }
+                queueMicrotask(() => tx.onabort?.());
+            };
+            const run = () => {
+                while (queue.length > 0 && !finished) {
+                    const { request, action } = queue.shift();
+                    action(request);
+                }
+                if (!finished) {
+                    finished = true;
+                    setTimeout(() => tx.oncomplete?.(), 0);
+                }
+            };
+            const schedule = (action) => {
+                const request = { onsuccess: null, onerror: null, result: undefined, error: null };
+                if (queue.length === 0) queueMicrotask(run);
+                queue.push({ request, action });
+                return request;
+            };
+            const failRead = (request, key) => {
+                if (broken.has(key)) {
+                    request.error = notReadable();
+                    request.onerror?.();
+                    abort(notReadable());
+                    return true;
+                }
+                if (shaky.has(key)) {
+                    abort(aborted());
+                    return true;
+                }
+                return false;
+            };
+            tx.objectStore = () => ({
+                get: (key) =>
+                    schedule((request) => {
+                        if (failRead(request, key)) return;
+                        request.result = rows.get(key);
+                        request.onsuccess?.({ target: request });
+                    }),
+                getAllKeys: () =>
+                    schedule((request) => {
+                        request.result = [...rows.keys()].sort();
+                        request.onsuccess?.({ target: request });
+                    }),
+                openCursor: () => {
+                    const keys = [...rows.keys()].sort();
+                    let index = 0;
+                    const step = (request) => {
+                        if (index >= keys.length) {
+                            request.result = null;
+                            request.onsuccess?.({ target: request });
+                            return;
+                        }
+                        const key = keys[index];
+                        if (failRead(request, key)) return;
+                        request.result = {
+                            key,
+                            value: rows.get(key),
+                            continue: () => {
+                                index += 1;
+                                queue.push({ request, action: step });
+                                queueMicrotask(run);
+                            },
+                        };
+                        request.onsuccess?.({ target: request });
+                    };
+                    return schedule(step);
+                },
+                put: (value, key) =>
+                    schedule((request) => {
+                        rows.set(key, value);
+                        broken.delete(key);
+                        request.onsuccess?.({ target: request });
+                    }),
+                delete: (key) =>
+                    schedule((request) => {
+                        rows.delete(key);
+                        broken.delete(key);
+                        request.onsuccess?.({ target: request });
+                    }),
+            });
+            return tx;
+        },
+    };
+    return { db, data: rows, damaged: broken };
+}
+
+/** 120 ordinary keys and the two chat records from the live report */
+function liveLikeData() {
+    const data = {};
+    for (let i = 0; i < 120; i += 1) data[`key_${String(i).padStart(3, '0')}`] = { n: i };
+    data.toolasha_local_chatHistory_public = { tabs: { a: ['x'] } };
+    data.toolasha_local_chatHistory_guild_1865 = { tabs: { g: ['y'] } };
+    return data;
+}
+
+let original;
+beforeEach(() => {
+    original = { db: storage.db, damaged: storage._damagedRecords, large: storage._largeWrites };
+    storage._damagedRecords = new Map();
+    storage._largeWrites = new Map();
+    storage._damagedListeners.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+    storage.db = original.db;
+    storage._damagedRecords = original.damaged;
+    storage._largeWrites = original.large;
+    storage._damagedListeners.clear();
+    vi.restoreAllMocks();
+});
+
+describe('a damaged record is found by its own read', () => {
+    test('the whole-store read fails, and the key-by-key read leaves out only the damaged record', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
+        storage.db = fake.db;
+
+        expect((await storage.getAllChecked('settings')).ok).toBe(false);
+
+        const scan = await storage.readStoreKeyByKey('settings');
+        expect(scan.ok).toBe(true);
+        expect(scan.damaged).toEqual(['toolasha_local_chatHistory_public']);
+        expect(Object.keys(scan.rows)).toHaveLength(121);
+        expect(scan.rows.toolasha_local_chatHistory_guild_1865).toEqual({ tabs: { g: ['y'] } });
+        expect(scan.rows.key_000).toEqual({ n: 0 });
+        expect(Object.hasOwn(scan.rows, 'toolasha_local_chatHistory_public')).toBe(false);
+    });
+
+    test('a key that only aborted alongside the damaged one is not flagged', async () => {
+        storage.db = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] }).db;
+
+        // Batched together, as the live reads were: both fail, only one is damaged
+        const batch = await storage.tryGetMany(
+            ['toolasha_local_chatHistory_guild_1865', 'toolasha_local_chatHistory_public'],
+            'settings'
+        );
+        expect(batch).toBeNull();
+        expect(storage.damagedRecords()).toEqual([]);
+
+        await storage.readStoreKeyByKey('settings');
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['toolasha_local_chatHistory_public']);
+    });
+
+    test('a lone read of the damaged record flags it and tells listeners once', async () => {
+        storage.db = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] }).db;
+        const heard = [];
+        storage.onDamagedRecord((entry) => heard.push(entry));
+
+        expect(await storage.tryGet('toolasha_local_chatHistory_public', 'settings')).toBeNull();
+        expect(await storage.get('toolasha_local_chatHistory_public', 'settings', 'fallback')).toBe('fallback');
+        await storage.readStoreKeyByKey('settings');
+
+        expect(heard).toHaveLength(1);
+        expect(heard[0]).toMatchObject({ store: 'settings', key: 'toolasha_local_chatHistory_public' });
+        expect(heard[0].error).toMatch(/NotReadableError/);
+        expect(storage.diagnostics().damagedRecords).toHaveLength(1);
+    });
+
+    test('a read that fails for any other reason makes the key-by-key read fail, never skip it', async () => {
+        storage.db = fakeDb(liveLikeData(), {
+            damaged: ['toolasha_local_chatHistory_public'],
+            flaky: ['key_050'],
+        }).db;
+
+        const scan = await storage.readStoreKeyByKey('settings');
+
+        expect(scan.ok).toBe(false);
+        expect(scan.error).toMatch(/key_050/);
+        expect(storage.damagedRecords().map((entry) => entry.key)).not.toContain('key_050');
+    });
+
+    test('a store whose keys cannot be listed is not read as empty', async () => {
+        storage.db = fakeDb(liveLikeData()).db;
+        vi.spyOn(storage, 'tryGetAllKeys').mockResolvedValue(null);
+
+        expect(await storage.readStoreKeyByKey('settings')).toMatchObject({ ok: false });
+    });
+
+    test('deleting the damaged record clears it, and the store reads whole again', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
+        storage.db = fake.db;
+        await storage.readStoreKeyByKey('settings');
+        expect(storage.damagedRecords()).toHaveLength(1);
+
+        expect(await storage.delete('toolasha_local_chatHistory_public', 'settings')).toBe(true);
+
+        expect(storage.damagedRecords()).toEqual([]);
+        expect(fake.data.has('toolasha_local_chatHistory_guild_1865')).toBe(true);
+        expect(fake.data.size).toBe(121);
+        expect((await storage.getAllChecked('settings')).ok).toBe(true);
+    });
+});
+
+describe('large writes are noted once per key', () => {
+    test('a value over 1 MB is logged with its size once a session, a small one never', async () => {
+        storage.db = fakeDb({}).db;
+        const big = 'x'.repeat(1.5 * 1024 * 1024);
+
+        await storage.set('toolasha_local_chatHistory_public', { tabs: { a: [big] } }, 'settings', true);
+        await storage.set('toolasha_local_chatHistory_public', { tabs: { a: [big, big] } }, 'settings', true);
+        await storage.set('small', { a: 1 }, 'settings', true);
+
+        const notes = console.warn.mock.calls.filter((call) => /Large value written/.test(String(call[0])));
+        expect(notes).toHaveLength(1);
+        expect(notes[0][0]).toMatch(/toolasha_local_chatHistory_public in settings, about 1\.5 MB/);
+        expect(storage.largeWrites()).toEqual([
+            expect.objectContaining({ key: 'toolasha_local_chatHistory_public', store: 'settings', complete: true }),
+        ]);
+    });
+
+    test('the size walk stops at its budget rather than walking a huge value', () => {
+        const many = Array.from({ length: 50_000 }, (_, i) => i);
+        expect(approximateBytes(many, Infinity, 1000)).toMatchObject({ complete: false });
+        expect(approximateBytes({ a: 'abc' }, Infinity, 1000)).toEqual({ bytes: 4, complete: true });
+    });
+});
