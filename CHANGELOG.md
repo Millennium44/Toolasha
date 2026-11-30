@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A damaged saved record no longer stops sync
+
+When the browser can no longer read one of Toolasha's saved records (seen in Firefox with saved chat history), sync now carries on past a record that only lives on this device, and pauses with the record named when it is one sync carries. Settings → Diagnostics names the record, says what it held, and can clear a device-only one after you confirm.
+
 ### Sync downloads less
 
 Each tab keeps the gist pieces it has already downloaded for the current revision and the ones it just uploaded, so a sync check that finds nothing new no longer fetches them again. Page watchers also reschedule their timers far less often.
