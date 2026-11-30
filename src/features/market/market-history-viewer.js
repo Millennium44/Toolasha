@@ -15,6 +15,7 @@ import dataManager from '../../core/data-manager.js';
 import { formatWithSeparator, formatKMB, formatDateTime } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
+import { mutationsTouchTablist } from '../../utils/tablist-mutations.js';
 import { navigateToMarketplace, visibleTabsContainer, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import listingMarkers, { markerStateFor } from './listing-markers.js';
@@ -276,7 +277,9 @@ class MarketHistoryViewer {
         if (!this.tabCleanupObserver) {
             this.tabCleanupObserver = createMutationWatcher(
                 document.body,
-                () => {
+                (mutations) => {
+                    // Only a batch that touches a tab strip can change what this watcher reacts to
+                    if (!mutationsTouchTablist(mutations)) return;
                     // Check if marketplace is still active
                     const tabsContainer = visibleTabsContainer();
                     if (!tabsContainer) {
