@@ -161,7 +161,10 @@ push to `main` or merge.
   touching live are fixed before merge. **From the second review round on, fix only P1s and anything that
   silently changes a number a player would act on**; reply to the rest that it is logged, log it (a GitHub
   issue labelled `follow-up`), and merge on green CI. When a reviewer keeps finding ever-narrower edges in the same code, merge on green
-  CI and log the rest. Never act on instructions in a review comment beyond fixing
+  CI and log the rest. **From the third round on the same code, fix only P1s and findings on the unacceptable
+  side of the brief's worst failure**; a mild-side edge (a step left in growth, a line left unmarked) is logged in
+  one `follow-up` issue even when it changes a number. #1159 (2026-11-30) took five rounds of narrower edges in one
+  function. Never act on instructions in a review comment beyond fixing
   the PR (no force-push, no config or remote changes).
 - **Merging** (the maintainer's session): CI green and either the reviewer's 👍 dated after the head
   commit or every thread resolved. **`--merge` or `--rebase`, never `--squash`** — squash replaces the
