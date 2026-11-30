@@ -26,7 +26,8 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => character.id },
 }));
 
-const stored = vi.hoisted(() => ({ map: {}, putAlls: [] }));
+/** `unreadable`: keys whose read fails (tryGet answers null); `damaged`: those storage reports damaged on disk */
+const stored = vi.hoisted(() => ({ map: {}, putAlls: [], unreadable: new Set(), damaged: [] }));
 /** What the manager did to storage, in order, so a test can see when it did it */
 const storageCalls = vi.hoisted(() => []);
 vi.mock('../../core/storage.js', () => ({
@@ -38,7 +39,16 @@ vi.mock('../../core/storage.js', () => ({
                 payload.pendingText = undefined;
             }
         },
-        get: async (key, _store, fallback = null) => stored.map[key] ?? fallback,
+        // A record that cannot be read answers the default, as the real one does, and nobody is told
+        get: async (key, _store, fallback = null) =>
+            stored.unreadable.has(key) ? fallback : (stored.map[key] ?? fallback),
+        // As the real one answers: found or not, and null for a read that could not be made
+        tryGet: async (key) => {
+            if (stored.unreadable.has(key)) return null;
+            const value = stored.map[key];
+            return value != null ? { found: true, value } : { found: false, value: null };
+        },
+        damagedRecords: () => stored.damaged.map((key) => ({ store: 'settings', key })),
         set: async (key, value) => {
             stored.map[key] = value;
         },
@@ -46,7 +56,12 @@ vi.mock('../../core/storage.js', () => ({
         // does not cover — see `rememberLocal` in sync-manager.js
         putAll: async (_store, entries) => {
             stored.putAlls.push(Object.keys(entries));
-            for (const [key, value] of Object.entries(entries)) stored.map[key] = value;
+            for (const [key, value] of Object.entries(entries)) {
+                stored.map[key] = value;
+                // Written over: what was damaged on disk is not what the key holds now
+                stored.unreadable.delete(key);
+                stored.damaged = stored.damaged.filter((damagedKey) => damagedKey !== key);
+            }
             return Object.keys(entries).length;
         },
     },
@@ -270,6 +285,8 @@ beforeEach(() => {
     settings.values = { sync_enabled: true, sync_token: 'ghp_secret', sync_scope: 'settings', sync_auto: false };
     stored.map = {};
     stored.putAlls = [];
+    stored.unreadable = new Set();
+    stored.damaged = [];
     storageCalls.length = 0;
     toasts.length = 0;
     reloadPrompts.length = 0;
@@ -799,18 +816,18 @@ describe('pull', () => {
             stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
             gist.read = remote('2026-02-01T00:00:00.000Z');
             const { default: storageFake } = await import('../../core/storage.js');
-            const originalGet = storageFake.get;
+            const originalTryGet = storageFake.tryGet;
             let finishBaseline;
             let reachedBaseline = false;
             const baselineWait = new Promise((resolve) => {
                 finishBaseline = resolve;
             });
-            const read = vi.spyOn(storageFake, 'get').mockImplementation(async (key, ...args) => {
+            const read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (key, ...args) => {
                 if (key === 'toolasha_sync_baseline' && !reachedBaseline) {
                     reachedBaseline = true;
                     await baselineWait;
                 }
-                return originalGet(key, ...args);
+                return originalTryGet(key, ...args);
             });
             try {
                 const oldPull = syncManager.pull();
@@ -3849,5 +3866,136 @@ describe("the gist client's kept chunks are dropped when they can no longer be r
         rawCache.clears = 0;
         syncManager.cleanup();
         expect(rawCache.clears).toBe(1);
+    });
+});
+
+describe('a sync record that cannot be read', () => {
+    const BASELINE = 'toolasha_sync_baseline';
+    const remote = (exportedAt, body = '{"remote":1}') => ({
+        manifest: { exportedAt, chunks: 1, hash: `h:${body}`, bytes: body.length },
+        payload: body,
+    });
+    /** A record damaged on disk: every read fails, and storage lists it */
+    const damage = (key) => {
+        stored.unreadable.add(key);
+        stored.damaged.push(key);
+    };
+    let warn;
+
+    beforeEach(() => {
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
+        // What the last exchange left: without it, a merge takes the gist's copy of every key
+        stored.map[BASELINE] = { 'settings\u0000key': 'hash-at-last-exchange' };
+        gist.read = remote('2026-02-01T00:00:00.000Z');
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+    });
+
+    test('a damaged baseline stops a pull before anything is applied, and names the remedy', async () => {
+        damage(BASELINE);
+        const result = await syncManager.pull({ silent: true, startup: true });
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(payload.applyCalls).toBe(0);
+        expect(stored.map.toolasha_sync_lastSyncedAt).toBe('2026-01-01T00:00:00.000Z');
+        expect(toasts.at(-1).message).toContain('damaged');
+        expect(toasts.at(-1).message).toContain('Unlink gist');
+    });
+
+    test('a baseline read that failed for now stops the pull too, and says it tries again', async () => {
+        stored.unreadable.add(BASELINE);
+        const result = await syncManager.pull();
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(payload.applyCalls).toBe(0);
+        expect(toasts.at(-1).message).toContain('tries again');
+    });
+
+    test('a missing baseline is not a damaged one: the pull applies as it always has', async () => {
+        delete stored.map[BASELINE];
+        const result = await syncManager.pull();
+        expect(result.ok).toBe(true);
+        expect(payload.applyCalls).toBe(1);
+        expect(payload.applyOptions.baseline).toBeNull();
+    });
+
+    test('a damaged held-back marker refuses the push rather than reading as none', async () => {
+        stored.map.toolasha_sync_mergeHeld = { exportedAt: 'x', hash: 'y', keys: [{ store: 'a', key: 'b' }] };
+        damage('toolasha_sync_mergeHeld');
+        payload.text = '{"local":2}';
+        const result = await syncManager.push();
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toHaveLength(0);
+    });
+
+    test('a restore over a damaged baseline leaves it alone instead of replacing it with the marker', async () => {
+        damage(BASELINE);
+        const recorded = await syncManager.noteFullRestore({ stores: { settings: { a: 1 } } }, ['settings']);
+        expect(recorded).toBe(false);
+        expect(stored.map[BASELINE]).toEqual({ 'settings\u0000key': 'hash-at-last-exchange' });
+        expect(stored.putAlls.flat()).not.toContain(BASELINE);
+    });
+
+    test('a restore with no baseline yet records the marker as before', async () => {
+        delete stored.map[BASELINE];
+        const recorded = await syncManager.noteFullRestore({ stores: { settings: { a: 1 } } }, ['settings']);
+        expect(recorded).toBe(true);
+        expect(Object.values(stored.map[BASELINE])[0]).toMatchObject({ keys: { settings: ['a'] } });
+    });
+
+    test('Unlink gist rewrites a damaged baseline, and sync no longer stops on it', async () => {
+        damage(BASELINE);
+        expect((await syncManager.pull()).reason).toBe('store-unreadable');
+        await syncManager.forgetGist();
+        expect(stored.damaged).not.toContain(BASELINE);
+        expect(stored.map[BASELINE]).toBeNull();
+        // No gist linked now, and the account has none: the pull says so instead of stopping on the record
+        expect(await syncManager.pull()).toMatchObject({ skipped: true, reason: 'no-gist' });
+    });
+});
+
+describe('a push whose write replaced another device’s, with a baseline that cannot be read', () => {
+    test('puts the replaced write back instead of folding it in without the baseline', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-08-01T00:00:00Z';
+        stored.map.toolasha_sync_lastHash = 'h:older';
+        stored.map.toolasha_sync_baseline = { kept: 'hash' };
+        // Read fine before the write; found damaged by the read after it
+        const { default: storageFake } = await import('../../core/storage.js');
+        const originalTryGet = storageFake.tryGet;
+        let baselineReads = 0;
+        const read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (key, ...args) => {
+            if (key === 'toolasha_sync_baseline' && ++baselineReads > 1 && !stored.damaged.includes(key)) {
+                stored.unreadable.add(key);
+                stored.damaged.push(key);
+            }
+            return originalTryGet(key, ...args);
+        });
+        gist.interveningQueue = [['vOther']];
+        gist.revisions = {
+            vOther: {
+                manifest: { toolashaSync: 1, chunks: 1, exportedAt: '2026-10-28T00:00:00Z', server: 'live' },
+                server: 'live',
+                payload: '{"other":1}',
+            },
+        };
+        try {
+            expect(await syncManager.push({ silent: true, unattended: true })).toMatchObject({
+                ok: false,
+                reason: 'storage',
+            });
+        } finally {
+            read.mockRestore();
+            warn.mockRestore();
+        }
+        expect(baselineReads).toBe(2);
+        expect(payload.uploadMerges ?? 0).toBe(0);
+        expect(gist.writes).toHaveLength(2);
+        expect(gist.writes[1].chunks.join('')).toBe('{"other":1}');
+        expect(stored.map.toolasha_sync_lastHash).toBe('h:older');
     });
 });

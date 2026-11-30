@@ -37,6 +37,8 @@ vi.mock('../../core/storage.js', () => {
                 for (const [storeName, keys] of stored.queued.splice(0)) emit(storeName, keys, 'commit');
             },
             get: async (key, _store, fallback = null) => stored.map[key] ?? fallback,
+            tryGet: async (key) =>
+                stored.map[key] != null ? { found: true, value: stored.map[key] } : { found: false, value: null },
             set: async (key, value, storeName = 'settings') => {
                 emit(storeName, [key]);
                 stored.map[key] = value;

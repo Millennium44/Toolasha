@@ -528,7 +528,7 @@ class SyncManager {
         // A previous pull could not read a local history and deliberately held
         // its downloaded counterpart back. Uploading this incomplete union
         // would replace that counterpart in the gist before it can be retried.
-        if (await storage.get(KEY_MERGE_HELD, STORE, null)) return this._heldBackResult(silent);
+        if (await readBookkeeping(KEY_MERGE_HELD, null)) return this._heldBackResult(silent);
         const token = this._token();
         const scope = config.getSetting('sync_scope', 'settings');
 
@@ -554,7 +554,7 @@ class SyncManager {
         if (!merged) {
             startSyncDirtyTracker();
             await flushPersistedRecords();
-            if (silent && unchangedSinceClean(scope, await storage.get(KEY_LAST_HASH, STORE, null))) {
+            if (silent && unchangedSinceClean(scope, await readBookkeeping(KEY_LAST_HASH, null))) {
                 return { ok: true, skipped: true, reason: 'unchanged' };
             }
             await storage.flushAll?.();
@@ -568,7 +568,7 @@ class SyncManager {
         let hash = await contentHashSliced(payload);
         let localHash = merged ? await contentHashSliced(localPayload) : hash;
 
-        if (!merged && silent && localHash === (await storage.get(KEY_LAST_HASH, STORE, null))) {
+        if (!merged && silent && localHash === (await readBookkeeping(KEY_LAST_HASH, null))) {
             markSyncClean({ generation: builtAtGeneration, lastHash: localHash, scope });
             return { ok: true, skipped: true, reason: 'unchanged' };
         }
@@ -580,7 +580,7 @@ class SyncManager {
         // would replace a year of data with an empty database. Ask, with the
         // right answer suggested; the interval never asks, it just declines.
         // A merged upload has folded the gist in already, so it is not asked about again.
-        if (gistId && !merged && !(await storage.get(KEY_LAST_SYNCED_AT, STORE, null))) {
+        if (gistId && !merged && !(await readBookkeeping(KEY_LAST_SYNCED_AT, null))) {
             if (silent) return { ok: true, skipped: true, reason: 'never-synced' };
             const answer = await askChoice({
                 title: 'Overwrite the gist?',
@@ -643,7 +643,7 @@ class SyncManager {
         // The gist holds changes this device has not applied, so an automatic
         // push can only merge: go straight there rather than list the gist to
         // learn it is ahead and then download it again to merge it
-        const unapplied = await storage.get(KEY_UNAPPLIED, STORE, null);
+        const unapplied = await readBookkeeping(KEY_UNAPPLIED, null);
         if (unattended && unapplied && !merged && gistId) return this._mergeIntoUpload(localPayload, opToken, silent);
 
         // Nor can it go plain when a registered history here is no longer the
@@ -654,7 +654,7 @@ class SyncManager {
         // last exchange; a push that moved only settings or whole keys stays
         // plain. A pressed Push still means this device's copy (see `push`).
         if (unattended && !merged && gistId) {
-            const baseline = await storage.get(KEY_BASELINE, STORE, null);
+            const baseline = await readBookkeeping(KEY_BASELINE, null);
             if (await registeredKeysDivergeSliced(localPayload, baseline)) {
                 traceSync('history-diverged');
                 return this._mergeIntoUpload(localPayload, opToken, silent);
@@ -672,7 +672,7 @@ class SyncManager {
         const { body, compressed, encrypted } = await this._packBody(payload);
 
         const chunks = chunkPayload(body);
-        const previousChunks = Number(await storage.get(KEY_CHUNK_COUNT, STORE, 0)) || 0;
+        const previousChunks = Number(await readBookkeeping(KEY_CHUNK_COUNT, 0)) || 0;
 
         const exportedAt = new Date().toISOString();
         // Read here rather than at the top of the method: the never-synced
@@ -680,8 +680,8 @@ class SyncManager {
         // a counter read before that wait would be one a takeover has since
         // moved past. (A takeover is stood down on by `_stillOwns` below
         // anyway; this keeps the number itself honest.)
-        const lastSeq = readSeq(await storage.get(KEY_LAST_SYNCED_SEQ, STORE, null));
-        const lastSyncedAt = await storage.get(KEY_LAST_SYNCED_AT, STORE, null);
+        const lastSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
+        const lastSyncedAt = await readBookkeeping(KEY_LAST_SYNCED_AT, null);
         const syncSeq = (lastSeq ?? 0) + 1;
         const manifest = {
             toolashaSync: 1,
@@ -718,7 +718,7 @@ class SyncManager {
 
         // Another tab's pull may have held records back while this payload was
         // being built. The check at the top is too early to cover that.
-        if (await storage.get(KEY_MERGE_HELD, STORE, null)) return this._heldBackResult(silent);
+        if (await readBookkeeping(KEY_MERGE_HELD, null)) return this._heldBackResult(silent);
 
         // A remembered listing is handed over only when this device's data
         // already reflects it. One it merely saw — a silent pull that stood
@@ -964,7 +964,7 @@ class SyncManager {
             localText = await buildPayloadJSON(config.getSetting('sync_scope', 'settings'));
         }
 
-        const baseline = await storage.get(KEY_BASELINE, STORE, null);
+        const baseline = await readBookkeeping(KEY_BASELINE, null);
         let merged;
         try {
             merged = await mergeForUploadSliced(localText, remote.payload, baseline);
@@ -1013,7 +1013,7 @@ class SyncManager {
             // nothing new would, so neither the next startup nor the interval
             // pull imports an identical payload, latches the stores and asks
             // for a reload over nothing.
-            const lastSeq = readSeq(await storage.get(KEY_LAST_SYNCED_SEQ, STORE, null));
+            const lastSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
             const settledHash = await contentHashSliced(localText);
             const settledBaseline = await exchangeBaselineSliced(remote.payload, localText);
             if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'push', opToken);
@@ -1145,7 +1145,19 @@ class SyncManager {
             return { ok: false, reason: 'raced' };
         }
 
-        const baseline = await storage.get(KEY_BASELINE, STORE, null);
+        // Folded without the baseline, every key the replaced pushes moved would take their copy over this
+        // device's newer one. This write has replaced them already, so they go back, as for a failed fold
+        let baseline;
+        try {
+            baseline = await readBookkeeping(KEY_BASELINE, null);
+        } catch (error) {
+            console.warn(
+                '[Sync] Could not read the baseline to fold in the replaced pushes; putting them back:',
+                error
+            );
+            await this._restoreReplaced(token, gistId, written.intervening.at(-1));
+            return { ok: false, reason: 'storage' };
+        }
         let text = uploadedText;
         let remoteAdds = Boolean(merged?.remoteAdds);
         let mergeFailed = Boolean(merged?.mergeFailed);
@@ -1500,7 +1512,7 @@ class SyncManager {
         }
         const trimmed = remote?.payload ? trimmedRegisteredKeys(localPayload, remote.payload) : [];
         if (!trimmed.length) return { choice: 'push', remote: remote ?? null, localPayload };
-        const remembered = await storage.get(KEY_MERGE_ON_TRIM, STORE, null);
+        const remembered = await readBookkeeping(KEY_MERGE_ON_TRIM, null);
         const rememberedHere = remembered?.gistId === gistId && remembered?.scope === scope;
         traceSync('push-would-trim', {
             keys: trimmed.map(({ store, key }) => `${store}/${key}`),
@@ -1671,7 +1683,7 @@ class SyncManager {
         const gistId = await this._resolveGistId(token);
         if (!gistId) {
             if (!silent) {
-                const startNew = await storage.get(KEY_START_NEW, STORE, null);
+                const startNew = await readBookkeeping(KEY_START_NEW, null);
                 showToast(
                     startNew
                         ? 'This device is set to start a new gist. Push once to create it.'
@@ -1685,7 +1697,7 @@ class SyncManager {
 
         // A gist chosen by hand has not been exchanged with yet: automatic pulls
         // wait for the pressed Push or Pull that decides how (see KEY_LINK_PENDING)
-        if (silent && (await storage.get(KEY_LINK_PENDING, STORE, null))) {
+        if (silent && (await readBookkeeping(KEY_LINK_PENDING, null))) {
             return { ok: true, skipped: true, reason: 'link-pending' };
         }
 
@@ -1693,7 +1705,7 @@ class SyncManager {
         // it. Held-back records are the exception: they wait on a re-read of
         // the very version this device already has. So is a gist an automatic
         // merge left changes in for this device, for the pulls that take them.
-        const unapplied = await storage.get(KEY_UNAPPLIED, STORE, null);
+        const unapplied = await readBookkeeping(KEY_UNAPPLIED, null);
         const takeUnapplied = Boolean(unapplied) && (startup || !silent);
         const known = await this._knownVersion(gistId);
         // Asked conditionally whether or not this device's data reflects the
@@ -1703,7 +1715,7 @@ class SyncManager {
         // to the gist still comes down in full; the next automatic push merges
         // whatever is left.
         const conditional =
-            silent && !takeUnapplied && known && !(await storage.get(KEY_MERGE_HELD, STORE, null)) ? known.etag : null;
+            silent && !takeUnapplied && known && !(await readBookkeeping(KEY_MERGE_HELD, null)) ? known.etag : null;
         // The other game server's gist is never applied here, pressed or not: the cure for a wrong
         // gist is choosing the right one (the Gist ID box), not importing the other world's data.
         // Refused before any passphrase is asked for, and nothing is recorded, so choosing the
@@ -1729,14 +1741,14 @@ class SyncManager {
             (remoteHash ??= await phase('hash-download', () => contentHashSliced(payload)));
 
         const remoteAt = manifest?.exportedAt ?? null;
-        const lastSyncedAt = await storage.get(KEY_LAST_SYNCED_AT, STORE, null);
+        const lastSyncedAt = await readBookkeeping(KEY_LAST_SYNCED_AT, null);
         const remoteSeq = readSeq(manifest?.syncSeq);
-        const lastSeq = readSeq(await storage.get(KEY_LAST_SYNCED_SEQ, STORE, null));
+        const lastSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
 
         // A partially applied pull records its stamp so other changes are not
         // replayed indefinitely, but its held-back keys still need the same
         // remote payload. Only retry the exact download, not an older gist.
-        const held = await storage.get(KEY_MERGE_HELD, STORE, null);
+        const held = await readBookkeeping(KEY_MERGE_HELD, null);
         const retryHeld = held?.exportedAt === remoteAt && held?.hash === (await remoteContentHash());
 
         // This device's own last push may be missing from the gist: another
@@ -1745,7 +1757,7 @@ class SyncManager {
         // fast-forward of this device, whatever the fingerprint says — and not
         // old news either: that write took the counter under this device's
         // push, so it carries the same one, and its stamp is from before it
-        const replaced = this._pushWasReplaced(remote, await storage.get(KEY_LAST_PUSHED_VERSION, STORE, null));
+        const replaced = this._pushWasReplaced(remote, await readBookkeeping(KEY_LAST_PUSHED_VERSION, null));
 
         if (!retryHeld && !takeUnapplied && !replaced && !isNewer(remoteAt, lastSyncedAt, remoteSeq, lastSeq)) {
             // Settled: nothing in this version is news to this device. Deletes an earlier pull could not
@@ -1768,7 +1780,7 @@ class SyncManager {
         // over a write that replaced it (see `_restoreReplaced`) — holds nothing
         // to apply, whatever its counter says. Settled the way a merge that adds
         // nothing settles: the counter taken, nothing imported, no reload asked
-        const lastHash = await storage.get(KEY_LAST_HASH, STORE, null);
+        const lastHash = await readBookkeeping(KEY_LAST_HASH, null);
         if (!retryHeld && !takeUnapplied && Boolean(lastHash) && (await remoteContentHash()) === lastHash) {
             await retryPendingDisplacedDeletes();
             await this._remember({
@@ -1906,7 +1918,7 @@ class SyncManager {
         // above, just without a dialog to point at.
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
 
-        const baseline = await storage.get(KEY_BASELINE, STORE, null);
+        const baseline = await readBookkeeping(KEY_BASELINE, null);
         // The baseline read can wait for storage to recover too. A character switch or takeover during
         // it must stand down before importing the old download and latching the new session's writes.
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
@@ -2323,9 +2335,13 @@ class SyncManager {
      * stores — a key created after the backup was taken — was left as it
      * was, and is merged against its last exchange as before.
      *
+     * A baseline that cannot be read is left alone, never replaced by one holding only the marker: that would
+     * forget every other key's last exchange, and the next merge would take the gist's copy of each. A damaged
+     * one keeps sync paused until "Unlink gist" rewrites it, which forgets the marker anyway.
+     *
      * @param {Object} payload - The backup that was restored
      * @param {Array<string>} storeNames - Stores the restore wrote in full
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether the marker was recorded
      */
     async noteFullRestore(payload, storeNames = []) {
         const keys = {};
@@ -2333,13 +2349,20 @@ class SyncManager {
             const entries = payload?.stores?.[storeName];
             if (entries && typeof entries === 'object') keys[storeName] = Object.keys(entries);
         }
-        if (Object.keys(keys).length === 0) return;
+        if (Object.keys(keys).length === 0) return false;
         // Added to the baseline rather than replacing it: a key the restore
         // did not write keeps its last exchange to be merged against
-        const baseline = (await storage.get(KEY_BASELINE, STORE, null)) || {};
+        let baseline;
+        try {
+            baseline = (await readBookkeeping(KEY_BASELINE, null)) || {};
+        } catch (error) {
+            console.warn('[Sync] The restore was not recorded for the next merge:', error?.message || error);
+            return false;
+        }
         await rememberLocal({
             [KEY_BASELINE]: { ...baseline, [RESTORED_BASELINE]: { at: Date.now(), keys } },
         });
+        return true;
     }
 
     /**
@@ -2912,11 +2935,11 @@ class SyncManager {
      * @private
      */
     async _resolveGistId(token) {
-        const stored = await storage.get(KEY_GIST_ID, STORE, null);
+        const stored = await readBookkeeping(KEY_GIST_ID, null);
         if (stored) return stored;
 
         // "Start a new gist": the push creates one, whatever the account already holds
-        if (await storage.get(KEY_START_NEW, STORE, null)) return null;
+        if (await readBookkeeping(KEY_START_NEW, null)) return null;
 
         // Only this server's gist; several untagged ones on live throw `ambiguous` rather than
         // answer none, so nothing is created while it is unclear which gist is live's
@@ -2980,7 +3003,7 @@ class SyncManager {
      */
     async _knownVersion(gistId) {
         if (!gistId) return null;
-        const stored = await storage.get(KEY_GIST_VERSION, STORE, null);
+        const stored = await readBookkeeping(KEY_GIST_VERSION, null);
         if (!stored || stored.gistId !== gistId || typeof stored.etag !== 'string' || !stored.etag) return null;
         if (!stored.files || typeof stored.files !== 'object') return null;
         return stored;
@@ -3459,6 +3482,56 @@ async function rememberLocal(entries) {
     if (written !== expected) {
         console.error(`[Sync] Only ${written}/${expected} sync bookkeeping keys were written`);
     }
+}
+
+/**
+ * Read one of sync's own bookkeeping records for a push or pull, or stop it.
+ *
+ * `storage.get` answers its default for a record it could not read, and every one of these reads decides
+ * something from "none": no baseline makes a merge take the gist's copy of every key and a pull write all of
+ * it, no held-back marker lets a push replace what a pull held back, no gist id finds or makes another one. A
+ * record damaged on disk (`NotReadableError`) reads that way on every try, so the operation stops instead at
+ * that read and says which record: before its first write, except in a push's rewrite pass after a replaced
+ * write, which then stops as a held-back push does. A record that is simply absent answers `fallback`.
+ * @param {string} key - The bookkeeping key
+ * @param {*} [fallback] - The answer when nothing is stored under it
+ * @returns {Promise<*>} The stored value, or `fallback` when there is none
+ * @throws {GistError} With kind 'store-unreadable' when the record could not be read
+ */
+async function readBookkeeping(key, fallback = null) {
+    const read = await storage.tryGet(key, STORE);
+    if (read === null || typeof read !== 'object') throw bookkeepingUnreadable(key);
+    return read.found && read.value != null ? read.value : fallback;
+}
+
+/**
+ * The error a bookkeeping record that could not be read stops a sync with.
+ * @param {string} key - The bookkeeping key
+ * @returns {GistError} Kind 'store-unreadable', with the remedy when the record is damaged
+ */
+function bookkeepingUnreadable(key) {
+    let damaged = false;
+    try {
+        damaged = (storage.damagedRecords?.() || []).some((entry) => entry.store === STORE && entry.key === key);
+    } catch {
+        damaged = false;
+    }
+    console.warn(`[Sync] Sync record ${key} could not be read${damaged ? ' (damaged on disk)' : ''}; nothing synced`);
+    if (!damaged) {
+        return new GistError(
+            'store-unreadable',
+            `This device's sync record "${key}" could not be read, so nothing was synced. Sync tries again ` +
+                'later; reload the page if it keeps happening.'
+        );
+    }
+    const remedy = unlinkRewritesKey(key)
+        ? ' "Unlink gist" in Settings → Cross-Device Sync rewrites it.'
+        : ' Settings → Diagnostics names it.';
+    return new GistError(
+        'store-unreadable',
+        `This device's sync record "${key}" is damaged and cannot be read, so nothing was synced or ` +
+            `changed. The gist's copy is untouched.${remedy}`
+    );
 }
 
 /**

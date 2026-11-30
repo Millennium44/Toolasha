@@ -46,6 +46,10 @@ vi.mock('../../core/storage.js', () => ({
         finishRestore: () => {},
         listStores: async () => Object.keys(world.stores),
         get: async (key, _store, fallback = null) => world.bookkeeping[key] ?? fallback,
+        tryGet: async (key) =>
+            world.bookkeeping[key] != null
+                ? { found: true, value: world.bookkeeping[key] }
+                : { found: false, value: null },
         set: async (key, value) => {
             world.bookkeeping[key] = value;
         },
