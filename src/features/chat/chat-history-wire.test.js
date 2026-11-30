@@ -103,7 +103,7 @@ import config from '../../core/config.js';
 import chatHistoryExtender from './chat-history-extender.js';
 import chatHistoryPersistence, {
     guildRecordKey,
-    MAX_TOTAL_CHARS,
+    SHARED_MAX_TOTAL_CHARS,
     applyCaps,
     mergeSharedRecord,
     publicRecordKey,
@@ -679,14 +679,14 @@ describe('lines no pane rendered', () => {
     test('each public channel has its own budget: unopened channels and Trade take nothing from each other', async () => {
         // Trade, the tab the player reads, near the whole budget on its own; long lines, as guild lines with
         // icons and badges are.
-        const padding = 'x'.repeat(2700);
+        const padding = 'x'.repeat(750);
         const markup = Array.from(
             { length: 340 },
             (_, i) => rendered(tradeAt(5000 + i, -2000 + i, `${padding}${i}`)).outerHTML
         );
         const size = markup.reduce((sum, html) => sum + html.length, 0);
-        expect(size).toBeLessThan(MAX_TOTAL_CHARS);
-        expect(size).toBeGreaterThan(MAX_TOTAL_CHARS - 100000);
+        expect(size).toBeLessThan(SHARED_MAX_TOTAL_CHARS);
+        expect(size).toBeGreaterThan(SHARED_MAX_TOTAL_CHARS - 60000);
         db.settings[TRADE_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: markup }, live: { [TRADE]: 200 } };
         // Seven channels nobody opened, a full backlog each.
         const channels = ['general', 'beginner', 'recruit', 'ironcow', 'chinese', 'english', 'russian'];

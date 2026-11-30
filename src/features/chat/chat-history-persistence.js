@@ -166,8 +166,9 @@
  * counts lines older than the live backlog the game still shows (reported by
  * the extender, kept in the record's `live` map). See
  * {@link MAX_MESSAGE_CHARS}, {@link MAX_MESSAGES_PER_TAB} and
- * {@link MAX_TOTAL_CHARS}. The total applies per record, so a profile holds at
- * most one budget for the public channels, one per guild and one per character.
+ * {@link MAX_TOTAL_CHARS} (a character's record) or {@link SHARED_MAX_TOTAL_CHARS}
+ * (a public channel's or a guild's, one tab each). The total applies per record
+ * ({@link budgetFor}), so one channel filling up takes nothing from another.
  *
  * ## Message identity and deletion
  *
@@ -269,15 +270,31 @@ export const MAX_MESSAGES_PER_TAB = 150;
 export const MAX_LIVE_ALLOWANCE = 200;
 
 /**
- * Ceiling on the whole record, in characters of serialized HTML summed across
- * every tab. It is a bound, not a target, and the trim that enforces it takes
- * from the largest tab first so one busy channel cannot starve the quiet ones.
- * Measured 2026-10-01: a guild line with chat icons and a rank badge is ~1k
- * characters, so 256k filled at ~400 lines across five tabs and capped history
- * well before the per-tab limit; 1M leaves room for ~1,000. The record is local
- * only (never synced or backed up).
+ * Ceiling on a character's own record (Party, whispers, Local, and every tab
+ * named by its text), in characters summed across every tab. It is a bound,
+ * not a target, and the trim that enforces it takes from the largest tab first
+ * so one busy tab cannot starve the quiet ones. The record is local only
+ * (never synced or backed up).
+ *
+ * Sized from line lengths: a rendered line with chat icons and a rank badge is
+ * ~1k characters (measured 2026-10-01), a data line ~300. A tab holds at most
+ * {@link MAX_MESSAGES_PER_TAB} + {@link MAX_LIVE_ALLOWANCE} = 350 lines, so a
+ * full tab is ~105k as data lines or ~350k as markup; 512k keeps several full
+ * conversations of data lines, or ~500 rendered lines across every tab. Was 1M
+ * (~1,000 rendered lines) while every line was markup.
  */
-export const MAX_TOTAL_CHARS = 1024 * 1024;
+export const MAX_TOTAL_CHARS = 512 * 1024;
+
+/**
+ * Ceiling on one public channel's record, and on one guild's. Each holds a
+ * single tab, whose 350-line ceiling is ~350k as rendered markup and ~105k as
+ * data lines; 400k fits a full tab of either, so the per-tab cap is what trims
+ * it, and keeps the value well under the 1-2 MB the one public record reached.
+ */
+export const SHARED_MAX_TOTAL_CHARS = 400 * 1024;
+
+/** The ceiling the pre-split public record and pre-shared character records were written under. */
+const LEGACY_PUBLIC_MAX_CHARS = 1024 * 1024;
 
 /** How long writes are coalesced before one hits storage. */
 const WRITE_DEBOUNCE_MS = 5000;
@@ -1136,7 +1153,7 @@ function liveFromRecord(record) {
  * @param {Record<string, number>|null} [liveCounts] - Live lines per tab key
  * @returns {Record<string, Array<string>>} The same object
  */
-export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null) {
+export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null, maxTotal = MAX_TOTAL_CHARS) {
     const base = Math.max(1, Math.min(perTab || MAX_MESSAGES_PER_TAB, MAX_MESSAGES_PER_TAB));
 
     let total = 0;
@@ -1168,12 +1185,12 @@ export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null
     // whichever tab holds most of them, down to a floor per tab: a dozen unopened channels filling from the
     // socket must not trim the history of the tabs the player reads, and those tabs must not empty the
     // channels nobody opened either. Past the floors, the rule below takes from the largest tab.
-    if (total > MAX_TOTAL_CHARS) total = trimWireLines(tabs, total);
+    if (total > maxTotal && Object.keys(tabs).length > 1) total = trimWireLines(tabs, total, maxTotal);
 
     // Guard the loop as well as the budget: an empty map cannot get smaller, and
     // a run of zero-length entries must not spin.
     let guard = 0;
-    while (total > MAX_TOTAL_CHARS && guard++ < 100000) {
+    while (total > maxTotal && guard++ < 100000) {
         let biggestKey = null;
         let biggestSize = -1;
         for (const [key, list] of Object.entries(tabs)) {
@@ -1203,7 +1220,7 @@ export const WIRE_FLOOR_PER_TAB = 50;
  * @param {number} total - Characters the map holds now
  * @returns {number} Characters it holds after
  */
-function trimWireLines(tabs, total) {
+function trimWireLines(tabs, total, maxTotal) {
     const wireSize = {};
     const wireCount = {};
     for (const [key, list] of Object.entries(tabs)) {
@@ -1213,7 +1230,7 @@ function trimWireLines(tabs, total) {
         wireCount[key] = lines.length;
     }
     let guard = 0;
-    while (total > MAX_TOTAL_CHARS && guard++ < 100000) {
+    while (total > maxTotal && guard++ < 100000) {
         let biggestKey = null;
         for (const [key, size] of Object.entries(wireSize)) {
             if (biggestKey === null || size > wireSize[biggestKey]) biggestKey = key;
@@ -1677,12 +1694,12 @@ function dropDeleted(tabs, deleted) {
  * @returns {{v: number, savedAt: number, tabs: Record<string, Array<string>>, live: Record<string, number>,
  *   deleted: Array<string>, decidedAt: Record<string, number>, at: Record<string, number>}}
  */
-export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TAB) {
+export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TAB, maxTotal = MAX_TOTAL_CHARS) {
     const live = liveFromRecord(stored);
     for (const [key, count] of Object.entries(incoming.live || {})) {
         if (typeof count === 'number' && Number.isFinite(count)) live[key] = Math.max(live[key] ?? 0, clampLive(count));
     }
-    const tabs = tabsFromRecord(stored, perTab, live);
+    const tabs = tabsFromRecord(stored, perTab, live, maxTotal);
 
     const storedAt =
         stored && stored.v === RECORD_VERSION && stored.at && typeof stored.at === 'object' ? stored.at : {};
@@ -1705,7 +1722,7 @@ export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TA
         incoming.decisions
     );
     dropDeleted(tabs, new Set(deleted));
-    applyCaps(tabs, perTab, live);
+    applyCaps(tabs, perTab, live, maxTotal);
 
     const keptAt = {};
     for (const key of Object.keys(tabs)) if (at[key] !== undefined) keptAt[key] = at[key];
@@ -1748,7 +1765,7 @@ function decisionsFromRecord(record) {
  * @returns {object}
  */
 function slimPublicRecord(stored) {
-    const tabs = tabsFromRecord(stored, MAX_MESSAGES_PER_TAB, liveFromRecord(stored));
+    const tabs = tabsFromRecord(stored, MAX_MESSAGES_PER_TAB, liveFromRecord(stored), LEGACY_PUBLIC_MAX_CHARS);
     for (const [tabKey, list] of Object.entries(tabs)) {
         if (list.length > SLIM_PUBLIC_LINES_PER_TAB) tabs[tabKey] = list.slice(-SLIM_PUBLIC_LINES_PER_TAB);
     }
@@ -1860,6 +1877,19 @@ const SLIM_PUBLIC_MAX_CHARS = 150 * 1024;
  */
 export function guildRecordKey(guildId) {
     return `${CHAT_HISTORY_KEY_BASE}_guild_${guildId}`;
+}
+
+/**
+ * The total ceiling of the record a key names: a public channel's or a guild's
+ * record {@link SHARED_MAX_TOTAL_CHARS}, a character's {@link MAX_TOTAL_CHARS}.
+ * @param {string} key - Record key
+ * @returns {number}
+ */
+export function budgetFor(key) {
+    if (isPublicChannelKey(key) || String(key).startsWith(`${CHAT_HISTORY_KEY_BASE}_guild_`)) {
+        return SHARED_MAX_TOTAL_CHARS;
+    }
+    return MAX_TOTAL_CHARS;
 }
 
 /** The game's guild channel. */
@@ -2086,7 +2116,7 @@ async function readStoredRecords(keys) {
  * @param {Record<string, number>} live - Live lines per tab key
  * @returns {Record<string, Array<string>>}
  */
-function tabsFromRecord(record, perTab, live) {
+function tabsFromRecord(record, perTab, live, maxTotal = MAX_TOTAL_CHARS) {
     // A record from a version we do not understand is discarded rather than
     // half-read; the cost is one session's history.
     const stored = record && record.v === RECORD_VERSION && record.tabs ? record.tabs : {};
@@ -2110,7 +2140,7 @@ function tabsFromRecord(record, perTab, live) {
         // back in order here, a record heals on its next write.
         tabs[key] = orderByStamp(unique);
     }
-    return applyCaps(tabs, perTab, live);
+    return applyCaps(tabs, perTab, live, maxTotal);
 }
 
 /**
@@ -2352,9 +2382,9 @@ class ChatHistoryPersistence {
         for (const [tabKey, count] of Object.entries(this.sharedLive)) {
             live[tabKey] = Math.max(live[tabKey] ?? 0, count);
         }
-        for (const group of Object.values(groupByRecord(this.tabs, context))) {
+        for (const [recordKey, group] of Object.entries(groupByRecord(this.tabs, context))) {
             const keys = Object.keys(group);
-            applyCaps(group, perTab, live);
+            applyCaps(group, perTab, live, budgetFor(recordKey));
             for (const key of keys) {
                 if (group[key]) this.tabs[key] = group[key];
                 else delete this.tabs[key];
@@ -2641,7 +2671,9 @@ class ChatHistoryPersistence {
         const storedLive = liveFromRecord(read.record);
         Object.assign(this.sharedLive, storedLive);
         this.liveCounts = { ...storedLive, ...this.liveCounts };
-        for (const [tabKey, list] of Object.entries(tabsFromRecord(read.record, perTab, this.liveCounts))) {
+        for (const [tabKey, list] of Object.entries(
+            tabsFromRecord(read.record, perTab, this.liveCounts, budgetFor(key))
+        )) {
             if (recordKeyFor(tabKey, context) !== key) continue;
             this.tabs[tabKey] = mergeLists(list, this.tabs[tabKey] || [], true);
             if (this.snapshot) this.snapshot[tabKey] = [...this.tabs[tabKey]];
@@ -2808,7 +2840,10 @@ class ChatHistoryPersistence {
             // shown to that character alone - and the working record leaves them out, so the next write of
             // the character's tabs drops them from `tabs` (they are in `legacy` in the same write).
             const own = records[context.charKey];
-            const outOfPlace = groupByRecord(tabsFromRecord(own, perTab, liveFromRecord(own)), context);
+            const outOfPlace = groupByRecord(
+                tabsFromRecord(own, perTab, liveFromRecord(own), LEGACY_PUBLIC_MAX_CHARS),
+                context
+            );
             delete outOfPlace[context.charKey];
             const legacy = legacyFrom(own, perTab);
             for (const tabs of Object.values(outOfPlace)) {
@@ -2833,7 +2868,9 @@ class ChatHistoryPersistence {
             const current = this.context || context;
             const loaded = {};
             for (const key of keys) {
-                for (const [tabKey, list] of Object.entries(tabsFromRecord(records[key], perTab, this.liveCounts))) {
+                for (const [tabKey, list] of Object.entries(
+                    tabsFromRecord(records[key], perTab, this.liveCounts, budgetFor(key))
+                )) {
                     if (recordKeyFor(tabKey, current) === key) loaded[tabKey] = list;
                 }
             }
@@ -2849,7 +2886,9 @@ class ChatHistoryPersistence {
                     this.sharedLive[tabKey] = Math.max(this.sharedLive[tabKey] ?? 0, count);
                     if (this.liveCounts[tabKey] === undefined) this.liveCounts[tabKey] = count;
                 }
-                for (const [tabKey, list] of Object.entries(tabsFromRecord(unsplit, perTab, legacyLive))) {
+                for (const [tabKey, list] of Object.entries(
+                    tabsFromRecord(unsplit, perTab, legacyLive, LEGACY_PUBLIC_MAX_CHARS)
+                )) {
                     if (tabScope(tabKey) !== 'public') continue;
                     loaded[tabKey] = mergeLists(list, loaded[tabKey] || [], true);
                 }
@@ -3254,7 +3293,7 @@ class ChatHistoryPersistence {
         const perTab = this.getMaxHistory();
         const ticket = captureOwner(this);
         const incoming = { tabs: held.tabs, live: held.live, decisions: held.decisions, at: Date.now() };
-        const result = await updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab));
+        const result = await updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(key)));
         if (result) {
             // Something held since this was sent is newer, and waits for its own write.
             if (this.heldGuildWrites.get(key) === held) this.heldGuildWrites.delete(key);
@@ -3342,7 +3381,7 @@ class ChatHistoryPersistence {
             at: Date.now(),
         };
         const perTab = this.getMaxHistory();
-        const result = await updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab));
+        const result = await updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(key)));
         if (!result) return false;
         // On the record now, with their times; resent later, they would only race a newer decision.
         if (stillOurs(ticket)) this._acknowledge(decisions);
@@ -3421,7 +3460,9 @@ class ChatHistoryPersistence {
                 decisions: this._decisionsFor(recordKey, context),
                 at: Date.now(),
             };
-            shared.push(updateRecord(recordKey, (stored) => mergeSharedRecord(stored, incoming, perTab)));
+            shared.push(
+                updateRecord(recordKey, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(recordKey)))
+            );
         }
         for (const heldKey of this.heldGuildWrites.keys()) shared.push(this._writeHeldGuild(heldKey));
         const own = this._mergeOwnIntoStored(key, pending, perTab, sessionLive, prior, immediate);
@@ -3624,7 +3665,7 @@ class ChatHistoryPersistence {
     async _migratePublic(record) {
         const perTab = this.getMaxHistory();
         const live = liveFromRecord(record);
-        const tabs = tabsFromRecord(record, perTab, live);
+        const tabs = tabsFromRecord(record, perTab, live, LEGACY_PUBLIC_MAX_CHARS);
         const decisions = decisionsFromRecord(record);
         const storedAt = record.at && typeof record.at === 'object' ? record.at : {};
         const byKey = {};
@@ -3639,7 +3680,7 @@ class ChatHistoryPersistence {
             const tabKey = Object.keys(group)[0];
             const at = Number(storedAt[tabKey]) || Number(record.savedAt) || 0;
             const incoming = { tabs: group, live: liveForRecord(live, group), decisions, at };
-            return updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab));
+            return updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(key)));
         });
         const landed = (await Promise.all(writes)).every(Boolean);
         if (!landed) return false;
