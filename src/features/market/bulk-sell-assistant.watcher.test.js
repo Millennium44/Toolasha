@@ -168,4 +168,19 @@ describe('Bulk Sell tab watcher', () => {
 
         expect(second.contains(button())).toBe(true);
     });
+
+    test('a marketplace that closed leaves no panel-dropped scan on every unrelated change', async () => {
+        const holder = drawTabStrip();
+        await flush();
+        bulkSell.panelVisible = true;
+        holder.remove();
+        await flush();
+        expect(bulkSell.toggleBtn).toBeNull();
+        const scan = vi.spyOn(bulkSell, '_findMarketTabBar');
+
+        document.body.appendChild(document.createElement('div')).innerHTML = '<span class="Chat_message__a">x</span>';
+        await flush();
+
+        expect(scan).not.toHaveBeenCalled();
+    });
 });

@@ -611,7 +611,10 @@ class BulkSellAssistant {
         this.watcher = createMutationWatcher(
             document.body,
             (mutations) => {
-                const panelDropped = this.panelVisible && !(this.chip && document.body.contains(this.chip));
+                // Only while a marketplace is mounted: with it closed `panelVisible` stays true but there is
+                // no panel to put back, and the bypass would run the tab scan for every batch of the session
+                const panelDropped =
+                    this.panelVisible && Boolean(this.toggleBtn) && !(this.chip && document.body.contains(this.chip));
                 if (panelDropped || mutationsTouchSelector(mutations, MARKET_TAB_WATCH_SEL)) ensureUI();
             },
             { childList: true, subtree: true }
