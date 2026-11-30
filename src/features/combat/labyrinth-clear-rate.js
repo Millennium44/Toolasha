@@ -990,13 +990,17 @@ class LabyrinthClearRate {
         const cells = this.findRoomGridCells(flat.length);
         if (cells.length !== flat.length) return;
 
+        // Every position read first, then every write: a read after a write forces a layout per cell
+        const repeats = [];
         for (let i = 0; i < flat.length; i++) {
             const entries = Math.floor(Number(flat[i]?.entryCount) || 0);
             const cell = cells[i];
             if (entries < 2 || !cell) continue;
+            repeats.push({ cell, entries, isStatic: window.getComputedStyle(cell).position === 'static' });
+        }
 
-            const cellStyle = window.getComputedStyle(cell);
-            if (cellStyle.position === 'static') cell.style.position = 'relative';
+        for (const { cell, entries, isStatic } of repeats) {
+            if (isStatic) cell.style.position = 'relative';
 
             const badge = document.createElement('div');
             badge.className = ATTEMPT_BADGE_CLASS;
@@ -1044,85 +1048,96 @@ class LabyrinthClearRate {
         const roomData = data.labyrinth?.roomData;
         if (roomData) {
             this.roomData = roomData;
-            this.injectOverlays();
-            this.pruneClearedPathOverlays();
-            this.pruneUsedBeaconOverlays();
-            this.refreshStepButtons();
-            // The step buttons read the game panel's own props, which React updates after this handler
-            // returns: a room queued or unqueued by hand on the map shows up there a moment later
-            this.refreshStepButtonsSoon();
-            // Not on a floor change: the overlays are about to be wiped with the old floor
-            if (previousFloor === this.currentFloor) this.refreshRevealedPathOverlays();
-            if (previousFloor !== this.currentFloor) {
-                this.clearPathOverlays();
-                this.clearBeaconOverlays();
-                this._exitBeaconsTried = null;
-                this._exitStage = null;
-                this._stagedBeaconPlan = null;
-                this.cancelAutoPath();
-                // A beacon count was chosen for the floor that just ended; the
-                // next one starts back on the automatic minimum
-                this.resetBeaconCountToAuto();
-                document.querySelectorAll(`.${TILE_BADGE_CLASS}`).forEach((el) => this.removeTileBadge(el));
-                this.calculatedTileKeys?.clear();
-                this._calculatedTileInputs?.clear();
-                // The fingerprint omits the floor, so a new floor whose rooms match
-                // the last one would take the restore path over the emptied results
-                this._autoCalcFingerprint = null;
-                // A pass still awaiting a sim belongs to the floor just left; its
-                // cells stay connected until React repaints, so without a fence it
-                // resumes and writes the old floor's result under a coordinate the
-                // new floor reuses. The fence is the pass's own generation, never
-                // the shared sim epoch or the global cancel: Automation Recommend
-                // and the badge queue run on that epoch and their `finally` blocks
-                // skip cleanup on a mismatch, which would strand their running
-                // flags. The in-flight sim finishes and is discarded; the pass
-                // restores nothing once fenced, so hand back the flag and button
-                // here.
-                this._tileGen = (this._tileGen || 0) + 1;
-                this._autoCalcDeferred = false;
-                // The same hand-back for a Path still simulating on the floor just left: the new
-                // floor's presses must not be refused as "already running". The old run is
-                // fenced by the same generation (it neither draws nor clears a newer run's flag).
-                if (this.pathCalcRunning) {
-                    this.pathCalcRunning = false;
-                    this.setPathButtonRunning(false);
+            // Found once for this message and shared by every step below; dropped before the handler returns
+            this._gridMemo = null;
+            const gridTotal = roomData.flat().length;
+            this._gridMemo = { total: gridTotal, parent: this.findRoomGridParent(gridTotal) };
+            try {
+                this.injectOverlays();
+                this.pruneClearedPathOverlays();
+                this.pruneUsedBeaconOverlays();
+                this.refreshStepButtons();
+                // The step buttons read the game panel's own props, which React updates after this handler
+                // returns: a room queued or unqueued by hand on the map shows up there a moment later
+                this.refreshStepButtonsSoon();
+                // Not on a floor change: the overlays are about to be wiped with the old floor
+                if (previousFloor === this.currentFloor) this.refreshRevealedPathOverlays();
+                if (previousFloor !== this.currentFloor) {
+                    this.clearPathOverlays();
+                    this.clearBeaconOverlays();
+                    this._exitBeaconsTried = null;
+                    this._exitStage = null;
+                    this._stagedBeaconPlan = null;
+                    this.cancelAutoPath();
+                    // A beacon count was chosen for the floor that just ended; the
+                    // next one starts back on the automatic minimum
+                    this.resetBeaconCountToAuto();
+                    document.querySelectorAll(`.${TILE_BADGE_CLASS}`).forEach((el) => this.removeTileBadge(el));
+                    this.calculatedTileKeys?.clear();
+                    this._calculatedTileInputs?.clear();
+                    // The fingerprint omits the floor, so a new floor whose rooms match
+                    // the last one would take the restore path over the emptied results
+                    this._autoCalcFingerprint = null;
+                    // A pass still awaiting a sim belongs to the floor just left; its
+                    // cells stay connected until React repaints, so without a fence it
+                    // resumes and writes the old floor's result under a coordinate the
+                    // new floor reuses. The fence is the pass's own generation, never
+                    // the shared sim epoch or the global cancel: Automation Recommend
+                    // and the badge queue run on that epoch and their `finally` blocks
+                    // skip cleanup on a mismatch, which would strand their running
+                    // flags. The in-flight sim finishes and is discarded; the pass
+                    // restores nothing once fenced, so hand back the flag and button
+                    // here.
+                    this._tileGen = (this._tileGen || 0) + 1;
+                    this._autoCalcDeferred = false;
+                    // The same hand-back for a Path still simulating on the floor just left: the new
+                    // floor's presses must not be refused as "already running". The old run is
+                    // fenced by the same generation (it neither draws nor clears a newer run's flag).
+                    if (this.pathCalcRunning) {
+                        this.pathCalcRunning = false;
+                        this.setPathButtonRunning(false);
+                    }
+                    if (this.tileCalcRunning) {
+                        this.tileCalcRunning = false;
+                        this._pathQueued = false;
+                        this._pathQueuedAuto = false;
+                        this.setPathButtonRunning(false);
+                        this.syncTileCalcButton();
+                    }
+                    // The last floor's results are keyed by coordinate too, and would
+                    // otherwise stand in for the new floor's rooms at the same spots
+                    this._tileResults?.clear();
+                    // An open distribution panel reads that cleared source; redraw it
+                    // now rather than show the previous floor until the next calc
+                    refreshRoomDistribution();
                 }
-                if (this.tileCalcRunning) {
-                    this.tileCalcRunning = false;
-                    this._pathQueued = false;
-                    this._pathQueuedAuto = false;
-                    this.setPathButtonRunning(false);
-                    this.syncTileCalcButton();
-                }
-                // The last floor's results are keyed by coordinate too, and would
-                // otherwise stand in for the new floor's rooms at the same spots
-                this._tileResults?.clear();
-                // An open distribution panel reads that cleared source; redraw it
-                // now rather than show the previous floor until the next calc
-                refreshRoomDistribution();
-            }
-            this.injectTileControls();
-            this.pruneClearedTileBadges();
-            this.refreshAttemptBadges();
-            // Re-run after React repaints the cleared tile (the WS message
-            // usually arrives before the DOM updates)
-            if (this.pruneTileTimer) clearTimeout(this.pruneTileTimer);
-            this.pruneTileTimer = setTimeout(() => {
-                this.pruneTileTimer = null;
+                this.injectTileControls();
+                // A toolbar already in place is no longer re-stacked on every message, which re-measured the board
+                // lift as a side effect: a new floor changes the board, so measure it once here
+                if (previousFloor !== this.currentFloor) this._syncBoardLift?.();
                 this.pruneClearedTileBadges();
-            }, 400);
+                this.refreshAttemptBadges();
+                // Re-run after React repaints the cleared tile (the WS message
+                // usually arrives before the DOM updates)
+                if (this.pruneTileTimer) clearTimeout(this.pruneTileTimer);
+                this.pruneTileTimer = setTimeout(() => {
+                    this.pruneTileTimer = null;
+                    this.pruneClearedTileBadges();
+                }, 400);
 
-            // Auto-calc newly revealed tiles when enabled (off by default)
-            this.scheduleAutoTileCalc();
-            if (before && previousFloor === this.currentFloor) {
-                const after = this.revealSnapshot(roomData, data.labyrinth);
-                if (isBeaconReveal(before, after)) {
-                    this.scheduleAutoPath('beacon');
-                } else if (after.revealed > before.revealed) {
-                    // Rooms lit with no beacon spent: a room clear opened its neighbors
-                    this.scheduleAutoPath('reveal');
+                // Auto-calc newly revealed tiles when enabled (off by default)
+                this.scheduleAutoTileCalc();
+                if (before && previousFloor === this.currentFloor) {
+                    const after = this.revealSnapshot(roomData, data.labyrinth);
+                    if (isBeaconReveal(before, after)) {
+                        this.scheduleAutoPath('beacon');
+                    } else if (after.revealed > before.revealed) {
+                        // Rooms lit with no beacon spent: a room clear opened its neighbors
+                        this.scheduleAutoPath('reveal');
+                    }
                 }
+            } finally {
+                this._gridMemo = null;
             }
         } else {
             // No grid in this message (a run ending): an open distribution panel
@@ -2999,6 +3014,9 @@ class LabyrinthClearRate {
      * Find the grid container holding exactly all room cells of the active run
      */
     findRoomGridParent(totalCells) {
+        // One message's handler asks for the grid a dozen times; it is looked up once per message
+        const memo = this._gridMemo;
+        if (memo && memo.total === totalCells && (!memo.parent || memo.parent.isConnected)) return memo.parent;
         const allCells = Array.from(document.querySelectorAll('div[class*="LabyrinthPanel_roomCell"]'));
         if (!allCells.length) return null;
 
@@ -3352,13 +3370,13 @@ class LabyrinthClearRate {
         const gridParent = this.findRoomGridParent(flatRooms.length);
         if (!gridParent || !gridParent.parentElement) return;
 
-        const host = this.findEntriesRowHost(gridParent);
         // The toolbar is always its own row at the top of the Labyrinth tab, above the game's header (Entries, Max Path,
         // Next Entry) whatever the width, so the header never rearranges around it
         const panelRoot = gridParent.closest('[class*="LabyrinthPanel_labyrinthPanel"]');
         // Beside the Entries / Max Path stack, in the header row, when that stack can be found
         const stack = this.findStackRow(gridParent);
-        const top = stack ? null : this.findHeaderTop(panelRoot, host);
+        // The fallback host search scans every div and span of the panel: only when there is no stack to sit beside
+        const top = stack ? null : this.findHeaderTop(panelRoot, this.findEntriesRowHost(gridParent));
         // Every copy, not just the first. `querySelector` inspected only the
         // one it happened to find: if that one was placed correctly it returned
         // and left any other copy standing, and a stale copy the game's grid
@@ -3380,8 +3398,9 @@ class LabyrinthClearRate {
         }
         if (keep) {
             // Already there and in the right place — only the auto-calc-driven
-            // visibility can have gone stale under it
-            this.stackHeaderRows(gridParent);
+            // visibility can have gone stale under it. The header layout is redone only when it is not
+            // still what was stacked (new ResizeObserver and listener each time otherwise)
+            if (!stack || !this.headerRowsStacked(gridParent, stack)) this.stackHeaderRows(gridParent);
             this.syncTileCalcButton();
             return;
         }
@@ -4880,6 +4899,7 @@ class LabyrinthClearRate {
     stackHeaderRows(gridParent) {
         this._detachTileControlsLayout?.();
         this._detachTileControlsLayout = null;
+        this._stackedLayout = null;
         const row = this.findStackRow(gridParent);
         if (!row) return;
         const parent = row.parentElement;
@@ -4891,12 +4911,35 @@ class LabyrinthClearRate {
         );
         others.forEach((el) => el.classList.add(HEADER_NEXT_CLASS));
         const releaseBoard = this.attachBoardLift(gridParent, row, parent, others);
+        this._stackedLayout = { gridParent, row, parent, others };
         this._detachTileControlsLayout = () => {
             releaseBoard();
             row.classList.remove(HEADER_STACK_CLASS);
             parent?.classList.remove(HEADER_ROW_CLASS);
             others.forEach((el) => el.classList.remove(HEADER_NEXT_CLASS));
         };
+    }
+
+    /**
+     * Whether the header is still stacked the way `stackHeaderRows` left it for this board and stack: same board,
+     * same stack row and parent, our classes still on them, and every other child of the row still marked. When
+     * true there is nothing to redo.
+     * @param {Element} gridParent
+     * @param {Element} stack - The stack row the toolbar was just placed against
+     * @returns {boolean}
+     */
+    headerRowsStacked(gridParent, stack) {
+        const layout = this._stackedLayout;
+        if (!layout || !this._detachTileControlsLayout) return false;
+        if (layout.gridParent !== gridParent || layout.row !== stack || !stack.isConnected) return false;
+        if (stack.parentElement !== layout.parent) return false;
+        if (!stack.classList.contains(HEADER_STACK_CLASS)) return false;
+        if (!layout.parent?.classList.contains(HEADER_ROW_CLASS)) return false;
+        const others = Array.from(layout.parent.children).filter(
+            (el) => el !== stack && !el.classList.contains(TILE_CONTROLS_CLASS)
+        );
+        if (others.length !== layout.others.length) return false;
+        return others.every((el, i) => el === layout.others[i] && el.classList.contains(HEADER_NEXT_CLASS));
     }
 
     /**

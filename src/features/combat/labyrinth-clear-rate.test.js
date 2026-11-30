@@ -7894,6 +7894,60 @@ describe('the game header keeps one arrangement whatever the toolbar shows', () 
         expect(next.classList.contains('mwi-labyrinth-header-next')).toBe(false);
     });
 
+    describe('a toolbar already in place is not re-stacked on every message', () => {
+        test('a second identical injection builds no new ResizeObserver and does not re-run stackHeaderRows', () => {
+            const created = [];
+            class CountingObserver {
+                constructor(cb) {
+                    created.push(cb);
+                }
+                observe() {}
+                disconnect() {}
+            }
+            vi.stubGlobal('ResizeObserver', CountingObserver);
+            try {
+                build();
+                labyrinthClearRate.injectTileControls();
+                expect(created).toHaveLength(1);
+                const stack = vi.spyOn(labyrinthClearRate, 'stackHeaderRows');
+                const host = vi.spyOn(labyrinthClearRate, 'findEntriesRowHost');
+                labyrinthClearRate.injectTileControls();
+                labyrinthClearRate.injectTileControls();
+                expect(stack).not.toHaveBeenCalled();
+                expect(host).not.toHaveBeenCalled();
+                expect(created).toHaveLength(1);
+                // Still one toolbar, still stacked
+                expect(document.querySelectorAll('.mwi-labyrinth-tile-controls')).toHaveLength(1);
+                expect(left.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        });
+
+        test('the header changing under it (a new sibling in the row) is stacked again', () => {
+            build();
+            labyrinthClearRate.injectTileControls();
+            const extra = document.createElement('div');
+            extra.textContent = 'Something new';
+            header.append(extra);
+            const stack = vi.spyOn(labyrinthClearRate, 'stackHeaderRows');
+            labyrinthClearRate.injectTileControls();
+            expect(stack).toHaveBeenCalledTimes(1);
+            expect(extra.classList.contains('mwi-labyrinth-header-next')).toBe(true);
+        });
+
+        test('a stack row the game re-rendered is stacked again', () => {
+            build();
+            labyrinthClearRate.injectTileControls();
+            const fresh = left.cloneNode(true);
+            left.replaceWith(fresh);
+            // The toolbar sits right after the stack, as the game's re-render left it
+            fresh.after(document.querySelector('.mwi-labyrinth-tile-controls'));
+            labyrinthClearRate.injectTileControls();
+            expect(fresh.classList.contains('mwi-labyrinth-header-stack')).toBe(true);
+        });
+    });
+
     describe("the board shares the header's vertical space when nothing overlaps", () => {
         const box = (left, top, right, bottom) => ({
             left,
@@ -10112,5 +10166,97 @@ describe('worn talismans of a room with no usable loadout', () => {
         const before = labyrinthClearRate._snapshotContentFingerprint();
         ownedTalismans.slotted = slotted(2);
         expect(labyrinthClearRate._snapshotContentFingerprint()).not.toBe(before);
+    });
+});
+
+describe('the labyrinth_updated path does its DOM work once per message', () => {
+    const ROOMS = [
+        [
+            { roomType: '/labyrinth_room_types/combat', isCleared: false, entryCount: 3 },
+            { roomType: '/labyrinth_room_types/combat', isCleared: false, entryCount: 1 },
+        ],
+        [
+            { roomType: '/labyrinth_room_types/combat', isCleared: false, entryCount: 2 },
+            { roomType: '/labyrinth_room_types/combat', isCleared: true, entryCount: 5 },
+        ],
+    ];
+    let grid;
+    let cells;
+
+    const build = () => {
+        document.body.innerHTML = '';
+        const panel = document.createElement('div');
+        panel.className = 'LabyrinthPanel_labyrinthPanel__fixture';
+        grid = document.createElement('div');
+        cells = [];
+        for (let i = 0; i < 4; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'LabyrinthPanel_roomCell__fixture';
+            grid.append(cell);
+            cells.push(cell);
+        }
+        panel.append(grid);
+        document.body.appendChild(panel);
+    };
+    const roomCellQueries = (spy) =>
+        spy.mock.calls.filter(([selector]) => String(selector).includes('LabyrinthPanel_roomCell')).length;
+    const rooms = (overrides = {}) =>
+        ROOMS.map((row, y) => row.map((room, x) => ({ ...room, ...(overrides[`${x},${y}`] || {}) })));
+    const message = (roomData, currentFloor = 4) => ({ labyrinth: { currentFloor, roomData } });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate.currentFloor = 0;
+        labyrinthClearRate._gridMemo = null;
+        document.body.innerHTML = '';
+    });
+
+    test('the room grid is looked up once per message, and the memo is gone afterwards', () => {
+        vi.useFakeTimers();
+        build();
+        const query = vi.spyOn(document, 'querySelectorAll');
+        labyrinthClearRate.onLabyrinthUpdated(message(rooms()));
+        expect(roomCellQueries(query)).toBe(1);
+        expect(labyrinthClearRate._gridMemo).toBeNull();
+        // Outside a message the lookup is live again
+        query.mockClear();
+        labyrinthClearRate.findRoomGridParent(4);
+        expect(roomCellQueries(query)).toBe(1);
+    });
+
+    test('repeat-entry badges follow the rooms, and a room change redraws them', () => {
+        vi.useFakeTimers();
+        build();
+        labyrinthClearRate.onLabyrinthUpdated(message(rooms()));
+        const badgeText = () => cells.map((c) => c.querySelector('.mwi-labyrinth-attempt-badge')?.textContent ?? null);
+        expect(badgeText()).toEqual(['3', null, '2', '5']);
+        labyrinthClearRate.onLabyrinthUpdated(message(rooms({ '1,0': { entryCount: 4 }, '0,0': { entryCount: 1 } })));
+        expect(badgeText()).toEqual([null, '4', '2', '5']);
+        expect(document.querySelectorAll('.mwi-labyrinth-attempt-badge')).toHaveLength(3);
+    });
+
+    test('a floor change clears the tile overlays', () => {
+        vi.useFakeTimers();
+        build();
+        labyrinthClearRate.onLabyrinthUpdated(message(rooms(), 4));
+        const stale = document.createElement('div');
+        stale.className = 'mwi-labyrinth-tile-badge';
+        cells[1].append(stale);
+        labyrinthClearRate._tileResults = new Map([['1,0', { chance: 0.5 }]]);
+        labyrinthClearRate.onLabyrinthUpdated(message(rooms(), 5));
+        expect(document.querySelectorAll('.mwi-labyrinth-tile-badge')).toHaveLength(0);
+        expect(labyrinthClearRate._tileResults.size).toBe(0);
+    });
+
+    test('a handler that throws still drops the memo', () => {
+        vi.useFakeTimers();
+        build();
+        vi.spyOn(labyrinthClearRate, 'injectOverlays').mockImplementation(() => {
+            throw new Error('boom');
+        });
+        expect(() => labyrinthClearRate.onLabyrinthUpdated(message(rooms()))).toThrow('boom');
+        expect(labyrinthClearRate._gridMemo).toBeNull();
     });
 });
