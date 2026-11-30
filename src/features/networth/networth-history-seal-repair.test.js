@@ -435,7 +435,7 @@ describe('a device that skipped 3.92 to 3.95 and read before its first pull', ()
         };
     };
 
-    test('its own marker counts until a pull shows the jump at device 1; device 1 repair then counts once', async () => {
+    test('its own marker counts, through a pull, until the repair from device 1 lands; then only 11-24 counts, once', async () => {
         vi.setSystemTime(new Date(D2_NOW));
         seed({
             points: [point(D2_OLD, BASE - 5_000_000)],
@@ -452,11 +452,12 @@ describe('a device that skipped 3.92 to 3.95 and read before its first pull', ()
         ]);
         expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(SEALS);
 
-        // The pull brings device 1's readings, its 11-24 jump not yet marked: the step is no longer between device
-        // 2's two readings, so device 2's marker stops counting (the jump is left unmarked, the mild side)
+        // The pull brings device 1's readings, its 11-24 jump not yet marked. Points between device 2's two readings
+        // alone do not say where the step was, so device 2's marker keeps counting, once
         const d1 = theJump().points;
         networthHistory._adoptPulled(CID, d1);
-        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(0);
+        expect([...countedShares(networthHistory.getHistory()).keys()]).toEqual([D2_NOW]);
+        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(SEALS);
 
         // Device 1 upgrades and repairs; its marked copy replaces the unmarked one: the step counts once, there
         const repaired = {

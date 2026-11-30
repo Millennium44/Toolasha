@@ -252,6 +252,40 @@ describe('the step of a widening', () => {
     });
 });
 
+describe('a reading merged in between a widening marker and the reading it was measured against', () => {
+    const coverage = (step, prevT) => ({
+        changes: [{ id: LAB_RULE, from: 0, to: 1, step, stepCounted: step, prevT }],
+        step,
+        stepCounted: step,
+        unseparated: [],
+        raw: step,
+    });
+
+    test('with no other marker of the change, the step stays a step (1B to 1.1B, an unmarked 1B between)', () => {
+        const B = 1_000_000_000;
+        const history = [
+            { t: 1_000, total: B, nonExcluded: B },
+            { t: 2_000, total: B, nonExcluded: B },
+            { t: 3_000, total: B + 100_000_000, nonExcluded: B + 100_000_000, marker: coverage(100_000_000, 1_000) },
+        ];
+        expect([...countedShares(history).keys()]).toEqual([3_000]);
+        expect(withoutSteps(history).map((p) => p.total)).toEqual([B, B, B]);
+        expect(stepsAfter(history, 0).step).toBe(100_000_000);
+    });
+
+    test('with the change marked where nothing lies between, it counts there and only there', () => {
+        const history = [
+            { t: 1_000, total: 1_000 },
+            { t: 2_000, total: 1_000 },
+            { t: 3_000, total: 1_100, marker: coverage(100, 2_000) },
+            // Measured against t 1,000, with the two above merged in between
+            { t: 9_000_000_000, total: 1_150, marker: coverage(150, 1_000) },
+        ];
+        expect([...countedShares(history).keys()]).toEqual([3_000]);
+        expect(stepsAfter(history, 0).step).toBe(100);
+    });
+});
+
 describe('a widening marked by two devices', () => {
     const rule = (step) => ({
         changes: [{ id: LAB_RULE, from: 0, to: 1, step, stepCounted: step }],

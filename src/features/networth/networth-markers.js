@@ -646,8 +646,9 @@ export function mergeMarkers(a, b) {
  * share the marker it repeats carries. When neither can say, the marker counts whole, as it did before changes
  * carried shares. A marker made up entirely of repeats needs no shares and counts for nothing.
  *
- * A coverage change that kept the reading it was measured against (`prevT`) is dropped the same way once another
- * point lies between the two: the step it measured happened at that other point.
+ * A coverage change that kept the reading it was measured against (`prevT`) is dropped the same way when another point
+ * lies between the two and some other point carries the same change with nothing between its own readings: the step
+ * happened there, and is counted once, there.
  * @param {Array<Object>} history - Points, any order
  * @returns {Map<number, {step: number|null, stepCounted: number, unseparated: Array<string>, floor: Array<string>}>}
  *   By point `t`, what each counting marker contributes; a point whose marker is all repeats is absent
@@ -658,6 +659,16 @@ export function countedShares(history) {
         .sort((x, y) => x.t - y.t);
     const shares = new Map();
     const times = (history || []).filter((point) => Number.isFinite(point?.t)).map((point) => point.t);
+    /** A coverage change measured against a reading with another point between them now */
+    const intervened = (change, t) =>
+        ruleOf(change.id) !== null && Number.isFinite(change.prevT) && times.some((x) => x > change.prevT && x < t);
+    /** Coverage changes some point carries with nothing between its two readings: the step is placed there */
+    const placed = new Set();
+    for (const point of marked) {
+        for (const change of point.marker.changes || []) {
+            if (ruleOf(change.id) !== null && !intervened(change, point.t)) placed.add(changeKey(change));
+        }
+    }
     /** Change key to the point that last counted it, and that change's share there */
     const lastCounted = new Map();
     for (const point of marked) {
@@ -666,14 +677,11 @@ export function countedShares(history) {
         const fresh = [];
         const repeats = [];
         for (const change of changes) {
-            // A coverage change measured against a reading with a point between them (another device's, merged in
-            // after it was marked) did not happen here: that device's readings are where the step is. It counts for
-            // nothing and does not stand in the way of the marker that is in the right place
-            if (
-                ruleOf(change.id) !== null &&
-                Number.isFinite(change.prevT) &&
-                times.some((t) => t > change.prevT && t < point.t)
-            ) {
+            // A coverage change with a point between its two readings (another device's, merged in after it was
+            // marked) gives way when another point carries the same change with nothing between: that device's
+            // reading is where the step happened. Without one, a point between is no evidence the step happened
+            // anywhere else (it may be a reading from before the release), so the marker keeps counting
+            if (intervened(change, point.t) && placed.has(changeKey(change))) {
                 repeats.push({ change, prior: { share: null } });
                 continue;
             }
