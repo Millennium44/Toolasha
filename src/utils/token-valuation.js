@@ -190,7 +190,7 @@ export const LABYRINTH_VALUED_HRIDS = new Set([LABYRINTH_TOKEN, ...SEAL_HRIDS]);
  * @param {Object} [shopMap] - The game's `labyrinthShopItemDetailMap`
  * @returns {number}
  */
-function sealTokenCost(sealHrid, shopMap) {
+export function sealTokenCost(sealHrid, shopMap = dataManager.getInitClientData()?.labyrinthShopItemDetailMap) {
     const line = Object.values(shopMap || {}).find((entry) => entry?.itemHrid === sealHrid);
     const cost = line?.cost?.count || 0;
     return cost > 0 ? cost / (line.outputCount || 1) : SCROLL_TOKEN_COST;

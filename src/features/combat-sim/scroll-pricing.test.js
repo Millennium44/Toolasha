@@ -174,3 +174,26 @@ describe('scrollGoldPerStep', () => {
         expect(scrollGoldPerStep(408_000, Number.NaN)).toBe(Infinity);
     });
 });
+
+describe('priceScrollRow reads the seal shop cost', () => {
+    test('a seal repriced in the Labyrinth Shop is costed at its new token count, as net worth values it', () => {
+        game.shop.seal = {
+            itemHrid: '/items/seal_of_combat_drop',
+            cost: { itemHrid: '/items/labyrinth_token', count: 45 },
+        };
+        const row = scrollRow(1_200_000);
+        row.candidate.buffTypeHrid = '/buff_types/combat_drop_quantity';
+        const rate = scrollTokenRate();
+        const priced = priceScrollRow(row, rate);
+        expect(priced.costPerScroll).toBeCloseTo(45 * rate.value, 6);
+        expect(priced.basis).toMatch(/^45 tokens/);
+    });
+
+    test('a seal with no shop line, or a row without a buff type, falls back to 30 tokens', () => {
+        const rate = scrollTokenRate();
+        const row = scrollRow(1_200_000);
+        row.candidate.buffTypeHrid = '/buff_types/combat_drop_quantity';
+        expect(priceScrollRow(row, rate).costPerScroll).toBeCloseTo(30 * rate.value, 6);
+        expect(priceScrollRow(scrollRow(1_200_000), rate).basis).toMatch(/^30 tokens/);
+    });
+});

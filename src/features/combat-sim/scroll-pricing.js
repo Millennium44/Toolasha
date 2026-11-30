@@ -18,8 +18,9 @@ import dataManager from '../../core/data-manager.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX, MARKET_TAX } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { formatKMB } from '../../utils/formatters.js';
-import { calculateLabyrinthTokenValueDetail } from '../../utils/token-valuation.js';
-import { SCROLL_BUFF_MINUTES, SCROLL_TOKEN_COST, priceScrollByTokens } from '../../utils/token-worth.js';
+import { calculateLabyrinthTokenValueDetail, sealTokenCost } from '../../utils/token-valuation.js';
+import { SCROLL_BUFF_MINUTES, priceScrollByTokens } from '../../utils/token-worth.js';
+import { simScrollItemHrid } from './sim-entity-label.js';
 
 /**
  * What one Labyrinth Token is worth right now after sale tax, and the shop item that sets it.
@@ -68,7 +69,9 @@ export function priceScrollRow(row, rate, baseline) {
         row?.economics?.profitGainPerHour ?? (row?.metrics?.profitPerHour ?? 0) - (baseline?.profitPerHour ?? 0);
     const gain = row?.candidate?.measuresLoss ? -measured : measured;
 
-    const priced = priceScrollByTokens({ tokenValue: rate?.value, profitGainPerHour: gain });
+    // The seal's own labyrinth shop line, as net worth reads it (falls back to the 30 tokens the shop charges)
+    const tokenCost = sealTokenCost(simScrollItemHrid(row?.candidate?.buffTypeHrid));
+    const priced = priceScrollByTokens({ tokenValue: rate?.value, profitGainPerHour: gain, tokenCost });
     if (!priced) return null;
 
     const scrollsPerHour = 60 / SCROLL_BUFF_MINUTES;
@@ -82,7 +85,7 @@ export function priceScrollRow(row, rate, baseline) {
         netPerScroll,
         // "30 tokens × 6.8K/token (Pathseeker Lodestone) = 204K per scroll"
         basis:
-            `${SCROLL_TOKEN_COST} tokens × ${formatKMB(Math.floor(rate.value))}/token (${rate.itemName}, after tax) = ` +
+            `${tokenCost} tokens × ${formatKMB(Math.floor(rate.value))}/token (${rate.itemName}, after tax) = ` +
             `${formatKMB(priced.costPerScroll)} per scroll`,
         // Exactly zero is neutral: not a win, but "−0 loss" would be a lie
         breakEven,
