@@ -361,6 +361,30 @@ describe('the seal scroll step the 3.92.0 widening left unmarked', () => {
     });
 });
 
+describe('no labyrinth token held, so nothing proves the old rule', () => {
+    test('a price-outage recovery inside the window (seals 0 then valued, a week after release) is not marked', async () => {
+        const OUT = Date.UTC(2026, 10, 30, 12, 0);
+        const BACK = OUT + HOUR;
+        seed({
+            points: [point(OUT, BASE), point(BACK, BASE + SEALS)],
+            records: [
+                record(OUT, null, BASE, { wisdom: [4, 0], crit: [2, 0], token: null }),
+                record(BACK, OUT, BASE + SEALS, { wisdom: [4, WISDOM_VALUE], crit: [2, CRIT_VALUE], token: null }),
+            ],
+        });
+        await load();
+        expect(networthHistory.getHistory()).toHaveLength(2);
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+    });
+
+    test('the real 11-24 jump without a token held is left unmarked too (the mild side)', async () => {
+        const jump = theJump({ prev: { token: null }, cur: { token: null } });
+        seed(jump);
+        await load();
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+    });
+});
+
 describe('after retention dropped the real pair', () => {
     test('a later price-outage recovery (seals held, valued 0, then valued, no token) is not taken for it', async () => {
         const OUT = Date.UTC(2026, 11, 10, 12, 0);

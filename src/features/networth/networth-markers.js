@@ -459,8 +459,9 @@ const LAB_TOKEN = '/items/labyrinth_token';
  *   {@link SEALS_COVERED_SINCE}, and the map before it is retained and is the reading it was recorded against (`prevT`);
  * - the history holds that reading with the same total, and nothing between the two readings (another device's point
  *   would put the step somewhere else);
- * - the token, where held, was valued at both readings: a token valued while the seals beside it were not is the old
- *   rule, where a shop that could not be priced would have left both at 0.
+ * - the token is held and valued at both readings: a token valued while the seals beside it were not is the old
+ *   rule, where a shop that could not be priced would have left both at 0. Without the token nothing stored tells the
+ *   old rule from a price outage, so there is no repair.
  * @param {Array<Object>} records - This device's item maps (networth-movers records), any order
  * @param {Array<Object>} history - The series
  * @returns {{state: 'repair', t: number, marker: Object}|{state: 'already'|'none'|'missing'|'ambiguous'}} What to do
@@ -496,8 +497,11 @@ export function sealWideningRepair(records, history) {
     }
 
     const token = (record) => record.rows.find((row) => row[0] === 'h' && row[1] === LAB_TOKEN && row[2] === 0);
+    // Positive evidence only: the token held and valued at both readings shows the labyrinth shop could be priced
+    // while the seals sat at 0, which is the old rule. Without it, 0 then valued is also what a price outage and its
+    // recovery look like, and no other stored fact tells the two apart, so the jump stays unmarked
     for (const row of [token(prev), token(cur)]) {
-        if (row && !(row[4] > 0)) return { state: 'ambiguous' };
+        if (!row || !(row[4] > 0) || ((row[5] || 0) & FLAG_UNPRICED) !== 0) return { state: 'missing' };
     }
 
     const marker = buildMarker({
