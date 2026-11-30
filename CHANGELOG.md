@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync downloads less
+
+Each tab keeps the gist pieces it has already downloaded for the current revision and the ones it just uploaded, so a sync check that finds nothing new no longer fetches them again. Page watchers also reschedule their timers far less often.
+
 ### Game updates that repeat an earlier state are no longer ignored
 
 Toolasha skipped any game update that matched one it had seen earlier in the session, so returning to a previous state (blocking a player again after an unblock, a guild sign-up redone) could leave its view stale. It now skips only an exact copy that arrives within a second.
