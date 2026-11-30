@@ -29,6 +29,7 @@ const {
 } = await import('./networth-markers.js');
 const { LABYRINTH_VALUED_HRIDS, SEAL_HRIDS } = await import('../../utils/token-valuation.js');
 const { GUILD_CREDIT_HRIDS } = await import('../../utils/guild-credit-hrids.js');
+const { isGuildTokenHrid } = await import('../guild/guild-token-value.js');
 
 const LAB = 'networth_includeLabyrinthTokens';
 const LAB_RULE = ruleKey(LAB);
@@ -117,7 +118,9 @@ describe('coverage versions are pinned to what each switch covers', () => {
             expect(separableRows('networth_includeGuildCredits')(hrid), `${hrid}: ${BUMP}`).toBe(
                 GUILD_CREDIT_HRIDS.has(hrid)
             );
+            expect(separableRows('networth_includeGuildTokens')(hrid), `${hrid}: ${BUMP}`).toBe(isGuildTokenHrid(hrid));
         }
+        expect(PINNED.networth_includeGuildTokens.covers).toEqual(PROBES.filter(isGuildTokenHrid));
         expect(PINNED[LAB].covers).toEqual([...LABYRINTH_VALUED_HRIDS].sort());
         expect(PINNED.networth_includeGuildCredits.covers).toEqual([...GUILD_CREDIT_HRIDS].sort());
     });
@@ -217,6 +220,17 @@ describe('the step of a widening', () => {
         });
         expect(marker.step).toBe(400);
         expect(marker.floor).toEqual([LAB_RULE]);
+
+        // Excluded by name: not in the rows and no count stored, so it stays in the total and the step is a floor
+        const excluded = buildMarker({
+            changes: [{ id: LAB_RULE, from: 0, to: 1 }],
+            prevRecord,
+            current: { rows: [h(TOKEN, 100, 5_000), h(WISDOM, 4, 400)], ex: { [CRIT]: 300 } },
+            prevTotal: 10_000,
+            total: 10_700,
+        });
+        expect(excluded.step).toBe(400);
+        expect(excluded.floor).toEqual([LAB_RULE]);
     });
 
     test('with no item map of the reading before, nothing is invented', () => {
