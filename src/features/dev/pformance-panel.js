@@ -976,15 +976,16 @@ class PFormancePanel {
     }
 
     /**
-     * How many timers the page is creating, and how much of that is the shared
-     * DOM observer re-arming debounces.
+     * How many timers the page is creating, and how often the shared DOM
+     * observer pushes a debounce back.
      *
      * The rolling stats above only show timers that *ticked* expensively, which
      * says nothing about creation rate — and creation is where the tracing
      * wrapper's cost lived (it used to capture a stack per creation, for every
-     * user, whether or not anybody was measuring). The observer re-arms a
-     * debounce per dispatched node, so this is the number that says whether
-     * that matters on a given machine in a given activity. Counted always, so
+     * user, whether or not anybody was measuring). The observer pushes a
+     * debounce's deadline back per dispatched node; that used to be a timer
+     * each, and is now a deadline move on one armed timer, so the push count
+     * sizes DOM churn while `created` sizes the timers it still costs. Counted always, so
      * the figure covers the session rather than just the time since the panel
      * opened; the per-second column is measured between refreshes.
      * @param {Object} pm - The performance monitor
@@ -1005,13 +1006,13 @@ class PFormancePanel {
             const seconds = (now - previous.at) / 1000;
             const created = ((total - previous.total) / seconds).toFixed(1);
             const rearmed = ((counters.domRearm - previous.domRearm) / seconds).toFixed(1);
-            rate = ` — now ${created}/s created, ${rearmed}/s observer debounce pushes (not timers)`;
+            rate = ` — now ${created}/s created, ${rearmed}/s observer debounce pushes`;
         }
 
         const line = document.createElement('div');
         line.textContent =
             `Timer churn: ${total} created (${counters.timeout} timeout, ${counters.interval} interval), ` +
-            `${counters.domRearm} observer debounce re-arms, ${counters.named} named${rate}`;
+            `${counters.domRearm} observer debounce pushes, ${counters.named} named${rate}`;
         Object.assign(line.style, {
             padding: '2px 6px 6px',
             fontSize: '11px',

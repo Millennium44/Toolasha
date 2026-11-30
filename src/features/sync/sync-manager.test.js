@@ -2,13 +2,22 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const settings = vi.hoisted(() => ({
     values: { sync_enabled: true, sync_token: 'ghp_secret', sync_scope: 'settings', sync_auto: false },
+    /** Setting-change listeners by key, so a test can fire one the way config does */
+    listeners: {},
 }));
+
+/** How many times the manager dropped the gist client's kept chunks */
+const rawCache = vi.hoisted(() => ({ clears: 0 }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback) => settings.values[key] ?? fallback,
-        onSettingChange: () => {},
-        offSettingChange: () => {},
+        onSettingChange: (key, callback) => {
+            (settings.listeners[key] ||= []).push(callback);
+        },
+        offSettingChange: (key, callback) => {
+            settings.listeners[key] = (settings.listeners[key] || []).filter((entry) => entry !== callback);
+        },
     },
 }));
 
@@ -200,6 +209,9 @@ class FakeGistError extends Error {
 }
 
 vi.mock('./gist-client.js', () => ({
+    clearRawFileCache: () => {
+        rawCache.clears += 1;
+    },
     GistError: FakeGistError,
     chunkPayload: (text) => [text],
     readSyncGistRevision: async (_token, _id, version) => {
@@ -3791,5 +3803,51 @@ describe('the stopped-after-apply toast says what the player must do', () => {
         toasts.length = 0;
         syncManager._stoppedAfterApply({ latched: 0, complete: true });
         expect(toasts).toHaveLength(0);
+    });
+});
+
+describe("the gist client's kept chunks are dropped when they can no longer be read", () => {
+    /** Change a setting and tell its listeners, as config does */
+    const change = async (key, value) => {
+        settings.values[key] = value;
+        for (const callback of [...(settings.listeners[key] || [])]) await callback(value);
+    };
+
+    afterEach(() => {
+        syncManager.cleanup();
+        settings.values.sync_enabled = true;
+        settings.values.sync_token = 'ghp_secret';
+    });
+
+    test('turning sync off drops them; turning it on does not', async () => {
+        await syncManager.initialize();
+        rawCache.clears = 0;
+        await change('sync_enabled', true);
+        expect(rawCache.clears).toBe(0);
+        await change('sync_enabled', false);
+        expect(rawCache.clears).toBe(1);
+    });
+
+    test('a new token drops them', async () => {
+        await syncManager.initialize();
+        rawCache.clears = 0;
+        await change('sync_token', 'ghp_other');
+        expect(rawCache.clears).toBe(1);
+    });
+
+    test('another gist, or none, drops them', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        rawCache.clears = 0;
+        await syncManager.forgetGist();
+        expect(rawCache.clears).toBe(1);
+        await syncManager.startNewGist();
+        expect(rawCache.clears).toBe(2);
+    });
+
+    test('teardown drops them', async () => {
+        await syncManager.initialize();
+        rawCache.clears = 0;
+        syncManager.cleanup();
+        expect(rawCache.clears).toBe(1);
     });
 });

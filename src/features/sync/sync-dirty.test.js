@@ -105,6 +105,7 @@ vi.mock('./sync-payload.js', async (importOriginal) => {
 
 const gist = vi.hoisted(() => ({ writes: [] }));
 vi.mock('./gist-client.js', () => ({
+    clearRawFileCache: () => {},
     GistError: class extends Error {},
     chunkPayload: (text) => [text],
     readSyncGistRevision: async () => {

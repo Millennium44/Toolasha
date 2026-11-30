@@ -110,11 +110,11 @@ describe('register / onClass matching', () => {
     });
 });
 
-describe('debounce re-arm counter', () => {
-    test('counts one re-arm per dispatched node, not per fire', () => {
+describe('debounce push counter', () => {
+    test('counts one push per dispatched node, not per fire', () => {
         // This is the number that sizes timer churn for the whole script: the
-        // debounce re-arms (clearTimeout + setTimeout) once per *node handed to
-        // the handler*, so under combat churn the creation rate follows DOM
+        // debounce is pushed back (once a clearTimeout + setTimeout) per *node handed to
+        // the handler*, so under combat churn the push rate follows DOM
         // mutation volume while the callback fires at most once per delay.
         // Nothing could see that before, which is why the tracing wrapper's
         // per-creation cost went unmeasured for so long.
@@ -305,18 +305,23 @@ describe('debounce keeps one armed timer per handler', () => {
         vi.useRealTimers();
     });
 
-    test('a wall clock set back mid-wait delays the fire by one delay at most', () => {
+    test.each([
+        ['back', -3_600_000],
+        ['forward', 3_600_000],
+    ])('a wall clock set %s an hour mid-wait does not move the fire', (_label, jump) => {
         vi.useFakeTimers();
         const callback = vi.fn();
-        domObserver.register('ClockBack', callback, { debounce: true, debounceDelay: 50 });
-        const handler = domObserver.handlers.find((h) => h.name === 'ClockBack');
+        domObserver.register('ClockJump', callback, { debounce: true, debounceDelay: 50 });
+        const handler = domObserver.handlers.find((h) => h.name === 'ClockJump');
 
         domObserver.debouncedCallback(handler, document.createElement('div'), {});
         vi.advanceTimersByTime(20);
         domObserver.debouncedCallback(handler, document.createElement('div'), {});
-        // An hour back, with no node after it: the deadline is now an hour away by the wall clock
-        vi.setSystemTime(Date.now() - 3_600_000);
-        vi.advanceTimersByTime(100);
+        // The wall clock jumps; the deadline (70 ms on the monotonic clock) must not
+        vi.setSystemTime(Date.now() + jump);
+        vi.advanceTimersByTime(49);
+        expect(callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
         expect(callback).toHaveBeenCalledTimes(1);
         vi.useRealTimers();
     });

@@ -388,15 +388,13 @@ class DOMObserver {
         // One armed timer per handler, not a clearTimeout + setTimeout per node:
         // the node only moves the deadline, and the timer, when it fires early,
         // re-arms once for what is left. The callback still runs `delay` after
-        // the last node, with the newest node. Clamped to `delay`, the kept
-        // deadline included, so a wall clock set backwards costs one delay at most.
-        this.debounceDue.set(handler, Date.now() + delay);
+        // the last node, with the newest node. Measured on performance.now(),
+        // which is monotonic: a wall clock set back or forward cannot move it.
+        this.debounceDue.set(handler, performance.now() + delay);
         if (this.debounceTimers.has(handler)) return;
         const fire = () => {
-            const remaining = Math.min(delay, (this.debounceDue.get(handler) ?? 0) - Date.now());
+            const remaining = (this.debounceDue.get(handler) ?? 0) - performance.now();
             if (remaining > 0) {
-                // The clamped deadline is the one kept, or a clock set back would re-arm for ever
-                this.debounceDue.set(handler, Date.now() + remaining);
                 this.debounceTimers.set(handler, setTimeout(fire, remaining));
                 return;
             }

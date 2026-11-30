@@ -152,6 +152,7 @@ vi.mock('./gist-client.js', async () => {
     const history = () => gist.revisions.map((revision) => revision.version).reverse();
     return {
         GistError,
+        clearRawFileCache: () => {},
         chunkPayload: (text) => [text],
         findSyncGist: async () => (gist.state ? 'g1' : null),
         inspectSyncGist: async (_token, id) => ({ id, isSyncGist: Boolean(gist.state), server: null }),

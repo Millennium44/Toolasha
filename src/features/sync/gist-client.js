@@ -141,8 +141,7 @@ let fetchFailuresAnsweredByManager = 0;
 export function resetTransportForTests() {
     pageFetchUnusable = false;
     fetchFailuresAnsweredByManager = 0;
-    rawFileCache.clear();
-    rawCacheChars = 0;
+    clearRawFileCache();
 }
 
 /**
@@ -919,7 +918,7 @@ async function parseSyncGist(token, gistId, exchange, { current = false } = {}) 
     // Fetched outside the parse try/catch: a transport failure here (offline,
     // auth, rate limit) must keep its own classification — swallowing it into
     // "corrupt manifest" sends the reader to repair a gist that is fine.
-    const manifestText = await readFileContent(token, manifestFile, MANIFEST_FILE);
+    const manifestText = await readFileContent(token, manifestFile, MANIFEST_FILE, { remember: current });
 
     let manifest;
     try {
@@ -952,7 +951,7 @@ async function parseSyncGist(token, gistId, exchange, { current = false } = {}) 
         if (!file) {
             throw new GistError('parse', `The sync gist is missing ${name}. Push again to replace it.`);
         }
-        parts.push(await readFileContent(token, file, name));
+        parts.push(await readFileContent(token, file, name, { remember: current }));
         if (file.raw_url) rawUrls.push(file.raw_url);
     }
 
@@ -991,6 +990,8 @@ async function parseSyncGist(token, gistId, exchange, { current = false } = {}) 
  * exactly what was sent (see {@link seedRawCacheFromWrite}). Page memory only,
  * per tab, capped at {@link RAW_CACHE_MAX_CHARS}, oldest dropped first, and cut
  * to one revision's chunks whenever the current revision is read or written.
+ * A past revision's read (a restore) is served from it but never added to it.
+ * Cleared by {@link clearRawFileCache}.
  */
 const rawFileCache = new Map();
 
@@ -999,6 +1000,26 @@ const RAW_CACHE_MAX_CHARS = 16_000_000;
 
 /** Characters currently held in {@link rawFileCache} */
 let rawCacheChars = 0;
+
+/**
+ * Bumped whenever the cache is cleared or cut to a revision read later. A
+ * write's seeding, which nothing awaits, checks it did not move meanwhile
+ * before adding anything: otherwise a seed finishing after a newer read (or
+ * after sync was switched off) would put a dead revision back, or drop the
+ * newer one.
+ */
+let rawCacheEpoch = 0;
+
+/**
+ * Forget every cached chunk. For sync switched off, a different token or gist,
+ * and teardown (sync-manager), so a tab that stops syncing does not keep
+ * megabytes of the gist in memory.
+ */
+export function clearRawFileCache() {
+    rawFileCache.clear();
+    rawCacheChars = 0;
+    rawCacheEpoch += 1;
+}
 
 /** A revision-pinned gist raw URL: `https://gist.githubusercontent.com/<owner>/<gist>/raw/<sha>/<file>` */
 const PINNED_RAW_URL = /^https:\/\/gist\.githubusercontent\.com\/[^/?#]+\/[^/?#]+\/raw\/([0-9a-f]{40})\/[^?#]+$/;
@@ -1038,6 +1059,7 @@ function rememberRawFile(url, text) {
  * @param {Array<string>} urls - Raw URLs to keep
  */
 function keepOnlyRawFiles(urls) {
+    rawCacheEpoch += 1;
     const keep = new Set(urls);
     for (const [url, body] of rawFileCache) {
         if (keep.has(url)) continue;
@@ -1077,8 +1099,8 @@ async function gitBlobHash(text) {
  * @returns {Promise<number>} How many files were kept
  */
 async function seedRawCacheFromWrite(responseFiles, sent) {
-    let kept = 0;
-    const seeded = [];
+    const startedAt = rawCacheEpoch;
+    const matched = [];
     try {
         if (!responseFiles || typeof responseFiles !== 'object') return 0;
         for (const [name, entry] of Object.entries(sent)) {
@@ -1087,16 +1109,19 @@ async function seedRawCacheFromWrite(responseFiles, sent) {
             const text = entry?.content;
             if (!pinned || typeof text !== 'string') continue;
             if ((await gitBlobHash(text)) !== pinned) continue;
-            rememberRawFile(url, text);
-            seeded.push(url);
-            kept += 1;
+            matched.push([url, text]);
         }
+        // A read of the gist, or a clear, happened while hashing: what it left is newer than this write's
+        // view, so the seed adds and drops nothing (the next read downloads, which is all it costs)
+        if (!matched.length || rawCacheEpoch !== startedAt) return 0;
+        for (const [url, text] of matched) rememberRawFile(url, text);
         // The write is the gist's newest revision: what was cached of earlier ones is dead
-        if (kept) keepOnlyRawFiles(seeded);
+        keepOnlyRawFiles(matched.map(([url]) => url));
+        return matched.length;
     } catch (error) {
         console.warn('[GistClient] Could not keep the written chunks for the next read:', error?.message || error);
+        return 0;
     }
-    return kept;
 }
 
 /** Tests only: what the raw cache holds, the blob hash, and the last write's seeding to wait on. */
@@ -1145,9 +1170,12 @@ async function readRawFile(token, url) {
  * @param {string} token - GitHub personal access token
  * @param {Object} file - A file entry from the gist API
  * @param {string} [name] - The file's name, for the error message
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.remember=true] - Keep a download in the raw cache; false for a past revision, which
+ *   the ordinary loop never reads again
  * @returns {Promise<string>} File contents
  */
-async function readFileContent(token, file, name = 'a gist file') {
+async function readFileContent(token, file, name = 'a gist file', { remember = true } = {}) {
     let text;
     let downloaded = false;
     if (!file.truncated && typeof file.content === 'string') {
@@ -1173,7 +1201,7 @@ async function readFileContent(token, file, name = 'a gist file') {
         }
     }
     // Kept only once it passed the size check, so a cut-short download is never served again
-    if (downloaded) rememberRawFile(file.raw_url, text);
+    if (downloaded && remember) rememberRawFile(file.raw_url, text);
     return text;
 }
 

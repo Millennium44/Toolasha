@@ -6,6 +6,7 @@ import {
     chunkPayload,
     chunkFileName,
     chunkIndexFromName,
+    clearRawFileCache,
     findSyncGist,
     httpRequest,
     inspectSyncGist,
@@ -1845,6 +1846,85 @@ describe('raw chunks already downloaded are not downloaded again', () => {
         const { payload } = await readSyncGist('tok', 'abc', { etag: 'W/"patched"' });
         expect(payload).toBe('{"mine":true}');
         expect(rawCalls()).toHaveLength(0);
+    });
+
+    test('clearing the cache makes the next read download again', async () => {
+        const urls = [pinned(shaOf('a'), chunkFileName(0)), pinned(shaOf('b'), chunkFileName(1))];
+        responses.push(truncated(urls, ['{"a":', '1}']), { status: 200, body: '{"a":' }, { status: 200, body: '1}' });
+        await readSyncGist('tok', 'abc');
+        clearRawFileCache();
+        expect(rawCacheForTests.size()).toBe(0);
+        responses.push(truncated(urls, ['{"a":', '1}']), { status: 200, body: '{"a":' }, { status: 200, body: '1}' });
+        await readSyncGist('tok', 'abc');
+        expect(rawCalls()).toHaveLength(4);
+    });
+
+    test('a past revision read for a restore is not kept', async () => {
+        const current = [pinned(shaOf('a'), chunkFileName(0)), pinned(shaOf('b'), chunkFileName(1))];
+        responses.push(
+            truncated(current, ['{"a":', '1}']),
+            { status: 200, body: '{"a":' },
+            { status: 200, body: '1}' }
+        );
+        await readSyncGist('tok', 'abc');
+
+        const past = [pinned(shaOf('c'), chunkFileName(0)), pinned(shaOf('d'), chunkFileName(1))];
+        responses.push(truncated(past, ['{"o":', '0}']), { status: 200, body: '{"o":' }, { status: 200, body: '0}' });
+        expect((await readSyncGistRevision('tok', 'abc', 'v-old')).payload).toBe('{"o":0}');
+        expect(rawCacheForTests.size()).toBe(2);
+        expect(rawCacheForTests.has(past[0])).toBe(false);
+        // The current revision's chunks are still there
+        expect(rawCacheForTests.has(current[0])).toBe(true);
+    });
+
+    test('a write whose seeding finishes after a newer read leaves that read’s chunks alone', async () => {
+        const chunks = ['{"mine":', 'true}'];
+        const hashes = await Promise.all(chunks.map((text) => rawCacheForTests.blobHash(text)));
+        const written = hashes.map((hash, index) => pinned(hash, chunkFileName(index)));
+
+        // Hold the seeding's hashing until the newer read is done
+        const subtle = globalThis.crypto.subtle;
+        const realDigest = subtle.digest.bind(subtle);
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const digest = vi.spyOn(subtle, 'digest').mockImplementation(async (...args) => {
+            await gate;
+            return realDigest(...args);
+        });
+        try {
+            responses.push({ status: 304, headers: { ETag: 'W/"v0"' } });
+            responses.push({
+                status: 200,
+                body: {
+                    id: 'abc',
+                    files: {
+                        [chunkFileName(0)]: { truncated: true, raw_url: written[0], size: chunks[0].length },
+                        [chunkFileName(1)]: { truncated: true, raw_url: written[1], size: chunks[1].length },
+                    },
+                },
+            });
+            await writeSyncGist('tok', 'abc', { chunks: 2 }, chunks, 2, { gistId: 'abc', etag: 'W/"v0"', files: {} });
+            const seed = rawCacheForTests.lastSeed;
+
+            // Another device's newer revision, read while the seed is still hashing
+            const newer = [pinned(shaOf('e'), chunkFileName(0)), pinned(shaOf('f'), chunkFileName(1))];
+            responses.push(
+                truncated(newer, ['{"them":', 'true}']),
+                { status: 200, body: '{"them":' },
+                { status: 200, body: 'true}' }
+            );
+            await readSyncGist('tok', 'abc');
+
+            release();
+            expect(await seed).toBe(0);
+            expect(rawCacheForTests.has(newer[0])).toBe(true);
+            expect(rawCacheForTests.has(newer[1])).toBe(true);
+            expect(rawCacheForTests.has(written[0])).toBe(false);
+        } finally {
+            digest.mockRestore();
+        }
     });
 
     test('a write whose response names other content is not taken as this device’s', async () => {

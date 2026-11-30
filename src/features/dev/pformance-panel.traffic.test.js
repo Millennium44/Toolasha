@@ -214,7 +214,7 @@ describe('the exported report', () => {
         pformancePanel.show();
         const { text, json } = await saved();
 
-        expect(text).toContain('9 created (7 timeout, 2 interval), 3 observer debounce re-arms, 1 named');
+        expect(text).toContain('9 created (7 timeout, 2 interval), 3 observer debounce pushes, 1 named');
         expect(json.timerCounters.counters).toEqual(monitor.timerCounters);
         expect(json.leak.canary).toMatchObject({ rows: null, reason: expect.stringContaining('extras are off') });
         expect(json.leak.heap.reason).toContain('extras are off');

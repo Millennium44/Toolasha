@@ -55,6 +55,7 @@ import {
     readSyncGistRevision,
     writeSyncGist,
     chunkPayload,
+    clearRawFileCache,
 } from './gist-client.js';
 import { compressionAvailable, gzipText, gunzipToText } from './sync-compress.js';
 import { isServerKind, parseGistId, serverKind, serverName, wrongServerMessage } from './sync-server.js';
@@ -333,6 +334,8 @@ class SyncManager {
 
         const restart = () => {
             traceSync('restart', { enabled: config.getSetting('sync_enabled', false) });
+            // Sync switched off: the chunks kept for the next read are only memory now
+            if (!config.getSetting('sync_enabled', false)) clearRawFileCache();
             this.timers.clearAll();
             this._releaseLeadership();
             this.handoffUnregister?.();
@@ -361,6 +364,10 @@ class SyncManager {
             config.onSettingChange(key, forgetMergeChoice);
             this.settingListeners.push([key, forgetMergeChoice]);
         }
+        // Another token may reach another account's gists: nothing read with the old one is kept
+        const forgetChunks = () => clearRawFileCache();
+        config.onSettingChange('sync_token', forgetChunks);
+        this.settingListeners.push(['sync_token', forgetChunks]);
 
         // This instance outlives a character switch, so this runs for every load
         this.settingsLoadedOff =
@@ -446,6 +453,7 @@ class SyncManager {
         this.settingsLoadedOff = null;
         for (const [key, callback] of this.settingListeners) config.offSettingChange(key, callback);
         this.settingListeners = [];
+        clearRawFileCache();
         this.isInitialized = false;
     }
 
@@ -2360,6 +2368,8 @@ class SyncManager {
      * @private
      */
     _notifyLinkChange() {
+        // Another gist (or none): the chunks kept from the old one are never read again
+        clearRawFileCache();
         for (const listener of [...(this._linkListeners || [])]) {
             try {
                 listener();

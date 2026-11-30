@@ -272,7 +272,7 @@ function extraLines(extras) {
         const total = counters.interval + counters.timeout;
         lines.push(
             `${total} created (${counters.timeout} timeout, ${counters.interval} interval), ` +
-                `${counters.domRearm} observer debounce re-arms, ${counters.named} named`
+                `${counters.domRearm} observer debounce pushes, ${counters.named} named`
         );
     } else {
         lines.push(`None: ${extras.timerCounters.reason}`);

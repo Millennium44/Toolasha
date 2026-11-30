@@ -154,6 +154,7 @@ class FakeGistError extends Error {
 }
 
 vi.mock('./gist-client.js', () => ({
+    clearRawFileCache: () => {},
     GistError: FakeGistError,
     chunkPayload: (text) => [text],
     readSyncGistRevision: async () => {

@@ -402,9 +402,7 @@ describe('the diagnostic extras in the report', () => {
     const full = { timerCounters: counters, leak, traffic: { snapshot, reason: null }, tabs };
 
     test('timer counters appear in the text and the JSON', () => {
-        expect(formatReport(full)).toContain(
-            '12 created (9 timeout, 3 interval), 5 observer debounce re-arms, 2 named'
-        );
+        expect(formatReport(full)).toContain('12 created (9 timeout, 3 interval), 5 observer debounce pushes, 2 named');
         expect(reportData(full).timerCounters.counters).toEqual(counters);
     });
 
