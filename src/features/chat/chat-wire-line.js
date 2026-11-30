@@ -43,11 +43,33 @@ export const WIRE_LINE_PREFIX = '\u0001mwi-wire:';
 const CHANNEL_PREFIX = '/chat_channel_types/';
 
 /**
- * Whispers. Every conversation shares this one channel, while each has its own
- * tab, named by the partner, which the socket's message does not map to safely
- * (see {@link wireEntryFrom}). Never recorded from the wire.
+ * Whispers. Every conversation shares this one channel and one Whisper tab
+ * (read live 2026-11-30). A whisper's message names both ends (measured on the
+ * test server the same day: sender `cId`/`sName`, recipient `rId`/`rName`, and
+ * both characters' sockets receive the same message), so a whisper entry keeps
+ * the recipient too, and a character records only a whisper it is an end of
+ * ({@link whisperPartner}). One without a recipient is refused.
  */
 export const WHISPER_CHANNEL = '/chat_channel_types/whisper';
+
+/** A player name as the game allows it. */
+const PLAYER_NAME_RE = /^[A-Za-z0-9_]+$/;
+
+/**
+ * The other end of a whisper, for the character recording it: the recipient
+ * when that character sent it, the sender when it received it, and null when
+ * the whisper is neither's (another character's socket) or not a whisper.
+ * @param {ReturnType<typeof wireEntryFrom>} entry
+ * @param {string|number|null|undefined} characterId - The character recording it
+ * @returns {{id: number, name: string}|null}
+ */
+export function whisperPartner(entry, characterId) {
+    if (!entry || entry.chan !== WHISPER_CHANNEL || characterId == null || characterId === '') return null;
+    const me = String(characterId);
+    if (String(entry.cId) === me && String(entry.rId) !== me) return { id: entry.rId, name: entry.rName };
+    if (String(entry.rId) === me && String(entry.cId) !== me) return { id: entry.cId, name: entry.sName };
+    return null;
+}
 
 /**
  * Channels whose tab is never keyed `tab2:ch:<chan>`, because the mention
@@ -179,8 +201,8 @@ function systemText(key, metaJSON) {
 /**
  * One socket message as a data-line entry, or null when it is not one to keep.
  *
- * Refused: anything without an id, a channel or a readable time; a whisper (see
- * {@link WHISPER_CHANNEL}); a channel no tab is keyed by ({@link UNKEYED_CHANNELS});
+ * Refused: anything without an id, a channel or a readable time; a whisper
+ * that does not name both ends (see {@link WHISPER_CHANNEL}); a channel no tab is keyed by ({@link UNKEYED_CHANNELS});
  * a message that arrived deleted; a system message this build cannot put in
  * words; and, with
  * `expectedChan`, one whose own `chan` names another channel than the backlog it
@@ -190,13 +212,13 @@ function systemText(key, metaJSON) {
  * @param {*} message - A `chat_message_received` message, or one backlog entry
  * @param {string} [expectedChan] - The channel the backlog it came in is for
  * @returns {{id: string, chan: string, t: string, cId: number, sName: string, m: string, sys: boolean,
- *   links: string, meta: string}|null}
+ *   links: string, meta: string, rId?: number, rName?: string}|null} A whisper's carries `rId` and `rName`
  */
 export function wireEntryFrom(message, expectedChan) {
     if (!message || typeof message !== 'object') return null;
     const { id, chan, t } = message;
     if (id == null || id === '' || !/^[0-9A-Za-z_-]+$/.test(String(id))) return null;
-    if (typeof chan !== 'string' || !chan.startsWith(CHANNEL_PREFIX) || chan === WHISPER_CHANNEL) return null;
+    if (typeof chan !== 'string' || !chan.startsWith(CHANNEL_PREFIX)) return null;
     if (UNKEYED_CHANNELS.has(chan)) return null;
     if (expectedChan && chan !== expectedChan) return null;
     if (typeof t !== 'string' || !Number.isFinite(parseWireTime(t))) return null;
@@ -205,7 +227,7 @@ export function wireEntryFrom(message, expectedChan) {
     // for players.
     if (message.isSystemMessage && systemText(message.m, message.systemMetadata) === null) return null;
     const cId = Number(message.cId);
-    return {
+    const entry = {
         id: String(id),
         chan,
         t,
@@ -216,6 +238,13 @@ export function wireEntryFrom(message, expectedChan) {
         links: typeof message.linksMetadata === 'string' ? message.linksMetadata : '',
         meta: typeof message.systemMetadata === 'string' ? message.systemMetadata : '',
     };
+    if (chan !== WHISPER_CHANNEL) return entry;
+    // Both ends are needed to know whose conversation it is; a system line is never a whisper.
+    const rId = Number(message.rId);
+    const rName = message.rName;
+    if (entry.sys || !entry.cId || !Number.isFinite(rId) || !rId || rId === entry.cId) return null;
+    if (!PLAYER_NAME_RE.test(entry.sName) || typeof rName !== 'string' || !PLAYER_NAME_RE.test(rName)) return null;
+    return { ...entry, rId, rName };
 }
 
 /**
@@ -226,7 +255,10 @@ export function wireEntryFrom(message, expectedChan) {
 export function wireLineFrom(entry) {
     if (!entry) return null;
     const { id, chan, t, cId, sName, m, sys, links, meta } = entry;
-    const line = WIRE_LINE_PREFIX + JSON.stringify({ id, chan, t, cId, sName, m, sys, links, meta });
+    // Every other channel's line keeps exactly the string it had before whispers were kept.
+    const fields = { id, chan, t, cId, sName, m, sys, links, meta };
+    if (chan === WHISPER_CHANNEL) Object.assign(fields, { rId: entry.rId, rName: entry.rName });
+    const line = WIRE_LINE_PREFIX + JSON.stringify(fields);
     return line.length > MAX_WIRE_LINE_CHARS ? null : line;
 }
 
@@ -277,6 +309,8 @@ export function wireEntryOf(line) {
                 isSystemMessage: parsed.sys,
                 linksMetadata: parsed.links,
                 systemMetadata: parsed.meta,
+                rId: parsed.rId,
+                rName: parsed.rName,
             }
         );
     } catch {
@@ -305,6 +339,8 @@ export function wireLineFromStored(stored) {
             isSystemMessage: stored.sys,
             linksMetadata: stored.links,
             systemMetadata: stored.meta,
+            rId: stored.rId,
+            rName: stored.rName,
         })
     );
 }

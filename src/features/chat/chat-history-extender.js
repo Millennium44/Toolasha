@@ -31,7 +31,14 @@ import chatHistoryPersistence, {
     TAB_KEY_PREFIX,
     tabScope,
 } from './chat-history-persistence.js';
-import { backlogsOf, buildWireLineElement, isWireLine, parseWireTime, wireEntryOf } from './chat-wire-line.js';
+import {
+    backlogsOf,
+    buildWireLineElement,
+    isWireLine,
+    parseWireTime,
+    WHISPER_CHANNEL,
+    wireEntryOf,
+} from './chat-wire-line.js';
 
 /** The game's guild channel; its backlog is taken only for the guild this session's records are for. */
 const GUILD_CHANNEL = '/chat_channel_types/guild';
@@ -2011,6 +2018,11 @@ class ChatHistoryExtender {
         // The live list: dataManager follows `character_blocks_updated`, so a player blocked mid-session is refused.
         if (this._isBlockedSender(message, dataManager.getBlockedCharacterMap?.())) return;
         if (!socketLinesRestorable()) return;
+        // A whisper is kept for this character only, when it is one of the whisper's two ends.
+        if (message.chan === WHISPER_CHANNEL) {
+            chatHistoryPersistence.recordWhisper(message, dataManager.getCurrentCharacterId?.());
+            return;
+        }
         chatHistoryPersistence.recordWire(message.chan, [message]);
     }
 

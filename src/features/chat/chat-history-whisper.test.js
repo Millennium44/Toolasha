@@ -1,0 +1,269 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * Whispers recorded from the socket.
+ *
+ * Every whisper conversation shares one channel and one Whisper tab (the live
+ * strip, read 2026-11-30, shows a `Whisper` tab tagged
+ * `/chat_channel_types/whisper`). The message names both ends: probed on the
+ * test server the same day, 30404 (MillenniumTest) whispering 32030
+ * (MillenniumTestIC) reached both characters' sockets as {@link PROBE} below.
+ * Each game tab records it for its own character only, in that character's own
+ * record.
+ */
+
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+vi.mock('../../core/config.js', () => ({
+    default: { getSetting: vi.fn(() => true), getSettingValue: vi.fn(() => undefined) },
+}));
+
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: vi.fn(() => () => {}),
+        onReady: vi.fn((name, callback) => {
+            callback();
+            return () => {};
+        }),
+    },
+}));
+
+const wsHandlers = vi.hoisted(() => ({}));
+vi.mock('../../core/websocket.js', () => ({
+    default: {
+        on: (event, handler) => {
+            wsHandlers[event] = handler;
+        },
+        off: (event, handler) => {
+            if (wsHandlers[event] === handler) delete wsHandlers[event];
+        },
+    },
+}));
+
+const db = vi.hoisted(() => ({ settings: {} }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        tryGetMany: async function (keys, store) {
+            const reads = await Promise.all(keys.map((key) => this.tryGet(key, store)));
+            return new Map(keys.map((key, i) => [key, reads[i]]));
+        },
+        tryGet: vi.fn(async (key, store) => {
+            const bucket = db[store] || {};
+            return key in bucket
+                ? { found: true, value: JSON.parse(JSON.stringify(bucket[key])) }
+                : { found: false, value: null };
+        }),
+        set: vi.fn(async (key, value, store) => {
+            db[store] = db[store] || {};
+            db[store][key] = JSON.parse(JSON.stringify(value));
+            return true;
+        }),
+        update: vi.fn(async (key, mutate, store) => {
+            db[store] = db[store] || {};
+            const found = key in db[store];
+            const next = mutate(found ? JSON.parse(JSON.stringify(db[store][key])) : undefined, found);
+            if (next === undefined) return { written: false, value: db[store][key] };
+            db[store][key] = JSON.parse(JSON.stringify(next));
+            return { written: true, value: JSON.parse(JSON.stringify(next)) };
+        }),
+        isQuotaExceeded: vi.fn(() => false),
+        onBeforeTeardown: vi.fn(() => () => {}),
+    },
+}));
+
+const dm = vi.hoisted(() => ({ current: '30404', data: null, blocked: {} }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => dm.current,
+        get characterData() {
+            return dm.data;
+        },
+        getIsCharacterSwitching: () => false,
+        isFromActiveSocket: () => true,
+        getBlockedCharacterMap: () => dm.blocked,
+        getItemDetails: () => null,
+    },
+}));
+vi.mock('../../utils/character-key.js', () => ({ characterKey: (base) => `${base}_${dm.current}` }));
+vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: vi.fn() }));
+vi.mock('../../utils/profile-command.js', () => ({
+    openPlayerProfile: vi.fn(),
+    fillProfileCommand: vi.fn(),
+    findChatInput: vi.fn(() => null),
+    getGameCore: vi.fn(() => null),
+    VALID_PLAYER_NAME_RE: /^[A-Za-z0-9_]+$/,
+}));
+vi.mock('./chat-history-writer.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    defaultWriterEnvironment: () => null,
+}));
+
+import chatHistoryExtender from './chat-history-extender.js';
+import chatHistoryPersistence from './chat-history-persistence.js';
+import { parseWireTime } from './chat-wire-line.js';
+
+const BASE = 'toolasha_local_chatHistory';
+const ownKey = (id) => `${BASE}_${id}`;
+const WHISPER_CHAN = '/chat_channel_types/whisper';
+/** The one Whisper tab every conversation shares, as the mention tracker tags it (read live 2026-11-30). */
+const WHISPER = `tab2:ch:${WHISPER_CHAN}`;
+
+/** The live probe of 2026-11-30, as both characters' sockets received it. */
+const PROBE = {
+    id: 2663090,
+    chan: WHISPER_CHAN,
+    t: '2026-11-30T20:11:14.005196999Z',
+    cId: 30404,
+    specIcon: '/chat_icons/holy_supporter',
+    icon: '/chat_icons/salamander',
+    color: '/name_colors/coral',
+    sName: 'MillenniumTest',
+    rId: 32030,
+    rName: 'MillenniumTestIC',
+    m: 'toolasha whisper probe',
+};
+
+const settle = async () => {
+    for (let i = 0; i < 40; i += 1) await new Promise((resolve) => globalThis.setImmediate(resolve));
+};
+
+const wireOf = (key, tabKey) => db.settings[key]?.wire?.[tabKey] || [];
+const tabsOf = (key, tabKey) => db.settings[key]?.tabs?.[tabKey] || [];
+const bufferLines = (container) => [
+    ...container.querySelectorAll('.mwi-history-buffer > [class*="ChatMessage_chatMessage"]'),
+];
+
+/** The game's stamp for a time, `[M/D h:mm:ss AM] `, in local time. */
+function gameStamp(t) {
+    const date = new Date(parseWireTime(t));
+    const hours = date.getHours();
+    const pad = (n) => String(n).padStart(2, '0');
+    const h12 = hours % 12 === 0 ? 12 : hours % 12;
+    return `[${date.getMonth() + 1}/${date.getDate()} ${h12}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${
+        hours < 12 ? 'AM' : 'PM'
+    }] `;
+}
+
+/** A whisper as the game renders it. */
+function rendered({ t, sName, m }) {
+    const el = document.createElement('div');
+    el.className = 'ChatMessage_chatMessage__xyz';
+    el.innerHTML =
+        `<span class="ChatMessage_timestamp__q1">${gameStamp(t)}</span>` +
+        '<span class="ChatMessage_name__1UZ8t ChatMessage_clickable__3Nt2s">' +
+        '<div class="CharacterName_characterName__2FqyZ">' +
+        `<div class="CharacterName_name__1amXp"><span>${sName}</span></div></div></span>` +
+        `<span>: ${m}</span>`;
+    return el;
+}
+
+/** The Whisper tab open, as the live strip shows it, its pane holding `lines`. */
+function mountWhisper(lines = []) {
+    document.body.innerHTML =
+        '<div id="root"><div class="Chat_tabsComponentContainer__x">' +
+        `<button role="tab" aria-selected="false" data-mention-channel="/chat_channel_types/general">Global</button>` +
+        `<button role="tab" aria-selected="true" data-mention-channel="${WHISPER_CHAN}">Whisper</button>` +
+        '</div><div class="ChatHistory_chatHistory__abc"></div></div>';
+    const container = document.querySelector('.ChatHistory_chatHistory__abc');
+    for (const line of lines) container.appendChild(line);
+    return container;
+}
+
+async function startSession(characterId) {
+    dm.current = characterId;
+    dm.data = { character: { id: characterId }, guildCharacterMap: {}, blockedCharacterMap: {} };
+    chatHistoryExtender.initialize();
+    await settle();
+}
+
+async function endSession() {
+    await chatHistoryExtender.disable();
+    await settle();
+}
+
+beforeEach(() => {
+    db.settings = {};
+    dm.blocked = {};
+    document.body.innerHTML = '<div id="root"></div>';
+});
+
+afterEach(async () => {
+    await endSession();
+    document.body.innerHTML = '';
+});
+
+describe('whispers from the socket', () => {
+    test('sent and received, each character keeps it in its own record’s Whisper tab', async () => {
+        await startSession('30404');
+        wsHandlers.chat_message_received({ message: PROBE });
+        await chatHistoryPersistence.flush(true);
+        await endSession();
+
+        await startSession('32030');
+        wsHandlers.chat_message_received({ message: PROBE });
+        await chatHistoryPersistence.flush(true);
+
+        for (const id of ['30404', '32030']) {
+            const kept = wireOf(ownKey(id), WHISPER);
+            expect(kept.map((entry) => entry.id)).toEqual(['2663090']);
+            expect(kept[0]).toMatchObject({ rId: 32030, rName: 'MillenniumTestIC', sName: 'MillenniumTest' });
+            expect(Object.keys(db.settings[ownKey(id)].wire)).toEqual([WHISPER]);
+        }
+        // Nowhere else: no shared record, no other character's.
+        for (const [key, record] of Object.entries(db.settings)) {
+            if (key === ownKey('30404') || key === ownKey('32030')) continue;
+            expect(JSON.stringify(record)).not.toContain('2663090');
+        }
+    });
+
+    test('a whisper neither end of which is this character is refused', async () => {
+        await startSession('77777');
+        wsHandlers.chat_message_received({ message: PROBE });
+        await chatHistoryPersistence.flush(true);
+        expect(JSON.stringify(db.settings)).not.toContain('2663090');
+    });
+
+    test('a whisper from a blocked player, or one that arrives deleted, is refused', async () => {
+        await startSession('32030');
+        dm.blocked = { 30404: 'MillenniumTest' };
+        wsHandlers.chat_message_received({ message: PROBE });
+        dm.blocked = {};
+        wsHandlers.chat_message_received({ message: { ...PROBE, id: 2663091, isDeleted: true } });
+        await chatHistoryPersistence.flush(true);
+        expect(JSON.stringify(db.settings)).not.toContain('266309');
+    });
+
+    test('a whisper without its recipient (an older shape) is refused', async () => {
+        await startSession('30404');
+        const { rId: _rId, rName: _rName, ...bare } = PROBE;
+        wsHandlers.chat_message_received({ message: bare });
+        await chatHistoryPersistence.flush(true);
+        expect(JSON.stringify(db.settings)).not.toContain('2663090');
+    });
+
+    test('a whisper rendered in the open Whisper tab and its socket copy are one line', async () => {
+        const container = mountWhisper();
+        await startSession('32030');
+        wsHandlers.chat_message_received({ message: PROBE });
+        container.appendChild(rendered(PROBE));
+        await settle();
+        await chatHistoryPersistence.flush(true);
+        // Kept as the rendered markup (an older build reads no whisper data line), carrying the id.
+        expect(wireOf(ownKey('32030'), WHISPER)).toEqual([]);
+        expect(tabsOf(ownKey('32030'), WHISPER)).toHaveLength(1);
+        expect(tabsOf(ownKey('32030'), WHISPER)[0]).toContain('data-mwi-msg-id="2663090"');
+    });
+
+    test('the Whisper tab draws a whisper recorded while it was closed, once', async () => {
+        await startSession('32030');
+        wsHandlers.chat_message_received({ message: PROBE });
+        await chatHistoryPersistence.flush(true);
+        await endSession();
+
+        const container = mountWhisper();
+        await startSession('32030');
+        expect(bufferLines(container).map((el) => el.textContent)).toEqual([
+            expect.stringContaining('toolasha whisper probe'),
+        ]);
+    });
+});

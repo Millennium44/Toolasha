@@ -42,9 +42,10 @@
  * tracker names its channel — and so it is restored only into a tab keyed that
  * way; a tab named by its text (every tab while the tracker is off) never shows
  * one, and Help, which the tracker cannot name, is not kept from the socket at
- * all. Whispers are never recorded from the wire: every conversation
- * shares one channel while each has its own tab named by the partner, and no
- * guess at which tab a whisper belongs to is safe. Party and Moderator lines
+ * all. A whisper goes to the Whisper tab (`tab2:ch:/chat_channel_types/whisper`,
+ * one tab for every conversation, read live 2026-11-30) of the character's own
+ * record, and only when this character is one of its two ends
+ * ({@link ChatHistoryPersistence#recordWhisper}). Party and Moderator lines
  * fall to the character's own record, as `tabScope` puts every channel it does
  * not know as public there.
  *
@@ -229,6 +230,7 @@ import {
     wireLineFrom,
     wireLineFromStored,
     wireLineTime,
+    whisperPartner,
 } from './chat-wire-line.js';
 import { defaultWriterEnvironment, RecordWriters, STALE_HANDOFF_MS } from './chat-history-writer.js';
 
@@ -1754,9 +1756,9 @@ export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TA
  *
  * Only where every build that may read the record (3.95.0 on, a rollback
  * included) restores a data line: a tab keyed by its channel (`tab2:ch:`),
- * which is where those builds look for one. A whisper conversation's tab is
- * named by the partner, and those builds drop a data line there on their next
- * write, so a rendered whisper stays markup. A message rendered before its data
+ * which is where those builds look for one. Except Whisper: those builds
+ * refuse a whisper data line and drop it on their next write, so a rendered
+ * whisper stays markup. A message rendered before its data
  * line arrived stays markup too; nothing is converted on a guess.
  * @param {string} tabKey
  * @returns {boolean}
@@ -3072,6 +3074,8 @@ class ChatHistoryPersistence {
      */
     recordWire(chan, entries, options = {}) {
         if (!this.enabled || typeof chan !== 'string' || !Array.isArray(entries) || !entries.length) return 0;
+        // A whisper belongs in its conversation's tab, not the channel's: see {@link recordWhisper}.
+        if (chan === WHISPER_CHANNEL) return 0;
         const tabKey = `${TAB_KEY_PREFIX}ch:${chan}`;
         if (tabScope(tabKey) === 'guild' && 'guildId' in options) {
             const context = this.context || this._contextNow();
@@ -3082,6 +3086,47 @@ class ChatHistoryPersistence {
             const line = wireLineFrom(wireEntryFrom(message, chan));
             if (line) lines.push(line);
         }
+        return this._takeWireLines(tabKey, lines, options);
+    }
+
+    /**
+     * Record a whisper straight off the socket, in the Whisper tab of the
+     * character's own record.
+     *
+     * Every conversation is one Whisper tab, keyed `tab2:ch:/chat_channel_types/whisper`
+     * (read live on the test server 2026-11-30: the tab reads `Whisper` and the
+     * mention tracker tags it with that channel). Both characters' sockets
+     * receive one whisper (measured the same day), and each game tab records it
+     * for its own character only: a whisper naming neither end as this character
+     * ({@link whisperPartner}) is refused, and the session's record must be this
+     * character's. The caller has already refused a deleted line, a blocked
+     * sender, a switch and another character's socket.
+     *
+     * @param {*} message - A `chat_message_received` whisper
+     * @param {string|number|null|undefined} characterId - The character this session records for
+     * @returns {number} How many lines the working record took in (0 or 1)
+     */
+    recordWhisper(message, characterId) {
+        if (!this.enabled) return 0;
+        const entry = wireEntryFrom(message, WHISPER_CHANNEL);
+        if (!whisperPartner(entry, characterId)) return 0;
+        // A session whose read began for another character, or with no record yet, is not this whisper's.
+        const context = this.context || this._contextNow();
+        if (context.charKey !== characterKey(CHAT_HISTORY_KEY_BASE)) return 0;
+        const line = wireLineFrom(entry);
+        return line ? this._takeWireLines(`${TAB_KEY_PREFIX}ch:${WHISPER_CHANNEL}`, [line], {}) : 0;
+    }
+
+    /**
+     * Put data lines into a tab of the working record, through the guild hold
+     * and quarantine, the caps and the write schedule; the common half of
+     * {@link recordWire} and {@link recordWhisper}.
+     * @param {string} tabKey
+     * @param {Array<string>} lines - Data lines
+     * @param {{guildId?: string|number|null}} options
+     * @returns {number} How many lines the working record took in
+     */
+    _takeWireLines(tabKey, lines, options) {
         if (!lines.length) return 0;
 
         // A live Guild line while no guild is confirmed (a reconnect naming another guild, a pane that just
