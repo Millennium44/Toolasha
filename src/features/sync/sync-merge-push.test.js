@@ -2311,6 +2311,15 @@ describe('one damaged record on this device (2026-11-30, Firefox lost a large va
         expect(gist.writes).toBe(writes);
     });
 
+    test('whether a damaged record pauses sync is judged by the ownership it is given (the build passes its snapshot)', async () => {
+        const { damagedRecordPausesSync } = await import('./sync-payload.js');
+        expect(damagedRecordPausesSync('settings', 'otherScript_record', () => true)).toBe(true);
+        expect(damagedRecordPausesSync('settings', 'otherScript_record', () => false)).toBe(false);
+        // Local-only and bookkeeping answers do not depend on ownership
+        expect(damagedRecordPausesSync('settings', CHAT, () => true)).toBe(false);
+        expect(damagedRecordPausesSync('settings', 'settings_key_migrations_v1_x', () => false)).toBe(true);
+    });
+
     test('a whole-store read cut short by an abort is not read around: the push stops as before', async () => {
         const { a } = await syncedPair();
         const writes = gist.writes;

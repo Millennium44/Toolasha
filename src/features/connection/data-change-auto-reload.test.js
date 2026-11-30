@@ -59,6 +59,7 @@ vi.mock('../../core/storage.js', () => ({
 
 vi.mock('../sync/sync-manager.js', () => ({
     default: { isOperationInFlight: () => state.syncBusy },
+    unlinkRewritesKey: () => false,
 }));
 
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({

@@ -210,10 +210,11 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
  *
  * @param {string} storeName - Object store the key was written to
  * @param {string} key - Storage key
+ * @param {Function} [owns] - Ownership to judge by (`ownsKey`, or a build's snapshot of it)
  * @returns {boolean} True when the key can change a payload
  */
-export function payloadCarriesKey(storeName, key) {
-    if (!isSyncedStore(storeName) || !ownsKey(storeName, key)) return false;
+export function payloadCarriesKey(storeName, key, owns = ownsKey) {
+    if (!isSyncedStore(storeName) || !owns(storeName, key)) return false;
     const name = String(key);
     if (!(name in (stripExcludedKeys(storeName, { [name]: true }) || {}))) return false;
     return !(storeName === SETTINGS_STORE && LOCAL_ONLY_KEY_PREFIXES.some((prefix) => name.startsWith(prefix)));
@@ -517,11 +518,12 @@ let lastLeftOutSummary = null;
  * that did not walk the store to its end stops the push, merge or pull before anything is written or sent;
  * the next sync tries again.
  * @param {string} storeName - Object store name
+ * @param {Function} [owns] - Ownership that decides whether a damaged record is carried (a build passes its snapshot)
  * @returns {Promise<Object>} The store's rows, key → value
  * @throws {GistError} With kind 'store-unreadable' when the read was not complete: said once a session by an
  *   automatic sync (see `ONCE_A_SESSION_KINDS`), since a store that stays slow fails every interval the same way
  */
-async function readWholeStore(storeName) {
+async function readWholeStore(storeName, owns = ownsKey) {
     const read = await storage.getAllChecked(storeName);
     if (read?.ok && read.rows && typeof read.rows === 'object') return read.rows;
     console.warn(`[Sync] The ${storeName} store could not be read whole:`, read?.error || 'unknown error');
@@ -539,7 +541,7 @@ async function readWholeStore(storeName) {
             : null;
     if (scan?.ok && scan.rows && typeof scan.rows === 'object') {
         const damaged = Array.isArray(scan.damaged) ? scan.damaged : [];
-        const carried = damaged.filter((key) => !damagedRecordIsSkippable(storeName, key));
+        const carried = damaged.filter((key) => damagedRecordPausesSync(storeName, key, owns));
         if (carried.length === 0) {
             noteSkippedDamaged(storeName, damaged);
             return scan.rows;
@@ -560,20 +562,22 @@ async function readWholeStore(storeName) {
 }
 
 /**
- * Whether a damaged record can be left out of a sync's read of its store.
+ * Whether a damaged record stops a sync's read of its store (true), or may be left out of it (false).
  *
- * Only a key no payload carries (`payloadCarriesKey`): device-local bookkeeping, another script's records, what the
- * backup filter strips. A key-migration record is read from this device's store by a pull even though it never
- * travels, and sync's own bookkeeping (`toolasha_sync_`: the baseline, the counters, the external-keys registry)
- * decides what every push and pull does, so neither is ever skipped: sync pauses instead.
+ * Left out only when no payload carries it (`payloadCarriesKey`): device-local records, another script's records,
+ * what the backup filter strips. A key-migration record is read from this device's store by a pull even though it
+ * never travels, and sync's own bookkeeping (`toolasha_sync_`: the baseline, the counters, the external-keys
+ * registry) decides what every push and pull does, so either pauses the sync.
  * @param {string} storeName - Object store
  * @param {string} key - The damaged record's key
- * @returns {boolean} True when leaving it out changes nothing a sync sends or weighs
+ * @param {Function} [owns] - Ownership to judge by (`ownsKey`, or a build's snapshot of it)
+ * @returns {boolean} True when the sync must pause while it is damaged
  */
-function damagedRecordIsSkippable(storeName, key) {
+export function damagedRecordPausesSync(storeName, key, owns = ownsKey) {
     const name = String(key);
-    if (name.startsWith(MIGRATION_RECORD_PREFIX) || name.startsWith('toolasha_sync_')) return false;
-    return !payloadCarriesKey(storeName, key);
+    // Legacy key-migration records (`settings_key_migrations_v1_`/`v2_`) share the prefix and are read the same way
+    if (name.startsWith(MIGRATION_RECORD_PREFIX) || name.startsWith('toolasha_sync_')) return true;
+    return payloadCarriesKey(storeName, key, owns);
 }
 
 /** A whole-store read's error that says a record is gone from disk (Firefox's `NotReadableError`, or its wording) */
@@ -683,7 +687,9 @@ export async function buildPayloadJSON(scope = 'settings') {
     let foreignBytes = 0;
     for (const storeName of storeNames) {
         // A short read would upload a cut-down store over the gist's whole one: it throws instead
-        const entries = stripExcludedKeys(storeName, await readWholeStore(storeName));
+        // Judged by the same ownership snapshot as the partition below, so a damaged key is skipped only if
+        // this build would have left it out anyway
+        const entries = stripExcludedKeys(storeName, await readWholeStore(storeName, ownership.owns));
         const partition = partitionOwnedKeys(storeName, entries, ownership.owns);
         foreignKeys += partition.foreignKeys;
         foreignBytes += partition.foreignBytes;

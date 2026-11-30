@@ -32,9 +32,10 @@ const aborted = () => ({
  * @param {Object} [options] - Which keys fail
  * @param {Array<string>} [options.damaged] - Keys whose values are gone from disk
  * @param {Array<string>} [options.flaky] - Keys whose reads abort without saying why
+ * @param {Array<string>} [options.failPuts] - Keys whose writes abort their transaction
  * @returns {{db: object, data: Map, damaged: Set}} The fake
  */
-function fakeDb(data, { damaged = [], flaky = [] } = {}) {
+function fakeDb(data, { damaged = [], flaky = [], failPuts = [] } = {}) {
     const rows = new Map(Object.entries(data));
     const broken = new Set(damaged);
     const shaky = new Set(flaky);
@@ -74,8 +75,10 @@ function fakeDb(data, { damaged = [], flaky = [] } = {}) {
             const failRead = (request, key) => {
                 if (broken.has(key)) {
                     request.error = notReadable();
-                    request.onerror?.();
-                    abort(notReadable());
+                    // A handled error (preventDefault) keeps the transaction open, as IndexedDB's does
+                    let handled = false;
+                    request.onerror?.({ target: request, preventDefault: () => (handled = true) });
+                    if (!handled) abort(notReadable());
                     return true;
                 }
                 if (shaky.has(key)) {
@@ -122,6 +125,10 @@ function fakeDb(data, { damaged = [], flaky = [] } = {}) {
                 },
                 put: (value, key) =>
                     schedule((request) => {
+                        if (failPuts.includes(key)) {
+                            abort(aborted());
+                            return;
+                        }
                         rows.set(key, value);
                         broken.delete(key);
                         request.onsuccess?.({ target: request });
@@ -154,6 +161,10 @@ beforeEach(() => {
     storage._damagedRecords = new Map();
     storage._largeWrites = new Map();
     storage._damagedListeners.clear();
+    storage._sizeCheckedAt?.clear();
+    storage._largeWritesNoted?.clear();
+    storage._scansInFlight?.clear();
+    storage._damageScanStartedAt.clear();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -285,6 +296,96 @@ describe('large writes are noted once per key', () => {
     test('the size walk stops at its budget rather than walking a huge value', () => {
         const many = Array.from({ length: 50_000 }, (_, i) => i);
         expect(approximateBytes(many, Infinity, 1000)).toMatchObject({ complete: false });
-        expect(approximateBytes({ a: 'abc' }, Infinity, 1000)).toEqual({ bytes: 4, complete: true });
+        expect(approximateBytes({ a: 'abc' }, Infinity, 1000)).toEqual({ bytes: 4, complete: true, estimated: false });
+    });
+});
+
+describe('clearing and rewriting a damaged record (pre-PR review)', () => {
+    test('deleteIfDamaged deletes a record that is still damaged, and nothing else', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
+        storage.db = fake.db;
+
+        expect(await storage.deleteIfDamaged('toolasha_local_chatHistory_public', 'settings')).toEqual({
+            deleted: true,
+        });
+
+        expect(fake.data.has('toolasha_local_chatHistory_public')).toBe(false);
+        expect(fake.data.size).toBe(121);
+    });
+
+    test("two tabs list it, one clears and the chat rewrites it: the other tab's clear deletes nothing", async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
+        storage.db = fake.db;
+        await storage.tryGet('toolasha_local_chatHistory_public', 'settings');
+        expect(storage.damagedRecords()).toHaveLength(1);
+        // Tab A cleared it and the chat wrote a fresh record; this tab's list still names it
+        fake.damaged.delete('toolasha_local_chatHistory_public');
+        fake.data.set('toolasha_local_chatHistory_public', { tabs: { fresh: ['new line'] } });
+
+        const outcome = await storage.deleteIfDamaged('toolasha_local_chatHistory_public', 'settings');
+
+        expect(outcome).toEqual({ deleted: false, reason: 'readable' });
+        expect(fake.data.get('toolasha_local_chatHistory_public')).toEqual({ tabs: { fresh: ['new line'] } });
+        expect(storage.damagedRecords()).toEqual([]);
+    });
+
+    test('an update that reads and writes the record in a committed transaction clears the flag', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
+        storage.db = fake.db;
+        await storage.tryGet('toolasha_local_chatHistory_public', 'settings');
+        fake.damaged.delete('toolasha_local_chatHistory_public');
+
+        await storage.update('toolasha_local_chatHistory_public', () => ({ tabs: {} }), 'settings');
+
+        expect(storage.damagedRecords()).toEqual([]);
+    });
+
+    test('a bulk write whose transaction aborts leaves the damaged record listed', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'], failPuts: ['key_001'] });
+        storage.db = fake.db;
+        await storage.tryGet('toolasha_local_chatHistory_public', 'settings');
+
+        await storage.putAll('settings', { toolasha_local_chatHistory_public: { tabs: {} }, key_001: { n: 1 } });
+
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['toolasha_local_chatHistory_public']);
+    });
+
+    test('one failed whole-store read and a sync asking for the key-by-key read start one read', async () => {
+        storage.db = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] }).db;
+        storage._damageScanStartedAt.clear();
+        const listings = vi.spyOn(storage, 'tryGetAllKeys');
+
+        expect((await storage.getAllChecked('settings')).ok).toBe(false);
+        const scan = await storage.readStoreKeyByKey('settings');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(scan.ok).toBe(true);
+        expect(listings).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('the size check is bounded per write (pre-PR review)', () => {
+    test('a record of many small values is still noted, its size estimated and said so', async () => {
+        storage.db = fakeDb({}).db;
+        const many = Array.from({ length: 300_000 }, (_, i) => i);
+
+        await storage.set('bigHistory', many, 'settings', true);
+
+        const note = console.warn.mock.calls.find((call) => /Large value written: bigHistory/.test(String(call[0])));
+        expect(note?.[0]).toMatch(/about 2\.3 MB \(estimated from its first 20,000 parts\)/);
+        expect(storage.largeWrites()[0]).toMatchObject({ key: 'bigHistory', estimated: true });
+    });
+
+    test('a key measured small is not measured again for a minute, then is', async () => {
+        storage.db = fakeDb({}).db;
+        const now = vi.spyOn(Date, 'now');
+        now.mockReturnValue(1_000_000);
+        await storage.set('grows', { a: 'x' }, 'settings', true);
+        await storage.set('grows', { a: 'x'.repeat(2 * 1024 * 1024) }, 'settings', true);
+        expect(storage.largeWrites()).toEqual([]);
+
+        now.mockReturnValue(1_000_000 + 61_000);
+        await storage.set('grows', { a: 'x'.repeat(2 * 1024 * 1024) }, 'settings', true);
+        expect(storage.largeWrites().map((entry) => entry.key)).toEqual(['grows']);
     });
 });

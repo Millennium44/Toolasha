@@ -545,7 +545,12 @@ export function createDiagnosticsSection(options = {}) {
             try {
                 info = damaged.describe(record);
             } catch {
-                info = { what: `saved record "${record.key}"`, loses: 'whatever it held.', synced: true };
+                info = {
+                    what: `saved record "${record.key}"`,
+                    loses: 'whatever it held.',
+                    travels: true,
+                    pausesSync: true,
+                };
             }
             const row = el(
                 'div',
@@ -564,17 +569,26 @@ export function createDiagnosticsSection(options = {}) {
                 )
             );
             let advice;
-            if (info.synced) {
+            if (info.travels) {
                 advice =
                     'Sync carries this record, so while it is damaged sync (when on) pauses and the gist keeps its copy. ' +
                     'It is not offered for clearing here: deleting it could remove it from the gist for every device.';
+            } else if (info.pausesSync) {
+                advice =
+                    'It never travels with sync, but sync reads it to decide what to send, so sync (when on) pauses ' +
+                    'while it is damaged.';
+                if (info.unlinkRewrites) {
+                    advice +=
+                        ' "Unlink gist" in Settings \u2192 Cross-Device Sync rewrites it: the gist on GitHub is left ' +
+                        'alone and the next push links it again.';
+                }
             } else if (info.clearable) {
                 advice = `It never travels with sync. Clearing it loses ${info.loses}`;
             } else {
                 advice = "It never travels with sync, so sync goes on without it. It is not Toolasha's to clear.";
             }
             row.appendChild(el('div', `${MUTED} margin-top: 2px;`, advice));
-            if (info.clearable && !info.synced) {
+            if (info.clearable && !info.pausesSync) {
                 const clearDamagedBtn = button('Clear damaged record', () => clearOne(record, clearDamagedBtn));
                 clearDamagedBtn.className += ' toolasha-diagnostics-clear-damaged';
                 clearDamagedBtn.style.marginTop = '4px';

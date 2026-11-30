@@ -3384,6 +3384,15 @@ function heldAsUnapplied(baseline, held) {
 }
 
 /**
+ * Whether "Unlink gist" rewrites a bookkeeping key, which makes a damaged copy of it readable again.
+ * @param {string} key - Storage key in the settings store
+ * @returns {boolean} True when forgetting the gist writes this key
+ */
+export function unlinkRewritesKey(key) {
+    return Object.hasOwn(forgottenGistEntries(), String(key));
+}
+
+/**
  * What forgetting the gist writes: no gist id, and none of what this device
  * knew about the one it was using.
  * @returns {Record<string, *>} Bookkeeping entries for `rememberLocal`

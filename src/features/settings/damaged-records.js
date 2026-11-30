@@ -14,32 +14,59 @@
  */
 
 import storage from '../../core/storage.js';
-import { LOCAL_ONLY_KEY_PREFIXES, payloadCarriesKey } from '../sync/sync-payload.js';
+import { LOCAL_ONLY_KEY_PREFIXES, damagedRecordPausesSync, payloadCarriesKey } from '../sync/sync-payload.js';
+import { unlinkRewritesKey } from '../sync/sync-manager.js';
 import { showToast } from '../../utils/toast.js';
 import { askChoice } from '../../utils/choice-dialog.js';
+
+/** The real rules, each injectable for a test */
+const DEFAULT_RULES = {
+    carries: payloadCarriesKey,
+    pauses: damagedRecordPausesSync,
+    // Called, not held: a module mock without it then fails only the rule (answered false), not the import
+    unlinkRewrites: (key) => unlinkRewritesKey(key),
+};
+
+/**
+ * Ask one rule, answering `fallback` when it throws.
+ * @param {Function} rule - The rule
+ * @param {Array} args - Its arguments
+ * @param {boolean} fallback - The answer on a throw
+ * @returns {boolean} The answer
+ */
+function askRule(rule, args, fallback) {
+    try {
+        return Boolean(rule(...args));
+    } catch {
+        return fallback;
+    }
+}
 
 /**
  * A damaged record in plain words.
  * @param {{store: string, key: string}} record - The record
- * @param {Function} [carries] - `payloadCarriesKey`, injectable
- * @returns {{what: string, loses: string, synced: boolean, clearable: boolean}} What it held, what clearing it
- *   loses, whether a sync carries it, and whether Diagnostics may offer to clear it
+ * @param {Object} [rules] - `carries` (`payloadCarriesKey`), `pauses` (`damagedRecordPausesSync`) and
+ *   `unlinkRewrites` (`unlinkRewritesKey`), injectable
+ * @returns {{what: string, loses: string, travels: boolean, pausesSync: boolean, clearable: boolean,
+ *   unlinkRewrites: boolean}} What it held, what clearing it loses, whether a payload carries it, whether sync
+ *   pauses while it is damaged, whether Diagnostics may offer to clear it, and whether "Unlink gist" rewrites it
  */
-export function describeDamagedRecord(record, carries = payloadCarriesKey) {
+export function describeDamagedRecord(record, rules = {}) {
+    const { carries, pauses, unlinkRewrites } = { ...DEFAULT_RULES, ...rules };
     const described = describeContents(record);
     const key = String(record?.key ?? '');
     const store = String(record?.store ?? '');
-    let synced = false;
-    try {
-        synced = Boolean(carries(store, key));
-    } catch {
-        // Unknown is treated as carried: the safe side is never offering the delete
-        synced = true;
-    }
+    // Unknown is answered the safe way: carried, pausing, never offered for clearing
+    const travels = askRule(carries, [store, key], true);
+    const pausesSync = travels || askRule(pauses, [store, key], true);
     const localOnly = store === 'settings' && LOCAL_ONLY_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
-    // Sync's own bookkeeping never travels, but every push and pull is decided from it: sync pauses on it instead
-    const syncBookkeeping = key.startsWith('toolasha_sync_');
-    return { ...described, synced: synced || syncBookkeeping, clearable: localOnly && !synced && !syncBookkeeping };
+    return {
+        ...described,
+        travels,
+        pausesSync,
+        clearable: localOnly && !pausesSync,
+        unlinkRewrites: store === 'settings' && askRule(unlinkRewrites, [key], false),
+    };
 }
 
 /**
@@ -93,23 +120,22 @@ function describeContents(record) {
  * @param {Object} [options] - Injection points
  * @param {Object} [options.storage] - `damagedRecords` / `onDamagedRecord`
  * @param {Function} [options.toast] - `showToast`
- * @param {Function} [options.carries] - `payloadCarriesKey`
+ * @param {Object} [options.rules] - See `describeDamagedRecord`
  * @returns {Function} Stop watching
  */
 export function watchDamagedRecords(options = {}) {
     const store = options.storage || storage;
     const toast = options.toast || showToast;
-    const carries = options.carries || payloadCarriesKey;
+    const rules = options.rules || {};
     const told = new Set();
     const tell = (record) => {
         try {
             const id = `${record.store}:${record.key}`;
             if (told.has(id)) return;
             told.add(id);
-            const { what, synced, clearable } = describeDamagedRecord(record, carries);
-            let next = 'Settings → Diagnostics names it.';
-            if (synced)
-                next = 'Sync pauses while it is, so the gist keeps its copy; Settings → Diagnostics has the details.';
+            const { what, pausesSync, clearable } = describeDamagedRecord(record, rules);
+            let next = 'Settings \u2192 Diagnostics names it.';
+            if (pausesSync) next = 'Sync pauses while it is damaged; Settings \u2192 Diagnostics has the details.';
             else if (clearable) next = 'Settings → Diagnostics can clear it.';
             toast(`Toolasha could not read the ${what}: the browser lost part of it. ${next}`, {
                 kind: 'warn',
@@ -132,21 +158,23 @@ export function watchDamagedRecords(options = {}) {
 /**
  * Ask, then delete exactly one damaged record, then read its store again.
  *
- * Refused for a record a sync carries, and for anything but Toolasha's device-local records (see the header). Nothing is deleted unless the player picks the delete
- * button; dismissing the dialog or picking Cancel leaves the record alone.
+ * Refused for a record sync pauses on, and for anything but Toolasha's device-local records (see the header).
+ * Nothing is deleted unless the player picks the delete button; dismissing the dialog or picking Cancel leaves the
+ * record alone. The delete itself (`storage.deleteIfDamaged`) reads the record again in the same transaction and
+ * deletes it only if that read still fails as damaged: the list is this tab's memory, and another tab (or a write
+ * here) may have rewritten the record since.
  * @param {{store: string, key: string}} record - The damaged record
  * @param {Object} [options] - Injection points
- * @param {Object} [options.storage] - `delete` / `getAllChecked` / `damagedRecords`
+ * @param {Object} [options.storage] - `deleteIfDamaged` / `getAllChecked` / `damagedRecords`
  * @param {Function} [options.ask] - `askChoice`
- * @param {Function} [options.carries] - `payloadCarriesKey`
+ * @param {Object} [options.rules] - See `describeDamagedRecord`
  * @returns {Promise<{cleared: boolean, reason?: string, storeReadable?: boolean}>} What happened
  */
 export async function clearDamagedRecord(record, options = {}) {
     const store = options.storage || storage;
-    const ask = options.ask || askChoice;
-    const carries = options.carries || payloadCarriesKey;
-    const { what, loses, synced, clearable } = describeDamagedRecord(record, carries);
-    if (synced) return { cleared: false, reason: 'synced' };
+    const confirm = options.ask || askChoice;
+    const { what, loses, pausesSync, clearable } = describeDamagedRecord(record, options.rules || {});
+    if (pausesSync) return { cleared: false, reason: 'synced' };
     if (!clearable) return { cleared: false, reason: 'not-clearable' };
     // Only a record still listed as damaged: a stale button must not delete a record that has since been rewritten
     const stillDamaged = (store.damagedRecords?.() || []).some(
@@ -154,7 +182,7 @@ export async function clearDamagedRecord(record, options = {}) {
     );
     if (!stillDamaged) return { cleared: false, reason: 'not-damaged' };
 
-    const choice = await ask({
+    const choice = await confirm({
         title: 'Clear damaged record?',
         message:
             `The ${what} can no longer be read: the browser lost part of it on disk.\n\n` +
@@ -167,19 +195,18 @@ export async function clearDamagedRecord(record, options = {}) {
     });
     if (choice !== 'clear') return { cleared: false, reason: 'cancelled' };
 
-    // Asked again after the wait: the dialog may have sat open while the record was rewritten
-    const stillDamagedNow = (store.damagedRecords?.() || []).some(
-        (entry) => entry.store === record.store && entry.key === record.key
-    );
-    if (!stillDamagedNow) return { cleared: false, reason: 'not-damaged' };
-
-    let deleted = false;
+    // Read again and deleted in one transaction, and only if it is still damaged on disk
+    let outcome = null;
     try {
-        deleted = (await store.delete(record.key, record.store)) === true;
+        if (typeof store.deleteIfDamaged === 'function')
+            outcome = await store.deleteIfDamaged(record.key, record.store);
     } catch (error) {
         console.error('[DamagedRecords] Clearing the damaged record failed:', error);
     }
-    if (!deleted) return { cleared: false, reason: 'delete-failed' };
+    if (!outcome?.deleted) {
+        const reason = outcome?.reason === 'readable' ? 'not-damaged' : outcome?.reason || 'delete-failed';
+        return { cleared: false, reason };
+    }
 
     let storeReadable = false;
     try {

@@ -7,7 +7,9 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const fake = vi.hoisted(() => ({ damaged: [], listeners: new Set(), deletes: [], readable: true }));
+// `damaged` is this tab's list; `onDisk` is which records are really damaged right now (another tab may have
+// cleared and rewritten one this tab still lists)
+const fake = vi.hoisted(() => ({ damaged: [], onDisk: null, listeners: new Set(), deletes: [], readable: true }));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -16,10 +18,13 @@ vi.mock('../../core/storage.js', () => ({
             fake.listeners.add(fn);
             return () => fake.listeners.delete(fn);
         },
-        delete: async (key, store) => {
-            fake.deletes.push({ key, store });
+        // As the real one: read again, and deleted only if still damaged on disk
+        deleteIfDamaged: async (key, store) => {
+            const onDisk = fake.onDisk ?? new Set(fake.damaged.map((entry) => entry.key));
             fake.damaged = fake.damaged.filter((entry) => !(entry.key === key && entry.store === store));
-            return true;
+            if (!onDisk.has(key)) return { deleted: false, reason: 'readable' };
+            fake.deletes.push({ key, store });
+            return { deleted: true };
         },
         getAllChecked: async () => ({ ok: fake.readable, rows: {} }),
     },
@@ -80,6 +85,7 @@ const settle = async () => {
 let section = null;
 beforeEach(() => {
     fake.damaged = [];
+    fake.onDisk = null;
     fake.listeners.clear();
     fake.deletes = [];
     fake.readable = true;
@@ -114,10 +120,12 @@ describe('the notice', () => {
 
 describe('what each record is called and whether it may be cleared', () => {
     test('device-local chat history may be cleared; a settings map or another script’s record may not', () => {
-        expect(describeDamagedRecord(CHAT)).toMatchObject({ synced: false, clearable: true });
-        expect(describeDamagedRecord(SETTINGS)).toMatchObject({ synced: true, clearable: false });
+        expect(describeDamagedRecord(CHAT)).toMatchObject({ travels: false, pausesSync: false, clearable: true });
+        expect(describeDamagedRecord(SETTINGS)).toMatchObject({ travels: true, pausesSync: true, clearable: false });
         expect(describeDamagedRecord({ store: 'settings', key: 'toolasha_sync_baseline' })).toMatchObject({
-            synced: true,
+            travels: false,
+            pausesSync: true,
+            unlinkRewrites: true,
             clearable: false,
         });
         expect(describeDamagedRecord({ store: 'settings', key: 'otherScript_data' })).toMatchObject({
@@ -183,5 +191,46 @@ describe('Settings → Diagnostics', () => {
         fake.damaged = [CHAT];
         for (const fn of fake.listeners) fn(CHAT);
         expect(document.querySelectorAll('.toolasha-diagnostics-damaged')).toHaveLength(1);
+    });
+});
+
+describe('pre-PR review: stale lists and the wording for records sync pauses on', () => {
+    test("two tabs list it; tab A cleared it and the chat rewrote it: tab B's Clear deletes nothing", async () => {
+        fake.damaged = [CHAT];
+        // Healthy on disk again: tab A cleared it and the chat wrote a fresh record
+        fake.onDisk = new Set();
+        section = openSection();
+        dialog.answer = 'clear';
+
+        document.querySelector('.toolasha-diagnostics-clear-damaged').click();
+        await settle();
+
+        expect(fake.deletes).toEqual([]);
+        expect(document.querySelector('.toolasha-diagnostics-damaged-note').textContent).toMatch(/not-damaged/);
+    });
+
+    test('a legacy key-migration record says sync pauses, not that sync goes on', () => {
+        fake.damaged = [{ store: 'settings', key: 'settings_key_migrations_v2_script_settingsMap_c1', at: 1 }];
+        section = openSection();
+        const row = document.querySelector('.toolasha-diagnostics-damaged');
+        expect(row.textContent).toMatch(/pauses while it is damaged/);
+        expect(row.textContent).not.toMatch(/goes on without it/);
+        expect(row.querySelector('button')).toBeNull();
+    });
+
+    test("sync's own records say they never travel and that sync pauses; Unlink gist is named only where it rewrites", () => {
+        fake.damaged = [
+            { store: 'settings', key: 'toolasha_sync_baseline', at: 1 },
+            { store: 'settings', key: 'toolasha_sync_externalKeys', at: 1 },
+        ];
+        section = openSection();
+        const [baseline, registry] = document.querySelectorAll('.toolasha-diagnostics-damaged');
+        for (const row of [baseline, registry]) {
+            expect(row.textContent).toMatch(/never travels with sync, but sync reads it/);
+            expect(row.textContent).not.toMatch(/Sync carries this record/);
+            expect(row.querySelector('button')).toBeNull();
+        }
+        expect(baseline.textContent).toMatch(/Unlink gist/);
+        expect(registry.textContent).not.toMatch(/Unlink gist/);
     });
 });

@@ -510,6 +510,7 @@ vi.mock('../sync/sync-manager.js', () => ({
         noteFullRestore: async (_payload, stores) => mocks.restoreNotes.push(stores),
     },
     getSyncTrace: () => [],
+    unlinkRewritesKey: () => false,
 }));
 vi.mock('./custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => 0,

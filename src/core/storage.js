@@ -159,11 +159,14 @@ const READ_WEDGED = Symbol('storage-read-wedged');
  */
 const LARGE_WRITE_BYTES = 1024 * 1024;
 
-/** How many values a size estimate walks before it settles for what it has counted */
+/** How many values a size estimate walks; a bigger value is estimated from the part walked */
 const SIZE_WALK_BUDGET = 20_000;
 
-/** The same walk once a value is known to be large, logged once per key, so it may look further */
-const SIZE_WALK_FULL_BUDGET = 500_000;
+/** A key not noted as large is measured again at most this often, however often it is written */
+const SIZE_RECHECK_MS = 60_000;
+
+/** How many keys' last measurement times are kept before the list starts over */
+const SIZE_CHECKED_CAP = 5_000;
 
 /** How many large-write notes the session keeps */
 const LARGE_WRITE_CAP = 50;
@@ -172,51 +175,99 @@ const LARGE_WRITE_CAP = 50;
 const SCAN_BATCH = 50;
 
 /**
- * The approximate stored size of a value, by walking it: a string counts its length, a number 8, anything else a
- * little. Stops once `limit` is passed or `budget` values have been visited, so a write never pays for walking a
- * huge record in full. Never throws.
- * @param {*} value - The value being written
- * @param {number} limit - Stop counting once past this many bytes
+ * Walk one value, counting a string's length, a number 8 and anything else a little, until `limit` bytes or
+ * `budget` values. Never pushes more than the budget left onto its stack.
+ * @param {*} value - The value
+ * @param {number} limit - Stop once past this many bytes
  * @param {number} budget - Most values to visit
- * @returns {{bytes: number, complete: boolean}} The count, and whether the whole value was walked
+ * @returns {{bytes: number, visited: number, done: boolean}} The count, the values visited, and whether it finished
  */
-export function approximateBytes(value, limit, budget) {
+function walkBytes(value, limit, budget) {
     let bytes = 0;
     let visited = 0;
     const stack = [value];
-    try {
-        while (stack.length > 0) {
-            if (bytes > limit || visited >= budget) return { bytes, complete: false };
-            const next = stack.pop();
-            visited += 1;
-            if (typeof next === 'string') bytes += next.length;
-            else if (typeof next === 'number') bytes += 8;
-            else if (next && typeof next === 'object') {
-                if (ArrayBuffer.isView(next) || next instanceof ArrayBuffer) bytes += next.byteLength;
-                else if (Array.isArray(next)) {
-                    // Never more than the budget left: a wide array is not copied whole onto the stack
-                    const room = Math.max(0, budget - visited - stack.length);
-                    if (next.length > room) {
-                        for (let i = 0; i < room; i += 1) stack.push(next[i]);
-                        return { bytes, complete: false };
-                    }
-                    for (const item of next) stack.push(item);
-                } else {
-                    let room = Math.max(0, budget - visited - stack.length);
-                    for (const field in next) {
-                        if (!Object.hasOwn(next, field)) continue;
-                        if (room <= 0) return { bytes, complete: false };
-                        room -= 1;
-                        bytes += field.length;
-                        stack.push(next[field]);
-                    }
+    while (stack.length > 0) {
+        if (bytes > limit || visited >= budget) return { bytes, visited, done: false };
+        const next = stack.pop();
+        visited += 1;
+        if (typeof next === 'string') bytes += next.length;
+        else if (typeof next === 'number') bytes += 8;
+        else if (next && typeof next === 'object') {
+            if (ArrayBuffer.isView(next) || next instanceof ArrayBuffer) bytes += next.byteLength;
+            else if (Array.isArray(next)) {
+                const room = Math.max(0, budget - visited - stack.length);
+                if (next.length > room) {
+                    for (let i = 0; i < room; i += 1) stack.push(next[i]);
+                    return { bytes, visited, done: false };
                 }
-            } else bytes += 4;
-        }
-    } catch {
-        return { bytes, complete: false };
+                for (const item of next) stack.push(item);
+            } else {
+                let room = Math.max(0, budget - visited - stack.length);
+                for (const field in next) {
+                    if (!Object.hasOwn(next, field)) continue;
+                    if (room <= 0) return { bytes, visited, done: false };
+                    room -= 1;
+                    bytes += field.length;
+                    stack.push(next[field]);
+                }
+            }
+        } else bytes += 4;
     }
-    return { bytes, complete: true };
+    return { bytes, visited, done: true };
+}
+
+/**
+ * The approximate stored size of a value: a string counts its length, a number 8, anything else a little.
+ *
+ * Bounded: at most `budget` values are visited. A value with more parts than that is estimated from the top-level
+ * entries walked so far (their average size times how many there are), and says so with `estimated: true`; a
+ * value whose bulk sits in one deeply nested entry is then underestimated. Stops early once past `limit`, with the
+ * count so far as a lower bound. Never throws.
+ * @param {*} value - The value being written
+ * @param {number} limit - Stop counting once past this many bytes
+ * @param {number} budget - Most values to visit
+ * @returns {{bytes: number, complete: boolean, estimated: boolean}} The size, whether every part was counted, and
+ *   whether it was extrapolated
+ */
+export function approximateBytes(value, limit, budget) {
+    try {
+        const isArray = Array.isArray(value);
+        const container =
+            value &&
+            typeof value === 'object' &&
+            !ArrayBuffer.isView(value) &&
+            !(value instanceof ArrayBuffer) &&
+            (isArray || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+        if (!container) {
+            const walked = walkBytes(value, limit, budget);
+            return { bytes: walked.bytes, complete: walked.done, estimated: false };
+        }
+        const fields = isArray ? null : Object.keys(value);
+        const count = isArray ? value.length : fields.length;
+        let bytes = 0;
+        let visited = 1;
+        let walkedWhole = 0;
+        let wholeBytes = 0;
+        for (let i = 0; i < count; i += 1) {
+            if (bytes > limit) return { bytes, complete: false, estimated: false };
+            const keyBytes = isArray ? 0 : fields[i].length;
+            const walked = walkBytes(isArray ? value[i] : value[fields[i]], limit - bytes, budget - visited);
+            bytes += keyBytes + walked.bytes;
+            visited += walked.visited;
+            if (walked.done) {
+                walkedWhole += 1;
+                wholeBytes += keyBytes + walked.bytes;
+                continue;
+            }
+            if (bytes > limit) return { bytes, complete: false, estimated: false };
+            // Out of budget: the entries walked whole stand for the rest
+            const average = walkedWhole > 0 ? wholeBytes / walkedWhole : bytes / (walkedWhole + 1);
+            return { bytes: Math.max(bytes, Math.round(average * count)), complete: false, estimated: true };
+        }
+        return { bytes, complete: true, estimated: false };
+    } catch {
+        return { bytes: 0, complete: false, estimated: false };
+    }
 }
 
 /**
@@ -607,6 +658,12 @@ class Storage {
         this._damagedListeners = new Set();
         /** `store:key` → `{store, key, bytes, complete, at}`: values written at `LARGE_WRITE_BYTES` or more, once each */
         this._largeWrites = new Map();
+        /** `store:key` → when its size was last measured without being noted large (see `SIZE_RECHECK_MS`) */
+        this._sizeCheckedAt = new Map();
+        /** `store:key` of every value noted large this session, kept past `LARGE_WRITE_CAP`'s eviction */
+        this._largeWritesNoted = new Set();
+        /** store → the key-by-key read in flight, so one failure starts one read however many readers ask */
+        this._scansInFlight = new Map();
         /** `store:key` of batched reads that failed damage-shaped, waiting for a lone re-read to confirm */
         this._damageProbesPending = new Set();
         /** store → when a key-by-key scan for a damaged record last started, so a failing store is not rescanned per read */
@@ -1987,6 +2044,8 @@ class Storage {
 
                 // Only the commit says the value is on disk.
                 transaction.oncomplete = () => {
+                    // Read (and perhaps written) in a transaction that committed: the record is readable now
+                    this._noteReadable(key, storeName);
                     if (written !== NOT_WRITTEN) {
                         this._noteWriteCommitted(failuresAtStart);
                         this._announceCommit(storeName, [key]);
@@ -2083,6 +2142,8 @@ class Storage {
                 transaction.onerror = () => fail(transaction.error);
                 transaction.oncomplete = () => {
                     if (failed) return;
+                    // Every key was read in a transaction that committed: none of them is damaged now
+                    for (const key of keys) this._noteReadable(key, storeName);
                     if (written.length > 0) {
                         this._noteWriteCommitted(failuresAtStart);
                         this._announceCommit(storeName, written);
@@ -2107,6 +2168,7 @@ class Storage {
                                 throw new TypeError('Atomic update cannot write an unread key');
                             }
                             for (const entryKey of written) {
+                                this._noteLargeWrite(entryKey, storeName, entries[entryKey]);
                                 const write = store.put(entries[entryKey], entryKey);
                                 write.onerror = () => fail(write.error);
                                 values[entryKey] = entries[entryKey];
@@ -3026,7 +3088,6 @@ class Storage {
                     if (value !== FOLD_DELETE) this._noteLargeWrite(key, storeName, value);
                     const request = value === FOLD_DELETE ? store.delete(key) : store.put(value, key);
                     request.onsuccess = () => {
-                        this._noteReadable(key, storeName);
                         written.push(key);
                         values[key] = value;
                     };
@@ -3074,6 +3135,8 @@ class Storage {
 
                 transaction.oncomplete = () => {
                     if (writeReport) writeReport.values = values;
+                    // Only at commit: an aborted transaction leaves a damaged record exactly as damaged
+                    for (const key of written) this._noteReadable(key, storeName);
                     if (written.length > 0) {
                         this._noteWriteCommitted(failuresAtStart);
                         this._announceCommit(storeName, written);
@@ -4003,16 +4066,6 @@ class Storage {
     }
 
     /**
-     * Return diagnostic info about current storage state.
-     *
-     * The second half of this — the timeout records, the lost-time windows, the
-     * per-store histograms, the census and the write-rate top ten — exists to
-     * settle one question from data rather than from anyone's memory of what
-     * they were doing at the time: was the page running when an operation
-     * failed to come back? See `_timeoutEvents` in the constructor.
-     * @returns {Object}
-     */
-    /**
      * Remember a record whose own read failed with `NotReadableError`, and tell the listeners once. Never throws.
      *
      * Called only from reads of that one key in a transaction of its own (`get`, `tryGet`, the key-by-key scan),
@@ -4061,6 +4114,11 @@ class Storage {
 
     /**
      * Note a value written at `LARGE_WRITE_BYTES` or more, once per key per session. Never throws.
+     *
+     * Bounded per write: a key already noted is not measured again, one measured small is not measured again for
+     * `SIZE_RECHECK_MS`, and a measurement visits at most `SIZE_WALK_BUDGET` values (beyond that the size is
+     * estimated, and the warning says so). A key that grows past the limit between two measurements is noted up to
+     * a minute late.
      * @param {string} key - Storage key
      * @param {string} storeName - Object store name
      * @param {*} value - What is being written
@@ -4069,9 +4127,18 @@ class Storage {
     _noteLargeWrite(key, storeName, value) {
         try {
             const id = `${storeName}:${key}`;
-            if (this._largeWrites.has(id)) return;
-            if (approximateBytes(value, LARGE_WRITE_BYTES, SIZE_WALK_BUDGET).bytes < LARGE_WRITE_BYTES) return;
-            const size = approximateBytes(value, Infinity, SIZE_WALK_FULL_BUDGET);
+            if (this._largeWritesNoted.has(id)) return;
+            const now = Date.now();
+            const checkedAt = this._sizeCheckedAt.get(id);
+            if (checkedAt !== undefined && now - checkedAt < SIZE_RECHECK_MS) return;
+            const size = approximateBytes(value, Infinity, SIZE_WALK_BUDGET);
+            if (size.bytes < LARGE_WRITE_BYTES) {
+                if (this._sizeCheckedAt.size >= SIZE_CHECKED_CAP) this._sizeCheckedAt.clear();
+                this._sizeCheckedAt.set(id, now);
+                return;
+            }
+            this._sizeCheckedAt.delete(id);
+            this._largeWritesNoted.add(id);
             if (this._largeWrites.size >= LARGE_WRITE_CAP) {
                 this._largeWrites.delete(this._largeWrites.keys().next().value);
             }
@@ -4080,12 +4147,14 @@ class Storage {
                 key,
                 bytes: size.bytes,
                 complete: size.complete,
-                at: Date.now(),
+                estimated: size.estimated,
+                at: now,
             });
             const mb = (size.bytes / (1024 * 1024)).toFixed(1);
-            console.warn(
-                `[Storage] Large value written: ${key} in ${storeName}, about ${mb} MB${size.complete ? '' : ' or more'}`
-            );
+            const how = size.estimated
+                ? ` (estimated from its first ${SIZE_WALK_BUDGET.toLocaleString('en-US')} parts)`
+                : '';
+            console.warn(`[Storage] Large value written: ${key} in ${storeName}, about ${mb} MB${how}`);
         } catch {
             // A size note must never be what breaks a write
         }
@@ -4134,10 +4203,16 @@ class Storage {
         try {
             if (!isDamagedRecordError(error)) return;
             const last = this._damageScanStartedAt.get(storeName);
+            if (this._scansInFlight.has(storeName)) return;
             if (last !== undefined && Date.now() - last < 60_000) return;
-            this._damageScanStartedAt.set(storeName, Date.now());
+            const scheduledAt = Date.now();
+            // Marked as scheduled now, so a second failure in the same moment does not schedule another
+            this._damageScanStartedAt.set(storeName, scheduledAt - 1);
             setTimeout(async () => {
                 try {
+                    // A read started by another reader since (a sync's) has already named it, or is naming it
+                    const started = this._damageScanStartedAt.get(storeName);
+                    if (this._scansInFlight.has(storeName) || (started !== undefined && started >= scheduledAt)) return;
                     if (this.db) await this.readStoreKeyByKey(storeName);
                 } catch {
                     // The next whole-store read that fails tries again
@@ -4146,6 +4221,79 @@ class Storage {
         } catch {
             // Bookkeeping for a diagnostic must never be what breaks a read
         }
+    }
+
+    /**
+     * Delete a record only if it is damaged right now: read it and, in the same readwrite transaction, delete it
+     * only when that read fails with `NotReadableError`.
+     *
+     * The damaged list is this tab's memory, and another tab (or this one) may have rewritten the record since it
+     * was listed; a healthy record is never deleted by this. One transaction, so no write can land between the
+     * read that found it damaged and the delete. A write still queued in this tab for the key refuses it too: that
+     * write is about to replace the record anyway.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @returns {Promise<{deleted: boolean, reason?: string}>} Whether it was deleted, and why not
+     */
+    async deleteIfDamaged(key, storeName = 'settings') {
+        if (this._refuseDuringRestore(key, storeName, 'delete')) return { deleted: false, reason: 'restoring' };
+        if (!this.db && !(await this._awaitConnection())) return { deleted: false, reason: 'no-database' };
+        if (this.pendingWrites.has(`${storeName}:${key}`)) return { deleted: false, reason: 'write-pending' };
+        return this._guardedWrite('deleteIfDamaged', key, storeName, { deleted: false, reason: 'timed-out' }, () =>
+            this._runDeleteIfDamaged(key, storeName)
+        );
+    }
+
+    /**
+     * The body of `deleteIfDamaged`.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @returns {Promise<{deleted: boolean, reason?: string}>} The outcome
+     * @private
+     */
+    _runDeleteIfDamaged(key, storeName) {
+        return new Promise((resolve) => {
+            let settled = false;
+            let outcome = { deleted: false, reason: 'aborted' };
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                resolve(value);
+            };
+            try {
+                const transaction = this.db.transaction([storeName], 'readwrite');
+                const store = transaction.objectStore(storeName);
+                const read = store.get(key);
+                read.onsuccess = () => {
+                    outcome = { deleted: false, reason: 'readable' };
+                };
+                read.onerror = (event) => {
+                    if (!isDamagedRecordError(read.error)) {
+                        outcome = { deleted: false, reason: 'unreadable' };
+                        return;
+                    }
+                    // Handled: the transaction stays open for the delete instead of aborting
+                    event?.preventDefault?.();
+                    const removal = store.delete(key);
+                    removal.onsuccess = () => {
+                        outcome = { deleted: true };
+                    };
+                };
+                transaction.oncomplete = () => {
+                    this._noteReadable(key, storeName);
+                    if (outcome.deleted) {
+                        this._emitWrite(storeName, [key], 'local');
+                        this._announceCommit(storeName, [key]);
+                        this.clearQuotaState();
+                    }
+                    finish(outcome);
+                };
+                transaction.onabort = () => finish({ deleted: false, reason: 'aborted' });
+            } catch (error) {
+                console.error(`[Storage] Clearing damaged record ${key} failed:`, error);
+                finish({ deleted: false, reason: 'error' });
+            }
+        });
     }
 
     /**
@@ -4190,7 +4338,26 @@ class Storage {
      * @returns {Promise<{ok: true, rows: Object, damaged: Array<string>}|{ok: false, error: string}>} The rows less
      *   the damaged records, and those records' keys
      */
-    async readStoreKeyByKey(storeName = 'settings') {
+    readStoreKeyByKey(storeName = 'settings') {
+        const inFlight = this._scansInFlight.get(storeName);
+        if (inFlight) return inFlight;
+        this._damageScanStartedAt.set(storeName, Date.now());
+        const scan = this._readStoreKeyByKey(storeName);
+        this._scansInFlight.set(storeName, scan);
+        const done = () => {
+            if (this._scansInFlight.get(storeName) === scan) this._scansInFlight.delete(storeName);
+        };
+        scan.then(done, done);
+        return scan;
+    }
+
+    /**
+     * `readStoreKeyByKey`'s body; the wrapper shares one read between every caller while it runs.
+     * @param {string} storeName - Object store name
+     * @returns {Promise<{ok: true, rows: Object, damaged: Array<string>}|{ok: false, error: string}>} As above
+     * @private
+     */
+    async _readStoreKeyByKey(storeName) {
         if (!this.db && !(await this._awaitConnection())) {
             return { ok: false, error: 'database not available' };
         }
@@ -4313,6 +4480,16 @@ class Storage {
         });
     }
 
+    /**
+     * Return diagnostic info about current storage state.
+     *
+     * The second half of this — the timeout records, the lost-time windows, the
+     * per-store histograms, the census and the write-rate top ten — exists to
+     * settle one question from data rather than from anyone's memory of what
+     * they were doing at the time: was the page running when an operation
+     * failed to come back? See `_timeoutEvents` in the constructor.
+     * @returns {Object}
+     */
     diagnostics() {
         const now = Date.now();
         const writeRates = Array.from(this._writeCounts.entries())
