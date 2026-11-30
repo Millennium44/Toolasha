@@ -368,7 +368,8 @@ describe('chat history persistence', () => {
             0
         );
         expect(before).toBeGreaterThan(MAX_TOTAL_CHARS);
-        expect(after).toBeLessThanOrEqual(MAX_TOTAL_CHARS);
+        // Rendered markup keeps the room it had under the old 1M ceiling (see `gradualCeiling`).
+        expect(after).toBeLessThanOrEqual(1024 * 1024);
 
         // A single message past the per-message cap is not stored at all —
         // half a message's HTML would restore as broken markup.

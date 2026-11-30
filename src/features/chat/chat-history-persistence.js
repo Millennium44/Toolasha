@@ -284,8 +284,9 @@ export const MAX_LIVE_ALLOWANCE = 200;
  * ~1k characters (measured 2026-10-01), a data line ~300. A tab holds at most
  * {@link MAX_MESSAGES_PER_TAB} + {@link MAX_LIVE_ALLOWANCE} = 350 lines, so a
  * full tab is ~105k as data lines or ~350k as markup; 512k keeps several full
- * conversations of data lines, or ~500 rendered lines across every tab. Was 1M
- * (~1,000 rendered lines) while every line was markup.
+ * conversations of data lines. Was 1M (~1,000 rendered lines) while every line
+ * was markup, and rendered markup a record holds still keeps that room: see
+ * {@link gradualCeiling}.
  */
 export const MAX_TOTAL_CHARS = 512 * 1024;
 
@@ -299,6 +300,26 @@ export const SHARED_MAX_TOTAL_CHARS = 400 * 1024;
 
 /** The ceiling the pre-split public record and pre-shared character records were written under. */
 const LEGACY_PUBLIC_MAX_CHARS = 1024 * 1024;
+
+/**
+ * The total ceiling a record is trimmed to, from its mix of forms.
+ *
+ * The lower ceilings ({@link MAX_TOTAL_CHARS}, {@link SHARED_MAX_TOTAL_CHARS})
+ * are sized for data lines. A record written before them is mostly rendered
+ * markup, under the old 1M ceiling, and trimming it to the new one on the first
+ * write would take history the update itself never added, which a rollback
+ * would miss too. So the rendered markup a record holds keeps its room, on top
+ * of the new ceiling, up to the old one: a record of 1M markup keeps 1M, and
+ * the ceiling falls toward the new one as markup ages out and data lines take
+ * its place. Computed once per trim, before anything is cut.
+ * @param {number} ceiling - The record kind's ceiling for data lines
+ * @param {number} markupChars - Characters of rendered markup the record holds
+ * @returns {number}
+ */
+function gradualCeiling(ceiling, markupChars) {
+    if (ceiling >= LEGACY_PUBLIC_MAX_CHARS) return ceiling;
+    return Math.min(LEGACY_PUBLIC_MAX_CHARS, ceiling + markupChars);
+}
 
 /** How long writes are coalesced before one hits storage. */
 const WRITE_DEBOUNCE_MS = 5000;
@@ -1168,6 +1189,7 @@ export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null
     const base = Math.max(1, Math.min(perTab || MAX_MESSAGES_PER_TAB, MAX_MESSAGES_PER_TAB));
 
     let total = 0;
+    let markupChars = 0;
     for (const key of Object.keys(tabs)) {
         let list = tabs[key];
         if (!Array.isArray(list)) {
@@ -1189,19 +1211,23 @@ export function applyCaps(tabs, perTab = MAX_MESSAGES_PER_TAB, liveCounts = null
             delete tabs[key];
             continue;
         }
-        total += list.reduce((sum, html) => sum + html.length, 0);
+        for (const html of list) {
+            total += html.length;
+            if (!isWireLine(html)) markupChars += html.length;
+        }
     }
+    const ceiling = gradualCeiling(maxTotal, markupChars);
 
     // Lines no pane rendered (see "Lines no pane rendered") come out of the budget first, the oldest of
     // whichever tab holds most of them, down to a floor per tab: a dozen unopened channels filling from the
     // socket must not trim the history of the tabs the player reads, and those tabs must not empty the
     // channels nobody opened either. Past the floors, the rule below takes from the largest tab.
-    if (total > maxTotal && Object.keys(tabs).length > 1) total = trimWireLines(tabs, total, maxTotal);
+    if (total > ceiling && Object.keys(tabs).length > 1) total = trimWireLines(tabs, total, ceiling);
 
     // Guard the loop as well as the budget: an empty map cannot get smaller, and
     // a run of zero-length entries must not spin.
     let guard = 0;
-    while (total > maxTotal && guard++ < 100000) {
+    while (total > ceiling && guard++ < 100000) {
         let biggestKey = null;
         let biggestSize = -1;
         for (const [key, list] of Object.entries(tabs)) {
@@ -2471,14 +2497,16 @@ class ChatHistoryPersistence {
         const context = this.context || this._contextNow();
         const own = groupByRecord(this.tabs, context)[context.charKey] || {};
         let total = 0;
-        for (const list of Object.values(own)) {
-            for (const html of list) total += html.length;
+        let markupChars = 0;
+        for (const list of [...Object.values(own), ...Object.values(this.legacy)]) {
+            for (const html of list) {
+                total += html.length;
+                if (!isWireLine(html)) markupChars += html.length;
+            }
         }
-        for (const list of Object.values(this.legacy)) {
-            for (const html of list) total += html.length;
-        }
+        const ceiling = gradualCeiling(MAX_TOTAL_CHARS, markupChars);
         let guard = 0;
-        while (total > MAX_TOTAL_CHARS && Object.keys(this.legacy).length && guard++ < 100000) {
+        while (total > ceiling && Object.keys(this.legacy).length && guard++ < 100000) {
             let biggestKey = null;
             let biggestSize = -1;
             for (const [key, list] of Object.entries(this.legacy)) {
