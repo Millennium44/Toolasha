@@ -1,15 +1,17 @@
 /**
  * Audit of the websocket duplicate filter.
  *
- * websocket.js drops a message whose first 100 characters match a recent one, unless its type is in
- * SKIP_DEDUP_TYPES. That is right for a message that really arrives twice, and wrong for any type
- * where a repeat is meaningful or the payload differs only past character 100 (a whole-state
- * replacement, or a delta list opening with the same row). character_blocks_updated was missing from
- * the set and a block repeated after an unblock was dropped.
+ * websocket.js drops a byte-identical message that reaches processMessage again on the same socket
+ * within CONTENT_DEDUP_WINDOW_MS (one second), unless its type is in SKIP_DEDUP_TYPES. The key covers
+ * the whole message (length, edges, a hash of every character), so a shared 100-character prefix
+ * never collapses two messages, and a whole-state message that returns to an earlier state later
+ * (block, unblock, block) is handled. What the window still drops is a repeat inside one second, so
+ * a type belongs in SKIP_DEDUP_TYPES only when the server can legitimately send the same bytes twice
+ * that fast and a second delivery matters (ticks, signals that count).
  *
- * Every type some module subscribes to must be classified here: in SKIP_DEDUP_TYPES, in DEDUP_OK
- * (with the reason a repeat or a shared prefix cannot matter), or in TODO_REVIEW (a candidate for
- * SKIP_DEDUP_TYPES the maintainer has not decided). A new subscription fails until it is classified.
+ * Every type some module subscribes to must be classified here: in SKIP_DEDUP_TYPES or in DEDUP_OK
+ * (with the reason a same-second repeat cannot matter). A new subscription fails until it is
+ * classified.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -18,22 +20,17 @@ import { fileURLToPath } from 'node:url';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Types whose repeat, or shared 100-character prefix, cannot lose anything. One reason each. */
+/** Types whose byte-identical repeat inside the one-second window cannot lose anything. One reason each. */
 const DEDUP_OK = {
-    chat_message_received: 'every line carries its own id and timestamp, so two lines never agree on the prefix',
+    chat_message_received: 'every line carries its own id and timestamp, so two lines are never byte-identical',
     cancel_character_action: 'a signal; the only handler resets a session, which is idempotent',
     init_character_data: 'one per login, and the dedup key is per socket, so a new connection is never a repeat',
-};
-
-/** Candidates for SKIP_DEDUP_TYPES the maintainer has not ruled on. Passing here is not a verdict. */
-const TODO_REVIEW = {
-    skills_updated:
-        'TODO-review: delta rows merged by skillHrid; same skill twice differs in experience, past the prefix',
-    guild_characters_updated: 'TODO-review: whole guildCharacterMap replacement; a change far down shares the prefix',
-    guild_trial_signup_updated: 'TODO-review: per-character delta; characterId opens it, the changed trial follows',
-    collections_updated: 'TODO-review: delta of whole rows; a count changed on the same first row shares the prefix',
-    monsters_updated: 'TODO-review: whole bestiary list; counts change down the list',
-    loot_log_updated: 'TODO-review: whole log list; an entry changed or appended past the first row shares the prefix',
+    skills_updated: 'delta rows carrying experience; the same bytes twice in a second is one frame or a no-op merge',
+    guild_characters_updated: 'whole guildCharacterMap replacement; identical bytes are the same state',
+    guild_trial_signup_updated: 'per-character state; identical bytes within a second are the same sign-up state',
+    collections_updated: 'delta of whole rows; identical bytes would set the same counts again',
+    monsters_updated: 'whole bestiary list; identical bytes are the same state',
+    loot_log_updated: 'whole log list; identical bytes are the same list',
 };
 
 function walk(dir, out = []) {
@@ -77,16 +74,14 @@ describe('websocket dedup coverage', () => {
     });
 
     it('classifies every subscribed message type', () => {
-        const unclassified = [...subscribed].filter((t) => !skip.has(t) && !(t in DEDUP_OK) && !(t in TODO_REVIEW));
-        // Add to SKIP_DEDUP_TYPES in websocket.js if a repeat is meaningful or the payload differs past
-        // character 100 (whole-state replacement, delta list); otherwise to DEDUP_OK with a reason.
+        const unclassified = [...subscribed].filter((t) => !skip.has(t) && !(t in DEDUP_OK));
+        // Add to SKIP_DEDUP_TYPES in websocket.js if the same bytes twice within a second must both
+        // count; otherwise to DEDUP_OK with a reason.
         expect(unclassified).toEqual([]);
     });
 
     it('keeps the allowlists honest', () => {
-        const stale = [...Object.keys(DEDUP_OK), ...Object.keys(TODO_REVIEW)].filter(
-            (t) => !subscribed.has(t) || skip.has(t)
-        );
+        const stale = Object.keys(DEDUP_OK).filter((t) => !subscribed.has(t) || skip.has(t));
         // No longer subscribed, or already in SKIP_DEDUP_TYPES: remove from the allowlist.
         expect(stale).toEqual([]);
     });

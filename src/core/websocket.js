@@ -35,8 +35,8 @@ import {
  * - `new_battle`: the message every baseline is seeded from, and it opens with
  *   its type, its battle id and the first monster's hrid — a hundred
  *   characters two consecutive waves of the same zone fill identically. The
- *   `processedMessages` map evicts at a hundred entries, so a hash that
- *   collided minutes ago can be gone and back again; the one that is dropped
+ *   content dedup used to forget at a hundred entries, so a hash that
+ *   collided minutes ago could be gone and back again; the one that is dropped
  *   is the one that re-baselines the fight, and everything diffed afterwards
  *   is against the wrong units.
  * - `guild_battle_updated`: the guild trial's spectator stream, and the worst
@@ -170,6 +170,39 @@ function ttlDedupKey(message) {
 }
 
 /**
+ * How long a byte-identical frame on one socket still counts as a re-delivery of the same frame.
+ *
+ * The content dedup exists for one case: the same physical frame reaching `processMessage` through
+ * more than one interception path (the hooked `MessageEvent.data` getter, the per-socket listener,
+ * another userscript re-dispatching the event). Those arrive within one task, milliseconds apart.
+ * The slowest conceivable echo is a re-dispatch queued with `setTimeout`, which a hidden tab clamps
+ * to about one second, so one second covers every path. The old map had no time limit at all, so a
+ * whole-state message that returned to an earlier state (block, unblock, block again) was
+ * byte-identical to the first and dropped as a "repeat" however long ago that was.
+ */
+const CONTENT_DEDUP_WINDOW_MS = 1000;
+
+/** Messages longer than this get a whole-content hash in their dedup key, not just their edges */
+const CONTENT_KEY_FULL_HASH_FROM = 256;
+
+/**
+ * Key for the content dedup: length, both edges and (for long messages) an FNV-1a hash of every
+ * character, so two messages that agree on a prefix, or on both edges, are still told apart. A
+ * collision needs the same length, edges and 32-bit hash. One linear pass is cheaper than the
+ * JSON.parse the message gets next, and nothing large is retained.
+ * @param {string} message - Raw message text
+ * @returns {string}
+ */
+function contentDedupKey(message) {
+    if (message.length <= CONTENT_KEY_FULL_HASH_FROM) return `${message.length}:${message}`;
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < message.length; i++) {
+        hash = Math.imul(hash ^ message.charCodeAt(i), 0x01000193);
+    }
+    return `${message.length}:${hash >>> 0}:${message.slice(0, TTL_KEY_EDGE)}${message.slice(-TTL_KEY_EDGE)}`;
+}
+
+/**
  * The only message types `saveCombatSimData` does anything for.
  *
  * Checked at the call site so the hundreds of other messages a minute do not
@@ -218,7 +251,7 @@ class WebSocketHook {
          * Track processed messages by content hash to prevent duplicate JSON.parse
          * Uses message content (first 100 chars) as key since same message can have different event objects
          */
-        this.processedMessages = new Map(); // socket-scoped message hash -> timestamp
+        this.processedMessages = new Map(); // socket-scoped contentDedupKey(message) -> timestamp (1 s dedup window)
         this.recentActionCompleted = new Map(); // socket-scoped ttlDedupKey(message) -> timestamp (50ms TTL dedup)
 
         /**
@@ -727,20 +760,23 @@ class WebSocketHook {
         const socketKey = this.getSocketDedupKey(socket);
 
         if (!skipDedup) {
-            // Deduplicate by message content to prevent 4x JSON.parse on same message
-            // Use first 100 chars as hash (contains type + timestamp, unique enough)
-            const messageHash = `${socketKey}:${message.substring(0, 100)}`;
+            // Collapse a re-delivery of the same frame, and only that: a byte-identical message
+            // on the same socket inside CONTENT_DEDUP_WINDOW_MS. The map is in insertion (= time)
+            // order, so expired entries are dropped from the front and it stays bounded by the
+            // window.
+            const now = Date.now();
+            for (const [oldKey, ts] of this.processedMessages) {
+                if (now - ts <= CONTENT_DEDUP_WINDOW_MS) break;
+                this.processedMessages.delete(oldKey);
+            }
+
+            const messageHash = `${socketKey}:${contentDedupKey(message)}`;
 
             if (this.processedMessages.has(messageHash)) {
-                return; // Already processed this message, skip
+                return; // The same frame again, moments later: skip
             }
 
-            this.processedMessages.set(messageHash, Date.now());
-
-            // Cleanup old entries every 100 messages to prevent memory leak
-            if (this.processedMessages.size > 100) {
-                this.cleanupProcessedMessages();
-            }
+            this.processedMessages.set(messageHash, now);
         } else if (messageType === 'action_completed' || messageType === 'loot_opened') {
             // action_completed and loot_opened bypass the content-hash dedup (Gabriel's fix,
             // commit 1007215, and the treasure ledger respectively). The WeakSet guard catches
@@ -1309,20 +1345,6 @@ class WebSocketHook {
         if (this.clientDataRetryTimeout) {
             clearTimeout(this.clientDataRetryTimeout);
             this.clientDataRetryTimeout = null;
-        }
-    }
-
-    /**
-     * Cleanup old processed message entries (keep last 50, remove rest)
-     */
-    cleanupProcessedMessages() {
-        const entries = Array.from(this.processedMessages.entries());
-        // Sort by timestamp, keep newest 50
-        entries.sort((a, b) => b[1] - a[1]);
-
-        this.processedMessages.clear();
-        for (let i = 0; i < Math.min(50, entries.length); i++) {
-            this.processedMessages.set(entries[i][0], entries[i][1]);
         }
     }
 

@@ -7,7 +7,7 @@
  * MessageEvent.prototype and are integration surface better exercised manually in the
  * userscript itself.
  */
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./profile-manager.js', () => ({
     setCurrentProfile: vi.fn(),
@@ -467,14 +467,102 @@ describe('content-hash deduplication', () => {
         expect(handler).toHaveBeenCalledWith({ type: 'some_generic_type', value: 1 }, { socket });
     });
 
-    test('cleanupProcessedMessages trims down to the newest 50 entries once the cap is crossed', () => {
-        // Cleanup triggers the instant size exceeds 100 (each message here has unique
-        // content, so every one is added); the 101st push crosses the threshold and
-        // trims immediately back down to 50.
-        for (let i = 0; i < 101; i++) {
-            webSocketHook.processMessage(msg('filler_type', { i }));
-        }
-        expect(webSocketHook.processedMessages.size).toBe(50);
+    describe('content dedup window', () => {
+        // 'some_generic_type' is not in SKIP_DEDUP_TYPES, so these go through the content dedup.
+        const WINDOW = 1000;
+        const blocks = (ids) =>
+            msg('some_generic_type', { characterBlockMap: Object.fromEntries(ids.map((i) => [i, i])) });
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-11-30T12:00:00Z'));
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        test('the same frame reaching processMessage twice in one task is one dispatch', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+            const frame = blocks([1]);
+
+            webSocketHook.processMessage(frame, socket); // the hooked getter
+            vi.advanceTimersByTime(5);
+            webSocketHook.processMessage(frame, socket); // the listener, or a re-dispatch
+
+            expect(handler).toHaveBeenCalledTimes(1);
+        });
+
+        test('block, unblock, block again is three dispatches, not two', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+
+            webSocketHook.processMessage(blocks([7]), socket);
+            vi.advanceTimersByTime(3000);
+            webSocketHook.processMessage(blocks([]), socket);
+            vi.advanceTimersByTime(3000);
+            webSocketHook.processMessage(blocks([7]), socket); // byte-identical to the first
+
+            expect(handler).toHaveBeenCalledTimes(3);
+        });
+
+        test('an identical message past the window is a second event', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+
+            webSocketHook.processMessage(blocks([7]), socket);
+            vi.advanceTimersByTime(WINDOW);
+            webSocketHook.processMessage(blocks([7]), socket); // exactly at the edge: still a repeat
+            expect(handler).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(1);
+            webSocketHook.processMessage(blocks([7]), socket);
+
+            expect(handler).toHaveBeenCalledTimes(2);
+        });
+
+        test('messages sharing a long prefix and both edges, differing in the middle, are both handled', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+            const pad = 'x'.repeat(400);
+            const a = msg('some_generic_type', { head: pad, mid: 'aaaa', tail: pad });
+            const b = msg('some_generic_type', { head: pad, mid: 'bbbb', tail: pad });
+            expect(a.slice(0, 100)).toBe(b.slice(0, 100));
+            expect(a.length).toBe(b.length);
+
+            webSocketHook.processMessage(a, socket);
+            webSocketHook.processMessage(b, socket);
+
+            expect(handler).toHaveBeenCalledTimes(2);
+        });
+
+        test('the same frame on two sockets is two dispatches', () => {
+            const handler = vi.fn();
+            webSocketHook.on('some_generic_type', handler);
+            const frame = blocks([1]);
+
+            webSocketHook.processMessage(frame, gameSocket());
+            webSocketHook.processMessage(frame, gameSocket());
+
+            expect(handler).toHaveBeenCalledTimes(2);
+        });
+
+        test('the map is evicted by time, so it never holds more than a window of messages', () => {
+            const socket = gameSocket();
+            for (let i = 0; i < 500; i++) {
+                webSocketHook.processMessage(msg('some_generic_type', { i }), socket);
+                vi.advanceTimersByTime(10);
+            }
+            // 10 ms apart: at most the last WINDOW / 10 + 1 survive, however many came before.
+            expect(webSocketHook.processedMessages.size).toBeLessThanOrEqual(WINDOW / 10 + 1);
+
+            vi.advanceTimersByTime(WINDOW + 1);
+            webSocketHook.processMessage(msg('some_generic_type', { i: 'last' }), socket);
+            expect(webSocketHook.processedMessages.size).toBe(1);
+        });
     });
 });
 
