@@ -138,4 +138,34 @@ describe('Bulk Sell tab watcher', () => {
         expect(scan).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
     });
+
+    test('moves the tab to the strip that was shown when the marketplace changes around a hidden copy', async () => {
+        document.body.innerHTML = `
+            <div class="MarketplacePanel_marketplacePanel__a">
+                <div class="MuiTabs-flexContainer first" role="tablist">
+                    <button role="tab">Market Listings</button><button role="tab">My Listings</button>
+                </div>
+                <div class="MuiTabs-flexContainer second" role="tablist">
+                    <button role="tab">Market Listings</button><button role="tab">My Listings</button>
+                </div>
+                <div class="content"></div>
+            </div>`;
+        const first = document.querySelector('.first');
+        const second = document.querySelector('.second');
+        // Neither copy is on screen yet, so the button lands in the first (hidden) one
+        const shown = new Set();
+        vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function () {
+            return shown.has(this) ? [{}] : [];
+        });
+        document.querySelector('.content').appendChild(document.createElement('i'));
+        await flush();
+        expect(first.contains(button())).toBe(true);
+
+        // The second copy is shown by a class change; only the marketplace's content then changes
+        shown.add(second);
+        document.querySelector('.content').appendChild(document.createElement('span'));
+        await flush();
+
+        expect(second.contains(button())).toBe(true);
+    });
 });

@@ -50,6 +50,7 @@ import marketplaceShortcuts from './marketplace-shortcuts.js';
 import { navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
+import { MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { createFloatingWidget } from '../../utils/floating-widget.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { styleGameButton } from '../../utils/game-look.js';
@@ -135,7 +136,6 @@ const VENDOR_CONFIRM_SETTLE_MS = 400;
 const REFUSAL_WINDOW_MS = 10000;
 
 const BUTTON_ID = 'mwi-bulk-sell-btn';
-const TAB_STRIP_SEL = '[role="tablist"]';
 const CHIP_ID = 'mwi-bulk-sell-chip';
 const PANEL_POSITION_KEY = 'bulkSellPanelPosition';
 /** Whether the strip's full status line is folded out under the row */
@@ -605,13 +605,14 @@ class BulkSellAssistant {
                 this._removePanel();
             }
         };
-        // ensureUI() scans every tab strip on the page, so only wake for a change to a tab strip, or
-        // when the panel was taken out of the page from under us
+        // ensureUI() scans every tab strip on the page, so only wake for a change to a tab strip or to the
+        // marketplace (a strip mounted hidden, or the visible copy swapping, shows up through its content
+        // changing), or when the panel was taken out of the page from under us
         this.watcher = createMutationWatcher(
             document.body,
             (mutations) => {
                 const panelDropped = this.panelVisible && !(this.chip && document.body.contains(this.chip));
-                if (panelDropped || mutationsTouchSelector(mutations, TAB_STRIP_SEL)) ensureUI();
+                if (panelDropped || mutationsTouchSelector(mutations, MARKET_TAB_WATCH_SEL)) ensureUI();
             },
             { childList: true, subtree: true }
         );

@@ -26,7 +26,8 @@ import marketPriceStore from './mooket/market-price-store.js';
 import { buildStaleCapital } from '../../utils/stale-capital.js';
 import { formatKMB, formatRelativeTime, formatDateTime } from '../../utils/formatters.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
-import { mutationsTouchTablist } from '../../utils/tablist-mutations.js';
+import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
+import { MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { visibleTabsContainer, navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -164,8 +165,8 @@ class StaleCapitalView {
             this.tabCleanupObserver = createMutationWatcher(
                 document.body,
                 (mutations) => {
-                    // Only a batch that touches a tab strip can change what this watcher reacts to
-                    if (!mutationsTouchTablist(mutations)) return;
+                    // Only a batch that touches a tab strip or the marketplace can change what this watcher reacts to
+                    if (!mutationsTouchSelector(mutations, MARKET_TAB_WATCH_SEL)) return;
                     const tabsContainer = visibleTabsContainer();
                     if (!tabsContainer) {
                         if (this.marketplaceTab && !document.body.contains(this.marketplaceTab)) {

@@ -198,6 +198,12 @@ export const GAME = {
 };
 
 /**
+ * What a watcher that places a tab in the marketplace's tab strip must wake for: a tab strip changing, or
+ * the marketplace itself changing (a strip mounted hidden shows up through its own content changing).
+ */
+export const MARKET_TAB_WATCH_SEL = `[role="tablist"], ${GAME.MARKETPLACE_PANEL}`;
+
+/**
  * Toolasha-specific selectors (our injected elements)
  */
 export const TOOLASHA = {

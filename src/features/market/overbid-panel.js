@@ -56,7 +56,7 @@ import { formatKMB3Digits } from '../../utils/formatters.js';
 import { clampToBand } from '../../utils/market-values.js';
 import { itemLabel } from '../../utils/overlay-format.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
-import { GAME } from '../../utils/selectors.js';
+import { GAME, MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
@@ -458,8 +458,6 @@ function drawGroup(body, drawn, hiddenRows, showHidden, options, probable) {
 
     body.appendChild(table);
 }
-
-const TAB_WATCH_SEL = `[role="tablist"], ${GAME.MARKETPLACE_PANEL}`;
 
 class OverbidPanel {
     constructor() {
@@ -909,7 +907,7 @@ class OverbidPanel {
         const unwatch = createMutationWatcher(
             document.body,
             (mutations) => {
-                if (mutationsTouchSelector(mutations, TAB_WATCH_SEL)) ensure();
+                if (mutationsTouchSelector(mutations, MARKET_TAB_WATCH_SEL)) ensure();
             },
             { childList: true, subtree: true }
         );
