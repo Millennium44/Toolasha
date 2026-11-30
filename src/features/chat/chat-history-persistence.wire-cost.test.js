@@ -292,3 +292,9 @@ describe('module-level memos', () => {
         expect(chatHistoryPersistence.tabs[TAB]).toHaveLength(1);
     });
 });
+
+// One game tab: it writes every record itself. The writer locks are tested in chat-history-writer.test.js.
+vi.mock('./chat-history-writer.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    defaultWriterEnvironment: () => null,
+}));

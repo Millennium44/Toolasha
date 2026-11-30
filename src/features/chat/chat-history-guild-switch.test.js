@@ -297,3 +297,9 @@ describe('a guild change while the first read is still in flight', () => {
         expect(shown).toContain('g2 history');
     });
 });
+
+// One game tab: it writes every record itself. The writer locks are tested in chat-history-writer.test.js.
+vi.mock('./chat-history-writer.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    defaultWriterEnvironment: () => null,
+}));

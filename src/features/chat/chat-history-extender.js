@@ -1819,6 +1819,8 @@ class ChatHistoryExtender {
         /** @type {Function|null} The `init_character_data` listener: a reconnect's backlogs */
         this._onInitCharacterData = null;
         this._onPageLeaving = null;
+        /** @type {Function|null} The flush for a hidden page or a closing socket, which may not be leaving */
+        this._onPageQuiet = null;
         this._onVisibilityChange = null;
         /** @type {Function|null} Unsubscribes the pre-teardown flush */
         this._offBeforeTeardown = null;
@@ -1878,16 +1880,22 @@ class ChatHistoryExtender {
         // window has to be closed early. A socket closing is how a server
         // restart announces itself, and whatever the reconnect renders may
         // not include what was on screen before it.
+        // Leaving: every line this tab holds lands, including those it only handed to another tab's writer.
         this._onPageLeaving = () => {
+            chatHistoryPersistence.flushPending({ leaving: true })?.catch?.(() => {});
+        };
+        // Hidden, or the socket closing: the page may well stay. What is waiting is written now, by the writers
+        // of the shared records only; see `chat-history-writer.js`.
+        this._onPageQuiet = () => {
             chatHistoryPersistence.flushPending()?.catch?.(() => {});
         };
         this._onVisibilityChange = () => {
-            if (document.visibilityState === 'hidden') this._onPageLeaving();
+            if (document.visibilityState === 'hidden') this._onPageQuiet();
         };
         window.addEventListener('pagehide', this._onPageLeaving);
         window.addEventListener('beforeunload', this._onPageLeaving);
         document.addEventListener('visibilitychange', this._onVisibilityChange);
-        webSocketHook.onSocketEvent?.('close', this._onPageLeaving);
+        webSocketHook.onSocketEvent?.('close', this._onPageQuiet);
         // The `pagehide` listener above runs after the entrypoint's, which has
         // already closed the connection: its write is only queued, and on a
         // page being destroyed it never lands. This runs first. It saves only
@@ -2171,8 +2179,11 @@ class ChatHistoryExtender {
             if (this._onPageLeaving) {
                 window.removeEventListener('pagehide', this._onPageLeaving);
                 window.removeEventListener('beforeunload', this._onPageLeaving);
-                webSocketHook.offSocketEvent?.('close', this._onPageLeaving);
                 this._onPageLeaving = null;
+            }
+            if (this._onPageQuiet) {
+                webSocketHook.offSocketEvent?.('close', this._onPageQuiet);
+                this._onPageQuiet = null;
             }
             if (this._onVisibilityChange) {
                 document.removeEventListener('visibilitychange', this._onVisibilityChange);

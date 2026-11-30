@@ -229,6 +229,7 @@ import {
     wireLineFromStored,
     wireLineTime,
 } from './chat-wire-line.js';
+import { defaultWriterEnvironment, RecordWriters, STALE_HANDOFF_MS } from './chat-history-writer.js';
 
 /**
  * Unscoped storage key. The `toolasha_local_` prefix is the load-bearing part:
@@ -298,6 +299,13 @@ const LEGACY_PUBLIC_MAX_CHARS = 1024 * 1024;
 
 /** How long writes are coalesced before one hits storage. */
 const WRITE_DEBOUNCE_MS = 5000;
+
+/**
+ * How long a shared record's lines (a public channel's, a guild's) are
+ * coalesced: one tab per record writes it (see `chat-history-writer.js`), and
+ * a page-close flush lands what is waiting either way.
+ */
+const SHARED_WRITE_DEBOUNCE_MS = 30000;
 
 /**
  * How long lines from the socket alone are coalesced. They arrive for every
@@ -2348,6 +2356,19 @@ class ChatHistoryPersistence {
         this.guildDecisions = 0;
         /** @type {Record<string, Array<string>>|null} Guild data lines held until the guild is confirmed */
         this.guildWireHold = null;
+        /**
+         * The writer locks and the hand-off channel for the shared records; see `chat-history-writer.js`.
+         * @type {RecordWriters|null}
+         */
+        this.writers = null;
+        /** What the page offers for coordinating writers; replaced by tests. */
+        this.writerEnvironment = defaultWriterEnvironment;
+        /**
+         * Shared tabs whose lines this tab handed to another tab's writer and has not written itself, with when
+         * the first of them was handed off.
+         * @type {Map<string, number>}
+         */
+        this.unwritten = new Map();
         /** @type {Promise<boolean>|null} The split of the pre-split public record this session started, if any */
         this.migration = null;
         /** Reads in a row that failed, and the earliest time a socket line may start another; see `_noteLoadFailed`. */
@@ -2522,6 +2543,8 @@ class ChatHistoryPersistence {
             this.dirtyTabs.delete(tabKey);
             this.decisions.delete(tabKey);
         }
+        // The old guild's record is no longer this tab's to write: its lock goes to a tab still in that guild.
+        if (context.guildKey) this.writers?.release(context.guildKey);
         this.context = { ...context, guildKey };
         // Recorded after the Guild pane replaced its lines and before this roster: the new guild's.
         for (const [tabKey, list] of Object.entries(quarantined)) {
@@ -2721,6 +2744,12 @@ class ChatHistoryPersistence {
     enable(getMaxHistory) {
         this.enabled = true;
         if (typeof getMaxHistory === 'function') this.getMaxHistory = getMaxHistory;
+        if (!this.writers) {
+            this.writers = new RecordWriters(this.writerEnvironment?.() ?? null, {
+                onGranted: (key) => this._onWriterGranted(key),
+                onHandoff: (key, payload) => this._takeHandoff(key, payload),
+            });
+        }
     }
 
     /**
@@ -2994,7 +3023,7 @@ class ChatHistoryPersistence {
         if (outcome === 'appended') this._capMemory();
         this.dirtyTabs.add(tabKey);
         this.dirty = true;
-        this._scheduleWrite();
+        this._scheduleWrite(tabScope(tabKey) === 'character' ? WRITE_DEBOUNCE_MS : SHARED_WRITE_DEBOUNCE_MS);
     }
 
     /**
@@ -3119,9 +3148,9 @@ class ChatHistoryPersistence {
      *
      * @returns {Promise<boolean>} Whether a write was attempted and accepted
      */
-    flushPending() {
-        if (!this.dirty) return Promise.resolve(false);
-        return this.flush(true);
+    flushPending(options = {}) {
+        if (!this.dirty && !(options.leaving && this.unwritten.size)) return Promise.resolve(false);
+        return this.flush(true, options);
     }
 
     /**
@@ -3136,7 +3165,7 @@ class ChatHistoryPersistence {
      * @returns {Promise<boolean>} Whether the final write was accepted
      */
     flushForTeardown() {
-        const write = this.enabled && this.tabs ? this.flush(true) : Promise.resolve(false);
+        const write = this.enabled && this.tabs ? this.flush(true, { leaving: true }) : Promise.resolve(false);
         const tracked = (async () => {
             try {
                 return await write;
@@ -3171,8 +3200,9 @@ class ChatHistoryPersistence {
      * @param {boolean} [immediate=false] - Skip storage's own write debounce
      * @returns {Promise<boolean>} Whether the write was attempted and accepted
      */
-    async flush(immediate = false) {
+    async flush(immediate = false, options = {}) {
         if (!this.enabled || !this.tabs) return false;
+        const leaving = options.leaving === true;
         if (this.writeTimer) {
             clearTimeout(this.writeTimer);
             this.writeTimer = null;
@@ -3183,7 +3213,7 @@ class ChatHistoryPersistence {
         // it stands down first.
         if (storage.isQuotaExceeded?.()) return false;
 
-        if (!this.loaded) return this._mergeIntoStored(immediate);
+        if (!this.loaded) return this._mergeIntoStored(immediate, leaving);
 
         // Everything up to the writes is synchronous: the page-close listener
         // and a guild change both rely on the writes being issued, against this
@@ -3193,6 +3223,14 @@ class ChatHistoryPersistence {
         const groups = groupByRecord(this.tabs, context);
         const sharedKeys = new Set();
         for (const tabKey of this.dirtyTabs) {
+            const key = recordKeyFor(tabKey, context);
+            if (key !== context.charKey) sharedKeys.add(key);
+        }
+        // Lines this tab only handed to another tab's writer: written by this tab as it leaves, or once they
+        // have waited too long (see `_mayWrite`).
+        const now = Date.now();
+        for (const [tabKey, since] of this.unwritten) {
+            if (!leaving && now - since < STALE_HANDOFF_MS) continue;
             const key = recordKeyFor(tabKey, context);
             if (key !== context.charKey) sharedKeys.add(key);
         }
@@ -3209,8 +3247,12 @@ class ChatHistoryPersistence {
         const ownTabs = { ...(groups[context.charKey] || {}) };
         const writes = [this._writeOwn(context.charKey, ownTabs, immediate)];
         for (const key of sharedKeys) {
-            if (groups[key] || this._decisionsFor(key, context).length) {
+            if (!groups[key] && !this._decisionsFor(key, context).length) continue;
+            this.writers?.want(key);
+            if (leaving || this._mayWrite(key, context)) {
                 writes.push(this._writeShared(key, groups[key] || {}, context, ticket));
+            } else {
+                this._handOff(key, groups[key] || {}, context);
             }
         }
         for (const key of this.heldGuildWrites.keys()) writes.push(this._writeHeldGuild(key));
@@ -3221,6 +3263,103 @@ class ChatHistoryPersistence {
             for (const tabKey of dirtyTabs) this.dirtyTabs.add(tabKey);
         }
         return accepted;
+    }
+
+    /**
+     * Whether this tab writes a shared record now: it is the record's writer
+     * (see `chat-history-writer.js`), or it has held lines for the record
+     * unwritten for {@link STALE_HANDOFF_MS}.
+     * @param {string} key - Record key
+     * @param {RecordContext} context
+     * @returns {boolean}
+     */
+    _mayWrite(key, context) {
+        if (!this.writers || this.writers.isWriter(key)) return true;
+        const now = Date.now();
+        for (const [tabKey, since] of this.unwritten) {
+            if (recordKeyFor(tabKey, context) === key && now - since >= STALE_HANDOFF_MS) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Hand a shared record's lines to the tab that writes it, and keep them as
+     * this tab's to write when it leaves, takes the lock, or waits too long.
+     * @param {string} key - Record key
+     * @param {Record<string, Array<string>>} tabs - This session's lines for that record
+     * @param {RecordContext} context
+     */
+    _handOff(key, tabs, context) {
+        const decisions = this._decisionsFor(key, context);
+        this.writers.handOff(key, {
+            tabs: Object.fromEntries(Object.entries(tabs).map(([tabKey, list]) => [tabKey, [...list]])),
+            live: liveForRecord(this.liveCounts, tabs),
+            decisions,
+        });
+        const now = Date.now();
+        for (const tabKey of [...Object.keys(tabs), ...decisions.map((d) => d.tabKey)]) {
+            if (!this.unwritten.has(tabKey)) this.unwritten.set(tabKey, now);
+        }
+        // Not given up on: the next flush that finds it stale, or the page leaving, writes it.
+        this._scheduleWrite(STALE_HANDOFF_MS);
+    }
+
+    /**
+     * Another tab's lines for a record this tab writes: merged into the working
+     * record and written with the next write. Only tabs that file into that
+     * record in this tab's own context are taken, so a hand-off can never put a
+     * line in another guild's or another channel's record.
+     * @param {string} key - Record key
+     * @param {{tabs?: *, live?: *, decisions?: *}} payload
+     */
+    _takeHandoff(key, payload) {
+        if (!this.enabled || !this.context) return;
+        const context = this.context;
+        if (key === context.charKey) return;
+        let took = false;
+        for (const [tabKey, list] of Object.entries(payload?.tabs || {})) {
+            if (!String(tabKey).startsWith(TAB_KEY_PREFIX) || !Array.isArray(list)) continue;
+            if (recordKeyFor(tabKey, context) !== key) continue;
+            const lines = list.filter((line) => typeof line === 'string' && line && line.length <= MAX_MESSAGE_CHARS);
+            if (!lines.length) continue;
+            if (!this.tabs) this.tabs = {};
+            this.tabs[tabKey] = mergeLists(this.tabs[tabKey] || [], lines, true);
+            this.dirtyTabs.add(tabKey);
+            took = true;
+        }
+        for (const [tabKey, count] of Object.entries(payload?.live || {})) {
+            if (recordKeyFor(tabKey, context) !== key || typeof count !== 'number' || !Number.isFinite(count)) continue;
+            this.sharedLive[tabKey] = Math.max(this.sharedLive[tabKey] ?? 0, clampLive(count));
+        }
+        for (const decision of Array.isArray(payload?.decisions) ? payload.decisions : []) {
+            const { tabKey, id, deleted, at } = decision || {};
+            if (typeof tabKey !== 'string' || recordKeyFor(tabKey, context) !== key) continue;
+            if (typeof id !== 'string' || !id || typeof at !== 'number' || !Number.isFinite(at)) continue;
+            this._noteDecision(tabKey, id, Boolean(deleted), at);
+            this.dirtyTabs.add(tabKey);
+            took = true;
+        }
+        if (!took) return;
+        this.dirty = true;
+        this._capMemory();
+        this._scheduleWrite(SHARED_WRITE_DEBOUNCE_MS);
+    }
+
+    /**
+     * This tab became a record's writer: what it only handed off is its to write now.
+     * @param {string} key - Record key
+     */
+    _onWriterGranted(key) {
+        if (!this.enabled || !this.context) return;
+        let owed = false;
+        for (const tabKey of this.unwritten.keys()) {
+            if (recordKeyFor(tabKey, this.context) !== key) continue;
+            this.dirtyTabs.add(tabKey);
+            owed = true;
+        }
+        if (!owed) return;
+        this.dirty = true;
+        this._scheduleWrite(0);
     }
 
     /**
@@ -3385,6 +3524,12 @@ class ChatHistoryPersistence {
         if (!result) return false;
         // On the record now, with their times; resent later, they would only race a newer decision.
         if (stillOurs(ticket)) this._acknowledge(decisions);
+        // What this tab had only handed off for the record is on it now.
+        if (stillOurs(ticket) && this.context === context) {
+            for (const tabKey of [...this.unwritten.keys()]) {
+                if (recordKeyFor(tabKey, context) === key) this.unwritten.delete(tabKey);
+            }
+        }
         // A switch or a guild change since the write was issued: the working
         // record is no longer the one these lines belong to.
         if (stillOurs(ticket) && this.context === context && this.tabs) this._adopt(key, result.value, context);
@@ -3431,7 +3576,7 @@ class ChatHistoryPersistence {
      * @param {boolean} immediate - Skip storage's own write debounce
      * @returns {Promise<boolean>} Whether the write was attempted and accepted
      */
-    async _mergeIntoStored(immediate) {
+    async _mergeIntoStored(immediate, leaving = false) {
         const context = this.context || this._contextNow();
         const key = context.charKey;
         const perTab = this.getMaxHistory();
@@ -3454,6 +3599,9 @@ class ChatHistoryPersistence {
         const shared = [];
         for (const [recordKey, tabs] of Object.entries(groups)) {
             if (recordKey === key) continue;
+            this.writers?.want(recordKey);
+            // Another tab writes this record; this one writes its copy only on the way out.
+            if (!leaving && this.writers && !this.writers.isWriter(recordKey)) continue;
             const incoming = {
                 tabs: Object.fromEntries(Object.entries(tabs).map(([tabKey, list]) => [tabKey, [...list]])),
                 live: liveForRecord(sessionLive, tabs),
@@ -3736,6 +3884,9 @@ class ChatHistoryPersistence {
         this.guildWireHold = null;
         this.loadFailures = 0;
         this.loadRetryAt = 0;
+        this.writers?.close();
+        this.writers = null;
+        this.unwritten = new Map();
         clearLineMemos();
     }
 }
