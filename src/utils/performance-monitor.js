@@ -1163,7 +1163,9 @@ export function timerCallSite(stack = new Error().stack || '') {
  * the whole point — anything heavier here would be the bug it exists to size.
  *
  * - `interval` / `timeout`: creations that went through the wrappers
- * - `domRearm`: shared-observer debounce re-arms, the multiplier on the above
+ * - `domRearm`: shared-observer debounce deadline pushes, one per dispatched node.
+ *   A push only moves the deadline of the one armed timer (it used to be a
+ *   clearTimeout + setTimeout each), so it no longer adds to `timeout` one for one
  * - `named`: creations whose call site was actually captured (measuring on)
  */
 export const timerCounters = {

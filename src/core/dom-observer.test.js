@@ -247,6 +247,134 @@ describe('debouncedCallback', () => {
     });
 });
 
+describe('debounce keeps one armed timer per handler', () => {
+    test('a burst arms one timer, not one per node, and fires delay after the last node', () => {
+        vi.useFakeTimers();
+        const setSpy = vi.spyOn(globalThis, 'setTimeout');
+        const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+        const callback = vi.fn();
+        domObserver.register('Burst', callback, { debounce: true, debounceDelay: 50 });
+        const handler = domObserver.handlers.find((h) => h.name === 'Burst');
+
+        // 100 nodes, one every 2 ms: the last arrives at 198 ms
+        let last = null;
+        for (let i = 0; i < 100; i++) {
+            last = document.createElement('div');
+            domObserver.debouncedCallback(handler, last, { i });
+            vi.advanceTimersByTime(i < 99 ? 2 : 0);
+        }
+        const armedDuringBurst = setSpy.mock.calls.length;
+        // The first arm, then one re-arm each time it fired early (every 50 ms of the burst)
+        expect(armedDuringBurst).toBeLessThanOrEqual(5);
+        expect(clearSpy).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(49);
+        expect(callback).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(callback).toHaveBeenCalledWith(last, { i: 99 });
+        expect(domObserver.debounceTimers.has(handler)).toBe(false);
+        expect(domObserver.debounceDue.has(handler)).toBe(false);
+
+        // Quiet afterwards: nothing left armed, nothing fires again
+        vi.advanceTimersByTime(500);
+        expect(callback).toHaveBeenCalledTimes(1);
+        setSpy.mockRestore();
+        clearSpy.mockRestore();
+        vi.useRealTimers();
+    });
+
+    test('a node after a fire starts a fresh debounce', () => {
+        vi.useFakeTimers();
+        const callback = vi.fn();
+        domObserver.register('Again', callback, { debounce: true, debounceDelay: 50 });
+        const handler = domObserver.handlers.find((h) => h.name === 'Again');
+
+        domObserver.debouncedCallback(handler, document.createElement('div'), { n: 1 });
+        vi.advanceTimersByTime(50);
+        expect(callback).toHaveBeenCalledTimes(1);
+
+        domObserver.debouncedCallback(handler, document.createElement('div'), { n: 2 });
+        vi.advanceTimersByTime(30);
+        domObserver.debouncedCallback(handler, document.createElement('span'), { n: 3 });
+        vi.advanceTimersByTime(49);
+        expect(callback).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(1);
+        expect(callback).toHaveBeenCalledTimes(2);
+        expect(callback.mock.calls[1][1]).toEqual({ n: 3 });
+        vi.useRealTimers();
+    });
+
+    test('a wall clock set back mid-wait delays the fire by one delay at most', () => {
+        vi.useFakeTimers();
+        const callback = vi.fn();
+        domObserver.register('ClockBack', callback, { debounce: true, debounceDelay: 50 });
+        const handler = domObserver.handlers.find((h) => h.name === 'ClockBack');
+
+        domObserver.debouncedCallback(handler, document.createElement('div'), {});
+        vi.advanceTimersByTime(20);
+        domObserver.debouncedCallback(handler, document.createElement('div'), {});
+        // An hour back, with no node after it: the deadline is now an hour away by the wall clock
+        vi.setSystemTime(Date.now() - 3_600_000);
+        vi.advanceTimersByTime(100);
+        expect(callback).toHaveBeenCalledTimes(1);
+        vi.useRealTimers();
+    });
+
+    test('stop() mid-wait, after the deadline moved, never fires', () => {
+        vi.useFakeTimers();
+        const callback = vi.fn();
+        domObserver.register('StopMoved', callback, { debounce: true, debounceDelay: 50 });
+        const handler = domObserver.handlers.find((h) => h.name === 'StopMoved');
+
+        domObserver.debouncedCallback(handler, document.createElement('div'), {});
+        vi.advanceTimersByTime(40);
+        domObserver.debouncedCallback(handler, document.createElement('div'), {});
+        vi.advanceTimersByTime(20); // the first timer fired early and re-armed
+        domObserver.stop();
+
+        vi.advanceTimersByTime(500);
+        expect(callback).not.toHaveBeenCalled();
+        expect(domObserver.debounceDue.size).toBe(0);
+        vi.useRealTimers();
+    });
+
+    test('unregistering after the deadline moved never fires', () => {
+        vi.useFakeTimers();
+        const callback = vi.fn();
+        const unregister = domObserver.register('DropMoved', callback, { debounce: true, debounceDelay: 50 });
+        const handler = domObserver.handlers.find((h) => h.name === 'DropMoved');
+
+        domObserver.debouncedCallback(handler, document.createElement('div'), {});
+        vi.advanceTimersByTime(40);
+        domObserver.debouncedCallback(handler, document.createElement('div'), {});
+        vi.advanceTimersByTime(20);
+        unregister();
+
+        vi.advanceTimersByTime(500);
+        expect(callback).not.toHaveBeenCalled();
+        expect(domObserver.debounceDue.has(handler)).toBe(false);
+        vi.useRealTimers();
+    });
+
+    test('maxWait still fires at the same point under steady churn', () => {
+        vi.useFakeTimers();
+        const callback = vi.fn();
+        domObserver.register('MaxSame', callback, { debounce: true, debounceDelay: 50, debounceMaxWait: 200 });
+        const handler = domObserver.handlers.find((h) => h.name === 'MaxSame');
+
+        const firedAt = [];
+        callback.mockImplementation((_node, mutation) => firedAt.push(mutation.elapsed));
+        for (let elapsed = 0; elapsed <= 440; elapsed += 40) {
+            domObserver.debouncedCallback(handler, document.createElement('div'), { elapsed });
+            vi.advanceTimersByTime(40);
+        }
+        // The node at 200 ms (oldest pending 200 ms old) fires; the next window opens at 240 and fires at 440
+        expect(firedAt).toEqual([200, 440]);
+        vi.useRealTimers();
+    });
+});
+
 describe('start / stop', () => {
     test('start() sets isObserving to true and stop() resets it', () => {
         domObserver.start();

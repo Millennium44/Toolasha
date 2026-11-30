@@ -241,9 +241,9 @@ class PanelSizeMemory {
      *
      * Registered only once there is a size to reapply. This handler carries no
      * class filter, so the shared observer runs it for every element inserted
-     * anywhere on the page and re-arms a 250 ms debounce — one `clearTimeout`
-     * plus one `setTimeout` per inserted node, which through combat is the
-     * largest single contributor to `timerCounters.domRearm`. For anyone who has
+     * anywhere on the page and pushes back a 250 ms debounce per inserted node
+     * (a deadline move on one armed timer, not a timer per node), which through
+     * combat is the largest single contributor to `timerCounters.domRearm`. For anyone who has
      * never dragged a panel divider that bought nothing at all: `restore()`
      * returns on its first line while `saved` is null.
      *

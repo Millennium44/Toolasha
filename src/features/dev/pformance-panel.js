@@ -1005,7 +1005,7 @@ class PFormancePanel {
             const seconds = (now - previous.at) / 1000;
             const created = ((total - previous.total) / seconds).toFixed(1);
             const rearmed = ((counters.domRearm - previous.domRearm) / seconds).toFixed(1);
-            rate = ` — now ${created}/s created, ${rearmed}/s of them observer re-arms`;
+            rate = ` — now ${created}/s created, ${rearmed}/s observer debounce pushes (not timers)`;
         }
 
         const line = document.createElement('div');

@@ -26,6 +26,7 @@ class DOMObserver {
         this.debounceTimers = new Map(); // Track debounce timers per handler
         this.debouncedLatest = new Map(); // Latest {node, mutation} per handler — O(1) retention
         this.debounceMaxStart = new Map(); // When the oldest un-fired mutation arrived, for maxWait
+        this.debounceDue = new Map(); // When each armed debounce should fire; pushed back instead of re-arming
         this.DEFAULT_DEBOUNCE_DELAY = 50; // 50ms default delay
         this._combinedSelector = undefined; // Built on demand from the class handlers; undefined = stale
         // className string -> the class handlers it satisfies, in registration
@@ -337,6 +338,7 @@ class DOMObserver {
                 this.debounceTimers.delete(handler);
             }
             this.debounceMaxStart.delete(handler);
+            this.debounceDue.delete(handler);
 
             const latest = this.debouncedLatest.get(handler);
             this.debouncedLatest.delete(handler);
@@ -369,10 +371,9 @@ class DOMObserver {
             }
         }
 
-        // Clear existing timer and set a new one. Counted because this is the
-        // multiplier on timer creation across the whole script: a re-arm per
-        // *dispatched node*, not per fire, so the rate follows DOM mutation
-        // volume — high through combat — and nothing could see it before.
+        // Push the deadline back. Counted because this is the multiplier on the
+        // debounce across the whole script: one per *dispatched node*, not per
+        // fire, so the rate follows DOM mutation volume, high through combat.
         // A property increment, so counting it costs nothing measurable.
         //
         // Off the monitor instance rather than through the named export: this
@@ -383,10 +384,25 @@ class DOMObserver {
         // counter that is somehow absent from breaking DOM dispatch.
         const counters = performanceMonitor.timerCounters;
         if (counters) counters.domRearm += 1;
-        if (this.debounceTimers.has(handler)) {
-            clearTimeout(this.debounceTimers.get(handler));
-        }
-        this.debounceTimers.set(handler, setTimeout(invoke, delay));
+
+        // One armed timer per handler, not a clearTimeout + setTimeout per node:
+        // the node only moves the deadline, and the timer, when it fires early,
+        // re-arms once for what is left. The callback still runs `delay` after
+        // the last node, with the newest node. Clamped to `delay`, the kept
+        // deadline included, so a wall clock set backwards costs one delay at most.
+        this.debounceDue.set(handler, Date.now() + delay);
+        if (this.debounceTimers.has(handler)) return;
+        const fire = () => {
+            const remaining = Math.min(delay, (this.debounceDue.get(handler) ?? 0) - Date.now());
+            if (remaining > 0) {
+                // The clamped deadline is the one kept, or a clock set back would re-arm for ever
+                this.debounceDue.set(handler, Date.now() + remaining);
+                this.debounceTimers.set(handler, setTimeout(fire, remaining));
+                return;
+            }
+            invoke();
+        };
+        this.debounceTimers.set(handler, setTimeout(fire, delay));
     }
 
     /**
@@ -403,6 +419,7 @@ class DOMObserver {
         this.debounceTimers.clear();
         this.debouncedLatest.clear();
         this.debounceMaxStart.clear();
+        this.debounceDue.clear();
 
         this.isObserving = false;
     }
@@ -461,6 +478,7 @@ class DOMObserver {
             }
             this.debouncedLatest.delete(handler);
             this.debounceMaxStart.delete(handler);
+            this.debounceDue.delete(handler);
         };
     }
 
