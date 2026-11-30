@@ -292,6 +292,25 @@ describe('whispers from the socket', () => {
         expect(name.textContent).toBe('MillenniumTest');
     });
 
+    test('a restored whisper this character sent reads "to <recipient>", as the game draws it', async () => {
+        await startSession('30404');
+        wsHandlers.chat_message_received({ message: PROBE });
+        await chatHistoryPersistence.flush(true);
+        await endSession();
+
+        const container = mountWhisper();
+        await startSession('30404');
+        const [drawn] = bufferLines(container);
+        expect(drawn.className).toContain('ChatMessage_sentWhisper');
+        const name = drawn.querySelector('[class*="ChatMessage_name"]');
+        expect(name.textContent).toBe('to MillenniumTestIC');
+        expect(name.className).toContain('ChatMessage_sentWhisper');
+        // No icons on a sent whisper; the link opens the recipient.
+        expect(drawn.querySelector('[class*="CharacterName_chatIcon"]')).toBe(null);
+        expect(name.dataset.mwiRestoredSender).toBe('MillenniumTestIC');
+        expect(drawn.textContent).toContain('toolasha whisper probe');
+    });
+
     test('a line without them keeps the data line it always had', () => {
         const { specIcon: _s, icon: _i, color: _c, ...plain } = { ...PROBE, chan: '/chat_channel_types/trade' };
         expect(wireLineFrom(wireEntryFrom(plain))).not.toMatch(/specIcon|"icon"|color/);

@@ -537,6 +537,18 @@ function appendProse(parent, text, links) {
 }
 
 /**
+ * The character this page plays, or null.
+ * @returns {string|number|null}
+ */
+function currentCharacterId() {
+    try {
+        return dataManager.getCurrentCharacterId?.() ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * A class list naming a game class both bare and with the page's hash, so the
  * game's styling applies and a `[class*="…"]` lookup finds it either way.
  * @param {string} prefix - `Module_name`
@@ -631,6 +643,27 @@ export function buildWireLineElement(line) {
         body.className = 'mwi-wire-system';
         body.textContent = text ?? entry.m;
         el.appendChild(body);
+        return el;
+    }
+
+    // A whisper this character sent: the game draws "to <recipient>" in the sender's place, with no icons
+    // (read live on the test server 2026-11-30), and the line and the name carry `ChatMessage_sentWhisper`.
+    if (entry.chan === WHISPER_CHANNEL && entry.rName && String(entry.cId) === String(currentCharacterId())) {
+        el.className = `${el.className} ${withGameClass('ChatMessage_sentWhisper')}`;
+        const to = document.createElement('span');
+        to.className = [
+            withGameClass('ChatMessage_name'),
+            withGameClass('ChatMessage_sentWhisper'),
+            withGameClass('ChatMessage_clickable'),
+        ].join(' ');
+        // The recipient, for the restored-sender link to open (see `senderNameFrom`).
+        to.dataset.name = entry.rName;
+        to.textContent = `to ${entry.rName}`;
+        el.appendChild(to);
+        const colon = document.createElement('span');
+        colon.textContent = ': ';
+        el.appendChild(colon);
+        appendProse(el, entry.m, linkList);
         return el;
     }
 
