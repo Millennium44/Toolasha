@@ -198,6 +198,37 @@ describe('content-hash deduplication', () => {
         expect(handler).toHaveBeenCalledTimes(2);
     });
 
+    test('character_blocks_updated survives the hash: a block repeated after an unblock is not dropped', () => {
+        // Live 2026-11-30: block, unblock, block the same player again. The second block is byte-identical
+        // to the first, and dropping it left the block list empty while the game hid the player.
+        const handler = vi.fn();
+        webSocketHook.on('character_blocks_updated', handler);
+        const blocked = msg('character_blocks_updated', { blockedCharacterMap: { 27427: 'simonmysun' } });
+        const empty = msg('character_blocks_updated', { blockedCharacterMap: {} });
+
+        webSocketHook.processMessage(blocked);
+        webSocketHook.processMessage(empty);
+        webSocketHook.processMessage(blocked);
+        webSocketHook.processMessage(empty);
+
+        expect(handler).toHaveBeenCalledTimes(4);
+        expect(handler.mock.calls[2][0].blockedCharacterMap).toEqual({ 27427: 'simonmysun' });
+    });
+
+    test('character_blocks_updated survives the hash when only a later entry changes', () => {
+        // The whole list arrives each time; a long list agrees past the dedup prefix
+        const handler = vi.fn();
+        webSocketHook.on('character_blocks_updated', handler);
+        const base = { 10001: 'AVeryLongCharacterNameOne', 10002: 'AVeryLongCharacterNameTwo', 10003: 'Third' };
+
+        webSocketHook.processMessage(msg('character_blocks_updated', { blockedCharacterMap: base }));
+        webSocketHook.processMessage(
+            msg('character_blocks_updated', { blockedCharacterMap: { ...base, 27427: 'simonmysun' } })
+        );
+
+        expect(handler).toHaveBeenCalledTimes(2);
+    });
+
     test.each(['combat_triggers_updated', 'all_combat_triggers_updated'])(
         '%s survives the hash, so a second trigger edit is not dropped',
         (type) => {

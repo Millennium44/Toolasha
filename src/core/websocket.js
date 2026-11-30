@@ -127,6 +127,9 @@ const SKIP_DEDUP_TYPES = new Set([
     // A moderator's delete and undelete of one message differ only in isDeleted, which sits past
     // the dedup prefix; dropping the second leaves the message flagged deleted.
     'chat_message_updated',
+    // The whole block list each time: a block repeated after an unblock is byte-identical to the
+    // first, and a long list agrees past the prefix, so either would be dropped as a repeat.
+    'character_blocks_updated',
     'achievement_buffs_updated',
     'moo_pass_buffs_updated',
     'equipment_buffs_updated',
