@@ -7,6 +7,8 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 const stored = new Map();
 /** When set, every read answers "could not be made" and every write is refused */
 const outage = { on: false };
+/** Records the fake storage reports as damaged on disk (`storage.damagedRecords()`), `{store, key}` */
+const damaged = { list: [] };
 
 vi.mock('./storage.js', () => ({
     default: {
@@ -45,6 +47,7 @@ vi.mock('./storage.js', () => ({
             return Promise.resolve(true);
         }),
         getAll: vi.fn(() => Promise.resolve({})),
+        damagedRecords: vi.fn(() => damaged.list.map((entry) => ({ ...entry }))),
         tryGetAllKeys: vi.fn(() =>
             Promise.resolve(
                 outage.on ? null : [...stored.keys()].map((key) => (key.startsWith('json:') ? key.slice(5) : key))
@@ -1609,6 +1612,9 @@ describe('a settings store that cannot be read', () => {
         // every settings load, on the hot startup path. It now parses the
         // value the probe already read.
         stored.set(`json:${KEY}`, saved());
+        // The once-per-profile account-wide carry-over reads every character's map, this one included; it is
+        // not the load's own read, and it is done
+        stored.set('settings_shared_scope_v3', true);
         storage.getJSON.mockClear();
         storage.tryGet.mockClear();
 
@@ -2999,5 +3005,151 @@ describe('SettingsStorage.importSettings of a custom-tab config', () => {
         const tabs = stored.get('json:alice_inventoryTabs_config').tabs;
         expect(tabs[0].updatedAt).toBeGreaterThanOrEqual(before);
         expect(tabs[0].children[0].updatedAt).toBeGreaterThanOrEqual(before);
+    });
+});
+
+describe('a settings map that cannot be read', () => {
+    const MAP = 'script_settingsMap_alice';
+    const STAMPS = 'settings_changedAt_script_settingsMap_alice';
+    const SHARED = 'script_settingsMap_shared';
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    /** Keys whose every read fails: tryGet answers null, getJSON its default, as the real storage does */
+    const unreadable = new Set();
+    let passTryGet;
+    let passGetJSON;
+    let defaults;
+    let real;
+    // Newer than anything the gist holds: the stamps that would let a write of defaults win the next push
+    const stamps = {
+        chatCommands: { at: Date.parse('2026-11-30T00:00:00.000Z'), seq: 40 },
+        xpTracker: { at: Date.parse('2026-11-29T00:00:00.000Z'), seq: 39 },
+    };
+    const damage = (key) => {
+        unreadable.add(key);
+        damaged.list.push({ store: 'settings', key });
+    };
+    /** The real map with one choice moved: what a session that loaded it holds after a change */
+    const moved = () => ({
+        ...structuredClone(real),
+        chatCommands: { ...real.chatCommands, isTrue: !real.chatCommands.isTrue },
+    });
+
+    beforeEach(() => {
+        stored.clear();
+        outage.on = false;
+        damaged.list = [];
+        unreadable.clear();
+        settingsStorage.currentCharacterId = 'alice';
+        settingsStorage.currentCharacterName = 'Alice';
+        config._dirtyKeys = new Set();
+        config.settingsMap = {};
+        config.characterSettingsLoaded = false;
+        config.settingChangeCallbacks = {};
+        config.settingsLoadedCallbacks = [];
+        passTryGet = storage.tryGet.getMockImplementation();
+        passGetJSON = storage.getJSON.getMockImplementation();
+        storage.tryGet.mockImplementation((key, ...rest) =>
+            unreadable.has(key) ? Promise.resolve(null) : passTryGet(key, ...rest)
+        );
+        storage.getJSON.mockImplementation((key, area, fallback) =>
+            unreadable.has(key) ? Promise.resolve(fallback) : passGetJSON(key, area, fallback)
+        );
+        defaults = settingsStorage.buildDefaults();
+        // The player's real choices: both moved off their defaults
+        real = {
+            chatCommands: { ...defaults.chatCommands, isTrue: !defaults.chatCommands.isTrue },
+            xpTracker: { ...defaults.xpTracker, isTrue: !defaults.xpTracker.isTrue },
+        };
+        stored.set(`json:${MAP}`, structuredClone(real));
+        stored.set(`json:${STAMPS}`, structuredClone(stamps));
+        // The account-wide carry-over already done, so the only writes left are the ones under test
+        stored.set('settings_shared_scope_v3', true);
+    });
+
+    afterEach(() => {
+        storage.tryGet.mockImplementation(passTryGet);
+        storage.getJSON.mockImplementation(passGetJSON);
+        damaged.list = [];
+        unreadable.clear();
+    });
+
+    test('damaged: config loads defaults, saves none of them, and the real map loads once readable', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        damage(MAP);
+        try {
+            await config.loadSettings();
+            expect(config.characterSettingsLoaded).toBe(false);
+            expect(config.getSetting('chatCommands')).toBe(defaults.chatCommands.isTrue);
+
+            // A change this session, and a save of the whole map in hand: neither reaches the damaged record
+            config.setSetting('xpTracker', defaults.xpTracker.isTrue);
+            await settle();
+            expect(await config.saveSettings()).toBe(false);
+        } finally {
+            warn.mockRestore();
+        }
+        expect(stored.get(`json:${MAP}`)).toEqual(real);
+        expect(stored.get(`json:${STAMPS}`)).toEqual(stamps);
+
+        // Readable again (re-pulled, or the read recovered): the player's settings, untouched
+        unreadable.clear();
+        damaged.list = [];
+        await config.loadSettings();
+        expect(config.characterSettingsLoaded).toBe(true);
+        expect(config.getSetting('chatCommands')).toBe(real.chatCommands.isTrue);
+    });
+
+    test('damaged after a working load: the real map in hand is written, other stamps kept', async () => {
+        damage(MAP);
+        const inHand = moved();
+        const ok = await settingsStorage.saveSettings(inHand, ['chatCommands']);
+        expect(ok).toBe(true);
+        expect(stored.get(`json:${MAP}`)).toEqual(inHand);
+        const written = stored.get(`json:${STAMPS}`);
+        expect(written.xpTracker).toEqual(stamps.xpTracker);
+        expect(written.chatCommands.at).toBeGreaterThan(stamps.chatCommands.at);
+    });
+
+    test('damaged, then reset by the player: the reset writes defaults as asked', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        damage(MAP);
+        try {
+            await config.loadSettings();
+            await settingsStorage.resetToDefaults();
+            // The delete clears the damage, as storage.delete does
+            unreadable.clear();
+            damaged.list = [];
+            await config.resetToDefaults();
+        } finally {
+            warn.mockRestore();
+        }
+        expect(stored.get(`json:${MAP}`).chatCommands.isTrue).toBe(defaults.chatCommands.isTrue);
+    });
+
+    test('missing, not damaged: a new player still gets defaults and saves them', async () => {
+        stored.delete(`json:${MAP}`);
+        stored.delete(`json:${STAMPS}`);
+        await config.loadSettings();
+        expect(config.characterSettingsLoaded).toBe(true);
+        config.setSetting('chatCommands', !defaults.chatCommands.isTrue);
+        await settle();
+        expect(stored.get(`json:${MAP}`).chatCommands.isTrue).toBe(!defaults.chatCommands.isTrue);
+    });
+
+    test('the account-wide carry-over decides nothing while another character map cannot be read', async () => {
+        stored.delete('settings_shared_scope_v3');
+        stored.set(`json:${MAP}`, { sync_token: { id: 'sync_token', type: 'text', value: 'abc' } });
+        stored.set('json:script_settingsMap_bob', { sync_token: { id: 'sync_token', type: 'text', value: 'xyz' } });
+        damage('script_settingsMap_bob');
+        await settingsStorage.migrateSharedSettings(MAP);
+        expect(stored.has(`json:${SHARED}`)).toBe(false);
+        expect(stored.get('settings_shared_scope_v3')).toBeFalsy();
+
+        // Readable again: the carry-over runs and sees both characters
+        unreadable.clear();
+        damaged.list = [];
+        await settingsStorage.migrateSharedSettings(MAP);
+        expect(stored.get(`json:${SHARED}`).sync_token.value).toBe('abc');
+        expect(stored.get('settings_shared_scope_v3')).toBe(true);
     });
 });

@@ -940,7 +940,12 @@ class SettingsStorage {
             const defaults = this.buildDefaults();
             const maps = [];
             for (const key of mapKeys) {
-                const map = await storage.getJSON(key, this.storageArea, null);
+                // A map that cannot be read (damaged on disk, a failed read) is not a map with nothing to
+                // share: deciding without it could hand another character's value to the account and set the
+                // flag for good. Decide nothing; the next load tries again
+                const probed = await storage.tryGet(key, this.storageArea);
+                if (probed === null) return;
+                const map = probed.found ? storage.parseJSON(probed.value, key, null) : null;
                 if (map && typeof map === 'object') maps.push({ key, map });
             }
 
@@ -1492,8 +1497,11 @@ class SettingsStorage {
      * @private
      */
     async _saveSettingsTo(characterKey, settings, dirtyKeys) {
+        // Unreadable (a failed read, or a record damaged on disk) still takes the write: every caller hands a map
+        // a working read loaded (config only once its load read the store; setSetting checks), never defaults
+        // standing in for one. Over a damaged record that is the player's only copy left on this device. Only
+        // the ids this save changed are stamped now; every other id keeps the stamp it had.
         const probed = await storage.tryGet(characterKey, this.storageArea);
-
         let stored = probed?.found ? probed.value : null;
         if (typeof stored === 'string') {
             try {
