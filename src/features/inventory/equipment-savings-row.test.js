@@ -13,6 +13,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
+import performanceMonitor from '../../utils/performance-monitor.js';
 
 const game = vi.hoisted(() => ({
     inventory: [],
@@ -445,6 +446,52 @@ describe('costing a target', () => {
         const [target] = watchedTargets();
         expect(target.cost).toBeNull();
         expect(target.affordable).toBe(false);
+    });
+});
+
+describe('timing the pricing pass', () => {
+    const rowsOf = () => [...performanceMonitor.measurements.keys()].filter((n) => n.startsWith('overlayRow:'));
+
+    beforeEach(() => {
+        performanceMonitor.reset();
+        performanceMonitor.enabled = false;
+    });
+
+    afterEach(() => {
+        performanceMonitor.enabled = false;
+        performanceMonitor.reset();
+    });
+
+    test('with the monitor on, each part of the pass has a row; with it off, none and no clock is read', () => {
+        watchTarget('/items/holy_sword');
+        watchTarget('/items/refined_spear');
+
+        const now = vi.spyOn(performance, 'now');
+        const off = everything();
+        expect(rowsOf()).toEqual([]);
+        expect(now).not.toHaveBeenCalled();
+        now.mockRestore();
+
+        performanceMonitor.enabled = true;
+        const on = everything();
+
+        const rows = rowsOf();
+        for (const part of ['watchedAbilityGoals', 'watchedHouseGoals', 'wornRivalOf', 'incomeEstimate']) {
+            expect(rows).toContain(`overlayRow:equipmentWatch:${part}`);
+        }
+        // The rows describe the render, they do not change it
+        expect(on).toEqual(off);
+        // Parts of the tile's row, so stall suspects do not name the same time twice
+        expect(performanceMonitor.detailMetrics.has('overlayRow:equipmentWatch:wornRivalOf')).toBe(true);
+    });
+
+    test('outside a pass nothing is recorded, so another row calling the same helpers is not mislabeled', () => {
+        watchTarget('/items/holy_sword');
+        performanceMonitor.enabled = true;
+
+        watchedAbilityGoals();
+
+        expect(rowsOf()).toEqual([]);
     });
 });
 

@@ -74,6 +74,7 @@ import { patientTickPrice } from '../../utils/patient-tick.js';
 import { itemRequirementHtml } from '../../utils/item-requirements.js';
 import { getItemHridFromName } from '../../utils/game-lookups.js';
 import { shopPurchasePriceByMode } from '../../utils/token-valuation.js';
+import performanceMonitor from '../../utils/performance-monitor.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import { explainAbilityLevelUpCost } from '../../utils/ability-cost-calculator.js';
@@ -346,6 +347,30 @@ function inPass(pass) {
     }
 }
 
+/** Parts of the pass being timed right now, so a part that calls itself is counted once, outermost */
+const activeParts = new Set();
+
+/**
+ * Time one part of a costing pass as `overlayRow:equipmentWatch:<part>`, so the tile's single row says where
+ * its cost goes. Inclusive: a part inside another is in both rows, and a part that calls itself counts once.
+ * Recorded as a detail of the tile's row, so stall suspects do not name the same time twice. With the monitor
+ * off, or outside a pass, it is one property read and the call.
+ * @param {string} part - Row suffix
+ * @param {Function} work - The work, run immediately
+ * @returns {*} Whatever `work` returns
+ */
+function partSpan(part, work) {
+    if (!performanceMonitor.enabled || passDepth === 0 || activeParts.has(part)) return work();
+    activeParts.add(part);
+    const start = performance.now();
+    try {
+        return work();
+    } finally {
+        activeParts.delete(part);
+        performanceMonitor.recordDetail?.(`overlayRow:equipmentWatch:${part}`, performance.now() - start);
+    }
+}
+
 /**
  * A value computed at most once per pass, and normally when there is no pass.
  * @param {string} key - What is being remembered
@@ -428,7 +453,9 @@ function buyLabel() {
  * @returns {Object} Enhancement parameters
  */
 function savingsParams(itemHrid) {
-    return oncePerPass(`params:${itemHrid}`, () => enhancementParamsFor('savings', itemHrid));
+    return oncePerPass(`params:${itemHrid}`, () =>
+        partSpan('enhancementParams', () => enhancementParamsFor('savings', itemHrid))
+    );
 }
 
 /**
@@ -912,6 +939,10 @@ export function abilityBookCost(abilityHrid, targetLevel) {
  * @returns {Array<Object>} `{abilityHrid, itemHrid, name, targetLevel, currentLevel, done, cost, ...}`
  */
 export function watchedAbilityGoals() {
+    return partSpan('watchedAbilityGoals', () => watchedAbilityGoalsBody());
+}
+
+function watchedAbilityGoalsBody() {
     const coins = spendable();
     const perDay = incomePerDay();
     const levels = learnedAbilityLevels();
@@ -1050,6 +1081,10 @@ export function houseUpgradeCost(houseRoomHrid, targetLevel) {
  * @returns {Array<Object>} `{houseRoomHrid, skill, name, targetLevel, currentLevel, done, cost, ...}`
  */
 export function watchedHouseGoals() {
+    return partSpan('watchedHouseGoals', () => watchedHouseGoalsBody());
+}
+
+function watchedHouseGoalsBody() {
     const coins = spendable();
     const perDay = incomePerDay();
     const levels = houseRoomLevels();
@@ -1194,6 +1229,10 @@ export function trendPerDay(points) {
  * @returns {number|null} Coins per day, or null when there is nothing to trust yet
  */
 function networthIncomePerDay() {
+    return partSpan('networthIncomePerDay', () => networthIncomePerDayBody());
+}
+
+function networthIncomePerDayBody() {
     const series = networthHistory.recentSeries?.(NETWORTH_TREND_HOURS) || [];
     const perDay = trendPerDay(series);
     // A shrinking net worth is not an income to divide a shortfall by — it is
@@ -1245,6 +1284,10 @@ function combatIncomePerDay() {
  * @returns {{perDay: number|null, source: ('combat'|'networth'|null)}}
  */
 export function incomeEstimate() {
+    return partSpan('incomeEstimate', () => incomeEstimateBody());
+}
+
+function incomeEstimateBody() {
     const combat = combatIncomePerDay();
     if (combat !== null) return { perDay: combat, source: 'combat' };
 
@@ -1311,6 +1354,10 @@ function wornTradeIn(worn) {
  * @returns {Object|null} The worn item, or null for an empty slot
  */
 function wornRivalOf(itemHrid) {
+    return partSpan('wornRivalOf', () => wornRivalOfBody(itemHrid));
+}
+
+function wornRivalOfBody(itemHrid) {
     const type = dataManager.getItemDetails?.(itemHrid)?.equipmentDetail?.type;
     if (!type) return null;
 
@@ -1328,6 +1375,10 @@ function wornRivalOf(itemHrid) {
  * @returns {number}
  */
 export function marketOrderValue() {
+    return partSpan('marketOrderValue', () => marketOrderValueBody());
+}
+
+function marketOrderValueBody() {
     const totals = marketOrderTotals()?.calculateTotals?.();
     if (!totals) return 0;
     return (totals.sellOrders || 0) + (totals.buyOrders || 0) + (totals.unclaimed || 0);
@@ -1698,17 +1749,19 @@ function ladderOption(itemHrid, enhancementLevel) {
  * @returns {number} Coins, or 0 when nowhere sells it
  */
 function basePrice(itemHrid) {
-    return oncePerPass(`base:${itemHrid}`, () => {
-        const ask = buyPrice(itemHrid, 0);
-        if (ask > 0) return ask;
+    return oncePerPass(`base:${itemHrid}`, () =>
+        partSpan('basePrice', () => {
+            const ask = buyPrice(itemHrid, 0);
+            if (ask > 0) return ask;
 
-        // The shop walk below prices every line in the shop to value the token
-        // the base is bought with, which for a cape is a few hundred market
-        // lookups — once per target and again for its ladder before this memo
-        const data = dataManager.getInitClientData?.() || {};
-        const shops = [data.shopItemDetailMap, data.taskShopItemDetailMap, data.labyrinthShopItemDetailMap];
-        return shopPurchasePriceByMode(itemHrid, shops) || 0;
-    });
+            // The shop walk below prices every line in the shop to value the token
+            // the base is bought with, which for a cape is a few hundred market
+            // lookups — once per target and again for its ladder before this memo
+            const data = dataManager.getInitClientData?.() || {};
+            const shops = [data.shopItemDetailMap, data.taskShopItemDetailMap, data.labyrinthShopItemDetailMap];
+            return partSpan('shopPurchasePrice', () => shopPurchasePriceByMode(itemHrid, shops)) || 0;
+        })
+    );
 }
 
 /**
@@ -1854,7 +1907,9 @@ function planPriced(node) {
  */
 function craftMaterialsCost(itemHrid, recipe, enhancementLevel = 0, variant = 'current', respectEligibility = false) {
     return oncePerPass(`craftmat:${itemHrid}:${enhancementLevel}:${variant}:${respectEligibility}`, () =>
-        craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility)
+        partSpan('craftMaterialsCost', () =>
+            craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility)
+        )
     );
 }
 
@@ -2165,6 +2220,10 @@ const BAG_LOCATION = '/item_locations/inventory';
  * @returns {{worn: boolean}|null} Null when none is held
  */
 function heldCopyAt(itemHrid, level, worn) {
+    return partSpan('heldCopyAt', () => heldCopyAtBody(itemHrid, level, worn));
+}
+
+function heldCopyAtBody(itemHrid, level, worn) {
     let bag = false;
     let equipped = false;
     for (const item of dataManager.getInventory?.() || []) {
@@ -2228,7 +2287,11 @@ function mirrorQuote() {
  * @returns {Object|null} Null when the build does not apply; `{unpriced: true}` when an input
  *   or the mirror has no price; otherwise the priced build
  */
-export function mirrorBuildRoute(itemHrid, level, { worn = null, noSell = false } = {}) {
+export function mirrorBuildRoute(itemHrid, level, options = {}) {
+    return partSpan('mirrorBuildRoute', () => mirrorBuildRouteBody(itemHrid, level, options));
+}
+
+function mirrorBuildRouteBody(itemHrid, level, { worn = null, noSell = false } = {}) {
     if (!itemHrid || !(level >= MIRROR_FIRST_LEVEL)) return null;
 
     const mirror = mirrorQuote();
