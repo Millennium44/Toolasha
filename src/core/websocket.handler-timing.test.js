@@ -104,6 +104,11 @@ describe('per-handler websocket rows', () => {
 
     test('while the monitor is off nothing is timed and no row exists', () => {
         const now = vi.spyOn(performance, 'now');
+        // The content dedup reads the clock once per message on its own; per-handler timing must add nothing to that
+        now.mockClear();
+        webSocketHook.processMessage(msg('untimed_type', { n: 4 }));
+        const baseline = now.mock.calls.length;
+
         const handler = vi.fn();
         featureSubscribes('timing_type', handler);
         now.mockClear();
@@ -111,7 +116,7 @@ describe('per-handler websocket rows', () => {
         webSocketHook.processMessage(msg('timing_type', { n: 5 }));
 
         expect(handler).toHaveBeenCalledTimes(1);
-        expect(now).not.toHaveBeenCalled();
+        expect(now).toHaveBeenCalledTimes(baseline);
         expect(wsRows()).toEqual([]);
         now.mockRestore();
     });
