@@ -624,6 +624,23 @@ class PendingMessageIds {
 }
 
 /**
+ * Whether a message, data line entry or sender name is from a player the character blocked: the game never shows
+ * those, so nothing here may keep or restore one. By character id when the line has one, else (and also) by name,
+ * case-insensitively; a rendered line carries only the name.
+ * @param {{cId?: number|string|null, sName?: string}|null|undefined} message
+ * @param {Record<string, string>|null|undefined} blockedMap - `blockedCharacterMap`: character id -> name
+ * @returns {boolean}
+ */
+function isBlockedSender(message, blockedMap) {
+    if (!blockedMap || typeof blockedMap !== 'object') return false;
+    if (message?.cId != null && Object.prototype.hasOwnProperty.call(blockedMap, String(message.cId))) {
+        return true;
+    }
+    const name = typeof message?.sName === 'string' ? message.sName.toLowerCase() : '';
+    return Boolean(name) && Object.values(blockedMap).some((blocked) => String(blocked).toLowerCase() === name);
+}
+
+/**
  * How long a deleted message's id is remembered, so a `restore()` whose
  * `chatHistoryPersistence.load()` was already in flight when the deletion
  * arrived does not insert that message anyway.
@@ -1227,6 +1244,10 @@ class ChatTabHandler {
         const storedIdentities = stored.map((html) => messageIdentity(html));
         const end = restoreBoundary(storedIdentities, this._liveIdentityList(), buffered);
         const wire = stored.some(isWireLine) ? this._wireRestoreGate() : null;
+        // Read once, after the await above and with nothing awaited below: this character's list as of now. The
+        // public record is shared with other characters, which may block other players; only what is drawn is
+        // filtered, the stored lines stay for whoever does not block them.
+        const blockedMap = dataManager.getBlockedCharacterMap?.();
         /** Data lines drawn so far, with their times, in buffer order. */
         const drawnWire = [];
 
@@ -1257,6 +1278,9 @@ class ChatTabHandler {
 
                 const el = parseStoredMessage(html);
                 if (!el) continue;
+                // A rendered line carries no character id, only the name the game drew.
+                const senderEl = el.querySelector(SENDER_SELECTOR);
+                if (senderEl && isBlockedSender({ sName: senderNameFrom(senderEl) }, blockedMap)) continue;
                 rewireRestoredMessage(el);
                 el.dataset.mwiRestored = '1';
                 this.bufferEl.insertBefore(el, this.restoreAnchor);
@@ -1299,6 +1323,8 @@ class ChatTabHandler {
     _drawWireLine(html, gate, drawn, byTime) {
         const entry = wireEntryOf(html);
         if (!entry || gate.ids.has(entry.id) || this.deletedIds?.has(entry.id)) return false;
+        // Not drawn for a character that blocks the sender; the line stays stored for one that does not.
+        if (isBlockedSender(entry, dataManager.getBlockedCharacterMap?.())) return false;
         const time = parseWireTime(entry.t);
         if (gate.liveStart !== null && time >= gate.liveStart) return false;
         const el = buildWireLineElement(html);
@@ -1974,6 +2000,7 @@ class ChatHistoryExtender {
         // After a switch completes, the departing character's socket can still deliver its messages: they are
         // that character's, not this one's, and must not reach this character's records
         if (dataManager.isFromActiveSocket?.(context) === false) return;
+        // The live list: dataManager follows `character_blocks_updated`, so a player blocked mid-session is refused.
         if (this._isBlockedSender(message, dataManager.getBlockedCharacterMap?.())) return;
         if (!socketLinesRestorable()) return;
         chatHistoryPersistence.recordWire(message.chan, [message]);
@@ -2022,12 +2049,7 @@ class ChatHistoryExtender {
      * @returns {boolean}
      */
     _isBlockedSender(message, blockedMap) {
-        if (!blockedMap || typeof blockedMap !== 'object') return false;
-        if (message?.cId != null && Object.prototype.hasOwnProperty.call(blockedMap, String(message.cId))) {
-            return true;
-        }
-        const name = typeof message?.sName === 'string' ? message.sName.toLowerCase() : '';
-        return Boolean(name) && Object.values(blockedMap).some((blocked) => String(blocked).toLowerCase() === name);
+        return isBlockedSender(message, blockedMap);
     }
 
     /**

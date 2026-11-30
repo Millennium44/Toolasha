@@ -2001,6 +2001,19 @@ class DataManager {
                 : {};
         });
 
+        // Handle character_blocks_updated: the game replaces its whole block list from this message
+        // (`blockedCharacterMap`, character id -> name; `{}` is a real, empty list). The login copy must follow
+        // a mid-session block or unblock, or every reader keeps judging senders by the login-time list.
+        // isFromInitializedCharacter: a late update from the departing character's socket must not set the
+        // arriving character's list.
+        this.webSocketHook.on('character_blocks_updated', (data, context) => {
+            if (!this.isFromInitializedCharacter(context) || !this.characterData || !data) return;
+            const map = data.blockedCharacterMap;
+            if (map && typeof map === 'object' && !Array.isArray(map)) {
+                this.characterData.blockedCharacterMap = map;
+            }
+        });
+
         // Handle skills_updated (when user gains skill levels)
         this.webSocketHook.on('skills_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;

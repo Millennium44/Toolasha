@@ -243,6 +243,16 @@ export function isWireLine(line) {
 const ENTRY_MEMO_MAX = 4000;
 /** @type {Map<string, object|null>} */
 const entryMemo = new Map();
+/** @type {WeakMap<object, number|null>} Entry → its parsed time; keyed by entry, so it goes with {@link entryMemo} */
+const timeMemo = new WeakMap();
+
+/**
+ * Forget what {@link wireEntryOf} and {@link wireLineTime} memoized. The memos are pure functions of the line, so
+ * a stale answer is not possible; this is for a feature reset to leave no module-level state behind.
+ */
+export function clearWireLineMemo() {
+    entryMemo.clear();
+}
 
 /**
  * The entry a data line holds, validated as {@link wireEntryFrom} validates one.
@@ -307,8 +317,13 @@ export function wireLineFromStored(stored) {
 export function wireLineTime(line) {
     const entry = wireEntryOf(line);
     if (!entry) return null;
+    // Every re-sort of a tab reads every line's time; parse each entry's `t` once.
+    const known = timeMemo.get(entry);
+    if (known !== undefined) return known;
     const time = parseWireTime(entry.t);
-    return Number.isFinite(time) ? time : null;
+    const result = Number.isFinite(time) ? time : null;
+    timeMemo.set(entry, result);
+    return result;
 }
 
 /**

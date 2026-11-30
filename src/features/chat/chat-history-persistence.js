@@ -216,6 +216,7 @@ import { RANK_BADGE_ATTR, RANK_BADGE_SELECTOR } from '../../utils/rank-badge-dat
 import {
     isWireLine,
     wireEntryFrom,
+    clearWireLineMemo,
     wireEntryOf,
     wireLineFacts,
     wireLineFrom,
@@ -282,6 +283,11 @@ const WRITE_DEBOUNCE_MS = 5000;
  * wait longer than a rendered line; a page-close flush lands them either way.
  */
 const WIRE_WRITE_DEBOUNCE_MS = 30000;
+
+/** First wait before a socket line starts another read of a record the last read failed on; doubles each failure. */
+const LOAD_RETRY_BASE_MS = 2000;
+/** The longest that wait grows to. */
+const LOAD_RETRY_MAX_MS = 60000;
 
 /** Attributes stripped on the way in — stale handles into a dead session. */
 /**
@@ -757,6 +763,21 @@ function withMessageId(html, id) {
 
 /** @type {Map<string, object|null>} Markup → {@link markupFacts} */
 const factsMemo = new Map();
+/** The year {@link factsMemo}'s times were read in: a stamp carries no year, so they are read against "now". */
+let factsMemoYear = null;
+
+/**
+ * Forget every module-level memo of a stored line. They are pure functions of the line, except the times in
+ * {@link factsMemo} (see there); a feature reset leaves none of them behind.
+ */
+function clearLineMemos() {
+    idMemo.clear();
+    factsMemo.clear();
+    factsMemoYear = null;
+    identityMemo.clear();
+    stampMemo.clear();
+    clearWireLineMemo();
+}
 
 /** A link inside a rendered line; its text is not part of the prose the socket sends. */
 const LINK_CONTAINER_SELECTOR = '[class*="ChatMessage_linkContainer"]';
@@ -772,6 +793,12 @@ const LINK_CONTAINER_SELECTOR = '[class*="ChatMessage_linkContainer"]';
  */
 function markupFacts(html) {
     if (typeof html !== 'string' || !html || isWireLine(html)) return null;
+    // A page open across New Year reads a stamp's year differently afterwards; a memo from before is dropped.
+    const year = new Date().getFullYear();
+    if (factsMemoYear !== year) {
+        factsMemo.clear();
+        factsMemoYear = year;
+    }
     const cached = factsMemo.get(html);
     if (cached !== undefined) return cached;
     let facts = null;
@@ -1254,6 +1281,55 @@ function capTab(list, limit) {
  * @returns {'same'|'updated'|'appended'} What happened to the list
  */
 function mergeMessage(list, html) {
+    const outcome = mergeMessageInto(list, html);
+    // An append or a replacement can break the order {@link orderedLists} vouches for; only a deletion cannot.
+    if (outcome !== 'same') orderedLists.delete(list);
+    return outcome;
+}
+
+/**
+ * Lists a recording step verified to be in send order (see {@link orderByStamp}), with the year the stamps were
+ * read in. {@link mergeMessage} forgets a list on any change but a deletion, which cannot break the order, so a
+ * list still present here is ordered except for what its own caller appended since.
+ * @type {WeakMap<Array<string>, number>}
+ */
+const orderedLists = new WeakMap();
+
+/**
+ * {@link orderByStamp} for a list whose lines were all appended by the caller since it was last in
+ * {@link orderedLists}: a list that was in send order and gets only later lines stays in send order, so the
+ * one pass over every stamp is only made when that is not certain. The answer is the one `orderByStamp` gives.
+ * @param {Array<string>} list - Not mutated
+ * @param {number} priorLength - Its length when it was last verified (what the new lines were appended after)
+ * @param {boolean} wasOrdered - Whether it was in {@link orderedLists} for this year before the new lines
+ * @returns {Array<string>}
+ */
+function orderAfterAppend(list, priorLength, wasOrdered) {
+    const now = new Date();
+    const year = now.getFullYear();
+    let ordered = null;
+    if (wasOrdered && list.length >= priorLength) {
+        // The key a line sorts by is the latest stamp at or before it; the new lines must not stamp earlier.
+        let carried = -Infinity;
+        for (let i = priorLength - 1; i >= 0 && carried === -Infinity; i -= 1) {
+            const time = stampTime(list[i], now);
+            if (time !== null) carried = time;
+        }
+        let fits = true;
+        for (let i = priorLength; i < list.length && fits; i += 1) {
+            const time = stampTime(list[i], now);
+            if (time === null) continue;
+            if (time < carried) fits = false;
+            else carried = time;
+        }
+        if (fits) ordered = list;
+    }
+    if (!ordered) ordered = orderByStamp(list, now);
+    orderedLists.set(ordered, year);
+    return ordered;
+}
+
+function mergeMessageInto(list, html) {
     const identity = messageIdentity(html);
     if (identity) {
         for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -2139,6 +2215,9 @@ class ChatHistoryPersistence {
         this.guildDecisions = 0;
         /** @type {Record<string, Array<string>>|null} Guild data lines held until the guild is confirmed */
         this.guildWireHold = null;
+        /** Reads in a row that failed, and the earliest time a socket line may start another; see `_noteLoadFailed`. */
+        this.loadFailures = 0;
+        this.loadRetryAt = 0;
     }
 
     /**
@@ -2588,8 +2667,11 @@ class ChatHistoryPersistence {
                 // Only this read's own promise is dropped — a newer load
                 // already in `loadPromise` belongs to someone else.
                 if (this.loadPromise === loading) this.loadPromise = null;
+                this._noteLoadFailed();
                 return {};
             }
+            this.loadFailures = 0;
+            this.loadRetryAt = 0;
             const records = Object.fromEntries(keys.map((key, i) => [key, reads[i].record]));
             const perTab = this.getMaxHistory();
 
@@ -2783,12 +2865,18 @@ class ChatHistoryPersistence {
             list = this.tabs[tabKey];
         }
         let taken = 0;
+        let appendedOnly = true;
+        const priorLength = list.length;
+        const wasOrdered = orderedLists.get(list) === new Date().getFullYear();
         for (const line of lines) {
-            if (mergeMessage(list, line) !== 'same') taken += 1;
+            const outcome = mergeMessage(list, line);
+            if (outcome !== 'same') taken += 1;
+            if (outcome === 'updated') appendedOnly = false;
         }
         if (!taken) return 0;
-        // A backlog holds lines older than some already held; a restore draws the list in order.
-        const ordered = orderByStamp(list);
+        // A backlog holds lines older than some already held; a restore draws the list in order. Lines that only
+        // came after the last one, on a list already in order, are not worth another pass over every stamp.
+        const ordered = orderAfterAppend(list, priorLength, wasOrdered && appendedOnly);
         if (quarantined) {
             this.guildQuarantine.lines[tabKey] = ordered;
             return taken;
@@ -2799,8 +2887,10 @@ class ChatHistoryPersistence {
         this.dirty = true;
         this._scheduleWrite(WIRE_WRITE_DEBOUNCE_MS);
         // A record that no pane ever mounted for would otherwise never be read, and never written but at page close.
-        if (!this.loaded && !this.loadPromise) {
+        // While reads keep failing, not on every message: see {@link ChatHistoryPersistence#_noteLoadFailed}.
+        if (!this.loaded && !this.loadPromise && Date.now() >= this.loadRetryAt) {
             this.load().catch((error) => {
+                this._noteLoadFailed();
                 console.error('[ChatHistoryPersistence] Could not read chat history for socket lines:', error);
             });
         }
@@ -3358,6 +3448,17 @@ class ChatHistoryPersistence {
         this._scheduleWrite();
     }
 
+    /**
+     * Note that a read of the record failed, and push back the next retry that a socket line starts on its own.
+     * Doubles from {@link LOAD_RETRY_BASE_MS} up to {@link LOAD_RETRY_MAX_MS}; a successful read (or a reset)
+     * clears it. A tab's mount and a deletion's purge call `load()` themselves and are never held back by it.
+     */
+    _noteLoadFailed() {
+        this.loadFailures = Math.min(this.loadFailures + 1, 30);
+        const wait = Math.min(LOAD_RETRY_BASE_MS * 2 ** (this.loadFailures - 1), LOAD_RETRY_MAX_MS);
+        this.loadRetryAt = Date.now() + wait;
+    }
+
     /** Drop the session's state. Storage is left alone — a disable is not a wipe. */
     reset() {
         // First, and before the clearing itself: a read still in flight has to
@@ -3388,6 +3489,9 @@ class ChatHistoryPersistence {
         this.guildConfirmed = false;
         this.guildDecisions = 0;
         this.guildWireHold = null;
+        this.loadFailures = 0;
+        this.loadRetryAt = 0;
+        clearLineMemos();
     }
 }
 

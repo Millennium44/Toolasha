@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Saved chat history respects blocks made mid-session
+
+A player you block during a session is no longer recorded into your saved chat history, and lines from players you block are left out when the history is restored, without removing them for your other characters. Busy channels also cost less to record.
+
 <!-- shipped in 3.95.0 -->
 
 ### Hide gathering prompts for Non-Gathering Iron Cows
