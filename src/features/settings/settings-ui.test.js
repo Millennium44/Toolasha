@@ -384,8 +384,15 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 
+/** Who is listening for damaged saved records */
+const damagedWatch = vi.hoisted(() => ({ listeners: new Set() }));
 vi.mock('../../core/storage.js', () => ({
     default: {
+        damagedRecords: () => [],
+        onDamagedRecord: (listener) => {
+            damagedWatch.listeners.add(listener);
+            return () => damagedWatch.listeners.delete(listener);
+        },
         get: async (key, _store, fallback = null) => (mocks.store.has(key) ? mocks.store.get(key) : fallback),
         set: async (key, value) => {
             mocks.store.set(key, value);
@@ -2830,6 +2837,27 @@ describe('a tap on a switch row on a touch screen', () => {
     test('every plain switch row has exactly one box for the tap to find', () => {
         for (const switchRow of document.querySelectorAll('.toolasha-setting[data-type="checkbox"]')) {
             expect(switchRow.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+        }
+    });
+});
+
+describe('the damaged saved record notice', () => {
+    test('is watched once however often the panel initializes, and let go in cleanup', async () => {
+        settingsUI.cleanup();
+        expect(damagedWatch.listeners.size).toBe(0);
+        try {
+            await settingsUI.initialize();
+            await settingsUI.initialize();
+            expect(damagedWatch.listeners.size).toBe(1);
+        } finally {
+            settingsUI.cleanup();
+        }
+        expect(damagedWatch.listeners.size).toBe(0);
+        try {
+            await settingsUI.initialize();
+            expect(damagedWatch.listeners.size).toBe(1);
+        } finally {
+            settingsUI.cleanup();
         }
     });
 });

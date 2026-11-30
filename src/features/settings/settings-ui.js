@@ -185,6 +185,13 @@ class SettingsUI {
      * Initialize the settings UI
      */
     async initialize() {
+        // A saved record the browser can no longer read is said once per record per page, whichever reader finds
+        // it (a feature's own read, or a sync reading its store key by key). Here because this runs on every page;
+        // registered before anything below can suspend, and let go in cleanup()
+        if (!this._stopWatchingDamagedRecords) {
+            this._stopWatchingDamagedRecords = watchDamagedRecords();
+        }
+
         // Inject CSS styles (check if already injected)
         if (!document.getElementById('toolasha-settings-styles')) {
             this.injectStyles();
@@ -243,13 +250,6 @@ class SettingsUI {
                     console.warn('[SettingsUI] Clearing the settings carry-over record failed:', error);
                 }
             })();
-        }
-
-        // A saved record the browser can no longer read is said once per record per page, whichever reader finds
-        // it (a feature's own read, or a sync reading its store key by key). Here because this runs on every page
-        if (!this._damagedRecordsWatched) {
-            this._damagedRecordsWatched = true;
-            watchDamagedRecords();
         }
 
         // Joins the tab census for the PFormance all-tabs list. Here rather than
@@ -4912,6 +4912,9 @@ class SettingsUI {
         }
 
         pformancePanel.leaveTabCensus();
+
+        this._stopWatchingDamagedRecords?.();
+        this._stopWatchingDamagedRecords = null;
 
         this.timerRegistry.clearAll();
     }
