@@ -243,6 +243,33 @@ describe('overlapping recalculations', () => {
         expect(publishedTotals()).toEqual([2, 3]);
     });
 
+    test('under steady triggers every caller settles at the first publish covering its trigger', async () => {
+        const { inputs, runs } = controlledRuns();
+        const settled = [];
+        const track = (name, promise) => promise.then(() => settled.push(name));
+
+        const first = track('first', networthFeature.recalculate());
+        inputs.version = 2;
+        const second = track('second', networthFeature.recalculate());
+        runs[0].resolve(); // overtaken: skipped, nobody is settled by it
+        await vi.waitFor(() => expect(runs).toHaveLength(2));
+        await Promise.resolve();
+        expect(settled).toEqual([]);
+
+        inputs.version = 3;
+        const third = track('third', networthFeature.recalculate());
+        runs[1].resolve(); // published: covers the first two triggers, though a third run is already queued
+        await vi.waitFor(() => expect(runs).toHaveLength(3));
+        await first;
+        await second;
+        expect(settled).toEqual(['first', 'second']);
+        expect(publishedTotals()).toEqual([2]);
+
+        runs[2].resolve();
+        await third;
+        expect(settled).toEqual(['first', 'second', 'third']);
+    });
+
     test('going offline with a rerun queued publishes the finished run instead of dropping both', async () => {
         const { inputs, runs } = controlledRuns();
         const chain = networthFeature.recalculate();

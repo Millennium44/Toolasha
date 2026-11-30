@@ -55,7 +55,7 @@ class NetworthFeature {
         this.itemsUpdateDebounceTimer = null;
         this.lastRecalcAt = 0;
         this.recalcSeq = 0;
-        // The chain of runs in flight ({epoch, promise}) and whether a trigger wants one more run after it
+        // The chain of runs in flight ({epoch, runId, waiters, promise}) and whether a trigger wants one more run after it
         this.recalcFlight = null;
         this.recalcQueued = false;
     }
@@ -256,8 +256,10 @@ class NetworthFeature {
      * browser throughout, so a burst of triggers used to start one full pass each and throw all but the newest
      * away after they had spent their CPU. A trigger that lands while a run is in flight now only marks a rerun
      * wanted; however many arrive, one rerun follows, and it reads the inputs as they are when it starts.
-     * Callers that land on a run in flight get the same promise, which settles after the rerun too, so
-     * awaiting it still means "a figure at least as new as my trigger is published".
+     * Each caller's promise settles at the first publish that covers its trigger: the run it started, or for a
+     * caller that lands on a run in flight the rerun behind it. Not when the whole chain ends, which under a
+     * steady stream of triggers may be never; awaiting it still means "a figure at least as new as my trigger
+     * is published". A chain that ends without publishing (offline, torn down) settles everyone left.
      *
      * @returns {Promise<void>}
      */
@@ -268,14 +270,42 @@ class NetworthFeature {
 
         if (this.recalcFlight) {
             this.recalcQueued = true;
-            return this.recalcFlight.promise;
+            // A run is in flight, so the first one that starts after this call is the next
+            return this.waitForRun(this.recalcFlight, this.recalcFlight.runId + 1);
         }
 
         // The epoch this chain of runs belongs to: disable() moves it on, which retires the chain
-        const flight = { epoch: this.recalcSeq, promise: null };
+        const flight = { epoch: this.recalcSeq, runId: 0, waiters: [], promise: null };
         this.recalcFlight = flight;
+        const covered = this.waitForRun(flight, 1);
         flight.promise = this.runRecalculations(flight);
-        return flight.promise;
+        return covered;
+    }
+
+    /**
+     * A promise that settles once the chain publishes (or finishes without publishing) run number `target`.
+     * @param {{waiters: Array}} flight - The chain
+     * @param {number} target - The run whose publish covers the caller
+     * @returns {Promise<void>}
+     * @private
+     */
+    waitForRun(flight, target) {
+        return new Promise((resolve) => flight.waiters.push({ target, resolve }));
+    }
+
+    /**
+     * Settle every caller waiting on a run up to and including `throughRun`.
+     * @param {{waiters: Array}} flight - The chain
+     * @param {number} throughRun - Highest covered run number (Infinity when the chain is over)
+     * @private
+     */
+    settleWaiters(flight, throughRun) {
+        const pending = [];
+        for (const waiter of flight.waiters) {
+            if (waiter.target <= throughRun) waiter.resolve();
+            else pending.push(waiter);
+        }
+        flight.waiters = pending;
     }
 
     /**
@@ -294,6 +324,7 @@ class NetworthFeature {
         try {
             do {
                 this.recalcQueued = false;
+                flight.runId += 1;
                 // Into the rolling stats as *elapsed*, not CPU: the run yields to the browser throughout, so
                 // what is measured here is wall clock; the phases that hold the thread are recorded
                 // separately, `networth:updateDisplays` being the unsliced one
@@ -325,10 +356,14 @@ class NetworthFeature {
                 }
                 skippedLast = false;
                 this.publish(networthData, recalcStartedAt);
+                // Everyone whose trigger landed before this run started now has a figure at least as new
+                this.settleWaiters(flight, flight.runId);
             } while (this.recalcQueued && connectionState.isConnected());
         } finally {
             // Only this chain's own handle: after a teardown the next character's chain may already own it
             if (this.recalcFlight === flight) this.recalcFlight = null;
+            // Whatever ended the chain (offline, a teardown), nobody is left waiting on a run that will not come
+            this.settleWaiters(flight, Infinity);
         }
     }
 
