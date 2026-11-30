@@ -41,6 +41,9 @@ class DOMObserver {
         // a handler is free to dispatch again from inside its own callback.
         this._dispatchDepth = 0;
         this._hasDeadHandlers = false;
+        // Handlers registered with a `filter`, and the ones the current batch's filters refused
+        this._filterCount = 0;
+        this._rejected = null;
     }
 
     /**
@@ -82,6 +85,7 @@ class DOMObserver {
     _onBatch(mutations) {
         // Per-handler rows, when asked for, already account for the batch; an aggregate beside them would count it twice
         const start = performanceMonitor.enabled && !performanceMonitor.domHandlerTiming ? performance.now() : 0;
+        this._rejected = this._filterCount > 0 ? this._rejectedBy(mutations) : null;
         try {
             for (const mutation of mutations) {
                 for (const node of mutation.addedNodes) {
@@ -90,8 +94,58 @@ class DOMObserver {
                 }
             }
         } finally {
+            this._rejected = null;
             if (start) performanceMonitor.record('dom:(all handlers)', performance.now() - start);
         }
+    }
+
+    /**
+     * The filtered handlers whose filter refuses this batch.
+     * @param {MutationRecord[]} mutations - The batch
+     * @returns {Set<Object>|null} Null when every filter accepts
+     * @private
+     */
+    _rejectedBy(mutations) {
+        let rejected = null;
+        for (const handler of this.handlers) {
+            if (!handler.filter || handler.dead) continue;
+            let accepts = true;
+            try {
+                accepts = handler.filter(mutations) !== false;
+            } catch (error) {
+                // A filter that throws must not silence its handler
+                console.error(`[DOM Observer] Filter error (${handler.name}):`, error);
+            }
+            if (!accepts) {
+                rejected = rejected || new Set();
+                rejected.add(handler);
+            }
+        }
+        return rejected;
+    }
+
+    /**
+     * Whether a batch touched a selector: any added or removed element that is, sits inside, or contains a
+     * match. A cheap check for a handler `filter`, so it wakes only for changes in the part of the page it
+     * cares about. A method, because the split libraries only see this module's default instance.
+     * @param {MutationRecord[]} mutations - The batch
+     * @param {string} selector - CSS selector
+     * @returns {boolean}
+     */
+    touchesSelector(mutations, selector) {
+        const touches = (node) =>
+            node.nodeType === 1 && Boolean(node.closest?.(selector) || node.querySelector?.(selector));
+        for (const mutation of mutations) {
+            for (const node of mutation.addedNodes) {
+                if (touches(node)) return true;
+            }
+            for (const node of mutation.removedNodes) {
+                if (touches(node)) return true;
+            }
+            // A removed node is detached, so `closest` cannot see the parent it left: the target answers for it
+            if (mutation.removedNodes.length && mutation.target?.closest?.(selector)) return true;
+        }
+        return false;
     }
 
     /**
@@ -227,6 +281,7 @@ class DOMObserver {
             // Unregistered while this dispatch was running — its removal from the
             // array is deferred to the end of the dispatch, so skip it here.
             if (handler.dead) continue;
+            if (this._rejected?.has(handler)) continue;
             if (!handler.classes) {
                 this._run(handler, handler.callback, node, mutation);
                 continue;
@@ -453,6 +508,9 @@ class DOMObserver {
      * @param {boolean} options.debounce - Enable debouncing (default: false)
      * @param {number} options.debounceDelay - Debounce delay in ms (default: 50)
      * @param {number} options.debounceMaxWait - Max ms the debounce may defer under continuous churn before firing (default: 0 = unbounded)
+     * @param {function(MutationRecord[]): boolean} [options.filter] - Asked once per observer batch; the handler runs
+     *   for that batch's nodes only unless it returns false (see `touchesSelector`). Not applied to `dispatch`
+     *   called by hand, which has no batch.
      * @returns {Function} Unregister function
      */
     register(name, callback, options = {}) {
@@ -462,6 +520,7 @@ class DOMObserver {
             debounce: options.debounce || false,
             debounceDelay: options.debounceDelay,
             debounceMaxWait: options.debounceMaxWait,
+            filter: typeof options.filter === 'function' ? options.filter : undefined,
         });
     }
 
@@ -471,6 +530,7 @@ class DOMObserver {
      */
     _add(handler) {
         this.handlers.push(handler);
+        if (handler.filter) this._filterCount += 1;
         this._combinedSelector = undefined;
         this._handlersByClassName.clear();
 
@@ -478,6 +538,7 @@ class DOMObserver {
         return () => {
             const index = this.handlers.indexOf(handler);
             if (index === -1 || handler.dead) return;
+            if (handler.filter) this._filterCount -= 1;
 
             if (this._dispatchDepth > 0) {
                 // Mid-dispatch: mark rather than splice, so the loop's index does
