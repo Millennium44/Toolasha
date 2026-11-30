@@ -562,6 +562,43 @@ describe('the script errors in the report', () => {
     });
 });
 
+describe('the session totals in the report', () => {
+    const sessionTotals = new Map([
+        ['dom:Slow', { calls: 900, totalMs: 4500, maxMs: 120.5, kind: 'blocking' }],
+        ['networth:recalculate', { calls: 3, totalMs: 1350, maxMs: 460, kind: 'elapsed' }],
+        ['ws:items_updated:Foo@12345678', { calls: 10, totalMs: 20, maxMs: 5, kind: 'blocking' }],
+    ]);
+
+    test('lists calls, total, average and worst per row, largest total first', () => {
+        const text = formatReport({ sessionTotals });
+
+        expect(text).toContain('Since monitoring began (cumulative');
+        expect(text).toContain('4500ms  dom:Slow');
+        expect(text).toContain('900 calls, avg 5.00ms, max 120.5ms');
+        expect(text).toContain('(elapsed)');
+        expect(text.indexOf('dom:Slow')).toBeLessThan(text.indexOf('networth:recalculate'));
+    });
+
+    test('JSON carries every row with a masked name, and the section is absent when none were collected', () => {
+        const rows = reportData({ sessionTotals }).sessionTotals;
+
+        expect(rows).toHaveLength(3);
+        expect(rows[0]).toMatchObject({ name: 'dom:Slow', calls: 900, avgMs: 5, maxMs: 120.5 });
+        expect(rows.map((row) => row.name).join()).not.toContain('12345678');
+        expect(formatReport({})).not.toContain('Since monitoring began');
+        expect(reportData({})).not.toHaveProperty('sessionTotals');
+    });
+
+    test('shows the largest 15 in text and every row in the JSON', () => {
+        const many = new Map(
+            Array.from({ length: 20 }, (_, i) => [`row${i}`, { calls: 1, totalMs: i, maxMs: i, kind: 'blocking' }])
+        );
+
+        expect(formatReport({ sessionTotals: many })).toContain('...and 5 more');
+        expect(reportData({ sessionTotals: many }).sessionTotals).toHaveLength(20);
+    });
+});
+
 describe('the storage health in the report', () => {
     const health = {
         readFailures: [

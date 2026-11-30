@@ -15,6 +15,9 @@ const WINDOW_MS = 5000;
  */
 const MAX_ENTRIES_PER_METRIC = 1000;
 
+/** How many distinct metric names the cumulative totals keep; a name past this is left out of them */
+const MAX_TOTAL_NAMES = 2000;
+
 /**
  * Where a stall stops being ours and starts being somebody else's.
  *
@@ -372,6 +375,9 @@ class PerformanceMonitor {
         // Populated by `recordElapsed`; consulted anywhere a duration would
         // otherwise be read as CPU (the percentage, and stall coverage).
         this.elapsedMetrics = new Set();
+        // Cumulative per-name totals since measuring began: the rolling window forgets after five seconds, which is
+        // too short to say what a metric cost over a session. One small record per name, nothing per call
+        this.totals = new Map();
         this.bootAt = BOOT_AT;
         this.windowMs = WINDOW_MS;
         this.enabled = false;
@@ -407,6 +413,16 @@ class PerformanceMonitor {
      */
     record(name, durationMs) {
         if (!this.enabled || !this._tabVisible) return;
+        let total = this.totals.get(name);
+        if (!total && this.totals.size < MAX_TOTAL_NAMES) {
+            total = { calls: 0, totalMs: 0, maxMs: 0 };
+            this.totals.set(name, total);
+        }
+        if (total) {
+            total.calls += 1;
+            total.totalMs += durationMs;
+            if (durationMs > total.maxMs) total.maxMs = durationMs;
+        }
         if (!this.measurements.has(name)) {
             this.measurements.set(name, []);
         }
@@ -801,6 +817,18 @@ class PerformanceMonitor {
     }
 
     /**
+     * Cumulative calls, total and worst time per metric since measuring began (or since `reset`).
+     * @returns {Map<string, {calls: number, totalMs: number, maxMs: number, kind: 'blocking'|'elapsed'}>} A copy
+     */
+    getTotals() {
+        const result = new Map();
+        for (const [name, total] of this.totals) {
+            result.set(name, { ...total, kind: this.elapsedMetrics.has(name) ? 'elapsed' : 'blocking' });
+        }
+        return result;
+    }
+
+    /**
      * Get all snapshot measurements
      * @returns {Map<string, { duration: number, time: number }>}
      */
@@ -1107,6 +1135,7 @@ class PerformanceMonitor {
         // records into it - and every recorder re-tags on its next call.
         this.elapsedMetrics.clear();
         this.detailMetrics.clear();
+        this.totals.clear();
         this.stalls = [];
         this.worstStallMs = 0;
         this.pendingPanels?.clear();

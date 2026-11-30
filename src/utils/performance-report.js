@@ -463,6 +463,52 @@ function storageHealthLines(health) {
     return lines;
 }
 
+const TOTALS_SHOWN = 15;
+
+/**
+ * Cumulative totals as plain rows, largest total first.
+ * @param {Map<string, Object>|null} totals - From the monitor's `getTotals`
+ * @returns {Array<Object>|null} Null when the caller collected none
+ */
+function totalsRows(totals) {
+    if (!totals) return null;
+    return [...totals]
+        .map(([name, total]) => ({
+            name: redactName(name),
+            calls: total.calls,
+            totalMs: total.totalMs,
+            avgMs: total.calls ? total.totalMs / total.calls : 0,
+            maxMs: total.maxMs,
+            kind: total.kind || 'blocking',
+        }))
+        .sort((a, b) => b.totalMs - a.totalMs);
+}
+
+/**
+ * The session totals as text.
+ * @param {Array<Object>|null} rows - From `totalsRows`
+ * @returns {string[]} Lines, empty when none were collected
+ */
+function totalsLines(rows) {
+    if (!rows) return [];
+    const lines = titled('Since monitoring began (cumulative, not the 5s window)');
+    if (!rows.length) {
+        lines.push('Nothing recorded.');
+        lines.push('');
+        return lines;
+    }
+    for (const row of rows.slice(0, TOTALS_SHOWN)) {
+        lines.push(
+            `${ms(row.totalMs).padStart(9)}  ${row.name.padEnd(34)} ${row.calls} calls, avg ${row.avgMs.toFixed(2)}ms, max ${row.maxMs.toFixed(1)}ms${row.kind === 'elapsed' ? ' (elapsed)' : ''}`
+        );
+    }
+    if (rows.length > TOTALS_SHOWN) {
+        lines.push(`           ...and ${rows.length - TOTALS_SHOWN} more (all of them are in the JSON copy)`);
+    }
+    lines.push('');
+    return lines;
+}
+
 /** @param {string} title - Section title @returns {string[]} The title line and a rule */
 function titled(title) {
     return [title, '-'.repeat(60)];
@@ -573,7 +619,7 @@ function extraLines(extras) {
  * it for anyone who wants to sort it.
  *
  * @param {Object} data - `{ marks, snapshots, spans, stats, stalls, worstStallMs, panelDelays,
- *   timerCounters, leak, traffic, tabs, errors, sync, storageHealth, environment }`
+ *   timerCounters, leak, traffic, tabs, errors, sync, storageHealth, sessionTotals, environment }`
  * @returns {string}
  */
 export function formatReport({
@@ -583,6 +629,7 @@ export function formatReport({
     stats = new Map(),
     stalls = [],
     worstStallMs = 0,
+    sessionTotals = null,
     panelDelays = [],
     timerCounters = null,
     leak = null,
@@ -696,6 +743,8 @@ export function formatReport({
         lines.push('');
     }
 
+    lines.push(...totalsLines(totalsRows(sessionTotals)));
+
     // The stalls are what a hitching progress bar feels like, and the suspects
     // beside each one are what the hunt used to start by guessing at
     if (stalls.length) {
@@ -761,6 +810,7 @@ export function reportData({
     stats = new Map(),
     stalls = [],
     worstStallMs = 0,
+    sessionTotals = null,
     panelDelays = [],
     timerCounters = null,
     leak = null,
@@ -777,6 +827,7 @@ export function reportData({
         stalls,
         ...(errors ? { errors: safeErrors(errors) } : {}),
         ...(sync ? { sync: safeSync(sync) } : {}),
+        ...(sessionTotals ? { sessionTotals: totalsRows(sessionTotals) } : {}),
         ...(storageHealth ? { storageHealth: safeStorageHealth(storageHealth) } : {}),
         panelDelays,
         worstStallMs,

@@ -1295,6 +1295,7 @@ class PFormancePanel {
             spans: pm.spans,
             stats: pm.getAllStats(),
             stalls: pm.getStalls?.() || [],
+            sessionTotals: pm.getTotals?.() || null,
             worstStallMs: pm.getWorstStallMs?.() || 0,
             panelDelays: pm.getPanelDelays?.() || [],
             // Creation rate, which no duration in `stats` can show

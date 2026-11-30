@@ -234,6 +234,19 @@ describe('the exported report', () => {
         expect(json.errors.entries).toBeNull();
     });
 
+    test('carries the monitor session totals, beyond the rolling window', async () => {
+        window.Toolasha.Core.performanceMonitor = {
+            ...monitor,
+            getTotals: () => new Map([['dom:Slow', { calls: 900, totalMs: 4500, maxMs: 120, kind: 'blocking' }]]),
+        };
+        pformancePanel.initialize();
+        pformancePanel.show();
+        const { text, json } = await saved();
+
+        expect(text).toContain('900 calls, avg 5.00ms, max 120.0ms');
+        expect(json.sessionTotals[0]).toMatchObject({ name: 'dom:Slow', calls: 900, maxMs: 120 });
+    });
+
     test('carries storage health: failed reads from the storage module and the browser estimate', async () => {
         window.Toolasha.Core.storage = {
             diagnostics: () => ({

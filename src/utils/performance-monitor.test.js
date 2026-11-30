@@ -159,6 +159,56 @@ describe('PerformanceMonitor', () => {
     });
 });
 
+describe('cumulative totals since measuring began', () => {
+    beforeEach(() => {
+        performanceMonitor.reset();
+        performanceMonitor.enabled = true;
+        performanceMonitor._tabVisible = true;
+    });
+    afterEach(() => {
+        performanceMonitor.enabled = false;
+        performanceMonitor.reset();
+    });
+
+    test('count calls, sum time and keep the worst, beyond the five second window', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1000);
+        for (let i = 0; i < 20; i++) performanceMonitor.record('dom:Slow', i === 7 ? 40 : 2);
+        vi.setSystemTime(1000 + performanceMonitor.windowMs * 10);
+        performanceMonitor.record('dom:Slow', 3);
+
+        expect(performanceMonitor.getStats('dom:Slow').calls).toBe(1);
+        expect(performanceMonitor.getTotals().get('dom:Slow')).toEqual({
+            calls: 21,
+            totalMs: 81,
+            maxMs: 40,
+            kind: 'blocking',
+        });
+        vi.useRealTimers();
+    });
+
+    test('tag an elapsed row, and are cleared by reset', () => {
+        performanceMonitor.recordElapsed('networth:recalculate', 450);
+
+        expect(performanceMonitor.getTotals().get('networth:recalculate').kind).toBe('elapsed');
+        performanceMonitor.reset();
+        expect(performanceMonitor.getTotals().size).toBe(0);
+    });
+
+    test('record nothing while measuring is off, and stay bounded by name', () => {
+        performanceMonitor.enabled = false;
+        performanceMonitor.record('off:row', 5);
+        expect(performanceMonitor.getTotals().size).toBe(0);
+
+        performanceMonitor.enabled = true;
+        for (let i = 0; i < 2500; i++) performanceMonitor.record(`many:${i}`, 1);
+        expect(performanceMonitor.getTotals().size).toBe(2000);
+        // A name already kept keeps counting once the cap is reached
+        performanceMonitor.record('many:0', 1);
+        expect(performanceMonitor.getTotals().get('many:0').calls).toBe(2);
+    });
+});
+
 describe('measurement history bounds', () => {
     beforeEach(() => {
         performanceMonitor.reset();
