@@ -668,7 +668,8 @@ export function countedShares(history) {
         for (const change of point.marker.changes || []) {
             // Only with a separated share: a marker that could not measure the step (no item map of the reading
             // before) holds nothing that could take over another's
-            if (ruleOf(change.id) !== null && Number.isFinite(change.step) && !intervened(change, point.t)) {
+            // nor does one that measured nothing (a device whose reading before was already valued under the widening)
+            if (ruleOf(change.id) !== null && change.step > 0 && !intervened(change, point.t)) {
                 placed.add(changeKey(change));
             }
         }
