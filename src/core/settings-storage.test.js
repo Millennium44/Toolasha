@@ -1913,20 +1913,23 @@ describe('a save keeps setting ids this build does not know about', () => {
         expect(stored.get('json:script_settingsMap_alice').chatCommands).toEqual({ isTrue: false });
     });
 
-    test('a store that cannot be read still takes the write', async () => {
-        // Refusing here would lose the change the player just made, which is
-        // worse than losing ids this build cannot show them anyway
+    test('a store that cannot be read for now refuses the write, and says so', async () => {
+        // The map in hand may be stale: written whole it would put old values under newer stamps. The caller
+        // keeps the change and saves again (see "a settings map that cannot be read" below)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.setJSON.mockClear();
+        storage.setMany.mockClear();
         outage.on = true;
-        await settingsStorage.saveSettings({ chatCommands: { isTrue: false } });
-        outage.on = false;
-
-        // The stamps could not be read either, so the map is tried alone rather than over a blank record
-        expect(storage.setJSON).toHaveBeenCalledWith(
-            'script_settingsMap_alice',
-            { chatCommands: { isTrue: false } },
-            expect.anything(),
-            true
-        );
+        let ok;
+        try {
+            ok = await settingsStorage.saveSettings({ chatCommands: { isTrue: false } });
+        } finally {
+            outage.on = false;
+            warn.mockRestore();
+        }
+        expect(ok).toBe(false);
+        expect(storage.setJSON.mock.calls.map(([key]) => key)).not.toContain('script_settingsMap_alice');
+        expect(storage.setMany).not.toHaveBeenCalled();
     });
 });
 
@@ -2059,17 +2062,21 @@ describe('a save carries only what this client changed', () => {
         expect(stored.get(`json:${KEY}`).futureFeature_enabled).toEqual({ isTrue: false });
     });
 
-    test('a store that cannot be read still takes a scoped write', async () => {
+    test('a store that cannot be read for now refuses a scoped write too', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.setJSON.mockClear();
+        storage.setMany.mockClear();
         outage.on = true;
-        await settingsStorage.saveSettings({ chatCommands: { isTrue: false } }, ['chatCommands']);
-        outage.on = false;
-
-        expect(storage.setJSON).toHaveBeenCalledWith(
-            'script_settingsMap_alice',
-            { chatCommands: { isTrue: false } },
-            expect.anything(),
-            true
-        );
+        let ok;
+        try {
+            ok = await settingsStorage.saveSettings({ chatCommands: { isTrue: false } }, ['chatCommands']);
+        } finally {
+            outage.on = false;
+            warn.mockRestore();
+        }
+        expect(ok).toBe(false);
+        expect(storage.setJSON.mock.calls.map(([key]) => key)).not.toContain('script_settingsMap_alice');
+        expect(storage.setMany).not.toHaveBeenCalled();
     });
 
     test('the map and its change stamp are written in one transaction, never separately', async () => {
@@ -3097,6 +3104,59 @@ describe('a settings map that cannot be read', () => {
         await config.loadSettings();
         expect(config.characterSettingsLoaded).toBe(true);
         expect(config.getSetting('chatCommands')).toBe(real.chatCommands.isTrue);
+    });
+
+    test('two tabs: a stale map whose read fails for now never puts its old value under the other tab stamp', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        // Tab B loaded the map before tab A changed chatCommands; config never refreshes B's copy
+        const staleB = structuredClone(real);
+        const tabA = moved();
+        expect(await settingsStorage.saveSettings(tabA, ['chatCommands'])).toBe(true);
+        const stampA = stored.get(`json:${STAMPS}`).chatCommands;
+
+        // B changes xpTracker while the stored map cannot be read for now
+        staleB.xpTracker = { ...staleB.xpTracker, isTrue: !staleB.xpTracker.isTrue };
+        unreadable.add(MAP);
+        let ok;
+        try {
+            ok = await settingsStorage.saveSettings(staleB, ['xpTracker']);
+        } finally {
+            warn.mockRestore();
+        }
+        expect(ok).toBe(false);
+        expect(stored.get(`json:${MAP}`).chatCommands).toEqual(tabA.chatCommands);
+
+        // Readable again: B's change lands over A's map, which keeps A's value under A's stamp
+        unreadable.clear();
+        expect(await settingsStorage.saveSettings(staleB, ['xpTracker'])).toBe(true);
+        expect(stored.get(`json:${MAP}`).chatCommands).toEqual(tabA.chatCommands);
+        expect(stored.get(`json:${MAP}`).xpTracker).toEqual(staleB.xpTracker);
+        expect(stored.get(`json:${STAMPS}`).chatCommands).toEqual(stampA);
+    });
+
+    test('a refused save keeps the edit, and config saves it again by itself once the map reads', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            await config.loadSettings();
+            expect(config.characterSettingsLoaded).toBe(true);
+            unreadable.add(MAP);
+            config.setSetting('xpTracker', defaults.xpTracker.isTrue);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(stored.get(`json:${MAP}`).xpTracker).toEqual(real.xpTracker);
+            expect(config._dirtyKeys.has('xpTracker')).toBe(true);
+
+            unreadable.clear();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(stored.get(`json:${MAP}`).xpTracker.isTrue).toBe(defaults.xpTracker.isTrue);
+            expect(config._dirtyKeys.size).toBe(0);
+        } finally {
+            clearTimeout(config._saveRetryTimer);
+            config._saveRetryTimer = null;
+            config._saveRetryDelay = 0;
+            vi.useRealTimers();
+            warn.mockRestore();
+        }
     });
 
     test('damaged after a working load: the real map in hand is written, other stamps kept', async () => {

@@ -845,6 +845,22 @@ class SettingsStorage {
     }
 
     /**
+     * Whether storage lists a key of the settings store as damaged on disk this session.
+     * @param {string} key - Storage key
+     * @returns {boolean} True when its own read failed with `NotReadableError`
+     * @private
+     */
+    _isDamaged(key) {
+        try {
+            return (storage.damagedRecords?.() || []).some(
+                (entry) => entry.store === this.storageArea && entry.key === key
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    /**
      * The setting ids that belong to the device rather than to one character.
      *
      * {@link SHARED_SETTING_GROUPS} in full, taken from the schema so a swatch
@@ -1497,11 +1513,16 @@ class SettingsStorage {
      * @private
      */
     async _saveSettingsTo(characterKey, settings, dirtyKeys) {
-        // Unreadable (a failed read, or a record damaged on disk) still takes the write: every caller hands a map
-        // a working read loaded (config only once its load read the store; setSetting checks), never defaults
-        // standing in for one. Over a damaged record that is the player's only copy left on this device. Only
-        // the ids this save changed are stamped now; every other id keeps the stamp it had.
+        // A read that failed for now refuses the write. The map in hand may be stale (config never takes another
+        // tab's writes into it), and written whole it would put an old value under the newer stamp that tab left,
+        // which then wins on every device. The caller keeps its dirty ids and saves again. A record damaged on
+        // disk never reads again: the map in hand, which a working read loaded, is then the player's only copy,
+        // and is written. Only the ids this save changed are stamped now there.
         const probed = await storage.tryGet(characterKey, this.storageArea);
+        if (probed === null && !this._isDamaged(characterKey)) {
+            console.warn(`[SettingsStorage] Settings not saved: ${characterKey} could not be read first; will retry`);
+            return false;
+        }
         let stored = probed?.found ? probed.value : null;
         if (typeof stored === 'string') {
             try {

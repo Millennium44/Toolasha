@@ -870,17 +870,46 @@ class Config {
         // should carry them.
         const dirty = this._dirtyKeys;
         this._dirtyKeys = new Set();
+        // Only into the same character's set: a switch while the write was out emptied it for the next one
+        const generation = this._loadGeneration;
         const restoreDirty = () => {
+            if (generation !== this._loadGeneration) return;
             for (const key of dirty) this._dirtyKeys.add(key);
         };
         try {
             const saved = await settingsStorage.saveSettings(this.settingsMap, dirty);
-            if (saved === false) restoreDirty();
+            if (saved === false) {
+                restoreDirty();
+                // A refused save (the stored map could not be read first) is tried again by itself, so an edit
+                // with no later edit behind it still lands rather than being lost at the next reload
+                this._scheduleSaveRetry(generation);
+            } else {
+                this._saveRetryDelay = 0;
+            }
             return saved;
         } catch (error) {
             restoreDirty();
             throw error;
         }
+    }
+
+    /**
+     * Save again after a refused save, backing off from 2 s to a minute while the store stays unreadable.
+     * One timer at a time; it stands down if the character changed or nothing is dirty any more.
+     * @param {number} generation - The load generation the refused save belonged to
+     * @returns {void}
+     * @private
+     */
+    _scheduleSaveRetry(generation) {
+        if (typeof setTimeout !== 'function' || this._saveRetryTimer) return;
+        this._saveRetryDelay = Math.min(Math.max((this._saveRetryDelay || 0) * 2, 2000), 60_000);
+        this._saveRetryTimer = setTimeout(() => {
+            this._saveRetryTimer = null;
+            if (generation !== this._loadGeneration || !this.characterSettingsLoaded) return;
+            if (this._dirtyKeys.size === 0) return;
+            this.saveSettings().catch((error) => console.error('[Config] Settings save retry failed:', error));
+        }, this._saveRetryDelay);
+        this._saveRetryTimer?.unref?.();
     }
 
     /**
