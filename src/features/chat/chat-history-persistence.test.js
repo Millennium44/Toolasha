@@ -137,10 +137,13 @@ import chatHistoryPersistence, {
     MAX_MESSAGES_PER_TAB,
     MAX_TOTAL_CHARS,
     parseStoredMessage,
-    PUBLIC_RECORD_KEY,
+    publicRecordKey,
     rewireRestoredMessage,
     serializeMessage,
 } from './chat-history-persistence.js';
+
+/** Trade's own record: each public channel has one. */
+const TRADE_KEY = publicRecordKey('/chat_channel_types/trade');
 
 const STORAGE_KEY = `${CHAT_HISTORY_KEY_BASE}_char1`;
 
@@ -1086,7 +1089,7 @@ describe('a chat tab is named by the tab that is open', () => {
         await chatHistoryPersistence.flush();
 
         expect(db.settings[STORAGE_KEY].tabs[key]).toHaveLength(1);
-        expect(db.settings[PUBLIC_RECORD_KEY]).toBeUndefined();
+        expect(db.settings[TRADE_KEY]).toBeUndefined();
         chatHistoryPersistence.reset();
     });
 
@@ -1143,7 +1146,7 @@ describe('a chat tab is named by the tab that is open', () => {
                 ],
             },
         };
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[TRADE_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: {
@@ -1170,7 +1173,7 @@ describe('a chat tab is named by the tab that is open', () => {
         expect(container.textContent).toContain('selling cheese');
 
         await chatHistoryPersistence.flush();
-        expect(db.settings[PUBLIC_RECORD_KEY].tabs['tab2:ch:/chat_channel_types/trade']).toEqual([
+        expect(db.settings[TRADE_KEY].tabs['tab2:ch:/chat_channel_types/trade']).toEqual([
             '<div class="ChatMessage_chatMessage__z">selling cheese</div>',
         ]);
         expect(JSON.stringify(db.settings)).not.toContain('bring the key');
@@ -1229,8 +1232,8 @@ describe('message identity: extractStoredMessageId and purgeMessageById', () => 
 
         await chatHistoryPersistence.flush();
         // Trade is a public channel: its record is the shared one, which keeps the deletion as a tombstone.
-        expect(db.settings[PUBLIC_RECORD_KEY].tabs[tabKey]).toHaveLength(1);
-        expect(db.settings[PUBLIC_RECORD_KEY].deleted).toEqual(['1']);
+        expect(db.settings[TRADE_KEY].tabs[tabKey]).toHaveLength(1);
+        expect(db.settings[TRADE_KEY].deleted).toEqual(['1']);
     });
 
     test('purging the last message in a tab drops the tab entirely', async () => {
@@ -1681,7 +1684,7 @@ describe('messages that were only ever live survive a server restart', () => {
     test('the first load reads the character and public records in one transaction, absent ones as empty', async () => {
         seedWhisperHistory();
         // The public record is absent from the fixture: found false, which is not unreadable
-        expect(db.settings[PUBLIC_RECORD_KEY]).toBeUndefined();
+        expect(db.settings[TRADE_KEY]).toBeUndefined();
         const batches = [];
         const real = storage.tryGetMany;
         storage.tryGetMany = async function (keys, store) {
@@ -1694,7 +1697,7 @@ describe('messages that were only ever live survive a server restart', () => {
             await settle();
             expect(chatHistoryPersistence.loaded).toBe(true);
             expect(batches.length).toBeGreaterThanOrEqual(1);
-            expect(batches[0]).toContain(PUBLIC_RECORD_KEY);
+            expect(batches[0]).toContain(TRADE_KEY);
             expect(batches[0].length).toBeGreaterThanOrEqual(2);
             // The stored lines came back from the batch
             expect(storedTexts()).toEqual([OLD]);
@@ -1811,25 +1814,27 @@ describe('messages that were only ever live survive a server restart', () => {
     test('an unreadable merge read writes nothing, even on the way out', async () => {
         seedWhisperHistory();
         const release = holdNextRead();
-        // The load also reads the public record, which answers; the merge's own
+        // The load also reads the public records, which answer; the merge's own
         // read of the character's record is the one that cannot be made.
-        storage.tryGet.mockImplementationOnce(async (key, store) => readDb(key, store));
-        storage.tryGet.mockResolvedValueOnce(null);
+        storage.tryGet.mockImplementation(async (key, store) => (key === STORAGE_KEY ? null : readDb(key, store)));
+        try {
+            const container = buildPartyChat();
+            container.appendChild(makeMessage(JOINED));
+            chatHistoryExtender.initialize();
+            await settle();
 
-        const container = buildPartyChat();
-        container.appendChild(makeMessage(JOINED));
-        chatHistoryExtender.initialize();
-        await settle();
+            chatHistoryExtender.disable();
+            await settle();
+            expect(storage.set).not.toHaveBeenCalled();
 
-        chatHistoryExtender.disable();
-        await settle();
-        expect(storage.set).not.toHaveBeenCalled();
-
-        release();
-        await settle();
-        expect(storage.set).not.toHaveBeenCalled();
-        expect(storedTexts()).toEqual([OLD]);
-        expect(storedTexts(WHISPER_KEY)).toEqual([WHISPER_LINE]);
+            release();
+            await settle();
+            expect(storage.set).not.toHaveBeenCalled();
+            expect(storedTexts()).toEqual([OLD]);
+            expect(storedTexts(WHISPER_KEY)).toEqual([WHISPER_LINE]);
+        } finally {
+            storage.tryGet.mockImplementation(async (key, store) => readDb(key, store));
+        }
     });
 
     test('a write storage refuses leaves the record waiting, so the next flush retries it', async () => {
@@ -2523,8 +2528,9 @@ describe('the cap counts lines older than the game’s live backlog', () => {
 
     test('a shared tab’s first load merges a pane’s backlog under the pane’s count, not the record’s', async () => {
         const SHARED = 'tab2:ch:/chat_channel_types/general';
+        const GENERAL_KEY = publicRecordKey('/chat_channel_types/general');
         const SAVED_LIVE = 3;
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[GENERAL_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: { [SHARED]: Array.from({ length: CAP + SAVED_LIVE }, (_, i) => html(i)) },
@@ -2539,18 +2545,19 @@ describe('the cap counts lines older than the game’s live backlog', () => {
         await settle();
         await chatHistoryPersistence.flush();
 
-        const stored = db.settings[PUBLIC_RECORD_KEY].tabs[SHARED];
+        const stored = db.settings[GENERAL_KEY].tabs[SHARED];
         expect(stored).toHaveLength(CAP + LIVE);
         expect(stored.at(-1)).toContain(line(50 + LIVE - 1));
         // The record keeps the larger figure of the game tabs showing it.
-        expect(db.settings[PUBLIC_RECORD_KEY].live[SHARED]).toBe(LIVE);
+        expect(db.settings[GENERAL_KEY].live[SHARED]).toBe(LIVE);
     });
 
     test('a shared tab releases a saved overlap its pane’s smaller backlog will never repeat', async () => {
         const SHARED = 'tab2:ch:/chat_channel_types/general';
+        const GENERAL_KEY = publicRecordKey('/chat_channel_types/general');
         const SAVED_LIVE = 20;
         const NOW_LIVE = 5;
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[GENERAL_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: { [SHARED]: Array.from({ length: CAP + SAVED_LIVE }, (_, i) => html(i)) },
@@ -2595,9 +2602,10 @@ describe('the cap counts lines older than the game’s live backlog', () => {
 
     test('a shared tab releases a saved overlap when a delayed backlog renders smaller', async () => {
         const SHARED = 'tab2:ch:/chat_channel_types/general';
+        const GENERAL_KEY = publicRecordKey('/chat_channel_types/general');
         const SAVED_LIVE = 20;
         const NOW_LIVE = 5;
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[GENERAL_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: { [SHARED]: Array.from({ length: CAP + SAVED_LIVE }, (_, i) => html(i)) },

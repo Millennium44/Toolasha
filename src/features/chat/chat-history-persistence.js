@@ -123,8 +123,13 @@
  *
  * Three kinds of record, all under {@link CHAT_HISTORY_KEY_BASE}:
  *
- * - `_public` — the public channels ({@link tabScope}), one record for every
- *   character this browser profile plays, since they all see the same lines;
+ * - `_public_<channel>` — one record per public channel ({@link tabScope}),
+ *   named by the game's channel hrid ({@link publicRecordKey}), shared by every
+ *   character this browser profile plays, since they all see the same lines.
+ *   Builds before 2026-11-30 kept every public channel in one `_public` record,
+ *   which grew past a megabyte and was rewritten whole by every game tab; it is
+ *   split on the first load and left slim for a rollback (see
+ *   {@link ChatHistoryPersistence#_migratePublic});
  * - `_guild_<guildId>` — Guild chat, one record per guild, so characters in the
  *   same guild share it and a character in another guild never reads it;
  * - `_<characterId>` — everything else: Party, whispers, Local, Mod, and any tab
@@ -1718,6 +1723,64 @@ export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TA
 }
 
 /**
+ * A stored record's tombstones and undeletes as decisions another record can
+ * apply: a tombstone with no time counts as time 0, as {@link applyDecisions}
+ * reads one.
+ * @param {*} record
+ * @returns {Array<{id: string, deleted: boolean, at: number}>}
+ */
+function decisionsFromRecord(record) {
+    const decidedAt = decidedAtFrom(record);
+    const deleted = tombstonesFrom(record);
+    const tombstoned = new Set(deleted);
+    const out = deleted.map((id) => ({ id, deleted: true, at: decidedAt[id] ?? 0 }));
+    for (const [id, at] of Object.entries(decidedAt)) {
+        if (!tombstoned.has(id)) out.push({ id, deleted: false, at });
+    }
+    return out;
+}
+
+/**
+ * The pre-split public record cut down to what a build from before the split
+ * needs to show some history: each tab's newest lines, the tombstones, marked
+ * `split`. See {@link ChatHistoryPersistence#_migratePublic}.
+ * @param {*} stored - The record as the transaction read it
+ * @returns {object}
+ */
+function slimPublicRecord(stored) {
+    const tabs = tabsFromRecord(stored, MAX_MESSAGES_PER_TAB, liveFromRecord(stored));
+    for (const [tabKey, list] of Object.entries(tabs)) {
+        if (list.length > SLIM_PUBLIC_LINES_PER_TAB) tabs[tabKey] = list.slice(-SLIM_PUBLIC_LINES_PER_TAB);
+    }
+    let total = Object.values(tabs).reduce((sum, list) => sum + list.reduce((n, line) => n + line.length, 0), 0);
+    let guard = 0;
+    while (total > SLIM_PUBLIC_MAX_CHARS && guard++ < 100000) {
+        let biggest = null;
+        for (const [tabKey, list] of Object.entries(tabs)) {
+            if (list.length && (biggest === null || list.length > tabs[biggest].length)) biggest = tabKey;
+        }
+        if (biggest === null) break;
+        total -= tabs[biggest].shift().length;
+        if (!tabs[biggest].length) delete tabs[biggest];
+    }
+    const disk = splitForDisk(tabs);
+    const storedAt = stored.at && typeof stored.at === 'object' ? stored.at : {};
+    const at = {};
+    for (const tabKey of Object.keys(tabs)) if (typeof storedAt[tabKey] === 'number') at[tabKey] = storedAt[tabKey];
+    return {
+        v: RECORD_VERSION,
+        savedAt: Date.now(),
+        split: true,
+        tabs: disk.tabs,
+        ...(disk.wire ? { wire: disk.wire } : {}),
+        live: liveForRecord(liveFromRecord(stored), tabs),
+        deleted: tombstonesFrom(stored),
+        decidedAt: decidedAtFrom(stored),
+        at,
+    };
+}
+
+/**
  * Read-merge-write a shared record in one transaction.
  *
  * The call into storage is made before this function's first `await`, so a
@@ -1750,8 +1813,45 @@ async function updateRecord(key, mutate) {
     }
 }
 
-/** The account-wide record of the public channels. */
+/**
+ * The record every public channel shared before each channel had its own: what
+ * builds before the split read and write. A new build reads it once to fold it
+ * into the per-channel records and then leaves a slim copy behind for those
+ * builds; see {@link ChatHistoryPersistence#_migratePublic}.
+ */
 export const PUBLIC_RECORD_KEY = `${CHAT_HISTORY_KEY_BASE}_public`;
+
+/** The game's channel hrid prefix. */
+const CHANNEL_HRID_PREFIX = '/chat_channel_types/';
+
+/**
+ * The record of one public channel, named by the game's channel hrid (never by
+ * the tab's label, which is in the player's language): every character on this
+ * browser profile that shows the channel shares it.
+ * @param {string} chan - `/chat_channel_types/<name>`
+ * @returns {string|null} Null for something that is not a channel hrid
+ */
+export function publicRecordKey(chan) {
+    if (typeof chan !== 'string' || !chan.startsWith(CHANNEL_HRID_PREFIX)) return null;
+    const name = chan.slice(CHANNEL_HRID_PREFIX.length);
+    return /^[a-z0-9_]+$/.test(name) ? `${CHAT_HISTORY_KEY_BASE}_public_${name}` : null;
+}
+
+/**
+ * Whether a record key is one public channel's record.
+ * @param {string} key
+ * @returns {boolean}
+ */
+export function isPublicChannelKey(key) {
+    return typeof key === 'string' && key.startsWith(`${CHAT_HISTORY_KEY_BASE}_public_`);
+}
+
+/**
+ * How many of each tab's newest lines the slim legacy record keeps for builds
+ * before the split, and the most characters it may hold in all.
+ */
+const SLIM_PUBLIC_LINES_PER_TAB = 50;
+const SLIM_PUBLIC_MAX_CHARS = 150 * 1024;
 
 /**
  * The record of one guild's chat.
@@ -1819,6 +1919,9 @@ export function tabScope(tabKey) {
     return PUBLIC_CHANNELS.has(channel) ? 'public' : 'character';
 }
 
+/** Every public channel's record key; what a load reads. */
+const PUBLIC_CHANNEL_KEYS = [...PUBLIC_CHANNELS].map((chan) => publicRecordKey(chan));
+
 /**
  * The logged-in character's guild id, or null when it is not known.
  *
@@ -1859,7 +1962,7 @@ export function currentGuildId() {
  */
 export function recordKeyFor(tabKey, context) {
     const scope = tabScope(tabKey);
-    if (scope === 'public') return PUBLIC_RECORD_KEY;
+    if (scope === 'public') return publicRecordKey(String(tabKey).slice(`${TAB_KEY_PREFIX}ch:`.length));
     if (scope === 'guild' && context.guildKey) return context.guildKey;
     return context.charKey;
 }
@@ -2215,6 +2318,8 @@ class ChatHistoryPersistence {
         this.guildDecisions = 0;
         /** @type {Record<string, Array<string>>|null} Guild data lines held until the guild is confirmed */
         this.guildWireHold = null;
+        /** @type {Promise<boolean>|null} The split of the pre-split public record this session started, if any */
+        this.migration = null;
         /** Reads in a row that failed, and the earliest time a socket line may start another; see `_noteLoadFailed`. */
         this.loadFailures = 0;
         this.loadRetryAt = 0;
@@ -2644,12 +2749,33 @@ class ChatHistoryPersistence {
         // when this began.
         const context = this._contextNow();
         this.context = context;
-        const keys = [context.charKey, PUBLIC_RECORD_KEY];
-        if (context.guildKey) keys.push(context.guildKey);
+        const ownKeys = [context.charKey];
+        if (context.guildKey) ownKeys.push(context.guildKey);
         const prior = this.finalFlush;
         const loading = (async () => {
             await settleQuietly(prior);
-            const reads = await readStoredRecords(keys);
+            // The character's and the guild's records are one read, all or nothing, as before. Each public
+            // channel's record, and the pre-split record, is read on its own: one of them unreadable (Firefox
+            // losing a large value's file) costs that channel's history, not every tab's.
+            // All in one transaction when every one reads; only when that fails are they read apart.
+            const sharedKeys = [...PUBLIC_CHANNEL_KEYS, PUBLIC_RECORD_KEY];
+            let batch = await readStoredRecords([...ownKeys, ...sharedKeys]);
+            if (batch.some((read) => !read.ok)) {
+                batch = await Promise.all([...ownKeys, ...sharedKeys].map((key) => readStoredRecord(key)));
+            }
+            const ownReads = batch.slice(0, ownKeys.length);
+            const channelReads = batch.slice(ownKeys.length, ownKeys.length + PUBLIC_CHANNEL_KEYS.length);
+            const legacyRead = batch[batch.length - 1];
+            const keys = [...ownKeys];
+            const reads = [...ownReads];
+            PUBLIC_CHANNEL_KEYS.forEach((key, i) => {
+                if (!channelReads[i].ok) {
+                    console.warn(`[ChatHistoryPersistence] Could not read ${key}; that channel restores without it.`);
+                    return;
+                }
+                keys.push(key);
+                reads.push(channelReads[i]);
+            });
             // Before the first thing this tail touches. The generation is what
             // catches the switch: `disable()` runs on `character_switching`,
             // which fires before `getCurrentCharacterId()` moves, so an id
@@ -2711,6 +2837,23 @@ class ChatHistoryPersistence {
                     if (recordKeyFor(tabKey, current) === key) loaded[tabKey] = list;
                 }
             }
+            // The record every public channel shared before the split, still unsplit (never split, or written by
+            // an older build since): shown with the channels' own lines now, and folded into their records below.
+            const legacyPublic = legacyRead.ok ? legacyRead.record : null;
+            const unsplit =
+                legacyPublic && legacyPublic.v === RECORD_VERSION && !legacyPublic.split ? legacyPublic : null;
+            if (unsplit) {
+                const legacyLive = liveFromRecord(unsplit);
+                for (const [tabKey, count] of Object.entries(legacyLive)) {
+                    if (tabScope(tabKey) !== 'public') continue;
+                    this.sharedLive[tabKey] = Math.max(this.sharedLive[tabKey] ?? 0, count);
+                    if (this.liveCounts[tabKey] === undefined) this.liveCounts[tabKey] = count;
+                }
+                for (const [tabKey, list] of Object.entries(tabsFromRecord(unsplit, perTab, legacyLive))) {
+                    if (tabScope(tabKey) !== 'public') continue;
+                    loaded[tabKey] = mergeLists(list, loaded[tabKey] || [], true);
+                }
+            }
             // Taken before the merge below, which writes into `loaded` itself —
             // a snapshot taken after it held what was recorded during the read,
             // and a restore rendered those a second time.
@@ -2742,6 +2885,12 @@ class ChatHistoryPersistence {
             // The timer stood down while the read was open; this is the write
             // it was holding back.
             if (this.dirty) this._scheduleWrite();
+            if (unsplit) {
+                this.migration = this._migratePublic(unsplit).catch((error) => {
+                    console.error('[ChatHistoryPersistence] Could not split the public chat history record:', error);
+                    return false;
+                });
+            }
 
             for (const fn of [...this.loadListeners]) {
                 try {
@@ -3446,6 +3595,61 @@ class ChatHistoryPersistence {
         this.dirtyTabs.add(tabKey);
         this.dirty = true;
         this._scheduleWrite();
+    }
+
+    /**
+     * Fold the record every public channel shared before the split into each
+     * channel's own record, then leave a slim copy of it behind.
+     *
+     * Each channel's lines, its live count and every tombstone and undelete the
+     * old record holds (they name no channel, so each channel record gets them
+     * all) go in with one read-merge-write per channel record; merges are by
+     * message identity, so running this twice, or in two game tabs at once,
+     * adds nothing twice. Only once every channel write has landed is the old
+     * record cut down, and only when it is still the record this split read
+     * (same `savedAt`, not already split): an older build's tab that wrote it in
+     * between keeps its lines there, and the next load splits again.
+     *
+     * The slim copy keeps each tab's newest {@link SLIM_PUBLIC_LINES_PER_TAB}
+     * lines and is marked `split`, for a build from before the split (a
+     * rollback), which reads only this record and would otherwise show an empty
+     * public history. Nothing here updates it afterwards. An older build's write
+     * drops the mark, which is what tells this build to split again.
+     *
+     * Not gated on being a record's writer: it runs once per upgrade, and a merge is safe from any tab.
+     *
+     * @param {*} record - The pre-split record as this load read it
+     * @returns {Promise<boolean>} Whether every channel record took its lines and the old record was settled
+     */
+    async _migratePublic(record) {
+        const perTab = this.getMaxHistory();
+        const live = liveFromRecord(record);
+        const tabs = tabsFromRecord(record, perTab, live);
+        const decisions = decisionsFromRecord(record);
+        const storedAt = record.at && typeof record.at === 'object' ? record.at : {};
+        const byKey = {};
+        for (const [tabKey, list] of Object.entries(tabs)) {
+            if (tabScope(tabKey) !== 'public') continue;
+            const key = publicRecordKey(tabKey.slice(`${TAB_KEY_PREFIX}ch:`.length));
+            if (!key) continue;
+            if (!byKey[key]) byKey[key] = {};
+            byKey[key][tabKey] = list;
+        }
+        const writes = Object.entries(byKey).map(([key, group]) => {
+            const tabKey = Object.keys(group)[0];
+            const at = Number(storedAt[tabKey]) || Number(record.savedAt) || 0;
+            const incoming = { tabs: group, live: liveForRecord(live, group), decisions, at };
+            return updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab));
+        });
+        const landed = (await Promise.all(writes)).every(Boolean);
+        if (!landed) return false;
+        const settled = await updateRecord(PUBLIC_RECORD_KEY, (stored) => {
+            if (!stored || stored.v !== RECORD_VERSION || stored.split) return undefined;
+            if (stored.savedAt !== record.savedAt) return undefined;
+            return slimPublicRecord(stored);
+        });
+        // Settled when this cut it, or another tab already had; not when it changed under the split.
+        return Boolean(settled && (settled.written || settled.value?.split === true));
     }
 
     /**

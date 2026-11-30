@@ -21,7 +21,7 @@ vi.mock('../../core/storage.js', () => ({
             if (store.fail) return null;
             return new Map(keys.map((key) => [key, { found: false, value: null }]));
         },
-        tryGet: async () => ({ found: false, value: null }),
+        tryGet: async () => (store.fail ? null : { found: false, value: null }),
         set: async () => true,
         update: async () => ({ written: true, value: {} }),
         isQuotaExceeded: () => false,

@@ -72,12 +72,16 @@ vi.mock('../../utils/profile-command.js', () => ({
 }));
 
 const BASE = 'toolasha_local_chatHistory';
-const PUBLIC = `${BASE}_public`;
+/** One public channel's own record, named by the channel hrid a tab key carries. */
+const pub = (tab) => `${BASE}_public_${tab.slice('tab2:ch:/chat_channel_types/'.length)}`;
 const guildKey = (id) => `${BASE}_guild_${id}`;
 const ownKey = (characterId) => `${BASE}_${characterId}`;
 
 const GLOBAL = 'tab2:ch:/chat_channel_types/global';
 const TRADE = 'tab2:ch:/chat_channel_types/trade';
+const TRADE_KEY = pub(TRADE);
+/** Every public record the shared database holds, the pre-split one included. */
+const publicKeys = () => Object.keys(shared.db).filter((key) => key.startsWith(`${BASE}_public`));
 const GUILD = 'tab2:ch:/chat_channel_types/guild';
 const PARTY = 'tab2:ch:/chat_channel_types/party';
 const WHISPER = 'tab2:ch:/chat_channel_types/whisper';
@@ -227,8 +231,8 @@ describe('several game tabs on one profile', () => {
         await Promise.all([ada.persistence.flush(), bob.persistence.flush()]);
 
         // Which of the two unshared lines lands first is the order the writes landed in.
-        expect(stored(PUBLIC, GLOBAL)[0]).toBe('first');
-        expect(stored(PUBLIC, GLOBAL).slice(1).sort()).toEqual(['seen by ada only', 'seen by bob only']);
+        expect(stored(pub(GLOBAL), GLOBAL)[0]).toBe('first');
+        expect(stored(pub(GLOBAL), GLOBAL).slice(1).sort()).toEqual(['seen by ada only', 'seen by bob only']);
     });
 
     test('a write whose session loaded before another tab wrote still merges that tab’s lines', async () => {
@@ -243,7 +247,7 @@ describe('several game tabs on one profile', () => {
         ada.persistence.record(GLOBAL, line('Zed', 'ada wrote second', 2));
         await ada.persistence.flush();
 
-        expect(stored(PUBLIC, GLOBAL)).toEqual(['bob wrote first', 'ada wrote second']);
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['bob wrote first', 'ada wrote second']);
         // And Ada's working record now holds Bob's line, for her next restore.
         expect(texts(ada.persistence.messagesFor(GLOBAL))).toEqual(['bob wrote first', 'ada wrote second']);
     });
@@ -258,7 +262,7 @@ describe('several game tabs on one profile', () => {
         // Issued in one turn: every one opens before any has read.
         await Promise.all(pages.map((page) => page.persistence.flush()));
 
-        expect(stored(PUBLIC, GLOBAL).sort()).toEqual(['from tab 0', 'from tab 1', 'from tab 2', 'from tab 3']);
+        expect(stored(pub(GLOBAL), GLOBAL).sort()).toEqual(['from tab 0', 'from tab 1', 'from tab 2', 'from tab 3']);
     });
 
     test('guild chat is shared by guild id, and never across guilds', async () => {
@@ -306,7 +310,7 @@ describe('several game tabs on one profile', () => {
         expect(stored(ownKey('101'), WHISPER)).toEqual(['ada whisper']);
         expect(stored(ownKey('202'), PARTY)).toEqual(['bob party']);
         expect(stored(ownKey('202'), WHISPER)).toEqual([]);
-        expect(JSON.stringify(shared.db[PUBLIC] || {})).not.toContain('whisper');
+        for (const key of publicKeys()) expect(JSON.stringify(shared.db[key])).not.toContain('whisper');
         expect(JSON.stringify(shared.db[guildKey('g1')] || {})).not.toContain('party');
     });
 
@@ -328,9 +332,9 @@ describe('several game tabs on one profile', () => {
         await bob.persistence.flush();
 
         // Five older lines plus the four the busier tab shows live: the oldest go.
-        expect(stored(PUBLIC, GLOBAL)).toEqual(['g11', 'g12', 'g13', 'g14', 'g15', 'g16', 'g17', 'g18', 'g19']);
-        expect(shared.db[PUBLIC].live[GLOBAL]).toBe(4);
-        expect(stored(PUBLIC, TRADE)).toEqual(['one trade line']);
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['g11', 'g12', 'g13', 'g14', 'g15', 'g16', 'g17', 'g18', 'g19']);
+        expect(shared.db[pub(GLOBAL)].live[GLOBAL]).toBe(4);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['one trade line']);
     });
 
     test('a tab showing fewer live lines keeps the shared record’s allowance in its working record', async () => {
@@ -340,7 +344,7 @@ describe('several game tabs on one profile', () => {
         for (let i = 0; i < 9; i += 1) ada.persistence.record(GLOBAL, line('Zed', `g${i}`, i));
         ada.persistence.setLiveCount(GLOBAL, 4);
         await ada.persistence.flush();
-        expect(stored(PUBLIC, GLOBAL)).toHaveLength(9);
+        expect(stored(pub(GLOBAL), GLOBAL)).toHaveLength(9);
 
         const bob = await openPage('202');
         bob.persistence.enable(() => 5);
@@ -351,7 +355,7 @@ describe('several game tabs on one profile', () => {
         // Bob's own figure alone would cap at 5 + 1; the record allows 5 + 4.
         expect(texts(bob.persistence.messagesFor(GLOBAL))).toEqual(Array.from({ length: 9 }, (_, i) => `g${i + 1}`));
         await bob.persistence.flush();
-        expect(stored(PUBLIC, GLOBAL)).toEqual(Array.from({ length: 9 }, (_, i) => `g${i + 1}`));
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(Array.from({ length: 9 }, (_, i) => `g${i + 1}`));
     });
 
     test('the allowance a tab reads for a shared tab is the one its cap uses', async () => {
@@ -382,17 +386,17 @@ describe('several game tabs on one profile', () => {
             page.persistence.record(TRADE, line('Tom', 'delete me', 2, 'm2'));
         }
         await Promise.all([ada.persistence.flush(), bob.persistence.flush()]);
-        expect(stored(PUBLIC, TRADE)).toEqual(['keep me', 'delete me']);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['keep me', 'delete me']);
 
         await ada.persistence.purgeMessageById(TRADE, 'm2');
         await ada.persistence.flush();
-        expect(stored(PUBLIC, TRADE)).toEqual(['keep me']);
-        expect(shared.db[PUBLIC].deleted).toEqual(['m2']);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['keep me']);
+        expect(shared.db[TRADE_KEY].deleted).toEqual(['m2']);
 
         // Bob never saw the deletion and still holds the line; his next write merges, it does not resurrect.
         bob.persistence.record(TRADE, line('Tom', 'later', 3, 'm3'));
         await bob.persistence.flush();
-        expect(stored(PUBLIC, TRADE)).toEqual(['keep me', 'later']);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['keep me', 'later']);
         expect(texts(bob.persistence.messagesFor(TRADE))).toEqual(['keep me', 'later']);
     });
 
@@ -406,7 +410,7 @@ describe('several game tabs on one profile', () => {
         await ada.persistence.purgeMessageById(TRADE, 'm9');
         await ada.persistence.flush();
 
-        expect(stored(PUBLIC, TRADE)).toEqual([]);
+        expect(stored(pub(TRADE), TRADE)).toEqual([]);
     });
 
     test('an undelete takes the tombstone back out, so the line can be recorded again', async () => {
@@ -415,14 +419,14 @@ describe('several game tabs on one profile', () => {
         ada.persistence.record(TRADE, line('Tom', 'back again', 1, 'm4'));
         await ada.persistence.purgeMessageById(TRADE, 'm4');
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual(['m4']);
+        expect(shared.db[TRADE_KEY].deleted).toEqual(['m4']);
 
         ada.persistence.forgetDeletion(TRADE, 'm4');
         ada.persistence.record(TRADE, line('Tom', 'back again', 1, 'm4'));
         await ada.persistence.flush();
 
-        expect(shared.db[PUBLIC].deleted).toEqual([]);
-        expect(stored(PUBLIC, TRADE)).toEqual(['back again']);
+        expect(shared.db[TRADE_KEY].deleted).toEqual([]);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['back again']);
     });
 
     test('an undelete that arrives before any tab has loaded still takes the tombstone out', async () => {
@@ -431,7 +435,7 @@ describe('several game tabs on one profile', () => {
         ada.persistence.record(TRADE, line('Tom', 'back again', 1, 'm4'));
         await ada.persistence.purgeMessageById(TRADE, 'm4');
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual(['m4']);
+        expect(shared.db[TRADE_KEY].deleted).toEqual(['m4']);
 
         // A fresh game tab: the moderator's undelete reaches it before any chat container has read the records.
         const bob = await openPage('202');
@@ -439,10 +443,10 @@ describe('several game tabs on one profile', () => {
         await bob.persistence.forgetDeletion(TRADE, 'm4');
         await bob.persistence.flush();
 
-        expect(shared.db[PUBLIC].deleted).toEqual([]);
+        expect(shared.db[TRADE_KEY].deleted).toEqual([]);
         bob.persistence.record(TRADE, line('Tom', 'back again', 1, 'm4'));
         await bob.persistence.flush();
-        expect(stored(PUBLIC, TRADE)).toEqual(['back again']);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['back again']);
     });
 
     /**
@@ -469,14 +473,14 @@ describe('several game tabs on one profile', () => {
         ada.persistence.record(TRADE, line('Tom', 'deleted twice', 1, 'm5'));
         await at(2000, () => ada.persistence.purgeMessageById(TRADE, 'm5'));
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual(['m5']);
+        expect(shared.db[TRADE_KEY].deleted).toEqual(['m5']);
 
         // Bob still holds the line and his stale undelete; his write must not bring either back.
         bob.persistence.record(TRADE, line('Tom', 'deleted twice', 1, 'm5'));
         await bob.persistence.flush();
 
-        expect(shared.db[PUBLIC].deleted).toEqual(['m5']);
-        expect(stored(PUBLIC, TRADE)).toEqual([]);
+        expect(shared.db[TRADE_KEY].deleted).toEqual(['m5']);
+        expect(stored(pub(TRADE), TRADE)).toEqual([]);
         expect(texts(bob.persistence.messagesFor(TRADE))).toEqual([]);
     });
 
@@ -491,15 +495,15 @@ describe('several game tabs on one profile', () => {
         await at(1001, () => bob.persistence.purgeMessageById(TRADE, 'm6'));
         await at(3000, () => ada.persistence.forgetDeletion(TRADE, 'm6'));
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual([]);
+        expect(shared.db[TRADE_KEY].deleted).toEqual([]);
 
         await bob.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual([]);
+        expect(shared.db[TRADE_KEY].deleted).toEqual([]);
 
         // So the line can be recorded again.
         ada.persistence.record(TRADE, line('Tom', 'undeleted for good', 1, 'm6'));
         await ada.persistence.flush();
-        expect(stored(PUBLIC, TRADE)).toEqual(['undeleted for good']);
+        expect(stored(pub(TRADE), TRADE)).toEqual(['undeleted for good']);
     });
 
     test('a decision a write landed is not sent again; one that failed to land is', async () => {
@@ -519,19 +523,19 @@ describe('several game tabs on one profile', () => {
         } finally {
             storage.update = update;
         }
-        expect(sent).toEqual([PUBLIC]);
-        expect(shared.db[PUBLIC]).toBeUndefined();
+        expect(sent).toEqual([TRADE_KEY]);
+        expect(shared.db[TRADE_KEY]).toBeUndefined();
 
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual(['m7']);
+        expect(shared.db[TRADE_KEY].deleted).toEqual(['m7']);
         expect(ada.persistence.decisions.size).toBe(0);
 
         // Nothing left to say: a later flush of an unrelated line carries no decision.
-        shared.db[PUBLIC].deleted = [];
-        shared.db[PUBLIC].decidedAt = {};
+        shared.db[TRADE_KEY].deleted = [];
+        shared.db[TRADE_KEY].decidedAt = {};
         ada.persistence.record(TRADE, line('Tom', 'later', 2, 'm8'));
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual([]);
+        expect(shared.db[TRADE_KEY].deleted).toEqual([]);
     });
 
     test('a deletion and its undelete in the same millisecond keep their order', async () => {
@@ -542,7 +546,7 @@ describe('several game tabs on one profile', () => {
             ada.persistence.forgetDeletion(TRADE, 'm9');
         });
         await ada.persistence.flush();
-        expect(shared.db[PUBLIC].deleted).toEqual([]);
+        expect(shared.db[TRADE_KEY].deleted).toEqual([]);
     });
 
     test('the page-close flush opens every write before its first await', async () => {
@@ -557,7 +561,7 @@ describe('several game tabs on one profile', () => {
         shared.closing = true;
         await flushing;
 
-        expect(stored(PUBLIC, GLOBAL)).toEqual(['said just before close']);
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['said just before close']);
         expect(stored(guildKey('g1'), GUILD)).toEqual(['guild line before close']);
         expect(stored(ownKey('101'), PARTY)).toEqual(['party line before close']);
     });
@@ -571,7 +575,7 @@ describe('several game tabs on one profile', () => {
         shared.closing = true;
         await flushing;
 
-        expect(stored(PUBLIC, GLOBAL)).toEqual(['unloaded but shared']);
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['unloaded but shared']);
     });
 });
 
@@ -596,7 +600,7 @@ describe('legacy lines in the character records', () => {
         await Promise.all(pages.map((page) => page.persistence.flush()));
 
         // Nothing went into a shared record.
-        expect(shared.db[PUBLIC]).toBeUndefined();
+        expect(publicKeys()).toEqual([]);
         expect(shared.db[guildKey('g1')]).toBeUndefined();
         expect(shared.db[guildKey('g2')]).toBeUndefined();
         ids.forEach((id, i) => {
@@ -624,8 +628,8 @@ describe('legacy lines in the character records', () => {
         bob.persistence.record(TRADE, line('Tom', 'wtb shield', 3));
         await bob.persistence.flush();
 
-        expect(shared.db[PUBLIC]).toBeDefined();
-        expect(stored(PUBLIC, TRADE)).toEqual(['wtb shield']);
+        expect(shared.db[TRADE_KEY]).toBeDefined();
+        expect(stored(pub(TRADE), TRADE)).toEqual(['wtb shield']);
         expect(texts(bob.persistence.messagesFor(TRADE))).toEqual(['wtb shield']);
         expect(texts(ada.persistence.messagesFor(TRADE))).toEqual(['wts sword', 'private whisper']);
     });
@@ -701,7 +705,7 @@ describe('legacy lines in the character records', () => {
         await second.persistence.flush();
 
         expect(texts(snapshot[GLOBAL])).toEqual(['one', 'two']);
-        expect(shared.db[PUBLIC]).toBeUndefined();
+        expect(publicKeys()).toEqual([]);
         expect(shared.db[ownKey('101')].tabs[GLOBAL]).toBeUndefined();
         expect(texts(shared.db[ownKey('101')].legacy[GLOBAL])).toEqual(['one', 'two']);
 
@@ -779,7 +783,7 @@ describe('legacy lines in the character records', () => {
         for (let i = 3; i < 6; i += 1) ada.persistence.record(GLOBAL, line('Zed', `new ${i}`, 20 + i));
         await ada.persistence.flush();
         expect(shared.db[ownKey('101')].legacy).toBeUndefined();
-        expect(stored(PUBLIC, GLOBAL)).toEqual(['new 0', 'new 1', 'new 2', 'new 3', 'new 4', 'new 5']);
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['new 0', 'new 1', 'new 2', 'new 3', 'new 4', 'new 5']);
     });
 });
 
@@ -849,7 +853,7 @@ describe('one game tab switching characters in place', () => {
         for (const html of backlog) page.persistence.record(GLOBAL, html);
         await page.persistence.flush();
 
-        expect(stored(PUBLIC, GLOBAL)).toEqual(['a', 'b', 'c']);
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['a', 'b', 'c']);
     });
 
     test('a guild change mid-session writes the old guild’s lines to the old guild only', async () => {

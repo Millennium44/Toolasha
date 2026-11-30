@@ -97,8 +97,11 @@ vi.mock('../../utils/profile-command.js', () => ({
 }));
 
 import chatHistoryExtender from './chat-history-extender.js';
-import chatHistoryPersistence, { PUBLIC_RECORD_KEY } from './chat-history-persistence.js';
+import chatHistoryPersistence, { publicRecordKey } from './chat-history-persistence.js';
 import { parseWireTime } from './chat-wire-line.js';
+
+/** Trade's own record: each public channel has one. */
+const TRADE_KEY = publicRecordKey('/chat_channel_types/trade');
 
 const TRADE_CHAN = '/chat_channel_types/trade';
 const TRADE = `tab2:ch:${TRADE_CHAN}`;
@@ -261,7 +264,7 @@ describe('blocked senders', () => {
         wsHandlers.chat_message_received({ message: from(5, 5, 'Pest', 777) });
         await chatHistoryPersistence.flush(true);
 
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['1', '3', '5']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['1', '3', '5']);
     });
 
     test('the backlog of a later login is judged by that login, not an earlier block list', async () => {
@@ -274,7 +277,7 @@ describe('blocked senders', () => {
         );
         await chatHistoryPersistence.flush(true);
 
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['10']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['10']);
     });
 
     describe('a shared public tab restored by two characters', () => {
@@ -283,7 +286,7 @@ describe('blocked senders', () => {
         const pestMarkup = rendered(from(22, -10, 'Pest', 777)).outerHTML;
         const friendMarkup = rendered(from(23, -5, 'Friend', 800)).outerHTML;
         const seed = () => {
-            db.settings[PUBLIC_RECORD_KEY] = {
+            db.settings[TRADE_KEY] = {
                 v: 1,
                 savedAt: 1,
                 tabs: { [TRADE]: [pestMarkup, friendMarkup] },
@@ -302,7 +305,7 @@ describe('blocked senders', () => {
             expect(shown(container).join('|')).toContain('from Friend 21');
             expect(shown(container).join('|')).toContain('from Friend 23');
             await chatHistoryPersistence.flush(true);
-            const record = JSON.stringify(db.settings[PUBLIC_RECORD_KEY]);
+            const record = JSON.stringify(db.settings[TRADE_KEY]);
             expect(record).toContain('from Pest 20');
             expect(record).toContain('from Pest 22');
 

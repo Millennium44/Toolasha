@@ -100,7 +100,10 @@ vi.mock('../../utils/profile-command.js', () => ({
 }));
 
 import chatHistoryExtender, { liveBoundary, tabKeyForChannel } from './chat-history-extender.js';
-import chatHistoryPersistence, { CHAT_HISTORY_KEY_BASE, PUBLIC_RECORD_KEY } from './chat-history-persistence.js';
+import chatHistoryPersistence, { CHAT_HISTORY_KEY_BASE, publicRecordKey } from './chat-history-persistence.js';
+
+/** Trade's own record: each public channel has one. */
+const TRADE_KEY = publicRecordKey('/chat_channel_types/trade');
 
 const STORAGE_KEY = `${CHAT_HISTORY_KEY_BASE}_char1`;
 
@@ -871,7 +874,7 @@ describe('chat-history-extender: message identity and deletion', () => {
     });
 
     test('a shared tab bounds a line evicted during the restore read at its last stored copy', async () => {
-        const text = await restoreAroundAnEvictedRepeat('/chat_channel_types/trade', PUBLIC_RECORD_KEY);
+        const text = await restoreAroundAnEvictedRepeat('/chat_channel_types/trade', TRADE_KEY);
         expect(text).toContain('between one');
         expect(text).toContain('between two');
     });

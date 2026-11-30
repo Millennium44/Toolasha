@@ -106,10 +106,12 @@ import chatHistoryPersistence, {
     MAX_TOTAL_CHARS,
     applyCaps,
     mergeSharedRecord,
-    PUBLIC_RECORD_KEY,
-    WIRE_FLOOR_PER_TAB,
+    publicRecordKey,
 } from './chat-history-persistence.js';
 import { parseWireTime, WIRE_LINE_PREFIX, wireEntryFrom, wireLineFrom } from './chat-wire-line.js';
+
+/** Trade's own record: each public channel has one. */
+const TRADE_KEY = publicRecordKey('/chat_channel_types/trade');
 
 const BASE = 'toolasha_local_chatHistory';
 const ownKey = (id) => `${BASE}_${id}`;
@@ -285,18 +287,18 @@ describe('lines no pane rendered', () => {
         );
         expect(await chatHistoryPersistence.flush(true)).toBe(true);
 
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['2647597']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['2647597']);
         expect(wireIds(guildRecordKey('g1'), GUILD)).toEqual(['2651258']);
         expect(wireIds(ownKey('101'), PARTY)).toEqual(['9100001']);
         // Party stays the character's; the whisper is never kept from the socket at all.
-        expect(JSON.stringify(db.settings[PUBLIC_RECORD_KEY])).not.toContain('9100001');
+        expect(JSON.stringify(db.settings[TRADE_KEY])).not.toContain('9100001');
         expect(JSON.stringify(db.settings[guildRecordKey('g1')])).not.toContain('9100001');
         expect(JSON.stringify(db.settings)).not.toContain('whisper secret words');
         expect(JSON.stringify(db.settings)).not.toContain('9200001');
     });
 
     test('an older build reading the record finds only markup in tabs', async () => {
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[TRADE_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: { [TRADE]: [rendered(tradeAt(1, -30)).outerHTML] },
@@ -305,7 +307,7 @@ describe('lines no pane rendered', () => {
         await startSession(loginData({ chatHistoryByChannelMap: { trade: [TRADE_ENTRY] } }));
         await chatHistoryPersistence.flush(true);
 
-        const record = db.settings[PUBLIC_RECORD_KEY];
+        const record = db.settings[TRADE_KEY];
         expect(record.v).toBe(1);
         for (const list of Object.values(record.tabs)) {
             for (const html of list) {
@@ -325,7 +327,7 @@ describe('lines no pane rendered', () => {
         wsHandlers.chat_message_received({ type: 'chat_message_received', message: WHISPER_ENTRY });
         await chatHistoryPersistence.flush(true);
 
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['2647597']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['2647597']);
         expect(wireIds(ownKey('101'), PARTY)).toEqual(['9100001']);
         expect(JSON.stringify(db.settings)).not.toContain('9200001');
     });
@@ -342,13 +344,13 @@ describe('lines no pane rendered', () => {
         } finally {
             dm.staleSocket = null;
         }
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['2647597']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['2647597']);
         expect(JSON.stringify(db.settings)).not.toContain('9100001');
     });
 
     test('a short backlog adds to the history already on disk, in send order', async () => {
         const older = rendered(tradeAt(1, -60)).outerHTML;
-        db.settings[PUBLIC_RECORD_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: [older] }, live: {} };
+        db.settings[TRADE_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: [older] }, live: {} };
         // Older than the stored line, never rendered: lands before it
         await startSession(loginData({ chatHistoryByChannelMap: { trade: [tradeAt(5, -90), tradeAt(6, -10)] } }));
         await chatHistoryPersistence.flush(true);
@@ -358,18 +360,18 @@ describe('lines no pane rendered', () => {
         expect(lines[0].startsWith(WIRE_LINE_PREFIX)).toBe(true);
         expect(lines[1]).toBe(older);
         expect(lines[2].startsWith(WIRE_LINE_PREFIX)).toBe(true);
-        expect(tabsOf(PUBLIC_RECORD_KEY, TRADE)).toEqual([older]);
+        expect(tabsOf(TRADE_KEY, TRADE)).toEqual([older]);
     });
 
     test('a line already stored as markup takes the backlog id instead of a second copy', async () => {
         const stored = rendered(TRADE_ENTRY).outerHTML;
-        db.settings[PUBLIC_RECORD_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: [stored] }, live: {} };
+        db.settings[TRADE_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: [stored] }, live: {} };
         await startSession(loginData({ chatHistoryByChannelMap: { trade: [TRADE_ENTRY] } }));
         await chatHistoryPersistence.flush(true);
 
-        expect(wireOf(PUBLIC_RECORD_KEY, TRADE)).toEqual([]);
-        const [markup] = tabsOf(PUBLIC_RECORD_KEY, TRADE);
-        expect(tabsOf(PUBLIC_RECORD_KEY, TRADE)).toHaveLength(1);
+        expect(wireOf(TRADE_KEY, TRADE)).toEqual([]);
+        const [markup] = tabsOf(TRADE_KEY, TRADE);
+        expect(tabsOf(TRADE_KEY, TRADE)).toHaveLength(1);
         expect(markup).toContain('data-mwi-msg-id="2647597"');
     });
 
@@ -383,7 +385,7 @@ describe('lines no pane rendered', () => {
             const unseen = tradeAt(10, -120, 'nobody saw this');
             const shown = tradeAt(11, -5, 'on screen');
             // Last session's socket lines; the pane now shows the second one, rendered, from the new backlog.
-            db.settings[PUBLIC_RECORD_KEY] = {
+            db.settings[TRADE_KEY] = {
                 v: 1,
                 savedAt: 1,
                 tabs: {},
@@ -413,8 +415,8 @@ describe('lines no pane rendered', () => {
             expect(buffered[0].querySelector('[data-mwi-restored-sender]').dataset.mwiRestoredSender).toBe('Seller');
 
             await chatHistoryPersistence.flush(true);
-            expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['10']);
-            const markup = tabsOf(PUBLIC_RECORD_KEY, TRADE);
+            expect(wireIds(TRADE_KEY, TRADE)).toEqual(['10']);
+            const markup = tabsOf(TRADE_KEY, TRADE);
             expect(markup).toHaveLength(1);
             expect(markup[0]).toContain('data-mwi-msg-id="11"');
             expect(container.querySelector('.ChatMessage_chatMessage__xyz').dataset.mwiMsgId).toBe('11');
@@ -440,8 +442,8 @@ describe('lines no pane rendered', () => {
 
             expect(bufferLines(container).map((el) => el.dataset.mwiMsgId)).toEqual(['20']);
             await chatHistoryPersistence.flush(true);
-            expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['20']);
-            expect(tabsOf(PUBLIC_RECORD_KEY, TRADE)[0]).toContain('data-mwi-msg-id="21"');
+            expect(wireIds(TRADE_KEY, TRADE)).toEqual(['20']);
+            expect(tabsOf(TRADE_KEY, TRADE)[0]).toContain('data-mwi-msg-id="21"');
         }
     );
 
@@ -452,12 +454,12 @@ describe('lines no pane rendered', () => {
         });
         await chatHistoryPersistence.flush(true);
 
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['30']);
-        expect(db.settings[PUBLIC_RECORD_KEY].deleted).toContain('2647597');
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['30']);
+        expect(db.settings[TRADE_KEY].deleted).toContain('2647597');
         // Received again (a reconnect's backlog), it does not come back.
         wsHandlers.init_character_data(loginData({ chatHistoryByChannelMap: { trade: [TRADE_ENTRY] } }));
         await chatHistoryPersistence.flush(true);
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['30']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['30']);
     });
 
     test("another character's backlog, and lines during a switch, are refused", async () => {
@@ -472,7 +474,7 @@ describe('lines no pane rendered', () => {
         expect(JSON.stringify(db.settings)).not.toContain('9100001');
         expect(JSON.stringify(db.settings)).not.toContain('"40"');
         // The same path, for this character and outside a switch, does record.
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['41']);
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['41']);
     });
 
     test('on the open tab, the socket copy and the rendered copy are one line', async () => {
@@ -484,9 +486,9 @@ describe('lines no pane rendered', () => {
         await settle();
         await chatHistoryPersistence.flush(true);
 
-        expect(wireOf(PUBLIC_RECORD_KEY, TRADE)).toEqual([]);
-        expect(tabsOf(PUBLIC_RECORD_KEY, TRADE)).toHaveLength(1);
-        expect(tabsOf(PUBLIC_RECORD_KEY, TRADE)[0]).toContain('data-mwi-msg-id="70"');
+        expect(wireOf(TRADE_KEY, TRADE)).toEqual([]);
+        expect(tabsOf(TRADE_KEY, TRADE)).toHaveLength(1);
+        expect(tabsOf(TRADE_KEY, TRADE)[0]).toContain('data-mwi-msg-id="70"');
         expect(bufferLines(container)).toHaveLength(0);
     });
 
@@ -548,8 +550,8 @@ describe('lines no pane rendered', () => {
         wsHandlers.chat_message_received({ message: { ...tradeAt(50, 1), sName: 'Pest', cId: 778 } });
         await chatHistoryPersistence.flush(true);
 
-        expect(wireIds(PUBLIC_RECORD_KEY, TRADE)).toEqual(['2647597']);
-        expect(JSON.stringify(db.settings[PUBLIC_RECORD_KEY])).not.toContain('9100001');
+        expect(wireIds(TRADE_KEY, TRADE)).toEqual(['2647597']);
+        expect(JSON.stringify(db.settings[TRADE_KEY])).not.toContain('9100001');
     });
 
     test('socket lines are held to the per-tab cap, oldest first', async () => {
@@ -557,7 +559,7 @@ describe('lines no pane rendered', () => {
         await startSession(loginData({ chatHistoryByChannelMap: { trade: many } }));
         await chatHistoryPersistence.flush(true);
 
-        const ids = wireIds(PUBLIC_RECORD_KEY, TRADE);
+        const ids = wireIds(TRADE_KEY, TRADE);
         // 150 older lines plus the 200 a tab whose live count is unknown is allowed.
         expect(ids).toHaveLength(350);
         expect(ids[ids.length - 1]).toBe('1399');
@@ -583,7 +585,7 @@ describe('lines no pane rendered', () => {
             at,
         });
         // The older backlog line was appended after the newer markup, and saved there.
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[TRADE_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: { [TRADE]: [rendered(stored).outerHTML] },
@@ -633,7 +635,7 @@ describe('lines no pane rendered', () => {
         const stored = tradeAt(81, -50, 'seen last session');
         const newer = tradeAt(82, -10, 'newest');
         const storedMarkup = rendered(stored).outerHTML;
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[TRADE_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: { [TRADE]: [storedMarkup] },
@@ -662,17 +664,19 @@ describe('lines no pane rendered', () => {
         expect(bufferLines(container).map((el) => el.dataset.mwiMsgId)).toEqual(['80']);
         await chatHistoryPersistence.flush(true);
         // Written back with its place, ahead of both rendered lines.
-        expect(wireOf(PUBLIC_RECORD_KEY, TRADE)).toEqual([expect.objectContaining({ id: '80', at: 0 })]);
+        expect(wireOf(TRADE_KEY, TRADE)).toEqual([expect.objectContaining({ id: '80', at: 0 })]);
     });
 
     test('a backlog map keyed by full channel hrids is read the same', async () => {
         const general = { ...tradeAt(90, 1), chan: '/chat_channel_types/general' };
         await startSession(loginData({ chatHistoryByChannelMap: { '/chat_channel_types/general': [general] } }));
         await chatHistoryPersistence.flush(true);
-        expect(wireIds(PUBLIC_RECORD_KEY, 'tab2:ch:/chat_channel_types/general')).toEqual(['90']);
+        expect(wireIds(publicRecordKey('/chat_channel_types/general'), 'tab2:ch:/chat_channel_types/general')).toEqual([
+            '90',
+        ]);
     });
 
-    test('a full public record gives up socket lines first, but never empties a tab nobody opened', async () => {
+    test('each public channel has its own budget: unopened channels and Trade take nothing from each other', async () => {
         // Trade, the tab the player reads, near the whole budget on its own; long lines, as guild lines with
         // icons and badges are.
         const padding = 'x'.repeat(2700);
@@ -683,7 +687,7 @@ describe('lines no pane rendered', () => {
         const size = markup.reduce((sum, html) => sum + html.length, 0);
         expect(size).toBeLessThan(MAX_TOTAL_CHARS);
         expect(size).toBeGreaterThan(MAX_TOTAL_CHARS - 100000);
-        db.settings[PUBLIC_RECORD_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: markup }, live: { [TRADE]: 200 } };
+        db.settings[TRADE_KEY] = { v: 1, savedAt: 1, tabs: { [TRADE]: markup }, live: { [TRADE]: 200 } };
         // Seven channels nobody opened, a full backlog each.
         const channels = ['general', 'beginner', 'recruit', 'ironcow', 'chinese', 'english', 'russian'];
         const byChannel = Object.fromEntries(
@@ -698,16 +702,14 @@ describe('lines no pane rendered', () => {
         await startSession(loginData({ chatHistoryByChannelMap: byChannel }));
         await chatHistoryPersistence.flush(true);
 
-        // Every unopened channel keeps its floor of newest lines...
+        // Every unopened channel keeps its whole backlog, in a record of its own...
         for (const name of channels) {
-            const ids = wireIds(PUBLIC_RECORD_KEY, `tab2:ch:/chat_channel_types/${name}`);
-            expect(ids.length).toBe(WIRE_FLOOR_PER_TAB);
+            const ids = wireIds(publicRecordKey(`/chat_channel_types/${name}`), `tab2:ch:/chat_channel_types/${name}`);
+            expect(ids.length).toBe(100);
             expect(ids[ids.length - 1]).toBe(String(70000 + channels.indexOf(name) * 1000 + 99));
         }
-        // ...and Trade gives up only its oldest lines, after the socket lines were down to their floors.
-        const kept = tabsOf(PUBLIC_RECORD_KEY, TRADE);
-        expect(kept.length).toBeGreaterThan(300);
-        expect(kept).toEqual(markup.slice(markup.length - kept.length));
+        // ...and Trade, in its own record, gives up nothing to them.
+        expect(tabsOf(TRADE_KEY, TRADE)).toEqual(markup);
     });
 
     test('a character record over its budget gives up legacy markup before current socket lines', async () => {
@@ -881,7 +883,7 @@ describe('lines no pane rendered', () => {
     });
 
     test('a stored data line under another channel is not read back', async () => {
-        db.settings[PUBLIC_RECORD_KEY] = {
+        db.settings[TRADE_KEY] = {
             v: 1,
             savedAt: 1,
             tabs: {},
