@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Unreadable sync records can no longer spread old settings
+
+Sync now stops when it cannot read one of its own records instead of treating it as empty, and a settings save that cannot read what is stored waits and retries rather than writing one tab's older copy over another's newer change. The damaged-record notice stays until read and says what Unlink gist costs.
+
 ### Saved chat history is smaller and sturdier
 
 Public chat is saved as one record per channel instead of one large shared record, only one open tab writes each shared record, and lines are stored as compact data where possible while keeping the sender's chat icons and name color. Size limits come down gradually, so updating trims no existing history.
