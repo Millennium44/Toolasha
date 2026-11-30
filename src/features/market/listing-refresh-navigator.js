@@ -20,6 +20,23 @@ const LISTING_COUNT_SEL = '[class*="MarketplacePanel_listingCount"]';
 const TABLE_SEL = '[class*="MarketplacePanel_myListingsTable"]';
 const BTN_CLASS = 'Button_button__1Fe9z Button_small__3fqC7';
 
+/**
+ * Whether a batch of mutations added the listing count area, or something inside it.
+ * @param {MutationRecord[]} mutations - Observer batch
+ * @returns {boolean}
+ */
+function mutationsTouchListingCount(mutations) {
+    for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+            if (node.nodeType !== Node.ELEMENT_NODE) continue;
+            if (node.closest?.(LISTING_COUNT_SEL) || node.querySelector?.(LISTING_COUNT_SEL)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 class ListingRefreshNavigator {
     constructor() {
         this.isInitialized = false;
@@ -73,10 +90,18 @@ class ListingRefreshNavigator {
         };
 
         if (!this.watcher) {
-            this.watcher = createMutationWatcher(document.body, ensureButton, {
-                childList: true,
-                subtree: true,
-            });
+            // Only a change that adds the listing count area can bring the button back
+            this.watcher = createMutationWatcher(
+                document.body,
+                (mutations) => {
+                    if (!mutationsTouchListingCount(mutations)) return;
+                    ensureButton();
+                },
+                {
+                    childList: true,
+                    subtree: true,
+                }
+            );
         }
 
         ensureButton();

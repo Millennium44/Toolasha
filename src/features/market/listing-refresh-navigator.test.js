@@ -166,3 +166,45 @@ describe('endSession', () => {
         expect(refreshNavigator.getSessionProgress()).toBeNull();
     });
 });
+
+describe('watcher filtering', () => {
+    /** Let the MutationObserver deliver its batch. */
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('adds the button when the listing count area is added', async () => {
+        document.body.innerHTML = '';
+        await flush();
+        expect(refreshButton()).toBeUndefined();
+
+        document.body.innerHTML =
+            '<div class="MarketplacePanel_listingCount__abc"><button>Upgrade Capacity</button></div>';
+        await flush();
+
+        expect(refreshButton()).toBeDefined();
+    });
+
+    test('adds the button back when only a child of the count area is re-rendered', async () => {
+        refreshButton().remove();
+        refreshNavigator.refreshBtn = null;
+        const area = document.querySelector('[class*="MarketplacePanel_listingCount"]');
+
+        area.appendChild(document.createElement('span'));
+        await flush();
+
+        expect(refreshButton()).toBeDefined();
+    });
+
+    test('does not search the page for unrelated mutations', async () => {
+        await flush();
+        const search = vi.spyOn(document, 'querySelector');
+
+        document.body.appendChild(document.createElement('div')).innerHTML = '<span class="Item_item__a">x</span>';
+        await flush();
+
+        expect(search).not.toHaveBeenCalled();
+    });
+});
