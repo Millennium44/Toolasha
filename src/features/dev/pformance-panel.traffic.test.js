@@ -234,6 +234,31 @@ describe('the exported report', () => {
         expect(json.errors.entries).toBeNull();
     });
 
+    test('carries the sync summary from the ui bundle, or says it is unavailable', async () => {
+        window.Toolasha.UI = {
+            syncDiagnostics: async () => ({
+                available: true,
+                enabled: true,
+                isLeader: false,
+                mergeHeld: true,
+                unapplied: false,
+                lastOkPush: null,
+                lastOkPull: null,
+                trace: [],
+            }),
+        };
+        pformancePanel.initialize();
+        pformancePanel.show();
+        let { text, json } = await saved();
+        expect(text).toContain('this tab does not lead');
+        expect(json.sync.mergeHeld).toBe(true);
+
+        download.mockClear();
+        delete window.Toolasha.UI;
+        ({ text, json } = await saved());
+        expect(json.sync).toEqual({ available: false, reason: 'sync diagnostics are not available' });
+    });
+
     test('carries timer counters, and says the extras are off when they are', async () => {
         pformancePanel.initialize();
         pformancePanel.show();

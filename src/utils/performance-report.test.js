@@ -561,3 +561,56 @@ describe('the script errors in the report', () => {
         expect(both).toContain('<token>');
     });
 });
+
+describe('the sync state in the report', () => {
+    const sync = {
+        available: true,
+        enabled: true,
+        isLeader: true,
+        mergeHeld: false,
+        unapplied: null,
+        lastOkPush: null,
+        lastOkPull: '2026-11-30T09:03:00.000Z',
+        trace: [
+            { at: '2026-11-30T09:01:00.000Z', event: 'push', ok: false, reason: 'store-unreadable', isLeader: true },
+            { at: '2026-11-30T09:02:00.000Z', event: 'push', ok: false, reason: 'store-unreadable', isLeader: true },
+        ],
+    };
+
+    test('text names the leader, the markers, the last good push and the repeated failure', () => {
+        const text = formatReport({ sync });
+
+        expect(text).toContain('Cross-device sync');
+        expect(text).toContain('this tab leads');
+        expect(text).toContain('Merge held: not set; unapplied remote changes: unreadable');
+        expect(text).toContain('Last good push: none this session');
+        expect(text).toContain('push: store-unreadable x2');
+        expect(text).toContain('09:02:00  push FAILED (store-unreadable) [leader]');
+    });
+
+    test('JSON carries the same summary, and a token in a reason is scrubbed', () => {
+        const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+        const dirty = {
+            ...sync,
+            trace: [
+                {
+                    at: 'x',
+                    event: 'push',
+                    ok: false,
+                    reason: `GET https://api.github.com/gists/a?access_token=${token}`,
+                },
+            ],
+        };
+        const out = JSON.stringify(reportData({ sync: dirty })) + formatReport({ sync: dirty });
+
+        expect(reportData({ sync }).sync.lastOkPull).toBe(sync.lastOkPull);
+        expect(out).not.toContain('ghp_');
+        expect(out).not.toContain('access_token');
+    });
+
+    test('says so in one line when the summary is unavailable, and omits the section when none was collected', () => {
+        expect(formatReport({ sync: { available: false, reason: 'nope' } })).toContain('Not available: nope');
+        expect(formatReport({})).not.toContain('Cross-device sync');
+        expect(reportData({})).not.toHaveProperty('sync');
+    });
+});

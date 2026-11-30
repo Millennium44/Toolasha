@@ -656,3 +656,11 @@ export function pformancePanel() {
 export function guildTrialScoreboard() {
     return toolashaRoot()?.guildTrialScoreboard || null;
 }
+
+/**
+ * The sync summary the performance export carries (`getSyncDiagnostics`), owned by the ui bundle.
+ * @returns {function(): Promise<Object>|null} The reader, or null when the ui bundle is absent
+ */
+export function syncDiagnostics() {
+    return toolashaRoot()?.UI?.syncDiagnostics || null;
+}

@@ -333,6 +333,75 @@ function errorLines(errors) {
     return lines;
 }
 
+const SYNC_UNAVAILABLE = 'sync diagnostics are not available in this context';
+
+/** @param {boolean|null} flag - A marker @returns {string} */
+const flagText = (flag) => (flag === null || flag === undefined ? 'unreadable' : flag ? 'set' : 'not set');
+
+/**
+ * The sync summary with every free-text field scrubbed, or null when the caller collected none.
+ * @param {Object|null} sync - From the panel
+ * @returns {Object|null}
+ */
+function safeSync(sync) {
+    if (!sync) return null;
+    if (sync.available === false) return { available: false, reason: scrubErrorText(sync.reason || SYNC_UNAVAILABLE) };
+    return {
+        available: true,
+        enabled: Boolean(sync.enabled),
+        isLeader: Boolean(sync.isLeader),
+        mergeHeld: sync.mergeHeld ?? null,
+        unapplied: sync.unapplied ?? null,
+        lastOkPush: sync.lastOkPush ?? null,
+        lastOkPull: sync.lastOkPull ?? null,
+        trace: (sync.trace || []).map((event) => ({
+            at: event.at ?? null,
+            event: scrubErrorText(event.event),
+            ok: event.ok ?? null,
+            reason: event.reason == null ? null : scrubErrorText(event.reason),
+            isLeader: event.isLeader ?? null,
+        })),
+    };
+}
+
+/**
+ * The sync section as text.
+ * @param {Object|null} sync - Output of `safeSync`
+ * @returns {string[]} Lines, empty when none was collected
+ */
+function syncLines(sync) {
+    if (!sync) return [];
+    const lines = titled('Cross-device sync');
+    if (!sync.available) {
+        lines.push(`Not available: ${sync.reason}`);
+        lines.push('');
+        return lines;
+    }
+    lines.push(`Sync ${sync.enabled ? 'on' : 'off'}; this tab ${sync.isLeader ? 'leads' : 'does not lead'}`);
+    lines.push(`Merge held: ${flagText(sync.mergeHeld)}; unapplied remote changes: ${flagText(sync.unapplied)}`);
+    lines.push(
+        `Last good push: ${sync.lastOkPush || 'none this session'}; last good pull: ${sync.lastOkPull || 'none this session'}`
+    );
+    const failing = sync.trace.filter((event) => event.ok === false);
+    if (failing.length) {
+        const reasons = new Map();
+        for (const event of failing) {
+            const key = `${event.event}: ${event.reason ?? 'no reason'}`;
+            reasons.set(key, (reasons.get(key) || 0) + 1);
+        }
+        lines.push(`Failures in this trace: ${[...reasons].map(([key, n]) => `${key} x${n}`).join(', ')}`);
+    }
+    for (const event of sync.trace) {
+        const time = event.at ? String(event.at).slice(11, 19) : '--:--:--';
+        const outcome = event.ok === null ? '' : event.ok ? ' ok' : ' FAILED';
+        lines.push(
+            `${time}  ${event.event}${outcome}${event.reason ? ` (${event.reason})` : ''}${event.isLeader ? ' [leader]' : ''}`
+        );
+    }
+    lines.push('');
+    return lines;
+}
+
 /** @param {string} title - Section title @returns {string[]} The title line and a rule */
 function titled(title) {
     return [title, '-'.repeat(60)];
@@ -443,7 +512,7 @@ function extraLines(extras) {
  * it for anyone who wants to sort it.
  *
  * @param {Object} data - `{ marks, snapshots, spans, stats, stalls, worstStallMs, panelDelays,
- *   timerCounters, leak, traffic, tabs, errors, environment }`
+ *   timerCounters, leak, traffic, tabs, errors, sync, environment }`
  * @returns {string}
  */
 export function formatReport({
@@ -459,6 +528,7 @@ export function formatReport({
     traffic = null,
     tabs = null,
     errors = null,
+    sync = null,
     environment = {},
 } = {}) {
     const lines = [];
@@ -608,6 +678,7 @@ export function formatReport({
     }
 
     lines.push(...errorLines(safeErrors(errors)));
+    lines.push(...syncLines(safeSync(sync)));
 
     if (wantsExtras) lines.push(...extraLines(extraSections({ timerCounters, leak, traffic, tabs })));
 
@@ -633,6 +704,7 @@ export function reportData({
     traffic = null,
     tabs = null,
     errors = null,
+    sync = null,
     environment = {},
 } = {}) {
     return {
@@ -640,6 +712,7 @@ export function reportData({
         ...(timerCounters || leak || traffic || tabs ? extraSections({ timerCounters, leak, traffic, tabs }) : {}),
         stalls,
         ...(errors ? { errors: safeErrors(errors) } : {}),
+        ...(sync ? { sync: safeSync(sync) } : {}),
         panelDelays,
         worstStallMs,
         marks: [...marks].sort((a, b) => a.at - b.at),

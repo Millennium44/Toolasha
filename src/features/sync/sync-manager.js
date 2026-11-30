@@ -44,6 +44,7 @@ import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import { GAME } from '../../utils/selectors.js';
 import storage from '../../core/storage.js';
+import { summarizeSync } from './sync-diagnostics.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { showToast } from '../../utils/toast.js';
 import { askChoice } from '../../utils/choice-dialog.js';
@@ -256,6 +257,19 @@ function traceSync(event, detail = {}) {
  */
 export function getSyncTrace() {
     return syncTrace.map((entry) => ({ ...entry }));
+}
+
+/**
+ * The performance export's view of sync: recent trace, leadership, held-back markers, last good push and pull.
+ * @returns {Promise<Object>} See `summarizeSync`
+ */
+export async function getSyncDiagnostics() {
+    return summarizeSync({
+        trace: syncTrace,
+        isLeader: syncManager.isLeader,
+        enabled: config.getSetting('sync_enabled', false),
+        readKey: (key) => storage.tryGet(key, STORE),
+    });
 }
 
 export const AUTO_PUSH_INTERVAL_MS = 15 * 60 * 1000;

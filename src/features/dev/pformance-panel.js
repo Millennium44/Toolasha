@@ -14,6 +14,7 @@ import { downloadFile } from '../../utils/csv-export.js';
 import {
     performanceMonitor,
     errorLog,
+    syncDiagnostics,
     scriptBuildLabel,
     dataManager as bridgedDataManager,
 } from '../../utils/bundle-bridge.js';
@@ -50,6 +51,20 @@ function collectErrors() {
         return { entries: log.getEntries() || [], reason: null };
     } catch (error) {
         return { entries: null, reason: `the error log could not be read (${error?.message || error})` };
+    }
+}
+
+/**
+ * The sync summary for the export, or why there is none to give.
+ * @returns {Promise<Object>} Never throws
+ */
+async function collectSync() {
+    try {
+        const read = syncDiagnostics();
+        if (typeof read !== 'function') return { available: false, reason: 'sync diagnostics are not available' };
+        return await read();
+    } catch (error) {
+        return { available: false, reason: `sync diagnostics could not be read (${error?.message || error})` };
     }
 }
 
@@ -1248,6 +1263,7 @@ class PFormancePanel {
             timerCounters: pm.timerCounters ? { ...pm.timerCounters } : null,
             ...this._collectExtras(pm),
             errors: collectErrors(),
+            sync: await collectSync(),
             environment: {
                 script: scriptBuildLabel() || 'unknown',
                 cores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 'unknown',
