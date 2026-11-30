@@ -57,6 +57,7 @@ import { clampToBand } from '../../utils/market-values.js';
 import { itemLabel } from '../../utils/overlay-format.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME } from '../../utils/selectors.js';
+import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
 /** Master switch for the panel */
@@ -457,6 +458,8 @@ function drawGroup(body, drawn, hiddenRows, showHidden, options, probable) {
 
     body.appendChild(table);
 }
+
+const TAB_WATCH_SEL = `[role="tablist"], ${GAME.MARKETPLACE_PANEL}`;
 
 class OverbidPanel {
     constructor() {
@@ -901,7 +904,15 @@ class OverbidPanel {
             this.openButtons.add(tab);
         };
 
-        const unwatch = createMutationWatcher(document.body, ensure, { childList: true, subtree: true });
+        // ensure() searches for the visible tab strip, so only wake for a change to a tab strip, or to the
+        // marketplace itself (a strip that was mounted hidden shows up through its own content changing)
+        const unwatch = createMutationWatcher(
+            document.body,
+            (mutations) => {
+                if (mutationsTouchSelector(mutations, TAB_WATCH_SEL)) ensure();
+            },
+            { childList: true, subtree: true }
+        );
         this.cleanup.registerCleanup(() => {
             unwatch();
             for (const injected of this.openButtons) injected.remove();

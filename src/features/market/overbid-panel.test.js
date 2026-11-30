@@ -12,6 +12,7 @@ const hoisted = vi.hoisted(() => ({
     pooled: false,
     inFlight: false,
     tabs: null,
+    tabLookups: 0,
     settingCallbacks: {},
     mooket: new Map(),
     refresh: vi.fn(async () => {}),
@@ -93,7 +94,10 @@ vi.mock('../notifications/market-undercut-alerts.js', () => ({
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     navigateToMarketplace: hoisted.navigate,
-    visibleTabsContainer: () => hoisted.tabs,
+    visibleTabsContainer: () => {
+        hoisted.tabLookups += 1;
+        return hoisted.tabs;
+    },
     insertTabInOrder: (container, tab) => container.appendChild(tab),
 }));
 vi.mock('../../utils/panel-geometry.js', () => ({
@@ -1086,6 +1090,8 @@ describe('panel', () => {
     describe('the Overbid tab', () => {
         function strip() {
             const container = document.createElement('div');
+            // The game's tab strips carry this role, which is what the panel's watcher keys on
+            container.setAttribute('role', 'tablist');
             const native = document.createElement('button');
             native.setAttribute('role', 'tab');
             native.innerHTML = '<span class="TabsComponent_badge__x">My Listings</span>';
@@ -1105,6 +1111,55 @@ describe('panel', () => {
             expect(tab(container)).not.toBeNull();
             expect(tab(container).textContent).toBe('Overbid');
             expect(container.querySelectorAll('[data-mwi-overbid-tab="true"]')).toHaveLength(1);
+        });
+
+        describe('watcher filtering', () => {
+            const flush = () => vi.advanceTimersByTimeAsync(0);
+
+            /** A strip marked the way the game marks it, so the watcher's filter recognizes it. */
+            function tablistStrip() {
+                const container = strip();
+                container.setAttribute('role', 'tablist');
+                return container;
+            }
+
+            it('adds the tab when the tab strip is drawn after the panel started', async () => {
+                const container = document.createElement('div');
+                container.setAttribute('role', 'tablist');
+                container.innerHTML =
+                    '<button role="tab"><span class="TabsComponent_badge__x">My Listings</span></button>';
+                hoisted.tabs = container;
+
+                document.body.appendChild(container);
+                await flush();
+
+                expect(tab(container)).not.toBeNull();
+            });
+
+            it('adds the tab back when the strip re-renders its tabs', async () => {
+                const container = tablistStrip();
+                await overbidPanel.disable();
+                await overbidPanel.initialize();
+                tab(container).remove();
+
+                container.appendChild(document.createElement('span'));
+                await flush();
+
+                expect(tab(container)).not.toBeNull();
+            });
+
+            it('does not look for the strip on an unrelated change', async () => {
+                tablistStrip();
+                await overbidPanel.disable();
+                await overbidPanel.initialize();
+                hoisted.tabLookups = 0;
+
+                document.body.appendChild(document.createElement('div')).innerHTML =
+                    '<span class="Chat_message__a">x</span>';
+                await flush();
+
+                expect(hoisted.tabLookups).toBe(0);
+            });
         });
 
         it('opens the table with a nothing-beaten line, and is not a dismissal', async () => {
