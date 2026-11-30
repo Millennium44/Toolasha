@@ -4,6 +4,7 @@
  */
 
 import domObserver from '../core/dom-observer.js';
+import performanceMonitor from './performance-monitor.js';
 
 /**
  * Create a singleton observer that automatically prevents duplicate processing
@@ -130,6 +131,8 @@ export function createTrackedObserver(name, classNames, handler, options = {}) {
  * @param {Element} element - Element to observe
  * @param {Function} callback - Callback function (receives mutations, observer)
  * @param {Object} options - MutationObserver options (default: { childList: true, subtree: true })
+ * @param {string} [name] - Row name in the PFormance panel; default is the registering call site
+ *   (this helper's own frame skipped), captured once here
  * @returns {Function} Unwatch function (disconnects observer)
  *
  * @example
@@ -149,7 +152,7 @@ export function createTrackedObserver(name, classNames, handler, options = {}) {
  *     // callback
  * }, { childList: true });
  */
-export function createMutationWatcher(element, callback, options = null) {
+export function createMutationWatcher(element, callback, options = null, name = '') {
     if (!element) {
         console.warn('[DOM Observer Helpers] createMutationWatcher called with null element');
         return () => {}; // Return no-op unwatch function
@@ -161,8 +164,21 @@ export function createMutationWatcher(element, callback, options = null) {
         subtree: true,
     };
 
+    // Named once, at creation: the call site is a stack walk when somebody registers, never per mutation
+    const label = `mo:${name || performanceMonitor.registrationSite?.(['createMutationWatcher']) || 'unknown'}`;
+
     const observer = new MutationObserver((mutations) => {
-        callback(mutations, observer);
+        // Disabled path: no clock reads, one property read
+        if (!performanceMonitor.enabled) {
+            callback(mutations, observer);
+            return;
+        }
+        const start = performance.now();
+        try {
+            callback(mutations, observer);
+        } finally {
+            performanceMonitor.record(label, performance.now() - start);
+        }
     });
 
     observer.observe(element, observerOptions);

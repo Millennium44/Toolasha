@@ -1108,9 +1108,15 @@ const performanceMonitor = new PerformanceMonitor();
  *
  * @returns {string} e.g. `_startRefreshing@53201`, or `unknown`
  */
-const TIMER_TRACE_INTERNALS = new Set(['timerCallSite', 'traced', 'tracedTimeout', 'installIntervalTracing']);
+const TIMER_TRACE_INTERNALS = new Set([
+    'timerCallSite',
+    'registrationSite',
+    'traced',
+    'tracedTimeout',
+    'installIntervalTracing',
+]);
 
-export function timerCallSite(stack = new Error().stack || '') {
+export function timerCallSite(stack = new Error().stack || '', skipNames = null) {
     // The wrapper shares the page's window, so the page's own timers land in
     // this net too — and an 80ms game interval wearing one of our labels sent
     // the 2026-08-29 trial hunt chasing `create@34705` through our bundle.
@@ -1134,16 +1140,32 @@ export function timerCallSite(stack = new Error().stack || '') {
         // the call shape, not the function; strip it before the internals check
         let name = (match[1] || '').split('.').pop() || '';
         if (name === '<anonymous>') name = '';
-        if (TIMER_TRACE_INTERNALS.has(name)) {
+        if (TIMER_TRACE_INTERNALS.has(name) || skipNames?.has(name)) {
             ownSource = match[2];
             continue;
         }
         // Containment rather than equality: an eval frame wraps the source
         // URL in "eval at …" / "line 10 > eval" but is still this script
-        const foreign = ownSource !== null && !match[2].includes(ownSource);
+        // A registration site is always ours (a feature calling our helper) and may sit in another bundle file,
+        // so the page-frame test only applies to timers, which the page can create too
+        const foreign = !skipNames && ownSource !== null && !match[2].includes(ownSource);
         return `${name || 'anon'}@${match[3]}${foreign ? ' (page)' : ''}`;
     }
     return 'unknown';
+}
+
+/**
+ * Name the feature that registered a callback through a shared helper, once, at registration.
+ *
+ * The helper's own frames (`skipNames`, e.g. `createMutationWatcher`, `on`) are skipped, so every
+ * feature using one helper gets a row of its own instead of all of them merging into the helper's line.
+ * Same stack parsing as `timerCallSite`, Chrome and Firefox.
+ *
+ * @param {string[]} [skipNames] - Function names of the helper frames to skip
+ * @returns {string} e.g. `initialize@53201`, or `unknown`
+ */
+export function registrationSite(skipNames = []) {
+    return timerCallSite(new Error().stack || '', new Set(skipNames));
 }
 
 /**
@@ -1198,6 +1220,7 @@ performanceMonitor.readCountSources = readCountSources;
 // own externalised global (`Toolasha.Utils.timerRegistry` /
 // `.cleanupRegistry`) and reach this module's live copy only through the
 // instance, never through a named import of `labelTimer` itself.
+performanceMonitor.registrationSite = registrationSite;
 performanceMonitor.labelTimer = labelTimer;
 performanceMonitor.unlabelTimer = unlabelTimer;
 
