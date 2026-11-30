@@ -221,6 +221,7 @@ import { openPlayerProfile, VALID_PLAYER_NAME_RE } from '../../utils/profile-com
 import { RANK_BADGE_ATTR, RANK_BADGE_SELECTOR } from '../../utils/rank-badge-data.js';
 import {
     isWireLine,
+    WHISPER_CHANNEL,
     wireEntryFrom,
     clearWireLineMemo,
     wireEntryOf,
@@ -1748,6 +1749,25 @@ export function mergeSharedRecord(stored, incoming, perTab = MAX_MESSAGES_PER_TA
 }
 
 /**
+ * Whether a tab keeps a message in its data-line form when it renders, instead
+ * of replacing it with the rendered markup.
+ *
+ * Only where every build that may read the record (3.95.0 on, a rollback
+ * included) restores a data line: a tab keyed by its channel (`tab2:ch:`),
+ * which is where those builds look for one. A whisper conversation's tab is
+ * named by the partner, and those builds drop a data line there on their next
+ * write, so a rendered whisper stays markup. A message rendered before its data
+ * line arrived stays markup too; nothing is converted on a guess.
+ * @param {string} tabKey
+ * @returns {boolean}
+ */
+function keepsDataForm(tabKey) {
+    const prefix = `${TAB_KEY_PREFIX}ch:`;
+    const key = String(tabKey || '');
+    return key.startsWith(prefix) && key.slice(prefix.length) !== WHISPER_CHANNEL;
+}
+
+/**
  * A stored record's tombstones and undeletes as decisions another record can
  * apply: a tombstone with no time counts as time 0, as {@link applyDecisions}
  * reads one.
@@ -3014,6 +3034,13 @@ class ChatHistoryPersistence {
         }
         if (!this.tabs) this.tabs = {};
         if (!this.tabs[tabKey]) this.tabs[tabKey] = [];
+
+        // A rendered line whose message the socket already gave as a data line stays a data line (~300
+        // characters against ~1k of markup): see {@link keepsDataForm}.
+        if (keepsDataForm(tabKey)) {
+            const id = extractStoredMessageId(html);
+            if (id && this.tabs[tabKey].some((line) => isWireLine(line) && extractStoredMessageId(line) === id)) return;
+        }
 
         // The same message is offered more than once — on render, again on
         // eviction, again whenever the game re-renders a tab's backlog — so a
