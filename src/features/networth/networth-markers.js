@@ -76,11 +76,14 @@ export function separableRows(id) {
 }
 
 /**
- * The earliest a build could value seal scrolls under "Include labyrinth tokens" (the port landed on main at
- * 2026-11-20 22:40 -0600; 3.92.0 shipped it). A reading stored before this was valued without them, whatever build
- * stored it.
+ * When 3.92.0, the release that made "Include labyrinth tokens" value the seal scrolls, shipped. A reading stored
+ * before it is read as valued without them. (The port landed on main on 2026-11-21, so a dev build between the two
+ * could already value them; reading such a state as the token alone only re-marks the seals' price move since.)
  */
-export const SEALS_COVERED_SINCE = Date.UTC(2026, 10, 21, 4, 40);
+export const SEALS_COVERED_SINCE = Date.UTC(2026, 10, 23, 23, 40);
+
+/** How long after the release a reading can be the first one under it, for the repair */
+export const SEAL_REPAIR_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** What a signature stored before rule versions existed is read as, unless the rule says otherwise */
 export const BASELINE_RULE_VERSION = 1;
@@ -358,10 +361,13 @@ const sumExcluded = (record, predicate) =>
  *   "Ability books as inventory" switch, valued now (the calculation's `valuationFacts`)
  * @param {number|null} params.prevTotal - Total of the reading before, when known
  * @param {number} params.total - Total of this reading
+ * @param {number|null} [params.prevT] - When the reading before was taken. A coverage change keeps it (`prevT`), so a
+ *   point that later turns up between the two (another device's, from a pull) shows the step was not here
  * @returns {Object} `{changes, step, stepCounted, unseparated, floor, small, raw}`; `step` is null when nothing could
  *   be separated. A separated change carries its own share as `step` and `stepCounted`
  */
-export function buildMarker({ changes, prevRecord, current, prevTotal, total }) {
+export function buildMarker({ changes, prevRecord, current, prevTotal, total, prevT = null }) {
+    const span = Number.isFinite(prevT) ? { prevT } : {};
     let step = 0;
     let stepCounted = 0;
     let separated = 0;
@@ -379,7 +385,7 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total }) 
             step += counted;
             stepCounted += counted;
             separated += 1;
-            shared.push({ ...change, step: Math.round(counted), stepCounted: Math.round(counted) });
+            shared.push({ ...change, step: Math.round(counted), stepCounted: Math.round(counted), ...span });
             // Excluded by name: no count is stored for them, so they stay in the total and the step is a floor
             const hidden = sumExcluded(current, added) !== 0 || sumExcluded(prevRecord, added) !== 0;
             const unsure = matching(current, added).some(
@@ -390,7 +396,7 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total }) 
             }
         } else if (rule) {
             unseparated.push(change.id);
-            shared.push(change);
+            shared.push({ ...change, ...span });
         } else if (TOTAL_NEUTRAL.has(change.id)) {
             const moved = current?.switchedBooks;
             const counted = Number.isFinite(moved?.value) ? (change.to === true ? moved.value : -moved.value) : 0;
@@ -448,9 +454,9 @@ const LAB_TOKEN = '/items/labyrinth_token';
  *
  * Every condition has to hold, and any doubt answers with no repair (an unmarked old jump is the mild failure; a real
  * gain taken out of growth is not):
- * - no point carries the coverage change yet, and the reading has no labyrinth switch change of its own;
- * - the earliest retained map with a valued seal is at or after {@link SEALS_COVERED_SINCE}, and the map before it is
- *   retained and is the reading it was recorded against (`prevT`);
+ * - the reading carries neither the coverage change nor a labyrinth switch change of its own;
+ * - the earliest retained map with a valued seal is within {@link SEAL_REPAIR_WINDOW_MS} after
+ *   {@link SEALS_COVERED_SINCE}, and the map before it is retained and is the reading it was recorded against (`prevT`);
  * - the history holds that reading with the same total, and nothing between the two readings (another device's point
  *   would put the step somewhere else);
  * - the token, where held, was valued at both readings: a token valued while the seals beside it were not is the old
@@ -462,15 +468,18 @@ const LAB_TOKEN = '/items/labyrinth_token';
 export function sealWideningRepair(records, history) {
     const ruleId = ruleKey(LAB_SWITCH);
     const points = Array.isArray(history) ? history.filter((point) => point && Number.isFinite(point.t)) : [];
-    if (points.some((point) => point.marker?.changes?.some((change) => change.id === ruleId))) {
-        return { state: 'already' };
-    }
     const sorted = (records || [])
         .filter((record) => record && Number.isFinite(record.t) && Array.isArray(record.rows))
         .sort((a, b) => a.t - b.t);
     const sealValued = (record) => record.rows.some((row) => row[0] === 'h' && isSealScroll(row[1]) && row[4] > 0);
     const first = sorted.findIndex(sealValued);
-    if (first === -1 || !(sorted[first].t >= SEALS_COVERED_SINCE)) return { state: 'none' };
+    if (first === -1) return { state: 'none' };
+    // Only the first readings under the release: later, the earliest map left (once retention dropped the real
+    // pair) can be a recovery from a price outage, and marking it would leave a lasting false loss
+    const firstT = sorted[first].t;
+    if (!(firstT >= SEALS_COVERED_SINCE && firstT <= SEALS_COVERED_SINCE + SEAL_REPAIR_WINDOW_MS)) {
+        return { state: 'missing' };
+    }
     if (first === 0) return { state: 'missing' };
     const cur = sorted[first];
     const prev = sorted[first - 1];
@@ -479,7 +488,12 @@ export function sealWideningRepair(records, history) {
     const point = points.find((p) => p.t === cur.t);
     if (!point || point.total !== cur.total) return { state: 'missing' };
     if (points.some((p) => p.t > prev.t && p.t < cur.t)) return { state: 'ambiguous' };
-    if (point.marker?.changes?.some((change) => change.id === LAB_SWITCH)) return { state: 'already' };
+    // Already marked here (an earlier run), or the switch turned on at this reading. A coverage change marked on some
+    // other point (a device that had not pulled this jump yet) does not stop it: that one stops counting once this
+    // point sits inside its span (see countedShares)
+    if (point.marker?.changes?.some((change) => change.id === LAB_SWITCH || change.id === ruleId)) {
+        return { state: 'already' };
+    }
 
     const token = (record) => record.rows.find((row) => row[0] === 'h' && row[1] === LAB_TOKEN && row[2] === 0);
     for (const row of [token(prev), token(cur)]) {
@@ -492,6 +506,7 @@ export function sealWideningRepair(records, history) {
         current: { rows: cur.rows, ex: cur.ex || {}, exOther: cur.exOther === true },
         prevTotal: Number.isFinite(prev.total) ? prev.total : null,
         total: cur.total,
+        prevT: prev.t,
     });
     if (!(marker.step > 0)) return { state: 'none' };
     return { state: 'repair', t: cur.t, marker };
@@ -626,6 +641,9 @@ export function mergeMarkers(a, b) {
  * A repeat comes out of its marker's step by its own share, or failing that (a marker with only the sums) by the
  * share the marker it repeats carries. When neither can say, the marker counts whole, as it did before changes
  * carried shares. A marker made up entirely of repeats needs no shares and counts for nothing.
+ *
+ * A coverage change that kept the reading it was measured against (`prevT`) is dropped the same way once another
+ * point lies between the two: the step it measured happened at that other point.
  * @param {Array<Object>} history - Points, any order
  * @returns {Map<number, {step: number|null, stepCounted: number, unseparated: Array<string>, floor: Array<string>}>}
  *   By point `t`, what each counting marker contributes; a point whose marker is all repeats is absent
@@ -635,6 +653,7 @@ export function countedShares(history) {
         .filter((point) => point?.marker && Number.isFinite(point.t))
         .sort((x, y) => x.t - y.t);
     const shares = new Map();
+    const times = (history || []).filter((point) => Number.isFinite(point?.t)).map((point) => point.t);
     /** Change key to the point that last counted it, and that change's share there */
     const lastCounted = new Map();
     for (const point of marked) {
@@ -643,6 +662,17 @@ export function countedShares(history) {
         const fresh = [];
         const repeats = [];
         for (const change of changes) {
+            // A coverage change measured against a reading with a point between them (another device's, merged in
+            // after it was marked) did not happen here: that device's readings are where the step is. It counts for
+            // nothing and does not stand in the way of the marker that is in the right place
+            if (
+                ruleOf(change.id) !== null &&
+                Number.isFinite(change.prevT) &&
+                times.some((t) => t > change.prevT && t < point.t)
+            ) {
+                repeats.push({ change, prior: { share: null } });
+                continue;
+            }
             const prior = lastCounted.get(changeKey(change));
             const reversed = reverseKey(change);
             const repeat =

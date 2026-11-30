@@ -112,7 +112,9 @@ describe('coverage versions through the reading path', () => {
             settings: { [LAB]: true, [COWBELLS]: false, [LAB_RULE]: 0 },
         };
         const point = await take(reading({ sealsValued: true, tokenValue: 6_000, valuation: signature() }));
-        expect(point.marker.changes).toEqual([{ id: LAB_RULE, from: 0, to: 1, step: 204_000, stepCounted: 204_000 }]);
+        expect(point.marker.changes).toEqual([
+            { id: LAB_RULE, from: 0, to: 1, step: 204_000, stepCounted: 204_000, prevT: expect.any(Number) },
+        ]);
         // The token's own move (5,000 to 6,000) is the market, and stays growth
         expect(point.marker.step).toBe(204_000);
         expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(204_000);
@@ -137,7 +139,14 @@ describe('coverage versions through the reading path', () => {
             const later = reading({ sealsValued: true, valuation: { ...before, [ruleKey(COWBELLS)]: 2 } });
             const point = await take(later);
             expect(point.marker.changes).toEqual([
-                { id: ruleKey(COWBELLS), from: 1, to: 2, step: 123_000, stepCounted: 123_000 },
+                {
+                    id: ruleKey(COWBELLS),
+                    from: 1,
+                    to: 2,
+                    step: 123_000,
+                    stepCounted: 123_000,
+                    prevT: expect.any(Number),
+                },
             ]);
         } finally {
             RULE_VERSIONS[COWBELLS] = saved;

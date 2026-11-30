@@ -38,7 +38,7 @@ vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterId:
 vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () => true } }));
 
 const { default: networthHistory } = await import('./networth-history.js');
-const { stepsAfter, ruleKey } = await import('./networth-markers.js');
+const { stepsAfter, ruleKey, countedShares } = await import('./networth-markers.js');
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 
 const HOUR = 3_600_000;
@@ -167,7 +167,7 @@ describe('the seal scroll step the 3.92.0 widening left unmarked', () => {
 
         const marked = networthHistory.getHistory().find((p) => p.t === T_CUR);
         expect(marked.marker).toEqual({
-            changes: [{ id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS }],
+            changes: [{ id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS, prevT: T_PREV }],
             step: SEALS,
             stepCounted: SEALS,
             unseparated: [],
@@ -358,5 +358,116 @@ describe('the seal scroll step the 3.92.0 widening left unmarked', () => {
         await load();
         expect(repairDone()).toBe(true);
         expect(networthHistory.getHistory()[2].marker.step).toBe(SEALS);
+    });
+});
+
+describe('after retention dropped the real pair', () => {
+    test('a later price-outage recovery (seals held, valued 0, then valued, no token) is not taken for it', async () => {
+        const OUT = Date.UTC(2026, 11, 10, 12, 0);
+        const BACK = OUT + HOUR;
+        vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+        seed({
+            points: [point(OUT, BASE), point(BACK, BASE + SEALS)],
+            records: [
+                record(OUT, null, BASE, { wisdom: [4, 0], crit: [2, 0], token: null }),
+                record(BACK, OUT, BASE + SEALS, { wisdom: [4, WISDOM_VALUE], crit: [2, CRIT_VALUE], token: null }),
+            ],
+        });
+        storageMock.store.delete(SERIES_KEY);
+        storageMock.store.set(`networthSeries_${CID}_2026-12`, [point(OUT, BASE), point(BACK, BASE + SEALS)]);
+        await load();
+        expect(networthHistory.getHistory()).toHaveLength(2);
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+    });
+});
+
+describe('a device that skipped 3.92 to 3.95 and read before its first pull', () => {
+    // Device 2's last reading was under a build without the seals; its stored state says so
+    const D2_OLD = Date.UTC(2026, 10, 19, 12, 0);
+    const D2_NOW = Date.UTC(2026, 11, 1, 12, 0);
+
+    const liveWithSeals = () => {
+        const inventory = [
+            { itemHrid: TOKEN, enhancementLevel: 0, count: 100, value: 5_000_000 },
+            { itemHrid: WISDOM, enhancementLevel: 0, count: 4, value: WISDOM_VALUE },
+            { itemHrid: CRIT, enhancementLevel: 0, count: 2, value: CRIT_VALUE },
+        ];
+        const items = inventory.reduce((sum, item) => sum + item.value, 0);
+        return {
+            totalNetworth: BASE + SEALS + 7_000_000,
+            coins: 1_000_000_000,
+            excluded: { total: 0, items: [] },
+            currentAssets: {
+                inventory: { value: items, breakdown: inventory },
+                equipped: { value: 0, breakdown: [] },
+                listings: { value: 0, breakdown: [] },
+            },
+            fixedAssets: {
+                houses: { totalCost: 0, breakdown: [] },
+                abilities: { totalCost: 0, breakdown: [] },
+                abilityBooks: { totalCost: 0, breakdown: [] },
+            },
+            valuation: { [LAB]: true, [LAB_RULE]: 1 },
+        };
+    };
+
+    test('its own marker counts until a pull shows the jump at device 1; device 1 repair then counts once', async () => {
+        vi.setSystemTime(new Date(D2_NOW));
+        seed({
+            points: [point(D2_OLD, BASE - 5_000_000)],
+            records: [record(D2_OLD, null, BASE - 5_000_000, { wisdom: [4, 0], crit: [2, 0] })],
+        });
+        storageMock.store.set(`networthMarkerState_${CID}`, { t: D2_OLD, settings: { [LAB]: true } });
+        networthHistory.disable();
+        await networthHistory.initialize({ currentData: liveWithSeals() });
+        await flush();
+
+        const mine = networthHistory.getHistory().at(-1);
+        expect(mine.marker.changes).toEqual([
+            { id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS, prevT: D2_OLD },
+        ]);
+        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(SEALS);
+
+        // The pull brings device 1's readings, its 11-24 jump not yet marked: the step is no longer between device
+        // 2's two readings, so device 2's marker stops counting (the jump is left unmarked, the mild side)
+        const d1 = theJump().points;
+        networthHistory._adoptPulled(CID, d1);
+        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(0);
+
+        // Device 1 upgrades and repairs; its marked copy replaces the unmarked one: the step counts once, there
+        const repaired = {
+            ...d1[2],
+            marker: {
+                changes: [{ id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS, prevT: T_PREV }],
+                step: SEALS,
+                stepCounted: SEALS,
+                unseparated: [],
+                raw: SEALS + EARNED,
+            },
+        };
+        networthHistory._adoptPulled(CID, [repaired], [d1[2]]);
+        expect([...countedShares(networthHistory.getHistory()).keys()]).toEqual([T_CUR]);
+        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(SEALS);
+    });
+
+    test("device 1 holding device 2's misplaced marker still repairs its own jump, and it counts once", async () => {
+        const jump = theJump();
+        const d2Marked = point(D2_NOW, BASE + SEALS + 7_000_000, {
+            marker: {
+                changes: [{ id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS, prevT: D2_OLD }],
+                step: SEALS,
+                stepCounted: SEALS,
+                unseparated: [],
+                raw: SEALS + 12_000_000,
+            },
+        });
+        jump.points = [point(D2_OLD, BASE - 5_000_000), ...jump.points];
+        seed(jump);
+        storageMock.store.set(`networthSeries_${CID}_2026-12`, [d2Marked]);
+        await load();
+        const history = networthHistory.getHistory();
+        expect(history.find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
+        expect([...countedShares(history).keys()]).toEqual([T_CUR]);
+        expect(stepsAfter(history, 0).step).toBe(SEALS);
     });
 });

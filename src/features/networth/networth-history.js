@@ -409,6 +409,7 @@ class NetworthHistory {
                 },
                 prevTotal: prevPoint ? prevPoint.total : null,
                 total: snapshot.total,
+                prevT: prevPoint ? prevPoint.t : null,
             });
         } catch (error) {
             console.warn('[NetworthHistory] Marking a setting change failed:', error);
