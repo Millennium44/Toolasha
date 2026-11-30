@@ -13,6 +13,7 @@
  */
 
 import performanceMonitor from '../utils/performance-monitor.js';
+import { mutationsTouchSelector } from '../utils/mutation-filter.js';
 
 /** Distinct class attributes remembered before the dispatch cache is dropped. */
 const CLASSNAME_CACHE_LIMIT = 2000;
@@ -126,26 +127,14 @@ class DOMObserver {
 
     /**
      * Whether a batch touched a selector: any added or removed element that is, sits inside, or contains a
-     * match. A cheap check for a handler `filter`, so it wakes only for changes in the part of the page it
+     * match, or a change inside one (see `mutationsTouchSelector`, which this delegates to). A cheap check for a handler `filter`, so it wakes only for changes in the part of the page it
      * cares about. A method, because the split libraries only see this module's default instance.
      * @param {MutationRecord[]} mutations - The batch
      * @param {string} selector - CSS selector
      * @returns {boolean}
      */
     touchesSelector(mutations, selector) {
-        const touches = (node) =>
-            node.nodeType === 1 && Boolean(node.closest?.(selector) || node.querySelector?.(selector));
-        for (const mutation of mutations) {
-            for (const node of mutation.addedNodes) {
-                if (touches(node)) return true;
-            }
-            for (const node of mutation.removedNodes) {
-                if (touches(node)) return true;
-            }
-            // A removed node is detached, so `closest` cannot see the parent it left: the target answers for it
-            if (mutation.removedNodes.length && mutation.target?.closest?.(selector)) return true;
-        }
-        return false;
+        return mutationsTouchSelector(mutations, selector);
     }
 
     /**

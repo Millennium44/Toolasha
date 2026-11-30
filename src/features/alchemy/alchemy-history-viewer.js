@@ -15,6 +15,7 @@ import storage from '../../core/storage.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 
 import { findAlchemyTablist, getAlchemyTabElements } from './alchemy-tabs.js';
 
@@ -35,24 +36,6 @@ const TYPE_LABELS = {
 export const LAST_TYPE_STORAGE_KEY = 'alchemyHistory_lastType';
 
 const TAB_LABEL = 'Alchemy History';
-
-/**
- * Check whether any mutation added nodes that are, contain, or sit under a tablist.
- * Keeps the body-wide watcher from re-scanning every tablist on unrelated DOM churn.
- * @param {MutationRecord[]} mutations
- * @returns {boolean}
- */
-function mutationsTouchTablist(mutations) {
-    for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-            if (node.nodeType !== Node.ELEMENT_NODE) continue;
-            if (node.closest?.('[role="tablist"]') || node.querySelector?.('[role="tablist"]')) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
 
 class AlchemyHistoryViewer {
     constructor() {
@@ -215,7 +198,7 @@ class AlchemyHistoryViewer {
             this.tabWatcher = createMutationWatcher(
                 document.body,
                 (mutations) => {
-                    if (!mutationsTouchTablist(mutations)) return;
+                    if (!mutationsTouchSelector(mutations, '[role="tablist"]')) return;
                     // If our tab was removed from DOM, clear reference
                     if (this.alchemyTab && !document.body.contains(this.alchemyTab)) {
                         this.alchemyTab = null;

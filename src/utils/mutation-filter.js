@@ -23,7 +23,8 @@ export function mutationsTouchSelector(mutations, selector) {
         for (const nodes of [mutation.addedNodes, mutation.removedNodes]) {
             for (const node of nodes) {
                 if (node.nodeType !== Node.ELEMENT_NODE) continue;
-                if (node.matches?.(selector) || node.querySelector?.(selector)) return true;
+                // `closest` covers the node itself and any ancestor still attached to it
+                if (node.closest?.(selector) || node.querySelector?.(selector)) return true;
             }
         }
     }

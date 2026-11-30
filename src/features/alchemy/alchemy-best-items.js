@@ -71,6 +71,7 @@ import { effectiveInventory, onReservationsChanged } from '../../utils/inventory
 import tooltipPrices from '../market/tooltip-prices.js';
 import selfUseWanted from '../market/self-use-wanted.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
+import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -181,24 +182,6 @@ const CATALYST_LABELS = {
     '/items/catalyst_of_transmutation': 'Transmute',
     '/items/prime_catalyst': 'Prime',
 };
-
-/**
- * Check whether any mutation added nodes that are, contain, or sit under a tablist.
- * Keeps the body-wide watcher from re-scanning every tablist on unrelated DOM churn.
- * @param {MutationRecord[]} mutations
- * @returns {boolean}
- */
-function mutationsTouchTablist(mutations) {
-    for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-            if (node.nodeType !== Node.ELEMENT_NODE) continue;
-            if (node.closest?.('[role="tablist"]') || node.querySelector?.('[role="tablist"]')) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
 
 /**
  * The player's current Alchemy skill level, for the level-filter pre-fill and the lookahead.
@@ -619,7 +602,7 @@ class AlchemyBestItems {
             this.tabWatcher = createMutationWatcher(
                 document.body,
                 (mutations) => {
-                    if (!mutationsTouchTablist(mutations)) return;
+                    if (!mutationsTouchSelector(mutations, '[role="tablist"]')) return;
                     if (this.alchemyTab && !document.body.contains(this.alchemyTab)) {
                         this.alchemyTab = null;
                     }

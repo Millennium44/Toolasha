@@ -56,6 +56,15 @@ describe('touchesSelector', () => {
         expect(domObserver.touchesSelector([], SEL)).toBe(false);
     });
 
+    test('a change inside a match counts, whether or not it added or removed a node', () => {
+        const parent = make('Watched_x');
+        const child = make('plain', parent);
+
+        // An attribute change: no nodes at all, only a target that sits under the match
+        expect(domObserver.touchesSelector(batch({ target: child }), SEL)).toBe(true);
+        expect(domObserver.touchesSelector(batch({ target: document.body }), SEL)).toBe(false);
+    });
+
     test('any one record in a mixed batch is enough', () => {
         const other = make('Other_y');
         const hit = make('Watched_x');

@@ -110,6 +110,12 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/mutation-filter.js',
+        // The DOM observer's `touchesSelector` (core), the market and actions watchers and the alchemy and optimizer
+        // tab watchers all run a mutation batch through it
+        'A pure predicate over a mutation batch and a selector; no module state to share.',
+    ],
+    [
         'src/utils/restored-tab-config.js',
         // The settings import (core) and the full-backup restore (sync, in ui) both stamp a restored tab config
         'Pure functions over a config value and a key name; no module state to share.',

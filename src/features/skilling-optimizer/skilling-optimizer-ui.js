@@ -42,6 +42,7 @@ import {
     talismanBonusesOf,
 } from '../../utils/talisman-bonuses.js';
 import { SkillingTalismanSection, skillingTalismansAvailable } from '../talismans/skilling-talisman-section.js';
+import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 
 function getLoadoutSnapshot() {
     return loadoutSnapshot() || loadoutSnapshotLocal;
@@ -80,29 +81,6 @@ const HOUSE_SORT_MODES = SORT_MODES.filter((mode) => ['value', 'payback', 'cost'
 // room level buys is only collected while you keep running that skill.
 const HOUSE_PAYBACK_NOTE =
     'Payback assumes you keep running that skill. Rooms are ranked for the skills in your action queue only.';
-
-/**
- * Check whether any mutation added nodes that are, contain, or sit under a tablist.
- * Keeps the body-wide watcher from re-scanning every tablist on unrelated DOM churn.
- * @param {MutationRecord[]} mutations
- * @returns {boolean}
- */
-function mutationsTouchTablist(mutations) {
-    for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-            if (node.nodeType !== Node.ELEMENT_NODE) continue;
-            if (node.closest?.('[role="tablist"]') || node.querySelector?.('[role="tablist"]')) {
-                return true;
-            }
-        }
-        // A strip leaving (the phone's main-panel copy when My Stuff is closed) strands our tab
-        for (const node of mutation.removedNodes) {
-            if (node.nodeType !== Node.ELEMENT_NODE) continue;
-            if (node.matches?.('[role="tablist"]') || node.querySelector?.('[role="tablist"]')) return true;
-        }
-    }
-    return false;
-}
 
 const TAB_CLASS = 'toolasha-skilling-opt-tab';
 const PANEL_CLASS = 'toolasha-skilling-opt-panel';
@@ -156,7 +134,7 @@ class SkillingSimulatorUI {
         this.watcher = createMutationWatcher(
             document.body,
             (mutations) => {
-                if (!mutationsTouchTablist(mutations)) return;
+                if (!mutationsTouchSelector(mutations, '[role="tablist"]')) return;
                 this._syncTabs();
             },
             { childList: true, subtree: true }
