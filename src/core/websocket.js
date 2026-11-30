@@ -19,10 +19,16 @@ import {
 /**
  * Message types that bypass the content-hash deduplication.
  *
- * Events where consecutive messages have similar first 100 chars but contain
- * different data (counts, timestamps, etc. beyond the 100-char hash window),
- * or events that should always trigger UI updates (profile_shared,
- * battle_unit_fetched).
+ * The content dedup drops a message only when it is byte-identical to the most
+ * recent message of its type on the same socket and arrived within
+ * CONTENT_DEDUP_WINDOW_MS. A type is listed here when two byte-identical
+ * deliveries in a row must both count, or when it should always trigger UI
+ * updates (profile_shared, battle_unit_fetched).
+ *
+ * The rationale entries below were written when the dedup compared only the
+ * first 100 characters of every message with no time limit, which dropped
+ * messages that differed past character 100. They are kept as the record of
+ * why each type is listed; the 100-character argument no longer applies.
  *
  * - `abilities_updated`: equipping and unequipping the same ability produce
  *   messages whose first 100 characters are identical — type, character id and
@@ -248,10 +254,11 @@ class WebSocketHook {
         this.processedMessageEvents = new WeakSet();
 
         /**
-         * Track processed messages by content hash to prevent duplicate JSON.parse
-         * Uses message content (first 100 chars) as key since same message can have different event objects
+         * Last message seen per (socket, type): `{ key: contentDedupKey(message), ts }`, so a
+         * re-delivery of the frame just handled collapses (same content, different event
+         * objects). Only the most recent message of a type counts: A, B, A is three events.
          */
-        this.processedMessages = new Map(); // socket-scoped contentDedupKey(message) -> timestamp (1 s dedup window)
+        this.processedMessages = new Map(); // `${socketKey}:${type}` -> { key, ts } (monotonic ms)
         this.recentActionCompleted = new Map(); // socket-scoped ttlDedupKey(message) -> timestamp (50ms TTL dedup)
 
         /**
@@ -760,23 +767,19 @@ class WebSocketHook {
         const socketKey = this.getSocketDedupKey(socket);
 
         if (!skipDedup) {
-            // Collapse a re-delivery of the same frame, and only that: a byte-identical message
-            // on the same socket inside CONTENT_DEDUP_WINDOW_MS. The map is in insertion (= time)
-            // order, so expired entries are dropped from the front and it stays bounded by the
-            // window.
-            const now = Date.now();
-            for (const [oldKey, ts] of this.processedMessages) {
-                if (now - ts <= CONTENT_DEDUP_WINDOW_MS) break;
-                this.processedMessages.delete(oldKey);
-            }
-
-            const messageHash = `${socketKey}:${contentDedupKey(message)}`;
-
-            if (this.processedMessages.has(messageHash)) {
+            // Collapse a re-delivery of the same frame, and only that: a message byte-identical to
+            // the most recent one of its type on this socket, within CONTENT_DEDUP_WINDOW_MS. An
+            // echo arrives right after its frame, so "most recent" still catches it, while A, B, A
+            // is three events. Monotonic clock: a wall-clock step back must not freeze the entry.
+            // One entry per (socket, type), so the map is bounded by the number of types.
+            const now = performance.now();
+            const lastKey = `${socketKey}:${messageType}`;
+            const contentKey = contentDedupKey(message);
+            const last = this.processedMessages.get(lastKey);
+            if (last && last.key === contentKey && now - last.ts >= 0 && now - last.ts <= CONTENT_DEDUP_WINDOW_MS) {
                 return; // The same frame again, moments later: skip
             }
-
-            this.processedMessages.set(messageHash, now);
+            this.processedMessages.set(lastKey, { key: contentKey, ts: now });
         } else if (messageType === 'action_completed' || messageType === 'loot_opened') {
             // action_completed and loot_opened bypass the content-hash dedup (Gabriel's fix,
             // commit 1007215, and the treasure ledger respectively). The WeakSet guard catches

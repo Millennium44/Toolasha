@@ -550,18 +550,60 @@ describe('content-hash deduplication', () => {
             expect(handler).toHaveBeenCalledTimes(2);
         });
 
-        test('the map is evicted by time, so it never holds more than a window of messages', () => {
+        test('the map holds one entry per socket and type, however many messages come', () => {
             const socket = gameSocket();
             for (let i = 0; i < 500; i++) {
                 webSocketHook.processMessage(msg('some_generic_type', { i }), socket);
+                webSocketHook.processMessage(msg('other_generic_type', { i }), socket);
                 vi.advanceTimersByTime(10);
             }
-            // 10 ms apart: at most the last WINDOW / 10 + 1 survive, however many came before.
-            expect(webSocketHook.processedMessages.size).toBeLessThanOrEqual(WINDOW / 10 + 1);
+            expect(webSocketHook.processedMessages.size).toBe(2);
+        });
 
-            vi.advanceTimersByTime(WINDOW + 1);
-            webSocketHook.processMessage(msg('some_generic_type', { i: 'last' }), socket);
-            expect(webSocketHook.processedMessages.size).toBe(1);
+        test('A, B, A inside the window is three dispatches', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+
+            webSocketHook.processMessage(blocks([1]), socket);
+            vi.advanceTimersByTime(100);
+            webSocketHook.processMessage(blocks([]), socket);
+            vi.advanceTimersByTime(100);
+            webSocketHook.processMessage(blocks([1]), socket);
+
+            expect(handler).toHaveBeenCalledTimes(3);
+        });
+
+        test('an echo of the latest frame collapses, including the echo of B after A, B', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+
+            webSocketHook.processMessage(blocks([1]), socket);
+            vi.advanceTimersByTime(5);
+            webSocketHook.processMessage(blocks([1]), socket); // echo of A
+            expect(handler).toHaveBeenCalledTimes(1);
+
+            webSocketHook.processMessage(blocks([]), socket); // B
+            vi.advanceTimersByTime(5);
+            webSocketHook.processMessage(blocks([]), socket); // echo of B
+            expect(handler).toHaveBeenCalledTimes(2);
+        });
+
+        test('a clock stepping backwards does not freeze the dedup', () => {
+            const handler = vi.fn();
+            const socket = gameSocket();
+            webSocketHook.on('some_generic_type', handler);
+            const now = vi.spyOn(performance, 'now');
+            try {
+                now.mockReturnValue(100000);
+                webSocketHook.processMessage(blocks([1]), socket);
+                now.mockReturnValue(100000 - 60000); // a minute back
+                webSocketHook.processMessage(blocks([1]), socket);
+                expect(handler).toHaveBeenCalledTimes(2);
+            } finally {
+                now.mockRestore();
+            }
         });
     });
 });
