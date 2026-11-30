@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     labyrinthTokenDetail: null, // {value, itemHrid} the labyrinth shop's best line
     guildTokenValuation: null, // what explainGuildTokenValue answers
     guildTokenModes: [], // the pricing modes guild tokens were valued at
+    guildTokenTables: [], // the prebuilt goldPerCredit table each guild token valuation was handed, or null
     goldPerCredit: null, // { ask: {creditHrid: gold}, bid: {...} } the rate map buildGoldPerCredit answers
     goldPerCreditModes: [], // the pricing modes credits were valued at
     shopCosts: {},
@@ -129,8 +130,9 @@ vi.mock('../../utils/token-valuation.js', () => ({
 }));
 vi.mock('../guild/guild-token-value.js', () => ({
     isGuildTokenHrid: (hrid) => /guild_token/.test(String(hrid || '')),
-    explainGuildTokenValue: (mode) => {
+    explainGuildTokenValue: (mode, options) => {
         mocks.guildTokenModes.push(mode);
+        mocks.guildTokenTables.push(options?.goldPerCredit ?? null);
         return mocks.guildTokenValuation ?? { gold: null, creditItemHrid: null, note: null };
     },
 }));
@@ -234,6 +236,7 @@ beforeEach(() => {
     mocks.labyrinthTokenDetail = null;
     mocks.guildTokenValuation = null;
     mocks.guildTokenModes = [];
+    mocks.guildTokenTables = [];
     mocks.goldPerCredit = null;
     mocks.goldPerCreditModes = [];
     mocks.shopCosts = {};
@@ -2121,6 +2124,133 @@ describe('held guild credits', () => {
             counted: false,
             excludedBy: 'setting',
         });
+    });
+});
+
+describe('one gold-per-credit table per net worth run', () => {
+    const BROWN = '/items/brown_guild_credit';
+    const RED = '/items/red_guild_credit';
+    const GREEN = '/items/green_guild_credit'; // no item converts into it: unpriced
+    const TOKEN = '/items/guild_token';
+    const inv = (itemHrid, count) => ({
+        itemHrid,
+        enhancementLevel: 0,
+        count,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+
+    beforeEach(() => {
+        mocks.goldPerCredit = { ask: { [BROWN]: 1000, [RED]: 2500 }, bid: { [BROWN]: 400, [RED]: 900 } };
+        mocks.guildTokenValuation = { gold: 3000, creditItemHrid: RED, note: 'via credit exchange' };
+        // Brown credits are held AND spent on the shrine levels: one item in two roles
+        mocks.initData = {
+            houseRoomDetailMap: {},
+            guildBuffDetailMap: {
+                '/guild_buffs/force_combat': {
+                    shrineHrid: '/guild_shrines/force',
+                    isCombat: true,
+                    levelCosts: {
+                        1: { guildTokenCost: 10, creditCosts: [{ itemHrid: BROWN, count: 10 }] },
+                        2: { guildTokenCost: 20, creditCosts: [{ itemHrid: BROWN, count: 20 }] },
+                        3: { guildTokenCost: 30, creditCosts: [{ itemHrid: GREEN, count: 5 }] },
+                    },
+                },
+            },
+        };
+        mocks.characterGuildBuffMap = {
+            '/guild_buffs/force_combat': { guildBuffHrid: '/guild_buffs/force_combat', level: 3 },
+        };
+    });
+
+    function sweep() {
+        mocks.combinedData = {
+            // Three credit stacks (one of them split across two slots), a guild token stack
+            characterItems: [
+                inv('/items/coin', 100),
+                inv(BROWN, 5),
+                inv(BROWN, 3),
+                inv(RED, 2),
+                inv(GREEN, 7),
+                inv(TOKEN, 4),
+            ],
+            myMarketListings: [],
+            characterHouseRoomMap: {},
+            characterAbilities: [],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: {
+                '/items/coin': { name: 'Coin', categoryHrid: '/item_categories/currency' },
+                [BROWN]: { name: 'Brown Guild Credit', categoryHrid: '/item_categories/currency' },
+                [RED]: { name: 'Red Guild Credit', categoryHrid: '/item_categories/currency' },
+                [GREEN]: { name: 'Green Guild Credit', categoryHrid: '/item_categories/currency' },
+                [TOKEN]: { name: 'Guild Token', categoryHrid: '/item_categories/currency' },
+            },
+        };
+        return calculateNetworth();
+    }
+
+    test('every held credit, the guild tokens, the token breakdown and the shrines share one build', async () => {
+        const result = await sweep();
+
+        // HEAD rebuilt it per credit stack, per unpriced check, per breakdown row and per guild token read
+        expect(mocks.goldPerCreditModes).toEqual(['ask']);
+        // The guild token valuation is handed the run's table instead of building its own
+        expect(mocks.guildTokenTables.length).toBeGreaterThan(0);
+        for (const table of mocks.guildTokenTables) expect(table).toEqual(mocks.goldPerCredit.ask);
+
+        // The figures are the ones a fresh build gives: 8 brown, 2 red, 7 green (unpriced), 4 tokens
+        expect(result.tokens.items.find((i) => i.itemHrid === BROWN)).toMatchObject({ count: 8, rate: 1000 });
+        expect(result.tokens.items.find((i) => i.itemHrid === RED)).toMatchObject({ rate: 2500, value: 5000 });
+        expect(result.tokens.items.find((i) => i.itemHrid === GREEN)).toMatchObject({ unpriced: true });
+        const green = result.currentAssets.inventory.breakdown.find((i) => i.itemHrid === GREEN);
+        expect(green).toMatchObject({ value: 0, unpriced: true });
+        // Parity with the unshared path: the shrines priced inside the run match a standalone call
+        const standalone = calculateGuildShrinesCost(mocks.characterGuildBuffMap, 'ask');
+        expect(result.fixedAssets.guildShrines).toMatchObject({
+            totalCost: standalone.totalCost,
+            tokens: standalone.tokens,
+            unpriced: standalone.unpriced,
+        });
+        // Brown 10 + 20 credits at 1000, green unpriced, 60 tokens at 3000
+        expect(standalone.totalCost).toBe(30 * 1000 + 60 * 3000);
+        expect(result.currentAssets.inventory.breakdown.find((i) => i.itemHrid === RED)).toMatchObject({
+            value: 5000,
+        });
+        expect(result.currentAssets.inventory.breakdown.find((i) => i.itemHrid === TOKEN)).toMatchObject({
+            value: 12_000,
+        });
+    });
+
+    test('a price change between runs is read by the next run', async () => {
+        await sweep();
+        mocks.goldPerCredit = { ask: { [BROWN]: 1200, [RED]: 2500, [GREEN]: 50 }, bid: {} };
+        mocks.goldPerCreditModes = [];
+
+        const result = await sweep();
+
+        expect(mocks.goldPerCreditModes).toEqual(['ask']);
+        expect(result.tokens.items.find((i) => i.itemHrid === BROWN)).toMatchObject({ rate: 1200 });
+        // The credit nobody priced last run is priced now, not held at the old table's answer
+        expect(result.tokens.items.find((i) => i.itemHrid === GREEN)).toMatchObject({ rate: 50, value: 350 });
+    });
+
+    test('a pricing side change between runs builds that side', async () => {
+        await sweep();
+        mocks.settings.networth_pricingMode = 'bid';
+        mocks.goldPerCreditModes = [];
+        mocks.guildTokenModes = [];
+
+        const result = await sweep();
+
+        expect(mocks.goldPerCreditModes).toEqual(['bid']);
+        expect(mocks.guildTokenModes.every((mode) => mode === 'bid')).toBe(true);
+        expect(result.tokens.items.find((i) => i.itemHrid === BROWN)).toMatchObject({ rate: 400 });
+    });
+
+    test('a caller outside a run still builds its own table each time', () => {
+        explainTokenValue(BROWN);
+        explainTokenValue(BROWN);
+        expect(mocks.goldPerCreditModes).toEqual(['ask', 'ask']);
+        expect(mocks.guildTokenTables).toEqual([]);
     });
 });
 

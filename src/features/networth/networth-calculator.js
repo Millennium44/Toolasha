@@ -52,13 +52,44 @@ import { GUILD_CREDIT_HRIDS } from '../../utils/guild-credit-hrids.js';
 import { guildCreditPricingMode } from '../../utils/guild-credit-networth-side.js';
 
 /**
+ * One net worth run's gold-per-credit tables, built on first use and at most once per pricing side.
+ *
+ * `buildGoldPerCredit` walks the whole item map and prices every item that converts into a credit. A run
+ * reads it for every held credit stack, every held guild token, the token breakdown and the shrine levels,
+ * each of which used to rebuild it. The memo lives for one run only, so nothing carries a stale price or
+ * pricing side into the next one; each caller still passes the side it reads at call time.
+ * @returns {(mode: string) => Object} Pricing side → creditItemHrid → gold per credit
+ */
+function createCreditRateMemo() {
+    const tables = new Map();
+    return (mode) => {
+        if (!tables.has(mode)) tables.set(mode, buildGoldPerCredit(mode));
+        return tables.get(mode);
+    };
+}
+
+/** The pricing sides the guild token valuation reads as given (it reads any other as ask) */
+const GUILD_TOKEN_PRICING_SIDES = new Set(['ask', 'bid', 'average']);
+
+/**
+ * Gold per credit at a pricing side: from the run's tables when there are some, else built fresh.
+ * @param {string} mode - Pricing side
+ * @param {Function|null} creditRates - One run's tables, or null
+ * @returns {Object} creditItemHrid → gold per credit
+ */
+function goldPerCreditFor(mode, creditRates) {
+    return creditRates ? creditRates(mode) : buildGoldPerCredit(mode);
+}
+
+/**
  * Calculate the value of a single item
  * @param {Object} item - Item data {itemHrid, enhancementLevel, count}
  * @param {Map} priceCache - Optional price cache from getPricesBatch()
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {number} Total value in coins
  */
-export async function calculateItemValue(item, priceCache = null) {
-    return (await calculateItemValueDetailed(item, priceCache)).value;
+export async function calculateItemValue(item, priceCache = null, creditRates = null) {
+    return (await calculateItemValueDetailed(item, priceCache, creditRates)).value;
 }
 
 /**
@@ -66,9 +97,10 @@ export async function calculateItemValue(item, priceCache = null) {
  * nothing can price counted as 0). The value is the same either way.
  * @param {Object} item - Item data {itemHrid, enhancementLevel, count}
  * @param {Map} priceCache - Optional price cache from getPricesBatch()
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {Promise<{value: number, partial: boolean}>} Total value in coins and the partial flag
  */
-export async function calculateItemValueDetailed(item, priceCache = null) {
+export async function calculateItemValueDetailed(item, priceCache = null, creditRates = null) {
     const { itemHrid, enhancementLevel = 0, count = 1 } = item;
     // The enhancement-cost cache is keyed on the simulator bench; an untradable cape is costed on the
     // character's own bench, which that key does not see, so a cape is never cached
@@ -116,7 +148,7 @@ export async function calculateItemValueDetailed(item, priceCache = null) {
                 } else {
                     // Enhancement calculation failed, fallback to base item price
                     console.warn('[Networth] Enhancement calculation failed for:', itemHrid, '+' + enhancementLevel);
-                    ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache));
+                    ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache, creditRates));
                     // The +0 figure stands in for an enhanced piece: a floor, never a complete price. An
                     // untradable cape keeps its own rule (its fallback says whether it is partial)
                     if (cacheable) partial = true;
@@ -124,7 +156,7 @@ export async function calculateItemValueDetailed(item, priceCache = null) {
             }
         } else {
             // Normal logic for lower enhancement levels: try market price first, then calculate
-            const marketPrice = getMarketPrice(itemHrid, enhancementLevel, priceCache);
+            const marketPrice = getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates);
 
             if (marketPrice > 0) {
                 itemValue = marketPrice;
@@ -152,7 +184,7 @@ export async function calculateItemValueDetailed(item, priceCache = null) {
                             itemHrid,
                             '+' + enhancementLevel
                         );
-                        ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache));
+                        ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache, creditRates));
                         if (cacheable) partial = true;
                     }
                 }
@@ -160,7 +192,7 @@ export async function calculateItemValueDetailed(item, priceCache = null) {
         }
     } else {
         // Unenhanced items: use market price or crafting cost
-        ({ price: itemValue, partial } = priceWithPartial(itemHrid, enhancementLevel, priceCache));
+        ({ price: itemValue, partial } = priceWithPartial(itemHrid, enhancementLevel, priceCache, creditRates));
     }
 
     return { value: itemValue * count, partial };
@@ -228,14 +260,15 @@ function resolveNetworthPrices(itemHrid, enhancementLevel, priceCache = null) {
  * worth nothing", and the row says which one it is.
  *
  * @param {string} itemHrid - Item HRID
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {boolean} True when the item is a currency with no obtainable price
  */
-export function isUnpricedCurrency(itemHrid) {
+export function isUnpricedCurrency(itemHrid, creditRates = null) {
     const kind = tokenKind(itemHrid);
     if (kind !== 'task' && kind !== 'labyrinth' && kind !== 'guild' && kind !== 'credit') return false;
     if (!isTokenIncluded(itemHrid)) return false;
 
-    return !(explainTokenValue(itemHrid).rate > 0);
+    return !(explainTokenValue(itemHrid, creditRates).rate > 0);
 }
 
 /** The dungeon shop tokens, each valued at the best line in the shop that takes it */
@@ -298,10 +331,12 @@ export const GUILD_RATE_UNKNOWN_NOTE = 'no exchange rate yet — open the Guild 
  * - Guild credits: the cheapest gold cost of one credit through the items that convert into it.
  *
  * @param {string} itemHrid - Token HRID
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo); without one the
+ *   gold-per-credit table is built fresh for this call
  * @returns {{rate: number|null, bestItemHrid: string|null, note: string|null}} Coins per token
  *   (null when nothing prices it), the item it converts into, and a provenance note
  */
-export function explainTokenValue(itemHrid) {
+export function explainTokenValue(itemHrid, creditRates = null) {
     const none = { rate: null, bestItemHrid: null, note: null };
     switch (tokenKind(itemHrid)) {
         case 'task': {
@@ -331,7 +366,7 @@ export function explainTokenValue(itemHrid) {
             };
         }
         case 'guild': {
-            const { valuation, rate } = guildTokenRate(guildCreditPricingMode());
+            const { valuation, rate } = guildTokenRate(guildCreditPricingMode(), creditRates);
             if (valuation?.assumed) return { ...none, note: GUILD_RATE_UNKNOWN_NOTE };
             return rate > 0 ? { rate, bestItemHrid: valuation.creditItemHrid || null, note: valuation.note } : none;
         }
@@ -339,7 +374,7 @@ export function explainTokenValue(itemHrid) {
             // Never listed: the cheapest tradeable item that converts into one, read at the
             // same side the shrine levels and held guild tokens use. No rate is unpriced,
             // not free
-            const perCredit = buildGoldPerCredit(guildCreditPricingMode())[itemHrid];
+            const perCredit = goldPerCreditFor(guildCreditPricingMode(), creditRates)[itemHrid];
             return perCredit > 0 ? { rate: perCredit, bestItemHrid: null, note: null } : none;
         }
         default:
@@ -352,10 +387,11 @@ export function explainTokenValue(itemHrid) {
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
  * @param {Map} priceCache - Optional price cache from getPricesBatch()
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {number} Price per item (uses networth pricing mode setting)
  */
-function getMarketPrice(itemHrid, enhancementLevel, priceCache = null) {
-    return priceWithPartial(itemHrid, enhancementLevel, priceCache).price;
+function getMarketPrice(itemHrid, enhancementLevel, priceCache = null, creditRates = null) {
+    return priceWithPartial(itemHrid, enhancementLevel, priceCache, creditRates).price;
 }
 
 /**
@@ -366,11 +402,12 @@ function getMarketPrice(itemHrid, enhancementLevel, priceCache = null) {
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
  * @param {Map} priceCache - Optional price cache from getPricesBatch()
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {{price: number, partial: boolean}} Price per item and whether it is a partial bill
  */
-function priceWithPartial(itemHrid, enhancementLevel, priceCache = null) {
+function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditRates = null) {
     // Special handling for currencies
-    const currencyValue = calculateCurrencyValue(itemHrid);
+    const currencyValue = calculateCurrencyValue(itemHrid, creditRates);
     if (currencyValue !== null) {
         return { price: currencyValue, partial: false };
     }
@@ -456,9 +493,10 @@ export function networthUnitValue(itemHrid, enhancementLevel = 0) {
 /**
  * Calculate value for currency items
  * @param {string} itemHrid - Item HRID
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {number|null} Currency value per unit, or null if not a currency
  */
-function calculateCurrencyValue(itemHrid) {
+function calculateCurrencyValue(itemHrid, creditRates = null) {
     // Coins: Face value (1 coin = 1 value)
     if (itemHrid === '/items/coin') {
         return 1;
@@ -518,7 +556,7 @@ function calculateCurrencyValue(itemHrid) {
     const kind = tokenKind(itemHrid);
     if (kind === 'dungeon' || kind === 'labyrinth' || kind === 'guild' || kind === 'credit') {
         if (!isTokenIncluded(itemHrid)) return 0;
-        return explainTokenValue(itemHrid).rate || 0;
+        return explainTokenValue(itemHrid, creditRates).rate || 0;
     }
 
     return null; // Not a currency
@@ -746,10 +784,14 @@ export function calculateAllAbilitiesCost(characterAbilities, abilityCombatTrigg
  * rate nobody read (the `guildTokenCreditRate` setting's guess must not move the total). Held tokens and the
  * tokens spent on shrine levels both go through here, so the two always follow one rule.
  * @param {string} pricingMode - Pricing side
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {{valuation: Object, rate: number|null}} The valuation, and the gold per token or null when unpriced
  */
-function guildTokenRate(pricingMode) {
-    const valuation = explainGuildTokenValue(pricingMode);
+function guildTokenRate(pricingMode, creditRates = null) {
+    // Without a run's tables the valuation builds its own, as it always has. It also reads a side it does
+    // not recognise as ask, so only a side it takes as given may borrow the run's table for that side
+    const shareable = creditRates && GUILD_TOKEN_PRICING_SIDES.has(pricingMode);
+    const valuation = explainGuildTokenValue(pricingMode, shareable ? { goldPerCredit: creditRates(pricingMode) } : {});
     if (valuation?.assumed) return { valuation, rate: null };
     return { valuation, rate: valuation?.gold > 0 ? valuation.gold : null };
 }
@@ -773,20 +815,21 @@ function guildTokenRate(pricingMode) {
  *
  * @param {Object} characterGuildBuffMap - buffHrid → `{guildBuffHrid, level}`
  * @param {string} [pricingMode='ask'] - Pricing side, as the net worth setting selects it
+ * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
  * @returns {{totalCost: number, tokens: number, breakdown: Array<Object>, known: boolean, unpriced?: Array<string>,
  *   tokensUnpriced?: boolean}}
  */
-export function calculateGuildShrinesCost(characterGuildBuffMap, pricingMode = 'ask') {
+export function calculateGuildShrinesCost(characterGuildBuffMap, pricingMode = 'ask', creditRates = null) {
     const detailMap = dataManager.getInitClientData()?.guildBuffDetailMap;
     if (!detailMap || !characterGuildBuffMap || Object.keys(characterGuildBuffMap).length === 0) {
         return { totalCost: 0, tokens: 0, breakdown: [], known: false };
     }
 
     // The rule held tokens use, at the same side: the best exchange, and nothing at a rate nobody read
-    const { rate: tokenRate } = guildTokenRate(pricingMode);
+    const { rate: tokenRate } = guildTokenRate(pricingMode, creditRates);
 
     // Built once and shared: every level of every shrine prices the same credits
-    const goldPerCredit = buildGoldPerCredit(pricingMode);
+    const goldPerCredit = goldPerCreditFor(pricingMode, creditRates);
 
     let totalCost = 0;
     let totalTokens = 0;
@@ -929,7 +972,7 @@ async function priceMapFor(priceCache, pricingMode) {
     return priceMap;
 }
 
-async function calculateItemValuesParallel(items, priceCache, gameData) {
+async function calculateItemValuesParallel(items, priceCache, gameData, creditRates = null) {
     // Prepare configuration options
     const useHighEnhancementCost = config.getSetting('networth_highEnhancementUseCost');
     const minLevel = config.getSetting('networth_highEnhancementMinLevel') || 13;
@@ -992,7 +1035,7 @@ async function calculateItemValuesParallel(items, priceCache, gameData) {
                   let capeParams = null;
                   for (const item of itemsNeedingWorkers) {
                       if (capeFallbacks[item.itemHrid] || !isUntradableCape(item.itemHrid)) continue;
-                      capeFallbacks[item.itemHrid] = priceWithPartial(item.itemHrid, 0, priceCache);
+                      capeFallbacks[item.itemHrid] = priceWithPartial(item.itemHrid, 0, priceCache, creditRates);
                       capeParams ??= benchParamsFor(item.itemHrid);
                   }
 
@@ -1014,7 +1057,7 @@ async function calculateItemValuesParallel(items, priceCache, gameData) {
                       const values = [];
                       const partialIndexes = new Set();
                       for (const item of itemsNeedingWorkers) {
-                          const detailed = await calculateItemValueDetailed(item, priceCache);
+                          const detailed = await calculateItemValueDetailed(item, priceCache, creditRates);
                           if (detailed.partial) partialIndexes.add(values.length);
                           values.push(detailed.value);
                       }
@@ -1034,7 +1077,7 @@ async function calculateItemValuesParallel(items, priceCache, gameData) {
                   let sliceStart = performance.now();
                   for (const item of itemsNotNeedingWorkers) {
                       const itemStart = performance.now();
-                      const { value, partial } = await calculateItemValueDetailed(item, priceCache);
+                      const { value, partial } = await calculateItemValueDetailed(item, priceCache, creditRates);
                       if (partial) partialIndexes.add(values.length);
                       const itemMs = performance.now() - itemStart;
                       // One item over the frame budget is an indivisible chunk
@@ -1096,6 +1139,11 @@ export async function calculateNetworth() {
         phases[name] = Math.round(performance.now() - phaseStart);
         phaseStart = performance.now();
     };
+
+    // Gold per guild credit, built at most once per pricing side for this run: every held credit, every held
+    // guild token, the token breakdown and the shrine levels read the same table instead of each rescanning the
+    // whole item map. Local to the run, so the next run (a price or setting change) builds afresh
+    const creditRates = createCreditRateMemo();
 
     const gameData = dataManager.getCombinedData();
     if (!gameData) {
@@ -1245,7 +1293,8 @@ export async function calculateNetworth() {
     const { values: equippedValues, partial: equippedPartial } = await calculateItemValuesParallel(
         equippedItems,
         priceCache,
-        gameData
+        gameData,
+        creditRates
     );
 
     for (let i = 0; i < equippedItems.length; i++) {
@@ -1311,7 +1360,8 @@ export async function calculateNetworth() {
     const { values: inventoryValues, partial: inventoryPartial } = await calculateItemValuesParallel(
         inventoryItems,
         priceCache,
-        gameData
+        gameData,
+        creditRates
     );
     phase('inventoryValues');
 
@@ -1359,7 +1409,7 @@ export async function calculateNetworth() {
             isOpenable: itemDetails?.isOpenable === true,
             // A currency the shop cannot price yet contributes 0 — the same
             // situation the ability rows already distinguish from "worth nothing"
-            unpriced: value === 0 && isUnpricedCurrency(item.itemHrid),
+            unpriced: value === 0 && isUnpricedCurrency(item.itemHrid, creditRates),
             // Valued on a crafting bill with an unpriced input: counted, but a floor
             partial: inventoryPartial.has(i),
         };
@@ -1433,7 +1483,7 @@ export async function calculateNetworth() {
     // Sort ability books by value descending
     abilityBooksBreakdown.sort((a, b) => b.value - a.value);
 
-    const tokens = buildTokenBreakdown(tokenEntries, gameData.itemDetailMap);
+    const tokens = buildTokenBreakdown(tokenEntries, gameData.itemDetailMap, creditRates);
 
     phase('inventoryBreakdown');
 
@@ -1465,7 +1515,8 @@ export async function calculateNetworth() {
                     enhancementLevel,
                     count: ended ? listing.unclaimedItemCount || 0 : quantity,
                 },
-                priceCache
+                priceCache,
+                creditRates
             );
 
             const listingValue = value * (1 - fee) + listing.unclaimedCoinCount;
@@ -1485,7 +1536,8 @@ export async function calculateNetworth() {
             // Buying: value is locked coins + unclaimed items
             const { value: unclaimedValue, partial: unclaimedPartial } = await calculateItemValueDetailed(
                 { itemHrid: listing.itemHrid, enhancementLevel, count: listing.unclaimedItemCount },
-                priceCache
+                priceCache,
+                creditRates
             );
 
             // Unclaimed coins are yours whatever the listing's status. On an
@@ -1609,7 +1661,11 @@ export async function calculateNetworth() {
     // own market value. Pin the mode rather than reading the setting so ask/bid stop
     // changing the shrine total for anyone on officialValue, matching that promise.
     const shrinesPricingMode = guildCreditPricingMode();
-    let guildShrinesData = calculateGuildShrinesCost(dataManager.characterGuildBuffMap, shrinesPricingMode);
+    let guildShrinesData = calculateGuildShrinesCost(
+        dataManager.characterGuildBuffMap,
+        shrinesPricingMode,
+        creditRates
+    );
     if (isExcluded('assetType', 'guildShrines') && guildShrinesData.totalCost > 0) {
         trackExcluded('assetType', 'guildShrines', 'All Guild Shrines', guildShrinesData.totalCost);
         guildShrinesData = { totalCost: 0, tokens: 0, breakdown: [], known: guildShrinesData.known, unpriced: [] };
@@ -1713,12 +1769,12 @@ export async function calculateNetworth() {
  * @param {Object} [itemDetailMap] - Item details, for the converted item's name
  * @returns {{value: number, items: Array<Object>}} Counted sum and one row per token
  */
-function buildTokenBreakdown(entries, itemDetailMap = {}) {
+function buildTokenBreakdown(entries, itemDetailMap = {}, creditRates = null) {
     let countedValue = 0;
     const items = [];
     for (const entry of entries.values()) {
         if (!(entry.count > 0)) continue;
-        const { rate, bestItemHrid, note } = explainTokenValue(entry.itemHrid);
+        const { rate, bestItemHrid, note } = explainTokenValue(entry.itemHrid, creditRates);
         const settingOff = !isTokenIncluded(entry.itemHrid);
         const counted = entry.counted && !settingOff;
         const value = counted ? entry.heldValue : rate > 0 ? rate * entry.count : 0;
