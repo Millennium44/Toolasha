@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Saved chat history is smaller and sturdier
+
+Public chat is saved as one record per channel instead of one large shared record, only one open tab writes each shared record, and lines are stored as compact data where possible while keeping the sender's chat icons and name color. Size limits come down gradually, so updating trims no existing history.
+
+### Whispers are kept with the Whisper tab closed
+
+Whispers are now saved from the game connection too, so ones that arrive while you never open the Whisper tab are still there later; a whisper you sent reads "to <name>" as in the game.
+
 ### A damaged saved record no longer stops sync
 
 When the browser can no longer read one of Toolasha's saved records (seen in Firefox with saved chat history), sync now carries on past a record that only lives on this device, and pauses with the record named when it is one sync carries. Settings → Diagnostics names the record, says what it held, and can clear a device-only one after you confirm.
