@@ -30,7 +30,12 @@ describe('the settings list', () => {
     test('covers every setting the calculation reads, and the signature holds each one', () => {
         settings.values = { networth_includeLabyrinthTokens: true };
         const signature = readValuationSignature();
-        expect(Object.keys(signature).sort()).toEqual([...VALUATION_SETTINGS].sort());
+        // Plus each include switch's coverage version (networth-markers.rules.test.js)
+        expect(
+            Object.keys(signature)
+                .filter((key) => !key.startsWith('rule:'))
+                .sort()
+        ).toEqual([...VALUATION_SETTINGS].sort());
         expect(signature.networth_includeLabyrinthTokens).toBe(true);
         expect(signature.networth_pricingMode).toBe(null);
         for (const id of [

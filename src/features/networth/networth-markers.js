@@ -52,18 +52,126 @@ export const VALUATION_SETTINGS = [
     'untradableCapeBaseValue',
 ];
 
+const isSealScroll = (hrid) => /^\/items\/seal_of_/.test(String(hrid || ''));
+
 /** Which held rows each include switch decides; the rows are the whole of its effect */
 const SEPARABLE = {
     networth_includeTaskTokens: (hrid) => hrid === '/items/task_token',
     // The token and the seal scrolls valued through it (same test as LABYRINTH_VALUED_HRIDS in token-valuation.js,
     // kept here so the history does not load the valuation module)
-    networth_includeLabyrinthTokens: (hrid) =>
-        hrid === '/items/labyrinth_token' || /^\/items\/seal_of_/.test(String(hrid || '')),
+    networth_includeLabyrinthTokens: (hrid) => hrid === '/items/labyrinth_token' || isSealScroll(hrid),
     // Same test as isGuildTokenHrid (guild-token-value.js), kept here so the history does not load the guild feature
     networth_includeGuildTokens: (hrid) => /guild_token/.test(String(hrid || '')),
     networth_includeGuildCredits: (hrid) => GUILD_CREDIT_HRIDS.has(hrid),
     networth_includeCowbells: (hrid) => hrid === '/items/cowbell',
 };
+
+/**
+ * The rows an include switch decides, for the test that pins each one to its coverage version.
+ * @param {string} id - An include switch
+ * @returns {((hrid: string) => boolean)|null} Its predicate, or null for a setting that is not an include switch
+ */
+export function separableRows(id) {
+    return SEPARABLE[id] || null;
+}
+
+/**
+ * The earliest a build could value seal scrolls under "Include labyrinth tokens" (the port landed on main at
+ * 2026-11-20 22:40 -0600; 3.92.0 shipped it). A reading stored before this was valued without them, whatever build
+ * stored it.
+ */
+export const SEALS_COVERED_SINCE = Date.UTC(2026, 10, 21, 4, 40);
+
+/** What a signature stored before rule versions existed is read as, unless the rule says otherwise */
+export const BASELINE_RULE_VERSION = 1;
+
+/**
+ * How far each include switch's coverage has been widened. A release that makes a switch value more rows bumps its
+ * `version`, names the rows the new version adds in `added[version]`, and says what changed in `notes[version]`;
+ * `networth-markers.rules.test.js` fails until it does. The version rides in the valuation signature
+ * (`rule:<id>`), so the next reading under the new build is marked like a setting change, and its step is the newly
+ * covered rows only.
+ *
+ * `unversioned(t)` reads a stored signature that has no versions (written before they existed) by the time it was
+ * stored at. Version 1 is the coverage when versions arrived; labyrinth version 0 is the token alone.
+ */
+export const RULE_VERSIONS = {
+    networth_includeTaskTokens: { version: 1, added: {}, notes: {} },
+    networth_includeLabyrinthTokens: {
+        version: 1,
+        added: { 1: isSealScroll },
+        notes: { 1: 'now also covers seal scrolls' },
+        unversioned: (t) => (Number.isFinite(t) && t < SEALS_COVERED_SINCE ? 0 : 1),
+    },
+    networth_includeGuildTokens: { version: 1, added: {}, notes: {} },
+    networth_includeGuildCredits: { version: 1, added: {}, notes: {} },
+    networth_includeCowbells: { version: 1, added: {}, notes: {} },
+};
+
+const RULE_PREFIX = 'rule:';
+
+/**
+ * @param {string} id - An include switch
+ * @returns {string} The signature key (and marker change id) of its coverage version
+ */
+export const ruleKey = (id) => `${RULE_PREFIX}${id}`;
+
+/**
+ * @param {string} changeId - A signature key or marker change id
+ * @returns {string|null} The include switch whose coverage version it names, or null for a plain setting
+ */
+export function ruleOf(changeId) {
+    if (typeof changeId !== 'string' || !changeId.startsWith(RULE_PREFIX)) return null;
+    const id = changeId.slice(RULE_PREFIX.length);
+    return RULE_VERSIONS[id] ? id : null;
+}
+
+/**
+ * Whether a switch's value counts its rows, the way the calculation reads it: cowbells only when on, the token kinds
+ * unless explicitly off.
+ * @param {string} id - An include switch
+ * @param {*} value - Its value in a signature
+ * @returns {boolean} True when the rows count
+ */
+function switchIncludes(id, value) {
+    return id === 'networth_includeCowbells' ? Boolean(value) : value !== false;
+}
+
+/**
+ * A stored signature with every rule version filled in. One written before versions existed is read by when it was
+ * stored, so a reading made before the seal scrolls were covered compares as the token alone.
+ * @param {Record<string, *>} settings - A stored signature
+ * @param {number} t - When the reading it belongs to was stored
+ * @returns {Record<string, *>} A copy with every `rule:` key present
+ */
+export function withRuleVersions(settings, t) {
+    if (!settings || typeof settings !== 'object') return settings;
+    const filled = { ...settings };
+    for (const [id, rule] of Object.entries(RULE_VERSIONS)) {
+        const key = ruleKey(id);
+        if (Number.isFinite(filled[key])) continue;
+        filled[key] = rule.unversioned ? rule.unversioned(t) : BASELINE_RULE_VERSION;
+    }
+    return filled;
+}
+
+/**
+ * The rows a coverage change between two versions added, or null when nothing names them.
+ * @param {string} id - An include switch
+ * @param {number} from - Version before
+ * @param {number} to - Version after; only a widening (to above from) is separable
+ * @returns {((hrid: string) => boolean)|null} Predicate over the newly covered rows
+ */
+function addedRows(id, from, to) {
+    const rule = RULE_VERSIONS[id];
+    if (!rule || !Number.isInteger(from) || !Number.isInteger(to) || !(to > from)) return null;
+    const parts = [];
+    for (let v = from + 1; v <= to; v += 1) {
+        if (typeof rule.added?.[v] !== 'function') return null;
+        parts.push(rule.added[v]);
+    }
+    return (hrid) => parts.some((test) => test(hrid));
+}
 
 /**
  * Moves value between Inventory and Abilities and leaves the total alone. The non-excluded line moves only when the
@@ -109,6 +217,9 @@ export function readValuationSignature() {
         }
         signature[id] = value === undefined ? null : value;
     }
+    // What each include switch covers in this build: a release that widens one changes the signature, so the next
+    // reading is marked. An older build reads only the settings above and ignores these
+    for (const [id, rule] of Object.entries(RULE_VERSIONS)) signature[ruleKey(id)] = rule.version;
     return signature;
 }
 
@@ -178,6 +289,19 @@ export function diffSignatures(before, after, context = {}) {
         if (!isRelevant(id, before, after, context)) continue;
         changes.push({ id, from, to });
     }
+    for (const [id, rule] of Object.entries(RULE_VERSIONS)) {
+        const key = ruleKey(id);
+        if (!(id in before)) continue;
+        // A signature without versions (a partial one) is the baseline; one being valued now is this build's
+        const from = Number.isFinite(before[key]) ? before[key] : BASELINE_RULE_VERSION;
+        const to = Number.isFinite(after[key]) ? after[key] : rule.version;
+        if (from === to) continue;
+        // Coverage of a kind that is not counted moves nothing. A switch turned on or off in the same span is
+        // marked over every row the new coverage holds, so the widening is already inside that step
+        if (!switchIncludes(id, before[id]) || !switchIncludes(id, after[id])) continue;
+        if ((before[id] ?? null) !== (after[id] ?? null)) continue;
+        changes.push({ id: key, from, to });
+    }
     return changes;
 }
 
@@ -189,6 +313,27 @@ const NOISE_SHARE = 0.001;
 
 const matching = (record, predicate) => (record?.rows || []).filter((row) => row[0] === 'h' && predicate(row[1]));
 const sumValue = (rows) => rows.reduce((sum, row) => sum + row[4], 0);
+/**
+ * The value now of the units of matching rows held at both readings, less what those units were valued at before
+ * (0 for rows newly covered). A unit held at only one reading counts for nothing: it was gained or spent.
+ * @param {{rows: Array<Array>}} current - This reading's rows
+ * @param {{rows: Array<Array>}} prevRecord - The reading before
+ * @param {(hrid: string) => boolean} predicate - Which rows
+ * @returns {number} Coins
+ */
+function heldAcrossValue(current, prevRecord, predicate) {
+    const before = new Map(matching(prevRecord, predicate).map((row) => [`${row[1]}|${row[2]}`, row]));
+    let sum = 0;
+    for (const row of matching(current, predicate)) {
+        const was = before.get(`${row[1]}|${row[2]}`);
+        if (!was) continue;
+        const kept = Math.min(was[3], row[3]);
+        if (!(kept > 0)) continue;
+        sum += (row[4] * kept) / row[3] - (was[3] > 0 ? (was[4] * kept) / was[3] : 0);
+    }
+    return sum;
+}
+
 const sumExcluded = (record, predicate) =>
     Object.entries(record?.ex || {}).reduce((sum, [hrid, amount]) => (predicate(hrid) ? sum + amount : sum), 0);
 
@@ -225,7 +370,28 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total }) 
     const shared = [];
     for (const change of changes) {
         const predicate = SEPARABLE[change.id];
-        if (TOTAL_NEUTRAL.has(change.id)) {
+        const rule = ruleOf(change.id);
+        const added = rule ? addedRows(rule, change.from, change.to) : null;
+        if (rule && added && prevRecord) {
+            // Only the rows the new coverage adds, and of those only the units held at both readings: a unit gained
+            // in between is play, and the rows covered before (the token itself) move with the market
+            const counted = heldAcrossValue(current, prevRecord, added);
+            step += counted;
+            stepCounted += counted;
+            separated += 1;
+            shared.push({ ...change, step: Math.round(counted), stepCounted: Math.round(counted) });
+            // Excluded by name: no count is stored for them, so they stay in the total and the step is a floor
+            const hidden = sumExcluded(current, added) !== 0 || sumExcluded(prevRecord, added) !== 0;
+            const unsure = matching(current, added).some(
+                (row) => ((row[5] || 0) & (FLAG_UNPRICED | FLAG_PARTIAL)) !== 0
+            );
+            if (unsure || hidden || current?.exOther === true || prevRecord.exOther === true || prevRecord.cut > 0) {
+                floor.push(change.id);
+            }
+        } else if (rule) {
+            unseparated.push(change.id);
+            shared.push(change);
+        } else if (TOTAL_NEUTRAL.has(change.id)) {
             const moved = current?.switchedBooks;
             const counted = Number.isFinite(moved?.value) ? (change.to === true ? moved.value : -moved.value) : 0;
             stepCounted += counted;
@@ -289,9 +455,23 @@ export function formatSettingValue(value) {
  * @returns {string} For example "Include labyrinth tokens: off to on"
  */
 export function describeChanges(marker) {
-    return (marker?.changes || [])
-        .map((c) => `${LABELS[c.id] || c.id}: ${formatSettingValue(c.from)} to ${formatSettingValue(c.to)}`)
-        .join('; ');
+    return (marker?.changes || []).map(describeChange).join('; ');
+}
+
+/**
+ * One change in words. A coverage change says what the switch now covers, from its notes.
+ * @param {{id: string, from: *, to: *}} c - A marker change
+ * @returns {string} For example "Include labyrinth tokens now also covers seal scrolls (Toolasha update)"
+ */
+function describeChange(c) {
+    const rule = ruleOf(c.id);
+    if (!rule) return `${LABELS[c.id] || c.id}: ${formatSettingValue(c.from)} to ${formatSettingValue(c.to)}`;
+    const notes = [];
+    for (let v = Number(c.from) + 1; v <= Number(c.to); v += 1) {
+        if (RULE_VERSIONS[rule].notes?.[v]) notes.push(RULE_VERSIONS[rule].notes[v]);
+    }
+    const what = notes.length > 0 ? notes.join(', ') : `now values a different set of items`;
+    return `${LABELS[rule] || rule} ${what} (Toolasha update)`;
 }
 
 /** How long two markers for the same change are taken to be one change seen by two devices or tabs */
@@ -408,7 +588,9 @@ export function countedShares(history) {
             const reversed = reverseKey(change);
             const repeat =
                 prior !== undefined &&
-                point.t - prior.t <= SAME_CHANGE_WINDOW_MS &&
+                // A coverage change happens once in a character's history: each device marks its own first reading
+                // under the new build, maybe days apart, and only the earliest is the step
+                (ruleOf(change.id) !== null || point.t - prior.t <= SAME_CHANGE_WINDOW_MS) &&
                 !marked.some(
                     (other) =>
                         other.t > prior.t &&

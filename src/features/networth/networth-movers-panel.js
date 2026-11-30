@@ -8,6 +8,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import networthMovers from './networth-movers.js';
+import { describeChanges } from './networth-markers.js';
 import { networthFormatter, formatDateTime } from '../../utils/formatters.js';
 import { itemIcon } from '../../utils/overlay-format.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
@@ -88,11 +89,18 @@ function el(tag, css, text) {
 /**
  * The body of the panel for one result of {@link networthMovers.detailFor}.
  * @param {Object} result - What detailFor returned
+ * @param {Object|null} [marker] - The reading's setting-change marker, when it has one
  * @returns {HTMLElement} The content
  */
-export function renderMoversResult(result) {
+export function renderMoversResult(result, marker = null) {
     const body = el('div', 'display:flex;flex-direction:column;gap:6px;');
     const note = (text) => body.appendChild(el('div', `color:${GAME_COLORS.textDim};line-height:1.4;`, text));
+    const described = marker ? describeChanges(marker) : '';
+    if (described) {
+        const line = el('div', 'color:#f59e0b;line-height:1.4;', `Setting change at this reading: ${described}`);
+        line.dataset.marker = 'true';
+        body.appendChild(line);
+    }
 
     if (result.state === 'no-map') {
         note(
@@ -268,7 +276,7 @@ export function openMoversPanel({ snapshot, at, onClose }) {
     const done = (async () => {
         const result = await networthMovers.detailFor(snapshot.t);
         if (closed) return;
-        content.replaceChildren(renderMoversResult(result));
+        content.replaceChildren(renderMoversResult(result, snapshot.marker || null));
     })();
 
     return { close, element: panel, done };

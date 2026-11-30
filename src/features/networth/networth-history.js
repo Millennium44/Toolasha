@@ -20,6 +20,8 @@ import {
     mergeMarkers,
     withoutChangesHeldBy,
     relevanceContext,
+    ruleOf,
+    withRuleVersions,
 } from './networth-markers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -338,8 +340,9 @@ class NetworthHistory {
     async _loadMarkerState(characterId) {
         try {
             const state = await storage.get(`${MARKER_STATE_PREFIX}_${characterId}`, STORE_NAME, null);
+            // A state an older build wrote has no coverage versions: it is read by when it was stored
             return state && Number.isFinite(state.t) && state.settings && typeof state.settings === 'object'
-                ? state
+                ? { ...state, settings: withRuleVersions(state.settings, state.t) }
                 : null;
         } catch (error) {
             console.warn('[NetworthHistory] Reading the marker state failed:', error);
@@ -378,7 +381,8 @@ class NetworthHistory {
                 (change) =>
                     !this.history.some(
                         (point) =>
-                            point.t > before.t &&
+                            // A coverage change is one event wherever it was marked (another device, or the repair)
+                            (point.t > before.t || ruleOf(change.id) !== null) &&
                             point.marker?.changes?.some((m) => m.id === change.id && m.to === change.to)
                     )
             );

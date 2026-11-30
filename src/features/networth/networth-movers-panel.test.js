@@ -148,6 +148,29 @@ describe('openMoversPanel', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    test('a reading with a setting-change marker says what changed, a coverage change included', async () => {
+        moversMock.detailFor.mockResolvedValue({ state: 'no-previous', at: 1000 });
+        const marker = {
+            changes: [{ id: 'rule:networth_includeLabyrinthTokens', from: 0, to: 1, step: 5, stepCounted: 5 }],
+            step: 5,
+            stepCounted: 5,
+            unseparated: [],
+            raw: 5,
+        };
+        const handle = openMoversPanel({ snapshot: { t: 1000, total: 5, marker }, at: { x: 0, y: 0 } });
+        await handle.done;
+        expect(handle.element.querySelector('[data-marker]').textContent).toBe(
+            'Setting change at this reading: Include labyrinth tokens now also covers seal scrolls (Toolasha update)'
+        );
+        handle.close();
+
+        // Without a marker there is no line
+        const plain = openMoversPanel({ snapshot: { t: 1000, total: 5 }, at: { x: 0, y: 0 } });
+        await plain.done;
+        expect(plain.element.querySelector('[data-marker]')).toBeNull();
+        plain.close();
+    });
+
     test('a panel closed before the read finishes is not redrawn', async () => {
         let resolve;
         moversMock.detailFor.mockReturnValue(new Promise((r) => (resolve = r)));
