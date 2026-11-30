@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Game updates that repeat an earlier state are no longer ignored
+
+Toolasha skipped any game update that matched one it had seen earlier in the session, so returning to a previous state (blocking a player again after an unblock, a guild sign-up redone) could leave its view stale. It now skips only an exact copy that arrives within a second.
+
 ### Saved chat history respects blocks made mid-session
 
 A player you block during a session is no longer recorded into your saved chat history, and lines from players you block are left out when the history is restored, without removing them for your other characters. Busy channels also cost less to record.
