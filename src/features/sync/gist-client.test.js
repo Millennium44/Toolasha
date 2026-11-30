@@ -9,6 +9,7 @@ import {
     findSyncGist,
     httpRequest,
     inspectSyncGist,
+    rawCacheForTests,
     readSyncGist,
     readSyncGistRevision,
     resetTransportForTests,
@@ -1732,6 +1733,146 @@ describe('conditional reads and the cost of a sync', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('raw chunks already downloaded are not downloaded again', () => {
+    const OWNER_GIST = 'https://gist.githubusercontent.com/u/abc/raw';
+    const pinned = (hash, name) => `${OWNER_GIST}/${hash}/${name}`;
+    const shaOf = (seed) => seed.repeat(40).slice(0, 40);
+    const manifestText = JSON.stringify({ toolashaSync: 1, chunks: 2 });
+
+    /** A gist response whose two chunks are truncated, served from the given raw URLs */
+    const truncated = (urls, texts, etag = 'W/"v1"') => ({
+        status: 200,
+        headers: { ETag: etag },
+        body: {
+            id: 'abc',
+            files: {
+                [MANIFEST_FILE]: { size: manifestText.length, content: manifestText },
+                [chunkFileName(0)]: { truncated: true, raw_url: urls[0], size: texts[0].length, content: '' },
+                [chunkFileName(1)]: { truncated: true, raw_url: urls[1], size: texts[1].length, content: '' },
+            },
+        },
+    });
+    const rawCalls = () => calls.filter((call) => call.url.includes('gist.githubusercontent.com'));
+
+    test('a second read of the same revision makes no raw download, and returns the same payload', async () => {
+        const urls = [pinned(shaOf('a'), chunkFileName(0)), pinned(shaOf('b'), chunkFileName(1))];
+        responses.push(truncated(urls, ['{"a":', '1}']), { status: 200, body: '{"a":' }, { status: 200, body: '1}' });
+        const first = await readSyncGist('tok', 'abc');
+        expect(rawCalls()).toHaveLength(2);
+
+        // The ETag this device asks with does not match (GitHub answers 200), but the revision is the same
+        responses.push(truncated(urls, ['{"a":', '1}']));
+        const second = await readSyncGist('tok', 'abc', { etag: 'W/"other"' });
+        expect(rawCalls()).toHaveLength(2);
+        expect(second.payload).toBe(first.payload);
+        expect(second).toEqual(first);
+    });
+
+    test('a changed revision downloads its chunks as before', async () => {
+        responses.push(
+            truncated([pinned(shaOf('a'), chunkFileName(0)), pinned(shaOf('b'), chunkFileName(1))], ['{"a":', '1}']),
+            { status: 200, body: '{"a":' },
+            { status: 200, body: '1}' }
+        );
+        await readSyncGist('tok', 'abc');
+
+        // Chunk 0 is unchanged in the new revision (same content hash); chunk 1 moved
+        responses.push(
+            truncated([pinned(shaOf('a'), chunkFileName(0)), pinned(shaOf('c'), chunkFileName(1))], ['{"a":', '2}']),
+            { status: 200, body: '2}' }
+        );
+        const { payload } = await readSyncGist('tok', 'abc');
+        expect(payload).toBe('{"a":2}');
+        // Only the revision just read is held: the replaced chunk 1 is dropped
+        expect(rawCacheForTests.size()).toBe(2);
+        expect(rawCacheForTests.has(pinned(shaOf('b'), chunkFileName(1)))).toBe(false);
+        expect(rawCalls().map((call) => call.url)).toEqual([
+            pinned(shaOf('a'), chunkFileName(0)),
+            pinned(shaOf('b'), chunkFileName(1)),
+            pinned(shaOf('c'), chunkFileName(1)),
+        ]);
+    });
+
+    test('a raw URL that follows the newest revision is never served from memory', async () => {
+        const urls = [`${OWNER_GIST}/${chunkFileName(0)}`, `${OWNER_GIST}/${chunkFileName(1)}`];
+        responses.push(truncated(urls, ['{"a":', '1}']), { status: 200, body: '{"a":' }, { status: 200, body: '1}' });
+        await readSyncGist('tok', 'abc');
+        responses.push(truncated(urls, ['{"b":', '2}']), { status: 200, body: '{"b":' }, { status: 200, body: '2}' });
+        expect((await readSyncGist('tok', 'abc')).payload).toBe('{"b":2}');
+        expect(rawCalls()).toHaveLength(4);
+    });
+
+    test('a download cut short is not kept, so the next read downloads it again', async () => {
+        const urls = [pinned(shaOf('a'), chunkFileName(0)), pinned(shaOf('b'), chunkFileName(1))];
+        responses.push(truncated(urls, ['{"a":', '1}']), { status: 200, body: '{"' });
+        await expect(readSyncGist('tok', 'abc')).rejects.toMatchObject({ kind: 'offline' });
+
+        responses.push(truncated(urls, ['{"a":', '1}']), { status: 200, body: '{"a":' }, { status: 200, body: '1}' });
+        expect((await readSyncGist('tok', 'abc')).payload).toBe('{"a":1}');
+        expect(rawCalls()).toHaveLength(3);
+    });
+
+    test("this device's own write is read back without downloading it", async () => {
+        const chunks = ['{"mine":', 'true}'];
+        const hashes = await Promise.all(chunks.map((text) => rawCacheForTests.blobHash(text)));
+        // The git blob hash of the text: SHA-1 of "blob <len>\0<text>"
+        expect(await rawCacheForTests.blobHash('hello\n')).toBe('ce013625030ba8dba906f756967f9e9ca394464a');
+        const urls = hashes.map((hash, index) => pinned(hash, chunkFileName(index)));
+        // The write's listing revalidates the remembered one (304), then the PATCH
+        responses.push({ status: 304, headers: { ETag: 'W/"v0"' } });
+        responses.push({
+            status: 200,
+            headers: { ETag: 'W/"patched"' },
+            body: {
+                id: 'abc',
+                files: {
+                    [MANIFEST_FILE]: { size: 10, content: '' },
+                    [chunkFileName(0)]: { truncated: true, raw_url: urls[0], size: chunks[0].length },
+                    [chunkFileName(1)]: { truncated: true, raw_url: urls[1], size: chunks[1].length },
+                },
+            },
+        });
+        await writeSyncGist('tok', 'abc', { chunks: 2 }, chunks, 2, { gistId: 'abc', etag: 'W/"v0"', files: {} });
+        await rawCacheForTests.lastSeed;
+        expect(rawCacheForTests.has(urls[0])).toBe(true);
+        expect(rawCacheForTests.has(urls[1])).toBe(true);
+
+        // The next pull: the ETag the write returned does not match what a GET answers with
+        responses.push(truncated(urls, chunks, 'W/"get"'));
+        const { payload } = await readSyncGist('tok', 'abc', { etag: 'W/"patched"' });
+        expect(payload).toBe('{"mine":true}');
+        expect(rawCalls()).toHaveLength(0);
+    });
+
+    test('a write whose response names other content is not taken as this device’s', async () => {
+        const chunks = ['{"mine":', 'true}'];
+        // Another device's write landed in between: the response's URLs hash something else
+        responses.push({ status: 304, headers: { ETag: 'W/"v0"' } });
+        const urls = [pinned(shaOf('d'), chunkFileName(0)), pinned(shaOf('e'), chunkFileName(1))];
+        responses.push({
+            status: 200,
+            body: {
+                id: 'abc',
+                files: {
+                    [chunkFileName(0)]: { truncated: true, raw_url: urls[0], size: chunks[0].length },
+                    [chunkFileName(1)]: { truncated: true, raw_url: urls[1], size: chunks[1].length },
+                },
+            },
+        });
+        await writeSyncGist('tok', 'abc', { chunks: 2 }, chunks, 2, { gistId: 'abc', etag: 'W/"v0"', files: {} });
+        await rawCacheForTests.lastSeed;
+        expect(rawCacheForTests.size()).toBe(0);
+
+        responses.push(
+            truncated(urls, ['{"them":', 'true}']),
+            { status: 200, body: '{"them":' },
+            { status: 200, body: 'true}' }
+        );
+        expect((await readSyncGist('tok', 'abc')).payload).toBe('{"them":true}');
+        expect(rawCalls()).toHaveLength(2);
     });
 });
 

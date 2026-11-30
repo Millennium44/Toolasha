@@ -141,6 +141,8 @@ let fetchFailuresAnsweredByManager = 0;
 export function resetTransportForTests() {
     pageFetchUnusable = false;
     fetchFailuresAnsweredByManager = 0;
+    rawFileCache.clear();
+    rawCacheChars = 0;
 }
 
 /**
@@ -841,7 +843,7 @@ export async function inspectSyncGist(token, gistId) {
 export async function readSyncGist(token, gistId, { etag = null } = {}) {
     const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}`, { ifNoneMatch: etag });
     if (exchange.notModified) return { notModified: true, etag: exchange.etag };
-    return parseSyncGist(token, gistId, exchange);
+    return parseSyncGist(token, gistId, exchange, { current: true });
 }
 
 /**
@@ -901,9 +903,11 @@ function interveningVersions(history, basedOn) {
  * @param {string} token - GitHub personal access token
  * @param {string} gistId - Gist id
  * @param {{data: Object, etag: string|null}} exchange - The response
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.current=false] - The gist's current revision: the raw cache then keeps only its chunks
  * @returns {Promise<Object>} What `readSyncGist` returns
  */
-async function parseSyncGist(token, gistId, exchange) {
+async function parseSyncGist(token, gistId, exchange, { current = false } = {}) {
     const gist = exchange.data;
     const files = gist?.files || {};
 
@@ -941,6 +945,7 @@ async function parseSyncGist(token, gistId, exchange) {
 
     const chunkCount = Number(manifest?.chunks) || 0;
     const parts = [];
+    const rawUrls = manifestFile.raw_url ? [manifestFile.raw_url] : [];
     for (let index = 0; index < chunkCount; index += 1) {
         const name = chunkFileName(index);
         const file = files[name];
@@ -948,7 +953,11 @@ async function parseSyncGist(token, gistId, exchange) {
             throw new GistError('parse', `The sync gist is missing ${name}. Push again to replace it.`);
         }
         parts.push(await readFileContent(token, file, name));
+        if (file.raw_url) rawUrls.push(file.raw_url);
     }
+
+    // Older revisions are never read again in the ordinary loop, so the cache holds one gist, not a pile of them
+    if (current) keepOnlyRawFiles(rawUrls);
 
     const history = historyVersions(gist);
     return {
@@ -963,6 +972,140 @@ async function parseSyncGist(token, gistId, exchange) {
         version: history?.[0] ?? null,
     };
 }
+
+/**
+ * Raw file bodies this tab already holds, by revision-pinned `raw_url`.
+ *
+ * Every full read of the gist downloads its truncated chunks again from
+ * gist.githubusercontent.com, about 700 KB each. The leader's automatic push
+ * reads the whole gist before it merges (sync-manager `_mergeIntoUpload`),
+ * and its pulls read it again whenever the ETag they ask with does not match,
+ * so one tab was measured fetching chunks two dozen times in forty minutes.
+ * A pinned raw URL names one file's content for good, so a second download of
+ * it can only return the bytes the first did.
+ *
+ * Only URLs of the pinned form are kept (`/raw/<40 hex>/<file>`); a
+ * `/raw/<file>` URL follows the gist's newest revision and is never cached.
+ * Filled from downloads that passed their size check, and from this device's
+ * own writes when the write's response names the file by the git blob hash of
+ * exactly what was sent (see {@link seedRawCacheFromWrite}). Page memory only,
+ * per tab, capped at {@link RAW_CACHE_MAX_CHARS}, oldest dropped first, and cut
+ * to one revision's chunks whenever the current revision is read or written.
+ */
+const rawFileCache = new Map();
+
+/** Cap on the characters {@link rawFileCache} holds: a whole full-scope gist and then some */
+const RAW_CACHE_MAX_CHARS = 16_000_000;
+
+/** Characters currently held in {@link rawFileCache} */
+let rawCacheChars = 0;
+
+/** A revision-pinned gist raw URL: `https://gist.githubusercontent.com/<owner>/<gist>/raw/<sha>/<file>` */
+const PINNED_RAW_URL = /^https:\/\/gist\.githubusercontent\.com\/[^/?#]+\/[^/?#]+\/raw\/([0-9a-f]{40})\/[^?#]+$/;
+
+/**
+ * The content hash a pinned raw URL carries, or null when the URL is not pinned.
+ * @param {string} url - A file's `raw_url`
+ * @returns {string|null} The 40-hex hash
+ */
+function pinnedRawHash(url) {
+    const match = typeof url === 'string' ? PINNED_RAW_URL.exec(url) : null;
+    return match ? match[1] : null;
+}
+
+/**
+ * Remember a raw file body under its pinned URL.
+ * @param {string} url - The file's pinned `raw_url`
+ * @param {string} text - Its body
+ */
+function rememberRawFile(url, text) {
+    if (!pinnedRawHash(url) || typeof text !== 'string' || text.length > RAW_CACHE_MAX_CHARS) return;
+    if (rawFileCache.has(url)) {
+        rawCacheChars -= rawFileCache.get(url).length;
+        rawFileCache.delete(url);
+    }
+    rawFileCache.set(url, text);
+    rawCacheChars += text.length;
+    for (const [oldest, body] of rawFileCache) {
+        if (rawCacheChars <= RAW_CACHE_MAX_CHARS) break;
+        rawFileCache.delete(oldest);
+        rawCacheChars -= body.length;
+    }
+}
+
+/**
+ * Drop every cached raw file but these: the revision just read or written.
+ * @param {Array<string>} urls - Raw URLs to keep
+ */
+function keepOnlyRawFiles(urls) {
+    const keep = new Set(urls);
+    for (const [url, body] of rawFileCache) {
+        if (keep.has(url)) continue;
+        rawFileCache.delete(url);
+        rawCacheChars -= body.length;
+    }
+}
+
+/**
+ * The git blob hash of a text: SHA-1 over `blob <bytes>\0<content>`.
+ * @param {string} text - File content
+ * @returns {Promise<string|null>} Lowercase hex, or null where SubtleCrypto is missing
+ */
+async function gitBlobHash(text) {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return null;
+    const body = new TextEncoder().encode(text);
+    const header = new TextEncoder().encode(`blob ${body.length}\0`);
+    const whole = new Uint8Array(header.length + body.length);
+    whole.set(header, 0);
+    whole.set(body, header.length);
+    const digest = new Uint8Array(await subtle.digest('SHA-1', whole));
+    return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * After this device writes the gist, keep what it sent under the raw URLs the
+ * write's response gives, so the next read of that revision (the next pull, the
+ * merge before the next push) does not download this device's own chunks back.
+ *
+ * Kept only when the URL's hash is the git blob hash of exactly the text sent.
+ * Anything else (a URL of another form, a hash of something else: a write by
+ * another device landing in between, content GitHub normalized) is left for a
+ * real download. Best effort: never throws, and nothing waits on it.
+ * @param {Record<string, Object>|undefined} responseFiles - The `files` of the write's response
+ * @param {Record<string, {content: string}>} sent - What the write sent, by file name
+ * @returns {Promise<number>} How many files were kept
+ */
+async function seedRawCacheFromWrite(responseFiles, sent) {
+    let kept = 0;
+    const seeded = [];
+    try {
+        if (!responseFiles || typeof responseFiles !== 'object') return 0;
+        for (const [name, entry] of Object.entries(sent)) {
+            const url = responseFiles[name]?.raw_url;
+            const pinned = pinnedRawHash(url);
+            const text = entry?.content;
+            if (!pinned || typeof text !== 'string') continue;
+            if ((await gitBlobHash(text)) !== pinned) continue;
+            rememberRawFile(url, text);
+            seeded.push(url);
+            kept += 1;
+        }
+        // The write is the gist's newest revision: what was cached of earlier ones is dead
+        if (kept) keepOnlyRawFiles(seeded);
+    } catch (error) {
+        console.warn('[GistClient] Could not keep the written chunks for the next read:', error?.message || error);
+    }
+    return kept;
+}
+
+/** Tests only: what the raw cache holds, the blob hash, and the last write's seeding to wait on. */
+export const rawCacheForTests = {
+    size: () => rawFileCache.size,
+    has: (url) => rawFileCache.has(url),
+    blobHash: (text) => gitBlobHash(text),
+    lastSeed: null,
+};
 
 /**
  * Download a truncated file from its `raw_url`, keeping the body out of the userscript manager.
@@ -1006,14 +1149,18 @@ async function readRawFile(token, url) {
  */
 async function readFileContent(token, file, name = 'a gist file') {
     let text;
+    let downloaded = false;
     if (!file.truncated && typeof file.content === 'string') {
         text = file.content;
     } else if (!file.raw_url) {
         text = file.content ?? '';
+    } else if (rawFileCache.has(file.raw_url)) {
+        text = rawFileCache.get(file.raw_url);
     } else {
         const response = await readRawFile(token, file.raw_url);
         if (response.status < 200 || response.status >= 300) throw classify(response);
         text = response.text;
+        downloaded = true;
     }
     if (typeof file.size === 'number' && Number.isFinite(file.size)) {
         const received = new TextEncoder().encode(typeof text === 'string' ? text : '').length;
@@ -1025,6 +1172,8 @@ async function readFileContent(token, file, name = 'a gist file') {
             );
         }
     }
+    // Kept only once it passed the size check, so a cut-short download is never served again
+    if (downloaded) rememberRawFile(file.raw_url, text);
     return text;
 }
 
@@ -1286,6 +1435,8 @@ export async function writeSyncGist(
             const updated = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
                 body: serialized.text,
             });
+            // Not awaited: the caller records the write next, and nothing should widen that gap
+            rawCacheForTests.lastSeed = seedRawCacheFromWrite(updated.data?.files, files);
             // GitHub takes a PATCH unconditionally — the update endpoint has no
             // precondition and answers no 409 — so two devices that both listed
             // the gist before either wrote both succeed, and the later write
@@ -1313,6 +1464,7 @@ export async function writeSyncGist(
 
         const created = await apiExchange(token, 'POST', '/gists', { body: serialized.text });
         if (!created.data?.id) throw new GistError('parse', 'GitHub created a gist but did not say which one.');
+        rawCacheForTests.lastSeed = seedRawCacheFromWrite(created.data.files, files);
         return {
             id: created.data.id,
             updatedAt: created.data.updated_at ?? null,
