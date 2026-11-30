@@ -37,7 +37,9 @@ export function describeDamagedRecord(record, carries = payloadCarriesKey) {
         synced = true;
     }
     const localOnly = store === 'settings' && LOCAL_ONLY_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
-    return { ...described, synced, clearable: localOnly && !synced };
+    // Sync's own bookkeeping never travels, but every push and pull is decided from it: sync pauses on it instead
+    const syncBookkeeping = key.startsWith('toolasha_sync_');
+    return { ...described, synced: synced || syncBookkeeping, clearable: localOnly && !synced && !syncBookkeeping };
 }
 
 /**
@@ -66,6 +68,12 @@ function describeContents(record) {
                     ? 'Toolasha settings shared by every character'
                     : 'Toolasha settings',
             loses: 'those settings, which go back to their defaults.',
+        };
+    }
+    if (store === 'settings' && key.startsWith('toolasha_sync_')) {
+        return {
+            what: `cross-device sync record "${key}"`,
+            loses: "this device's record of where it is with the gist.",
         };
     }
     if (store === 'settings' && key.startsWith('toolasha_local_')) {

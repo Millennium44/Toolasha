@@ -211,6 +211,25 @@ describe('a damaged record is found by its own read', () => {
         expect(storage.diagnostics().damagedRecords).toHaveLength(1);
     });
 
+    test('with no sync running, a batched read and a whole-store read still name the damaged record', async () => {
+        storage.db = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] }).db;
+
+        // The chat history's own batched read: confirmed by a lone re-read once the batch has settled
+        await storage.tryGetMany(
+            ['toolasha_local_chatHistory_guild_1865', 'toolasha_local_chatHistory_public'],
+            'settings'
+        );
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['toolasha_local_chatHistory_public']);
+
+        // A whole-store read cannot say which record: a background key-by-key read names it
+        storage._damagedRecords.clear();
+        storage._damageScanStartedAt.clear();
+        expect(await storage.getAll('settings')).toBeDefined();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['toolasha_local_chatHistory_public']);
+    });
+
     test('a read that fails for any other reason makes the key-by-key read fail, never skip it', async () => {
         storage.db = fakeDb(liveLikeData(), {
             damaged: ['toolasha_local_chatHistory_public'],

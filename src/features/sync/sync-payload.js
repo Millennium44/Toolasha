@@ -564,13 +564,16 @@ async function readWholeStore(storeName) {
  *
  * Only a key no payload carries (`payloadCarriesKey`): device-local bookkeeping, another script's records, what the
  * backup filter strips. A key-migration record is read from this device's store by a pull even though it never
- * travels, so it is never skipped either.
+ * travels, and sync's own bookkeeping (`toolasha_sync_`: the baseline, the counters, the external-keys registry)
+ * decides what every push and pull does, so neither is ever skipped: sync pauses instead.
  * @param {string} storeName - Object store
  * @param {string} key - The damaged record's key
  * @returns {boolean} True when leaving it out changes nothing a sync sends or weighs
  */
 function damagedRecordIsSkippable(storeName, key) {
-    return !payloadCarriesKey(storeName, key) && !String(key).startsWith(MIGRATION_RECORD_PREFIX);
+    const name = String(key);
+    if (name.startsWith(MIGRATION_RECORD_PREFIX) || name.startsWith('toolasha_sync_')) return false;
+    return !payloadCarriesKey(storeName, key);
 }
 
 /** A whole-store read's error that says a record is gone from disk (Firefox's `NotReadableError`, or its wording) */

@@ -2300,6 +2300,17 @@ describe('one damaged record on this device (2026-11-30, Firefox lost a large va
         expect(a.latches).toBe(0);
     });
 
+    test("sync's own bookkeeping is never read around even though it never travels: the push stops", async () => {
+        const { a } = await syncedPair();
+        const writes = gist.writes;
+        world.damaged = { store: 'settings', key: 'toolasha_sync_baseline' };
+
+        const push = await as(a, auto.push);
+
+        expect(push).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toBe(writes);
+    });
+
     test('a whole-store read cut short by an abort is not read around: the push stops as before', async () => {
         const { a } = await syncedPair();
         const writes = gist.writes;

@@ -116,6 +116,10 @@ describe('what each record is called and whether it may be cleared', () => {
     test('device-local chat history may be cleared; a settings map or another script’s record may not', () => {
         expect(describeDamagedRecord(CHAT)).toMatchObject({ synced: false, clearable: true });
         expect(describeDamagedRecord(SETTINGS)).toMatchObject({ synced: true, clearable: false });
+        expect(describeDamagedRecord({ store: 'settings', key: 'toolasha_sync_baseline' })).toMatchObject({
+            synced: true,
+            clearable: false,
+        });
         expect(describeDamagedRecord({ store: 'settings', key: 'otherScript_data' })).toMatchObject({
             clearable: false,
         });

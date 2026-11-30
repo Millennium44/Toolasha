@@ -194,11 +194,21 @@ export function approximateBytes(value, limit, budget) {
             else if (next && typeof next === 'object') {
                 if (ArrayBuffer.isView(next) || next instanceof ArrayBuffer) bytes += next.byteLength;
                 else if (Array.isArray(next)) {
+                    // Never more than the budget left: a wide array is not copied whole onto the stack
+                    const room = Math.max(0, budget - visited - stack.length);
+                    if (next.length > room) {
+                        for (let i = 0; i < room; i += 1) stack.push(next[i]);
+                        return { bytes, complete: false };
+                    }
                     for (const item of next) stack.push(item);
                 } else {
-                    for (const [field, item] of Object.entries(next)) {
+                    let room = Math.max(0, budget - visited - stack.length);
+                    for (const field in next) {
+                        if (!Object.hasOwn(next, field)) continue;
+                        if (room <= 0) return { bytes, complete: false };
+                        room -= 1;
                         bytes += field.length;
-                        stack.push(item);
+                        stack.push(next[field]);
                     }
                 }
             } else bytes += 4;
@@ -597,6 +607,10 @@ class Storage {
         this._damagedListeners = new Set();
         /** `store:key` → `{store, key, bytes, complete, at}`: values written at `LARGE_WRITE_BYTES` or more, once each */
         this._largeWrites = new Map();
+        /** `store:key` of batched reads that failed damage-shaped, waiting for a lone re-read to confirm */
+        this._damageProbesPending = new Set();
+        /** store → when a key-by-key scan for a damaged record last started, so a failing store is not rescanned per read */
+        this._damageScanStartedAt = new Map();
         /** Reads and writes slower than `SLOW_OP_THRESHOLD_MS`, newest last: what, how long, and what else was in flight */
         this._slowOps = [];
         /** The quota reading taken the first time an operation timed out */
@@ -1492,6 +1506,7 @@ class Storage {
                     };
                     request.onerror = () => {
                         console.error(`[Storage] Failed to get key ${key}:`, request.error);
+                        this._confirmDamagedLater(key, storeName, request.error);
                         settleOne();
                     };
                 }
@@ -1626,6 +1641,7 @@ class Storage {
                     request.onerror = () => {
                         console.error(`[Storage] Failed to read key ${key}:`, request.error);
                         this._noteReadFailure(key, storeName, request.error);
+                        this._confirmDamagedLater(key, storeName, request.error);
                         finish(null);
                     };
                 }
@@ -2882,6 +2898,7 @@ class Storage {
 
                 cursorRequest.onerror = () => {
                     console.error(`[Storage] Failed to get all from ${storeName}:`, cursorRequest.error);
+                    this._scanForDamageLater(storeName, cursorRequest.error);
                     resolve(checked ? { ok: false, error: String(cursorRequest.error || 'cursor error') } : {});
                 };
 
@@ -4071,6 +4088,63 @@ class Storage {
             );
         } catch {
             // A size note must never be what breaks a write
+        }
+    }
+
+    /**
+     * A batched read failed damage-shaped: re-read that key alone, after the batch has settled, so a damaged record
+     * is named whichever reader met it, not only one that happened to read it alone. A key that merely aborted
+     * beside the damaged one fails with `AbortError` and is never re-read. Never throws.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @param {*} error - The request's error
+     * @private
+     */
+    _confirmDamagedLater(key, storeName, error) {
+        try {
+            if (!isDamagedRecordError(error)) return;
+            const id = `${storeName}:${key}`;
+            if (this._damagedRecords.has(id) || this._damageProbesPending.has(id)) return;
+            this._damageProbesPending.add(id);
+            setTimeout(async () => {
+                try {
+                    if (!this.db) return;
+                    await this._guardedRead('probe', key, storeName, { ok: false, error: null }, () =>
+                        this._runProbe(key, storeName)
+                    );
+                } catch {
+                    // A confirmation that cannot run leaves the record for the next reader to find
+                } finally {
+                    this._damageProbesPending.delete(id);
+                }
+            }, 0);
+        } catch {
+            // Bookkeeping for a diagnostic must never be what breaks a read
+        }
+    }
+
+    /**
+     * A whole-store read failed damage-shaped: a cursor does not say which record, so read the store key by key in
+     * the background to name it. At most once a minute per store. Never throws.
+     * @param {string} storeName - Object store name
+     * @param {*} error - The cursor's error
+     * @private
+     */
+    _scanForDamageLater(storeName, error) {
+        try {
+            if (!isDamagedRecordError(error)) return;
+            const last = this._damageScanStartedAt.get(storeName);
+            if (last !== undefined && Date.now() - last < 60_000) return;
+            this._damageScanStartedAt.set(storeName, Date.now());
+            setTimeout(async () => {
+                try {
+                    if (this.db) await this.readStoreKeyByKey(storeName);
+                } catch {
+                    // The next whole-store read that fails tries again
+                }
+            }, 0);
+        } catch {
+            // Bookkeeping for a diagnostic must never be what breaks a read
         }
     }
 
