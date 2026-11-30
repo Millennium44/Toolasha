@@ -218,3 +218,22 @@ describe('when the page is not the session’s current listing', () => {
         expect(nextButton()).toBeNull();
     });
 });
+
+describe('_update() page search', () => {
+    test('does not search the page for the button container while no session is active', () => {
+        refreshNavigator.endSession();
+        const search = vi.spyOn(document, 'querySelector');
+
+        nextNavigator._update();
+
+        expect(search).not.toHaveBeenCalled();
+        search.mockRestore();
+    });
+
+    test('still finds the container and adds Next while a session is active', () => {
+        drawOrderBook('plank');
+        nextNavigator._update();
+
+        expect(nextButton()).not.toBeNull();
+    });
+});
