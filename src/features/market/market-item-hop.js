@@ -31,6 +31,8 @@ import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
 const NAV_CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
 // What _update() reads: the grid, the open item and the nav row it adds its buttons to
 const WATCH_SEL = `${GAME.MARKETPLACE_ITEMS}, ${GAME.MARKETPLACE_CURRENT_ITEM}, ${NAV_CONTAINER_SEL}`;
+// Set by market-filter.js on every tile it hides (dataset.toolashaMarketFiltered)
+const FILTERED_ATTR = 'data-toolasha-market-filtered';
 const GRID_ITEM_SEL = 'div[class*="Item_itemContainer"]';
 /**
  * Whether an element is actually on screen: not inside the game's hidden tab wrapper and with no
@@ -109,7 +111,9 @@ class MarketItemHop {
             (mutations) => {
                 if (mutationsTouchSelector(mutations, WATCH_SEL)) this._update();
             },
-            { childList: true, subtree: true }
+            // The market filter hides a tile by `display: none` and marks it with this attribute; without it a
+            // filter changed while the grid is up would never reach the remembered set the sweep steps through
+            { childList: true, subtree: true, attributes: true, attributeFilter: [FILTERED_ATTR] }
         );
         this._update();
     }

@@ -399,4 +399,19 @@ describe('Market Item Hop watcher filtering', () => {
 
         expect(search).not.toHaveBeenCalled();
     });
+
+    test('follows a filter changed while the grid is on screen', async () => {
+        drawGrid();
+        await flush();
+
+        // What market-filter.js does to a tile it hides
+        const sword = document.querySelectorAll('[class*="Item_itemContainer"]')[1];
+        sword.style.display = 'none';
+        sword.dataset.toolashaMarketFiltered = 'true';
+        await flush();
+        drawItemPage('plank');
+        await flush();
+
+        expect(document.getElementById('mwi-item-hop-next').textContent).toBe('▶ 1/2');
+    });
 });
