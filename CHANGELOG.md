@@ -8309,6 +8309,57 @@ The marketplace layout change gave the price row its own "Max" button and put it
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
 
+## [3.95.0](https://github.com/Millennium44/Toolasha/compare/v3.94.0...v3.95.0) (2026-11-30)
+
+
+### Features
+
+* chat calculator and queue fill time, from ranged way idle ([aee7435](https://github.com/Millennium44/Toolasha/commit/aee743556f40e402cbac6a19c9492198b3852f27))
+* chat calculator evaluates a sum on Tab in the chat box ([38d5d9b](https://github.com/Millennium44/Toolasha/commit/38d5d9b5a5209fa3a440889a9b8b9f70d84c85bd))
+* setting to hide gathering prompts for non-gathering iron cows ([b0aa061](https://github.com/Millennium44/Toolasha/commit/b0aa0618550aab20f935c99fe02a794b7e2a0853))
+* show an estimated fill time after the market queue length ([0ced9db](https://github.com/Millennium44/Toolasha/commit/0ced9db70b8976ad62f804ce2852127155597b41))
+
+
+### Bug Fixes
+
+* chat calculator keeps three-place decimals as decimals ([8dd9b11](https://github.com/Millennium44/Toolasha/commit/8dd9b11617f9d4e624651c384c382ffac60b9e15))
+* chat history ignores messages from the departing character's socket ([4280ab2](https://github.com/Millennium44/Toolasha/commit/4280ab2d160f7f51d60f743aa2f690716dd90942))
+* chat history keeps a socket line's place among undated stamps ([3a87a6c](https://github.com/Millennium44/Toolasha/commit/3a87a6c9815e6955ce05ef7689b8b6c08e90e3b4))
+* chat history keeps lines that arrive on tabs nobody has open ([81b5930](https://github.com/Millennium44/Toolasha/commit/81b59308fe917e6271740cfadfe6dd740efd0765))
+* chat history keeps lines that arrive on tabs nobody has open ([3a87a6c](https://github.com/Millennium44/Toolasha/commit/3a87a6c9815e6955ce05ef7689b8b6c08e90e3b4))
+* chat history socket guild lines and undated history survive a reconnect ([8131813](https://github.com/Millennium44/Toolasha/commit/8131813af3032cea49bf613570f1f58429b14ca3))
+* combat sim score drops credit for axes a verify did not confirm ([9d83617](https://github.com/Millennium44/Toolasha/commit/9d83617307482c6fb1806d7174099e3895236d54))
+* explain every warning mark with a hover tooltip ([5f0c871](https://github.com/Millennium44/Toolasha/commit/5f0c87136470e73b6f093a534162036bb902a3e2))
+* lab sim verify prints the 95% bound its verdict is judged on, not one standard error ([eb049bc](https://github.com/Millennium44/Toolasha/commit/eb049bc96c7b5d21569dac823de73b5577669517))
+* labyrinth header stacks Next Entry under Max Path and the board rises into the header space ([a11d693](https://github.com/Millennium44/Toolasha/commit/a11d6932b613fafb74b6e15f611b3d90e3efe08b))
+* labyrinth next draws the route first and the toolbar stops shifting ([afeb8ec](https://github.com/Millennium44/Toolasha/commit/afeb8ecf068ecddbafd43cd56ef539aec3fb87af))
+* labyrinth toolbar is always its own row above the game header, entries over max path ([6b996f6](https://github.com/Millennium44/Toolasha/commit/6b996f698baf21f0a78dcf54ad7fd8f21b427d17))
+* labyrinth toolbar Next draws the route first and the toolbar stops shifting ([72c9477](https://github.com/Millennium44/Toolasha/commit/72c9477afab256a53d2706d83de77a29c75d8479))
+* labyrinth toolbar sits beside the Entries and Max Path stack in the game header row ([3eed450](https://github.com/Millennium44/Toolasha/commit/3eed450cbbfbe3ba99bf400debd97400fd2ca046))
+* labyrinth toolbar sits inside the Labyrinth tab, before the charge display, not above the tab strip ([1349a56](https://github.com/Millennium44/Toolasha/commit/1349a568c7ca2059fb59b84836510d882165dae8))
+* price a self protection copy as its base in net worth and the enhancing panel ([8be0ab4](https://github.com/Millennium44/Toolasha/commit/8be0ab4c991b5fe08ee604a5f9d081353747858c))
+* price protection copies of the item at crafting cost when that option is on ([c3d7127](https://github.com/Millennium44/Toolasha/commit/c3d71279b57293d38bc3dcd80215994810a94d3f))
+* queue fill time measures only listings at the shown price ([a190cb3](https://github.com/Millennium44/Toolasha/commit/a190cb3e76a61d5dbfa53a7978054f32258fcfa2))
+* show charms' missing materials as one tab with the combined amount ([0d01641](https://github.com/Millennium44/Toolasha/commit/0d0164139983fc672c209647b5dfbe44804c26b1))
+
+
+### Documentation
+
+* changelog and credits for the ranged way idle ports ([018bb87](https://github.com/Millennium44/Toolasha/commit/018bb871f8eb4f82ca8bc36adeddb7f6e1408adf))
+* changelog for the 2026-11-29 upstream ports ([b5d1767](https://github.com/Millennium44/Toolasha/commit/b5d176745bfbe22e6d66c7c7f3f4117efef058f1))
+* changelog for the combat sim score and lab sim 95% fixes ([c8c30a2](https://github.com/Millennium44/Toolasha/commit/c8c30a2914b2e4f8a5921ea628e3363272eaa990))
+* changelog for the labyrinth header layout ([d925c99](https://github.com/Millennium44/Toolasha/commit/d925c997c444b69f5cee1beca606e80bbdfe63e2))
+* changelog for the labyrinth header layout ([24bca3c](https://github.com/Millennium44/Toolasha/commit/24bca3cecdc8833fa00de723e91139d82a0d5960))
+* changelog for the labyrinth toolbar fix ([8125b9b](https://github.com/Millennium44/Toolasha/commit/8125b9b50c530710acd30e4036e9f08827169c99))
+* credit Scaley Way Idle, Ranged Way Idle and Trade Volume Display, and widen the description ([65c3715](https://github.com/Millennium44/Toolasha/commit/65c3715ef709ea6c87007a7e3c9a792082045881))
+* land sibling PRs in one land-stack call and sketch layout requests first ([a6482c6](https://github.com/Millennium44/Toolasha/commit/a6482c64df130651e3eb7f65fefb1dc5e8340ff5))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump the development-dependencies group with 7 updates ([6be5c81](https://github.com/Millennium44/Toolasha/commit/6be5c81c957ea1118d2f76cdc799b0188f945074))
+* gates retry a crashed test run and stamp a passing head ([93e502d](https://github.com/Millennium44/Toolasha/commit/93e502da3715f977c6c3d7455605ee51c7cb08bb))
+
 ## [3.94.0](https://github.com/Millennium44/Toolasha/compare/v3.93.0...v3.94.0) (2026-11-29)
 
 ### Features
