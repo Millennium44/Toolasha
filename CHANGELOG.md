@@ -20,7 +20,7 @@ Several always-on watchers now wake only for their own part of the page: the mar
 
 ### PFormance panel names what is slow
 
-The panel now shows a row per page watcher and per game-message handler, named after the feature behind it, splits the Equipment Watch tile's cost into its parts, and times DOM handlers one by one only when you press ⏱.
+The panel now shows a row per page watcher and per game-message handler, named after the feature behind it, splits the Equipment Watch tile's cost into its parts, and times DOM handlers one by one only when you press ⏱. Its export now also carries the script's recent errors, sync status, unreadable storage records, session totals and page context.
 
 ### Game updates that repeat an earlier state are no longer ignored
 
