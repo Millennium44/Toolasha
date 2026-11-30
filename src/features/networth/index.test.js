@@ -36,14 +36,22 @@ const configMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../core/config.js', () => ({ default: configMock }));
+const connectionMock = vi.hoisted(() => ({ connected: true }));
 vi.mock('../../core/connection-state.js', () => ({
-    default: { isConnected: () => true },
+    default: { isConnected: () => connectionMock.connected },
 }));
 vi.mock('../../utils/performance-monitor.js', () => ({
     default: { enabled: false, span: (_g, _n, fn) => fn(), record: vi.fn() },
 }));
 vi.mock('../../utils/background-work.js', () => ({ runInBackground: vi.fn() }));
-const dataManagerMock = vi.hoisted(() => ({ on: vi.fn(), off: vi.fn() }));
+const dataManagerMock = vi.hoisted(() => ({
+    on: vi.fn(),
+    off: vi.fn(),
+    characterId: 'char1',
+    getCurrentCharacterId: vi.fn(function () {
+        return this.characterId;
+    }),
+}));
 vi.mock('../../core/data-manager.js', () => ({
     default: dataManagerMock,
 }));
@@ -94,6 +102,10 @@ beforeEach(() => {
     popupMock.refresh.mockClear();
     networthFeature.currentData = null;
     networthFeature.isActive = false;
+    networthFeature.recalcFlight = null;
+    networthFeature.recalcQueued = false;
+    dataManagerMock.characterId = 'char1';
+    connectionMock.connected = true;
 });
 
 describe('a calculation that had nothing to price with', () => {
@@ -124,44 +136,184 @@ describe('a calculation that had nothing to price with', () => {
     });
 });
 
+/**
+ * calculateNetworth stand-in whose runs the test finishes by hand. Each run captures the inputs as they are
+ * when it starts (`inputs.version`) and answers with them, so a test can tell which inputs a published
+ * figure was priced from. `fail` makes the next run reject instead.
+ */
+function controlledRuns() {
+    const inputs = { version: 1 };
+    const runs = [];
+    calculatorMock.calculateNetworth.mockImplementation(() => {
+        const version = inputs.version;
+        let settle;
+        const promise = new Promise((resolve, reject) => {
+            settle = { resolve: () => resolve({ totalNetworth: version, coins: 0 }), reject };
+        });
+        runs.push({ version, ...settle });
+        return promise;
+    });
+    return { inputs, runs };
+}
+
+/** The published totals, in the order the header received them */
+const publishedTotals = () => displayMock.header.update.mock.calls.map(([data]) => data.totalNetworth);
+
 describe('overlapping recalculations', () => {
-    test('a superseded run does not overwrite a newer result', async () => {
-        const older = deferred(111); // started first, finishes last
-        const newer = deferred(222);
-        calculatorMock.calculateNetworth.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    test('triggers during a run coalesce into one rerun priced from the newest inputs', async () => {
+        vi.useFakeTimers();
+        try {
+            networthFeature.isActive = true;
+            configMock.onSettingChange.mockClear();
+            dataManagerMock.on.mockClear();
+            networthFeature.setupEventListeners();
+            const settingHandler = configMock.onSettingChange.mock.calls[0][1];
+            const valueMapHandler = dataManagerMock.on.mock.calls.find(
+                ([event]) => event === 'market_item_values_updated'
+            )[1];
+            const { inputs, runs } = controlledRuns();
 
-        const olderRun = networthFeature.recalculate();
-        const newerRun = networthFeature.recalculate();
+            const first = networthFeature.recalculate();
+            expect(runs).toHaveLength(1);
 
-        newer.resolve();
-        await newerRun;
-        expect(networthFeature.currentData.totalNetworth).toBe(222);
+            // Three triggers through three real paths while the first run is in flight
+            inputs.version = 2;
+            settingHandler(); // a valuation setting changed: immediate
+            inputs.version = 3;
+            valueMapHandler(); // the game's value map refreshed: 1 s debounce
+            await vi.advanceTimersByTimeAsync(1100);
+            inputs.version = 4;
+            const manual = networthFeature.recalculate(); // a manual refresh
+            expect(runs).toHaveLength(1);
 
-        older.resolve();
-        await olderRun;
+            runs[0].resolve();
+            await vi.advanceTimersByTimeAsync(0);
+            // Exactly one rerun, and it read the newest inputs
+            expect(runs).toHaveLength(2);
+            expect(runs[1].version).toBe(4);
+            // The first run was overtaken by inputs that changed under it: never shown
+            expect(publishedTotals()).toEqual([]);
 
-        // The stale run's answer must not land anywhere the UI reads
-        expect(networthFeature.currentData.totalNetworth).toBe(222);
-        const lastHeaderUpdate = displayMock.header.update.mock.calls.at(-1);
-        expect(lastHeaderUpdate[0].totalNetworth).toBe(222);
-        expect(displayMock.header.update).toHaveBeenCalledTimes(1);
+            runs[1].resolve();
+            await first;
+            await manual;
+            expect(publishedTotals()).toEqual([4]);
+            expect(networthFeature.currentData.totalNetworth).toBe(4);
+            expect(calculatorMock.calculateNetworth).toHaveBeenCalledTimes(2);
+        } finally {
+            networthFeature.disable();
+            vi.useRealTimers();
+        }
+    });
+
+    test('a caller landing on a run in flight waits for the rerun, not just the run', async () => {
+        const { inputs, runs } = controlledRuns();
+        const first = networthFeature.recalculate();
+        inputs.version = 2;
+        let secondSettled = false;
+        const second = networthFeature.recalculate().then(() => (secondSettled = true));
+
+        runs[0].resolve();
+        await vi.waitFor(() => expect(runs).toHaveLength(2));
+        expect(secondSettled).toBe(false);
+
+        runs[1].resolve();
+        await second;
+        await first;
+        expect(networthFeature.currentData.totalNetworth).toBe(2);
+    });
+
+    test('a steady stream of triggers still publishes every other run', async () => {
+        const { inputs, runs } = controlledRuns();
+        const chain = networthFeature.recalculate();
+
+        inputs.version = 2;
+        networthFeature.recalculate();
+        runs[0].resolve(); // overtaken: skipped
+        await vi.waitFor(() => expect(runs).toHaveLength(2));
+
+        inputs.version = 3;
+        networthFeature.recalculate();
+        runs[1].resolve(); // overtaken too, but the run before it was already skipped: shown
+        await vi.waitFor(() => expect(runs).toHaveLength(3));
+        expect(publishedTotals()).toEqual([2]);
+
+        runs[2].resolve();
+        await chain;
+        expect(publishedTotals()).toEqual([2, 3]);
+    });
+
+    test('going offline with a rerun queued publishes the finished run instead of dropping both', async () => {
+        const { inputs, runs } = controlledRuns();
+        const chain = networthFeature.recalculate();
+        inputs.version = 2;
+        networthFeature.recalculate();
+
+        connectionMock.connected = false;
+        runs[0].resolve();
+        await chain;
+
+        // The rerun cannot start offline, so the run that did finish is the newest figure there is
+        expect(runs).toHaveLength(1);
+        expect(publishedTotals()).toEqual([1]);
+        expect(networthFeature.recalcFlight).toBeNull();
     });
 
     test('runs that finish in start order both land', async () => {
-        const first = deferred(111);
-        const second = deferred(222);
-        calculatorMock.calculateNetworth.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const { inputs, runs } = controlledRuns();
 
         const firstRun = networthFeature.recalculate();
-        first.resolve();
+        runs[0].resolve();
         await firstRun;
-        expect(networthFeature.currentData.totalNetworth).toBe(111);
+        expect(networthFeature.currentData.totalNetworth).toBe(1);
 
+        inputs.version = 2;
         const secondRun = networthFeature.recalculate();
-        second.resolve();
+        runs[1].resolve();
         await secondRun;
-        expect(networthFeature.currentData.totalNetworth).toBe(222);
+        expect(networthFeature.currentData.totalNetworth).toBe(2);
         expect(displayMock.header.update).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('a run that throws', () => {
+    test('still lets the rerun queued behind it go ahead', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const { inputs, runs } = controlledRuns();
+            const chain = networthFeature.recalculate();
+            inputs.version = 2;
+            networthFeature.recalculate();
+
+            runs[0].reject(new Error('worker pool died'));
+            await vi.waitFor(() => expect(runs).toHaveLength(2));
+            runs[1].resolve();
+            await chain;
+
+            expect(publishedTotals()).toEqual([2]);
+            expect(networthFeature.recalcFlight).toBeNull();
+        } finally {
+            errors.mockRestore();
+        }
+    });
+
+    test('with nothing queued, releases the chain so the next trigger runs', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const { runs } = controlledRuns();
+            const chain = networthFeature.recalculate();
+            runs[0].reject(new Error('boom'));
+            await chain;
+            expect(networthFeature.recalcFlight).toBeNull();
+
+            const next = networthFeature.recalculate();
+            expect(runs).toHaveLength(2);
+            runs[1].resolve();
+            await next;
+            expect(networthFeature.currentData.totalNetworth).toBe(1);
+        } finally {
+            errors.mockRestore();
+        }
     });
 });
 
@@ -179,6 +331,48 @@ describe('a character switch mid-recalculation', () => {
         // The figure belongs to the character that has just been left
         expect(networthFeature.currentData).toBeNull();
         expect(displayMock.header.update).not.toHaveBeenCalled();
+    });
+
+    test("the departing character's queued rerun is dropped and the next character's run starts at once", async () => {
+        const { inputs, runs } = controlledRuns();
+        const departing = networthFeature.recalculate();
+        networthFeature.recalculate(); // a rerun queued for the departing character
+
+        networthFeature.disable();
+        dataManagerMock.characterId = 'char2';
+        inputs.version = 2;
+        // The arriving character's first trigger does not wait behind the departing chain
+        const arriving = networthFeature.recalculate();
+        expect(runs).toHaveLength(2);
+
+        runs[1].resolve();
+        await arriving;
+        expect(networthFeature.currentData.totalNetworth).toBe(2);
+
+        // The departing run finishes last: nothing of it lands, its rerun never runs, and it leaves the
+        // arriving chain's handle alone
+        const arrivingFlight = networthFeature.recalcFlight;
+        runs[0].resolve();
+        await departing;
+        expect(runs).toHaveLength(2);
+        expect(networthFeature.currentData.totalNetworth).toBe(2);
+        expect(publishedTotals()).toEqual([2]);
+        expect(networthFeature.recalcFlight).toBe(arrivingFlight);
+    });
+
+    test('a character change under a run without a teardown reprices the character now loaded', async () => {
+        const { inputs, runs } = controlledRuns();
+        const chain = networthFeature.recalculate();
+
+        dataManagerMock.characterId = 'char2';
+        inputs.version = 2;
+        runs[0].resolve();
+        await vi.waitFor(() => expect(runs).toHaveLength(2));
+        expect(publishedTotals()).toEqual([]);
+
+        runs[1].resolve();
+        await chain;
+        expect(publishedTotals()).toEqual([2]);
     });
 });
 

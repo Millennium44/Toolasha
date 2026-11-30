@@ -55,6 +55,9 @@ class NetworthFeature {
         this.itemsUpdateDebounceTimer = null;
         this.lastRecalcAt = 0;
         this.recalcSeq = 0;
+        // The chain of runs in flight ({epoch, promise}) and whether a trigger wants one more run after it
+        this.recalcFlight = null;
+        this.recalcQueued = false;
     }
 
     /**
@@ -246,41 +249,102 @@ class NetworthFeature {
     }
 
     /**
-     * Recalculate networth and update displays
+     * Recalculate networth and update displays.
+     *
+     * One run at a time, plus at most one rerun queued behind it. The cooldown path, the price-update debounce,
+     * a settings change, the history and a manual refresh all call in here, and a full pass yields to the
+     * browser throughout, so a burst of triggers used to start one full pass each and throw all but the newest
+     * away after they had spent their CPU. A trigger that lands while a run is in flight now only marks a rerun
+     * wanted; however many arrive, one rerun follows, and it reads the inputs as they are when it starts.
+     * Callers that land on a run in flight get the same promise, which settles after the rerun too, so
+     * awaiting it still means "a figure at least as new as my trigger is published".
+     *
+     * @returns {Promise<void>}
      */
-    async recalculate() {
+    recalculate() {
         if (!connectionState.isConnected()) {
-            return;
+            return Promise.resolve();
         }
 
-        // Into the rolling stats as *elapsed*, not CPU. This run yields to the
-        // browser throughout (see the overlap note below), so what is measured
-        // here is wall clock; the phases that actually hold the thread are
-        // recorded separately, `networth:updateDisplays` being the unsliced one.
-        // Reported as CPU it read as 9% of a rolling window on a client whose
-        // stall ledger showed zero stalls over the same window.
-        const recalcStartedAt = performanceMonitor.enabled ? performance.now() : 0;
-        // Recalculations overlap: the cooldown path, a manual refresh and the
-        // price-update debounce all call in here, and each run yields to the
-        // browser throughout. Completion order does not follow start order —
-        // the worker-failure fallback revalues a run's whole worker group
-        // sequentially, so an older run can finish after a newer one and
-        // overwrite fresher prices everywhere currentData is read (header,
-        // inventory panel, overlay row, history snapshots) until the next
-        // trigger, which on an idle account may not come. Last-started wins.
-        const runId = ++this.recalcSeq;
+        if (this.recalcFlight) {
+            this.recalcQueued = true;
+            return this.recalcFlight.promise;
+        }
+
+        // The epoch this chain of runs belongs to: disable() moves it on, which retires the chain
+        const flight = { epoch: this.recalcSeq, promise: null };
+        this.recalcFlight = flight;
+        flight.promise = this.runRecalculations(flight);
+        return flight.promise;
+    }
+
+    /**
+     * Run the calculation until no rerun is wanted.
+     *
+     * A run whose result a newer trigger has already superseded is not published: that figure is older than
+     * inputs that have since changed, and the history may save whatever is published. Only one result in a
+     * row is passed over, though, so a steady stream of triggers cannot keep the figure from ever updating.
+     *
+     * @param {{epoch: number, promise: Promise|null}} flight - This chain's handle
+     * @returns {Promise<void>}
+     * @private
+     */
+    async runRecalculations(flight) {
+        let skippedLast = false;
         try {
-            // Calculate networth
-            const networthData = await calculateNetworth();
-            if (runId !== this.recalcSeq) {
-                return;
-            }
-            // Nothing to price with (no game or market data): its zeros measure
-            // nothing. The last good figures stay published and on screen; with
-            // none yet, the displays keep their not-yet-calculated state.
-            if (networthData?.unavailable) {
-                return;
-            }
+            do {
+                this.recalcQueued = false;
+                // Into the rolling stats as *elapsed*, not CPU: the run yields to the browser throughout, so
+                // what is measured here is wall clock; the phases that hold the thread are recorded
+                // separately, `networth:updateDisplays` being the unsliced one
+                const recalcStartedAt = performanceMonitor.enabled ? performance.now() : 0;
+                const characterId = dataManager.getCurrentCharacterId?.() ?? null;
+                let networthData = null;
+                try {
+                    networthData = await calculateNetworth();
+                } catch (error) {
+                    // A failed run still lets the queued rerun go ahead below
+                    console.error('[Networth] Error calculating networth:', error);
+                }
+                if (recalcStartedAt) {
+                    performanceMonitor.recordElapsed('networth:recalculate', performance.now() - recalcStartedAt);
+                }
+
+                // Torn down meanwhile (a character switch, the setting off): the figure belongs to whoever was
+                // left, and so does the rest of this chain
+                if (flight.epoch !== this.recalcSeq) return;
+                // The character moved under the run without a teardown: price the one now loaded instead
+                if ((dataManager.getCurrentCharacterId?.() ?? null) !== characterId) {
+                    this.recalcQueued = true;
+                    continue;
+                }
+                // Skipped only when the rerun will really start: gone offline, this is the newest figure there is
+                if (this.recalcQueued && !skippedLast && connectionState.isConnected()) {
+                    skippedLast = true;
+                    continue;
+                }
+                skippedLast = false;
+                this.publish(networthData, recalcStartedAt);
+            } while (this.recalcQueued && connectionState.isConnected());
+        } finally {
+            // Only this chain's own handle: after a teardown the next character's chain may already own it
+            if (this.recalcFlight === flight) this.recalcFlight = null;
+        }
+    }
+
+    /**
+     * Publish one run's figures to currentData and the displays.
+     * @param {Object|null} networthData - The run's result, or null when it failed
+     * @param {number} recalcStartedAt - When the run started, or 0 when not measuring
+     * @private
+     */
+    publish(networthData, recalcStartedAt) {
+        // Nothing to price with (no game or market data): its zeros measure nothing. The last good figures
+        // stay published and on screen; with none yet, the displays keep their not-yet-calculated state.
+        if (!networthData || networthData.unavailable) {
+            return;
+        }
+        try {
             this.currentData = networthData;
 
             // Update displays — measured apart from the calculation: the DOM
@@ -301,11 +365,7 @@ class NetworthFeature {
                 performanceMonitor.record('networth:updateDisplays', performance.now() - displaysStartedAt);
             }
         } catch (error) {
-            console.error('[Networth] Error calculating networth:', error);
-        } finally {
-            if (recalcStartedAt) {
-                performanceMonitor.recordElapsed('networth:recalculate', performance.now() - recalcStartedAt);
-            }
+            console.error('[Networth] Error updating the net worth displays:', error);
         }
     }
 
@@ -378,6 +438,10 @@ class NetworthFeature {
             // `currentData` — and the header, the panel and the overlay tile —
             // with the departing character's total after this cleared it
             this.recalcSeq += 1;
+            // ...and its queued rerun with it, so the next character's first trigger starts a run of its own
+            // rather than waiting behind (and being dropped with) the departing one's
+            this.recalcFlight = null;
+            this.recalcQueued = false;
             this.currentData = null;
             this.isActive = false;
         } catch (error) {
