@@ -3256,6 +3256,7 @@ class ChatHistoryPersistence {
      * Stands down until the first read has merged — `load()` reschedules.
      */
     _scheduleWrite(delay = WRITE_DEBOUNCE_MS) {
+        this._claimWriters();
         const due = Date.now() + delay;
         // A write already due sooner covers this one; a rendered line brings a slower socket-only write forward.
         if (this.writeTimer && this.writeDueAt <= due) return;
@@ -3335,6 +3336,22 @@ class ChatHistoryPersistence {
             for (const tabKey of dirtyTabs) this.dirtyTabs.add(tabKey);
         }
         return accepted;
+    }
+
+    /**
+     * Queue for the writer lock of every shared record a dirty tab files into,
+     * as soon as the tab is dirty rather than at the flush: a sole game tab is
+     * then its records' writer by the time anything is written, and a flush on a
+     * hidden page (which is not a leaving one) writes instead of handing lines to
+     * no one. Only once loaded: a session that never loads never writes on its
+     * timer, and must not keep a lock from a tab that would.
+     */
+    _claimWriters() {
+        if (!this.loaded || !this.writers || !this.context) return;
+        for (const tabKey of this.dirtyTabs) {
+            const key = recordKeyFor(tabKey, this.context);
+            if (key !== this.context.charKey) this.writers.want(key);
+        }
     }
 
     /**
@@ -3671,7 +3688,6 @@ class ChatHistoryPersistence {
         const shared = [];
         for (const [recordKey, tabs] of Object.entries(groups)) {
             if (recordKey === key) continue;
-            this.writers?.want(recordKey);
             // Another tab writes this record; this one writes its copy only on the way out.
             if (!leaving && this.writers && !this.writers.isWriter(recordKey)) continue;
             const incoming = {
@@ -3959,6 +3975,8 @@ class ChatHistoryPersistence {
         this.writers?.close();
         this.writers = null;
         this.unwritten = new Map();
+        // The split itself runs on to its end; it is storage only, and the next session must not wait on it.
+        this.migration = null;
         clearLineMemos();
     }
 }

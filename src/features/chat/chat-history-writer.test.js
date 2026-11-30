@@ -252,6 +252,18 @@ describe('one writer per record', () => {
         expect(stored(TRADE_KEY, TRADE)).toEqual(['ada line', 'bob only']);
     });
 
+    test('a sole tab is its records’ writer before its first write, so a hidden page’s flush writes', async () => {
+        const env = profile();
+        const ada = await openPage('101', null, env);
+        ada.persistence.record(TRADE, line('Tom', 'said before the tab was hidden', 1));
+        // The lock is asked for when the tab turns dirty, not at the flush.
+        await settle();
+        expect(ada.persistence.writers.holds(TRADE_KEY)).toBe(true);
+        await ada.persistence.flushPending();
+        expect(stored(TRADE_KEY, TRADE)).toEqual(['said before the tab was hidden']);
+        expect(ada.persistence.unwritten.size).toBe(0);
+    });
+
     test('without Web Locks every tab writes, as before', async () => {
         const ada = await openPage('101', null, null);
         const bob = await openPage('202', null, null);

@@ -70,6 +70,7 @@ import {
     CHAT_HISTORY_STORE,
     guildRecordKey,
     PUBLIC_RECORD_KEY,
+    publicRecordKey,
 } from './chat-history-persistence.js';
 import { applyPayload, buildPayloadJSON } from '../sync/sync-payload.js';
 import { readFileSync } from 'node:fs';
@@ -79,7 +80,7 @@ import { DEVICE_LOCAL_KEY_PREFIXES } from '../../utils/full-backup.js';
 const HISTORY_KEY = `${CHAT_HISTORY_KEY_BASE}_char1`;
 const WHISPER = 'meet me at the tower';
 /** The shared records: public channels for the profile, and one per guild. */
-const SHARED_KEYS = [PUBLIC_RECORD_KEY, guildRecordKey('g1')];
+const SHARED_KEYS = [PUBLIC_RECORD_KEY, publicRecordKey('/chat_channel_types/trade'), guildRecordKey('g1')];
 const GUILD_LINE = 'raid at nine, guild only';
 
 describe('chat history never reaches a sync payload', () => {
