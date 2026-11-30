@@ -379,6 +379,9 @@ class PerformanceMonitor {
         // every handler on every added node is itself a measurable cost and distorts the rows beside it. The
         // aggregate `dom:` rows stay on whenever `enabled` is.
         this.domHandlerTiming = false;
+        // Names recorded through `recordDetail`: a part of a row that is already recorded (one handler of a
+        // `ws:<type>` dispatch), so stall attribution must not list it a second time beside its parent
+        this.detailMetrics = new Set();
         this._onVisibilityChange = () => {
             this._tabVisible = !document.hidden;
             // Timers are throttled while hidden: restart the heartbeat's
@@ -424,6 +427,19 @@ class PerformanceMonitor {
             }
             if (firstValid > 0) entries.splice(0, firstValid);
         }
+    }
+
+    /**
+     * Record a measurement that is a part of another recorded row (one handler of a message already timed as a
+     * whole). Shown like any row, left out of stall suspects so the same milliseconds are not named twice.
+     *
+     * @param {string} name - Metric name (e.g. "ws:items_updated:Foo@123")
+     * @param {number} durationMs - Duration in milliseconds, blocking only
+     */
+    recordDetail(name, durationMs) {
+        if (!this.enabled || !this._tabVisible) return;
+        this.detailMetrics.add(name);
+        this.record(name, durationMs);
     }
 
     /**
@@ -949,6 +965,8 @@ class PerformanceMonitor {
             // occupancy. Counting it would let a half-second of mostly-idle
             // waiting blanket a stall the game caused and report it as ours.
             if (this.elapsedMetrics.has(name)) continue;
+            // A part of a row that is listed itself (a ws handler inside its message's row)
+            if (this.detailMetrics.has(name)) continue;
             for (let i = entries.length - 1; i >= 0; i--) {
                 const m = entries[i];
                 if (m.perfTime < windowStart) break;
@@ -1088,6 +1106,7 @@ class PerformanceMonitor {
         // reset means the next window is measured from scratch by whatever
         // records into it - and every recorder re-tags on its next call.
         this.elapsedMetrics.clear();
+        this.detailMetrics.clear();
         this.stalls = [];
         this.worstStallMs = 0;
         this.pendingPanels?.clear();

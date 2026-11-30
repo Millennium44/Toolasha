@@ -241,6 +241,9 @@ class WebSocketHook {
     constructor() {
         this.isHooked = false;
         this.messageHandlers = new Map();
+        // handler -> the call site that registered it, for the per-handler `ws:<type>:<label>` rows. Weak, so a
+        // handler that is dropped takes its label with it
+        this.handlerLabels = new WeakMap();
         this.socketEventHandlers = new Map();
         this.attachedSockets = new WeakSet();
         /**
@@ -841,14 +844,17 @@ class WebSocketHook {
             const handlers = [...(this.messageHandlers.get(parsedMessageType) || [])];
 
             for (const handler of handlers) {
+                const handlerStartedAt = dispatchStartedAt ? performance.now() : 0;
                 try {
                     const result = handler(data, context);
+                    if (handlerStartedAt) this.recordHandlerTime(parsedMessageType, handler, handlerStartedAt);
                     if (result instanceof Promise) {
                         result.catch((error) => {
                             console.error(`[WebSocket] Async handler error for ${parsedMessageType}:`, error);
                         });
                     }
                 } catch (error) {
+                    if (handlerStartedAt) this.recordHandlerTime(parsedMessageType, handler, handlerStartedAt);
                     console.error(`[WebSocket] Handler error for ${parsedMessageType}:`, error);
                 }
             }
@@ -856,14 +862,17 @@ class WebSocketHook {
             // Call wildcard handlers (receive all messages)
             const wildcardHandlers = [...(this.messageHandlers.get('*') || [])];
             for (const handler of wildcardHandlers) {
+                const handlerStartedAt = dispatchStartedAt ? performance.now() : 0;
                 try {
                     const result = handler(data, context);
+                    if (handlerStartedAt) this.recordHandlerTime('*', handler, handlerStartedAt);
                     if (result instanceof Promise) {
                         result.catch((error) => {
                             console.error('[WebSocket] Async wildcard handler error:', error);
                         });
                     }
                 } catch (error) {
+                    if (handlerStartedAt) this.recordHandlerTime('*', handler, handlerStartedAt);
                     console.error('[WebSocket] Wildcard handler error:', error);
                 }
             }
@@ -874,6 +883,19 @@ class WebSocketHook {
         } catch (error) {
             console.error('[WebSocket] Failed to process message:', error);
         }
+    }
+
+    /**
+     * One handler's share of a message's dispatch, as `ws:<type>:<label>` beside the per-type `ws:<type>` row.
+     * Only called while the monitor is measuring.
+     * @param {string} messageType - Message type ('*' for the wildcard handlers)
+     * @param {Function} handler - The handler that ran
+     * @param {number} startedAt - performance.now() before it ran
+     * @private
+     */
+    recordHandlerTime(messageType, handler, startedAt) {
+        const label = this.handlerLabels.get(handler) || handler.name || 'anonymous';
+        performanceMonitor.recordDetail?.(`ws:${messageType}:${label}`, performance.now() - startedAt);
     }
 
     /**
@@ -1377,6 +1399,12 @@ class WebSocketHook {
         const handlers = this.messageHandlers.get(messageType);
         if (!handlers.includes(handler)) {
             handlers.push(handler);
+            // Named once, here, after the feature that registered it (this method's own frame skipped); a
+            // handler registered for several types keeps the first site. Never a stack walk per message.
+            if (!this.handlerLabels.has(handler)) {
+                const site = performanceMonitor.registrationSite?.(['on']);
+                if (site && site !== 'unknown') this.handlerLabels.set(handler, site);
+            }
         }
     }
 
