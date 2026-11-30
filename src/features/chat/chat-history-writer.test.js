@@ -11,9 +11,9 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const shared = vi.hoisted(() => ({ db: {}, opened: [] }));
+const shared = vi.hoisted(() => ({ db: {}, opened: [], unreadable: new Set() }));
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -29,6 +29,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         tryGet: async (key) => {
             await tick();
+            if (shared.unreadable.has(key)) return null;
             return key in shared.db ? { found: true, value: clone(shared.db[key]) } : { found: false, value: null };
         },
         set: async (key, value) => {
@@ -40,6 +41,7 @@ vi.mock('../../core/storage.js', () => ({
         update: async (key, mutate) => {
             shared.opened.push(`update ${key}`);
             await tick();
+            if (shared.unreadable.has(key)) return null;
             const found = key in shared.db;
             const next = mutate(found ? clone(shared.db[key]) : undefined, found);
             if (next === undefined) return { written: false, value: clone(shared.db[key]) };
@@ -173,9 +175,14 @@ async function openPage(characterId, guildId, env) {
     return page;
 }
 
+afterEach(() => {
+    vi.useRealTimers();
+});
+
 beforeEach(() => {
     shared.db = {};
     shared.opened = [];
+    shared.unreadable = new Set();
 });
 
 describe('one writer per record', () => {
@@ -289,6 +296,96 @@ describe('one writer per record', () => {
         await Promise.all([ada.persistence.flush(), bob.persistence.flush()]);
         expect(writesTo(TRADE_KEY)).toBe(2);
         expect(stored(TRADE_KEY, TRADE)).toEqual(['ada line', 'bob line']);
+    });
+});
+
+describe('when the writer or the page cannot be relied on', () => {
+    test('a frozen writer: the hidden non-writer writes its own copy, so a kill without page close loses nothing', async () => {
+        const env = profile();
+        const ada = await openPage('101', 'g1', env);
+        ada.persistence.record(GUILD, line('Ada', 'ada line', 1));
+        await settle();
+        await ada.persistence.flush();
+        // Ada's tab is frozen: it holds the lock and takes nothing.
+        ada.persistence.writers.channel.onmessage = null;
+        const bob = await openPage('202', 'g1', env);
+        bob.persistence.record(GUILD, line('Bob', 'bob line', 2));
+        await bob.persistence.flush();
+        expect(stored(guildKey('g1'), GUILD)).toEqual(['ada line']);
+        // Hidden (what the extender sends on visibilitychange and a socket close), then killed with no page close.
+        await bob.persistence.flushPending({ leaving: true });
+        bob.persistence.reset();
+        expect(stored(guildKey('g1'), GUILD)).toEqual(['ada line', 'bob line']);
+    });
+
+    test('a tab whose first read keeps failing still lands its shared lines on schedule, and writes no unread record', async () => {
+        shared.unreadable.add(`${BASE}_101`);
+        const env = profile();
+        const ada = await openPage('101', null, env);
+        expect(ada.persistence.loaded).toBe(false);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            ada.persistence.record(TRADE, line('Tom', 'said while unreadable', 1));
+            await vi.advanceTimersByTimeAsync(31000);
+            expect(ada.persistence.writers.holds(TRADE_KEY)).toBe(true);
+            expect(stored(TRADE_KEY, TRADE)).toEqual(['said while unreadable']);
+            expect(writesTo(`${BASE}_101`)).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('a hand-off still turns stale and is written when a sooner write took its timer', async () => {
+        const env = profile();
+        const ada = await openPage('101', null, env);
+        ada.persistence.record(TRADE, line('Tom', 'ada line', 1));
+        await settle();
+        await ada.persistence.flush();
+        ada.persistence.writers.channel.onmessage = null;
+        const bob = await openPage('202', null, env);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            bob.persistence.record(TRADE, line('Tom', 'bob only', 2));
+            const handedOff = bob.persistence.flush();
+            await vi.advanceTimersByTimeAsync(50);
+            await handedOff;
+            expect(bob.persistence.unwritten.has(TRADE)).toBe(true);
+            // A Party line's 5 s write takes the place of the 10-minute one the hand-off asked for.
+            bob.persistence.record('tab2:ch:/chat_channel_types/party', line('Pal', 'party', 3));
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(stored(TRADE_KEY, TRADE)).toEqual(['ada line']);
+            const { STALE_HANDOFF_MS } = await import('./chat-history-writer.js');
+            await vi.advanceTimersByTimeAsync(STALE_HANDOFF_MS);
+            expect(stored(TRADE_KEY, TRADE)).toEqual(['ada line', 'bob only']);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('a deletion reaches disk at once, from the writer and from a tab that is not', async () => {
+        const env = profile();
+        const ada = await openPage('101', null, env);
+        ada.persistence.record(TRADE, line('Tom', 'keep', 1, 'k1'));
+        ada.persistence.record(TRADE, line('Tom', 'delete me', 2, 'd1'));
+        await settle();
+        await ada.persistence.flush();
+        const bob = await openPage('202', null, env);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            // A fresh chat line keeps Trade's 30 s coalescing going; the deletion does not wait for it.
+            ada.persistence.record(TRADE, line('Tom', 'fresh', 3, 'f1'));
+            await ada.persistence.purgeMessageById(TRADE, 'd1');
+            await vi.advanceTimersByTimeAsync(200);
+            expect(shared.db[TRADE_KEY].deleted).toEqual(['d1']);
+            expect(stored(TRADE_KEY, TRADE)).not.toContain('delete me');
+
+            // Bob is not the writer; he writes the undelete himself, promptly.
+            await bob.persistence.forgetDeletion(TRADE, 'd1');
+            await vi.advanceTimersByTimeAsync(200);
+            expect(shared.db[TRADE_KEY].deleted).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

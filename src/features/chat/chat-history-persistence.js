@@ -3289,10 +3289,11 @@ class ChatHistoryPersistence {
      */
     _scheduleWrite(delay = WRITE_DEBOUNCE_MS) {
         // When each shared tab first had something to write; see the timer's deferral in `flush`.
-        if (this.context) {
+        if (this.enabled) {
+            const context = this.context || this._contextNow();
             const now = Date.now();
             for (const tabKey of this.dirtyTabs) {
-                if (!this.sharedDirtySince.has(tabKey) && recordKeyFor(tabKey, this.context) !== this.context.charKey) {
+                if (!this.sharedDirtySince.has(tabKey) && recordKeyFor(tabKey, context) !== context.charKey) {
                     this.sharedDirtySince.set(tabKey, now);
                 }
             }
@@ -3307,7 +3308,10 @@ class ChatHistoryPersistence {
             this.writeTimer = null;
             const owed = this.writeOwed;
             this.writeOwed = false;
+            // Not loaded (its first read keeps failing: an unreadable record): the merge path still lands the
+            // shared lines, each a read-merge-write of its own record, and writes nothing it could not read.
             if (this.loaded) this.flush(false, { timer: !owed });
+            else if (this.tabs) this.flush(false, { timer: !owed, sharedOnly: true });
         }, delay);
     }
 
@@ -3329,7 +3333,7 @@ class ChatHistoryPersistence {
         // it stands down first.
         if (storage.isQuotaExceeded?.()) return false;
 
-        if (!this.loaded) return this._mergeIntoStored(immediate, leaving);
+        if (!this.loaded) return this._mergeIntoStored(immediate, leaving, options.sharedOnly === true);
 
         // Everything up to the writes is synchronous: the page-close listener
         // and a guild change both rely on the writes being issued, against this
@@ -3355,6 +3359,8 @@ class ChatHistoryPersistence {
                         since = Math.min(since, this.sharedDirtySince.get(tabKey) ?? 0);
                 }
                 if (nowAt - since >= SHARED_WRITE_DEBOUNCE_MS) continue;
+                // A deletion or undelete goes to disk promptly; it is not chat that can wait.
+                if (this._decisionsFor(key, context).length) continue;
                 sharedKeys.delete(key);
                 deferUntil = Math.min(deferUntil, since + SHARED_WRITE_DEBOUNCE_MS);
                 for (const tabKey of this.dirtyTabs) {
@@ -3387,13 +3393,20 @@ class ChatHistoryPersistence {
         for (const key of sharedKeys) {
             if (!groups[key] && !this._decisionsFor(key, context).length) continue;
             this.writers?.want(key);
-            if (leaving || this._mayWrite(key, context)) {
+            // A moderation decision is written by every tab that saw it, writer or not: it is small, and a
+            // deleted line must not wait on another tab to leave disk.
+            if (leaving || this._decisionsFor(key, context).length || this._mayWrite(key, context)) {
                 writes.push(this._writeShared(key, groups[key] || {}, context, ticket));
             } else {
                 this._handOff(key, groups[key] || {}, context);
             }
         }
         for (const key of this.heldGuildWrites.keys()) writes.push(this._writeHeldGuild(key));
+        // An earlier, sooner timer may have stood in for the stale write `_handOff` asked for: re-arm it.
+        if (this.unwritten.size) {
+            const oldest = Math.min(...this.unwritten.values());
+            this._scheduleWrite(Math.max(0, oldest + STALE_HANDOFF_MS - Date.now()));
+        }
 
         const accepted = (await Promise.all(writes)).every(Boolean);
         if (!accepted && stillOurs(ticket)) {
@@ -3408,14 +3421,15 @@ class ChatHistoryPersistence {
      * as soon as the tab is dirty rather than at the flush: a sole game tab is
      * then its records' writer by the time anything is written, and a flush on a
      * hidden page (which is not a leaving one) writes instead of handing lines to
-     * no one. Only once loaded: a session that never loads never writes on its
-     * timer, and must not keep a lock from a tab that would.
+     * no one. Before the first read has landed too: a session whose read keeps
+     * failing still writes its shared lines on its schedule (see `_scheduleWrite`).
      */
     _claimWriters() {
-        if (!this.loaded || !this.writers || !this.context) return;
+        if (!this.writers || !this.enabled) return;
+        const context = this.context || this._contextNow();
         for (const tabKey of this.dirtyTabs) {
-            const key = recordKeyFor(tabKey, this.context);
-            if (key !== this.context.charKey) this.writers.want(key);
+            const key = recordKeyFor(tabKey, context);
+            if (key !== context.charKey) this.writers.want(key);
         }
     }
 
@@ -3732,7 +3746,7 @@ class ChatHistoryPersistence {
      * @param {boolean} immediate - Skip storage's own write debounce
      * @returns {Promise<boolean>} Whether the write was attempted and accepted
      */
-    async _mergeIntoStored(immediate, leaving = false) {
+    async _mergeIntoStored(immediate, leaving = false, sharedOnly = false) {
         const context = this.context || this._contextNow();
         const key = context.charKey;
         const perTab = this.getMaxHistory();
@@ -3768,7 +3782,9 @@ class ChatHistoryPersistence {
             );
         }
         for (const heldKey of this.heldGuildWrites.keys()) shared.push(this._writeHeldGuild(heldKey));
-        const own = this._mergeOwnIntoStored(key, pending, perTab, sessionLive, prior, immediate);
+        // The schedule of a session whose read has not landed writes the shared records only; the character's
+        // own record waits for that read, or for an explicit flush.
+        const own = sharedOnly ? true : this._mergeOwnIntoStored(key, pending, perTab, sessionLive, prior, immediate);
         const results = await Promise.all([own, ...shared]);
         return results.every(Boolean);
     }
@@ -3872,7 +3888,8 @@ class ChatHistoryPersistence {
             this._noteDecision(tabKey, key, true, at);
             this.dirtyTabs.add(tabKey);
             this.dirty = true;
-            this._scheduleWrite();
+            // Promptly: a deleted line should leave disk now, not with the next coalesced write.
+            this._scheduleWrite(0);
         }
         const held = this.legacy?.[tabKey];
         let purgedHeld = false;
@@ -3938,7 +3955,7 @@ class ChatHistoryPersistence {
         this._noteDecision(tabKey, String(id), false, at);
         this.dirtyTabs.add(tabKey);
         this.dirty = true;
-        this._scheduleWrite();
+        this._scheduleWrite(0);
     }
 
     /**

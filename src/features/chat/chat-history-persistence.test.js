@@ -1425,6 +1425,24 @@ describe('messages that were only ever live survive a server restart', () => {
         expect(storedTexts()).toEqual([OLD, JOINED, ...RUNS, AFTER_RESTART]);
     });
 
+    test('a hidden page and a closing socket write this tab’s own copy of shared lines, as leaving does', async () => {
+        // A shared record's writer may be frozen (a phone, an energy saver) while this page is killed with no
+        // page close: what it holds goes to disk from here.
+        buildPartyChat();
+        chatHistoryExtender.initialize();
+        await settle();
+        const spy = vi.spyOn(chatHistoryPersistence, 'flushPending');
+        try {
+            Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+            webSocketHook.emitSocketEvent('close', {}, null);
+            expect(spy.mock.calls).toEqual([[{ leaving: true }], [{ leaving: true }]]);
+        } finally {
+            spy.mockRestore();
+            delete document.visibilityState;
+        }
+    });
+
     test('an empty history from the reconnect keeps everything too', async () => {
         const container = buildPartyChat();
         chatHistoryExtender.initialize();

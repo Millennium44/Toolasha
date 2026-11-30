@@ -1891,10 +1891,11 @@ class ChatHistoryExtender {
         this._onPageLeaving = () => {
             chatHistoryPersistence.flushPending({ leaving: true })?.catch?.(() => {});
         };
-        // Hidden, or the socket closing: the page may well stay. What is waiting is written now, by the writers
-        // of the shared records only; see `chat-history-writer.js`.
+        // Hidden, or the socket closing: the page may stay, but it may also be frozen or killed with no page
+        // close (a phone, an energy saver), and the writer of a shared record may be frozen itself. So this tab
+        // writes its own copy of what it holds, as on leaving; see `chat-history-writer.js`.
         this._onPageQuiet = () => {
-            chatHistoryPersistence.flushPending()?.catch?.(() => {});
+            chatHistoryPersistence.flushPending({ leaving: true })?.catch?.(() => {});
         };
         this._onVisibilityChange = () => {
             if (document.visibilityState === 'hidden') this._onPageQuiet();
