@@ -46,6 +46,8 @@ function setMonitorEnabled(enabled) {
     const monitor = getPerformanceMonitor();
     if (!monitor) return;
     monitor.enabled = enabled;
+    // Per-handler DOM timing is a per-open choice: closing the panel (or opening a fresh one) starts it off
+    monitor.domHandlerTiming = false;
     // The stall ledger follows the rolling stats: what a player feels as a
     // hitch is recorded, attributed, and printed with the trace
     if (enabled) monitor.startStallWatch?.();
@@ -378,7 +380,19 @@ class PFormancePanel {
         this.attributionButton = attributionBtn;
         this._paintAttributionButton(attributionBtn);
 
+        // Per-handler DOM rows cost something to measure, so they are off until asked for (this open only)
+        const domTimingBtn = this._headerButton('⏱', () => {
+            const monitor = getPerformanceMonitor();
+            if (!monitor) return;
+            monitor.domHandlerTiming = !monitor.domHandlerTiming;
+            this._paintDomTimingButton(domTimingBtn);
+            this._updateContent();
+        });
+        this.domTimingButton = domTimingBtn;
+        this._paintDomTimingButton(domTimingBtn);
+
         this.copyButton = copyBtn;
+        buttons.appendChild(domTimingBtn);
         buttons.appendChild(attributionBtn);
         buttons.appendChild(copyBtn);
         buttons.appendChild(saveBtn);
@@ -401,6 +415,19 @@ class PFormancePanel {
             ? 'Attribution extras on — unattributed stall time, registry leak canary, heap trend, ' +
               'Tampermonkey traffic, all-tabs list'
             : 'Show attribution extras (off by default)';
+    }
+
+    /**
+     * Color and label the per-handler DOM timing toggle for its current state.
+     * @param {HTMLElement} button - The header button
+     * @private
+     */
+    _paintDomTimingButton(button) {
+        const on = Boolean(getPerformanceMonitor()?.domHandlerTiming);
+        button.style.color = on ? COLORS.accent : COLORS.textDim;
+        button.title = on
+            ? 'Per-handler DOM timing on — one row per observer handler (measuring them adds cost). Click to turn off'
+            : 'Time each DOM observer handler separately (off: one "(all handlers)" row; measuring them adds cost)';
     }
 
     _headerButton(text, onClick) {

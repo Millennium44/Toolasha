@@ -57,14 +57,7 @@ class DOMObserver {
                 return;
             }
 
-            this.observer = new MutationObserver((mutations) => {
-                for (const mutation of mutations) {
-                    for (const node of mutation.addedNodes) {
-                        if (node.nodeType !== Node.ELEMENT_NODE) continue;
-                        this.dispatch(node, mutation);
-                    }
-                }
-            });
+            this.observer = new MutationObserver((mutations) => this._onBatch(mutations));
 
             this.observer.observe(document.body, {
                 childList: true,
@@ -76,6 +69,29 @@ class DOMObserver {
         };
 
         startObserver();
+    }
+
+    /**
+     * One MutationObserver batch: every added element goes to `dispatch`.
+     *
+     * With the monitor enabled the whole batch is one cheap `dom:(all handlers)` row; the per-handler
+     * `dom:<name>` rows replace it while `domHandlerTiming` is on.
+     * @param {MutationRecord[]} mutations - The batch
+     * @private
+     */
+    _onBatch(mutations) {
+        // Per-handler rows, when asked for, already account for the batch; an aggregate beside them would count it twice
+        const start = performanceMonitor.enabled && !performanceMonitor.domHandlerTiming ? performance.now() : 0;
+        try {
+            for (const mutation of mutations) {
+                for (const node of mutation.addedNodes) {
+                    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                    this.dispatch(node, mutation);
+                }
+            }
+        } finally {
+            if (start) performanceMonitor.record('dom:(all handlers)', performance.now() - start);
+        }
     }
 
     /**
@@ -283,7 +299,7 @@ class DOMObserver {
         try {
             if (handler.debounce) {
                 this.debouncedCallback(handler, node, mutation);
-            } else if (performanceMonitor.enabled) {
+            } else if (performanceMonitor.enabled && performanceMonitor.domHandlerTiming) {
                 const start = performance.now();
                 fn(node, mutation);
                 performanceMonitor.record(`dom:${handler.name}`, performance.now() - start);
@@ -347,8 +363,15 @@ class DOMObserver {
             if (!latest) return;
             if (performanceMonitor.enabled) {
                 const start = performance.now();
-                fn(latest.node, latest.mutation);
-                performanceMonitor.record(`dom:${handler.name}`, performance.now() - start);
+                try {
+                    fn(latest.node, latest.mutation);
+                } finally {
+                    // Per handler only on request; otherwise one row for every debounced handler together
+                    performanceMonitor.record(
+                        performanceMonitor.domHandlerTiming ? `dom:${handler.name}` : 'dom:(debounced handlers)',
+                        performance.now() - start
+                    );
+                }
             } else {
                 fn(latest.node, latest.mutation);
             }

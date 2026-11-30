@@ -375,6 +375,10 @@ class PerformanceMonitor {
         this.bootAt = BOOT_AT;
         this.windowMs = WINDOW_MS;
         this.enabled = false;
+        // Per-handler `dom:<handler>` rows for the shared DOM observer. Off unless the panel asks for them: timing
+        // every handler on every added node is itself a measurable cost and distorts the rows beside it. The
+        // aggregate `dom:` rows stay on whenever `enabled` is.
+        this.domHandlerTiming = false;
         this._onVisibilityChange = () => {
             this._tabVisible = !document.hidden;
             // Timers are throttled while hidden: restart the heartbeat's

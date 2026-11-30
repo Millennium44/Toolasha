@@ -216,6 +216,45 @@ describe('attribution extras', () => {
     });
 });
 
+describe('per-handler DOM timing toggle', () => {
+    const toggle = () => [...onScreen().querySelectorAll('button')].find((b) => b.textContent === '⏱');
+
+    beforeEach(() => {
+        monitor.domHandlerTiming = false;
+    });
+
+    test('is off when the panel opens, and the header button turns it on and off', () => {
+        pformancePanel.show();
+        expect(monitor.domHandlerTiming).toBe(false);
+
+        toggle().click();
+        expect(monitor.domHandlerTiming).toBe(true);
+
+        toggle().click();
+        expect(monitor.domHandlerTiming).toBe(false);
+    });
+
+    test('closing the panel turns it off again, so the next open starts cheap', () => {
+        pformancePanel.show();
+        toggle().click();
+        expect(monitor.domHandlerTiming).toBe(true);
+
+        pformancePanel.hide();
+        expect(monitor.domHandlerTiming).toBe(false);
+
+        pformancePanel.show();
+        expect(monitor.domHandlerTiming).toBe(false);
+    });
+
+    test('a monitor that is not there is not a crash', () => {
+        pformancePanel.show();
+        const button = toggle();
+        delete window.Toolasha;
+
+        expect(() => button.click()).not.toThrow();
+    });
+});
+
 describe('the leak canary in the panel', () => {
     beforeEach(() => {
         window.Toolasha = { Core: { performanceMonitor: richMonitor } };
