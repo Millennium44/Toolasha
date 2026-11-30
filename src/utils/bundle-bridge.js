@@ -76,6 +76,14 @@ export function performanceMonitor() {
     return toolashaRoot()?.Core?.performanceMonitor || null;
 }
 
+/**
+ * The script's error log (`getEntries`, `isInstalled`), which the Core bundle installs.
+ * @returns {Object|null} The log module, or null before Core has loaded
+ */
+export function errorLog() {
+    return toolashaRoot()?.Core?.errorLog || null;
+}
+
 // ---------------------------------------------------------------------------
 // Utils
 // ---------------------------------------------------------------------------

@@ -487,3 +487,77 @@ describe('the diagnostic extras in the report', () => {
         expect(Object.keys(reportData({ stats }).rolling)).toHaveLength(20);
     });
 });
+
+describe('the script errors in the report', () => {
+    const entry = (over = {}) => ({
+        ts: new Date(2026, 10, 30, 9, 5, 7).getTime(),
+        kind: 'console',
+        module: 'Storage',
+        message: '[Storage] Failed to read key x: DOMException',
+        stack: 'Error: a\n    at one\n    at two\n    at three\n    at four',
+        count: 1,
+        ...over,
+    });
+
+    test('lists entries with time, module and count, and sums the counts per module', () => {
+        const errors = {
+            entries: [
+                entry({ count: 300 }),
+                entry({ module: 'Sync', message: '[Sync] push failed (store-unreadable)', count: 2 }),
+                entry({ count: 5 }),
+            ],
+            reason: null,
+        };
+        const text = formatReport({ errors });
+
+        expect(text).toContain('Errors');
+        expect(text).toContain('09:05:07 [Storage] [Storage] Failed to read key x: DOMException (x300)');
+        expect(text).toContain('[Sync] [Sync] push failed (store-unreadable) (x2)');
+        expect(text).toContain('Per module: Storage 305, Sync 2');
+    });
+
+    test('shows only the newest 30 in text but every entry in the JSON, stacks cut to 3 lines', () => {
+        const entries = Array.from({ length: 35 }, (_, i) => entry({ message: `[M] failure ${i}` }));
+        const text = formatReport({ errors: { entries, reason: null } });
+        const data = reportData({ errors: { entries, reason: null } });
+
+        expect(text).toContain('failure 29');
+        expect(text).not.toContain('failure 30');
+        expect(text).toContain('...and 5 older');
+        expect(data.errors.entries).toHaveLength(35);
+        expect(data.errors.entries[0].stack.split('\n')).toEqual(['Error: a', '    at one', '    at two']);
+    });
+
+    test('says so in one line when the log is unavailable', () => {
+        const errors = { entries: null, reason: 'the error log is not installed' };
+
+        expect(formatReport({ errors })).toContain('Not available: the error log is not installed');
+        expect(reportData({ errors }).errors).toEqual({ entries: null, reason: 'the error log is not installed' });
+    });
+
+    test('says none were recorded when the log is empty, and omits the section when none was collected', () => {
+        expect(formatReport({ errors: { entries: [], reason: null } })).toContain('None recorded.');
+        expect(formatReport({})).not.toContain('Errors (');
+        expect(reportData({})).not.toHaveProperty('errors');
+    });
+
+    test('strips URL queries, userinfo and tokens from messages and stacks in both outputs', () => {
+        const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+        const errors = {
+            entries: [
+                entry({
+                    message: `[Sync] GET https://api.github.com/gists/abc?access_token=${token}&x=1 failed with ${token}`,
+                    stack: `Error\n    at https://user:${token}@host.example/a.js?t=${token}:1:2`,
+                }),
+            ],
+            reason: null,
+        };
+        const both = formatReport({ errors }) + JSON.stringify(reportData({ errors }));
+
+        expect(both).not.toContain(token);
+        expect(both).not.toContain('access_token');
+        expect(both).not.toContain('user:');
+        expect(both).toContain('https://api.github.com/gists/abc');
+        expect(both).toContain('<token>');
+    });
+});

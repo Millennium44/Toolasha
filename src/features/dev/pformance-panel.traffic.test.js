@@ -209,6 +209,31 @@ describe('the exported report', () => {
         return { text, json };
     };
 
+    test('carries the script errors from the core error log, or says the log is unavailable', async () => {
+        const entries = [
+            {
+                ts: 1,
+                kind: 'console',
+                module: 'Storage',
+                message: '[Storage] read failed',
+                stack: 'a\nb\nc\nd',
+                count: 4,
+            },
+        ];
+        window.Toolasha.Core.errorLog = { isInstalled: () => true, getEntries: () => entries };
+        pformancePanel.initialize();
+        pformancePanel.show();
+        let { text, json } = await saved();
+        expect(text).toContain('[Storage] [Storage] read failed (x4)');
+        expect(json.errors.entries[0]).toMatchObject({ module: 'Storage', count: 4, stack: 'a\nb\nc' });
+
+        download.mockClear();
+        delete window.Toolasha.Core.errorLog;
+        ({ text, json } = await saved());
+        expect(text).toContain('Not available: the error log is not available in this context');
+        expect(json.errors.entries).toBeNull();
+    });
+
     test('carries timer counters, and says the extras are off when they are', async () => {
         pformancePanel.initialize();
         pformancePanel.show();

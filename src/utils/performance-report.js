@@ -253,6 +253,86 @@ function extraSections({ timerCounters, leak, traffic, tabs }) {
     };
 }
 
+const ERROR_LINES_SHOWN = 30;
+const ERROR_STACK_LINES = 3;
+const ERRORS_UNAVAILABLE = 'the error log is not installed or not available in this context';
+
+/**
+ * Strip what must never leave the machine from an error's text: a URL's userinfo, query and
+ * fragment (tokens travel there), and anything shaped like a GitHub token.
+ * @param {*} text - Message or stack text
+ * @returns {string} Cleaned text
+ */
+export function scrubErrorText(text) {
+    return String(text ?? '')
+        .replace(/(https?:\/\/)[^\s/@'"]*@/gi, '$1')
+        .replace(/(https?:\/\/[^\s?#'")\]]*)[?#][^\s'")\]]*/gi, '$1')
+        .replace(/\bgh[a-z]_[A-Za-z0-9]{20,}/g, '<token>')
+        .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}/g, '<token>');
+}
+
+/**
+ * The script's recent errors, as safe to export: texts scrubbed, each stack cut to its first lines.
+ * @param {{entries: Array<Object>|null, reason: string|null}|null} errors - From the panel
+ * @returns {{entries: Array<Object>|null, reason: string|null}|null} Null when the caller passed none
+ */
+function safeErrors(errors) {
+    if (!errors) return null;
+    if (!Array.isArray(errors.entries)) return { entries: null, reason: errors.reason || ERRORS_UNAVAILABLE };
+    return {
+        reason: errors.reason ?? null,
+        entries: errors.entries.map((entry) => ({
+            ts: entry.ts,
+            kind: entry.kind,
+            module: entry.module ?? null,
+            message: scrubErrorText(entry.message),
+            stack: scrubErrorText(entry.stack).split('\n').slice(0, ERROR_STACK_LINES).join('\n'),
+            count: entry.count || 1,
+        })),
+    };
+}
+
+/**
+ * The errors section as text: the newest entries, then a per-module total.
+ * @param {Object|null} errors - Output of `safeErrors`
+ * @returns {string[]} Lines, empty when the caller collected no errors at all
+ */
+function errorLines(errors) {
+    if (!errors) return [];
+    const lines = titled("Errors (the script's own, newest first)");
+    if (!errors.entries) {
+        lines.push(`Not available: ${errors.reason}`);
+        lines.push('');
+        return lines;
+    }
+    if (!errors.entries.length) {
+        lines.push('None recorded.');
+        lines.push('');
+        return lines;
+    }
+    for (const entry of errors.entries.slice(0, ERROR_LINES_SHOWN)) {
+        const when = Number.isFinite(entry.ts) ? new Date(entry.ts).toTimeString().slice(0, 8) : '--:--:--';
+        const who = entry.module ? `[${entry.module}] ` : '';
+        const message = entry.message.replace(/\s+/g, ' ');
+        lines.push(`${when} ${who}${message}${entry.count > 1 ? ` (x${entry.count})` : ''}`);
+    }
+    if (errors.entries.length > ERROR_LINES_SHOWN) {
+        lines.push(`...and ${errors.entries.length - ERROR_LINES_SHOWN} older (all of them are in the JSON copy)`);
+    }
+    const totals = new Map();
+    for (const entry of errors.entries) {
+        const key = entry.module || 'unattributed';
+        totals.set(key, (totals.get(key) || 0) + entry.count);
+    }
+    const perModule = [...totals]
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, n]) => `${name} ${n}`)
+        .join(', ');
+    lines.push(`Per module: ${perModule}`);
+    lines.push('');
+    return lines;
+}
+
 /** @param {string} title - Section title @returns {string[]} The title line and a rule */
 function titled(title) {
     return [title, '-'.repeat(60)];
@@ -363,7 +443,7 @@ function extraLines(extras) {
  * it for anyone who wants to sort it.
  *
  * @param {Object} data - `{ marks, snapshots, spans, stats, stalls, worstStallMs, panelDelays,
- *   timerCounters, leak, traffic, tabs, environment }`
+ *   timerCounters, leak, traffic, tabs, errors, environment }`
  * @returns {string}
  */
 export function formatReport({
@@ -378,6 +458,7 @@ export function formatReport({
     leak = null,
     traffic = null,
     tabs = null,
+    errors = null,
     environment = {},
 } = {}) {
     const lines = [];
@@ -526,6 +607,8 @@ export function formatReport({
         lines.push('');
     }
 
+    lines.push(...errorLines(safeErrors(errors)));
+
     if (wantsExtras) lines.push(...extraLines(extraSections({ timerCounters, leak, traffic, tabs })));
 
     return lines.join('\n');
@@ -549,12 +632,14 @@ export function reportData({
     leak = null,
     traffic = null,
     tabs = null,
+    errors = null,
     environment = {},
 } = {}) {
     return {
         environment,
         ...(timerCounters || leak || traffic || tabs ? extraSections({ timerCounters, leak, traffic, tabs }) : {}),
         stalls,
+        ...(errors ? { errors: safeErrors(errors) } : {}),
         panelDelays,
         worstStallMs,
         marks: [...marks].sort((a, b) => a.at - b.at),

@@ -11,7 +11,12 @@ import domObserver from '../../core/dom-observer.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { formatReport, reportData, gapsBetween, initTimeline, initSummary } from '../../utils/performance-report.js';
 import { downloadFile } from '../../utils/csv-export.js';
-import { performanceMonitor, scriptBuildLabel, dataManager as bridgedDataManager } from '../../utils/bundle-bridge.js';
+import {
+    performanceMonitor,
+    errorLog,
+    scriptBuildLabel,
+    dataManager as bridgedDataManager,
+} from '../../utils/bundle-bridge.js';
 import { getGmTrafficSnapshot, getGmTrafficSummary } from '../../utils/gm-traffic.js';
 import { createTabCensus, buildTabSummary } from '../../utils/tab-census.js';
 import { makeResizable } from '../../utils/floating-panel.js';
@@ -28,6 +33,25 @@ const ATTRIBUTION_SETTING = 'pformanceAttribution';
 
 /** Key of the panel's saved size in the shared panel-geometry record */
 const PANEL_GEOMETRY_KEY = 'pformance-panel';
+
+/**
+ * The script's recent errors for the export, or why there are none to give.
+ * @returns {{entries: Array<Object>|null, reason: string|null}} Never throws
+ */
+function collectErrors() {
+    try {
+        const log = errorLog();
+        if (!log || typeof log.getEntries !== 'function') {
+            return { entries: null, reason: 'the error log is not available in this context' };
+        }
+        if (typeof log.isInstalled === 'function' && !log.isInstalled()) {
+            return { entries: null, reason: 'the error log is not installed' };
+        }
+        return { entries: log.getEntries() || [], reason: null };
+    } catch (error) {
+        return { entries: null, reason: `the error log could not be read (${error?.message || error})` };
+    }
+}
 
 function getPerformanceMonitor() {
     return performanceMonitor();
@@ -1223,6 +1247,7 @@ class PFormancePanel {
             // Creation rate, which no duration in `stats` can show
             timerCounters: pm.timerCounters ? { ...pm.timerCounters } : null,
             ...this._collectExtras(pm),
+            errors: collectErrors(),
             environment: {
                 script: scriptBuildLabel() || 'unknown',
                 cores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 'unknown',
