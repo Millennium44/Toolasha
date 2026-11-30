@@ -562,6 +562,51 @@ describe('the script errors in the report', () => {
     });
 });
 
+describe('the page context in the report', () => {
+    const page = {
+        wsTypes: [
+            { type: 'battle_updated', count: 4000 },
+            { type: 'action_completed', count: 12 },
+        ],
+        domNodes: 15234,
+        features: { total: 140, enabled: 3, enabledKeys: ['marketTooltips', 'xpTracker', 'sync'] },
+        otherScripts: ['companion script (dev loader)'],
+    };
+
+    test('text lists DOM size, features on, other scripts and messages per type', () => {
+        const text = formatReport({ page });
+
+        expect(text).toContain('Page context');
+        expect(text).toContain('DOM nodes: 15,234');
+        expect(text).toContain('Features on: 3 of 140');
+        expect(text).toContain('marketTooltips, xpTracker, sync');
+        expect(text).toContain('Userscripts detected: companion script (dev loader)');
+        expect(text).toContain('Messages per type this session (4012 total, 2 types)');
+        expect(text).toContain('4000  battle_updated');
+    });
+
+    test('JSON carries the same, every type is kept, and missing parts are said plainly', () => {
+        const data = reportData({ page }).page;
+        expect(data.wsTypes).toHaveLength(2);
+        expect(data.features.enabledKeys).toHaveLength(3);
+
+        const bare = formatReport({ page: { wsTypes: null, domNodes: null, features: null, otherScripts: [] } });
+        expect(bare).toContain('DOM nodes: not available');
+        expect(bare).toContain('Features on: not available');
+        expect(bare).toContain('Userscripts detected: none known');
+        expect(bare).toContain('Messages per type: not available');
+        expect(formatReport({})).not.toContain('Page context');
+        expect(reportData({})).not.toHaveProperty('page');
+    });
+
+    test('shows the 15 most frequent types in text and all of them in the JSON', () => {
+        const wsTypes = Array.from({ length: 20 }, (_, i) => ({ type: `type${i}`, count: 100 - i }));
+
+        expect(formatReport({ page: { ...page, wsTypes } })).toContain('...and 5 more types');
+        expect(reportData({ page: { ...page, wsTypes } }).page.wsTypes).toHaveLength(20);
+    });
+});
+
 describe('the session totals in the report', () => {
     const sessionTotals = new Map([
         ['dom:Slow', { calls: 900, totalMs: 4500, maxMs: 120.5, kind: 'blocking' }],

@@ -221,6 +221,9 @@ const COMBAT_SIM_MESSAGE_TYPES = new Set(['init_character_data', 'init_client_da
 /** How many shared profiles are kept in the export list. */
 const MAX_STORED_PROFILES = 20;
 
+/** Distinct message types the per-type counter keeps (the game has about a hundred) */
+const MAX_COUNTED_TYPES = 300;
+
 /** Retries of the localStorage client-data capture before giving up (~2 min). */
 const MAX_CLIENT_DATA_RETRIES = 60;
 
@@ -296,6 +299,12 @@ class WebSocketHook {
          * whether frames are being observed, not whether they were acted on.
          */
         this.messagesSeen = 0;
+        /**
+         * Messages dispatched to handlers this session, per type, for the performance export. Counted after the
+         * duplicate drop and the parse, so it says what the handlers were given. One Map update per message, always on:
+         * gating it on the monitor would leave a session measured only from the moment the panel opened.
+         */
+        this.typeCounts = new Map();
         /**
          * True once this hook has attached to a game socket that was *already
          * past the handshake* when it found it.
@@ -814,6 +823,7 @@ class WebSocketHook {
         try {
             const data = JSON.parse(message);
             const parsedMessageType = data.type;
+            this.countMessageType(parsedMessageType);
 
             // Save critical data to GM storage for Combat Sim export.
             //
@@ -883,6 +893,25 @@ class WebSocketHook {
         } catch (error) {
             console.error('[WebSocket] Failed to process message:', error);
         }
+    }
+
+    /**
+     * Count one dispatched message of a type.
+     * @param {*} type - The parsed `type` field
+     */
+    countMessageType(type) {
+        if (typeof type !== 'string') return;
+        const seen = this.typeCounts.get(type);
+        if (seen !== undefined) this.typeCounts.set(type, seen + 1);
+        else if (this.typeCounts.size < MAX_COUNTED_TYPES) this.typeCounts.set(type, 1);
+    }
+
+    /**
+     * Messages dispatched this session, per type.
+     * @returns {Array<{type: string, count: number}>} Most frequent first
+     */
+    getTypeCounts() {
+        return [...this.typeCounts].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
     }
 
     /**

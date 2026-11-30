@@ -69,6 +69,14 @@ export function dataManager() {
 }
 
 /**
+ * The feature registry (`getAllFeatures`, `evaluateGate`), for read-only summaries.
+ * @returns {Object|null} The registry, or null before Core has loaded
+ */
+export function featureRegistry() {
+    return toolashaRoot()?.Core?.featureRegistry || null;
+}
+
+/**
  * The storage module, for read-only diagnostics (`diagnostics()`).
  * @returns {Object|null} The module, or null before Core has loaded
  */

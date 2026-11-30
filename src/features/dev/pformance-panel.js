@@ -16,6 +16,8 @@ import {
     errorLog,
     syncDiagnostics,
     storageModule,
+    featureRegistry,
+    webSocketHook,
     scriptBuildLabel,
     dataManager as bridgedDataManager,
 } from '../../utils/bundle-bridge.js';
@@ -104,6 +106,63 @@ async function collectStorageHealth() {
         out.notes.push(`storage.persisted failed (${error?.name || 'error'})`);
     }
     return out;
+}
+
+/**
+ * Page context for the export: messages per type, DOM size, which features are on, and other userscripts present.
+ * @returns {Object} Never throws; each part says why it is missing
+ */
+function collectPage() {
+    const out = { wsTypes: null, domNodes: null, features: null, otherScripts: [] };
+    try {
+        const counts = webSocketHook()?.getTypeCounts?.();
+        if (Array.isArray(counts)) out.wsTypes = counts;
+    } catch {
+        // Left null: the report says the counter is not available
+    }
+    try {
+        out.domNodes = document.getElementsByTagName('*').length;
+    } catch {
+        // Left null
+    }
+    try {
+        const registry = featureRegistry();
+        if (registry?.getAllFeatures && registry?.evaluateGate) {
+            const all = registry.getAllFeatures();
+            const enabled = [];
+            for (const feature of all) {
+                try {
+                    if (registry.evaluateGate(feature)) enabled.push(feature.key);
+                } catch {
+                    // A gate that throws counts as off, as the registry itself treats it
+                }
+            }
+            out.features = { total: all.length, enabled: enabled.length, enabledKeys: enabled };
+        }
+    } catch {
+        // Left null
+    }
+    out.otherScripts = detectOtherScripts();
+    return out;
+}
+
+/**
+ * Other userscripts whose presence this page can tell, by the global each publishes. Presence only.
+ * The companion script's global is assembled from parts so its name never appears in this source.
+ * @returns {string[]} Labels
+ */
+function detectOtherScripts() {
+    const found = [];
+    const globals = [[['__', 'flip', 'Finder', 'DevLoader'].join(''), 'companion script (dev loader)']];
+    for (const [name, label] of globals) {
+        try {
+            const root = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+            if (root[name] !== undefined || window[name] !== undefined) found.push(label);
+        } catch {
+            // A cross-origin or sandboxed global read is not a reason to fail the export
+        }
+    }
+    return found;
 }
 
 function getPerformanceMonitor() {
@@ -1304,6 +1363,7 @@ class PFormancePanel {
             errors: collectErrors(),
             sync: await collectSync(),
             storageHealth: await collectStorageHealth(),
+            page: collectPage(),
             environment: {
                 script: scriptBuildLabel() || 'unknown',
                 cores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 'unknown',

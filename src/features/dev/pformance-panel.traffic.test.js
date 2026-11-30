@@ -234,6 +234,43 @@ describe('the exported report', () => {
         expect(json.errors.entries).toBeNull();
     });
 
+    test('carries page context: message counts, DOM size, features on and a companion script', async () => {
+        window.Toolasha.Core.webSocketHook = { getTypeCounts: () => [{ type: 'battle_updated', count: 9 }] };
+        window.Toolasha.Core.featureRegistry = {
+            getAllFeatures: () => [{ key: 'a' }, { key: 'b' }, { key: 'boom' }],
+            evaluateGate: (feature) => {
+                if (feature.key === 'boom') throw new Error('gate');
+                return feature.key === 'a';
+            },
+        };
+        window[['__', 'flip', 'Finder', 'DevLoader'].join('')] = true;
+        document.body.append(document.createElement('div'), document.createElement('span'));
+        try {
+            pformancePanel.initialize();
+            pformancePanel.show();
+            const { text, json } = await saved();
+
+            expect(json.page.wsTypes).toEqual([{ type: 'battle_updated', count: 9 }]);
+            expect(json.page.features).toEqual({ total: 3, enabled: 1, enabledKeys: ['a'] });
+            expect(json.page.domNodes).toBeGreaterThan(2);
+            expect(json.page.otherScripts).toEqual(['companion script (dev loader)']);
+            expect(text).toContain('Features on: 1 of 3');
+        } finally {
+            delete window[['__', 'flip', 'Finder', 'DevLoader'].join('')];
+        }
+    });
+
+    test('page context says what is unreachable instead of dropping it', async () => {
+        pformancePanel.initialize();
+        pformancePanel.show();
+        const { text, json } = await saved();
+
+        expect(json.page.wsTypes).toBeNull();
+        expect(json.page.features).toBeNull();
+        expect(json.page.otherScripts).toEqual([]);
+        expect(text).toContain('Messages per type: not available');
+    });
+
     test('carries the monitor session totals, beyond the rolling window', async () => {
         window.Toolasha.Core.performanceMonitor = {
             ...monitor,

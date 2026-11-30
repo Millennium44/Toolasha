@@ -509,6 +509,73 @@ function totalsLines(rows) {
     return lines;
 }
 
+const WS_TYPES_SHOWN = 15;
+const FEATURE_KEYS_SHOWN = 40;
+
+/**
+ * The page-context summary with texts scrubbed.
+ * @param {Object|null} page - From the panel
+ * @returns {Object|null} Null when the caller collected none
+ */
+function safePage(page) {
+    if (!page) return null;
+    return {
+        wsTypes: Array.isArray(page.wsTypes)
+            ? page.wsTypes.map((row) => ({ type: scrubErrorText(row.type), count: row.count }))
+            : null,
+        domNodes: Number.isFinite(page.domNodes) ? page.domNodes : null,
+        features: page.features
+            ? {
+                  total: page.features.total,
+                  enabled: page.features.enabled,
+                  enabledKeys: (page.features.enabledKeys || []).map((key) => scrubErrorText(key)),
+              }
+            : null,
+        otherScripts: (page.otherScripts || []).map((label) => scrubErrorText(label)),
+    };
+}
+
+/**
+ * The page-context section as text.
+ * @param {Object|null} page - Output of `safePage`
+ * @returns {string[]} Lines, empty when none was collected
+ */
+function pageLines(page) {
+    if (!page) return [];
+    const lines = titled('Page context');
+    lines.push(`DOM nodes: ${page.domNodes === null ? 'not available' : page.domNodes.toLocaleString('en-US')}`);
+    if (page.features) {
+        const keys = page.features.enabledKeys;
+        lines.push(`Features on: ${page.features.enabled} of ${page.features.total}`);
+        if (keys.length) {
+            const more =
+                keys.length > FEATURE_KEYS_SHOWN ? ` ...and ${keys.length - FEATURE_KEYS_SHOWN} more (JSON)` : '';
+            lines.push(`  ${keys.slice(0, FEATURE_KEYS_SHOWN).join(', ')}${more}`);
+        }
+    } else {
+        lines.push('Features on: not available (the feature registry is not reachable)');
+    }
+    lines.push(`Userscripts detected: ${page.otherScripts.length ? page.otherScripts.join(', ') : 'none known'}`);
+    if (page.wsTypes === null) {
+        lines.push('Messages per type: not available (the websocket hook is not reachable)');
+    } else if (!page.wsTypes.length) {
+        lines.push('Messages per type: none dispatched yet');
+    } else {
+        const total = page.wsTypes.reduce((sum, row) => sum + row.count, 0);
+        lines.push(`Messages per type this session (${total} total, ${page.wsTypes.length} types)`);
+        for (const row of page.wsTypes.slice(0, WS_TYPES_SHOWN)) {
+            lines.push(`${String(row.count).padStart(9)}  ${row.type}`);
+        }
+        if (page.wsTypes.length > WS_TYPES_SHOWN) {
+            lines.push(
+                `           ...and ${page.wsTypes.length - WS_TYPES_SHOWN} more types (all of them are in the JSON copy)`
+            );
+        }
+    }
+    lines.push('');
+    return lines;
+}
+
 /** @param {string} title - Section title @returns {string[]} The title line and a rule */
 function titled(title) {
     return [title, '-'.repeat(60)];
@@ -619,7 +686,7 @@ function extraLines(extras) {
  * it for anyone who wants to sort it.
  *
  * @param {Object} data - `{ marks, snapshots, spans, stats, stalls, worstStallMs, panelDelays,
- *   timerCounters, leak, traffic, tabs, errors, sync, storageHealth, sessionTotals, environment }`
+ *   timerCounters, leak, traffic, tabs, errors, sync, storageHealth, sessionTotals, page, environment }`
  * @returns {string}
  */
 export function formatReport({
@@ -638,6 +705,7 @@ export function formatReport({
     errors = null,
     sync = null,
     storageHealth = null,
+    page = null,
     environment = {},
 } = {}) {
     const lines = [];
@@ -791,6 +859,7 @@ export function formatReport({
     lines.push(...errorLines(safeErrors(errors)));
     lines.push(...syncLines(safeSync(sync)));
     lines.push(...storageHealthLines(safeStorageHealth(storageHealth)));
+    lines.push(...pageLines(safePage(page)));
 
     if (wantsExtras) lines.push(...extraLines(extraSections({ timerCounters, leak, traffic, tabs })));
 
@@ -819,6 +888,7 @@ export function reportData({
     errors = null,
     sync = null,
     storageHealth = null,
+    page = null,
     environment = {},
 } = {}) {
     return {
@@ -829,6 +899,7 @@ export function reportData({
         ...(sync ? { sync: safeSync(sync) } : {}),
         ...(sessionTotals ? { sessionTotals: totalsRows(sessionTotals) } : {}),
         ...(storageHealth ? { storageHealth: safeStorageHealth(storageHealth) } : {}),
+        ...(page ? { page: safePage(page) } : {}),
         panelDelays,
         worstStallMs,
         marks: [...marks].sort((a, b) => a.at - b.at),
