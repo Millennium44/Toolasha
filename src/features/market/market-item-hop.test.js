@@ -353,3 +353,50 @@ describe('Market Item Hop', () => {
         });
     });
 });
+
+describe('Market Item Hop watcher filtering', () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+        mocks.settingOn = true;
+        itemHop.initialize();
+    });
+
+    afterEach(() => {
+        itemHop.cleanup();
+        document.body.innerHTML = '';
+        vi.restoreAllMocks();
+    });
+
+    test('adds the buttons through the observer when the grid and then the item page are drawn', async () => {
+        drawGrid();
+        await flush();
+        drawItemPage('sword');
+        await flush();
+
+        expect(document.getElementById('mwi-item-hop-next')).not.toBeNull();
+        expect(document.getElementById('mwi-item-hop-prev')).not.toBeNull();
+    });
+
+    test('takes the buttons away again when the item page is replaced by the grid', async () => {
+        drawGrid();
+        await flush();
+        drawItemPage('sword');
+        await flush();
+        drawGrid();
+        await flush();
+
+        expect(document.getElementById('mwi-item-hop-next')).toBeNull();
+    });
+
+    test('does not search the page for an unrelated mutation', async () => {
+        drawGrid();
+        await flush();
+        const search = vi.spyOn(document, 'querySelector');
+
+        document.body.appendChild(document.createElement('div')).innerHTML = '<span class="Chat_message__a">x</span>';
+        await flush();
+
+        expect(search).not.toHaveBeenCalled();
+    });
+});

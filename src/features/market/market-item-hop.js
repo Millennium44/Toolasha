@@ -24,10 +24,13 @@ import dataManager from '../../core/data-manager.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
+import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { GAME } from '../../utils/selectors.js';
 import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
 
 const NAV_CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
+// What _update() reads: the grid, the open item and the nav row it adds its buttons to
+const WATCH_SEL = `${GAME.MARKETPLACE_ITEMS}, ${GAME.MARKETPLACE_CURRENT_ITEM}, ${NAV_CONTAINER_SEL}`;
 const GRID_ITEM_SEL = 'div[class*="Item_itemContainer"]';
 /**
  * Whether an element is actually on screen: not inside the game's hidden tab wrapper and with no
@@ -100,9 +103,15 @@ class MarketItemHop {
         this.keyHandler = (event) => this._handleKey(event);
         document.addEventListener('keydown', this.keyHandler);
 
-        const update = () => this._update();
-        this.watcher = createMutationWatcher(document.body, update, { childList: true, subtree: true });
-        update();
+        // _update() searches the page, so only wake for a change to the regions it reads
+        this.watcher = createMutationWatcher(
+            document.body,
+            (mutations) => {
+                if (mutationsTouchSelector(mutations, WATCH_SEL)) this._update();
+            },
+            { childList: true, subtree: true }
+        );
+        this._update();
     }
 
     /**
