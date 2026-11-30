@@ -117,7 +117,9 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // decides where a setting-change marker goes. Another device's copy would hide or double a marker.
     // The per-item maps behind the net worth chart's "what moved" view (networthMovers_<id>_<t> and the
     // index networthMoversIndex_<id>): up to ~1 MB a character, rebuilt by playing, and meant for one device
-    networthHistory: ['networthMovers', 'networthMarkerState'],
+    // `networthMarkerRepair_<id>`: that this device ran the one-time seal scroll marker repair over its own item maps
+    // (networth-history.js); another device's copy would stop this one checking maps only it holds.
+    networthHistory: ['networthMovers', 'networthMarkerState', 'networthMarkerRepair'],
     // `mooketDepth`: the order-book levels this device last saw per item (features/market/mooket/market-price-store.js).
     // One device's look at a book, rebuilt by browsing it, and kept out of the synced `mooketPrices` entries so
     // their shape is the one every build reads.

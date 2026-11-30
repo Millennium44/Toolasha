@@ -11,7 +11,7 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createChunkedHistory, registerCharacterScopedPrefix, timeChunkId } from '../../utils/chunked-history.js';
 import { onSyncPullApplied, registerSyncMerge, registerSyncRetention } from '../../utils/sync-merge-registry.js';
 import { initExclusions } from './networth-exclusions.js';
-import networthMovers, { buildRows, exclusionsOf } from './networth-movers.js';
+import networthMovers, { buildRows, exclusionsOf, MOVERS_PREFIX } from './networth-movers.js';
 import {
     diffSignatures,
     buildMarker,
@@ -22,6 +22,7 @@ import {
     relevanceContext,
     ruleOf,
     withRuleVersions,
+    sealWideningRepair,
 } from './networth-markers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -29,6 +30,8 @@ const STORE_NAME = 'networthHistory';
 
 /** What this device last saw the valuation settings at, per character: `networthMarkerState_<id>`. Device-only. */
 const MARKER_STATE_PREFIX = 'networthMarkerState';
+/** That this device ran the one-time marker repair for a character: `networthMarkerRepair_<id>`. Device-only. */
+const MARKER_REPAIR_PREFIX = 'networthMarkerRepair';
 const SNAPSHOT_INTERVAL = 60 * 60 * 1000; // 1 hour
 const MAX_DETAIL_SNAPSHOTS = 25; // ~24h of hourly snapshots + 1 buffer
 
@@ -323,6 +326,10 @@ class NetworthHistory {
         this.markerState = await this._loadMarkerState(this.characterId);
         if (this._generation !== generation) return;
 
+        // Once per character on this device: mark the jump the seal-scroll widening left in growth
+        await this._repairSealWidening(generation, this.characterId);
+        if (this._generation !== generation) return;
+
         // Take an immediate first snapshot
         await this.takeSnapshot();
         if (this._generation !== generation) return;
@@ -406,6 +413,61 @@ class NetworthHistory {
         } catch (error) {
             console.warn('[NetworthHistory] Marking a setting change failed:', error);
             return null;
+        }
+    }
+
+    /**
+     * The 3.92.0 release made "Include labyrinth tokens" value the seal scrolls without a setting changing, so the
+     * reading where they first counted carries no marker and its step counts as growth. Found from this device's item
+     * maps by {@link sealWideningRepair}, which answers with no repair on any doubt; the marker it builds goes on that
+     * point in the usual shape, so every reader of markers takes the step out once.
+     *
+     * Runs once per character on this device: `networthMarkerRepair_<id>` (device-only, sync-ownership.js) records
+     * that it ran, written once the repaired point is on disk, or at once when there was nothing to repair. Not
+     * recorded when no map could be read, so the next load tries again. A second run finds the marker and stops.
+     * @param {number} generation - The `_generation` this load belongs to
+     * @param {string} characterId - Whose history
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _repairSealWidening(generation, characterId) {
+        const stale = () => this._generation !== generation || this.characterId !== characterId;
+        const doneKey = `${MARKER_REPAIR_PREFIX}_${characterId}`;
+        const recordDone = () =>
+            Promise.resolve(storage.set(doneKey, { seals: true, at: Date.now() }, STORE_NAME)).catch(() => {});
+        try {
+            if (!networthMovers.ready || networthMovers.characterId !== characterId) return;
+            const done = await storage.get(doneKey, STORE_NAME, null);
+            if (stale() || done?.seals === true) return;
+            const keys = networthMovers.index.map((entry) => `${MOVERS_PREFIX}_${characterId}_${entry.t}`);
+            const read = keys.length > 0 ? await storage.getMany(keys, STORE_NAME) : new Map();
+            if (stale()) return;
+            const records = keys.map((key) => read.get(key)).filter((record) => record && record.cid === characterId);
+            // No map read (none kept yet, or a load that failed and left an empty index): not an answer, so not done
+            if (records.length === 0) return;
+
+            const found = sealWideningRepair(records, this.history);
+            if (found.state !== 'repair') {
+                recordDone();
+                return;
+            }
+            const idx = this.history.findIndex((point) => point.t === found.t);
+            if (idx === -1) return;
+            const old = this.history[idx];
+            // Another marker on the same reading keeps its own figures; the raw move is already on it
+            const marker = old.marker ? mergeMarkers(old.marker, { ...found.marker, raw: null }) : found.marker;
+            this.history[idx] = { ...old, marker };
+            // Awaited (to queue time) so the first reading's save that follows builds on this one
+            await seriesStore.save(characterId, this.history, {
+                changedChunks: pointChunkId(old),
+                // The unmarked copy is tombstoned wherever it sits, so a peer or the gist cannot hand it back
+                deleted: [old],
+                onLanded: (landed) => {
+                    if (landed === true && !stale()) recordDone();
+                },
+            });
+        } catch (error) {
+            console.warn('[NetworthHistory] Marking the seal scroll step failed:', error);
         }
     }
 

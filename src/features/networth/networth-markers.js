@@ -438,6 +438,65 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total }) 
     return marker;
 }
 
+const LAB_SWITCH = 'networth_includeLabyrinthTokens';
+const LAB_TOKEN = '/items/labyrinth_token';
+
+/**
+ * The one reading where the seal scrolls first counted, found in this device's item maps, for the jump the 3.92.0
+ * widening left unmarked. The step is what the same marker would have said at the time: the seal units held at both
+ * readings, valued now, the token itself left out (it was covered before).
+ *
+ * Every condition has to hold, and any doubt answers with no repair (an unmarked old jump is the mild failure; a real
+ * gain taken out of growth is not):
+ * - no point carries the coverage change yet, and the reading has no labyrinth switch change of its own;
+ * - the earliest retained map with a valued seal is at or after {@link SEALS_COVERED_SINCE}, and the map before it is
+ *   retained and is the reading it was recorded against (`prevT`);
+ * - the history holds that reading with the same total, and nothing between the two readings (another device's point
+ *   would put the step somewhere else);
+ * - the token, where held, was valued at both readings: a token valued while the seals beside it were not is the old
+ *   rule, where a shop that could not be priced would have left both at 0.
+ * @param {Array<Object>} records - This device's item maps (networth-movers records), any order
+ * @param {Array<Object>} history - The series
+ * @returns {{state: 'repair', t: number, marker: Object}|{state: 'already'|'none'|'missing'|'ambiguous'}} What to do
+ */
+export function sealWideningRepair(records, history) {
+    const ruleId = ruleKey(LAB_SWITCH);
+    const points = Array.isArray(history) ? history.filter((point) => point && Number.isFinite(point.t)) : [];
+    if (points.some((point) => point.marker?.changes?.some((change) => change.id === ruleId))) {
+        return { state: 'already' };
+    }
+    const sorted = (records || [])
+        .filter((record) => record && Number.isFinite(record.t) && Array.isArray(record.rows))
+        .sort((a, b) => a.t - b.t);
+    const sealValued = (record) => record.rows.some((row) => row[0] === 'h' && isSealScroll(row[1]) && row[4] > 0);
+    const first = sorted.findIndex(sealValued);
+    if (first === -1 || !(sorted[first].t >= SEALS_COVERED_SINCE)) return { state: 'none' };
+    if (first === 0) return { state: 'missing' };
+    const cur = sorted[first];
+    const prev = sorted[first - 1];
+    if (cur.prevT !== prev.t) return { state: 'missing' };
+
+    const point = points.find((p) => p.t === cur.t);
+    if (!point || point.total !== cur.total) return { state: 'missing' };
+    if (points.some((p) => p.t > prev.t && p.t < cur.t)) return { state: 'ambiguous' };
+    if (point.marker?.changes?.some((change) => change.id === LAB_SWITCH)) return { state: 'already' };
+
+    const token = (record) => record.rows.find((row) => row[0] === 'h' && row[1] === LAB_TOKEN && row[2] === 0);
+    for (const row of [token(prev), token(cur)]) {
+        if (row && !(row[4] > 0)) return { state: 'ambiguous' };
+    }
+
+    const marker = buildMarker({
+        changes: [{ id: ruleId, from: 0, to: 1 }],
+        prevRecord: prev,
+        current: { rows: cur.rows, ex: cur.ex || {}, exOther: cur.exOther === true },
+        prevTotal: Number.isFinite(prev.total) ? prev.total : null,
+        total: cur.total,
+    });
+    if (!(marker.step > 0)) return { state: 'none' };
+    return { state: 'repair', t: cur.t, marker };
+}
+
 /**
  * How a marker's value reads: on/off for switches.
  * @param {*} value - A setting value
