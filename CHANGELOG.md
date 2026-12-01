@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Enhancing plans for the best protection when none is set
+
+With the protection slot empty, Missing Mats now also buys the cheapest protection item for the best plan, and the E button fills the same protected count, so the two always agree. The hover names the item and level assumed; turn it off in Settings to plan without protection.
+
 <!-- shipped in 3.96.0 -->
 
 ### Shorter marketplace nav buttons
