@@ -1575,6 +1575,13 @@ export const settingsGroups = {
                 default: true,
                 help: "Adds an E button after the Repeat field's own buttons on the enhancing panel. It fills the expected number of enhance actions from the item's current level to the Target Level, with your protection item and Protect From Level. Disabled when there is nothing to work out.",
             },
+            enhanceSim_planBestProtection: {
+                id: 'enhanceSim_planBestProtection',
+                label: 'Enhancing: plan for the best protection when none is set',
+                type: 'checkbox',
+                default: true,
+                help: 'When the protection slot is empty or Protect From reads 0, the Missing Mats bill and the E button plan for the cheapest protection (item and level) instead of none. Off plans for an unprotected run. Your own choice is never replaced.',
+            },
             enhanceSim_autoProtectFrom: {
                 id: 'enhanceSim_autoProtectFrom',
                 label: 'Enhancement: Auto-fill optimal protect-from level when protection item is set',

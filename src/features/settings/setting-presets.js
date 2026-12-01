@@ -84,6 +84,7 @@ const ESSENTIALS = [
     'market_refinedVersionToggle',
     'market_navShortLabels',
     'enhanceSim_expectedActionsButton',
+    'enhanceSim_planBestProtection',
     'actionQueue',
     // Tooltips that describe the item rather than price it
     'showConsumTips',

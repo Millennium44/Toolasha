@@ -137,6 +137,13 @@ export function initActionPanelObserver() {
         })
     );
 
+    // The plan for an unset protection follows its setting at once, on or off
+    unregisterHandlers.push(
+        config.onSettingChange('enhanceSim_planBestProtection', () => {
+            document.querySelectorAll(SELECTORS.ENHANCING_PANEL).forEach((panel) => handleEnhancingPanel(panel));
+        })
+    );
+
     // Initialize action filter
     actionFilter.initialize();
 }

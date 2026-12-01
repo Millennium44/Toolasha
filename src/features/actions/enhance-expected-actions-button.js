@@ -5,7 +5,8 @@
  *
  * Fills the enhancing panel's Repeat field with the number of enhance actions the run is
  * expected to take, from the item on the panel (its current level) to the panel's Target Level,
- * with the panel's own protection choice. The figure comes from the same Markov calculator and
+ * with the panel's own protection choice. With none set (an empty slot or a Protect From Level of 0) and
+ * the "plan for the best protection" setting on, it counts the best plan, as the Missing Mats bill does. The figure comes from the same Markov calculator and
  * the same character parameters the panel's calculator and the item tooltip use, so the three
  * agree.
  *
@@ -22,8 +23,10 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { calculateEnhancement, protectionKeepChance } from '../../utils/enhancement-calculator.js';
+import { calculateEnhancementWholeAttempts } from '../../utils/material-calculator.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { findActionInput } from '../../utils/action-panel-helper.js';
+import { isProtectionUnset, resolveBestProtectionPlan, describeBestProtectionPlan } from './best-protection-plan.js';
 import {
     getProtectionItemFromUI,
     getProtectFromLevelFromUI,
@@ -65,6 +68,25 @@ export function computeExpectedActions(panel, itemHrid) {
                 reason: "A Philosopher's Mirror in the protection slot changes the route; use the calculator's figures",
             };
         }
+        // No protection set and the setting on: the best plan, counted the way the Missing Mats bill counts it
+        // (the same whole attempts), so pressing E fills exactly what that bill plans for
+        if (isProtectionUnset(protectionItem, protectionItem ? getProtectFromLevelFromUI(panel) : 0)) {
+            const plan = resolveBestProtectionPlan(itemHrid, target);
+            if (plan) {
+                const count = calculateEnhancementWholeAttempts(itemHrid, current, target, plan.protectFrom);
+                if (!Number.isFinite(count) || count <= 0) {
+                    return { ok: false, reason: 'The calculator could not work out an expected count' };
+                }
+                return {
+                    ok: true,
+                    count: Math.max(1, count),
+                    expected: count,
+                    current,
+                    target,
+                    planNote: describeBestProtectionPlan(plan, !protectionItem),
+                };
+            }
+        }
         // The panel's own calculator rule: no protection item means no protection, a Protect From Level
         // below 2 means never protect (even with an item), and a level above the target never fires.
         const protectFromInput = protectionItem ? getProtectFromLevelFromUI(panel) : 0;
@@ -105,7 +127,12 @@ export function computeExpectedActions(panel, itemHrid) {
 function paint(button, result) {
     if (result.ok) {
         button.disabled = false;
-        button.title = `Expected ${result.count} actions from +${result.current} to +${result.target}`;
+        button.title =
+            `Expected ${result.count} actions from +${result.current} to +${result.target}` +
+            (result.planNote
+                ? `
+${result.planNote}`
+                : '');
         button.style.opacity = '1';
         button.style.cursor = 'pointer';
     } else {

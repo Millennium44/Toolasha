@@ -46,8 +46,7 @@ import {
     getProtectFromLevelFromUI,
     getCurrentEnhancementLevel,
 } from './enhancement-display.js';
-import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
-import { getEnhancingParams } from '../../utils/enhancement-config.js';
+import { isProtectionUnset, resolveBestProtectionPlan, describeBestProtectionPlan } from './best-protection-plan.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { buildItemHash, parseItemHash } from '../../utils/item-hash.js';
 import { readAlchemyPanelSelection } from '../alchemy/alchemy-profit.js';
@@ -592,17 +591,21 @@ function updateEnhancementButton(panel) {
     const protectFromLevel = getProtectFromLevelFromUI(panel);
     const repeatCount = getRepeatCountFromUI(panel);
 
-    // Auto-calculate optimal protection if user hasn't set one
+    // With no protection set, plan for the best one (setting on) or for none (setting off). The player's
+    // own slot and Protect From Level are never replaced.
     let resolvedProtectFrom = protectFromLevel;
     let resolvedProtectionItem = protectionItemHrid;
     let autoProtection = false;
-    if (protectFromLevel === 0) {
-        const enhancingConfig = getEnhancingParams();
-        const pathResult = calculateEnhancementPath(itemHrid, targetLevel, enhancingConfig);
-        if (pathResult?.optimalStrategy) {
-            resolvedProtectFrom = pathResult.optimalStrategy.protectFrom;
-            resolvedProtectionItem = pathResult.optimalStrategy.protectionItemHrid || protectionItemHrid;
+    let planNote = '';
+    if (isProtectionUnset(protectionItemHrid, protectFromLevel)) {
+        const plan = resolveBestProtectionPlan(itemHrid, targetLevel);
+        if (plan) {
+            resolvedProtectFrom = plan.protectFrom;
+            resolvedProtectionItem = plan.protectionItemHrid;
             autoProtection = true;
+            planNote = describeBestProtectionPlan(plan, !protectionItemHrid);
+        } else {
+            resolvedProtectFrom = 0;
         }
     }
 
@@ -663,7 +666,12 @@ function updateEnhancementButton(panel) {
             attempts,
             missingMaterials.length === 0,
             strategyInfo,
-            { copies: adjust.copies, adjustedAttempts: adjust.attempts !== null, computedAttempts: adjust.computed }
+            {
+                copies: adjust.copies,
+                adjustedAttempts: adjust.attempts !== null,
+                computedAttempts: adjust.computed,
+                planNote,
+            }
         );
         const controls = panel.querySelector(`#${CONTROLS_ID}`);
         if (controls) {
@@ -803,10 +811,11 @@ function createEnhancementMissingMaterialsButton(
     strategyInfo,
     adjustment = {}
 ) {
-    const { copies = 1, adjustedAttempts = false, computedAttempts = null } = adjustment;
+    const { copies = 1, adjustedAttempts = false, computedAttempts = null, planNote = '' } = adjustment;
     const button = document.createElement('button');
     button.id = 'mwi-missing-mats-button';
     const notes = [];
+    if (planNote) notes.push(planNote);
     if (repeatCount === null) {
         notes.push(
             'Repeat is ∞: quantities cover the expected attempts to reach the target, rounded up to whole attempts.'
@@ -822,7 +831,8 @@ function createEnhancementMissingMaterialsButton(
     }
     const summary = describeMissingMaterials(missingMaterials, { note: notes.join('\n') });
     button.textContent = summary.label;
-    button.title = summary.title;
+    // Nothing missing leaves the summary without a tooltip; a plan the player did not set still says what it assumed
+    button.title = summary.title || planNote;
     button.disabled = disabled;
     button.style.cssText = `
         width: 100%;
