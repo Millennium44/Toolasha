@@ -33,6 +33,8 @@ git -C "$work" config --get merge.changelog.driver >/dev/null || (cd "$work" && 
 git -C "$work" fetch -q origin
 git -C "$work" reset -q --hard
 git -C "$work" checkout -q --detach "$1"
+base_ref="$1"
+base_sha="$(git -C "$work" rev-parse --short HEAD)"
 shift
 for ref in "$@"; do
     if ! git -C "$work" -c user.name=devload -c user.email=devload@localhost merge -q --no-edit --no-ff "$ref"; then
@@ -44,6 +46,19 @@ done
 
 (cd "$work" && npm run -s build:dev)
 cp "$work/dist/Toolasha-dev.user.js" "$here/dist/Toolasha-dev.user.js"
+
+# Record what this build holds. /pickup compares the stamp here with dist's own: when they differ, something else
+# (gates.sh, build:dev, land-stack) rebuilt dist since, and the list of merged branches no longer holds.
+stamp="$(grep -aoE "buildStamp = '[^']+'" "$here/dist/Toolasha-dev.user.js" | head -1 | cut -d"'" -f2)"
+{
+    printf '{\n  "stamp": "%s",\n  "base": "%s",\n  "baseSha": "%s",\n  "merged": [' "$stamp" "$base_ref" "$base_sha"
+    sep=''
+    for ref in "$@"; do
+        printf '%s\n    {"ref": "%s", "sha": "%s"}' "$sep" "$ref" "$(git -C "$work" rev-parse --short "$ref")"
+        sep=','
+    done
+    printf '\n  ]\n}\n'
+} > "$here/dist/dev-build-manifest.json"
 
 echo "Dev build from: $(git -C "$work" log --oneline -1)"
 [ $# -gt 0 ] && echo "Merged: $*"
