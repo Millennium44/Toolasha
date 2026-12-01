@@ -16,6 +16,12 @@ Settings > Diagnostics can now replace a damaged synced record with your gist's 
 - Each row picks the protection route that earns the most per hour at that price, and its tooltip adds exp/h and where protection starts.
 - The View All Enhancement Levels list shows Profit/h and net profit under the best ask and best bid, and compares crafting the +0 item with its lowest ask.
 
+### Expected-actions button, refined toggle and loot-log rate
+
+- An E button beside the enhancing panel's 1 and ∞ fills in the expected number of actions from the item's current level to the target.
+- The marketplace has a View Refined Version / View Regular Version button to jump between an item and its refined version.
+- With the loot-log enhancing summary on, each enhancing entry also shows its profit per hour.
+
 ### Sync no longer reports a failed pull that applied
 
 When a pull merges and only sending the result back fails, sync now says the pull applied and tries the push again next time instead of claiming nothing changed. A push that has to undo itself no longer writes over another device's newer push, and a restore from backup warns when the next sync may undo part of it.
