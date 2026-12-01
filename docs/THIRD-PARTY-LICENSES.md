@@ -291,6 +291,19 @@ parser) were re-implemented.
 
 <https://greasyfork.org/en/scripts/535671>
 
+## MWI Hourly Rate Show
+
+The enhance-to-sell Profit/h column on enhanced order books and its per-price route choice
+(`src/features/market/enhance-profit-column.js`), the Profit/h lines in the View All Enhancement
+Levels list (`src/features/market/enhance-profit-all-levels.js`), the enhancing panel's
+expected-actions button (`src/features/actions/enhance-expected-actions-button.js`), the
+refined/regular marketplace toggle (`src/features/market/refined-version-toggle.js`) and the hourly
+rate on loot-log enhancing entries (`src/features/actions/enhancing-loot-summary.js`) are ideas from
+**MWI Hourly Rate Show** by wangchyan (MIT), read at version 2.3.1. They are re-implemented on
+Toolasha's own enhancement calculator, pricing modes and market data; no code was copied.
+
+<https://greasyfork.org/en/scripts/572630>
+
 ## mooket I
 
 The mooket I pooled market-history endpoint by **IOMisaka** is one of the two sources the

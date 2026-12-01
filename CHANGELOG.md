@@ -10,6 +10,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Settings > Diagnostics can now replace a damaged synced record with your gist's copy, and rebuild a damaged list of other scripts' sync keys from the gist, instead of leaving sync paused for good or pushing you toward a Reset that would upload defaults. It only ever writes over a record that is still unreadable, and never pushes by itself.
 
+### Enhance Profit/h on buy orders and the all-levels view
+
+- The marketplace's enhance Profit/h column now also appears on the buy-order table, so you can see what selling into a buy order earns per hour of enhancing.
+- Each row picks the protection route that earns the most per hour at that price, and its tooltip adds exp/h and where protection starts.
+- The View All Enhancement Levels list shows Profit/h and net profit under the best ask and best bid, and compares crafting the +0 item with its lowest ask.
+
 ### Sync no longer reports a failed pull that applied
 
 When a pull merges and only sending the result back fails, sync now says the pull applied and tries the push again next time instead of claiming nothing changed. A push that has to undo itself no longer writes over another device's newer push, and a restore from backup warns when the next sync may undo part of it.
