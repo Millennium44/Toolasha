@@ -100,7 +100,7 @@ vi.mock('./chat-history-writer.js', async (importOriginal) => ({
 
 import chatHistoryExtender from './chat-history-extender.js';
 import chatHistoryPersistence from './chat-history-persistence.js';
-import { parseWireTime, wireEntryFrom, wireLineFrom } from './chat-wire-line.js';
+import { parseWireTime, sameDrawnSender, wireEntryFrom, wireLineFrom } from './chat-wire-line.js';
 
 const BASE = 'toolasha_local_chatHistory';
 const ownKey = (id) => `${BASE}_${id}`;
@@ -376,5 +376,19 @@ describe('whispers from the socket', () => {
         expect(bufferLines(container).map((el) => el.textContent)).toEqual([
             expect.stringContaining('toolasha whisper probe'),
         ]);
+    });
+});
+
+describe('a sent whisper pairs only with its own recipient', () => {
+    test('a recipient whose name starts another name does not pair with that other name', () => {
+        expect(sameDrawnSender({ sentTo: 'Ann' }, { sentWhisper: true, sender: 'to Anna' })).toBe(false);
+        expect(sameDrawnSender({ sentTo: 'Anna' }, { sentWhisper: true, sender: 'to Ann' })).toBe(false);
+        expect(sameDrawnSender({ sentTo: 'nn' }, { sentWhisper: true, sender: 'to Ann' })).toBe(false);
+    });
+
+    test('the whole recipient name pairs, whatever word the client draws around it', () => {
+        expect(sameDrawnSender({ sentTo: 'Ann' }, { sentWhisper: true, sender: 'to Ann' })).toBe(true);
+        expect(sameDrawnSender({ sentTo: 'Ann' }, { sentWhisper: true, sender: '发送给Ann' })).toBe(true);
+        expect(sameDrawnSender({ sentTo: 'Ann' }, { sentWhisper: true, sender: 'Ann' })).toBe(true);
     });
 });

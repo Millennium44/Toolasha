@@ -459,6 +459,18 @@ export function isSentWhisperName(senderEl) {
 }
 
 /**
+ * The whole names in a drawn sender. Character names are ASCII letters, digits and underscores, so anything
+ * else (a space, the client's own word in any script) separates them: "to Anna" holds "Anna", never "Ann".
+ * @param {string} text
+ * @returns {Array<string>}
+ */
+function drawnNames(text) {
+    return String(text ?? '')
+        .split(/[^A-Za-z0-9_]+/)
+        .filter(Boolean);
+}
+
+/**
  * Whether a rendered sender of a drawn line is the one a data line's sender (or sent-whisper recipient) names.
  * A sent whisper's drawn sender holds the recipient's name among the game's own word; a data line for one is
  * paired with it only by that recipient, and a plain sender never pairs with it.
@@ -467,7 +479,7 @@ export function isSentWhisperName(senderEl) {
  * @returns {boolean}
  */
 export function sameDrawnSender(wire, drawn) {
-    if (wire.sentTo) return Boolean(drawn.sentWhisper) && drawn.sender.includes(wire.sentTo);
+    if (wire.sentTo) return Boolean(drawn.sentWhisper) && drawnNames(drawn.sender).includes(wire.sentTo);
     if (drawn.sentWhisper) return false;
     return (wire.sName ?? wire.sender) === drawn.sender;
 }
