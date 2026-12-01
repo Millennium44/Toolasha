@@ -81,6 +81,7 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({ calculateEnhancementPa
 
 const { createMutationWatcher } = await import('../../utils/dom-observer-helpers.js');
 const { getProtectionItemFromUI, displayEnhancementStats } = await import('./enhancement-display.js');
+const { syncExpectedActionsButton } = await import('./enhance-expected-actions-button.js');
 const dataManager = (await import('../../core/data-manager.js')).default;
 const { getEnhancingParams } = await import('../../utils/enhancement-config.js');
 const { getItemHridFromName, getItemHridFromIconHref, getIconHref } = await import('../../utils/game-lookups.js');
@@ -267,6 +268,23 @@ describe('late-rendered enhancement protection slot', () => {
         await vi.advanceTimersByTimeAsync(300);
 
         expect(calculateEnhancementPath).toHaveBeenLastCalledWith('/items/griffin_tunic', 10, {});
+        vi.useRealTimers();
+    });
+
+    test('a protection-slot change redraws the E button with the autofill setting off', async () => {
+        vi.useFakeTimers();
+        settings.autoProtect = false;
+        const panel = buildEnhancingPanel();
+        const protectionContainer = document.createElement('div');
+        protectionContainer.className = 'SkillActionDetail_protectionItemInputContainer__abc123';
+        panel.appendChild(protectionContainer);
+
+        await enhancingCallback()(panel);
+        syncExpectedActionsButton.mockClear();
+        state.mutationWatchers.find(({ target }) => target === protectionContainer).callback([]);
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(syncExpectedActionsButton).toHaveBeenCalledWith(panel, '/items/gator_vest');
         vi.useRealTimers();
     });
 

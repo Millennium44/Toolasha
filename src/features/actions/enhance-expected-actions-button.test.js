@@ -272,6 +272,17 @@ describe('the button', () => {
         expect(button(p).title).toContain('Select an item');
     });
 
+    test('taking a mirror out of the slot and syncing enables the button with a count', () => {
+        const p = panel({ current: 0, target: '8', protection: 'philosophers_mirror' });
+        syncExpectedActionsButton(p, '/items/sword');
+        expect(button(p).disabled).toBe(true);
+        p.querySelector('[class*="protectionItemInputContainer"]').innerHTML = '';
+        syncExpectedActionsButton(p, '/items/sword');
+        expect(button(p).disabled).toBe(false);
+        button(p).click();
+        expect(repeat(p).value).toBe(String(Math.ceil(direct({ start: 0, target: 8 }))));
+    });
+
     test('syncing again keeps one button', () => {
         const p = panel({ current: 0, target: '5' });
         syncExpectedActionsButton(p, '/items/sword');

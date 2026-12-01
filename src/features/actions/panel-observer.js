@@ -544,6 +544,9 @@ function setupProtectionSlotObserver(panel, itemHrid) {
         () => {
             clearTimeout(debounceTimer);
             debounceTimer = setTimeout(() => {
+                // Whatever the autofill setting says: an item put in or taken out of the slot (a
+                // Philosopher's Mirror in particular) changes whether the E button has an answer
+                syncExpectedActionsButton(panel, panel.dataset.mwiItemHrid || itemHrid);
                 if (config.getSetting('enhanceSim_autoProtectFrom')) {
                     // The panel node and protection slot are reused when the selected item
                     // changes. Resolve the current item at callback time, not attach time.
