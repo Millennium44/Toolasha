@@ -423,7 +423,19 @@ class EnhanceProfitColumn {
         const quote = this.getQuote(itemHrid, level);
         const askSignature = asks.map((ask) => ask?.price).join(',');
         const routesSignature = quote.ok
-            ? quote.candidates.map((c) => `${c.kind}:${c.protectFrom}:${c.totalCost}:${c.hours}`).join(';')
+            ? JSON.stringify(
+                  quote.candidates.map((c) => [
+                      c.kind,
+                      c.protectFrom,
+                      c.totalCost,
+                      c.hours,
+                      c.expectedXp,
+                      c.mirrorFromLevel,
+                      c.attempts,
+                      c.protections,
+                      c.mirrors,
+                  ])
+              )
             : quote.reason;
         const stamp = `${side}|${itemHrid}|${level}|${askSignature}|${routesSignature}`;
         const complete =

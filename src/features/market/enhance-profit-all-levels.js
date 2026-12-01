@@ -43,35 +43,35 @@ const REPAINT_DEBOUNCE_MS = 50;
 const DASH = '—';
 const NEUTRAL = '#888';
 
-/** The abbreviated cell text may differ from the exact price by its rounding, no more. */
-const DISPLAY_TOLERANCE = 0.1;
-
-const SUFFIX = { '': 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12 };
+const SUFFIX = { '': 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12, Q: 1e15 };
 
 /**
- * Read an abbreviated price ("440K", "1.2M", "5,000") back to a number, to check an exact price against
- * the cell it would be drawn in. Never a source of a figure.
+ * Read an abbreviated price ("440K", "1.2M", "24.5M", "5,000") with the precision it was shown at, to
+ * check an exact price against the cell it would be drawn in. Never a source of a figure.
  * @param {string} text - The cell's price text
- * @returns {number|null} Approximate price, null when it is not a price
+ * @returns {{value: number, half: number}|null} The shown value and half of its last shown digit's unit
+ *   (the rounding interval is value +/- half); null when it is not a price
  */
 export function parseDisplayedPrice(text) {
     const match = String(text || '')
         .replace(/[\s,]/g, '')
-        .match(/^([\d.]+)([KMBT]?)$/i);
+        .match(/^(\d+)(?:\.(\d+))?([KMBTQ]?)$/i);
     if (!match) return null;
-    const value = parseFloat(match[1]) * SUFFIX[match[2].toUpperCase()];
-    return Number.isFinite(value) && value > 0 ? value : null;
+    const scale = SUFFIX[match[3].toUpperCase()];
+    const value = parseFloat(`${match[1]}.${match[2] || '0'}`) * scale;
+    if (!(value > 0)) return null;
+    return { value, half: (scale * 10 ** -(match[2] || '').length) / 2 };
 }
 
 /**
- * Whether an exact price is the one a cell shows.
+ * Whether an exact price is the one a cell shows: it lies within the rounding interval of the shown text.
  * @param {number} exact - Price from the order book
- * @param {number|null} displayed - {@link parseDisplayedPrice} of the cell
- * @returns {boolean} true when they agree within the abbreviation's rounding
+ * @param {{value: number, half: number}|null} displayed - {@link parseDisplayedPrice} of the cell
+ * @returns {boolean} true when the shown text could be this price rounded
  */
 export function priceMatchesDisplay(exact, displayed) {
-    if (!(exact > 0) || !(displayed > 0)) return false;
-    return Math.abs(exact - displayed) / displayed <= DISPLAY_TOLERANCE;
+    if (!(exact > 0) || !displayed) return false;
+    return Math.abs(exact - displayed.value) <= displayed.half * (1 + 1e-9);
 }
 
 /**

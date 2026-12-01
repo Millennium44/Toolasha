@@ -153,24 +153,51 @@ afterEach(() => {
 });
 
 describe('price helpers', () => {
-    test('reads abbreviated prices', () => {
-        expect(parseDisplayedPrice('440K')).toBe(440_000);
-        expect(parseDisplayedPrice('1.2M')).toBe(1_200_000);
-        expect(parseDisplayedPrice('5,000')).toBe(5000);
+    test('reads abbreviated prices with their precision', () => {
+        expect(parseDisplayedPrice('440K')).toEqual({ value: 440_000, half: 500 });
+        expect(parseDisplayedPrice('1.2M')).toEqual({ value: 1_200_000, half: 50_000 });
+        expect(parseDisplayedPrice('5,000')).toEqual({ value: 5000, half: 0.5 });
         expect(parseDisplayedPrice('')).toBeNull();
         expect(parseDisplayedPrice('abc')).toBeNull();
     });
 
-    test('an exact price must agree with the text it sits under', () => {
-        expect(priceMatchesDisplay(441_250, 440_000)).toBe(true);
-        expect(priceMatchesDisplay(900_000, 440_000)).toBe(false);
-        expect(priceMatchesDisplay(undefined, 440_000)).toBe(false);
+    test('an exact price must lie within the rounding interval of the text', () => {
+        const m = (exact, text) => priceMatchesDisplay(exact, parseDisplayedPrice(text));
+        expect(m(24_000_000, '25M')).toBe(false);
+        expect(m(24_960_000, '25M')).toBe(true);
+        expect(m(1_249_000, '1.2M')).toBe(true);
+        expect(m(1_260_000, '1.2M')).toBe(false);
+        expect(m(24_500_000, '24.5M')).toBe(true);
+        expect(m(24_560_000, '24.5M')).toBe(false);
+        expect(m(392_400_000_000, '392B')).toBe(true);
+        expect(m(5000, '5,000')).toBe(true);
+        expect(m(5001, '5,000')).toBe(false);
+        expect(m(undefined, '440K')).toBe(false);
+    });
+
+    test('a cached price a rounding step away from the shown one draws a dash', () => {
+        const table = buildSummary([{ level: 5, ask: '25M', bid: '24.5M' }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 24_000_000, bid: 24_560_000 } });
+        allLevels.repaint();
+        expect(lines(table, 0, 'Ask')[0].textContent).toBe('—');
+        expect(lines(table, 0, 'Bid')[0].textContent).toBe('—');
+    });
+
+    test('a changed Exp/h redraws the second line title', () => {
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
+        allLevels.repaint();
+        expect(lines(table, 0, 'Ask')[0].title).toMatch(/Exp\/h: 10\.00K/);
+        world.routes = { pricesPartial: false, candidates: [route({ expectedXp: 60_000 })] };
+        column.quoteCache.clear();
+        allLevels.repaint();
+        expect(lines(table, 0, 'Ask')[0].title).toMatch(/Exp\/h: 20\.00K/);
     });
 });
 
 describe('enhanced levels', () => {
     test('both prices present: each cell gets its own figure, equal to the order-book cell', () => {
-        const table = buildSummary([{ level: 5, ask: '25M', bid: '24M' }]);
+        const table = buildSummary([{ level: 5, ask: '25M', bid: '24.1M' }]);
         feedBooks('/items/iron_sword', { 5: { ask: 25_000_000, bid: 24_100_000 } });
         allLevels.repaint();
 

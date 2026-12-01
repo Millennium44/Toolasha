@@ -550,6 +550,18 @@ describe('both sides of the book and the route per price', () => {
         expect(low.title).toMatch(/Exp\/h: 5\.00K/);
     });
 
+    test('a recompute that only moves exp redraws the Exp/h tooltip', () => {
+        world.routes = routesFixture([route({ expectedXp: 30_000 })]);
+        const { container, sellTable } = buildMarket({ askRows: 1, buyRows: 0 });
+        feedBook('/items/iron_sword', 5, [30_000_000]);
+        column.processContainer(container);
+        expect(cellsOf(sellTable)[0].title).toMatch(/Exp\/h: 10\.00K/);
+        world.routes = routesFixture([route({ expectedXp: 60_000 })]);
+        column.quoteCache.clear();
+        column.processContainer(container);
+        expect(cellsOf(sellTable)[0].title).toMatch(/Exp\/h: 20\.00K/);
+    });
+
     test('a route with no exp figure leaves the exp line out', () => {
         world.routes = routesFixture([route({ expectedXp: null })]);
         const { container, sellTable } = buildMarket({ askRows: 1, buyRows: 0 });
