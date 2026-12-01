@@ -61,8 +61,11 @@ push to `main` or merge.
   **silently drops any commit without one**. A descriptive prefix like `Lab sim:` is not a type and is
   dropped. Put the area in the subject text: `fix: lab sim opens monster abilities at half-cooldown`.
   Start the text after the type in lowercase and keep the header within 100 characters: commitlint rejects
-  `fix: Craft & Enhance …` as sentence-case (write `fix: craft & enhance …`). Check a subject with
-  `echo "<subject>" | npx --no-install commitlint`.
+  `fix: Craft & Enhance …` as sentence-case (write `fix: craft & enhance …`). Body lines are also capped
+  at 100 characters, so check the whole message file, not just the subject:
+  `npx --no-install commitlint < <message file>`, on its own line with its output shown. Chained as
+  `commitlint < f >/dev/null && git commit …`, a body failure prints nothing and the commit silently never
+  happens (2026-12-01).
 - **No attribution trailers** — no `Co-Authored-By` or session trailers. Commits that reach the
   `releases` branch are rendered publicly by GreasyFork as the version changelog.
 - Write commit messages to a file, as described above.
@@ -156,7 +159,8 @@ push to `main` or merge.
         storage? A caller that keeps its own copy reads a stored addition as its own deletion.
 - **Review comments**: verify each point against the code first — some are wrong; reply with file:line
   for those. Fix every point of one review, then push once (each push triggers a full new review). Each
-  fix gets a regression test that fails pre-fix and a one-line reply on its thread; then resolve it. A P2
+  fix gets a regression test that fails pre-fix and a one-line reply on its thread; then resolve it
+  (after the push, `bash scripts/pr-thread-reply.sh <pr> <comment_id> "<what changed>"` does both). A P2
   that only affects test-server repeat cycles may be deferred with a reply saying so; P1s and anything
   touching live are fixed before merge. **From the second review round on, fix only P1s and anything that
   silently changes a number a player would act on**; reply to the rest that it is logged, log it (a GitHub
