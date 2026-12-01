@@ -134,6 +134,10 @@ describe('what each record is called and whether it may be cleared', () => {
         expect(describeDamagedRecord({ store: 'settings', key: 'toolasha_local_chatHistory_guild_1865' }).what).toBe(
             'saved guild chat history on this device'
         );
+        // One public channel's own record names no whispers: clearing it loses that channel's lines only.
+        expect(describeDamagedRecord({ store: 'settings', key: 'toolasha_local_chatHistory_public_trade' }).what).toBe(
+            'saved public chat history on this device'
+        );
     });
 });
 

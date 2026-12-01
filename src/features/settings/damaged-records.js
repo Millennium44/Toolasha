@@ -80,7 +80,8 @@ function describeContents(record) {
     if (store === 'settings' && key.startsWith('toolasha_local_chatHistory')) {
         const rest = key.slice('toolasha_local_chatHistory'.length);
         let which = 'chat history';
-        if (rest === '_public') which = 'public chat history';
+        // `_public` is the record every public channel shared before each had its own `_public_<channel>`.
+        if (rest === '_public' || rest.startsWith('_public_')) which = 'public chat history';
         else if (rest.startsWith('_guild_')) which = 'guild chat history';
         else if (rest) which = 'party, whisper and other chat history';
         return {
