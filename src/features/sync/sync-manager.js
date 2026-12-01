@@ -2553,26 +2553,40 @@ class SyncManager {
      * @returns {Promise<{ok: boolean, action?: string, reason?: string, message: string}>} What happened
      */
     async repairDamagedRecord(record) {
-        const deps = {
-            configured: this.isConfigured(),
-            busy: () => Boolean(this.busy),
-            readGist: async () => {
-                const gistId = await readBookkeeping(KEY_GIST_ID, null);
-                if (!gistId) return null;
-                return this._readRemote(this._token(), gistId, null, null, null, { refuseOtherServer: true });
-            },
-        };
-        try {
-            if (record?.store === STORE && record?.key === KEY_EXTERNAL_KEYS) return await rebuildExternalKeys(deps);
-            return await repairFromGist(record, deps);
-        } catch (error) {
-            console.error('[Sync] Repairing a damaged record failed:', error);
-            return {
-                ok: false,
-                reason: 'error',
-                message: 'The repair failed; nothing was changed. The console has the detail.',
+        // Held like a push or a pull for the whole repair, download through write: a gist change (`useGist`,
+        // `startNewGist`) and every sync wait until it ends
+        const outcome = await this._exclusive(async (opToken) => {
+            const token = this._token();
+            let linkedGistId = null;
+            const deps = {
+                configured: this.isConfigured(),
+                busy: () => !this._stillOwns(opToken),
+                readGist: async () => {
+                    linkedGistId = await readBookkeeping(KEY_GIST_ID, null);
+                    if (!linkedGistId) return null;
+                    return this._readRemote(token, linkedGistId, null, null, null, { refuseOtherServer: true });
+                },
+                // Sync turned off, the token changed or the gist link moved while the gist was downloading: what
+                // came down belongs to a link this device no longer has
+                stillLinked: async () =>
+                    this.isConfigured() &&
+                    this._token() === token &&
+                    (await readBookkeeping(KEY_GIST_ID, null)) === linkedGistId,
             };
-        }
+            try {
+                if (record?.store === STORE && record?.key === KEY_EXTERNAL_KEYS)
+                    return await rebuildExternalKeys(deps);
+                return await repairFromGist(record, deps);
+            } catch (error) {
+                console.error('[Sync] Repairing a damaged record failed:', error);
+                return {
+                    ok: false,
+                    reason: 'error',
+                    message: 'The repair failed; check Diagnostics for whether the record is still listed.',
+                };
+            }
+        });
+        return outcome?.message ? outcome : { ...outcome, message: 'The repair did not run.' };
     }
 
     /**

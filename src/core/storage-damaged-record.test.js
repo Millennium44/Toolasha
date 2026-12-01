@@ -47,9 +47,17 @@ function fakeDb(data, { damaged = [], flaky = [], failPuts = [] } = {}) {
             const tx = { onabort: null, onerror: null, oncomplete: null, error: null, mode };
             const queue = [];
             let finished = false;
+            // As IndexedDB does: an aborted readwrite transaction leaves nothing of what it wrote
+            const snapshot = mode === 'readwrite' ? { rows: new Map(rows), broken: new Set(broken) } : null;
             const abort = (error) => {
                 tx.error = error;
                 finished = true;
+                if (snapshot) {
+                    rows.clear();
+                    for (const [k, v] of snapshot.rows) rows.set(k, v);
+                    broken.clear();
+                    for (const k of snapshot.broken) broken.add(k);
+                }
                 for (const pending of queue.splice(0)) {
                     pending.request.error = aborted();
                     pending.request.onerror?.();
@@ -325,6 +333,48 @@ describe('clearing and rewriting a damaged record (pre-PR review)', () => {
         expect(fake.data.get('reg')).toEqual({ keys: ['a'] });
         expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['other']);
         expect(fake.damaged.has('other')).toBe(true);
+    });
+
+    test('putIfDamaged writes the record and its companions in one transaction', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+
+        expect(await storage.putIfDamaged('reg', 'settings', { v: 1 }, { reg_stamps: { a: 1 } })).toEqual({
+            written: true,
+        });
+
+        expect(fake.data.get('reg')).toEqual({ v: 1 });
+        expect(fake.data.get('reg_stamps')).toEqual({ a: 1 });
+        expect(storage.damagedRecords()).toEqual([]);
+    });
+
+    test('a companion that fails leaves the record unwritten and still damaged', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'], failPuts: ['reg_stamps'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const outcome = await storage.putIfDamaged('reg', 'settings', { v: 1 }, { reg_stamps: { a: 1 } });
+
+        expect(outcome.written).toBe(false);
+        expect(fake.data.get('reg')).not.toEqual({ v: 1 });
+        expect(fake.data.has('reg_stamps')).toBe(false);
+        expect(fake.damaged.has('reg')).toBe(true);
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['reg']);
+    });
+
+    test('putIfDamaged writes no companion over a record that is readable again', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        fake.damaged.delete('reg');
+        fake.data.set('reg', { fresh: 1 });
+
+        const outcome = await storage.putIfDamaged('reg', 'settings', { v: 1 }, { reg_stamps: { a: 1 } });
+
+        expect(outcome).toEqual({ written: false, reason: 'readable' });
+        expect(fake.data.has('reg_stamps')).toBe(false);
     });
 
     test('putIfDamaged refuses a record that is readable again and leaves its value', async () => {

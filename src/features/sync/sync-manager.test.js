@@ -4453,6 +4453,48 @@ describe('repairing a damaged record from the gist, through the manager', () => 
         expect(storageCalls.some((call) => call.startsWith(`putIfDamaged:${REGISTRY}`))).toBe(true);
     });
 
+    test('a gist link that moves while the gist downloads is not written under', async () => {
+        linked();
+        let release;
+        gist.readWait = new Promise((resolve) => (release = resolve));
+        const running = syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+        await Promise.resolve();
+        // The repair holds the sync lock: a gist change waits for it rather than interleaving
+        expect(await syncManager.useGist('0123456789abcdef0123456789abcdef')).toMatchObject({ reason: 'busy' });
+        // A link that moved by any other route is caught after the download
+        stored.map.toolasha_sync_gistId = 'a-different-gist';
+        release();
+
+        const result = await running;
+        gist.readWait = null;
+
+        expect(result).toMatchObject({ ok: false, reason: 'link-changed' });
+        expect(stored.map[KEY]).toBe('garbage');
+        expect(storageCalls.some((call) => call.startsWith('putIfDamaged'))).toBe(false);
+    });
+
+    test('sync turned off while the gist downloads writes nothing', async () => {
+        linked();
+        let release;
+        gist.readWait = new Promise((resolve) => (release = resolve));
+        const running = syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+        await Promise.resolve();
+        settings.values.sync_enabled = false;
+        release();
+
+        const result = await running;
+        gist.readWait = null;
+
+        expect(result).toMatchObject({ ok: false, reason: 'link-changed' });
+        expect(stored.map[KEY]).toBe('garbage');
+    });
+
+    test('the lock is released after a repair, so a sync can run again', async () => {
+        linked();
+        await syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+        expect(syncManager.busy).toBe(false);
+    });
+
     test('a running sync stands the repair down', async () => {
         linked();
         syncManager.busy = 1;

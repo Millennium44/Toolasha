@@ -4324,16 +4324,18 @@ class Storage {
      * @param {string} key - Storage key
      * @param {string} storeName - Object store name
      * @param {*} value - What to store over the damaged record
+     * @param {Record<string, *>} [companions] - Other records of the same store written in the same transaction,
+     *   only when the damaged-read check passes: all land or none does
      * @returns {Promise<{written: boolean, reason?: string}>} Whether it was written, and why not
      *   (`readable`, `missing`, `queued-write`, `timed-out`, `error`, ...)
      */
-    async putIfDamaged(key, storeName, value) {
+    async putIfDamaged(key, storeName, value, companions = null) {
         if (value === undefined) return { written: false, reason: 'error' };
         if (this._refuseDuringRestore(key, storeName, 'save')) return { written: false, reason: 'restoring' };
         if (!this.db && !(await this._awaitConnection())) return { written: false, reason: 'no-database' };
         if (this.pendingWrites.has(`${storeName}:${key}`)) return { written: false, reason: 'queued-write' };
         return this._guardedWrite('putIfDamaged', key, storeName, { written: false, reason: 'timed-out' }, () =>
-            this._runPutIfDamaged(key, storeName, value)
+            this._runPutIfDamaged(key, storeName, value, companions)
         );
     }
 
@@ -4342,10 +4344,11 @@ class Storage {
      * @param {string} key - Storage key
      * @param {string} storeName - Object store name
      * @param {*} value - What to store
+     * @param {Record<string, *>|null} companions - Records written in the same transaction
      * @returns {Promise<{written: boolean, reason?: string}>} The outcome
      * @private
      */
-    _runPutIfDamaged(key, storeName, value) {
+    _runPutIfDamaged(key, storeName, value, companions) {
         return new Promise((resolve) => {
             let settled = false;
             let outcome = { written: false, reason: 'aborted' };
@@ -4372,12 +4375,17 @@ class Storage {
                     request.onsuccess = () => {
                         outcome = { written: true };
                     };
+                    // A companion that fails aborts the transaction, which takes the record's write with it
+                    for (const [companionKey, companionValue] of Object.entries(companions || {})) {
+                        store.put(companionValue, companionKey);
+                    }
                 };
                 transaction.oncomplete = () => {
                     if (outcome.written) {
                         this._noteReadable(key, storeName);
-                        this._emitWrite(storeName, [key], 'local');
-                        this._announceCommit(storeName, [key]);
+                        const written = [key, ...Object.keys(companions || {})];
+                        this._emitWrite(storeName, written, 'local');
+                        this._announceCommit(storeName, written);
                         this.clearQuotaState();
                     } else if (outcome.reason === 'readable' || outcome.reason === 'missing') {
                         this._noteReadable(key, storeName);

@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
     readable: new Set(),
     order: [],
     putResult: null,
+    failCompanions: false,
 }));
 
 const id = (store, key) => `${store}:${key}`;
@@ -42,8 +43,8 @@ vi.mock('../../core/storage.js', () => ({
             return Object.hasOwn(rows, key) ? { found: true, value: rows[key] } : { found: false, value: null };
         },
         wasReadableThisSession: (key, store) => state.readable.has(id(store, key)),
-        putIfDamaged: async (key, store, value) => {
-            state.puts.push({ key, store, value });
+        putIfDamaged: async (key, store, value, companions) => {
+            state.puts.push({ key, store, value, companions });
             state.order.push('put');
             if (state.putResult) return state.putResult;
             if (state.queued.has(id(store, key))) return { written: false, reason: 'queued-write' };
@@ -51,7 +52,11 @@ vi.mock('../../core/storage.js', () => ({
                 const present = Object.hasOwn(state.stores[store] || {}, key);
                 return { written: false, reason: present ? 'readable' : 'missing' };
             }
-            (state.stores[store] ||= {})[key] = value;
+            // One transaction: a failing companion leaves the record as it was
+            if (state.failCompanions && Object.keys(companions || {}).length > 0) {
+                return { written: false, reason: 'aborted' };
+            }
+            Object.assign((state.stores[store] ||= {}), { [key]: value }, companions || {});
             state.damaged.delete(id(store, key));
             return { written: true };
         },
@@ -143,6 +148,7 @@ beforeEach(() => {
     state.readable = new Set();
     state.order = [];
     state.putResult = null;
+    state.failCompanions = false;
     _resetExternalKeys();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -206,14 +212,9 @@ describe('replacing a damaged carried record with the gist copy', () => {
         // The settings in this payload were written by a build that did not strip the token; it is not taken
         expect(JSON.stringify(state.stores.settings[MAP])).not.toContain('ghp_other');
         expect(state.reconciled).toEqual([[MAP]]);
-        // The stamps describing the kept values are written with it (down the path the latch does not cover)...
-        expect(state.putAlls).toEqual([
-            {
-                name: 'settings',
-                entries: { [STAMPS]: { chatFilter: { at: 5, seq: 1 } } },
-                options: { bypassRestoreLatch: true },
-            },
-        ]);
+        // The stamps describing the kept values commit with it, in the one transaction...
+        expect(state.puts[0].companions).toEqual({ [STAMPS]: { chatFilter: { at: 5, seq: 1 } } });
+        expect(state.putAlls).toEqual([]);
         // ...and the record is latched, so this page's older copy cannot be saved back over the repair
         expect(state.latched).toHaveLength(1);
         expect([...state.latched[0].get('settings')]).toEqual([MAP]);
@@ -336,6 +337,19 @@ describe('replacing a damaged carried record with the gist copy', () => {
         expect(state.damaged.has('settings:toolasha_collapsedGroups')).toBe(true);
     });
 
+    test('a link that changed while the gist downloaded writes nothing', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+
+        const result = await repairFromGist(
+            { store: 'settings', key: 'toolasha_collapsedGroups' },
+            deps(gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } }), { stillLinked: async () => false })
+        );
+
+        expect(result).toMatchObject({ ok: false, reason: 'link-changed' });
+        expect(state.puts).toEqual([]);
+        expect(state.deletes).toEqual([]);
+    });
+
     test.each([
         ['sync is not set up', { configured: false }, 'not-linked'],
         ['a sync is running', { busy: () => true }, 'busy'],
@@ -438,7 +452,7 @@ describe('review fixes: timeouts, copies held by this page, ordering, stamps', (
 
         await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
 
-        expect(state.order).toEqual(['put', 'latch', 'stamps']);
+        expect(state.order).toEqual(['put', 'latch']);
     });
 
     test('a gist with no stamps for the map writes an empty stamps record, as a pull does', async () => {
@@ -448,8 +462,35 @@ describe('review fixes: timeouts, copies held by this page, ordering, stamps', (
 
         await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
 
-        expect(state.putAlls[0].entries).toEqual({ [STAMPS]: {} });
+        expect(state.puts[0].companions).toEqual({ [STAMPS]: {} });
         expect(state.stores.settings[STAMPS]).toEqual({});
+    });
+});
+
+describe('the map and its stamps are one write', () => {
+    test('a stamps write that fails leaves the map unwritten, still damaged, unlatched and unreconciled', async () => {
+        damage('settings', MAP);
+        state.failCompanions = true;
+        const remote = gistOf({ settings: { [MAP]: { a: { isTrue: true } }, [STAMPS]: { a: { at: 1, seq: 1 } } } });
+
+        const result = await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(result).toMatchObject({ ok: false });
+        expect(state.damaged.has(id('settings', MAP))).toBe(true);
+        expect(state.stores.settings[MAP]).toEqual({ stale: true });
+        expect(state.latched).toEqual([]);
+        expect(state.reconciled).toEqual([]);
+    });
+
+    test('on success both land, in a single storage call', async () => {
+        damage('settings', MAP);
+        const remote = gistOf({ settings: { [MAP]: { a: { isTrue: true } }, [STAMPS]: { a: { at: 1, seq: 1 } } } });
+
+        await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(state.puts).toHaveLength(1);
+        expect(state.stores.settings[STAMPS]).toEqual({ a: { at: 1, seq: 1 } });
+        expect(state.stores.settings[MAP].a).toEqual({ isTrue: true });
     });
 });
 
