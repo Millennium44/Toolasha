@@ -285,6 +285,9 @@ dataManager.on('character_switched', reload);
  */
 let gameRevision = 0;
 
+/** The last combat income and what it was read from; see {@link combatIncomePerDay}. Cleared on reset */
+let combatIncomeCache = null;
+
 [
     'character_initialized',
     'character_switched',
@@ -872,6 +875,7 @@ export function resetEquipmentSavings() {
     state.marketValue = true;
     state.selected = null;
     state.locked = false;
+    combatIncomeCache = null;
     resetAbilityGoals();
     resetHouseGoals();
 }
@@ -1260,13 +1264,31 @@ function combatIncomePerDay() {
     const seconds = data.durationSeconds || 0;
     if (!(seconds > 0)) return null;
 
+    // Pricing the whole run's loot is the dearest read on the tile (~18 ms), and nothing it reads moves
+    // between market snapshots: the run (a new snapshot object per battle), its duration, the book side, and
+    // every price input, which `gameRevision` and `pricingStamp` already stand for in the tile's `version()`.
+    // The minute-bucket redraw, which changes none of them, used to pay it again
+    const key = { data, seconds, noSell: state.noSell, revision: gameRevision, pricing: pricingStamp() };
+    if (
+        combatIncomeCache &&
+        combatIncomeCache.data === key.data &&
+        combatIncomeCache.seconds === key.seconds &&
+        combatIncomeCache.noSell === key.noSell &&
+        combatIncomeCache.revision === key.revision &&
+        combatIncomeCache.pricing === key.pricing
+    ) {
+        return combatIncomeCache.value;
+    }
+
     // `dailyProfit` is `{ask, bid}`, not a number — the two sides of the book,
     // which is the same Lazy/Mid distinction the Combat Profit panel draws.
     // Compared as a number it is NaN, so this returned null however long the run
     // had been, on top of the duration being read from a field that is not there.
     const stats = combatStatsCalculator()?.calculatePlayerStats?.(player, seconds);
     const profit = state.noSell ? stats?.dailyProfit?.ask : stats?.dailyProfit?.bid;
-    return profit > 0 ? profit : null;
+    const value = profit > 0 ? profit : null;
+    combatIncomeCache = { ...key, value };
+    return value;
 }
 
 /**
@@ -1288,6 +1310,12 @@ export function incomeEstimate() {
 }
 
 function incomeEstimateBody() {
+    // Asked four times by one costing pass (the targets, the abilities, the houses and the totals), each
+    // time for the same answer: nothing moves while the pass runs
+    return oncePerPass('incomeEstimate', incomeEstimateUncached);
+}
+
+function incomeEstimateUncached() {
     const combat = combatIncomePerDay();
     if (combat !== null) return { perDay: combat, source: 'combat' };
 
