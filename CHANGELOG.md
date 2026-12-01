@@ -14,6 +14,10 @@ The ⇄ Refined / ⇄ Regular button could end up inside another script's badge 
 
 The enhancing Missing Mats button now shows what buying everything missing costs at your buy-side prices, such as "· 3 items · 12.4B". A line with no price is never counted as 0: the total then reads "≥" with a ⚠, and the hover names what was left out.
 
+### Equipment Watch no longer stutters the page
+
+The overlay's Equipment Watch row priced your combat income up to four times per redraw; it now works it out once and reuses it until prices, items, gear or the run change, so its occasional 120 ms stalls drop to about 20 ms.
+
 <!-- shipped in 3.96.0 -->
 
 ### Shorter marketplace nav buttons
