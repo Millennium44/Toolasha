@@ -1844,6 +1844,115 @@ describe('confirming from the strip', () => {
         });
     });
 
+    describe('a confirm re-arms the close watch, so a missed tick cannot strand the step', () => {
+        const setCheese = (count) => {
+            game.items =
+                count > 0
+                    ? [inventory('/items/cheese', count), inventory('/items/milk', 4)]
+                    : [inventory('/items/milk', 4)];
+        };
+        /** Drop the poll as if no tick ever saw the modal (it closed first, or timers were throttled) */
+        const loseThePoll = () => {
+            clearInterval(bulkSell.modalPoll);
+            bulkSell.modalPoll = null;
+        };
+
+        test('confirm sent, no tick ever saw the modal, then it is gone: advances once', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            loseThePoll();
+            confirmBtn().click();
+            expect(bulkSell.state).toBe('awaiting_confirm');
+            setCheese(0);
+            modal.remove();
+            vi.advanceTimersByTime(200);
+            expect(bulkSell.state).toBe('awaiting_next');
+            expect(bulkSell.index).toBe(0);
+            expect(bulkSell.modalPoll).toBeNull();
+            vi.advanceTimersByTime(2000);
+            expect(bulkSell.state).toBe('awaiting_next');
+            expect(bulkSell.index).toBe(0);
+        });
+
+        test('a poll that was cleared before the confirm is replaced by exactly one', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            const spy = vi.spyOn(globalThis, 'clearInterval');
+            confirmBtn().click();
+            const first = bulkSell.modalPoll;
+            expect(first).not.toBeNull();
+            expect(spy).toHaveBeenCalled();
+            spy.mockRestore();
+            // The native confirm path is not re-entered by a second press
+            confirmBtn().click();
+            setCheese(0);
+            modal.remove();
+            vi.advanceTimersByTime(200);
+            expect(bulkSell.state).toBe('awaiting_next');
+        });
+
+        test('a sale with a remainder still offers Sell again with the live count', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            loseThePoll();
+            confirmBtn().click();
+            setCheese(7);
+            modal.remove();
+            vi.advanceTimersByTime(200);
+            expect(bulkSell.state).toBe('awaiting_next');
+            expect(bulkSell.current.count).toBe(7);
+            expect(bulkSell._sellAgain).toBe(7);
+            expect(statusText()).toContain('7 left after the sale');
+        });
+
+        test('the game modal confirmed by hand re-arms the same way', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            loseThePoll();
+            // Re-create the native listener the lost poll would have owned
+            bulkSell._watchNativeConfirm();
+            modal.querySelector('button').click();
+            expect(bulkSell.modalPoll).not.toBeNull();
+            setCheese(0);
+            modal.remove();
+            vi.advanceTimersByTime(200);
+            expect(bulkSell.state).toBe('awaiting_next');
+        });
+
+        test('a refusal with the modal still open advances nothing', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            confirmBtn().click();
+            notices.handler({ level: 'error', key: 'errorNotification.itemIsLocked' });
+            vi.advanceTimersByTime(1000);
+            expect(bulkSell.state).toBe('awaiting_confirm');
+            expect(bulkSell._confirmSent()).toBe(false);
+            modal.remove();
+        });
+
+        test('stop during the wait: nothing advances afterwards', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            confirmBtn().click();
+            bulkSell._stop('Stopped');
+            modal.remove();
+            vi.advanceTimersByTime(1000);
+            expect(bulkSell.state).toBe('idle');
+        });
+
+        test('skip during the wait: nothing advances afterwards', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            confirmBtn().click();
+            skipBtn().click();
+            const after = { state: bulkSell.state, index: bulkSell.index };
+            modal.remove();
+            vi.advanceTimersByTime(1000);
+            expect({ state: bulkSell.state, index: bulkSell.index }).toEqual(after);
+        });
+    });
+
     test('Skip and Stop are untouched by the new button', () => {
         const modal = openModal();
         runAtStep0();
@@ -2120,6 +2229,25 @@ describe('confirming from the strip', () => {
             confirmBtn().click();
             await vi.advanceTimersByTimeAsync(1200);
         };
+
+        test('a confirm re-arms the vendor close watch, so a menu no tick saw open still advances once', async () => {
+            const menu = openMenu({ label: 'Confirm Sell For 400K Coins' });
+            vendorRun();
+            clearInterval(bulkSell.modalPoll);
+            bulkSell.modalPoll = null;
+
+            confirmBtn().click();
+            await vi.advanceTimersByTimeAsync(1200);
+            expect(gameClicks).toBe(1);
+            expect(bulkSell.modalPoll).not.toBeNull();
+            menu.remove();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(bulkSell.state).toBe('awaiting_next');
+            expect(bulkSell.index).toBe(0);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(bulkSell.state).toBe('awaiting_next');
+            expect(bulkSell.index).toBe(0);
+        });
 
         test('the armed button stands a moment before it is pressed, since the game ignores an instant confirm', async () => {
             openMenu();

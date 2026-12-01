@@ -1964,6 +1964,7 @@ class BulkSellAssistant {
         this.confirmNote = '';
         this._confirmedStep = this._stepKey();
         this._watchForRefusal();
+        this._rearmCloseWatch();
         this._render();
         // Read before the click: the label is what says this is the vendor sale
         const vendorSale = !!this.decision?.vendor && !!vendorLabel(button);
@@ -2923,6 +2924,7 @@ class BulkSellAssistant {
             this.confirmNote = '';
             this._confirmedStep = this._stepKey();
             this._watchForRefusal();
+            this._rearmCloseWatch();
             this._render();
         };
         document.addEventListener('click', onClick, true);
@@ -2940,7 +2942,7 @@ class BulkSellAssistant {
      * dismissed, either way this item is dealt with.
      * @param {string} [selector] - Element whose disappearance means done
      */
-    _watchClose(selector = '[class*="Modal_modalContainer"]') {
+    _watchClose(selector = '[class*="Modal_modalContainer"]', carry = null) {
         // A second call would otherwise strand the first poller: it keeps its own
         // `seen` and keeps firing, and the two together can advance the run's
         // state twice for one closed modal
@@ -2949,14 +2951,16 @@ class BulkSellAssistant {
             this.modalPoll = null;
         }
         this._stopWatchingNativeConfirm();
-        let seen = false;
+        let seen = !!carry?.seen;
+        this._closeSelector = selector;
         // Only a market sell modal can leave a remainder; the vendor menu has its own quantity check
         const market = selector === '[class*="Modal_modalContainer"]';
         // The player may confirm in the game's own modal rather than from the strip; that is a sale on its
         // way just the same, so Retry has to wait for it
         if (market) this._watchNativeConfirm();
         // The most the stack stood at while the modal was open: a sale is the stack ending below it
-        let peak = 0;
+        let peak = carry?.peak || 0;
+        this._closePeak = peak;
         this.modalPoll = setInterval(() => {
             if (this.state !== 'awaiting_confirm') {
                 clearInterval(this.modalPoll);
@@ -2968,6 +2972,7 @@ class BulkSellAssistant {
             if (open) {
                 seen = true;
                 if (market) peak = Math.max(peak, this._liveCount());
+                this._closePeak = peak;
             } else if (seen) {
                 clearInterval(this.modalPoll);
                 this.modalPoll = null;
@@ -2983,6 +2988,23 @@ class BulkSellAssistant {
                 this._render();
             }
         }, 200);
+    }
+
+    /**
+     * A confirm was sent for this step: restart the close watch counting the surface as seen. The watch
+     * otherwise advances only after a tick saw the surface open, and a tick can miss it (closed before the
+     * first tick, or timers throttled in a background tab), which left the step on "waiting for the game to
+     * close the modal" for good. The one poll is replaced, not added to; the peak carries forward, with the
+     * live count read now, before the sale lands.
+     */
+    _rearmCloseWatch() {
+        if (this.state !== 'awaiting_confirm' || !this.current) return;
+        const vendor = !!this.decision?.vendor;
+        const selector = vendor ? '[class*="Item_actionMenu"]' : '[class*="Modal_modalContainer"]';
+        const peak = vendor
+            ? 0
+            : Math.max(this._closeSelector === selector ? this._closePeak || 0 : 0, this._liveCount());
+        this._watchClose(selector, { seen: true, peak });
     }
 
     /**
