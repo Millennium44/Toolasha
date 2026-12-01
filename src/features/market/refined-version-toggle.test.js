@@ -106,6 +106,45 @@ describe('readNavRow', () => {
     });
 });
 
+describe("another script's badge in the nav row", () => {
+    /**
+     * The row as the game draws it on live (no star button of its own), with another script's badge
+     * after Refresh holding buttons of its own, as one does when it has something to offer.
+     * @param {{allLevels?: boolean}} [options] - The all-levels view's row
+     */
+    function drawLiveRow({ allLevels = false } = {}) {
+        drawPage('sword_refined', { allLevels });
+        document.getElementById('native-star').remove();
+        const badge = document.createElement('div');
+        badge.className = 'other-script-badge';
+        badge.innerHTML = '<span>Flip +12%</span><button>Buy at 61.5M</button><button>☆</button>';
+        document.querySelector('[class*="marketNavButtonContainer"]').appendChild(badge);
+        return badge;
+    }
+
+    test("readNavRow finds the game's Refresh, never a badge button, on both views", () => {
+        drawLiveRow();
+        let row = readNavRow(document.querySelector('[class*="marketNavButtonContainer"]'));
+        expect(row.refresh.id).toBe('native-refresh');
+        expect(row.singleLevel).toBe(true);
+
+        drawLiveRow({ allLevels: true });
+        row = readNavRow(document.querySelector('[class*="marketNavButtonContainer"]'));
+        expect(row.refresh.id).toBe('native-refresh');
+        expect(row.singleLevel).toBe(false);
+    });
+
+    test('the toggle sits in the row before Refresh and survives the badge redrawing', () => {
+        const badge = drawLiveRow({ allLevels: true });
+        toggle.initialize();
+        expect(button().parentElement.className).toContain('marketNavButtonContainer');
+        expect(button().nextElementSibling.id).toBe('native-refresh');
+
+        badge.innerHTML = '<span>No flip</span><button>☆</button>';
+        expect(button()).not.toBeNull();
+    });
+});
+
 describe('the toggle button', () => {
     test('regular to refined: offered before Refresh, labelled with where it goes', () => {
         drawPage('sword');

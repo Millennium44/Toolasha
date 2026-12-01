@@ -38,6 +38,19 @@ const NAV_ROW_WRAP_CSS = `
 `;
 
 /**
+ * The game's own buttons in the nav row: its direct children that are buttons, less Toolasha's (whose
+ * ids start `mwi-`). Never every button inside the row: another script's badge in the same row
+ * carries buttons of its own, and counting those took one of them for the game's Refresh.
+ * @param {Element} container - The nav row
+ * @returns {HTMLButtonElement[]} In row order
+ */
+export function gameNavButtons(container) {
+    return Array.from(container?.children ?? []).filter(
+        (el) => el.tagName === 'BUTTON' && !(el.id || '').startsWith('mwi-')
+    );
+}
+
+/**
  * Install the nav row's wrap rule, once. Safe to call on every append.
  */
 export function allowNavRowToWrap() {

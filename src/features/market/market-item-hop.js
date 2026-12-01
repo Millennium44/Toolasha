@@ -26,7 +26,7 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { GAME } from '../../utils/selectors.js';
-import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
+import { allowNavRowToWrap, gameNavButtons } from '../../utils/market-nav-row.js';
 
 const NAV_CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
 // What _update() reads: the grid, the open item and the nav row it adds its buttons to
@@ -210,7 +210,7 @@ class MarketItemHop {
         // Toolasha's own injected controls (this feature's prev/next pair, and
         // listing-next-navigator's "Next" button when that feature shares the same row) all carry
         // 'mwi-' ids; only what's left is the game's own.
-        const native = Array.from(container.querySelectorAll('button')).filter((btn) => !btn.id.startsWith('mwi-'));
+        const native = gameNavButtons(container);
 
         const back =
             (native.length === 2 && native[0]) ||

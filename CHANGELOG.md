@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Refined toggle stays in the nav row
+
+The ⇄ Refined / ⇄ Regular button could end up inside another script's badge in the marketplace nav row and vanish when that badge redrew, as it does after pressing All Levels. It now always sits before the game's Refresh button.
+
 <!-- shipped in 3.96.0 -->
 
 ### Shorter marketplace nav buttons
