@@ -6,7 +6,7 @@
  * Refined gear (`/items/foo_refined`) and its regular counterpart (`/items/foo`) are priced side
  * by side more often than not. This adds one button to the marketplace nav row, just before the
  * game's Refresh button, that opens the other version's order book and says which one it is
- * switching to ("View Refined Version" / "View Regular Version").
+ * switching to ("⇄ Refined" / "⇄ Regular"; the hover names the item).
  *
  * The view is kept: on a single-level order book it opens the other item's book at the same
  * enhancement level; on the all-levels view it opens the other item's book at +0, because the
@@ -153,7 +153,7 @@ class RefinedVersionToggle {
             return;
         }
 
-        const label = counterpart.toRefined ? 'View Refined Version' : 'View Regular Version';
+        const label = counterpart.toRefined ? '⇄ Refined' : '⇄ Regular';
         const stamp = `${counterpart.hrid}|${row.singleLevel ? this._currentLevel() : 'all'}`;
         const existing = this.button;
         if (

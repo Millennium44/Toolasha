@@ -229,6 +229,11 @@ class MarketHistoryPanel {
         this.chipRow = null;
         this.overlay = null;
         this.pinButton = null;
+        /** The marketplace item node the pin's resize watch is on, so a new node re-arms it */
+        this.pinAnchor = null;
+        this.pinResizeObserver = null;
+        /** Pending animation frame that re-places the pin, so a burst of triggers costs one */
+        this.pinFrame = null;
         // Starts hidden. A panel that appears over the marketplace the moment
         // you open it is in the way of the thing you opened.
         this.prefs = {
@@ -373,6 +378,22 @@ class MarketHistoryPanel {
 
         const poll = setInterval(() => this.followMarketplace(), POLL_MS);
         this.cleanupRegistry.registerInterval(poll, 'mooket.followMarketplace');
+
+        // The poll alone left the pin up to a second behind the icon whenever the page moved
+        // under it. Scrolling and resizing re-place it on the next frame; layout shifts inside
+        // the marketplace are caught by the resize watch `_watchPinAnchor` keeps on the icon.
+        const nudgePin = () => {
+            if (this.marketplace) this._schedulePinFollow();
+        };
+        this.cleanupRegistry.registerListener(window, 'resize', nudgePin, { passive: true });
+        this.cleanupRegistry.registerListener(window, 'scroll', nudgePin, { capture: true, passive: true });
+        this.cleanupRegistry.registerCleanup(() => {
+            if (this.pinFrame) cancelAnimationFrame(this.pinFrame);
+            this.pinFrame = null;
+            this.pinResizeObserver?.disconnect();
+            this.pinResizeObserver = null;
+            this.pinAnchor = null;
+        });
 
         // An open chart goes stale while it sits there. A one-minute check redraws it once its data
         // is 10 minutes old; a hidden tab skips the check, and coming back to the tab catches up at
@@ -1587,6 +1608,7 @@ class MarketHistoryPanel {
         if (!marketplace) {
             this._setDisplay(this.panel, wantPanel);
             this._setDisplay(this.pinButton, 'none');
+            this._watchPinAnchor(null, null);
             return;
         }
 
@@ -1636,6 +1658,7 @@ class MarketHistoryPanel {
         if (this.pinButton.style.left !== left) this.pinButton.style.left = left;
         if (this.pinButton.style.top !== top) this.pinButton.style.top = top;
         this._setDisplay(this.pinButton, 'block');
+        this._watchPinAnchor(currentItem, marketplace);
 
         if (this.current?.itemHrid !== itemHrid || this.current?.enhancementLevel !== level) {
             this.showItem(itemHrid, level);
@@ -1649,6 +1672,37 @@ class MarketHistoryPanel {
      */
     _setDisplay(el, value) {
         if (el && el.style.display !== value) el.style.display = value;
+    }
+
+    /** Re-place the pin on the next frame; triggers that arrive before then share it */
+    _schedulePinFollow() {
+        if (this.pinFrame || typeof requestAnimationFrame !== 'function') return;
+        this.pinFrame = requestAnimationFrame(() => {
+            this.pinFrame = null;
+            this.followMarketplace();
+        });
+    }
+
+    /**
+     * Watch the marketplace's item node and each box around it, up to the marketplace panel,
+     * for size changes. The toolbar wrapping, the tradable-range line appearing or an order
+     * book filling in all move the icon without the window scrolling or resizing, and the
+     * pin used to wait for the next once-a-second poll to catch up.
+     * @param {Element|null} currentItem - The item node the pin sits beside, or null to stop
+     * @param {Element|null} marketplace - The marketplace panel that holds it
+     */
+    _watchPinAnchor(currentItem, marketplace) {
+        if (this.pinAnchor === currentItem) return;
+        this.pinAnchor = currentItem;
+        this.pinResizeObserver?.disconnect();
+        if (!currentItem || typeof ResizeObserver !== 'function') return;
+        if (!this.pinResizeObserver) {
+            this.pinResizeObserver = new ResizeObserver(() => this._schedulePinFollow());
+        }
+        for (let el = currentItem; el; el = el.parentElement) {
+            this.pinResizeObserver.observe(el);
+            if (el === marketplace) break;
+        }
     }
 
     /**

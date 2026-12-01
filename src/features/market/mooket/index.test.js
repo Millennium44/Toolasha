@@ -518,6 +518,64 @@ describe('the per-tick modal check reads the watched set, not the document', () 
         expect(panel.gameModals.has(closed)).toBe(false);
     });
 
+    test('a placed pin watches the item and every box up to the marketplace, and re-places on resize', () => {
+        const observed = [];
+        let fire = null;
+        const frames = [];
+        const savedRO = globalThis.ResizeObserver;
+        const savedRAF = globalThis.requestAnimationFrame;
+        globalThis.ResizeObserver = class {
+            constructor(cb) {
+                fire = cb;
+            }
+            observe(el) {
+                observed.push(el);
+            }
+            disconnect() {
+                observed.length = 0;
+            }
+        };
+        globalThis.requestAnimationFrame = (cb) => frames.push(cb);
+        try {
+            const marketplace = panel.marketplace;
+            const currentItem = marketplace.querySelector('MarketplacePanel_currentItem');
+            const middle = { parentElement: marketplace };
+            currentItem.parentElement = middle;
+            marketplace.parentElement = { parentElement: null }; // above the panel: not watched
+            panel.pinAnchor = null;
+            panel.pinResizeObserver = null;
+
+            panel.followMarketplace();
+            expect(observed).toEqual([currentItem, middle, marketplace]);
+
+            // The same node on the next tick is not re-observed
+            panel.followMarketplace();
+            expect(observed).toHaveLength(3);
+
+            // A burst of resizes asks for one frame, and that frame re-places the pin
+            fire();
+            fire();
+            expect(frames).toHaveLength(1);
+            panel.pinButton.style.left = '0px';
+            frames[0]();
+            expect(panel.pinButton.style.left).toBe('106px');
+            expect(panel.pinFrame).toBeNull();
+
+            // Leaving the marketplace drops the watch
+            panel.marketplacePanels = new Set();
+            panel.marketplace = null;
+            panel._watchPinAnchor(null, null);
+            expect(observed).toEqual([]);
+            expect(panel.pinAnchor).toBeNull();
+        } finally {
+            globalThis.ResizeObserver = savedRO;
+            globalThis.requestAnimationFrame = savedRAF;
+            panel.pinResizeObserver = null;
+            panel.pinAnchor = null;
+            panel.pinFrame = null;
+        }
+    });
+
     test('one modal still open outweighs one already closed', () => {
         panel.gameModals.add({ isConnected: false });
         panel.gameModals.add({ isConnected: true });

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Market pin keeps up with the item icon
+
+The 📌 beside the marketplace item icon moves with it straight away when the page scrolls, resizes or shifts, instead of trailing behind for up to a second.
+
 ### Queue Monitor can be closed
 
 The Queue Monitor panel has a ✕ beside its collapse button that switches it off, so it stays closed after a reload; turn it back on in Settings. Idle alerts for your other characters keep working.
@@ -23,7 +27,7 @@ Settings > Diagnostics can now replace a damaged synced record with your gist's 
 ### Expected-actions button, refined toggle and loot-log rate
 
 - An E button beside the enhancing panel's 1 and ∞ fills in the expected number of actions from the item's current level to the target.
-- The marketplace has a View Refined Version / View Regular Version button to jump between an item and its refined version.
+- The marketplace has a short ⇄ Refined / ⇄ Regular button to jump between an item and its refined version; hover it for the item's name.
 - With the loot-log enhancing summary on, each enhancing entry also shows its profit per hour.
 
 ### Bulk Sell no longer sticks after a sale

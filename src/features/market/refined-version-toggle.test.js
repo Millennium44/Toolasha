@@ -110,14 +110,14 @@ describe('the toggle button', () => {
     test('regular to refined: offered before Refresh, labelled with where it goes', () => {
         drawPage('sword');
         toggle.initialize();
-        expect(button().textContent).toBe('View Refined Version');
+        expect(button().textContent).toBe('⇄ Refined');
         expect(button().nextElementSibling.id).toBe('native-refresh');
     });
 
     test('refined to regular', () => {
         drawPage('sword_refined');
         toggle.initialize();
-        expect(button().textContent).toBe('View Regular Version');
+        expect(button().textContent).toBe('⇄ Regular');
     });
 
     test('hidden when the item has no counterpart', () => {
@@ -180,7 +180,7 @@ describe('the toggle button', () => {
         drawPage('sword_refined', { level: 5 });
         toggle._update();
         expect(document.querySelectorAll(`#${REFINED_TOGGLE_ID}`)).toHaveLength(1);
-        expect(button().textContent).toBe('View Regular Version');
+        expect(button().textContent).toBe('⇄ Regular');
         button().click();
         expect(mocks.navigate).toHaveBeenCalledWith('/items/sword', 5);
     });
