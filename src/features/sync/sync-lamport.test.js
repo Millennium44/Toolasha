@@ -127,6 +127,8 @@ vi.mock('./sync-payload.js', () => {
         restampRestoredSettings: () => {},
         assertExternalKeysSaved: async () => {},
         learnExternalKeysFromText: () => false,
+        readGistRecord: async () => ({ state: 'absent' }),
+        learnGistExternalKeys: async () => ({ ok: true }),
         RESTORED_BASELINE: '\u0000restoredAt',
         exchangeBaseline: (uploaded, local) => ({ uploaded, local }),
         // Opaque payloads hold no registered history to cut

@@ -4362,7 +4362,7 @@ class Storage {
                         this._emitWrite(storeName, [key], 'local');
                         this._announceCommit(storeName, [key]);
                         this.clearQuotaState();
-                    } else if (outcome.reason === 'readable') {
+                    } else if (outcome.reason === 'readable' || outcome.reason === 'missing') {
                         this._noteReadable(key, storeName);
                     }
                     finish(outcome);

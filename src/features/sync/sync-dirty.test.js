@@ -94,6 +94,8 @@ vi.mock('./sync-payload.js', async (importOriginal) => {
         addsToRemote: (local, remote) => local !== remote,
         mergeForUpload: (local, remote) => ({ text: `${remote}+${local}`, remoteAdds: local !== remote }),
         restampRestoredSettings: () => {},
+        readGistRecord: async () => ({ state: 'absent' }),
+        learnGistExternalKeys: async () => ({ ok: true }),
         RESTORED_BASELINE: '\u0000restoredAt',
         exchangeBaseline: (uploaded, local) => ({ uploaded, local }),
         registeredKeysDiverge: () => false,

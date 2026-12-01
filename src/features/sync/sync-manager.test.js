@@ -49,6 +49,22 @@ vi.mock('../../core/storage.js', () => ({
             return value != null ? { found: true, value } : { found: false, value: null };
         },
         damagedRecords: () => stored.damaged.map((key) => ({ store: 'settings', key })),
+        // As the real ones: a write or delete only over a record that is still damaged
+        putIfDamaged: async (key, _store, value) => {
+            storageCalls.push(`putIfDamaged:${key}`);
+            if (!stored.damaged.includes(key)) return { written: false, reason: 'readable' };
+            stored.map[key] = value;
+            stored.damaged = stored.damaged.filter((damagedKey) => damagedKey !== key);
+            return { written: true };
+        },
+        deleteIfDamaged: async (key) => {
+            storageCalls.push(`deleteIfDamaged:${key}`);
+            if (!stored.damaged.includes(key)) return { deleted: false, reason: 'readable' };
+            delete stored.map[key];
+            stored.damaged = stored.damaged.filter((damagedKey) => damagedKey !== key);
+            return { deleted: true };
+        },
+        finishRestore: (written) => storageCalls.push(`finishRestore:${[...written.get('settings')].join(',')}`),
         set: async (key, value) => {
             stored.map[key] = value;
         },
@@ -164,6 +180,9 @@ vi.mock('./sync-payload.js', () => {
         assertExternalKeysSaved: async () => payload.assertSaved?.(),
         // A download that teaches this device another script's key prefixes (see sync-external-keys.test.js)
         learnExternalKeysFromText: (text) => payload.learns?.(text) ?? false,
+        // Repairing a damaged record from the gist (the real ones are tested in sync-repair.test.js)
+        readGistRecord: async (text, store, key) => payload.gistRecord?.(text, store, key) ?? { state: 'absent' },
+        learnGistExternalKeys: async (text) => payload.learnGist?.(text) ?? { ok: true },
         RESTORED_BASELINE: '\u0000restoredAt',
         exchangeBaseline: (uploaded, local) => ({ uploaded, local }),
         // Opaque payloads hold no registered history to cut
@@ -4315,5 +4334,136 @@ describe('noteFullRestore reports whether the marker was recorded', () => {
         } finally {
             warn.mockRestore();
         }
+    });
+});
+
+describe('repairing a damaged record from the gist, through the manager', () => {
+    const KEY = 'toolasha_collapsedGroups';
+    const REGISTRY = 'toolasha_sync_externalKeys';
+    const gistText = '{"remote":1}';
+    /** A downloaded gist, optionally tagged for a game server */
+    const remote = (server) => ({
+        manifest: {
+            exportedAt: '2027-02-01T00:00:00.000Z',
+            chunks: 1,
+            hash: `h:${gistText}`,
+            ...(server ? { server } : {}),
+        },
+        payload: gistText,
+    });
+    const linked = () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+    };
+
+    beforeEach(() => {
+        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
+        stored.damaged = [KEY];
+        stored.map[KEY] = 'garbage';
+        gist.read = remote();
+        payload.gistRecord = () => ({ state: 'present', value: { a: 1 } });
+        payload.learnGist = undefined;
+        gist.readCalls = 0;
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        payload.gistRecord = undefined;
+        payload.learnGist = undefined;
+    });
+
+    test('reads the linked gist, replaces the damaged record and holds back this page saving over it', async () => {
+        linked();
+
+        const result = await syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        expect(stored.map[KEY]).toEqual({ a: 1 });
+        expect(storageCalls).toContain(`finishRestore:${KEY}`);
+        expect(gist.readCalls).toBe(1);
+        // Nothing was pushed or pulled
+        expect(gist.writes).toHaveLength(0);
+        expect(payload.applyCalls).toBe(0);
+    });
+
+    test('the other server’s gist is refused before anything is written', async () => {
+        linked();
+        gist.read = remote('live');
+
+        const result = await syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+
+        expect(result).toMatchObject({ ok: false, reason: 'other-server' });
+        expect(stored.map[KEY]).toBe('garbage');
+        expect(storageCalls.some((call) => call.startsWith('putIfDamaged'))).toBe(false);
+    });
+
+    test('an encrypted other-server gist is refused as that, not asked for a passphrase', async () => {
+        linked();
+        gist.read = remote('live');
+        gist.read.manifest.encrypted = { salt: 's', iv: 'i' };
+
+        expect(await syncManager.repairDamagedRecord({ store: 'settings', key: KEY })).toMatchObject({
+            reason: 'other-server',
+        });
+    });
+
+    test('with no gist linked the gist is never looked for, and nothing is written', async () => {
+        const result = await syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+
+        expect(result).toMatchObject({ ok: false, reason: 'no-gist' });
+        expect(gist.readCalls).toBe(0);
+        expect(gist.findServers).toEqual([]);
+        expect(stored.map[KEY]).toBe('garbage');
+    });
+
+    test('with sync off there is nothing to read the gist with', async () => {
+        linked();
+        settings.values.sync_enabled = false;
+
+        expect(await syncManager.repairDamagedRecord({ store: 'settings', key: KEY })).toMatchObject({
+            ok: false,
+            reason: 'not-linked',
+        });
+        expect(gist.readCalls).toBe(0);
+    });
+
+    test('a gist that cannot be downloaded writes nothing', async () => {
+        linked();
+        gist.readError = new FakeGistError('offline', 'You are offline.');
+
+        const result = await syncManager.repairDamagedRecord({ store: 'settings', key: KEY });
+
+        expect(result).toMatchObject({ ok: false, reason: 'gist-unreadable' });
+        expect(stored.map[KEY]).toBe('garbage');
+        gist.readError = null;
+    });
+
+    test('the key-prefix registry goes down the rebuild path, not the replace path', async () => {
+        linked();
+        stored.damaged = [REGISTRY];
+        stored.map[REGISTRY] = 'garbage';
+        payload.gistRecord = () => {
+            throw new Error('the registry is not replaced from the gist as a plain key');
+        };
+        const learned = vi.fn(() => ({ ok: true }));
+        payload.learnGist = learned;
+
+        const result = await syncManager.repairDamagedRecord({ store: 'settings', key: REGISTRY });
+
+        expect(learned).toHaveBeenCalledWith(gistText);
+        expect(result).toMatchObject({ ok: true, action: 'rebuilt' });
+        expect(storageCalls.some((call) => call.startsWith(`putIfDamaged:${REGISTRY}`))).toBe(true);
+    });
+
+    test('a running sync stands the repair down', async () => {
+        linked();
+        syncManager.busy = 1;
+        try {
+            expect(await syncManager.repairDamagedRecord({ store: 'settings', key: KEY })).toMatchObject({
+                ok: false,
+                reason: 'busy',
+            });
+        } finally {
+            syncManager.busy = false;
+        }
+        expect(stored.map[KEY]).toBe('garbage');
     });
 });

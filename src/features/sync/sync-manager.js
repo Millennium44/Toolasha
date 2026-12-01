@@ -81,6 +81,7 @@ import {
     RESTORED_BASELINE,
 } from './sync-payload.js';
 import { syncPhase } from './sync-phase.js';
+import { DAMAGED_SYNC_RECORD_NOTICE } from './sync-notices.js';
 import { repairFromGist, rebuildExternalKeys } from './sync-repair.js';
 import { KEY_EXTERNAL_KEYS } from './sync-external-keys.js';
 import { startSyncDirtyTracker, syncWriteGeneration, markSyncClean, unchangedSinceClean } from './sync-dirty.js';
@@ -3530,7 +3531,7 @@ const REMEDIES = {
 const ONCE_A_SESSION_KINDS = new Set(['parse', 'ambiguous', 'wrong-server', 'store-unreadable']);
 
 /** The once-a-session notice key of a sync record damaged on disk, apart from a read that failed for now */
-const DAMAGED_RECORD_NOTICE = 'store-unreadable:damaged';
+const DAMAGED_RECORD_NOTICE = DAMAGED_SYNC_RECORD_NOTICE;
 
 /** Failures the player has to do something about, so their toast stays up */
 const ACTIONABLE_KINDS = new Set(Object.keys(REMEDIES));

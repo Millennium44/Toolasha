@@ -78,6 +78,7 @@ export function describeDamagedRecord(record, rules = {}) {
         unlinkRewrites: store === 'settings' && askRule(unlinkRewrites, [key], false),
         repair,
         syncOn: repair !== null && askRule(syncOn, [], false),
+        settingsMap: store === 'settings' && key.startsWith('script_settingsMap'),
     };
 }
 

@@ -184,6 +184,8 @@ describe('Settings → Diagnostics', () => {
         expect(row.textContent).toMatch(/gist keeps its copy/);
         // Sync is off here: no button, and the wording says what turning it on offers
         expect(row.textContent).toMatch(/Turning sync on .* lets Diagnostics fetch the gist's copy/);
+        // A settings map holds the sync switch: its defaults must not be saved over the record
+        expect(row.textContent).toMatch(/do not change a setting or turn sync on here/);
         expect(row.querySelector('button')).toBeNull();
 
         dialog.answer = 'clear';

@@ -370,6 +370,37 @@ describe('clearing and rewriting a damaged record (pre-PR review)', () => {
         }
     });
 
+    test('a repaired record latched as a pull latches it refuses this page’s own saves until reload', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        expect(await storage.putIfDamaged('reg', 'settings', { keys: ['gist'] })).toEqual({ written: true });
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.finishRestore(new Map([['settings', new Set(['reg'])]]));
+        try {
+            expect(await storage.set('reg', { keys: ['stale page copy'] }, 'settings', true)).toBe(false);
+            expect(fake.data.get('reg')).toEqual({ keys: ['gist'] });
+            // Another record of the store is still saved
+            expect(await storage.set('other_key', { a: 1 }, 'settings', true)).toBe(true);
+        } finally {
+            storage._restorePendingKeys.clear();
+            storage._restorePendingStores.clear();
+        }
+    });
+
+    test('a missing key stays out of the damaged list after a refused repair', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        fake.damaged.delete('reg');
+        fake.data.delete('reg');
+
+        expect(await storage.putIfDamaged('reg', 'settings', { a: 1 })).toEqual({ written: false, reason: 'missing' });
+
+        expect(storage.damagedRecords()).toEqual([]);
+        expect(fake.data.has('reg')).toBe(false);
+    });
+
     test("two tabs list it, one clears and the chat rewrites it: the other tab's clear deletes nothing", async () => {
         const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
         storage.db = fake.db;

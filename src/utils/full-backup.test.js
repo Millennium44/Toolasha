@@ -49,6 +49,7 @@ const {
     importEverything,
     stripExcludedKeys,
     tombstoneCompanionKey,
+    latchKeysFor,
 } = await import('./full-backup.js');
 const storageMock = (await import('../core/storage.js')).default;
 
@@ -929,6 +930,30 @@ describe('importEverything reports what did not land', () => {
         expect(storageMock.putAll).not.toHaveBeenCalled();
         expect(storageMock.finishRestore).not.toHaveBeenCalled();
         expect(storageMock.endRestore).toHaveBeenCalledOnce();
+    });
+});
+
+describe('latchKeysFor', () => {
+    test('a replaced record latches with its tombstone companion, and a live-safe record latches nothing', async () => {
+        expect(Array.from(latchKeysFor('settings', 'enhancementTracker_sessions'))).toEqual([
+            'enhancementTracker_sessions',
+            'enhancementTracker_sessionTombstones',
+        ]);
+        expect(Array.from(latchKeysFor('settings', 'script_settingsMap_1'))).toEqual(['script_settingsMap_1']);
+
+        const { registerSyncMerge } = await import('./sync-merge-registry.js');
+        const unregister = registerSyncMerge({
+            store: 'liveStore',
+            base: 'liveRec',
+            merge: (a) => a,
+            label: 'Live rec',
+            liveSafe: true,
+        });
+        try {
+            expect(latchKeysFor('liveStore', 'liveRec_1').size).toBe(0);
+        } finally {
+            unregister();
+        }
     });
 });
 

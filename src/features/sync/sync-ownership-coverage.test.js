@@ -1137,6 +1137,9 @@ const CALLER_KEYED_MODULES = new Set([
     // Its one write puts back `settings_key_migrations_*` records it read a
     // moment earlier, when a pull that forgot them fails to land its maps
     'features/sync/sync-payload.js',
+    // Its one bulk write puts a repaired settings map's stamps record (`settings_changedAt_<map key>`, an owned
+    // prefix) beside the map it replaced from the gist, as a pull writes it
+    'features/sync/sync-repair.js',
     'utils/character-key.js',
     'utils/chunked-history.js',
     'utils/daily-checkpoints.js',

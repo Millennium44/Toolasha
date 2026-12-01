@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
     puts: [],
     deletes: [],
     reconciled: [],
+    putAlls: [],
+    latched: [],
 }));
 
 const id = (store, key) => `${store}:${key}`;
@@ -55,9 +57,13 @@ vi.mock('../../core/storage.js', () => ({
             state.damaged.delete(id(store, key));
             return { deleted: true };
         },
-        putAll: async (name, entries) => {
+        putAll: async (name, entries, options) => {
+            state.putAlls.push({ name, entries, options });
             state.stores[name] = { ...(state.stores[name] || {}), ...entries };
             return Object.keys(entries).length;
+        },
+        finishRestore: (written) => {
+            state.latched.push(written);
         },
         beginRestore: async () => {},
         endRestore: async () => {},
@@ -74,6 +80,8 @@ vi.mock('../../core/settings-storage.js', () => ({
 
 vi.mock('../../utils/full-backup.js', () => ({
     tombstoneCompanionKey: () => null,
+    // A live-safe record is never latched (its real rule is tested in full-backup.test.js)
+    latchKeysFor: (_store, key) => (key.startsWith('liveRec') ? new Set() : new Set([key])),
     importEverything: async () => ({ restored: {}, expected: {}, failed: [], complete: true }),
     stripExcludedKeys: (storeName, entries) => entries,
 }));
@@ -116,6 +124,8 @@ beforeEach(() => {
     state.puts = [];
     state.deletes = [];
     state.reconciled = [];
+    state.putAlls = [];
+    state.latched = [];
     _resetExternalKeys();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -179,6 +189,47 @@ describe('replacing a damaged carried record with the gist copy', () => {
         // The settings in this payload were written by a build that did not strip the token; it is not taken
         expect(JSON.stringify(state.stores.settings[MAP])).not.toContain('ghp_other');
         expect(state.reconciled).toEqual([[MAP]]);
+        // The stamps describing the kept values are written with it (down the path the latch does not cover)...
+        expect(state.putAlls).toEqual([
+            {
+                name: 'settings',
+                entries: { [STAMPS]: { chatFilter: { at: 5, seq: 1 } } },
+                options: { bypassRestoreLatch: true },
+            },
+        ]);
+        // ...and the record is latched, so this page's older copy cannot be saved back over the repair
+        expect(state.latched).toHaveLength(1);
+        expect([...state.latched[0].get('settings')]).toEqual([MAP]);
+    });
+
+    test('a replaced record is latched until reload; a live-safe one, a delete and a refusal latch nothing', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        await repairFromGist(
+            { store: 'settings', key: 'toolasha_collapsedGroups' },
+            deps(gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } }))
+        );
+        expect(state.latched).toHaveLength(1);
+        expect([...state.latched[0].get('settings')]).toEqual(['toolasha_collapsedGroups']);
+
+        state.latched = [];
+        offs.push(registerSyncMerge({ store: 'dungeonRuns', base: 'liveRec', merge: (a) => a, liveSafe: true }));
+        damage('dungeonRuns', 'liveRec_1');
+        const live = await repairFromGist(
+            { store: 'dungeonRuns', key: 'liveRec_1' },
+            deps(gistOf({ dungeonRuns: { liveRec_1: ['x'] } }))
+        );
+        expect(live.ok).toBe(true);
+        expect(live.message).not.toMatch(/Reload the page now/);
+
+        damage('settings', 'toolasha_characterGameModes');
+        await repairFromGist({ store: 'settings', key: 'toolasha_characterGameModes' }, deps(gistOf({ settings: {} })));
+        state.queued.add('settings:toolasha_collapsedGroups');
+        damage('settings', 'toolasha_collapsedGroups');
+        await repairFromGist(
+            { store: 'settings', key: 'toolasha_collapsedGroups' },
+            deps(gistOf({ settings: { toolasha_collapsedGroups: { b: 1 } } }))
+        );
+        expect(state.latched).toEqual([]);
     });
 
     test('a settings map the gist holds as a string stays a string', async () => {

@@ -24,6 +24,7 @@ import storage from '../../core/storage.js';
 import settingsStorage from '../../core/settings-storage.js';
 import { GistError } from './gist-client.js';
 import { readGistRecord, learnGistExternalKeys } from './sync-payload.js';
+import { latchKeysFor } from '../../utils/full-backup.js';
 import { KEY_EXTERNAL_KEYS, rewriteDamagedExternalKeys } from './sync-external-keys.js';
 
 const SETTINGS_STORE = 'settings';
@@ -145,7 +146,21 @@ export async function repairFromGist(record, deps) {
     const outcome = await storage.putIfDamaged(key, store, found.value);
     if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
 
-    let reload = '';
+    // What a pull writes beside the record: the stamps that describe the values kept. Written down the bulk path the
+    // restore latch does not cover, before the latch goes up. A failure is said, not hidden
+    let stampsNote = '';
+    const companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
+    if (Object.keys(companions).length > 0) {
+        let written = 0;
+        try {
+            written = await storage.putAll(store, companions, { bypassRestoreLatch: true });
+        } catch (error) {
+            console.error('[SyncRepair] Could not write the settings stamps:', error);
+        }
+        if (written !== Object.keys(companions).length) {
+            stampsNote = ' The record of when each setting last changed could not be updated; sync fixes it itself.';
+        }
+    }
     if (store === SETTINGS_STORE && key.startsWith('script_settingsMap')) {
         // A map landed from elsewhere: forget the key-migration record so the next load reconciles it
         try {
@@ -153,15 +168,32 @@ export async function repairFromGist(record, deps) {
         } catch (error) {
             console.error('[SyncRepair] Could not reconcile the key migration state:', error);
         }
+    }
+    // As a pull latches what it replaced: this page's copy of the record is older than the gist's, and a save of it
+    // would write it back over the repair and up to the gist. Refused until the page reloads
+    const latch = latchKeysFor(store, key);
+    let reload = '';
+    if (latch.size > 0) {
+        try {
+            storage.finishRestore?.(new Map([[store, latch]]));
+        } catch (error) {
+            console.error('[SyncRepair] Could not hold back writes to the repaired record:', error);
+        }
         reload =
-            ' Reload the page now so Toolasha loads its settings from it; changing a setting before then would ' +
-            'save this page’s defaults over it. This device’s own sync token and thread counts are not in the ' +
-            'gist, so enter them again if sync asks.';
+            ' Reload the page now: until then this page does not save to it, so nothing from before the repair ' +
+            'is written back over it.';
+        if (store === SETTINGS_STORE && key.startsWith('script_settingsMap')) {
+            reload +=
+                ' This device’s own sync token and thread counts are not in the gist, so enter them again if ' +
+                'sync asks.';
+        }
     }
     return {
         ok: true,
         action: 'replaced',
-        message: `Replaced ${key} with the gist's copy. Sync reads this device in full again on its next run.${reload}`,
+        message:
+            `Replaced ${key} with the gist's copy. Sync reads this device in full again on its next run.` +
+            `${stampsNote}${reload}`,
     };
 }
 

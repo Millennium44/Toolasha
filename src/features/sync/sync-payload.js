@@ -43,6 +43,7 @@ import { GistError } from './gist-client.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { isTabConfigKey, restampRestoredTabConfig } from '../../utils/restored-tab-config.js';
 import { syncPhase } from './sync-phase.js';
+import { DAMAGED_SYNC_RECORD_NOTICE } from './sync-notices.js';
 
 /** Matches the full-backup format, because that is what this produces */
 const FORMAT_VERSION = 1;
@@ -452,9 +453,6 @@ async function requireExternalKeys() {
     );
 }
 
-/** The once-a-session notice key of a sync record damaged on disk (shared with `sync-manager.js`) */
-export const DAMAGED_SYNC_RECORD_NOTICE = 'store-unreadable:damaged';
-
 /**
  * Whether storage lists the remembered registry as damaged on disk.
  * @returns {boolean} True when its own read failed with `NotReadableError`
@@ -506,7 +504,8 @@ export async function learnGistExternalKeys(text) {
  * @param {string} text - The gist's payload text
  * @param {string} storeName - Object store
  * @param {string} key - Storage key
- * @returns {Promise<{state: 'present', value: *}|{state: 'absent'}|{state: 'refused', reason: string}>}
+ * @returns {Promise<{state: 'present', value: *, companions?: Record<string, *>}|{state: 'absent'}|
+ *   {state: 'refused', reason: string}>}
  *   The gist's value, that the gist does not hold the key, or why the gist cannot say
  */
 export async function readGistRecord(text, storeName, key) {
@@ -538,8 +537,14 @@ export async function readGistRecord(text, storeName, key) {
             }
         }
         if (!map || typeof map !== 'object' || Array.isArray(map)) return { state: 'refused', reason: 'unusable' };
-        const stamps = readStamps(entries[`${SETTING_STAMPS_PREFIX}${key}`]);
-        return { state: 'present', value: foldSettingsMap(undefined, incoming, null, stamps, false).value };
+        const stampKey = `${SETTING_STAMPS_PREFIX}${key}`;
+        const folded = foldSettingsMap(undefined, incoming, null, readStamps(entries[stampKey]), false);
+        // The stamps travel with the map, as `applyPayload` writes them: they describe the values kept
+        return {
+            state: 'present',
+            value: folded.value,
+            companions: folded.stamps ? { [stampKey]: folded.stamps } : {},
+        };
     }
     return { state: 'present', value: incoming };
 }

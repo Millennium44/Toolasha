@@ -621,6 +621,14 @@ export function createDiagnosticsSection(options = {}) {
                 advice += info.syncOn
                     ? ` "${repairLabel}" reads the gist and puts back only this record; nothing is pushed.`
                     : " Turning sync on in Settings → Cross-Device Sync lets Diagnostics fetch the gist's copy of it.";
+                // The sync token and switch live in a character's settings map: while it cannot be read this page
+                // shows defaults, and the first change saved from them would write the defaults over the record
+                if (info.settingsMap && !info.syncOn) {
+                    advice +=
+                        ' While it is unreadable this page shows default settings: do not change a setting or turn ' +
+                        'sync on here, because saving would write those defaults over this record and a later sync ' +
+                        "could upload them over the gist's copy.";
+                }
             }
             row.appendChild(el('div', `${MUTED} margin-top: 2px;`, advice));
             if (info.repair && info.syncOn) {

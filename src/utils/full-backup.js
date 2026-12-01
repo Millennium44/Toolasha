@@ -161,6 +161,22 @@ function chunkedRecordCharId(key, records) {
 }
 
 /**
+ * The keys to latch after one record was replaced from somewhere else (a repair from the sync gist): the record and
+ * the companion it is paired with, as a restore latches them. Empty for a record whose readers fold storage under
+ * memory (`liveSafe`), which takes the write and is never latched.
+ * @param {string} storeName - Object store
+ * @param {string} key - Storage key
+ * @returns {Set<string>} Keys to hand `storage.finishRestore`
+ */
+export function latchKeysFor(storeName, key) {
+    if (isLiveSafeKey(storeName, key)) return new Set();
+    const latch = new Set([key]);
+    const companion = latchCompanionKey(storeName, key);
+    if (companion) latch.add(companion);
+    return latch;
+}
+
+/**
  * The key a restore latches together with this one: its tombstone companion
  * ({@link tombstoneCompanionKey}), or the other half of a pair in
  * {@link LATCH_COMPANIONS}.
