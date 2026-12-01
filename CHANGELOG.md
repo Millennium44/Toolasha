@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync no longer reports a failed pull that applied
+
+When a pull merges and only sending the result back fails, sync now says the pull applied and tries the push again next time instead of claiming nothing changed. A push that has to undo itself no longer writes over another device's newer push, and a restore from backup warns when the next sync may undo part of it.
+
 ### Unreadable sync records can no longer spread old settings
 
 Sync now stops when it cannot read one of its own records instead of treating it as empty, and a settings save that cannot read what is stored waits and retries rather than writing one tab's older copy over another's newer change. The damaged-record notice stays until read and says what Unlink gist costs.
