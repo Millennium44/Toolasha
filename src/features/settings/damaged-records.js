@@ -15,7 +15,8 @@
 
 import storage from '../../core/storage.js';
 import { LOCAL_ONLY_KEY_PREFIXES, damagedRecordPausesSync, payloadCarriesKey } from '../sync/sync-payload.js';
-import { unlinkRewritesKey } from '../sync/sync-manager.js';
+import syncManager, { unlinkRewritesKey } from '../sync/sync-manager.js';
+import { KEY_EXTERNAL_KEYS } from '../sync/sync-external-keys.js';
 import { showToast } from '../../utils/toast.js';
 import { askChoice } from '../../utils/choice-dialog.js';
 
@@ -25,6 +26,8 @@ const DEFAULT_RULES = {
     pauses: damagedRecordPausesSync,
     // Called, not held: a module mock without it then fails only the rule (answered false), not the import
     unlinkRewrites: (key) => unlinkRewritesKey(key),
+    // Whether sync is switched on with a token, so a repair has a gist to read
+    syncOn: () => syncManager.isConfigured(),
 };
 
 /**
@@ -48,11 +51,13 @@ function askRule(rule, args, fallback) {
  * @param {Object} [rules] - `carries` (`payloadCarriesKey`), `pauses` (`damagedRecordPausesSync`) and
  *   `unlinkRewrites` (`unlinkRewritesKey`), injectable
  * @returns {{what: string, loses: string, travels: boolean, pausesSync: boolean, clearable: boolean,
- *   unlinkRewrites: boolean}} What it held, what clearing it loses, whether a payload carries it, whether sync
- *   pauses while it is damaged, whether Diagnostics may offer to clear it, and whether "Unlink gist" rewrites it
+ *   unlinkRewrites: boolean, repair: 'gist'|'registry'|null, syncOn: boolean}} What it held, what clearing it
+ *   loses, whether a payload carries it, whether sync pauses while it is damaged, whether Diagnostics may offer to
+ *   clear it, whether "Unlink gist" rewrites it, which repair from the gist applies (the key-prefix registry is
+ *   rebuilt, any other carried record is replaced), and whether sync is on so that repair can run
  */
 export function describeDamagedRecord(record, rules = {}) {
-    const { carries, pauses, unlinkRewrites } = { ...DEFAULT_RULES, ...rules };
+    const { carries, pauses, unlinkRewrites, syncOn } = { ...DEFAULT_RULES, ...rules };
     const described = describeContents(record);
     const key = String(record?.key ?? '');
     const store = String(record?.store ?? '');
@@ -60,12 +65,19 @@ export function describeDamagedRecord(record, rules = {}) {
     const travels = askRule(carries, [store, key], true);
     const pausesSync = travels || askRule(pauses, [store, key], true);
     const localOnly = store === 'settings' && LOCAL_ONLY_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+    // What a pressed repair from the gist would do: the key-prefix registry is rebuilt from the gist's list, any
+    // other record the payload carries takes the gist's copy of that key
+    let repair = null;
+    if (store === 'settings' && key === KEY_EXTERNAL_KEYS) repair = 'registry';
+    else if (travels) repair = 'gist';
     return {
         ...described,
         travels,
         pausesSync,
         clearable: localOnly && !pausesSync,
         unlinkRewrites: store === 'settings' && askRule(unlinkRewrites, [key], false),
+        repair,
+        syncOn: repair !== null && askRule(syncOn, [], false),
     };
 }
 
@@ -218,4 +230,64 @@ export async function clearDamagedRecord(record, options = {}) {
     return { cleared: true, storeReadable };
 }
 
-export default { describeDamagedRecord, watchDamagedRecords, clearDamagedRecord };
+/**
+ * Ask, then put one damaged sync record right from the gist: the registry of other scripts' key prefixes is
+ * rebuilt from the gist's list, any other carried record is replaced with the gist's copy (or deleted when the gist
+ * holds none).
+ *
+ * Nothing is written unless the player picks the repair button, the gist has been read, and the record is still
+ * damaged when the write reads it again (`putIfDamaged` / `deleteIfDamaged`, in the write's own transaction).
+ * It does not push; the next sync reads the store whole.
+ * @param {{store: string, key: string}} record - The damaged record
+ * @param {Object} [options] - Injection points
+ * @param {Object} [options.storage] - `damagedRecords`
+ * @param {Function} [options.ask] - `askChoice`
+ * @param {Object} [options.rules] - See `describeDamagedRecord`
+ * @param {Function} [options.repair] - `syncManager.repairDamagedRecord`
+ * @returns {Promise<{repaired: boolean, reason?: string, message?: string}>} What happened
+ */
+export async function repairDamagedRecord(record, options = {}) {
+    const store = options.storage || storage;
+    const confirm = options.ask || askChoice;
+    const repair = options.repair || ((entry) => syncManager.repairDamagedRecord(entry));
+    const { what, repair: kind, syncOn } = describeDamagedRecord(record, options.rules || {});
+    if (!kind) return { repaired: false, reason: 'not-repairable' };
+    if (!syncOn) return { repaired: false, reason: 'sync-off' };
+    const stillDamaged = (store.damagedRecords?.() || []).some(
+        (entry) => entry.store === record.store && entry.key === record.key
+    );
+    if (!stillDamaged) return { repaired: false, reason: 'not-damaged' };
+
+    const NL2 = '\n\n';
+    const message =
+        kind === 'registry'
+            ? 'The record of key prefixes other scripts registered can no longer be read: the browser lost part of ' +
+              'it on disk.' +
+              NL2 +
+              "Rebuilding reads the gist's list, adds what the scripts on this page registered, and writes the " +
+              'record again. Nothing is pushed; sync resumes on its next run.'
+            : `The ${what} (${record.key}) can no longer be read: the browser lost part of it on disk.${NL2}` +
+              "This reads the gist and replaces only this record with the gist's copy of it (or deletes it when " +
+              'the gist holds none). What it held here is already unreadable, and the gist’s copy may be older ' +
+              'than it was. Nothing is pushed; sync resumes on its next run.';
+    const choice = await confirm({
+        title: kind === 'registry' ? 'Rebuild from the gist?' : "Replace with the gist's copy?",
+        message,
+        choices: [
+            { value: 'cancel', label: 'Cancel' },
+            { value: 'repair', label: kind === 'registry' ? 'Rebuild from the gist' : "Replace with the gist's copy" },
+        ],
+    });
+    if (choice !== 'repair') return { repaired: false, reason: 'cancelled' };
+
+    let outcome = null;
+    try {
+        outcome = await repair({ store: record.store, key: record.key });
+    } catch (error) {
+        console.error('[DamagedRecords] Repairing the damaged record failed:', error);
+    }
+    if (!outcome?.ok) return { repaired: false, reason: outcome?.reason || 'error', message: outcome?.message };
+    return { repaired: true, message: outcome.message };
+}
+
+export default { describeDamagedRecord, watchDamagedRecords, clearDamagedRecord, repairDamagedRecord };

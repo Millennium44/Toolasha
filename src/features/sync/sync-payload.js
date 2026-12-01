@@ -30,7 +30,7 @@ import {
     learnExternalKeyPrefixes,
     ownershipSnapshot,
 } from './sync-ownership.js';
-import { ensureExternalKeysLoaded, ensureExternalKeysSaved } from './sync-external-keys.js';
+import { ensureExternalKeysLoaded, ensureExternalKeysSaved, KEY_EXTERNAL_KEYS } from './sync-external-keys.js';
 import { countRows } from './pull-summary.js';
 import { importEverything, stripExcludedKeys, tombstoneCompanionKey } from '../../utils/full-backup.js';
 import {
@@ -435,11 +435,113 @@ export async function assertExternalKeysSaved() {
  */
 async function requireExternalKeys() {
     if (await ensureExternalKeysLoaded()) return;
+    if (externalKeysRecordDamaged()) {
+        throw new GistError(
+            'store-unreadable',
+            `This device's record of the key prefixes other scripts registered (${KEY_EXTERNAL_KEYS}) is damaged ` +
+                "and cannot be read, so nothing was synced. The gist's copy is untouched. Settings → Diagnostics " +
+                'has "Rebuild from the gist", which writes it again from the gist\'s list.',
+            // The same once-a-session notice every damaged sync record uses; it stays up until read
+            { notice: DAMAGED_SYNC_RECORD_NOTICE, actionable: true }
+        );
+    }
     throw new GistError(
         'storage',
         "This device's sync records could not be read, so nothing was synced. Try again; reload the page if " +
             'it keeps happening.'
     );
+}
+
+/** The once-a-session notice key of a sync record damaged on disk (shared with `sync-manager.js`) */
+export const DAMAGED_SYNC_RECORD_NOTICE = 'store-unreadable:damaged';
+
+/**
+ * Whether storage lists the remembered registry as damaged on disk.
+ * @returns {boolean} True when its own read failed with `NotReadableError`
+ */
+function externalKeysRecordDamaged() {
+    try {
+        return (storage.damagedRecords?.() || []).some(
+            (entry) => entry.store === SETTINGS_STORE && entry.key === KEY_EXTERNAL_KEYS
+        );
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Learn the registry a downloaded gist carries, for rebuilding the damaged remembered copy from it.
+ *
+ * Unlike {@link learnExternalKeysFromText} this answers whether the gist could be read at all: the rebuild
+ * writes nothing unless it has seen the gist's list, because a registry without another script's prefixes,
+ * written and then pushed, drops that script's keys from the gist. The gist's entries are taken whole (`trusted`,
+ * as the remembered copy is) so none is cut by a cap on the way in, then unioned with what this page registered.
+ * @param {string} text - The gist's payload text
+ * @returns {Promise<{ok: boolean}>} `ok` when the payload was readable, applicable, and its registry (or the
+ *   absence of one) well-formed
+ */
+export async function learnGistExternalKeys(text) {
+    let payload;
+    try {
+        payload = await parsePayloadSliced(text);
+    } catch {
+        return { ok: false };
+    }
+    if (!isApplicable(payload)) return { ok: false };
+    const field = payload.externalKeys;
+    if (field !== undefined) {
+        if (!field || typeof field !== 'object' || Array.isArray(field)) return { ok: false };
+        learnExternalKeyPrefixes(field, { notify: false, trusted: true });
+    }
+    return { ok: true };
+}
+
+/**
+ * What a downloaded gist holds under one key, decoded the way a pull lands it.
+ *
+ * For replacing a damaged record with the gist's copy: only that key is taken, and only a key this sync carries.
+ * A whole-value or registered-merge key lands as the gist stored it (a pull onto a device holding nothing for the
+ * key writes the download's value). A settings map is folded onto no local map, so this device's token and
+ * machine-local settings are left out as `applyPayload` leaves them out of a map it has no local value for.
+ * @param {string} text - The gist's payload text
+ * @param {string} storeName - Object store
+ * @param {string} key - Storage key
+ * @returns {Promise<{state: 'present', value: *}|{state: 'absent'}|{state: 'refused', reason: string}>}
+ *   The gist's value, that the gist does not hold the key, or why the gist cannot say
+ */
+export async function readGistRecord(text, storeName, key) {
+    let payload;
+    try {
+        payload = await parsePayloadSliced(text);
+    } catch {
+        return { state: 'refused', reason: 'gist-unreadable' };
+    }
+    if (!isApplicable(payload)) return { state: 'refused', reason: 'gist-unreadable' };
+    if (!payloadCarriesKey(storeName, key)) return { state: 'refused', reason: 'not-carried' };
+    const entries = payload.stores[storeName];
+    // A gist written for a narrower scope has no such store at all: it says nothing about the key, which is
+    // not the same as holding no copy of it
+    if (!entries) return { state: 'refused', reason: 'store-not-in-gist' };
+    if (!Object.hasOwn(entries, key)) return { state: 'absent' };
+    const incoming = entries[key];
+    if (incoming === undefined || incoming === null) return { state: 'absent' };
+    if (mergeForKey(storeName, key)?.split) return { state: 'refused', reason: 'unsupported' };
+    if (storeName === SETTINGS_STORE && key.startsWith('script_settingsMap')) {
+        // A settings map is always a keyed object (a string holding one is how an older build stored it);
+        // anything else would be written over the record as something the settings loader cannot use
+        let map = incoming;
+        if (typeof map === 'string') {
+            try {
+                map = JSON.parse(map);
+            } catch {
+                map = null;
+            }
+        }
+        if (!map || typeof map !== 'object' || Array.isArray(map)) return { state: 'refused', reason: 'unusable' };
+        const stamps = readStamps(entries[`${SETTING_STAMPS_PREFIX}${key}`]);
+        return { state: 'present', value: foldSettingsMap(undefined, incoming, null, stamps, false).value };
+    }
+    return { state: 'present', value: incoming };
 }
 
 /**

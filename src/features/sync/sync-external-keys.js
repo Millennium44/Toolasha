@@ -265,6 +265,27 @@ export async function registeredSyncKeys() {
 }
 
 /**
+ * Write the registry as it now stands over a record that is damaged on disk, and load it again.
+ *
+ * Only for the pressed "Rebuild from the gist" repair, which has already unioned the gist's list into memory:
+ * a registry written without the gist's list, once pushed, would drop another script's carried keys from the
+ * gist. The write is `putIfDamaged`, so a record that has become readable again (another tab rewrote it) is
+ * not written over, and the registry is then read back through the ordinary load.
+ *
+ * @returns {Promise<{written: boolean, reason?: string}>} Whether it was written, and why not
+ */
+export async function rewriteDamagedExternalKeys() {
+    await writing;
+    const outcome = await storage.putIfDamaged(KEY_EXTERNAL_KEYS, STORE, externalKeyRecord());
+    if (!outcome?.written) return { written: false, reason: outcome?.reason || 'error' };
+    unsaved = false;
+    loading = null;
+    // Written either way; a read-back that fails is tried again by the next sync
+    await ensureExternalKeysLoaded();
+    return { written: true };
+}
+
+/**
  * Test seam: forget the registry and the load, as a fresh page would.
  * @returns {void}
  */

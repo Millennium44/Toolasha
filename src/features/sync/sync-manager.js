@@ -81,6 +81,8 @@ import {
     RESTORED_BASELINE,
 } from './sync-payload.js';
 import { syncPhase } from './sync-phase.js';
+import { repairFromGist, rebuildExternalKeys } from './sync-repair.js';
+import { KEY_EXTERNAL_KEYS } from './sync-external-keys.js';
 import { startSyncDirtyTracker, syncWriteGeneration, markSyncClean, unchangedSinceClean } from './sync-dirty.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { flushPersistedRecords } from '../../utils/persisted-record.js';
@@ -2537,6 +2539,39 @@ class SyncManager {
         const gistId = await storage.get(KEY_GIST_ID, STORE, null);
         const startNew = Boolean(await storage.get(KEY_START_NEW, STORE, null));
         return { gistId: typeof gistId === 'string' && gistId ? gistId : null, startNew, server: serverKind() };
+    }
+
+    /**
+     * Put a damaged sync record right from the gist, for the pressed Diagnostics button.
+     *
+     * The registry of other scripts' key prefixes is rebuilt from the gist's list; any other record the payload
+     * carries is replaced with the gist's copy (or deleted when the gist holds none). Nothing is written unless
+     * the gist was read first, and never over a record that has become readable again. It does not push: the
+     * next sync reads the store whole again.
+     * @param {{store: string, key: string}} record - The damaged record
+     * @returns {Promise<{ok: boolean, action?: string, reason?: string, message: string}>} What happened
+     */
+    async repairDamagedRecord(record) {
+        const deps = {
+            configured: this.isConfigured(),
+            busy: () => Boolean(this.busy),
+            readGist: async () => {
+                const gistId = await readBookkeeping(KEY_GIST_ID, null);
+                if (!gistId) return null;
+                return this._readRemote(this._token(), gistId, null, null, null, { refuseOtherServer: true });
+            },
+        };
+        try {
+            if (record?.store === STORE && record?.key === KEY_EXTERNAL_KEYS) return await rebuildExternalKeys(deps);
+            return await repairFromGist(record, deps);
+        } catch (error) {
+            console.error('[Sync] Repairing a damaged record failed:', error);
+            return {
+                ok: false,
+                reason: 'error',
+                message: 'The repair failed; nothing was changed. The console has the detail.',
+            };
+        }
     }
 
     /**

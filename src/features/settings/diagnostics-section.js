@@ -26,7 +26,7 @@ import { isTestServer } from '../../utils/game-server.js';
 import { toolashaRoot } from '../../utils/bundle-bridge.js';
 import { buildDiagnosticReport, refreshStorageFacts } from '../dev/health-status.js';
 import storage from '../../core/storage.js';
-import { clearDamagedRecord, describeDamagedRecord } from './damaged-records.js';
+import { clearDamagedRecord, describeDamagedRecord, repairDamagedRecord } from './damaged-records.js';
 
 export const DIAGNOSTICS_GROUP_KEY = 'diagnostics';
 
@@ -404,8 +404,8 @@ function button(label, onClick) {
  * @param {Object} [options.reloadLog] - readEntries/formatReloadLog/clearLog for the reload prompt log
  * @param {Function} [options.writeClipboard] - Puts text on the clipboard
  * @param {Function} [options.now] - The clock
- * @param {Object} [options.damaged] - `list()`, `subscribe(fn)` and `clear(record)` for damaged saved records, and
- *   `describe(record)`; the defaults reach `core/storage.js` and `damaged-records.js`
+ * @param {Object} [options.damaged] - `list()`, `subscribe(fn)`, `clear(record)` and `repair(record)` (put a
+ *   damaged sync record right from the gist) for damaged saved records, and `describe(record)`; the defaults reach `core/storage.js` and `damaged-records.js`
  * @returns {{element: HTMLElement, open: Function, runChecks: Function, copyReport: Function, destroy: Function}}
  */
 export function createDiagnosticsSection(options = {}) {
@@ -420,6 +420,7 @@ export function createDiagnosticsSection(options = {}) {
         list: () => storage.damagedRecords?.() || [],
         subscribe: (fn) => storage.onDamagedRecord?.(fn) || (() => {}),
         clear: (record) => clearDamagedRecord(record),
+        repair: (record) => repairDamagedRecord(record),
         describe: (record) => describeDamagedRecord(record),
         ...(options.damaged || {}),
     };
@@ -517,6 +518,34 @@ export function createDiagnosticsSection(options = {}) {
     };
 
     /**
+     * Put one damaged sync record right from the gist (the confirm is `damaged.repair`'s), then redraw with what
+     * happened.
+     * @param {{store: string, key: string}} record - The record
+     * @param {HTMLButtonElement} btn - Its button, disabled while the repair runs
+     */
+    const repairOne = async (record, btn) => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        let outcome = null;
+        try {
+            outcome = await damaged.repair(record);
+        } catch (error) {
+            console.error('[Diagnostics] Repairing a damaged record failed:', error);
+        }
+        if (outcome?.repaired) {
+            damagedNote = outcome.message || `${record.key} was repaired from the gist.`;
+        } else if (outcome?.reason === 'cancelled') {
+            damagedNote = '';
+        } else {
+            damagedNote =
+                outcome?.message ||
+                `${record.key} was not repaired (${outcome?.reason || 'error'}). Nothing was changed.`;
+        }
+        btn.disabled = false;
+        renderDamaged();
+    };
+
+    /**
      * Damaged saved records: each named in plain words, what clearing it loses, and a Clear button for the ones
      * that may be cleared here. Nothing at all when there are none.
      */
@@ -587,7 +616,19 @@ export function createDiagnosticsSection(options = {}) {
             } else {
                 advice = "It never travels with sync, so sync goes on without it. It is not Toolasha's to clear.";
             }
+            const repairLabel = info.repair === 'registry' ? 'Rebuild from the gist' : "Replace with the gist's copy";
+            if (info.repair) {
+                advice += info.syncOn
+                    ? ` "${repairLabel}" reads the gist and puts back only this record; nothing is pushed.`
+                    : " Turning sync on in Settings → Cross-Device Sync lets Diagnostics fetch the gist's copy of it.";
+            }
             row.appendChild(el('div', `${MUTED} margin-top: 2px;`, advice));
+            if (info.repair && info.syncOn) {
+                const repairBtn = button(repairLabel, () => repairOne(record, repairBtn));
+                repairBtn.className += ' toolasha-diagnostics-repair-damaged';
+                repairBtn.style.marginTop = '4px';
+                row.appendChild(repairBtn);
+            }
             if (info.clearable && !info.pausesSync) {
                 const clearDamagedBtn = button('Clear damaged record', () => clearOne(record, clearDamagedBtn));
                 clearDamagedBtn.className += ' toolasha-diagnostics-clear-damaged';

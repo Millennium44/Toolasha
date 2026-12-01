@@ -1,0 +1,209 @@
+/**
+ * Repairing a sync record the browser lost, from the gist's copy.
+ *
+ * A record damaged on disk (`NotReadableError`) that sync carries pauses every push and pull: the pull builds this
+ * device's payload first, and that read fails. Clearing it is refused for a carried record (the delete would read as
+ * a deletion made here and be taken off the gist), and a Reset writes defaults that the next push uploads over the
+ * gist. The safe way out is to put back what the gist holds for that one record, so the sync reads whole again.
+ *
+ * Nothing here runs by itself: each repair is a button the player presses in Settings → Diagnostics.
+ *
+ * What is never done: write anything without having read the gist first, write over a record that has become
+ * readable again (`putIfDamaged` and `deleteIfDamaged` read it in the write's own transaction), or push. After a
+ * repair the normal sync resumes and reads the store whole on its next run.
+ *
+ * Two repairs:
+ * - {@link repairFromGist}: a damaged record the payload carries takes the gist's value for that key, or is deleted
+ *   when the gist holds none.
+ * - {@link rebuildExternalKeys}: the remembered key-prefix registry is written again from the gist's list, unioned
+ *   with what this page's scripts registered, because a registry written without the gist's list would, once
+ *   pushed, drop another script's carried keys from the gist.
+ */
+
+import storage from '../../core/storage.js';
+import settingsStorage from '../../core/settings-storage.js';
+import { GistError } from './gist-client.js';
+import { readGistRecord, learnGistExternalKeys } from './sync-payload.js';
+import { KEY_EXTERNAL_KEYS, rewriteDamagedExternalKeys } from './sync-external-keys.js';
+
+const SETTINGS_STORE = 'settings';
+
+/**
+ * Plain words for each way a repair can end without writing.
+ * @type {Record<string, string>}
+ */
+const REFUSALS = {
+    'not-damaged': 'That record can be read again, so nothing was changed.',
+    'not-linked':
+        'Sync is not set up on this device, so there is no gist to take a copy from. Turn sync on and add the ' +
+        'token in Settings → Cross-Device Sync first. Nothing was changed.',
+    'no-gist': 'This device is not linked to a gist yet, so there is nothing to take a copy from. Nothing was changed.',
+    'other-server':
+        "The linked gist is the other game server's, so it was not used. Set this server's Gist ID in Settings " +
+        '→ Cross-Device Sync. Nothing was changed.',
+    passphrase:
+        'The gist is encrypted and no sync passphrase is set on this device, so it could not be read. Nothing was ' +
+        'changed.',
+    'gist-unreadable': 'The gist could not be read right now, so nothing was changed. Try again later.',
+    busy: 'A sync is running; try again once it has finished. Nothing was changed.',
+    'queued-write':
+        'A save for this record is waiting in this tab, so it was left alone. Reload the page and try again. ' +
+        'Nothing was changed.',
+    restoring: 'A restore is waiting for a reload, so nothing was changed. Reload the page and try again.',
+    'not-carried': 'Sync does not carry that record, so there is no gist copy to take. Nothing was changed.',
+    'store-not-in-gist':
+        "The gist does not carry that record's store (it was written for a narrower sync scope), so it cannot say " +
+        'what the record held. Nothing was changed.',
+    unusable: "The gist's copy of that record is not in a form this build can use. Nothing was changed.",
+    unsupported: "The gist's copy of that record needs a pull to land it. Nothing was changed.",
+    'timed-out': 'The browser did not finish the write in time, so nothing was changed. Try again.',
+};
+
+/**
+ * Whether storage lists a record as damaged right now.
+ * @param {string} store - Object store
+ * @param {string} key - Storage key
+ * @returns {boolean} True when listed
+ */
+function isListedDamaged(store, key) {
+    try {
+        return (storage.damagedRecords?.() || []).some((entry) => entry.store === store && entry.key === key);
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Download the gist for a repair, or say why not.
+ * @param {{configured: boolean, busy: boolean, readGist: Function}} deps - What the manager knows
+ * @returns {Promise<{text: string}|{reason: string}>} The gist's payload text, or the reason it was not read
+ */
+async function downloadForRepair(deps) {
+    if (!deps.configured) return { reason: 'not-linked' };
+    if (deps.busy) return { reason: 'busy' };
+    let remote;
+    try {
+        remote = await deps.readGist();
+    } catch (error) {
+        if (error instanceof GistError) {
+            if (error.kind === 'wrong-server') return { reason: 'other-server' };
+            if (error.kind === 'passphrase') return { reason: 'passphrase' };
+        }
+        console.warn('[SyncRepair] Could not read the gist:', error);
+        return { reason: 'gist-unreadable' };
+    }
+    if (remote === null) return { reason: 'no-gist' };
+    if (!remote || typeof remote.payload !== 'string' || !remote.payload) return { reason: 'gist-unreadable' };
+    return { text: remote.payload };
+}
+
+/**
+ * Build the answer for a repair that wrote nothing.
+ * @param {string} reason - A key of `REFUSALS`, or another reason from storage
+ * @returns {{ok: false, reason: string, message: string}} The outcome
+ */
+function refused(reason) {
+    return { ok: false, reason, message: REFUSALS[reason] || `Nothing was changed (${reason}).` };
+}
+
+/**
+ * Replace a damaged carried record with the gist's copy of it, or delete it when the gist holds none.
+ *
+ * Only the one key is taken from the gist. The write reads the record again in its own transaction and goes
+ * ahead only if it is still damaged; a record another tab has rewritten since is left alone.
+ * @param {{store: string, key: string}} record - The damaged record
+ * @param {{configured: boolean, busy: () => boolean, readGist: () => Promise<{payload: string}|null>}} deps -
+ *   Whether sync is set up, whether a sync is running (asked again right before the write), and the gist
+ *   download (refusing the other server's gist)
+ * @returns {Promise<{ok: boolean, action?: 'replaced'|'deleted', reason?: string, message: string}>} What happened
+ */
+export async function repairFromGist(record, deps) {
+    const store = String(record?.store ?? '');
+    const key = String(record?.key ?? '');
+    if (!store || !key) return refused('not-damaged');
+    if (!isListedDamaged(store, key)) return refused('not-damaged');
+
+    const download = await downloadForRepair({ ...deps, busy: deps.busy() });
+    if (download.reason) return refused(download.reason);
+
+    const found = await readGistRecord(download.text, store, key);
+    if (found.state === 'refused') return refused(found.reason);
+    if (deps.busy()) return refused('busy');
+
+    if (found.state === 'absent') {
+        const outcome = await storage.deleteIfDamaged(key, store);
+        if (!outcome?.deleted) return refused(translateStorageReason(outcome?.reason));
+        return {
+            ok: true,
+            action: 'deleted',
+            message:
+                `The gist holds no copy of ${key}, so the unreadable one was deleted. Sync reads this device in full ` +
+                'again on its next run.',
+        };
+    }
+
+    const outcome = await storage.putIfDamaged(key, store, found.value);
+    if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
+
+    let reload = '';
+    if (store === SETTINGS_STORE && key.startsWith('script_settingsMap')) {
+        // A map landed from elsewhere: forget the key-migration record so the next load reconciles it
+        try {
+            await settingsStorage.reconcileKeyMigrationState([key]);
+        } catch (error) {
+            console.error('[SyncRepair] Could not reconcile the key migration state:', error);
+        }
+        reload =
+            ' Reload the page now so Toolasha loads its settings from it; changing a setting before then would ' +
+            'save this page’s defaults over it. This device’s own sync token and thread counts are not in the ' +
+            'gist, so enter them again if sync asks.';
+    }
+    return {
+        ok: true,
+        action: 'replaced',
+        message: `Replaced ${key} with the gist's copy. Sync reads this device in full again on its next run.${reload}`,
+    };
+}
+
+/**
+ * Map the storage layer's reasons onto the ones a player is told.
+ * @param {string|undefined} reason - `deleteIfDamaged` / `putIfDamaged`'s reason
+ * @returns {string} A reason with a plain-words message, or the storage one as it is
+ */
+function translateStorageReason(reason) {
+    if (reason === 'readable' || reason === 'missing') return 'not-damaged';
+    if (reason === 'write-pending' || reason === 'queued-write') return 'queued-write';
+    return reason || 'error';
+}
+
+/**
+ * Write the remembered key-prefix registry again from the gist's list.
+ *
+ * The gist is read first and its list unioned with what this page's scripts registered; when the gist cannot be
+ * read nothing is written, because a registry without another script's prefixes, once pushed, drops that script's
+ * keys from the gist.
+ * @param {{configured: boolean, busy: () => boolean, readGist: () => Promise<{payload: string}|null>}} deps -
+ *   See {@link repairFromGist}
+ * @returns {Promise<{ok: boolean, action?: 'rebuilt', reason?: string, message: string}>} What happened
+ */
+export async function rebuildExternalKeys(deps) {
+    if (!isListedDamaged(SETTINGS_STORE, KEY_EXTERNAL_KEYS)) return refused('not-damaged');
+    const download = await downloadForRepair({ ...deps, busy: deps.busy() });
+    if (download.reason) return refused(download.reason);
+
+    const learned = await learnGistExternalKeys(download.text);
+    if (!learned.ok) return refused('gist-unreadable');
+    if (deps.busy()) return refused('busy');
+
+    const outcome = await rewriteDamagedExternalKeys();
+    if (!outcome.written) return refused(translateStorageReason(outcome.reason));
+    return {
+        ok: true,
+        action: 'rebuilt',
+        message:
+            "Rebuilt the key-prefix registry from the gist's list and this page's registrations. Sync works again " +
+            'on its next run.',
+    };
+}
+
+export default { repairFromGist, rebuildExternalKeys };

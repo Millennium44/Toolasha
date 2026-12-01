@@ -56,7 +56,8 @@ vi.mock('../../utils/choice-dialog.js', () => ({
     },
 }));
 
-const { watchDamagedRecords, describeDamagedRecord, clearDamagedRecord } = await import('./damaged-records.js');
+const { watchDamagedRecords, describeDamagedRecord, clearDamagedRecord, repairDamagedRecord } =
+    await import('./damaged-records.js');
 const { createDiagnosticsSection } = await import('./diagnostics-section.js');
 
 const CHAT = { store: 'settings', key: 'toolasha_local_chatHistory_public', error: 'NotReadableError: x', at: 1 };
@@ -181,6 +182,8 @@ describe('Settings → Diagnostics', () => {
         const row = document.querySelector('.toolasha-diagnostics-damaged');
         expect(row.textContent).toMatch(/Toolasha settings/);
         expect(row.textContent).toMatch(/gist keeps its copy/);
+        // Sync is off here: no button, and the wording says what turning it on offers
+        expect(row.textContent).toMatch(/Turning sync on .* lets Diagnostics fetch the gist's copy/);
         expect(row.querySelector('button')).toBeNull();
 
         dialog.answer = 'clear';
@@ -236,5 +239,109 @@ describe('pre-PR review: stale lists and the wording for records sync pauses on'
         }
         expect(baseline.textContent).toMatch(/Unlink gist/);
         expect(registry.textContent).not.toMatch(/Unlink gist/);
+    });
+});
+
+describe('repairing a damaged sync record from the gist', () => {
+    const REGISTRY = { store: 'settings', key: 'toolasha_sync_externalKeys', error: 'NotReadableError: x', at: 1 };
+    const on = { syncOn: () => true };
+
+    /** A Diagnostics section whose repair is a spy and whose sync is on */
+    function openWithRepair(repair) {
+        const opened = createDiagnosticsSection({
+            errorLog: emptyLog,
+            status: () => ({ version: '1', buildStamp: null, server: 'test', character: 'Tester', ready: true }),
+            enabledFeatures: () => [],
+            reloadLog: { readEntries: async () => [], formatReloadLog: () => '', clearLog: async () => true },
+            damaged: {
+                describe: (record) => describeDamagedRecord(record, on),
+                repair: (record) => repairDamagedRecord(record, { rules: on, repair }),
+            },
+        });
+        document.body.appendChild(opened.element);
+        opened.open();
+        return opened;
+    }
+
+    test('a carried record and the registry get their own repair, offered only with sync on', () => {
+        expect(describeDamagedRecord(SETTINGS, on)).toMatchObject({ repair: 'gist', syncOn: true });
+        expect(describeDamagedRecord(REGISTRY, on)).toMatchObject({ repair: 'registry', syncOn: true });
+        expect(describeDamagedRecord(SETTINGS, { syncOn: () => false })).toMatchObject({
+            repair: 'gist',
+            syncOn: false,
+        });
+        // Device-local records and sync's other bookkeeping are not repaired from the gist
+        expect(describeDamagedRecord(CHAT, on)).toMatchObject({ repair: null, syncOn: false });
+        expect(describeDamagedRecord({ store: 'settings', key: 'toolasha_sync_baseline' }, on).repair).toBeNull();
+    });
+
+    test('nothing is written until the player confirms, then the one record is repaired and said so', async () => {
+        const repair = vi.fn(async () => ({
+            ok: true,
+            action: 'replaced',
+            message: 'Replaced it with the gist copy.',
+        }));
+        fake.damaged = [SETTINGS, { ...SETTINGS, key: 'script_settingsMap_c2' }];
+        section = openWithRepair(repair);
+        const button = () =>
+            document.querySelector('.toolasha-diagnostics-damaged[data-key="script_settingsMap_c1"] button');
+        expect(button().textContent).toBe("Replace with the gist's copy");
+
+        dialog.answer = null;
+        button().click();
+        await settle();
+        dialog.answer = 'cancel';
+        button().click();
+        await settle();
+        expect(repair).not.toHaveBeenCalled();
+
+        dialog.answer = 'repair';
+        button().click();
+        await settle();
+        expect(repair).toHaveBeenCalledTimes(1);
+        expect(repair).toHaveBeenCalledWith({ store: 'settings', key: 'script_settingsMap_c1' });
+        expect(document.querySelector('.toolasha-diagnostics-damaged-note').textContent).toBe(
+            'Replaced it with the gist copy.'
+        );
+    });
+
+    test('the registry says Rebuild from the gist', () => {
+        fake.damaged = [REGISTRY];
+        section = openWithRepair(async () => ({ ok: true, message: 'Rebuilt.' }));
+        expect(document.querySelector('.toolasha-diagnostics-repair-damaged').textContent).toBe(
+            'Rebuild from the gist'
+        );
+    });
+
+    test('a refusal is shown as what it said, and the record stays listed', async () => {
+        const repair = vi.fn(async () => ({
+            ok: false,
+            reason: 'gist-unreadable',
+            message: 'The gist could not be read right now, so nothing was changed. Try again later.',
+        }));
+        fake.damaged = [SETTINGS];
+        section = openWithRepair(repair);
+        dialog.answer = 'repair';
+        document.querySelector('.toolasha-diagnostics-repair-damaged').click();
+        await settle();
+        expect(document.querySelector('.toolasha-diagnostics-damaged-note').textContent).toMatch(/nothing was changed/);
+        expect(document.querySelectorAll('.toolasha-diagnostics-damaged')).toHaveLength(1);
+    });
+
+    test('sync off or a record no longer listed: the repair is not called and the dialog not shown', async () => {
+        const repair = vi.fn();
+        dialog.answer = 'repair';
+        fake.damaged = [SETTINGS];
+        expect(await repairDamagedRecord(SETTINGS, { rules: { syncOn: () => false }, repair })).toMatchObject({
+            repaired: false,
+            reason: 'sync-off',
+        });
+        fake.damaged = [];
+        expect(await repairDamagedRecord(SETTINGS, { rules: on, repair })).toMatchObject({
+            repaired: false,
+            reason: 'not-damaged',
+        });
+        expect(repair).not.toHaveBeenCalled();
+        expect(dialog.asked).toEqual([]);
     });
 });

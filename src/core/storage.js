@@ -4297,6 +4297,85 @@ class Storage {
     }
 
     /**
+     * Write a value over a record only if it is damaged right now: read it and, in the same readwrite
+     * transaction, `put` the value only when that read fails with `NotReadableError`.
+     *
+     * The sibling of `deleteIfDamaged`, for a record that has to exist (a registry a sync refuses to run without)
+     * rather than be gone. The same guards: the damaged list is this tab's memory and the record may have been
+     * rewritten since, so a readable record is never written over; a missing record is not created; a write still
+     * queued in this tab for the key refuses it (that write is about to replace the record anyway).
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @param {*} value - What to store over the damaged record
+     * @returns {Promise<{written: boolean, reason?: string}>} Whether it was written, and why not
+     *   (`readable`, `missing`, `queued-write`, `timed-out`, `error`, ...)
+     */
+    async putIfDamaged(key, storeName, value) {
+        if (value === undefined) return { written: false, reason: 'error' };
+        if (this._refuseDuringRestore(key, storeName, 'save')) return { written: false, reason: 'restoring' };
+        if (!this.db && !(await this._awaitConnection())) return { written: false, reason: 'no-database' };
+        if (this.pendingWrites.has(`${storeName}:${key}`)) return { written: false, reason: 'queued-write' };
+        return this._guardedWrite('putIfDamaged', key, storeName, { written: false, reason: 'timed-out' }, () =>
+            this._runPutIfDamaged(key, storeName, value)
+        );
+    }
+
+    /**
+     * The body of `putIfDamaged`.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @param {*} value - What to store
+     * @returns {Promise<{written: boolean, reason?: string}>} The outcome
+     * @private
+     */
+    _runPutIfDamaged(key, storeName, value) {
+        return new Promise((resolve) => {
+            let settled = false;
+            let outcome = { written: false, reason: 'aborted' };
+            const finish = (result) => {
+                if (settled) return;
+                settled = true;
+                resolve(result);
+            };
+            try {
+                const transaction = this.db.transaction([storeName], 'readwrite');
+                const store = transaction.objectStore(storeName);
+                const read = store.get(key);
+                read.onsuccess = () => {
+                    outcome = { written: false, reason: read.result === undefined ? 'missing' : 'readable' };
+                };
+                read.onerror = (event) => {
+                    if (!isDamagedRecordError(read.error)) {
+                        outcome = { written: false, reason: 'unreadable' };
+                        return;
+                    }
+                    // Handled: the transaction stays open for the put instead of aborting
+                    event?.preventDefault?.();
+                    const request = store.put(value, key);
+                    request.onsuccess = () => {
+                        outcome = { written: true };
+                    };
+                };
+                transaction.oncomplete = () => {
+                    if (outcome.written) {
+                        this._noteReadable(key, storeName);
+                        this._emitWrite(storeName, [key], 'local');
+                        this._announceCommit(storeName, [key]);
+                        this.clearQuotaState();
+                    } else if (outcome.reason === 'readable') {
+                        this._noteReadable(key, storeName);
+                    }
+                    finish(outcome);
+                };
+                transaction.onabort = () => finish({ written: false, reason: 'aborted' });
+            } catch (error) {
+                console.error(`[Storage] Repairing damaged record ${key} failed:`, error);
+                finish({ written: false, reason: 'error' });
+            }
+        });
+    }
+
+    /**
      * Records found damaged this session (their own read failed with `NotReadableError`), oldest first.
      * @returns {Array<{store: string, key: string, error: string, at: number, writtenBytes: number|null}>} Copies
      */

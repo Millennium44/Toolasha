@@ -1,0 +1,461 @@
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+/**
+ * Putting a damaged sync record right from the gist.
+ *
+ * The storage fake is one device's settings and dungeonRuns stores with a list of damaged keys, answering
+ * `putIfDamaged` / `deleteIfDamaged` as the real ones do (the real ones are tested against a fake IndexedDB in
+ * `core/storage-damaged-record.test.js`). The payloads are the real shape: `{formatVersion, exportedAt, stores}`.
+ */
+
+const state = vi.hoisted(() => ({
+    stores: {},
+    damaged: new Set(),
+    queued: new Set(),
+    puts: [],
+    deletes: [],
+    reconciled: [],
+}));
+
+const id = (store, key) => `${store}:${key}`;
+
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        ready: Promise.resolve(),
+        damagedRecords: () =>
+            [...state.damaged].map((entry) => {
+                const [store, ...rest] = entry.split(':');
+                return { store, key: rest.join(':'), error: 'NotReadableError', at: 1, writtenBytes: null };
+            }),
+        async getAllChecked(name) {
+            return { ok: true, rows: { ...(state.stores[name] || {}) } };
+        },
+        listStores: async () => Object.keys(state.stores),
+        tryGet: async (key, store) => {
+            if (state.damaged.has(id(store, key))) return null;
+            const rows = state.stores[store] || {};
+            return Object.hasOwn(rows, key) ? { found: true, value: rows[key] } : { found: false, value: null };
+        },
+        putIfDamaged: async (key, store, value) => {
+            state.puts.push({ key, store, value });
+            if (state.queued.has(id(store, key))) return { written: false, reason: 'queued-write' };
+            if (!state.damaged.has(id(store, key))) {
+                const present = Object.hasOwn(state.stores[store] || {}, key);
+                return { written: false, reason: present ? 'readable' : 'missing' };
+            }
+            (state.stores[store] ||= {})[key] = value;
+            state.damaged.delete(id(store, key));
+            return { written: true };
+        },
+        deleteIfDamaged: async (key, store) => {
+            state.deletes.push({ key, store });
+            if (state.queued.has(id(store, key))) return { deleted: false, reason: 'write-pending' };
+            if (!state.damaged.has(id(store, key))) return { deleted: false, reason: 'readable' };
+            delete (state.stores[store] || {})[key];
+            state.damaged.delete(id(store, key));
+            return { deleted: true };
+        },
+        putAll: async (name, entries) => {
+            state.stores[name] = { ...(state.stores[name] || {}), ...entries };
+            return Object.keys(entries).length;
+        },
+        beginRestore: async () => {},
+        endRestore: async () => {},
+    },
+}));
+
+vi.mock('../../core/settings-storage.js', () => ({
+    default: {
+        reconcileKeyMigrationState: async (keys) => {
+            state.reconciled.push(keys);
+        },
+    },
+}));
+
+vi.mock('../../utils/full-backup.js', () => ({
+    tombstoneCompanionKey: () => null,
+    importEverything: async () => ({ restored: {}, expected: {}, failed: [], complete: true }),
+    stripExcludedKeys: (storeName, entries) => entries,
+}));
+
+const { GistError } = await import('./gist-client.js');
+const { registerSyncMerge, clearSyncMerges } = await import('../../utils/sync-merge-registry.js');
+const { addExternalKeyPrefixes } = await import('./sync-ownership.js');
+const { KEY_EXTERNAL_KEYS, _resetExternalKeys, ensureExternalKeysLoaded, registeredSyncKeys } =
+    await import('./sync-external-keys.js');
+const { buildPayloadJSON } = await import('./sync-payload.js');
+const { repairFromGist, rebuildExternalKeys } = await import('./sync-repair.js');
+
+const MAP = 'script_settingsMap_12345';
+const STAMPS = `settings_changedAt_${MAP}`;
+
+/** A downloaded gist: the real payload shape */
+const gistOf = (stores, extra = {}) => ({
+    payload: JSON.stringify({ formatVersion: 1, exportedAt: '2026-12-01T00:00:00.000Z', stores, ...extra }),
+});
+
+/** Deps for a linked, idle sync reading `remote` */
+const deps = (remote, overrides = {}) => ({
+    configured: true,
+    busy: () => false,
+    readGist: vi.fn(async () => remote),
+    ...overrides,
+});
+
+const damage = (store, key, value = { stale: true }) => {
+    (state.stores[store] ||= {})[key] = value;
+    state.damaged.add(id(store, key));
+};
+
+let offs = [];
+
+beforeEach(() => {
+    state.stores = { settings: {}, dungeonRuns: {} };
+    state.damaged = new Set();
+    state.queued = new Set();
+    state.puts = [];
+    state.deletes = [];
+    state.reconciled = [];
+    _resetExternalKeys();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    offs = [
+        registerSyncMerge({
+            store: 'dungeonRuns',
+            base: 'run',
+            merge: (local, incoming) => [...new Set([...local, ...incoming])],
+            label: 'runs',
+        }),
+    ];
+});
+
+afterEach(() => {
+    for (const off of offs) off();
+    clearSyncMerges();
+    vi.restoreAllMocks();
+});
+
+describe('replacing a damaged carried record with the gist copy', () => {
+    test('takes the gist value for that key only, leaving the other damaged keys alone', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        damage('settings', 'toolasha_characterGameModes');
+        const remote = gistOf({
+            settings: { toolasha_collapsedGroups: { a: true }, toolasha_characterGameModes: { 1: 'x' } },
+        });
+
+        const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, deps(remote));
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        expect(state.stores.settings.toolasha_collapsedGroups).toEqual({ a: true });
+        expect(state.damaged.has('settings:toolasha_characterGameModes')).toBe(true);
+        expect(state.puts).toHaveLength(1);
+    });
+
+    test('a registered-merge key lands as the gist stored it', async () => {
+        damage('dungeonRuns', 'run_char');
+        const remote = gistOf({ dungeonRuns: { run_char: ['r1', 'r2', 'r2'], run_other: ['x'] } });
+
+        const result = await repairFromGist({ store: 'dungeonRuns', key: 'run_char' }, deps(remote));
+
+        expect(result.ok).toBe(true);
+        expect(state.stores.dungeonRuns.run_char).toEqual(['r1', 'r2', 'r2']);
+        expect(state.stores.dungeonRuns.run_other).toBeUndefined();
+    });
+
+    test('a settings map takes the gist map without the token, reloads, and forgets the migration record', async () => {
+        damage('settings', MAP);
+        const remote = gistOf({
+            settings: {
+                [MAP]: { chatFilter: { isTrue: false }, sync_token: { value: 'ghp_other' }, threads: { value: 8 } },
+                [STAMPS]: { chatFilter: { at: 5, seq: 1 } },
+            },
+        });
+
+        const result = await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(result.ok).toBe(true);
+        expect(result.message).toMatch(/Reload the page/);
+        expect(state.stores.settings[MAP].chatFilter).toEqual({ isTrue: false });
+        // The settings in this payload were written by a build that did not strip the token; it is not taken
+        expect(JSON.stringify(state.stores.settings[MAP])).not.toContain('ghp_other');
+        expect(state.reconciled).toEqual([[MAP]]);
+    });
+
+    test('a settings map the gist holds as a string stays a string', async () => {
+        damage('settings', MAP);
+        const remote = gistOf({ settings: { [MAP]: JSON.stringify({ a: { isTrue: true } }) } });
+
+        await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(typeof state.stores.settings[MAP]).toBe('string');
+        expect(JSON.parse(state.stores.settings[MAP])).toEqual({ a: { isTrue: true } });
+    });
+
+    test('a settings map that is not a keyed object is not written', async () => {
+        damage('settings', MAP);
+        const remote = gistOf({ settings: { [MAP]: [1, 2] } });
+
+        const result = await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(result).toMatchObject({ ok: false, reason: 'unusable' });
+        expect(state.puts).toEqual([]);
+    });
+
+    test('the gist holds no copy of the key: the unreadable record is deleted, nothing is put', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        const remote = gistOf({ settings: { toolasha_characterGameModes: { 1: 'x' } } });
+
+        const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, deps(remote));
+
+        expect(result).toMatchObject({ ok: true, action: 'deleted' });
+        expect(state.deletes).toEqual([{ key: 'toolasha_collapsedGroups', store: 'settings' }]);
+        expect(state.puts).toEqual([]);
+        expect(state.stores.settings.toolasha_collapsedGroups).toBeUndefined();
+    });
+
+    test('a gist with no such store says nothing about the key, so nothing is deleted', async () => {
+        damage('dungeonRuns', 'run_char');
+        const remote = gistOf({ settings: {} });
+
+        const result = await repairFromGist({ store: 'dungeonRuns', key: 'run_char' }, deps(remote));
+
+        expect(result).toMatchObject({ ok: false, reason: 'store-not-in-gist' });
+        expect(state.deletes).toEqual([]);
+        expect(state.damaged.has('dungeonRuns:run_char')).toBe(true);
+    });
+
+    test('a record that became readable again is not written over, and its value stays', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        // Another tab rewrote it after this tab listed it
+        state.damaged.clear();
+        state.damaged.add('settings:toolasha_collapsedGroups');
+        const live = { fresh: 1 };
+        const remote = gistOf({ settings: { toolasha_collapsedGroups: { old: 1 } } });
+        const storage = (await import('../../core/storage.js')).default;
+        const real = storage.putIfDamaged;
+        storage.putIfDamaged = async (key, store, value) => {
+            state.damaged.delete(id(store, key));
+            state.stores[store][key] = live;
+            return real(key, store, value);
+        };
+        try {
+            const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, deps(remote));
+            expect(result).toMatchObject({ ok: false, reason: 'not-damaged' });
+            expect(state.stores.settings.toolasha_collapsedGroups).toEqual(live);
+        } finally {
+            storage.putIfDamaged = real;
+        }
+    });
+
+    test('a record no longer listed as damaged is refused before the gist is read', async () => {
+        state.stores.settings.toolasha_collapsedGroups = { fine: 1 };
+        const d = deps(gistOf({ settings: {} }));
+
+        const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, d);
+
+        expect(result).toMatchObject({ ok: false, reason: 'not-damaged' });
+        expect(d.readGist).not.toHaveBeenCalled();
+    });
+
+    test('a write queued in this tab is refused and the record keeps its damaged flag', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        state.queued.add('settings:toolasha_collapsedGroups');
+        const remote = gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } });
+
+        const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, deps(remote));
+
+        expect(result).toMatchObject({ ok: false, reason: 'queued-write' });
+        expect(state.damaged.has('settings:toolasha_collapsedGroups')).toBe(true);
+    });
+
+    test.each([
+        ['sync is not set up', { configured: false }, 'not-linked'],
+        ['a sync is running', { busy: () => true }, 'busy'],
+        ['no gist is linked', { readGist: async () => null }, 'no-gist'],
+        [
+            'the gist is the other server’s',
+            {
+                readGist: async () => {
+                    throw new GistError('wrong-server', 'other');
+                },
+            },
+            'other-server',
+        ],
+        [
+            'the gist is encrypted and no passphrase is set',
+            {
+                readGist: async () => {
+                    throw new GistError('passphrase', 'needs one');
+                },
+            },
+            'passphrase',
+        ],
+        [
+            'the gist cannot be downloaded',
+            {
+                readGist: async () => {
+                    throw new GistError('offline', 'offline');
+                },
+            },
+            'gist-unreadable',
+        ],
+        ['the gist text is not a payload', { readGist: async () => ({ payload: '{not json' }) }, 'gist-unreadable'],
+        [
+            'the gist is in a newer format',
+            { readGist: async () => ({ payload: JSON.stringify({ formatVersion: 99, stores: {} }) }) },
+            'gist-unreadable',
+        ],
+    ])('writes nothing when %s', async (_name, override, reason) => {
+        damage('settings', 'toolasha_collapsedGroups');
+
+        const result = await repairFromGist(
+            { store: 'settings', key: 'toolasha_collapsedGroups' },
+            deps(gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } }), override)
+        );
+
+        expect(result).toMatchObject({ ok: false, reason });
+        expect(result.message).toMatch(/Nothing was changed|nothing was changed/i);
+        expect(state.puts).toEqual([]);
+        expect(state.deletes).toEqual([]);
+        expect(state.damaged.has('settings:toolasha_collapsedGroups')).toBe(true);
+    });
+
+    test('a record sync does not carry is not repaired from the gist', async () => {
+        damage('settings', 'toolasha_local_chatHistory_public');
+        const remote = gistOf({ settings: { toolasha_local_chatHistory_public: { tabs: {} } } });
+
+        const result = await repairFromGist(
+            { store: 'settings', key: 'toolasha_local_chatHistory_public' },
+            deps(remote)
+        );
+
+        expect(result).toMatchObject({ ok: false, reason: 'not-carried' });
+        expect(state.puts).toEqual([]);
+    });
+});
+
+describe('rebuilding the key-prefix registry from the gist', () => {
+    const REGISTRY = {
+        otherScript: { prefixes: { otherPrefs_: 100 }, removed: {} },
+    };
+
+    test('unions the gist list with this page registrations and writes it over the damaged record', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+        // A registration made on this page while the record could not be read
+        addExternalKeyPrefixes('pageScript', ['pagePrefs_'], { notify: false });
+        const remote = gistOf({ settings: {} }, { externalKeys: REGISTRY });
+
+        const result = await rebuildExternalKeys(deps(remote));
+
+        expect(result).toMatchObject({ ok: true, action: 'rebuilt' });
+        const written = state.stores.settings[KEY_EXTERNAL_KEYS];
+        expect(Object.keys(written).sort()).toEqual(['otherScript', 'pageScript']);
+        expect(written.otherScript.prefixes).toEqual({ otherPrefs_: 100 });
+        expect(await ensureExternalKeysLoaded()).toBe(true);
+        expect(await registeredSyncKeys()).toEqual({ otherScript: ['otherPrefs_'], pageScript: ['pagePrefs_'] });
+    });
+
+    test('a gist that carries no registry yields this page registrations alone', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+        addExternalKeyPrefixes('pageScript', ['pagePrefs_'], { notify: false });
+
+        const result = await rebuildExternalKeys(deps(gistOf({ settings: {} })));
+
+        expect(result.ok).toBe(true);
+        expect(Object.keys(state.stores.settings[KEY_EXTERNAL_KEYS])).toEqual(['pageScript']);
+    });
+
+    test('a gist that cannot be read writes nothing, so another script keys are not dropped', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+        const failing = deps(null, {
+            readGist: async () => {
+                throw new GistError('offline', 'offline');
+            },
+        });
+
+        const result = await rebuildExternalKeys(failing);
+
+        expect(result).toMatchObject({ ok: false, reason: 'gist-unreadable' });
+        expect(state.puts).toEqual([]);
+        expect(state.damaged.has(id('settings', KEY_EXTERNAL_KEYS))).toBe(true);
+    });
+
+    test.each([
+        ['an unparseable gist', { payload: '{nope' }],
+        ['a newer-format gist', { payload: JSON.stringify({ formatVersion: 99, stores: {} }) }],
+        ['a gist whose registry is not an object', gistOf({ settings: {} }, { externalKeys: [1] })],
+    ])('%s writes nothing', async (_name, remote) => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+
+        const result = await rebuildExternalKeys(deps(remote));
+
+        expect(result).toMatchObject({ ok: false, reason: 'gist-unreadable' });
+        expect(state.puts).toEqual([]);
+    });
+
+    test('sync off, other-server gist and no gist write nothing either', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+
+        expect((await rebuildExternalKeys(deps(gistOf({}), { configured: false }))).reason).toBe('not-linked');
+        expect(
+            (
+                await rebuildExternalKeys(
+                    deps(null, {
+                        readGist: async () => {
+                            throw new GistError('wrong-server', 'x');
+                        },
+                    })
+                )
+            ).reason
+        ).toBe('other-server');
+        expect((await rebuildExternalKeys(deps(null, { readGist: async () => null }))).reason).toBe('no-gist');
+        expect(state.puts).toEqual([]);
+    });
+
+    test('a registry that became readable again is not written over', async () => {
+        state.stores.settings[KEY_EXTERNAL_KEYS] = { kept: { prefixes: { keptPrefix_: 1 }, removed: {} } };
+
+        const result = await rebuildExternalKeys(deps(gistOf({ settings: {} }, { externalKeys: REGISTRY })));
+
+        expect(result).toMatchObject({ ok: false, reason: 'not-damaged' });
+        expect(Object.keys(state.stores.settings[KEY_EXTERNAL_KEYS])).toEqual(['kept']);
+    });
+
+    test('a write queued in this tab leaves the damaged record as it is', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+        state.queued.add(id('settings', KEY_EXTERNAL_KEYS));
+
+        const result = await rebuildExternalKeys(deps(gistOf({ settings: {} }, { externalKeys: REGISTRY })));
+
+        expect(result).toMatchObject({ ok: false, reason: 'queued-write' });
+        expect(state.stores.settings[KEY_EXTERNAL_KEYS]).toBe('garbage');
+    });
+});
+
+describe('the sync error while the registry is damaged', () => {
+    test('names the Diagnostics action, and carries the once-a-session damaged notice', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+
+        const error = await buildPayloadJSON('settings').catch((caught) => caught);
+
+        expect(error).toBeInstanceOf(GistError);
+        expect(error.kind).toBe('store-unreadable');
+        expect(error.notice).toBe('store-unreadable:damaged');
+        expect(error.actionable).toBe(true);
+        expect(error.message).toMatch(/Rebuild from the gist/);
+        expect(error.message).not.toMatch(/reload the page/i);
+    });
+
+    test('an unreadable registry that is not damaged keeps the old retry advice', async () => {
+        const storage = (await import('../../core/storage.js')).default;
+        const real = storage.tryGet;
+        storage.tryGet = async () => null;
+        try {
+            const error = await buildPayloadJSON('settings').catch((caught) => caught);
+            expect(error.kind).toBe('storage');
+            expect(error.message).toMatch(/reload the page/i);
+        } finally {
+            storage.tryGet = real;
+        }
+    });
+});

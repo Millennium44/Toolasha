@@ -313,6 +313,63 @@ describe('clearing and rewriting a damaged record (pre-PR review)', () => {
         expect(fake.data.size).toBe(121);
     });
 
+    test('putIfDamaged writes over a damaged record, leaves others alone and forgets the flag', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg', 'other'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        await storage.tryGet('other', 'settings');
+        expect(storage.damagedRecords()).toHaveLength(2);
+
+        expect(await storage.putIfDamaged('reg', 'settings', { keys: ['a'] })).toEqual({ written: true });
+
+        expect(fake.data.get('reg')).toEqual({ keys: ['a'] });
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['other']);
+        expect(fake.damaged.has('other')).toBe(true);
+    });
+
+    test('putIfDamaged refuses a record that is readable again and leaves its value', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        fake.damaged.delete('reg');
+        fake.data.set('reg', { keys: ['good'] });
+
+        expect(await storage.putIfDamaged('reg', 'settings', { keys: [] })).toEqual({
+            written: false,
+            reason: 'readable',
+        });
+
+        expect(fake.data.get('reg')).toEqual({ keys: ['good'] });
+        expect(storage.damagedRecords()).toEqual([]);
+    });
+
+    test('putIfDamaged refuses a missing key and does not create it', async () => {
+        const fake = fakeDb(liveLikeData());
+        storage.db = fake.db;
+
+        expect(await storage.putIfDamaged('nope', 'settings', { a: 1 })).toEqual({
+            written: false,
+            reason: 'missing',
+        });
+
+        expect(fake.data.has('nope')).toBe(false);
+    });
+
+    test('putIfDamaged refuses while a write for the key is queued in this tab', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        storage.pendingWrites.set('settings:reg', { value: { keys: ['q'] }, storeName: 'settings', resolvers: [] });
+        try {
+            expect(await storage.putIfDamaged('reg', 'settings', { keys: [] })).toEqual({
+                written: false,
+                reason: 'queued-write',
+            });
+            expect(fake.damaged.has('reg')).toBe(true);
+        } finally {
+            storage.pendingWrites.delete('settings:reg');
+        }
+    });
+
     test("two tabs list it, one clears and the chat rewrites it: the other tab's clear deletes nothing", async () => {
         const fake = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] });
         storage.db = fake.db;
