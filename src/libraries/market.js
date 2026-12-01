@@ -30,6 +30,7 @@ import listingRefreshNavigator from '../features/market/listing-refresh-navigato
 import listingNextNavigator from '../features/market/listing-next-navigator.js';
 import marketItemHop from '../features/market/market-item-hop.js';
 import refinedVersionToggle from '../features/market/refined-version-toggle.js';
+import marketNavShortLabels from '../features/market/market-nav-short-labels.js';
 import marketPricingControls from '../features/market/market-pricing-controls.js';
 import bulkSellAssistant from '../features/market/bulk-sell-assistant.js';
 import listingMarkers from '../features/market/listing-markers.js';
@@ -151,6 +152,7 @@ toolashaRoot.Market = {
     listingNextNavigator,
     marketItemHop,
     refinedVersionToggle,
+    marketNavShortLabels,
     marketPricingControls,
     bulkSellAssistant,
     listingMarkers,

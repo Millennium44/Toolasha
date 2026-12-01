@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shorter marketplace nav buttons
+
+The game's View All Items and View All Enhancement Levels buttons show as All Items and All Levels, so the nav row fits on one line; hover for the full wording. Display only, English client only, and it can be turned off in Settings.
+
 ### Market pin keeps up with the item icon
 
 The 📌 beside the marketplace item icon moves with it straight away when the page scrolls, resizes or shifts, instead of trailing behind for up to a second.

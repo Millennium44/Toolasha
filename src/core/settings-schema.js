@@ -2117,6 +2117,13 @@ export const settingsGroups = {
                 default: true,
                 help: "Adds a button before Refresh that opens the other version of refined gear (a refined item's regular version, or a regular item's refined one) at the same enhancement level. On the all-levels view it opens the +0 book.",
             },
+            market_navShortLabels: {
+                id: 'market_navShortLabels',
+                label: 'Market: Shorter View All buttons',
+                type: 'checkbox',
+                default: true,
+                help: "Shows the game's View All Items and View All Enhancement Levels buttons as All Items and All Levels, so the marketplace nav row fits on one line. Display only: the buttons and their hover keep the full wording. English client only.",
+            },
             market_collectableListingsToTop: {
                 id: 'market_collectableListingsToTop',
                 needsPrices: true,

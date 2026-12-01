@@ -308,6 +308,13 @@ class Config {
                 description: 'View Refined / Regular Version button in the marketplace nav row',
                 settingKey: 'market_refinedVersionToggle',
             },
+            marketNavShortLabels: {
+                enabled: false,
+                name: 'Market Nav Short Labels',
+                category: 'Market',
+                description: 'Shorter View All Items / View All Enhancement Levels labels in the marketplace nav row',
+                settingKey: 'market_navShortLabels',
+            },
             marketPricingControls: {
                 enabled: false,
                 name: 'Market Pricing Controls',

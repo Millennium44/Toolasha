@@ -1089,6 +1089,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'marketNavShortLabels',
+            name: 'Market Nav Short Labels',
+            category: 'Market',
+            module: Market.marketNavShortLabels,
+            async: false,
+            setting: 'market_navShortLabels',
+            liveStop: true,
+        },
+        {
             key: 'marketPricingControls',
             name: 'Market Pricing Controls',
             category: 'Market',
