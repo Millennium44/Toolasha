@@ -491,6 +491,16 @@ export function combatStatsCalculator() {
 }
 
 /**
+ * Whether the combat bundle nets its income of sale tax (the Combat Profit panel's Tax toggle). Read
+ * through the bridge because the choice lives in that bundle's copy of the module.
+ * @returns {boolean|null} The choice, or null when the combat bundle is absent
+ */
+export function combatSalesTaxNetted() {
+    const read = toolashaRoot()?.Combat?.salesTaxView?.salesTaxNetted;
+    return typeof read === 'function' ? Boolean(read()) : null;
+}
+
+/**
  * The gear-target writer on the market bundle's savings row — the copy whose
  * in-memory list the visible panel and the savings-goal alerts read. A
  * bundle-local `watchTarget` writes into a copy those never hear about, and

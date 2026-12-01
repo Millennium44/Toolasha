@@ -103,6 +103,10 @@ vi.mock('../../core/config.js', () => ({
         onSettingChange: (key, callback) => {
             (settingChangeCallbacks[key] ||= []).push(callback);
         },
+        onAnySettingChange: (callback) => {
+            (settingChangeCallbacks['*'] ||= []).push(callback);
+            return () => {};
+        },
         offSettingChange: (key, callback) => {
             if (!settingChangeCallbacks[key]) return;
             settingChangeCallbacks[key] = settingChangeCallbacks[key].filter((cb) => cb !== callback);
@@ -1085,6 +1089,22 @@ describe('the combat income is priced once, not once per part of the tile', () =
         daily = 10_000_000;
         (game.gameListeners.items_updated || []).forEach((handler) => handler({}));
         expect(incomePerDay()).toBe(10_000_000);
+    });
+
+    test('a setting no feed reports (key pricing mode, drop-luck adjustment) prices it again', () => {
+        draw();
+        daily = 44_000_000;
+        (settingChangeCallbacks['*'] || []).forEach((handler) => handler('profitCalc_keyPricingMode', 'bid'));
+        expect(incomePerDay()).toBe(44_000_000);
+    });
+
+    test('the Combat Profit Tax toggle prices it again', () => {
+        let netted = false;
+        window.Toolasha.Combat.salesTaxView = { salesTaxNetted: () => netted };
+        draw();
+        daily = 33_000_000;
+        netted = true;
+        expect(incomePerDay()).toBe(33_000_000);
     });
 
     test('openable loot repriced by the expected-value calculator prices it again', () => {

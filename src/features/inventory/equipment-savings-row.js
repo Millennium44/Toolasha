@@ -111,6 +111,7 @@ import { roomSkill } from '../../utils/room-skills.js';
 import {
     combatStatsDataCollector,
     combatStatsCalculator,
+    combatSalesTaxNetted,
     marketOrderTotals,
     enhancementCalculator,
     craftingPlanCalculator,
@@ -315,6 +316,12 @@ let combatIncomeCache = null;
 // Every figure on the tile is a price or a difference of prices, so a new feed
 // is a new tile
 marketAPI.on(() => {
+    gameRevision++;
+});
+
+// The run's income also follows settings no feed or game event reports (the key pricing mode, the
+// drop-luck profit adjustment, pricing modes): any setting change is a new tile. Settings change rarely.
+config.onAnySettingChange?.(() => {
     gameRevision++;
 });
 
@@ -1271,14 +1278,23 @@ function combatIncomePerDay() {
     // between market snapshots: the run (a new snapshot object per battle), its duration, the book side, and
     // every price input, which `gameRevision` and `pricingStamp` already stand for in the tile's `version()`.
     // The minute-bucket redraw, which changes none of them, used to pay it again
-    const key = { data, seconds, noSell: state.noSell, revision: gameRevision, pricing: pricingStamp() };
+    // The Combat Profit panel's Tax toggle is not a setting; its choice is read here
+    const key = {
+        data,
+        seconds,
+        noSell: state.noSell,
+        revision: gameRevision,
+        pricing: pricingStamp(),
+        tax: combatSalesTaxNetted(),
+    };
     if (
         combatIncomeCache &&
         combatIncomeCache.data === key.data &&
         combatIncomeCache.seconds === key.seconds &&
         combatIncomeCache.noSell === key.noSell &&
         combatIncomeCache.revision === key.revision &&
-        combatIncomeCache.pricing === key.pricing
+        combatIncomeCache.pricing === key.pricing &&
+        combatIncomeCache.tax === key.tax
     ) {
         return combatIncomeCache.value;
     }
