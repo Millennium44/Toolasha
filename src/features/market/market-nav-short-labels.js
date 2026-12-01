@@ -48,7 +48,8 @@ class MarketNavShortLabels {
         this.watcher = null;
         /** Watches the nav row's own text, since React rewrites a reused button's label in place */
         this.rowObserver = null;
-        this.watchedRow = null;
+        /** The nav rows the observer is on: the popout marketplace can sit over the full one, so two */
+        this.watchedRows = [];
     }
 
     /**
@@ -78,7 +79,7 @@ class MarketNavShortLabels {
     _update() {
         if (!this.isInitialized) return;
         const containers = document.querySelectorAll(NAV_CONTAINER_SEL);
-        this._watchRow(containers[0] || null);
+        this._watchRows(Array.from(containers));
         for (const container of containers) {
             for (const button of container.querySelectorAll('button')) {
                 if (button.id.startsWith('mwi-')) continue;
@@ -102,18 +103,21 @@ class MarketNavShortLabels {
     }
 
     /**
-     * Follow text changes inside the nav row. Switching between a single-level book and the
-     * all-levels view can make React reuse a button and only rewrite its text, which no
-     * childList watch on the body reports; a stale mark would then show "All Levels" on Refresh.
-     * @param {Element|null} row - The nav row on screen, or null when there is none
+     * Follow text changes inside every nav row. Switching between a single-level book and the
+     * all-levels view can make React reuse a button and only rewrite its text, which no childList
+     * watch on the body reports; a stale mark would then show "All Levels" on Refresh. The popout
+     * marketplace can open over a full one left mounted beneath it, and both rows are marked.
+     * @param {Element[]} rows - Every nav row in the page
      */
-    _watchRow(row) {
-        if (this.watchedRow === row) return;
+    _watchRows(rows) {
+        if (rows.length === this.watchedRows.length && rows.every((row, i) => row === this.watchedRows[i])) return;
         this.rowObserver?.disconnect();
-        this.watchedRow = row;
-        if (!row) return;
+        this.watchedRows = rows;
+        if (!rows.length) return;
         if (!this.rowObserver) this.rowObserver = new MutationObserver(() => this._update());
-        this.rowObserver.observe(row, { characterData: true, childList: true, subtree: true });
+        for (const row of rows) {
+            this.rowObserver.observe(row, { characterData: true, childList: true, subtree: true });
+        }
     }
 
     /**
@@ -126,7 +130,7 @@ class MarketNavShortLabels {
             this.watcher = null;
             this.rowObserver?.disconnect();
             this.rowObserver = null;
-            this.watchedRow = null;
+            this.watchedRows = [];
             removeStyles(SHORT_LABELS_STYLE_ID);
             document.querySelectorAll(`button[${SHORT_LABEL_ATTR}]`).forEach(unmark);
         } catch (error) {

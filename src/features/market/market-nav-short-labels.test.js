@@ -77,6 +77,25 @@ describe('market nav short labels', () => {
         expect(short('native-0')).toBe('All Items');
     });
 
+    test('a reused button is unmarked in every row, with the popout over the full marketplace', async () => {
+        document.body.innerHTML = `
+            <div class="MarketplacePanel_marketNavButtonContainer__full">
+                <button id="full-items">View All Items</button><button id="full-levels">View All Enhancement Levels</button>
+            </div>
+            <div class="MarketplacePanel_marketNavButtonContainer__popout">
+                <button id="pop-items">View All Items</button><button id="pop-levels">View All Enhancement Levels</button>
+            </div>
+        `;
+        shortLabels.initialize();
+        expect(short('pop-levels')).toBe('All Levels');
+
+        document.getElementById('pop-levels').firstChild.nodeValue = 'Refresh';
+        await flush();
+
+        expect(short('pop-levels')).toBeNull();
+        expect(short('full-levels')).toBe('All Levels');
+    });
+
     test('a row drawn after start-up is marked', async () => {
         document.body.innerHTML = '<div id="page"></div>';
         shortLabels.initialize();
