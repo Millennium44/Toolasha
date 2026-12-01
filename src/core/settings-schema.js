@@ -2477,7 +2477,7 @@ export const settingsGroups = {
                 label: 'Market: Show enhance-to-sell Profit/h on enhanced order books',
                 type: 'checkbox',
                 default: true,
-                help: "On the order book of an enhanced (+1 and up) item, adds a Profit/h column to sell listings: profit per hour of enhancing the base item to that level yourself and selling at that row's ask after tax. Uses your own enhancing stats and the cheapest protection strategy; hover for the breakdown.",
+                help: "On the order book of an enhanced (+1 and up) item, adds a Profit/h column to sell and buy listings: profit per hour of enhancing the base item yourself and selling at that row's price after tax, on the route with the best rate at that price. Hover for the breakdown.",
             },
         },
     },

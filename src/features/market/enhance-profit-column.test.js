@@ -5,7 +5,7 @@ const world = vi.hoisted(() => ({
     settings: { market_enhanceProfitPerHour: true, ironCow_enabled: false },
     settingCallbacks: {},
     itemDetails: { '/items/iron_sword': { enhancementCosts: [{ itemHrid: '/items/iron_bar', count: 1 }] } },
-    path: null,
+    routes: null,
     ironCowCharacter: false,
     stamp: 'ask|ask|||buy||0',
 }));
@@ -32,7 +32,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
 vi.mock('../../api/marketplace.js', () => ({ default: { on: vi.fn(), off: vi.fn() } }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
-    calculateEnhancementPath: vi.fn(() => world.path),
+    enhancementRouteCandidates: vi.fn(() => world.routes),
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({
     getEnhancingParams: () => ({ enhancingLevel: 100, houseLevel: 4, toolBonus: 10, speedBonus: 20, teas: {} }),
@@ -43,26 +43,45 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => w
 const {
     default: column,
     computeProfitPerHour,
-    buildLevelQuote,
+    buildLevelCandidates,
+    pickRoute,
     ENHANCE_PROFIT_SETTING,
 } = await import('./enhance-profit-column.js');
-const { calculateEnhancementPath } = await import('../enhancement/tooltip-enhancement.js');
+const { enhancementRouteCandidates } = await import('../enhancement/tooltip-enhancement.js');
 const { default: dataManager } = await import('../../core/data-manager.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
+const { formatKMB } = await import('../../utils/formatters.js');
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** A finished 3-hour, 10M path with 120 attempts and 15 protections */
-function pathFixture() {
+/** One priced route, as enhancementRouteCandidates returns it */
+function route(overrides = {}) {
+    const hours = overrides.hours ?? 3;
     return {
-        pricesPartial: false,
-        optimalStrategy: {
-            totalCost: 10_000_000,
-            totalTime: 3 * 3600,
-            expectedAttempts: 120,
-            protectionCount: 15,
-        },
+        kind: 'protection',
+        totalCost: 10_000_000,
+        totalTime: hours * 3600,
+        hours,
+        attempts: 120,
+        protections: 15,
+        protectionItemHrid: '/items/mirror_of_protection',
+        protectFrom: 5,
+        mirrors: 0,
+        mirrorFromLevel: null,
+        expectedXp: 30_000,
+        ...overrides,
     };
+}
+
+/** A finished 3-hour, 10M route with 120 attempts and 15 protections */
+function routesFixture(candidates = [route()]) {
+    return { pricesPartial: false, candidates };
+}
+
+/** The Profit/h figure a cell shows for a price on a route, formatted the way the cell does */
+function figure(price, candidate) {
+    const profit = price * (1 - MARKET_TAX) - candidate.totalCost;
+    return formatKMB(profit / candidate.hours, 2);
 }
 
 /**
@@ -126,9 +145,12 @@ function buildMarket({
     return { container, sellTable, buyTable };
 }
 
-function feedBook(itemHrid, level, askPrices) {
+function feedBook(itemHrid, level, askPrices, bidPrices = []) {
     const orderBooks = [];
-    orderBooks[level] = { asks: askPrices.map((price, i) => ({ price, quantity: 1, listingId: i })), bids: [] };
+    orderBooks[level] = {
+        asks: askPrices.map((price, i) => ({ price, quantity: 1, listingId: i })),
+        bids: bidPrices.map((price, i) => ({ price, quantity: 1, listingId: 100 + i })),
+    };
     const handler = dataManager.on.mock.calls.find(([event]) => event === 'market_item_order_books_updated')[1];
     handler({ marketItemOrderBooks: { itemHrid, orderBooks } });
 }
@@ -138,9 +160,9 @@ beforeEach(() => {
     world.settings.ironCow_enabled = false;
     world.ironCowCharacter = false;
     world.stamp = 'ask|ask|||buy||0';
-    world.path = pathFixture();
+    world.routes = routesFixture();
     dataManager.on.mockClear();
-    calculateEnhancementPath.mockClear();
+    enhancementRouteCandidates.mockClear();
     vi.useFakeTimers();
     column.initialize();
 });
@@ -153,7 +175,7 @@ afterEach(() => {
 
 describe('computeProfitPerHour', () => {
     test('revenue after tax minus cost, over hours', () => {
-        const result = computeProfitPerHour({ askPrice: 25_000_000, cost: 10_000_000, hours: 3 });
+        const result = computeProfitPerHour({ price: 25_000_000, cost: 10_000_000, hours: 3 });
         const revenue = 25_000_000 * (1 - MARKET_TAX);
         expect(result.revenue).toBeCloseTo(revenue);
         expect(result.profit).toBeCloseTo(revenue - 10_000_000);
@@ -161,37 +183,99 @@ describe('computeProfitPerHour', () => {
     });
 
     test('a loss is negative', () => {
-        const result = computeProfitPerHour({ askPrice: 5_000_000, cost: 10_000_000, hours: 2, afterTax: (p) => p });
+        const result = computeProfitPerHour({ price: 5_000_000, cost: 10_000_000, hours: 2, afterTax: (p) => p });
         expect(result.profitPerHour).toBe(-2_500_000);
     });
 
     test('no rate without a price, a cost or time', () => {
-        expect(computeProfitPerHour({ askPrice: 0, cost: 1, hours: 1 })).toBeNull();
-        expect(computeProfitPerHour({ askPrice: 1, cost: Infinity, hours: 1 })).toBeNull();
-        expect(computeProfitPerHour({ askPrice: 1, cost: 1, hours: 0 })).toBeNull();
+        expect(computeProfitPerHour({ price: 0, cost: 1, hours: 1 })).toBeNull();
+        expect(computeProfitPerHour({ price: 1, cost: Infinity, hours: 1 })).toBeNull();
+        expect(computeProfitPerHour({ price: 1, cost: 1, hours: 0 })).toBeNull();
     });
 });
 
-describe('buildLevelQuote', () => {
-    test('reads cost, hours, attempts and protections off the optimal strategy', () => {
-        const quote = buildLevelQuote('/items/iron_sword', 5, {}, () => pathFixture());
-        expect(quote).toEqual({ ok: true, cost: 10_000_000, hours: 3, attempts: 120, protections: 15, mirrors: 0 });
+describe('buildLevelCandidates', () => {
+    test('keeps every priced route', () => {
+        const routes = [route(), route({ totalCost: 12_000_000, hours: 2 })];
+        const quote = buildLevelCandidates('/items/iron_sword', 5, {}, () => routesFixture(routes));
+        expect(quote).toEqual({ ok: true, candidates: routes });
     });
 
     test('an unpriced input is not a quote', () => {
-        const quote = buildLevelQuote('/items/iron_sword', 5, {}, () => ({ ...pathFixture(), pricesPartial: true }));
+        const quote = buildLevelCandidates('/items/iron_sword', 5, {}, () => ({ candidates: [], pricesPartial: true }));
         expect(quote.ok).toBe(false);
         expect(quote.reason).toMatch(/no market price/);
     });
 
-    test('no path is not a quote', () => {
-        expect(buildLevelQuote('/items/iron_sword', 5, {}, () => null).ok).toBe(false);
+    test('no path, or no route left after leaving the unpriced ones out, is not a quote', () => {
+        expect(buildLevelCandidates('/items/iron_sword', 5, {}, () => null).ok).toBe(false);
+        const none = buildLevelCandidates('/items/iron_sword', 5, {}, () => routesFixture([]));
+        expect(none.ok).toBe(false);
+        expect(none.reason).toMatch(/fully priced/);
+    });
+
+    test('a route with no time or an unusable cost is dropped, not shown as free', () => {
+        const quote = buildLevelCandidates('/items/iron_sword', 5, {}, () =>
+            routesFixture([route({ totalCost: 0 }), route({ hours: 0 }), route({ totalCost: NaN }), route()])
+        );
+        expect(quote.ok && quote.candidates).toHaveLength(1);
+    });
+
+    test('a thrown calculation or unknown stats is not a quote', () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        expect(
+            buildLevelCandidates('/items/iron_sword', 5, {}, () => {
+                throw new Error('boom');
+            }).ok
+        ).toBe(false);
+        expect(buildLevelCandidates('/items/iron_sword', 5, null).ok).toBe(false);
+        error.mockRestore();
+    });
+});
+
+describe('pickRoute', () => {
+    const cheapSlow = route({ totalCost: 10_000_000, hours: 10, protectFrom: 0 });
+    const dearFast = route({ totalCost: 14_000_000, hours: 2, protectFrom: 8 });
+
+    test('a dearer but faster route wins at a high price, the cheapest at a low one', () => {
+        // At 30M both make money: cheap-slow 18.4M/10h = 1.84M/h, dear-fast 15M/2h = 7.5M/h
+        expect(pickRoute([cheapSlow, dearFast], 30_000_000).route).toBe(dearFast);
+        // At 15M the dear route loses money; the cheap one earns 0.44M over 10h
+        const low = pickRoute([cheapSlow, dearFast], 15_000_000);
+        expect(low.route).toBe(cheapSlow);
+        expect(low.result.profit).toBeGreaterThan(0);
+    });
+
+    test('when no route makes money the cheapest is shown, never the slowest', () => {
+        const slowest = route({ totalCost: 20_000_000, hours: 40 });
+        // 5M after tax is below every cost: the least loss is the cheapest, not the one with the
+        // smallest loss per hour (the slow one would look best by that measure)
+        const picked = pickRoute([slowest, dearFast, cheapSlow], 5_000_000);
+        expect(picked.route).toBe(cheapSlow);
+        expect(picked.result.profit).toBeLessThan(0);
+        expect(pickRoute([slowest, dearFast], 5_000_000).route).toBe(dearFast);
+    });
+
+    test('equal cost prefers the faster route', () => {
+        const a = route({ totalCost: 10_000_000, hours: 5 });
+        const b = route({ totalCost: 10_000_000, hours: 4 });
+        expect(pickRoute([a, b], 1_000_000).route).toBe(b);
+    });
+
+    test('tax is applied once to the price', () => {
+        const picked = pickRoute([route()], 25_000_000);
+        expect(picked.result.revenue).toBeCloseTo(25_000_000 * (1 - MARKET_TAX));
+    });
+
+    test('no usable price or no routes gives nothing', () => {
+        expect(pickRoute([route()], 0)).toBeNull();
+        expect(pickRoute([], 1_000_000)).toBeNull();
     });
 });
 
 describe('the order-book column', () => {
-    test('adds Profit/h after the price column of the sell table only, one value per ask', () => {
-        const { container, sellTable, buyTable } = buildMarket({ askRows: 3 });
+    test('adds Profit/h after the price column of the sell table, one value per ask', () => {
+        const { container, sellTable } = buildMarket({ askRows: 3 });
         feedBook('/items/iron_sword', 5, [25_000_000, 26_000_000, 27_000_000]);
         column.processContainer(container);
 
@@ -205,18 +289,17 @@ describe('the order-book column', () => {
         expect(cells[0].title).toMatch(/Revenue after tax/);
         expect(cells[0].title).toMatch(/Expected protections: 15/);
         expect(cells[0].title).toMatch(/Expected time: 3h 00m 00s/);
-        expect(buyTable.querySelector('.mwi-enh-profit-header, .mwi-enh-profit-cell')).toBeNull();
     });
 
     test('a changed pricing mode or custom price recomputes the held quote', () => {
         feedBook('/items/iron_sword', 5, [25_000_000]);
         column.getQuote('/items/iron_sword', 5);
         column.getQuote('/items/iron_sword', 5);
-        expect(calculateEnhancementPath).toHaveBeenCalledTimes(1);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(1);
         // Nothing the market feed announces: the player switched the profit pricing mode
         world.stamp = 'bid|ask|||buy||0';
         column.getQuote('/items/iron_sword', 5);
-        expect(calculateEnhancementPath).toHaveBeenCalledTimes(2);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(2);
     });
 
     test('drawing twice does not duplicate the column', () => {
@@ -245,7 +328,7 @@ describe('the order-book column', () => {
         feedBook('/items/iron_sword', 0, [1_000_000, 1_100_000, 1_200_000]);
         column.processContainer(container);
         expect(sellTable.querySelector('.mwi-enh-profit-header')).toBeNull();
-        expect(calculateEnhancementPath).not.toHaveBeenCalled();
+        expect(enhancementRouteCandidates).not.toHaveBeenCalled();
     });
 
     test('a non-enhanceable item gets no column', () => {
@@ -256,7 +339,7 @@ describe('the order-book column', () => {
     });
 
     test('unpriced inputs show a dash with the reason', () => {
-        world.path = { ...pathFixture(), pricesPartial: true };
+        world.routes = { candidates: [], pricesPartial: true };
         const { container, sellTable } = buildMarket();
         feedBook('/items/iron_sword', 5, [25_000_000, 26_000_000, 27_000_000]);
         column.processContainer(container);
@@ -275,7 +358,7 @@ describe('the order-book column', () => {
         column.processContainer(container);
         column.processContainer(container);
         column.repaint();
-        expect(calculateEnhancementPath).toHaveBeenCalledTimes(1);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(1);
     });
 
     test('setting off: no column', () => {
@@ -307,10 +390,7 @@ describe('the order-book column', () => {
     });
 
     test('a fast enhance reads its time in seconds, not 0.00 h', () => {
-        world.path = {
-            pricesPartial: false,
-            optimalStrategy: { totalCost: 50_000, totalTime: 42, expectedAttempts: 3, protectionCount: 0 },
-        };
+        world.routes = routesFixture([route({ totalCost: 50_000, hours: 42 / 3600, attempts: 3, protections: 0 })]);
         const { container, sellTable } = buildMarket({ level: 1, askRows: 1 });
         feedBook('/items/iron_sword', 1, [100_000]);
         column.processContainer(container);
@@ -335,6 +415,242 @@ describe('the order-book column', () => {
         const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.textContent);
         expect(headers.indexOf('Profit/h')).toBeLessThan(headers.indexOf('~Age'));
         expect(headers.at(-1)).toBe('~Age');
+    });
+});
+
+describe('both sides of the book and the route per price', () => {
+    const cheapSlow = () =>
+        route({ totalCost: 10_000_000, hours: 10, protectFrom: 0, protections: 0, expectedXp: 50_000 });
+    const dearFast = () => route({ totalCost: 14_000_000, hours: 2, protectFrom: 8, expectedXp: 20_000 });
+    const cellsOf = (table) => [...table.querySelectorAll('.mwi-enh-profit-cell')];
+
+    test('the buy table gets the column too, one value per bid after tax, matched by position', () => {
+        const { container, buyTable } = buildMarket({ askRows: 1, buyRows: 3 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [24_000_000, 22_000_000, 20_000_000]);
+        column.processContainer(container);
+
+        const headers = [...buyTable.querySelectorAll('thead th')].map((th) => th.textContent);
+        expect(headers).toEqual(['Quantity', 'Price', 'Profit/h', '']);
+        const cells = cellsOf(buyTable);
+        expect(cells.map((c) => c.textContent)).toEqual(
+            [24_000_000, 22_000_000, 20_000_000].map((price) => figure(price, route()))
+        );
+        expect(cells[0].title).toMatch(/Revenue after tax: 23,040,000/);
+    });
+
+    test('a row is priced from its own side: bids on the buy table, asks on the sell table', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [20_000_000]);
+        column.processContainer(container);
+        expect(cellsOf(sellTable)[0].textContent).toBe(figure(30_000_000, route()));
+        expect(cellsOf(buyTable)[0].textContent).toBe(figure(20_000_000, route()));
+    });
+
+    test('several rows at one price each show the same figure', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 3, buyRows: 3 });
+        feedBook('/items/iron_sword', 5, [25_000_000, 25_000_000, 25_000_000], [18_000_000, 18_000_000, 17_000_000]);
+        column.processContainer(container);
+        const asks = cellsOf(sellTable).map((c) => c.textContent);
+        expect(new Set(asks).size).toBe(1);
+        const bids = cellsOf(buyTable).map((c) => c.textContent);
+        expect(bids[0]).toBe(bids[1]);
+        expect(bids[2]).not.toBe(bids[1]);
+    });
+
+    test('the separator row on the buy table does not steal the next bid', () => {
+        const { container, buyTable } = buildMarket({ askRows: 1, buyRows: 2, separatorAt: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [24_000_000, 12_000_000]);
+        column.processContainer(container);
+        const cells = cellsOf(buyTable);
+        expect(cells).toHaveLength(3);
+        expect(cells[1].textContent).toBe('');
+        expect(cells[2].textContent).toBe(figure(12_000_000, route()));
+    });
+
+    test('an empty bid table still gets its header, and an empty ask table does too', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 0, buyRows: 0 });
+        feedBook('/items/iron_sword', 5, [], []);
+        column.processContainer(container);
+        for (const table of [sellTable, buyTable]) {
+            expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual([
+                'Quantity',
+                'Price',
+                'Profit/h',
+                '',
+            ]);
+            expect(cellsOf(table)).toHaveLength(0);
+        }
+    });
+
+    test('an empty bid table with asks drawn leaves the asks alone', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 2, buyRows: 0 });
+        feedBook('/items/iron_sword', 5, [25_000_000, 26_000_000], []);
+        column.processContainer(container);
+        expect(cellsOf(sellTable)).toHaveLength(2);
+        expect(cellsOf(buyTable)).toHaveLength(0);
+    });
+
+    test('each row takes the route with the best rate at its own price', () => {
+        world.routes = routesFixture([cheapSlow(), dearFast()]);
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 2, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000, 15_000_000], [30_000_000]);
+        column.processContainer(container);
+        const [high, low] = cellsOf(sellTable);
+        // Dear-fast at the high price, cheap-slow at the low one
+        expect(high.textContent).toBe(figure(30_000_000, dearFast()));
+        expect(high.title).toMatch(/Protect from: \+8/);
+        expect(low.textContent).toBe(figure(15_000_000, cheapSlow()));
+        expect(low.title).toMatch(/Protect from: never/);
+        // The same price on the other side takes the same route
+        expect(cellsOf(buyTable)[0].textContent).toBe(high.textContent);
+    });
+
+    test('a row nothing makes money at shows the cheapest route, a loss', () => {
+        world.routes = routesFixture([route({ totalCost: 20_000_000, hours: 40 }), dearFast(), cheapSlow()]);
+        const { container, buyTable } = buildMarket({ askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [5_000_000]);
+        column.processContainer(container);
+        const cell = cellsOf(buyTable)[0];
+        expect(cell.textContent).toBe(figure(5_000_000, cheapSlow()));
+        expect(cell.textContent.startsWith('-')).toBe(true);
+        expect(cell.title).toMatch(/Protect from: never/);
+        expect(cell.style.color).toBeTruthy();
+    });
+
+    test('the mirror route and a protection route trade places as the price rises', () => {
+        const mirror = route({
+            kind: 'mirror',
+            totalCost: 8_000_000,
+            hours: 12,
+            protectFrom: null,
+            mirrors: 2.5,
+            mirrorFromLevel: 3,
+            protections: 4,
+        });
+        world.routes = routesFixture([dearFast(), mirror]);
+        const { container, sellTable } = buildMarket({ askRows: 2, buyRows: 0 });
+        feedBook('/items/iron_sword', 5, [40_000_000, 10_000_000]);
+        column.processContainer(container);
+        const [high, low] = cellsOf(sellTable);
+        expect(high.title).toMatch(/Protect from: \+8/);
+        expect(high.title).not.toMatch(/Mirror/);
+        expect(low.textContent).toBe(figure(10_000_000, mirror));
+        expect(low.title).toMatch(/Philosopher's Mirrors: 2.5/);
+        expect(low.title).toMatch(/Mirror from: \+3/);
+    });
+
+    test('the tooltip adds exp/h of the chosen route, from that route', () => {
+        world.routes = routesFixture([cheapSlow(), dearFast()]);
+        const { container, sellTable } = buildMarket({ askRows: 2, buyRows: 0 });
+        feedBook('/items/iron_sword', 5, [30_000_000, 15_000_000]);
+        column.processContainer(container);
+        const [high, low] = cellsOf(sellTable);
+        // dear-fast 20,000 exp over 2 h, cheap-slow 50,000 over 10 h
+        expect(high.title).toMatch(/Exp\/h: 10\.00K/);
+        expect(low.title).toMatch(/Exp\/h: 5\.00K/);
+    });
+
+    test('a route with no exp figure leaves the exp line out', () => {
+        world.routes = routesFixture([route({ expectedXp: null })]);
+        const { container, sellTable } = buildMarket({ askRows: 1, buyRows: 0 });
+        feedBook('/items/iron_sword', 5, [30_000_000]);
+        column.processContainer(container);
+        expect(cellsOf(sellTable)[0].title).not.toMatch(/Exp\/h/);
+    });
+
+    test('unpriced inputs dash both sides with the reason', () => {
+        world.routes = { candidates: [], pricesPartial: true };
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1, buyRows: 2 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [20_000_000, 19_000_000]);
+        column.processContainer(container);
+        expect(cellsOf(sellTable).map((c) => c.textContent)).toEqual(['—']);
+        expect(cellsOf(buyTable).map((c) => c.textContent)).toEqual(['—', '—']);
+        expect(cellsOf(buyTable)[0].title).toMatch(/no market price/);
+    });
+
+    test('every route unpriced (candidates all left out) dashes with its own reason', () => {
+        world.routes = routesFixture([]);
+        const { container, buyTable } = buildMarket({ askRows: 0, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [], [20_000_000]);
+        column.processContainer(container);
+        expect(cellsOf(buyTable)[0].textContent).toBe('—');
+        expect(cellsOf(buyTable)[0].title).toMatch(/fully priced/);
+    });
+
+    test('a price change recomputes the routes once and redraws both sides', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [20_000_000]);
+        column.processContainer(container);
+        column.processContainer(container);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(1);
+        const before = cellsOf(buyTable)[0].textContent;
+
+        // The market moved the inputs (the price handler clears the held routes)
+        world.routes = routesFixture([route({ totalCost: 12_000_000 })]);
+        world.stamp = 'bid|ask|||buy||0';
+        column.processContainer(container);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(2);
+        expect(cellsOf(buyTable)[0].textContent).not.toBe(before);
+        expect(cellsOf(buyTable)[0].textContent).toBe(figure(20_000_000, route({ totalCost: 12_000_000 })));
+        expect(cellsOf(sellTable)[0].textContent).toBe(figure(30_000_000, route({ totalCost: 12_000_000 })));
+    });
+
+    test('routes are computed once per (item, level) for both tables and every row', () => {
+        const { container } = buildMarket({ askRows: 10, buyRows: 10 });
+        feedBook(
+            '/items/iron_sword',
+            5,
+            Array.from({ length: 10 }, (_, i) => 30_000_000 + i),
+            Array.from({ length: 10 }, (_, i) => 20_000_000 - i)
+        );
+        column.processContainer(container);
+        column.repaint();
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(1);
+    });
+
+    test('different levels and a refined item are asked for their own routes', () => {
+        world.itemDetails['/items/iron_sword_refined'] = {
+            enhancementCosts: [{ itemHrid: '/items/iron_bar', count: 1 }],
+        };
+        const { container, buyTable } = buildMarket({ item: 'iron_sword_refined', level: 10, askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword_refined', 10, [90_000_000], [60_000_000]);
+        column.processContainer(container);
+        expect(enhancementRouteCandidates).toHaveBeenCalledWith('/items/iron_sword_refined', 10, expect.anything());
+        expect(cellsOf(buyTable)).toHaveLength(1);
+        delete world.itemDetails['/items/iron_sword_refined'];
+    });
+
+    test('an Iron Cow character gets no column on either side', () => {
+        world.ironCowCharacter = true;
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [20_000_000]);
+        column.processContainer(container);
+        for (const table of [sellTable, buyTable]) {
+            expect(table.querySelector('.mwi-enh-profit-header, .mwi-enh-profit-cell')).toBeNull();
+        }
+        expect(enhancementRouteCandidates).not.toHaveBeenCalled();
+    });
+
+    test('a +0 listing or a missing book takes the column off the buy table too', () => {
+        const { container, buyTable } = buildMarket({ askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [20_000_000]);
+        column.processContainer(container);
+        expect(cellsOf(buyTable)).toHaveLength(1);
+        // The player switches to a level the book has nothing for
+        container.ownerDocument.querySelector('[class*="Item_enhancementLevel"]').textContent = '+6';
+        column.processContainer(container);
+        expect(buyTable.querySelector('.mwi-enh-profit-header, .mwi-enh-profit-cell')).toBeNull();
+    });
+
+    test('turning the setting off takes the column off both tables', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1, buyRows: 1 });
+        feedBook('/items/iron_sword', 5, [30_000_000], [20_000_000]);
+        column.processContainer(container);
+        world.settings.market_enhanceProfitPerHour = false;
+        world.settingCallbacks[ENHANCE_PROFIT_SETTING](false);
+        for (const table of [sellTable, buyTable]) {
+            expect(table.querySelector('.mwi-enh-profit-header, .mwi-enh-profit-cell')).toBeNull();
+        }
     });
 });
 

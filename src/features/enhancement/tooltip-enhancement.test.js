@@ -179,6 +179,7 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
 vi.mock('../../utils/game-lookups.js', () => ({ getShopCoinCost: () => 0 }));
 
 let calculateEnhancementPath;
+let enhancementRouteCandidates;
 let buildEnhancementTooltipHTML;
 let buildEnhancementMilestonesHTML;
 let calculateMinimumSellPrice;
@@ -191,6 +192,7 @@ beforeAll(async () => {
     globalThis.math = mathjs;
     ({
         calculateEnhancementPath,
+        enhancementRouteCandidates,
         buildEnhancementTooltipHTML,
         buildEnhancementMilestonesHTML,
         calculateMinimumSellPrice,
@@ -1174,5 +1176,59 @@ describe('calculateEnhancementPath with the Conservation and Epiphany talisman S
         expect(plain.optimalStrategy.usedMirror).toBe(true);
         expect(lucky.xpPerHour / plain.xpPerHour).toBeCloseTo(1.02, 3);
         expect(lucky.optimalStrategy.mirrorCount).toBe(plain.optimalStrategy.mirrorCount);
+    });
+});
+
+describe('enhancementRouteCandidates', () => {
+    test('a protection-only level lists every strategy, and the cheapest is the path the tooltip shows', () => {
+        const level = 2;
+        const path = calculateEnhancementPath(ITEM, level, enhancingConfig);
+        expect(path.optimalStrategy.usedMirror).toBe(false);
+        const { candidates, pricesPartial } = enhancementRouteCandidates(ITEM, level, enhancingConfig);
+        expect(pricesPartial).toBe(false);
+        expect(candidates.length).toBeGreaterThan(1);
+        expect(candidates.every((c) => c.kind === 'protection' && c.hours > 0 && c.totalCost > 0)).toBe(true);
+        expect(candidates.some((c) => c.protectFrom === 0)).toBe(true);
+        const cheapest = candidates.reduce((best, c) => (c.totalCost < best.totalCost ? c : best));
+        expect(cheapest.totalCost).toBe(path.optimalStrategy.totalCost);
+        expect(cheapest.totalTime).toBe(path.optimalStrategy.totalTime);
+        expect(cheapest.protectFrom).toBe(path.optimalStrategy.protectFrom);
+        // Exp comes from the tooltip's own tables: the cheapest route's rate is the path's rate
+        expect(cheapest.expectedXp / cheapest.hours).toBeCloseTo(path.xpPerHour, -1);
+    });
+
+    test('a mirror level adds the mirror plan, carrying its mirrors and where it starts', () => {
+        const level = 8;
+        const path = calculateEnhancementPath(ITEM, level, enhancingConfig);
+        expect(path.optimalStrategy.usedMirror).toBe(true);
+        const { candidates } = enhancementRouteCandidates(ITEM, level, enhancingConfig);
+        const mirror = candidates.filter((c) => c.kind === 'mirror');
+        expect(mirror).toHaveLength(1);
+        expect(mirror[0].totalCost).toBe(path.optimalStrategy.totalCost);
+        expect(mirror[0].mirrors).toBe(path.optimalStrategy.mirrorCount);
+        expect(mirror[0].mirrorFromLevel).toBe(path.optimalStrategy.mirrorStartLevel);
+        expect(mirror[0].expectedXp).toBe(path.totalExpectedXP);
+        // The mirror plan is the cheapest route here, and the protection routes are still listed
+        expect(Math.min(...candidates.map((c) => c.totalCost))).toBe(mirror[0].totalCost);
+        expect(candidates.some((c) => c.kind === 'protection')).toBe(true);
+    });
+
+    test('an unpriced material leaves no candidate rather than a free one', () => {
+        const result = enhancementRouteCandidates(PARTLY_PRICED, 3, enhancingConfig);
+        expect(result).toEqual({ candidates: [], pricesPartial: true });
+    });
+
+    test('no route for an item that cannot be enhanced or a level out of range', () => {
+        expect(enhancementRouteCandidates(MATERIAL, 3, enhancingConfig)).toBeNull();
+        expect(enhancementRouteCandidates(ITEM, 21, enhancingConfig)).toBeNull();
+    });
+
+    test('asking for the candidates does not change what the path returns', () => {
+        const before = calculateEnhancementPath(ITEM, 8, enhancingConfig);
+        enhancementRouteCandidates(ITEM, 8, enhancingConfig);
+        const after = calculateEnhancementPath(ITEM, 8, enhancingConfig);
+        expect(after.optimalStrategy.totalCost).toBe(before.optimalStrategy.totalCost);
+        expect(after.optimalStrategy.totalTime).toBe(before.optimalStrategy.totalTime);
+        expect(after.xpPerHour).toBe(before.xpPerHour);
     });
 });

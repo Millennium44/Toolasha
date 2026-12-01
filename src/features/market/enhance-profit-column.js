@@ -1,22 +1,28 @@
 /**
  * Enhance-to-sell Profit/h column
  *
- * Adds a "Profit/h" column to the sell (ask) side of the marketplace order book while an
- * enhanced listing (+1 and up) is open. Each row answers: if I enhanced the base item to this
- * level myself and sold it at this row's ask, what would I earn per hour of enhancing?
+ * Adds a "Profit/h" column to both sides of the marketplace order book (the sell/ask table and the
+ * buy/bid table) while an enhanced listing (+1 and up) is open. Each row answers: if I enhanced the
+ * base item to this level myself and sold it at this row's price (an ask to undercut, or a bid to
+ * sell into), what would I earn per hour of enhancing?
  *
- * - Revenue: the row's ask after market tax.
- * - Cost and time: the optimal enhancement path from +0 to the level, from the same calculator
- *   the enhancement tooltip uses (base item, materials × expected attempts, protection at the
- *   cheapest strategy, Philosopher's Mirror when it is cheaper), with this character's enhancing
- *   parameters.
+ * - Revenue: the row's price after market tax, applied once.
+ * - Cost and time: a route from +0 to the level, from the same calculator the enhancement tooltip
+ *   uses (base item, materials × expected attempts, protection at some protect-from level,
+ *   Philosopher's Mirror when it is cheaper), with this character's enhancing parameters.
+ * - Route: every route that calculator weighs is held, and each row takes the one with the best
+ *   profit per hour at that row's price. A dearer but faster route can win at a high price while the
+ *   cheapest wins at a low one. When no route makes money at the price, the row shows the cheapest
+ *   route (the least loss), never the slowest.
  *
- * The path only depends on the item and level, so it is computed once per (item, level) and held
+ * The routes only depend on the item and level, so they are computed once per (item, level) and held
  * until market prices or the enhancing parameters change. Each row adds only its own revenue.
  *
  * Injection follows the order-book pattern of estimated-listing-age.js: the item comes from the
  * current-item sprite, the level from the enhancement badge, and the rows are matched to the
- * order book's asks by position.
+ * order book's asks (sell table) or bids (buy table) by position.
+ *
+ * Bid-side rates and per-price route choice follow MWI Hourly Rate Show (wangchyan, MIT).
  */
 
 import { syncListingScroll, releaseListingScroll } from './market-mobile-layout.js';
@@ -25,7 +31,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
 import { pricesMoved } from '../../utils/price-change.js';
-import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
+import { enhancementRouteCandidates } from '../enhancement/tooltip-enhancement.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
@@ -49,81 +55,118 @@ const QUOTE_TTL_MS = 5 * 60 * 1000;
 const DASH = '—';
 
 /**
- * Profit per hour of enhancing an item to a level and selling it at a given ask.
+ * Profit per hour of enhancing an item to a level and selling it at a given price.
  * @param {Object} params
- * @param {number} params.askPrice - The row's ask, before tax
+ * @param {number} params.price - The row's price (an ask or a bid), before tax
  * @param {number} params.cost - Expected cost of reaching the level from +0, base item included
  * @param {number} params.hours - Expected enhancing hours to reach the level
  * @param {Function} [params.afterTax] - Tax rule, calculatePriceAfterTax by default
  * @returns {{revenue: number, profit: number, profitPerHour: number}|null} null when the inputs
  *   cannot produce a rate
  */
-export function computeProfitPerHour({ askPrice, cost, hours, afterTax = calculatePriceAfterTax }) {
-    if (!(askPrice > 0) || !Number.isFinite(cost) || !(cost > 0) || !(hours > 0)) return null;
-    const revenue = afterTax(askPrice);
+export function computeProfitPerHour({ price, cost, hours, afterTax = calculatePriceAfterTax }) {
+    if (!(price > 0) || !Number.isFinite(cost) || !(cost > 0) || !(hours > 0)) return null;
+    const revenue = afterTax(price);
     const profit = revenue - cost;
     return { revenue, profit, profitPerHour: profit / hours };
 }
 
 /**
- * The cost and time of taking an item from +0 to a level, or why it cannot be quoted.
+ * Every priced route to a level, or why it cannot be quoted.
  * @param {string} itemHrid - Item being enhanced
  * @param {number} level - Target level
  * @param {Object} params - Enhancing parameters (getEnhancingParams())
- * @param {Function} [pathFn] - Path calculator, calculateEnhancementPath by default
- * @returns {{ok: true, cost: number, hours: number, attempts: number, protections: number,
- *   mirrors: number}|{ok: false, reason: string}} The quote
+ * @param {Function} [routesFn] - Route source, enhancementRouteCandidates by default
+ * @returns {{ok: true, candidates: Array<Object>}|{ok: false, reason: string}} The routes
  */
-export function buildLevelQuote(itemHrid, level, params, pathFn = calculateEnhancementPath) {
+export function buildLevelCandidates(itemHrid, level, params, routesFn = enhancementRouteCandidates) {
     if (!params) return { ok: false, reason: 'Enhancing stats are not known yet' };
     if (level > 20) return { ok: false, reason: `The enhancement calculator stops at +20` };
 
-    let path = null;
+    let routes = null;
     try {
-        path = pathFn(itemHrid, level, params);
+        routes = routesFn(itemHrid, level, params);
     } catch (error) {
         console.error('[EnhanceProfitColumn] Path calculation failed:', error);
         return { ok: false, reason: 'The enhancement path could not be calculated' };
     }
 
-    const strategy = path?.optimalStrategy;
-    if (!strategy) return { ok: false, reason: 'No enhancement path for this item and level' };
-    if (path.pricesPartial) {
+    if (!routes) return { ok: false, reason: 'No enhancement path for this item and level' };
+    if (routes.pricesPartial) {
         return { ok: false, reason: 'The base item or an enhancing material has no market price' };
     }
+    const candidates = (routes.candidates || []).filter(
+        (route) => Number.isFinite(route.totalCost) && route.totalCost > 0 && route.hours > 0
+    );
+    if (candidates.length === 0) return { ok: false, reason: 'No enhancing route could be fully priced' };
+    return { ok: true, candidates };
+}
 
-    const cost = strategy.totalCost;
-    const hours = (strategy.totalTime || 0) / 3600;
-    if (!Number.isFinite(cost) || !(cost > 0)) return { ok: false, reason: 'The enhancing cost could not be priced' };
-    if (!(hours > 0)) return { ok: false, reason: 'The enhancing time is unknown' };
-
-    return {
-        ok: true,
-        cost,
-        hours,
-        attempts: strategy.expectedAttempts || 0,
-        protections: strategy.protectionCount || 0,
-        mirrors: strategy.mirrorCount || 0,
-    };
+/**
+ * The route to show at one sale price: the best profit per hour among the routes that make money, and
+ * when none does, the cheapest (the least loss, which is what a slower route could only worsen).
+ * @param {Array<Object>} candidates - Routes from {@link buildLevelCandidates}
+ * @param {number} price - The row's price, before tax
+ * @returns {{route: Object, result: Object}|null} null when the price or every route is unusable
+ */
+export function pickRoute(candidates, price) {
+    let bestProfitable = null;
+    let cheapest = null;
+    for (const route of candidates) {
+        const result = computeProfitPerHour({ price, cost: route.totalCost, hours: route.hours });
+        if (!result) continue;
+        const entry = { route, result };
+        if (result.profit > 0) {
+            if (
+                !bestProfitable ||
+                result.profitPerHour > bestProfitable.result.profitPerHour ||
+                (result.profitPerHour === bestProfitable.result.profitPerHour &&
+                    route.totalCost < bestProfitable.route.totalCost)
+            ) {
+                bestProfitable = entry;
+            }
+        }
+        if (
+            !cheapest ||
+            route.totalCost < cheapest.route.totalCost ||
+            (route.totalCost === cheapest.route.totalCost && route.hours < cheapest.route.hours)
+        ) {
+            cheapest = entry;
+        }
+    }
+    return bestProfitable || cheapest;
 }
 
 /**
  * The tooltip for one row.
- * @param {Object} quote - A successful {@link buildLevelQuote}
+ * @param {Object} route - The chosen route
  * @param {Object} result - {@link computeProfitPerHour}
  * @returns {string} Multi-line breakdown
  */
-function describeRow(quote, result) {
+function describeRow(route, result) {
     const lines = [
         `Revenue after tax: ${formatWithSeparator(Math.round(result.revenue))}`,
-        `Expected cost from +0: ${formatWithSeparator(Math.round(quote.cost))}`,
+        `Expected cost from +0: ${formatWithSeparator(Math.round(route.totalCost))}`,
         `Profit per item: ${formatWithSeparator(Math.round(result.profit))}`,
-        `Expected time: ${timeReadable(quote.hours * 3600)}`,
-        `Expected attempts: ${formatWithSeparator(Math.round(quote.attempts))}`,
-        `Expected protections: ${formatWithSeparator(Math.round(quote.protections))}`,
+        `Expected time: ${timeReadable(route.hours * 3600)}`,
+        `Expected attempts: ${formatWithSeparator(Math.round(route.attempts))}`,
+        `Expected protections: ${formatWithSeparator(Math.round(route.protections))}`,
     ];
-    if (quote.mirrors > 0) lines.push(`Philosopher's Mirrors: ${Math.round(quote.mirrors * 10) / 10}`);
-    lines.push('Your enhancing stats; optimal protection strategy');
+    if (route.kind === 'mirror') {
+        lines.push(`Philosopher's Mirrors: ${Math.round(route.mirrors * 10) / 10}`);
+        if (route.mirrorFromLevel) lines.push(`Mirror from: +${route.mirrorFromLevel}`);
+        lines.push('Protect from: set per built level');
+    } else {
+        lines.push(route.protectFrom > 0 ? `Protect from: +${route.protectFrom}` : 'Protect from: never');
+    }
+    if (route.expectedXp > 0 && route.hours > 0) {
+        lines.push(`Exp/h: ${formatKMB(route.expectedXp / route.hours, 2)}`);
+    }
+    lines.push(
+        route.kind === 'mirror'
+            ? "Your enhancing stats; the Philosopher's Mirror route (best profit per hour at this price)"
+            : 'Your enhancing stats; best route at this price'
+    );
     return lines.join('\n');
 }
 
@@ -265,10 +308,10 @@ class EnhanceProfitColumn {
     }
 
     /**
-     * The cost and time quote for one (item, level), computed once and held.
+     * The priced routes (candidates) for one (item, level), computed once and held.
      * @param {string} itemHrid - Item
      * @param {number} level - Level
-     * @returns {Object} {@link buildLevelQuote} result
+     * @returns {Object} {@link buildLevelCandidates} result
      */
     getQuote(itemHrid, level) {
         const params = getEnhancingParams();
@@ -278,7 +321,7 @@ class EnhanceProfitColumn {
         if (held && held.signature === signature && Date.now() - held.at < QUOTE_TTL_MS) {
             return held.quote;
         }
-        const quote = buildLevelQuote(itemHrid, level, params);
+        const quote = buildLevelCandidates(itemHrid, level, params);
         this.quoteCache.set(key, { quote, signature, at: Date.now() });
         return quote;
     }
@@ -315,17 +358,17 @@ class EnhanceProfitColumn {
         }
         this._watchContainer(container);
 
-        // Only the ask side, and only for an enhanced listing of an enhanceable item
+        // Both sides, and only for an enhanced listing of an enhanceable item
+        // Which side a table is hangs on finding the sell table; without it nothing is drawn
+        const drawable = Boolean(sellTable && itemHrid && level >= 1 && enhanceable && book);
         tables.forEach((table) => {
-            if (table !== sellTable) this.removeFrom(table);
+            if (!drawable) {
+                this.removeFrom(table);
+                return;
+            }
+            const isSell = table === sellTable;
+            this.drawColumn(table, itemHrid, level, (isSell ? book.asks : book.bids) || [], isSell ? 'ask' : 'bid');
         });
-        if (!sellTable) return;
-        if (!itemHrid || level < 1 || !enhanceable || !book) {
-            this.removeFrom(sellTable);
-            return;
-        }
-
-        this.drawColumn(sellTable, itemHrid, level, book.asks || []);
     }
 
     /**
@@ -340,14 +383,17 @@ class EnhanceProfitColumn {
     }
 
     /**
-     * Put the column into the sell table, unless it is already there for this item, level and
+     * Put the column into one order-book table, unless it is already there for this item, level and
      * set of rows.
-     * @param {Element} table - The sell table
+     * @param {Element} table - The sell or the buy table
      * @param {string} itemHrid - Item
      * @param {number} level - Level
-     * @param {Array<{price: number}>} asks - The book's asks at this level, best first
+     * @param {Array<{price: number}>} listings - The book's asks (sell table) or bids (buy table) at
+     *   this level, best first
+     * @param {'ask'|'bid'} [side='ask'] - Which side the table is
      */
-    drawColumn(table, itemHrid, level, asks) {
+    drawColumn(table, itemHrid, level, listings, side = 'ask') {
+        const asks = listings;
         const theadRow = table.querySelector('thead tr');
         const tbody = table.querySelector('tbody');
         if (!theadRow || !tbody) return;
@@ -355,7 +401,10 @@ class EnhanceProfitColumn {
         const rows = Array.from(tbody.querySelectorAll('tr'));
         const quote = this.getQuote(itemHrid, level);
         const askSignature = asks.map((ask) => ask?.price).join(',');
-        const stamp = `${itemHrid}|${level}|${askSignature}|${quote.ok ? quote.cost + ':' + quote.hours : quote.reason}`;
+        const routesSignature = quote.ok
+            ? quote.candidates.map((c) => `${c.kind}:${c.protectFrom}:${c.totalCost}:${c.hours}`).join(';')
+            : quote.reason;
+        const stamp = `${side}|${itemHrid}|${level}|${askSignature}|${routesSignature}`;
         const complete =
             table.getAttribute(STAMP_ATTR) === stamp &&
             theadRow.querySelectorAll(`.${HEADER_CLASS}`).length === 1 &&
@@ -376,7 +425,8 @@ class EnhanceProfitColumn {
         header.textContent = 'Profit/h';
         header.title =
             'Profit per hour of enhancing the base item to this level yourself and selling it at this ' +
-            "row's ask (after tax), using your enhancing stats and the cheapest protection strategy";
+            `row's ${side === 'bid' ? 'bid' : 'ask'} (after tax), using your enhancing stats and the route ` +
+            'with the best profit per hour at that price';
         header.style.whiteSpace = 'nowrap';
         insertAt(theadRow, header, priceIndex >= 0 ? priceIndex + 1 : -1);
 
@@ -466,7 +516,7 @@ class EnhanceProfitColumn {
      * Write one row's figure.
      * @param {HTMLElement} cell - The cell
      * @param {Object} quote - The level's quote
-     * @param {number} askPrice - The row's ask
+     * @param {number} askPrice - The row price (ask or bid)
      */
     fillCell(cell, quote, askPrice) {
         if (!quote.ok) {
@@ -475,15 +525,16 @@ class EnhanceProfitColumn {
             cell.style.color = '#888';
             return;
         }
-        const result = computeProfitPerHour({ askPrice, cost: quote.cost, hours: quote.hours });
-        if (!result) {
+        const picked = pickRoute(quote.candidates, askPrice);
+        if (!picked) {
             cell.textContent = DASH;
             cell.title = 'This row has no usable price';
             cell.style.color = '#888';
             return;
         }
+        const { route, result } = picked;
         cell.textContent = formatKMB(result.profitPerHour, 2);
-        cell.title = describeRow(quote, result);
+        cell.title = describeRow(route, result);
         cell.style.color = result.profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
     }
 

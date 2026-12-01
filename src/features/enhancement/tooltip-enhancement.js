@@ -384,6 +384,106 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
 }
 
 /**
+ * Every route to one enhancement level that the minimum-cost picker of {@link calculateEnhancementPath}
+ * weighs: each protect-from strategy of the target level, and the Philosopher's Mirror plan when the
+ * path chose one. The picker keeps only the cheapest; a caller that cares about speed too (a rate per
+ * hour at a given sale price) takes the whole set. Nothing here changes what the path returns.
+ *
+ * A route with any unpriced input is left out: when the base item or a material has no price, or a
+ * route's protection or mirror bill is partial, it is not a candidate, since a missing price would
+ * read as a free input.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @param {number} level - Target level (1-20)
+ * @param {Object} config - Enhancement configuration from enhancement-config.js
+ * @returns {{candidates: Array<Object>, pricesPartial: boolean}|null} null when there is no path (not
+ *   enhanceable, level out of range, or no strategy solved). `pricesPartial` is true when an input every
+ *   route needs is unpriced (then `candidates` is empty). Each candidate carries `kind`
+ *   ('protection'|'mirror'), `totalCost` (base item included), `totalTime` (seconds), `hours`,
+ *   `attempts`, `protections`, `protectionItemHrid`, `protectFrom` (0 = never, null for a mirror
+ *   plan, whose built levels each use their own), `mirrors`, `mirrorFromLevel` and `expectedXp`
+ *   (null when the XP tables gave nothing)
+ */
+export function enhancementRouteCandidates(itemHrid, level, config) {
+    const path = calculateEnhancementPath(itemHrid, level, config);
+    if (!path) return null;
+    if (path.pricesPartial) return { candidates: [], pricesPartial: true };
+
+    const gameData = dataManager.getInitClientData();
+    const itemDetails = gameData?.itemDetailMap?.[itemHrid];
+    if (!itemDetails) return null;
+    const itemLevel = itemDetails.itemLevel || 1;
+    const prices = priceEnhancementInputs(itemHrid, itemDetails, 'profit');
+    // An input every route buys, priced as a partial crafting bill: a lower bound, not a price
+    if (prices.pricesPartial || prices.basePartial || prices.materialsPartial) {
+        return { candidates: [], pricesPartial: true };
+    }
+
+    const benchWisdom = (config.experienceBonus || 0) / 100;
+    const candidates = [];
+
+    for (const row of sweepStrategiesForLevel(level, itemLevel, config, prices)) {
+        if (!Number.isFinite(row.totalCost) || !(row.totalCost > 0) || !(row.totalTime > 0)) continue;
+        // A route that spends a protection nobody can fully price is not a priced route
+        if (row.protectionCount > 0 && prices.protectionPartial) continue;
+        let expectedXp = null;
+        try {
+            const run = calculateEnhancement({
+                enhancingLevel: config.enhancingLevel,
+                houseLevel: config.houseLevel,
+                toolBonus: config.toolBonus || 0,
+                speedBonus: config.speedBonus || 0,
+                itemLevel,
+                targetLevel: level,
+                protectFrom: row.protectFrom,
+                blessedTea: config.teas.blessed,
+                guzzlingBonus: config.guzzlingBonus,
+                blessedTeaBonus: config.blessedTeaBonus,
+            });
+            expectedXp = expectedXPFromRun(run, itemHrid, benchWisdom) * (1 + (config.epiphany || 0));
+        } catch {
+            // XP data is optional
+        }
+        candidates.push({
+            kind: 'protection',
+            totalCost: row.totalCost,
+            totalTime: row.totalTime,
+            hours: row.totalTime / 3600,
+            attempts: row.expectedAttempts || 0,
+            protections: row.protectionCount || 0,
+            protectionItemHrid: row.protectionItemHrid || null,
+            protectFrom: row.protectFrom,
+            mirrors: 0,
+            mirrorFromLevel: null,
+            expectedXp,
+        });
+    }
+
+    // The mirror plan exists only when the path found it cheaper than every protection route
+    const chosen = path.optimalStrategy;
+    if (chosen?.usedMirror && !path.inputsPartial) {
+        const protection = (chosen.materialBill || []).find((entry) => entry.kind === 'protection');
+        if (Number.isFinite(chosen.totalCost) && chosen.totalCost > 0 && chosen.totalTime > 0) {
+            candidates.push({
+                kind: 'mirror',
+                totalCost: chosen.totalCost,
+                totalTime: chosen.totalTime,
+                hours: chosen.totalTime / 3600,
+                attempts: chosen.expectedAttempts || 0,
+                protections: protection?.count || 0,
+                protectionItemHrid: protection?.itemHrid || null,
+                protectFrom: null,
+                mirrors: chosen.mirrorCount || 0,
+                mirrorFromLevel: chosen.mirrorStartLevel ?? null,
+                expectedXp: Number.isFinite(path.totalExpectedXP) ? path.totalExpectedXP : null,
+            });
+        }
+    }
+
+    return { candidates, pricesPartial: false };
+}
+
+/**
  * Every protect-from strategy for one target level, priced.
  *
  * This used to be a loop here — protect-from 0, then 2 up to the target, one `calculateEnhancement`
