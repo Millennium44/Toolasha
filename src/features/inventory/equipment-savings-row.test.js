@@ -1087,6 +1087,14 @@ describe('the combat income is priced once, not once per part of the tile', () =
         expect(incomePerDay()).toBe(10_000_000);
     });
 
+    test('openable loot repriced by the expected-value calculator prices it again', () => {
+        draw();
+        daily = 55_000_000;
+        // include cowbells / respect pricing mode: no feed, no game event, only the EV recompute
+        (game.gameListeners.expected_value_initialized || []).forEach((handler) => handler({}));
+        expect(incomePerDay()).toBe(55_000_000);
+    });
+
     test('a new run, a longer run, the book side, the pricing mode and a custom price each price it again', () => {
         draw();
         expect(calls).toBe(1);

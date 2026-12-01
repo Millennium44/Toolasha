@@ -303,6 +303,9 @@ let combatIncomeCache = null;
     'community_buffs_updated',
     'personal_buffs_updated',
     'new_battle',
+    // Container values for openable loot are recomputed on settings that touch neither the feed nor
+    // the game (include cowbells, respect pricing mode); the run's income prices that loot
+    'expected_value_initialized',
 ].forEach((event) =>
     dataManager.on(event, () => {
         gameRevision++;
