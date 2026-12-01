@@ -99,6 +99,71 @@ const DEFAULT_PANEL_H = 300;
  */
 const WATCHLIST_BASE = 'mooketWatchlist';
 const POLL_MS = 1000;
+
+/**
+ * Call `onMove` whenever an element moves on screen, even when nothing resized or scrolled.
+ *
+ * An IntersectionObserver whose root margin is cut to the element's own box: any move takes
+ * part of it outside that box, the ratio drops below the threshold, and the watch re-arms
+ * at the new place. Adapted from `observeMove` in @floating-ui/dom 1.6.13 (MIT), which
+ * credits https://samthor.au/2021/observing-dom/. Without IntersectionObserver it does nothing.
+ * @param {Element} element - The element to follow
+ * @param {Function} onMove - Called after each move
+ * @returns {Function} Stops watching
+ */
+export function observeMove(element, onMove) {
+    if (typeof IntersectionObserver !== 'function') return () => {};
+    let io = null;
+    let timeoutId = null;
+    const root = element.ownerDocument.documentElement;
+    const cleanup = () => {
+        clearTimeout(timeoutId);
+        io?.disconnect();
+        io = null;
+    };
+    const rectsAreEqual = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+    const refresh = (skip = false, threshold = 1) => {
+        cleanup();
+        const armedRect = element.getBoundingClientRect();
+        const { left, top, width, height } = armedRect;
+        if (!skip) onMove();
+        if (!width || !height) return;
+        const insetTop = Math.floor(top);
+        const insetRight = Math.floor(root.clientWidth - (left + width));
+        const insetBottom = Math.floor(root.clientHeight - (top + height));
+        const insetLeft = Math.floor(left);
+        const options = {
+            rootMargin: `${-insetTop}px ${-insetRight}px ${-insetBottom}px ${-insetLeft}px`,
+            threshold: Math.max(0, Math.min(1, threshold)) || 1,
+        };
+        let isFirstUpdate = true;
+        const handleObserve = (entries) => {
+            const ratio = entries[0].intersectionRatio;
+            if (ratio !== threshold) {
+                if (!isFirstUpdate) return refresh();
+                if (!ratio) {
+                    // Clipped (ratio 0): throttle, or the re-arm would loop
+                    timeoutId = setTimeout(() => refresh(false, 1e-7), 1000);
+                } else {
+                    refresh(false, ratio);
+                }
+            }
+            // A ratio of 1 can be reported for an element that has moved under load
+            if (ratio === 1 && !rectsAreEqual(armedRect, element.getBoundingClientRect())) {
+                refresh();
+            }
+            isFirstUpdate = false;
+        };
+        try {
+            io = new IntersectionObserver(handleObserve, { ...options, root: root.ownerDocument });
+        } catch {
+            io = new IntersectionObserver(handleObserve, options);
+        }
+        io.observe(element);
+    };
+    refresh(true);
+    return cleanup;
+}
 /** The game's marketplace panel, matched the same way the class watcher matches it */
 const MARKETPLACE_SELECTOR = '[class*="MarketplacePanel_marketplacePanel"]';
 /** The class every game modal's full-screen container carries; the watcher and the seed scan share it */
@@ -232,6 +297,8 @@ class MarketHistoryPanel {
         /** The marketplace item node the pin's resize watch is on, so a new node re-arms it */
         this.pinAnchor = null;
         this.pinResizeObserver = null;
+        /** Stops the icon move watch `observeMove` set up, while one is set */
+        this.stopPinMoveWatch = null;
         /** Pending animation frame that re-places the pin, so a burst of triggers costs one */
         this.pinFrame = null;
         // Starts hidden. A panel that appears over the marketplace the moment
@@ -381,7 +448,7 @@ class MarketHistoryPanel {
 
         // The poll alone left the pin up to a second behind the icon whenever the page moved
         // under it. Scrolling and resizing re-place it on the next frame; layout shifts inside
-        // the marketplace are caught by the resize watch `_watchPinAnchor` keeps on the icon.
+        // the marketplace are caught by the move and resize watch `_watchPinAnchor` keeps on the icon.
         const nudgePin = () => {
             if (this.marketplace) this._schedulePinFollow();
         };
@@ -392,6 +459,8 @@ class MarketHistoryPanel {
             this.pinFrame = null;
             this.pinResizeObserver?.disconnect();
             this.pinResizeObserver = null;
+            this.stopPinMoveWatch?.();
+            this.stopPinMoveWatch = null;
             this.pinAnchor = null;
         });
 
@@ -1608,7 +1677,7 @@ class MarketHistoryPanel {
         if (!marketplace) {
             this._setDisplay(this.panel, wantPanel);
             this._setDisplay(this.pinButton, 'none');
-            this._watchPinAnchor(null, null);
+            this._watchPinAnchor(null);
             return;
         }
 
@@ -1628,7 +1697,8 @@ class MarketHistoryPanel {
         // Every measurement first, then every write. Reading a rect after writing
         // a style forces the browser to lay the page out again mid-tick, once a
         // second, for a position that has almost never moved.
-        const iconRect = currentItem.querySelector('svg')?.getBoundingClientRect();
+        const iconEl = currentItem.querySelector('svg');
+        const iconRect = iconEl?.getBoundingClientRect();
         // A tab with no item open (My Listings, History) keeps the last
         // currentItem node in the DOM but hidden — its rect is 0×0, and
         // anchoring to it parked the pin in the page's top-left corner
@@ -1658,7 +1728,7 @@ class MarketHistoryPanel {
         if (this.pinButton.style.left !== left) this.pinButton.style.left = left;
         if (this.pinButton.style.top !== top) this.pinButton.style.top = top;
         this._setDisplay(this.pinButton, 'block');
-        this._watchPinAnchor(currentItem, marketplace);
+        this._watchPinAnchor(iconEl);
 
         if (this.current?.itemHrid !== itemHrid || this.current?.enhancementLevel !== level) {
             this.showItem(itemHrid, level);
@@ -1684,25 +1754,25 @@ class MarketHistoryPanel {
     }
 
     /**
-     * Watch the marketplace's item node and each box around it, up to the marketplace panel,
-     * for size changes. The toolbar wrapping, the tradable-range line appearing or an order
-     * book filling in all move the icon without the window scrolling or resizing, and the
-     * pin used to wait for the next once-a-second poll to catch up.
-     * @param {Element|null} currentItem - The item node the pin sits beside, or null to stop
-     * @param {Element|null} marketplace - The marketplace panel that holds it
+     * Watch the icon the pin sits beside for moves and size changes. The toolbar wrapping, the
+     * tradable-range line appearing or the order book filling in all move the icon without the
+     * window scrolling or resizing, and without resizing any box around it, so only a move
+     * watch sees them. Before this the pin waited up to a second for the poll.
+     * @param {Element|null} icon - The icon the pin is placed beside, or null to stop watching
      */
-    _watchPinAnchor(currentItem, marketplace) {
-        if (this.pinAnchor === currentItem) return;
-        this.pinAnchor = currentItem;
+    _watchPinAnchor(icon) {
+        if (this.pinAnchor === icon) return;
+        this.pinAnchor = icon;
         this.pinResizeObserver?.disconnect();
-        if (!currentItem || typeof ResizeObserver !== 'function') return;
-        if (!this.pinResizeObserver) {
-            this.pinResizeObserver = new ResizeObserver(() => this._schedulePinFollow());
+        this.stopPinMoveWatch?.();
+        this.stopPinMoveWatch = null;
+        if (!icon) return;
+        const nudge = () => this._schedulePinFollow();
+        if (typeof ResizeObserver === 'function') {
+            if (!this.pinResizeObserver) this.pinResizeObserver = new ResizeObserver(nudge);
+            this.pinResizeObserver.observe(icon);
         }
-        for (let el = currentItem; el; el = el.parentElement) {
-            this.pinResizeObserver.observe(el);
-            if (el === marketplace) break;
-        }
+        this.stopPinMoveWatch = observeMove(icon, nudge);
     }
 
     /**

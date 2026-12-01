@@ -123,7 +123,13 @@ vi.mock('./market-history-api.js', () => ({
     },
 }));
 
-const { default: panel, gameModalIsOpen, splitLegacyWatchlist, ingestMarketSnapshot } = await import('./index.js');
+const {
+    default: panel,
+    gameModalIsOpen,
+    splitLegacyWatchlist,
+    ingestMarketSnapshot,
+    observeMove,
+} = await import('./index.js');
 const { _resetAdoptionCache } = await import('../../../utils/character-key.js');
 
 const settings = () => storageMock.storeFor('settings');
@@ -518,7 +524,7 @@ describe('the per-tick modal check reads the watched set, not the document', () 
         expect(panel.gameModals.has(closed)).toBe(false);
     });
 
-    test('a placed pin watches the item and every box up to the marketplace, and re-places on resize', () => {
+    test('a placed pin watches its icon, and a resize re-places it on the next frame', () => {
         const observed = [];
         let fire = null;
         const frames = [];
@@ -537,20 +543,16 @@ describe('the per-tick modal check reads the watched set, not the document', () 
         };
         globalThis.requestAnimationFrame = (cb) => frames.push(cb);
         try {
-            const marketplace = panel.marketplace;
-            const currentItem = marketplace.querySelector('MarketplacePanel_currentItem');
-            const middle = { parentElement: marketplace };
-            currentItem.parentElement = middle;
-            marketplace.parentElement = { parentElement: null }; // above the panel: not watched
+            const icon = panel.marketplace.querySelector('MarketplacePanel_currentItem').querySelector('svg');
             panel.pinAnchor = null;
             panel.pinResizeObserver = null;
 
             panel.followMarketplace();
-            expect(observed).toEqual([currentItem, middle, marketplace]);
+            expect(observed).toEqual([icon]);
 
-            // The same node on the next tick is not re-observed
+            // The same icon on the next tick is not re-observed
             panel.followMarketplace();
-            expect(observed).toHaveLength(3);
+            expect(observed).toHaveLength(1);
 
             // A burst of resizes asks for one frame, and that frame re-places the pin
             fire();
@@ -562,9 +564,7 @@ describe('the per-tick modal check reads the watched set, not the document', () 
             expect(panel.pinFrame).toBeNull();
 
             // Leaving the marketplace drops the watch
-            panel.marketplacePanels = new Set();
-            panel.marketplace = null;
-            panel._watchPinAnchor(null, null);
+            panel._watchPinAnchor(null);
             expect(observed).toEqual([]);
             expect(panel.pinAnchor).toBeNull();
         } finally {
@@ -757,5 +757,68 @@ describe('the History window on a phone', () => {
             panel.panel = null;
             vi.unstubAllGlobals();
         }
+    });
+});
+
+/**
+ * The pin's move watch. A shift inside the marketplace (the toolbar wrapping, the tradable-range
+ * line appearing) moves the icon without resizing it or any box around it; measured live, the pin
+ * then trailed by 0-1000 ms, which was the poll.
+ */
+describe('observeMove', () => {
+    let saved;
+    let ios;
+    beforeEach(() => {
+        saved = globalThis.IntersectionObserver;
+        ios = [];
+        globalThis.IntersectionObserver = class {
+            constructor(cb, options) {
+                this.cb = cb;
+                this.options = options;
+                this.disconnected = false;
+                ios.push(this);
+            }
+            observe() {}
+            disconnect() {
+                this.disconnected = true;
+            }
+        };
+    });
+    afterEach(() => {
+        globalThis.IntersectionObserver = saved;
+    });
+
+    const element = (rect) => ({
+        ownerDocument: { documentElement: { clientWidth: 1000, clientHeight: 800, ownerDocument: {} } },
+        getBoundingClientRect: () => rect,
+    });
+
+    test('arms on the element box and reports a move, then re-arms at the new place', () => {
+        const rect = { x: 100, y: 50, left: 100, top: 50, width: 40, height: 40 };
+        const onMove = vi.fn();
+        const stop = observeMove(element(rect), onMove);
+
+        expect(onMove).not.toHaveBeenCalled();
+        expect(ios[0].options.rootMargin).toBe('-50px -860px -710px -100px');
+        expect(ios[0].options.threshold).toBe(1);
+
+        ios[0].cb([{ intersectionRatio: 1 }]); // first report: in place
+        expect(onMove).not.toHaveBeenCalled();
+
+        Object.assign(rect, { y: 110, top: 110 });
+        ios[0].cb([{ intersectionRatio: 0.4 }]); // it moved
+        expect(onMove).toHaveBeenCalledTimes(1);
+        expect(ios[0].disconnected).toBe(true);
+        expect(ios[1].options.rootMargin).toBe('-110px -860px -650px -100px');
+
+        stop();
+        expect(ios[1].disconnected).toBe(true);
+    });
+
+    test('does nothing where IntersectionObserver is missing', () => {
+        globalThis.IntersectionObserver = undefined;
+        const onMove = vi.fn();
+        expect(() => observeMove(element({ width: 1, height: 1 }), onMove)()).not.toThrow();
+        expect(onMove).not.toHaveBeenCalled();
     });
 });
