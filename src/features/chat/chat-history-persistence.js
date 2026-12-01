@@ -226,6 +226,8 @@ import {
     wireEntryFrom,
     clearWireLineMemo,
     wireEntryOf,
+    isSentWhisperName,
+    sameDrawnSender,
     wireLineFacts,
     wireLineFrom,
     wireLineFromStored,
@@ -871,6 +873,7 @@ function markupFacts(html) {
         if (el) {
             const senderEl = el.querySelector(SENDER_SELECTOR);
             const sender = senderEl ? senderNameFrom(senderEl) : '';
+            const sentWhisper = isSentWhisperName(senderEl);
             const linkCount = el.querySelectorAll(LINK_CONTAINER_SELECTOR).length;
             el.querySelectorAll(`${LINK_CONTAINER_SELECTOR}, ${RANK_BADGE_SELECTOR}`).forEach((node) => node.remove());
             const text = el.textContent || '';
@@ -884,7 +887,15 @@ function markupFacts(html) {
                           .trim()
                     : '';
             const time = stampTime(html, new Date());
-            facts = { sender, body, linkCount, system: !sender, time, tod: time === null ? timeOfDayOf(html) : null };
+            facts = {
+                sender,
+                sentWhisper,
+                body,
+                linkCount,
+                system: !sender,
+                time,
+                tod: time === null ? timeOfDayOf(html) : null,
+            };
         }
     } catch {
         facts = null;
@@ -979,7 +990,7 @@ function factsMatch(wire, markup) {
     // A system line says nothing the two forms share but the time, and two system lines a second apart (a
     // burst of level-ups) are told apart by nothing at all: such a line pairs by its id or not at all.
     if (wire.system || markup.system) return false;
-    return wire.sender === markup.sender && wire.body === markup.body && wire.linkCount === markup.linkCount;
+    return sameDrawnSender(wire, markup) && wire.body === markup.body && wire.linkCount === markup.linkCount;
 }
 
 /**

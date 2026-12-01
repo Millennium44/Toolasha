@@ -416,6 +416,7 @@ export function wireLineFacts(line) {
     if (!entry) return null;
     const links = parseJSONField(entry.links);
     return {
+        sentTo: sentWhisperRecipient(entry),
         sender: entry.sName,
         body: entry.m
             .replace(/\{\{\d+\}\}/g, '')
@@ -425,6 +426,50 @@ export function wireLineFacts(line) {
         system: entry.sys || !entry.sName,
         time: parseWireTime(entry.t),
     };
+}
+
+/**
+ * The recipient of a whisper this character sent, or null for any other message. The game draws such a line
+ * with the recipient where the sender would be, so a rendered copy is paired with its data line by this name.
+ * @param {{chan?: string, cId?: *, rId?: *, rName?: *}|null|undefined} message - A data line entry or a
+ *   `chat_message_received` message
+ * @returns {string|null}
+ */
+export function sentWhisperRecipient(message) {
+    if (!message || message.chan !== WHISPER_CHANNEL || typeof message.rName !== 'string' || !message.rName) {
+        return null;
+    }
+    const me = currentCharacterId();
+    if (me == null || me === '') return null;
+    return String(message.cId) === String(me) && String(message.rId) !== String(me) ? message.rName : null;
+}
+
+/**
+ * Whether a rendered sender element is the game's "to <recipient>" of a whisper this character sent. Read from
+ * the `sentWhisper` class the game puts on it, never from the word "to", which is the English client's.
+ * @param {Element|null|undefined} senderEl
+ * @returns {boolean}
+ */
+export function isSentWhisperName(senderEl) {
+    try {
+        return Boolean(senderEl?.matches?.('[class*="ChatMessage_sentWhisper"]'));
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Whether a rendered sender of a drawn line is the one a data line's sender (or sent-whisper recipient) names.
+ * A sent whisper's drawn sender holds the recipient's name among the game's own word; a data line for one is
+ * paired with it only by that recipient, and a plain sender never pairs with it.
+ * @param {{sentTo?: string|null, sName?: string, sender?: string}} wire - `sentTo` is the recipient of a sent whisper
+ * @param {{sentWhisper?: boolean, sender: string}} drawn
+ * @returns {boolean}
+ */
+export function sameDrawnSender(wire, drawn) {
+    if (wire.sentTo) return Boolean(drawn.sentWhisper) && drawn.sender.includes(wire.sentTo);
+    if (drawn.sentWhisper) return false;
+    return (wire.sName ?? wire.sender) === drawn.sender;
 }
 
 /**

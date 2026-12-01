@@ -34,8 +34,11 @@ import chatHistoryPersistence, {
 import {
     backlogsOf,
     buildWireLineElement,
+    isSentWhisperName,
     isWireLine,
     parseWireTime,
+    sameDrawnSender,
+    sentWhisperRecipient,
     WHISPER_CHANNEL,
     wireEntryOf,
 } from './chat-wire-line.js';
@@ -440,7 +443,7 @@ function extractSenderAndBody(node) {
 
     // Exactly one rendered separator: a body that itself starts with a colon (":D") keeps it
     const body = normalizeSpacing(fullText.slice(idx + sender.length).replace(/^\s*:\s*/, ''));
-    return { sender, body, linkCount, linkIds };
+    return { sender, sentWhisper: isSentWhisperName(senderEl), body, linkCount, linkIds };
 }
 
 /**
@@ -502,8 +505,10 @@ class PendingMessageIds {
      * @param {string} [m] - Message text, as `chat_message_received` carries it — may
      *   contain `{{N}}` link placeholders, stripped before storing
      * @param {string} [linksMetadata] - Raw `linksMetadata`, as `chat_message_received` carries it
+     * @param {string|null} [sentTo] - The recipient, for a whisper this character sent: the game draws such a
+     *   line with the recipient where the sender would be, so it is claimed by that name
      */
-    note(chan, id, isDeleted, sName, m, linksMetadata) {
+    note(chan, id, isDeleted, sName, m, linksMetadata, sentTo = null) {
         if (!chan || id == null) return;
         let queue = this.byChannel.get(chan);
         if (!queue) {
@@ -514,6 +519,7 @@ class PendingMessageIds {
             id,
             isDeleted: !!isDeleted,
             sName: sName || '',
+            sentTo: sentTo || null,
             m: normalizeSpacing(stripLinkPlaceholders(m)),
             linkCount: countLinks(linksMetadata),
             linkIds: linkIdentitiesFromMetadata(linksMetadata),
@@ -552,7 +558,7 @@ class PendingMessageIds {
         for (let i = 0; i < queue.length; i += 1) {
             const entry = queue[i];
             if (!entry.sName && !entry.m) continue;
-            if (entry.sName !== rendered.sender) continue;
+            if (!sameDrawnSender(entry, rendered)) continue;
             if (entry.m !== rendered.body) continue;
             if (entry.linkCount !== rendered.linkCount) continue;
             if (!linksMatch(entry.linkIds, rendered.linkIds)) continue;
@@ -2007,7 +2013,8 @@ class ChatHistoryExtender {
             !!message.isDeleted,
             message.sName,
             message.m,
-            message.linksMetadata
+            message.linksMetadata,
+            sentWhisperRecipient(message)
         );
         // Recorded whether or not its tab is mounted; the game renders only the open one. A rendered copy
         // replaces it later. Whispers, deleted lines and blocked senders are refused here or by the entry check.

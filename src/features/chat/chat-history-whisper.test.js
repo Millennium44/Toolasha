@@ -157,6 +157,21 @@ function rendered({ t, sName, m }) {
     return el;
 }
 
+/**
+ * A whisper this character sent, as the game draws it (read live 2026-11-30): the recipient where the sender
+ * would be, in a `ChatMessage_name ChatMessage_sentWhisper` span with no icons. `word` is the client's own
+ * word for "to"; a Chinese client draws a different one.
+ */
+function renderedSent({ t, rName, m }, word = 'to') {
+    const el = document.createElement('div');
+    el.className = 'ChatMessage_chatMessage__xyz ChatMessage_sentWhisper__w1';
+    el.innerHTML =
+        `<span class="ChatMessage_timestamp__q1">${gameStamp(t)}</span>` +
+        `<span class="ChatMessage_name__1UZ8t ChatMessage_sentWhisper__w1 ChatMessage_clickable__3Nt2s">${word} ${rName}</span>` +
+        `<span>: ${m}</span>`;
+    return el;
+}
+
 /** The Whisper tab open, as the live strip shows it, its pane holding `lines`. */
 function mountWhisper(lines = []) {
     document.body.innerHTML =
@@ -252,6 +267,39 @@ describe('whispers from the socket', () => {
         expect(wireOf(ownKey('32030'), WHISPER)).toEqual([]);
         expect(tabsOf(ownKey('32030'), WHISPER)).toHaveLength(1);
         expect(tabsOf(ownKey('32030'), WHISPER)[0]).toContain('data-mwi-msg-id="2663090"');
+    });
+
+    test.each([['to'], ['发送给']])(
+        'a whisper this character sent with the Whisper tab open is one saved and one restored line (%s)',
+        async (word) => {
+            const container = mountWhisper();
+            await startSession('30404');
+            wsHandlers.chat_message_received({ message: PROBE });
+            container.appendChild(renderedSent(PROBE, word));
+            await settle();
+            await chatHistoryPersistence.flush(true);
+            // The rendered markup carries the id and the data line is gone: one line saved, not two.
+            expect(wireOf(ownKey('30404'), WHISPER)).toEqual([]);
+            expect(tabsOf(ownKey('30404'), WHISPER)).toHaveLength(1);
+            expect(tabsOf(ownKey('30404'), WHISPER)[0]).toContain('data-mwi-msg-id="2663090"');
+            await endSession();
+
+            const reopened = mountWhisper();
+            await startSession('30404');
+            expect(bufferLines(reopened)).toHaveLength(1);
+        }
+    );
+
+    test('a data line for a sent whisper never pairs with a line drawn for another recipient or sender', async () => {
+        const container = mountWhisper();
+        await startSession('30404');
+        wsHandlers.chat_message_received({ message: PROBE });
+        container.appendChild(renderedSent({ ...PROBE, rName: 'SomeoneElse' }));
+        container.appendChild(rendered({ ...PROBE, sName: 'MillenniumTest' }));
+        await settle();
+        await chatHistoryPersistence.flush(true);
+        const ids = tabsOf(ownKey('30404'), WHISPER).filter((html) => html.includes('data-mwi-msg-id'));
+        expect(ids).toEqual([]);
     });
 
     test('a restored data line is drawn as the game draws it: chat icons, name color, hashed classes', async () => {
