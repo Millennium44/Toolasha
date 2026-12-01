@@ -15,6 +15,11 @@ When a pull merges and only sending the result back fails, sync now says the pul
 - Chat history no longer retries a write every second for the rest of the session after your character moves guild.
 - Settings > Diagnostics names a damaged public channel record as public chat history instead of party and whisper history.
 
+### Chat history keeps shared channels whole and sent whispers once
+
+- A character with a low chat history limit no longer trims the public and guild history your other characters see; the limit now only sets what that character shows.
+- A whisper you send while the Whisper tab is open is saved once instead of twice.
+
 ### Unreadable sync records can no longer spread old settings
 
 Sync now stops when it cannot read one of its own records instead of treating it as empty, and a settings save that cannot read what is stored waits and retries rather than writing one tab's older copy over another's newer change. The damaged-record notice stays until read and says what Unlink gist costs.
