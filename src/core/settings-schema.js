@@ -149,7 +149,7 @@ export const settingsGroups = {
                 label: 'Cross-character queue monitor',
                 type: 'checkbox',
                 default: false,
-                help: 'Shows estimated queue time remaining for your other characters in a floating widget',
+                help: 'Shows estimated queue time remaining for your other characters in a floating widget. Its ✕ turns this setting off; turn it back on here.',
             },
             characterSelect_activityStatus: {
                 id: 'characterSelect_activityStatus',

@@ -170,9 +170,14 @@ class QueueMonitorUI {
         `;
         header.innerHTML = `
             <span style="font-weight:600; font-size:12px; color:${GAME_COLORS.text};">Queue Monitor</span>
-            <button id="toolasha-qm-toggle" style="
-                background:none; border:none; color:#aaa; font-size:16px;
-                cursor:pointer; padding:0; line-height:1;">${this.collapsed ? '+' : '−'}</button>
+            <span style="display:flex; align-items:center; gap:8px;">
+                <button id="toolasha-qm-toggle" style="
+                    background:none; border:none; color:#aaa; font-size:16px;
+                    cursor:pointer; padding:0; line-height:1;">${this.collapsed ? '+' : '−'}</button>
+                <button id="toolasha-qm-close" title="Close the Queue Monitor (turn it back on in Settings)" style="
+                    background:none; border:none; color:#aaa; font-size:14px;
+                    cursor:pointer; padding:0; line-height:1;">✕</button>
+            </span>
         `;
         this._setupDrag(header);
 
@@ -198,7 +203,8 @@ class QueueMonitorUI {
             e.stopPropagation();
             this._resetSize();
         });
-        header.insertBefore(this.resetSizeBtn, header.querySelector('#toolasha-qm-toggle'));
+        const toggleBtn = header.querySelector('#toolasha-qm-toggle');
+        toggleBtn.parentElement.insertBefore(this.resetSizeBtn, toggleBtn);
 
         this.panel.appendChild(header);
         this.panel.appendChild(this.bodyEl);
@@ -253,6 +259,13 @@ class QueueMonitorUI {
             e.target.textContent = this.collapsed ? '+' : '−';
             this._applyPinned();
             storage.set('queueMonitor_collapsed', this.collapsed, 'settings');
+        });
+
+        // Close for good: switch the panel's setting off. Its listener in queue-monitor.js takes the panel
+        // and its Ctrl+K entry down; the queue snapshot and idle alerts keep running, as with Settings.
+        header.querySelector('#toolasha-qm-close').addEventListener('click', (e) => {
+            e.stopPropagation();
+            config.setSetting('queueMonitor', false);
         });
     }
 
