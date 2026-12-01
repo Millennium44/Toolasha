@@ -617,21 +617,33 @@ export function createDiagnosticsSection(options = {}) {
                 advice = "It never travels with sync, so sync goes on without it. It is not Toolasha's to clear.";
             }
             const repairLabel = info.repair === 'registry' ? 'Rebuild from the gist' : "Replace with the gist's copy";
-            if (info.repair) {
-                advice += info.syncOn
-                    ? ` "${repairLabel}" reads the gist and puts back only this record; nothing is pushed.`
-                    : " Turning sync on in Settings → Cross-Device Sync lets Diagnostics fetch the gist's copy of it.";
-                // The sync token and switch live in a character's settings map: while it cannot be read this page
-                // shows defaults, and the first change saved from them would write the defaults over the record
-                if (info.settingsMap && !info.syncOn) {
+            const heldHere = info.repair === 'gist' && info.heldReadable;
+            if (info.repair && heldHere) {
+                advice +=
+                    ' This page still holds a readable copy of it from earlier this session: saving the setting or ' +
+                    'feature again rewrites the record, and reloading only after it saves keeps it. Replacing it ' +
+                    'from the gist would lose that copy, so it is not offered.';
+            } else if (info.repair && info.syncOn) {
+                advice += info.settingsMap
+                    ? ` "${repairLabel}" reads the gist and puts back this record and the change stamps beside it; nothing is pushed.`
+                    : ` "${repairLabel}" reads the gist and puts back only this record; nothing is pushed.`;
+            } else if (info.repair && info.sharedSettingsMap) {
+                // The account-wide map holds the sync token, so with it unreadable sync cannot reach the gist
+                advice +=
+                    ' It holds the sync token, so while it is damaged the shared settings cannot be repaired from ' +
+                    'the gist. Do not change a setting here: saving would write defaults over it. Reloading may read ' +
+                    'it again; otherwise restore a full backup.';
+            } else if (info.repair) {
+                advice +=
+                    " Turning sync on in Settings \u2192 Cross-Device Sync lets Diagnostics fetch the gist's copy of it.";
+                if (info.settingsMap) {
                     advice +=
-                        ' While it is unreadable this page shows default settings: do not change a setting or turn ' +
-                        'sync on here, because saving would write those defaults over this record and a later sync ' +
-                        "could upload them over the gist's copy.";
+                        ' Until then do not change a setting on this page: saving would write its default settings ' +
+                        "over this record, and a later sync could upload them over the gist's copy.";
                 }
             }
             row.appendChild(el('div', `${MUTED} margin-top: 2px;`, advice));
-            if (info.repair && info.syncOn) {
+            if (info.repair && info.syncOn && !heldHere) {
                 const repairBtn = button(repairLabel, () => repairOne(record, repairBtn));
                 repairBtn.className += ' toolasha-diagnostics-repair-damaged';
                 repairBtn.style.marginTop = '4px';

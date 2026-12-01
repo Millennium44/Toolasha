@@ -28,6 +28,8 @@ const DEFAULT_RULES = {
     unlinkRewrites: (key) => unlinkRewritesKey(key),
     // Whether sync is switched on with a token, so a repair has a gist to read
     syncOn: () => syncManager.isConfigured(),
+    // Whether this page read or wrote the record successfully earlier this session, so it may still hold a copy
+    heldReadable: (store, key) => storage.wasReadableThisSession?.(key, store) === true,
 };
 
 /**
@@ -57,7 +59,7 @@ function askRule(rule, args, fallback) {
  *   rebuilt, any other carried record is replaced), and whether sync is on so that repair can run
  */
 export function describeDamagedRecord(record, rules = {}) {
-    const { carries, pauses, unlinkRewrites, syncOn } = { ...DEFAULT_RULES, ...rules };
+    const { carries, pauses, unlinkRewrites, syncOn, heldReadable } = { ...DEFAULT_RULES, ...rules };
     const described = describeContents(record);
     const key = String(record?.key ?? '');
     const store = String(record?.store ?? '');
@@ -79,6 +81,8 @@ export function describeDamagedRecord(record, rules = {}) {
         repair,
         syncOn: repair !== null && askRule(syncOn, [], false),
         settingsMap: store === 'settings' && key.startsWith('script_settingsMap'),
+        sharedSettingsMap: store === 'settings' && key === 'script_settingsMap_shared',
+        heldReadable: repair === 'gist' && askRule(heldReadable, [store, key], false),
     };
 }
 
@@ -251,9 +255,10 @@ export async function repairDamagedRecord(record, options = {}) {
     const store = options.storage || storage;
     const confirm = options.ask || askChoice;
     const repair = options.repair || ((entry) => syncManager.repairDamagedRecord(entry));
-    const { what, repair: kind, syncOn } = describeDamagedRecord(record, options.rules || {});
+    const { what, repair: kind, syncOn, heldReadable } = describeDamagedRecord(record, options.rules || {});
     if (!kind) return { repaired: false, reason: 'not-repairable' };
     if (!syncOn) return { repaired: false, reason: 'sync-off' };
+    if (heldReadable) return { repaired: false, reason: 'held-in-page' };
     const stillDamaged = (store.damagedRecords?.() || []).some(
         (entry) => entry.store === record.store && entry.key === record.key
     );

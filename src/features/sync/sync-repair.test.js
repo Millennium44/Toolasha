@@ -17,6 +17,9 @@ const state = vi.hoisted(() => ({
     reconciled: [],
     putAlls: [],
     latched: [],
+    readable: new Set(),
+    order: [],
+    putResult: null,
 }));
 
 const id = (store, key) => `${store}:${key}`;
@@ -38,8 +41,11 @@ vi.mock('../../core/storage.js', () => ({
             const rows = state.stores[store] || {};
             return Object.hasOwn(rows, key) ? { found: true, value: rows[key] } : { found: false, value: null };
         },
+        wasReadableThisSession: (key, store) => state.readable.has(id(store, key)),
         putIfDamaged: async (key, store, value) => {
             state.puts.push({ key, store, value });
+            state.order.push('put');
+            if (state.putResult) return state.putResult;
             if (state.queued.has(id(store, key))) return { written: false, reason: 'queued-write' };
             if (!state.damaged.has(id(store, key))) {
                 const present = Object.hasOwn(state.stores[store] || {}, key);
@@ -59,11 +65,13 @@ vi.mock('../../core/storage.js', () => ({
         },
         putAll: async (name, entries, options) => {
             state.putAlls.push({ name, entries, options });
+            state.order.push('stamps');
             state.stores[name] = { ...(state.stores[name] || {}), ...entries };
             return Object.keys(entries).length;
         },
         finishRestore: (written) => {
             state.latched.push(written);
+            state.order.push('latch');
         },
         beginRestore: async () => {},
         endRestore: async () => {},
@@ -99,7 +107,13 @@ const STAMPS = `settings_changedAt_${MAP}`;
 
 /** A downloaded gist: the real payload shape */
 const gistOf = (stores, extra = {}) => ({
-    payload: JSON.stringify({ formatVersion: 1, exportedAt: '2026-12-01T00:00:00.000Z', stores, ...extra }),
+    payload: JSON.stringify({
+        formatVersion: 1,
+        exportedAt: '2026-12-01T00:00:00.000Z',
+        syncScope: 'settings',
+        stores,
+        ...extra,
+    }),
 });
 
 /** Deps for a linked, idle sync reading `remote` */
@@ -126,6 +140,9 @@ beforeEach(() => {
     state.reconciled = [];
     state.putAlls = [];
     state.latched = [];
+    state.readable = new Set();
+    state.order = [];
+    state.putResult = null;
     _resetExternalKeys();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -385,6 +402,57 @@ describe('replacing a damaged carried record with the gist copy', () => {
     });
 });
 
+describe('review fixes: timeouts, copies held by this page, ordering, stamps', () => {
+    test('a write that timed out says the result is unknown and to reload, never that nothing changed', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        state.putResult = { written: false, reason: 'timed-out' };
+
+        const result = await repairFromGist(
+            { store: 'settings', key: 'toolasha_collapsedGroups' },
+            deps(gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } }))
+        );
+
+        expect(result).toMatchObject({ ok: false, reason: 'timed-out' });
+        expect(result.message).toMatch(/unknown/);
+        expect(result.message).toMatch(/Reload the page/);
+        expect(result.message).not.toMatch(/nothing was changed/i);
+    });
+
+    test('a record this page read earlier is not replaced, and the gist is not even read', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        state.readable.add('settings:toolasha_collapsedGroups');
+        const d = deps(gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } }));
+
+        const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, d);
+
+        expect(result).toMatchObject({ ok: false, reason: 'held-in-page' });
+        expect(d.readGist).not.toHaveBeenCalled();
+        expect(state.puts).toEqual([]);
+        expect(state.deletes).toEqual([]);
+        expect(state.latched).toEqual([]);
+    });
+
+    test('the latch goes up right after the put, before the stamps and the migration record', async () => {
+        damage('settings', MAP);
+        const remote = gistOf({ settings: { [MAP]: { a: { isTrue: true } }, [STAMPS]: { a: { at: 1, seq: 1 } } } });
+
+        await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(state.order).toEqual(['put', 'latch', 'stamps']);
+    });
+
+    test('a gist with no stamps for the map writes an empty stamps record, as a pull does', async () => {
+        damage('settings', MAP);
+        state.stores.settings[STAMPS] = { a: { at: 999, seq: 9 } };
+        const remote = gistOf({ settings: { [MAP]: { a: { isTrue: true } } } });
+
+        await repairFromGist({ store: 'settings', key: MAP }, deps(remote));
+
+        expect(state.putAlls[0].entries).toEqual({ [STAMPS]: {} });
+        expect(state.stores.settings[STAMPS]).toEqual({});
+    });
+});
+
 describe('rebuilding the key-prefix registry from the gist', () => {
     const REGISTRY = {
         otherScript: { prefixes: { otherPrefs_: 100 }, removed: {} },
@@ -404,6 +472,31 @@ describe('rebuilding the key-prefix registry from the gist', () => {
         expect(written.otherScript.prefixes).toEqual({ otherPrefs_: 100 });
         expect(await ensureExternalKeysLoaded()).toBe(true);
         expect(await registeredSyncKeys()).toEqual({ otherScript: ['otherPrefs_'], pageScript: ['pagePrefs_'] });
+    });
+
+    test('the gist list is held to the pull rules: a prefix overlapping a page owner is not taken', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+        addExternalKeyPrefixes('pageScript', ['sharedPrefs_'], { notify: false });
+        const remote = gistOf(
+            { settings: {} },
+            { externalKeys: { otherScript: { prefixes: { sharedPrefs_deeper_: 5 }, removed: {} } } }
+        );
+
+        await rebuildExternalKeys(deps(remote));
+
+        expect(Object.keys(state.stores.settings[KEY_EXTERNAL_KEYS])).toEqual(['pageScript']);
+    });
+
+    test('a sync that starts before the write stands the rebuild down without touching memory', async () => {
+        damage('settings', KEY_EXTERNAL_KEYS, 'garbage');
+        let calls = 0;
+        const result = await rebuildExternalKeys(
+            deps(gistOf({ settings: {} }, { externalKeys: REGISTRY }), { busy: () => ++calls > 1 })
+        );
+
+        expect(result).toMatchObject({ ok: false, reason: 'busy' });
+        expect(await registeredSyncKeys()).toEqual({});
+        expect(state.puts).toEqual([]);
     });
 
     test('a gist that carries no registry yields this page registrations alone', async () => {

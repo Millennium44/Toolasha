@@ -472,11 +472,12 @@ function externalKeysRecordDamaged() {
  *
  * Unlike {@link learnExternalKeysFromText} this answers whether the gist could be read at all: the rebuild
  * writes nothing unless it has seen the gist's list, because a registry without another script's prefixes,
- * written and then pushed, drops that script's keys from the gist. The gist's entries are taken whole (`trusted`,
- * as the remembered copy is) so none is cut by a cap on the way in, then unioned with what this page registered.
+ * written and then pushed, drops that script's keys from the gist. Nothing enters memory here: `apply()` unions the
+ * gist's list with what this page registered, held to the same rules as a pull's (overlap, prefix cap, entry limit),
+ * once the caller's other checks have passed.
  * @param {string} text - The gist's payload text
- * @returns {Promise<{ok: boolean}>} `ok` when the payload was readable, applicable, and its registry (or the
- *   absence of one) well-formed
+ * @returns {Promise<{ok: boolean, apply?: () => void}>} `ok` when the payload was readable, applicable, and its
+ *   registry (or the absence of one) well-formed
  */
 export async function learnGistExternalKeys(text) {
     let payload;
@@ -489,9 +490,15 @@ export async function learnGistExternalKeys(text) {
     const field = payload.externalKeys;
     if (field !== undefined) {
         if (!field || typeof field !== 'object' || Array.isArray(field)) return { ok: false };
-        learnExternalKeyPrefixes(field, { notify: false, trusted: true });
     }
-    return { ok: true };
+    // Entered into memory by the caller once its other checks have passed. Untrusted, as a pull's is: the overlap
+    // check, the prefix cap and the entry limit apply
+    return {
+        ok: true,
+        apply: () => {
+            if (field) learnExternalKeyPrefixes(field, { notify: false });
+        },
+    };
 }
 
 /**
@@ -543,7 +550,8 @@ export async function readGistRecord(text, storeName, key) {
         return {
             state: 'present',
             value: folded.value,
-            companions: folded.stamps ? { [stampKey]: folded.stamps } : {},
+            // Empty when the gist has none, as a pull writes it, so stale local stamps do not describe these values
+            companions: { [stampKey]: folded.stamps ?? {} },
         };
     }
     return { state: 'present', value: incoming };

@@ -184,8 +184,8 @@ describe('Settings → Diagnostics', () => {
         expect(row.textContent).toMatch(/gist keeps its copy/);
         // Sync is off here: no button, and the wording says what turning it on offers
         expect(row.textContent).toMatch(/Turning sync on .* lets Diagnostics fetch the gist's copy/);
-        // A settings map holds the sync switch: its defaults must not be saved over the record
-        expect(row.textContent).toMatch(/do not change a setting or turn sync on here/);
+        // This page shows defaults for the map: they must not be saved over the record
+        expect(row.textContent).toMatch(/do not change a setting on this page/);
         expect(row.querySelector('button')).toBeNull();
 
         dialog.answer = 'clear';
@@ -305,6 +305,47 @@ describe('repairing a damaged sync record from the gist', () => {
         expect(document.querySelector('.toolasha-diagnostics-damaged-note').textContent).toBe(
             'Replaced it with the gist copy.'
         );
+    });
+
+    test('a record this page still holds readable is not offered for replacing, and says why', async () => {
+        fake.damaged = [SETTINGS];
+        const held = { syncOn: () => true, heldReadable: () => true };
+        const repair = vi.fn();
+        section = createDiagnosticsSection({
+            errorLog: emptyLog,
+            status: () => ({ version: '1', buildStamp: null, server: 'test', character: 'Tester', ready: true }),
+            enabledFeatures: () => [],
+            reloadLog: { readEntries: async () => [], formatReloadLog: () => '', clearLog: async () => true },
+            damaged: { describe: (record) => describeDamagedRecord(record, held) },
+        });
+        document.body.appendChild(section.element);
+        section.open();
+        const row = document.querySelector('.toolasha-diagnostics-damaged');
+        expect(row.querySelector('button')).toBeNull();
+        expect(row.textContent).toMatch(/still holds a readable copy of it from earlier this session/);
+        expect(row.textContent).toMatch(/saving the setting or feature again rewrites the record/);
+
+        dialog.answer = 'repair';
+        expect(await repairDamagedRecord(SETTINGS, { rules: held, repair })).toMatchObject({
+            repaired: false,
+            reason: 'held-in-page',
+        });
+        expect(repair).not.toHaveBeenCalled();
+    });
+
+    test('the shared settings map holds the sync token: it is not repairable from the gist while sync is off', () => {
+        fake.damaged = [{ ...SETTINGS, key: 'script_settingsMap_shared' }];
+        section = openSection();
+        const text = document.querySelector('.toolasha-diagnostics-damaged').textContent;
+        expect(text).toMatch(/shared settings cannot be repaired from the gist/);
+        expect(text).toMatch(/restore a full backup/);
+        expect(text).not.toMatch(/Turning sync on/);
+    });
+
+    test('a settings map repair says it also puts back the change stamps', () => {
+        fake.damaged = [SETTINGS];
+        section = openWithRepair(async () => ({ ok: true, message: 'x' }));
+        expect(document.querySelector('.toolasha-diagnostics-damaged').textContent).toMatch(/and the change stamps/);
     });
 
     test('the registry says Rebuild from the gist', () => {

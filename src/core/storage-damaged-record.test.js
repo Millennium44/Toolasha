@@ -388,6 +388,22 @@ describe('clearing and rewriting a damaged record (pre-PR review)', () => {
         }
     });
 
+    test('a key read fine earlier this session is told apart from one that was never readable', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['never_readable_key'] });
+        storage.db = fake.db;
+        const goodKey = Object.keys(liveLikeData())[0];
+        await storage.tryGet(goodKey, 'settings');
+        await storage.tryGet('never_readable_key', 'settings');
+
+        expect(storage.wasReadableThisSession(goodKey, 'settings')).toBe(true);
+        expect(storage.wasReadableThisSession('never_readable_key', 'settings')).toBe(false);
+        // Damaged after a good read: still told apart from one never readable
+        fake.damaged.add(goodKey);
+        await storage.tryGet(goodKey, 'settings');
+        expect(storage.damagedRecords().map((entry) => entry.key)).toContain(goodKey);
+        expect(storage.wasReadableThisSession(goodKey, 'settings')).toBe(true);
+    });
+
     test('a missing key stays out of the damaged list after a refused repair', async () => {
         const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
         storage.db = fake.db;

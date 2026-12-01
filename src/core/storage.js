@@ -654,6 +654,8 @@ class Storage {
          * leaves the map when it is read, written or deleted successfully. Read through `damagedRecords()`.
          */
         this._damagedRecords = new Map();
+        /** `store:key` of every record a read or write of succeeded this session (see `wasReadableThisSession`) */
+        this._readableThisSession = new Set();
         /** @type {Set<Function>} Told once for each newly damaged record */
         this._damagedListeners = new Set();
         /** `store:key` → `{store, key, bytes, complete, at}`: values written at `LARGE_WRITE_BYTES` or more, once each */
@@ -4108,8 +4110,23 @@ class Storage {
      * @private
      */
     _noteReadable(key, storeName) {
+        this._readableThisSession.add(`${storeName}:${key}`);
         if (this._damagedRecords.size === 0) return;
         this._damagedRecords.delete(`${storeName}:${key}`);
+    }
+
+    /**
+     * Whether this page read or wrote the key successfully at some point this session.
+     *
+     * A record that is damaged now but was readable earlier may be held in memory by a module that read it, with
+     * edits not yet pushed: replacing it from the gist (and holding back this page's saves) would lose them. A
+     * record that was never readable this session is one this page holds nothing of.
+     * @param {string} key - Storage key
+     * @param {string} storeName - Object store name
+     * @returns {boolean} True when a read or write of it succeeded since the page loaded
+     */
+    wasReadableThisSession(key, storeName = 'settings') {
+        return this._readableThisSession.has(`${storeName}:${key}`);
     }
 
     /**

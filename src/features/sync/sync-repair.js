@@ -57,7 +57,13 @@ const REFUSALS = {
         'what the record held. Nothing was changed.',
     unusable: "The gist's copy of that record is not in a form this build can use. Nothing was changed.",
     unsupported: "The gist's copy of that record needs a pull to land it. Nothing was changed.",
-    'timed-out': 'The browser did not finish the write in time, so nothing was changed. Try again.',
+    'held-in-page':
+        'This page read that record earlier this session and may still hold a newer copy than the gist has. ' +
+        'Saving the setting or feature again rewrites the record; replacing it from the gist would lose that copy. ' +
+        'Nothing was changed.',
+    'timed-out':
+        'The browser did not report whether the write finished, so what the record holds now is unknown. Reload the ' +
+        'page before trying again.',
 };
 
 /**
@@ -123,6 +129,8 @@ export async function repairFromGist(record, deps) {
     const key = String(record?.key ?? '');
     if (!store || !key) return refused('not-damaged');
     if (!isListedDamaged(store, key)) return refused('not-damaged');
+    // Read fine earlier this page: a module may hold edits the gist lacks, which a replace and a latch would lose
+    if (storage.wasReadableThisSession?.(key, store) === true) return refused('held-in-page');
 
     const download = await downloadForRepair({ ...deps, busy: deps.busy() });
     if (download.reason) return refused(download.reason);
@@ -146,8 +154,27 @@ export async function repairFromGist(record, deps) {
     const outcome = await storage.putIfDamaged(key, store, found.value);
     if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
 
-    // What a pull writes beside the record: the stamps that describe the values kept. Written down the bulk path the
-    // restore latch does not cover, before the latch goes up. A failure is said, not hidden
+    // As a pull latches what it replaced, right away: a save of this page's older copy between here and the writes
+    // below would put it back over the repair and up to the gist. Refused until the page reloads
+    const latch = latchKeysFor(store, key);
+    let reload = '';
+    if (latch.size > 0) {
+        try {
+            storage.finishRestore?.(new Map([[store, latch]]));
+        } catch (error) {
+            console.error('[SyncRepair] Could not hold back writes to the repaired record:', error);
+        }
+        reload =
+            ' Reload the page now: until then this page does not save to it, so nothing from before the repair ' +
+            'is written back over it.';
+        if (store === SETTINGS_STORE && key.startsWith('script_settingsMap')) {
+            reload +=
+                ' This device’s own sync token and thread counts are not in the gist, so enter them again if ' +
+                'sync asks.';
+        }
+    }
+    // What a pull writes beside the record: the stamps that describe the values kept (empty when the gist has
+    // none, so stale local stamps do not describe the gist's values). Down the bulk path the latch does not cover.
     let stampsNote = '';
     const companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
     if (Object.keys(companions).length > 0) {
@@ -167,25 +194,6 @@ export async function repairFromGist(record, deps) {
             await settingsStorage.reconcileKeyMigrationState([key]);
         } catch (error) {
             console.error('[SyncRepair] Could not reconcile the key migration state:', error);
-        }
-    }
-    // As a pull latches what it replaced: this page's copy of the record is older than the gist's, and a save of it
-    // would write it back over the repair and up to the gist. Refused until the page reloads
-    const latch = latchKeysFor(store, key);
-    let reload = '';
-    if (latch.size > 0) {
-        try {
-            storage.finishRestore?.(new Map([[store, latch]]));
-        } catch (error) {
-            console.error('[SyncRepair] Could not hold back writes to the repaired record:', error);
-        }
-        reload =
-            ' Reload the page now: until then this page does not save to it, so nothing from before the repair ' +
-            'is written back over it.';
-        if (store === SETTINGS_STORE && key.startsWith('script_settingsMap')) {
-            reload +=
-                ' This device’s own sync token and thread counts are not in the gist, so enter them again if ' +
-                'sync asks.';
         }
     }
     return {
@@ -226,6 +234,9 @@ export async function rebuildExternalKeys(deps) {
     const learned = await learnGistExternalKeys(download.text);
     if (!learned.ok) return refused('gist-unreadable');
     if (deps.busy()) return refused('busy');
+    // Only now does the gist's list enter memory (untrusted: the same overlap check, prefix cap and entry limit as a
+    // pull). The write below can still be refused, which leaves the union in memory: harmless, it holds for the page
+    learned.apply?.();
 
     const outcome = await rewriteDamagedExternalKeys();
     if (!outcome.written) return refused(translateStorageReason(outcome.reason));
