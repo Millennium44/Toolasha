@@ -320,6 +320,8 @@ class EnhanceProfitColumn {
             params?.blessedTeaBonus,
             params?.conservation,
             params?.epiphany,
+            // Wisdom moves only the routes' expected exp (the Exp/h tooltip line)
+            params?.experienceBonus,
             params?.teas,
             config.getSetting('enhanceSim_baseItemCraftingCost'),
             // The pricing modes, Iron Cow valuation, patient-buy tick and custom prices move every input

@@ -8,6 +8,7 @@ const world = vi.hoisted(() => ({
     routes: null,
     ironCowCharacter: false,
     stamp: 'ask|ask|||buy||0',
+    experienceBonus: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -35,7 +36,14 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     enhancementRouteCandidates: vi.fn(() => world.routes),
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({
-    getEnhancingParams: () => ({ enhancingLevel: 100, houseLevel: 4, toolBonus: 10, speedBonus: 20, teas: {} }),
+    getEnhancingParams: () => ({
+        enhancingLevel: 100,
+        houseLevel: 4,
+        toolBonus: 10,
+        speedBonus: 20,
+        teas: {},
+        experienceBonus: world.experienceBonus,
+    }),
 }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => world.stamp }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => world.ironCowCharacter }));
@@ -160,6 +168,7 @@ beforeEach(() => {
     world.settings.ironCow_enabled = false;
     world.ironCowCharacter = false;
     world.stamp = 'ask|ask|||buy||0';
+    world.experienceBonus = 0;
     world.routes = routesFixture();
     dataManager.on.mockClear();
     enhancementRouteCandidates.mockClear();
@@ -298,6 +307,15 @@ describe('the order-book column', () => {
         expect(enhancementRouteCandidates).toHaveBeenCalledTimes(1);
         // Nothing the market feed announces: the player switched the profit pricing mode
         world.stamp = 'bid|ask|||buy||0';
+        column.getQuote('/items/iron_sword', 5);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(2);
+    });
+
+    test('a wisdom change alone recomputes the held quote, so Exp/h follows it', () => {
+        feedBook('/items/iron_sword', 5, [25_000_000]);
+        column.getQuote('/items/iron_sword', 5);
+        expect(enhancementRouteCandidates).toHaveBeenCalledTimes(1);
+        world.experienceBonus = 50;
         column.getQuote('/items/iron_sword', 5);
         expect(enhancementRouteCandidates).toHaveBeenCalledTimes(2);
     });
