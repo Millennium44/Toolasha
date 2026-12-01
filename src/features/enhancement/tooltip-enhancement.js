@@ -164,6 +164,8 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
     // Kept alongside the attempts because a mirror plan's protection bill is the sum over the
     // levels it actually builds, and there is nowhere else that number survives
     const targetProtections = new Array(currentEnhancementLevel + 1);
+    // The Protect From level each level's cheapest route uses: a mirror plan builds each bought copy with its own
+    const targetProtectFroms = new Array(currentEnhancementLevel + 1).fill(0);
     targetCosts[0] = priceBase(itemHrid, pricingOf(priceContext)).price || 0; // Level 0: base item
     targetTimes[0] = 0; // Level 0: no time needed
     targetAttempts[0] = 0; // Level 0: no attempts needed
@@ -181,6 +183,7 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         targetTimes[level] = minResult.totalTime;
         targetAttempts[level] = minResult.expectedAttempts;
         targetProtections[level] = minResult.protectionCount || 0;
+        targetProtectFroms[level] = minResult.protectFrom || 0;
     }
 
     // Snapshot the pre-mirror numbers before the mirror pass rewrites targetCosts in place.
@@ -262,6 +265,13 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
             mirrorPrice,
             priceContext
         );
+        // What each bought copy is built with: the route a planner has to follow, copy by copy
+        optimalStrategy.consumedItems = optimalStrategy.consumedItems.map((item) => ({
+            ...item,
+            protectFrom: targetProtectFroms[item.level] || 0,
+            attempts: traditionalAttempts[item.level] || 0,
+            protections: traditionalProtections[item.level] || 0,
+        }));
     } else {
         // No mirror used - return traditional result
         optimalStrategy = {

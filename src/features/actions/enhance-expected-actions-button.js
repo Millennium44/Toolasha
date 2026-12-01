@@ -26,7 +26,13 @@ import { calculateEnhancement, protectionKeepChance } from '../../utils/enhancem
 import { calculateEnhancementWholeAttempts } from '../../utils/material-calculator.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { findActionInput } from '../../utils/action-panel-helper.js';
-import { isProtectionUnset, resolveBestProtectionPlan, describeBestProtectionPlan } from './best-protection-plan.js';
+import {
+    isProtectionUnset,
+    resolveBestProtectionPlan,
+    describeBestProtectionPlan,
+    planNextStep,
+    summarizeBestProtectionPlan,
+} from './best-protection-plan.js';
 import {
     getProtectionItemFromUI,
     getProtectFromLevelFromUI,
@@ -71,7 +77,32 @@ export function computeExpectedActions(panel, itemHrid) {
         // No protection set and the setting on: the best plan, counted the way the Missing Mats bill counts it
         // (the same whole attempts), so pressing E fills exactly what that bill plans for
         if (isProtectionUnset(protectionItem, protectionItem ? getProtectFromLevelFromUI(panel) : 0)) {
-            const plan = resolveBestProtectionPlan(itemHrid, target);
+            const plan = resolveBestProtectionPlan(itemHrid, target, { startLevel: current });
+            if (plan?.route === 'mirror') {
+                // The attempts for the next copy to build (the first one held copies do not cover); with every
+                // copy held, the mirror combines left, one action per mirror
+                const next = planNextStep(plan);
+                const count = next.kind === 'build' ? next.attempts : next.mirrors;
+                if (!Number.isFinite(count) || count <= 0) {
+                    return { ok: false, reason: 'The calculator could not work out an expected count' };
+                }
+                const summary = summarizeBestProtectionPlan(plan);
+                return {
+                    ok: true,
+                    count: Math.max(1, count),
+                    expected: count,
+                    current,
+                    target: next.kind === 'build' ? next.level : target,
+                    headline:
+                        next.kind === 'build'
+                            ? `Expected ${count} actions to build the next +${next.level} copy`
+                            : `${count} mirror combines left to reach +${target}`,
+                    planNote: `${describeBestProtectionPlan(plan, !protectionItem, summary)}
+${summary.lines[summary.lines.length - 1]}${
+                        next.kind === 'build' ? `; set Target Level to +${next.level} to build it` : ''
+                    }`,
+                };
+            }
             if (plan) {
                 const count = calculateEnhancementWholeAttempts(itemHrid, current, target, plan.protectFrom);
                 if (!Number.isFinite(count) || count <= 0) {
@@ -128,7 +159,7 @@ function paint(button, result) {
     if (result.ok) {
         button.disabled = false;
         button.title =
-            `Expected ${result.count} actions from +${result.current} to +${result.target}` +
+            (result.headline || `Expected ${result.count} actions from +${result.current} to +${result.target}`) +
             (result.planNote
                 ? `
 ${result.planNote}`

@@ -14,7 +14,12 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { displayEnhancementStats, getProtectionItemFromUI } from './enhancement-display.js';
 import { releaseEnhancementMobileStyles } from './enhancement-mobile-layout.js';
-import { syncExpectedActionsButton, removeExpectedActionsButton } from './enhance-expected-actions-button.js';
+import {
+    syncExpectedActionsButton as syncExpectedButton,
+    removeExpectedActionsButton as removeExpectedButton,
+} from './enhance-expected-actions-button.js';
+import { syncPlanSummaryBox, removePlanSummaryBox } from './plan-summary-box.js';
+
 import { displayGatheringProfit, displayProductionProfit } from './profit-display.js';
 import { getOriginalText } from '../../utils/dom.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -33,6 +38,17 @@ import { onActionTile } from '../../utils/action-panel-helper.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { findEnhancingInput } from '../../utils/enhancing-inputs.js';
 import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
+
+// The plan summary box follows the E button through every trigger it has: one panel, one set of watchers
+function syncExpectedActionsButton(panel, itemHrid) {
+    syncExpectedButton(panel, itemHrid);
+    syncPlanSummaryBox(panel, itemHrid);
+}
+
+function removeExpectedActionsButton(panel) {
+    removeExpectedButton(panel);
+    removePlanSummaryBox(panel);
+}
 
 /**
  * Action types for gathering skills (3 skills)
@@ -823,7 +839,7 @@ export function disablePanelObserver() {
     unregisterHandlers.forEach((unregister) => unregister());
     unregisterHandlers = [];
 
-    document.querySelectorAll('.mwi-expected-actions-btn').forEach((el) => el.remove());
+    document.querySelectorAll('.mwi-expected-actions-btn, #mwi-plan-summary-box').forEach((el) => el.remove());
 
     // Clear enhancing panel watchers
     enhancingPanelWatchers.forEach((unwatch) => unwatch());

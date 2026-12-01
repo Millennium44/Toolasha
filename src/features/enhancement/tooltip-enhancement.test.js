@@ -535,6 +535,21 @@ describe('the material bill a path expects to consume', () => {
         expect(material.count).toBeCloseTo(leafAttempts, 6);
     });
 
+    test('each bought copy of a mirror plan says how it is built: its own Protect From, attempts and protections', () => {
+        const strategy = calculateEnhancementPath(ITEM, 8, enhancingConfig).optimalStrategy;
+        expect(strategy.usedMirror).toBe(true);
+        for (const item of strategy.consumedItems) {
+            const leaf = calculateEnhancementPath(item.itemHrid, item.level, enhancingConfig).optimalStrategy;
+            expect(item.attempts).toBeCloseTo(leaf.expectedAttempts, 6);
+            expect(item.protectFrom).toBe(leaf.protectFrom);
+            expect(item.protections).toBeGreaterThanOrEqual(0);
+        }
+        const protectionLine = strategy.materialBill.find((line) => line.kind === 'protection');
+        const spent = strategy.consumedItems.reduce((sum, item) => sum + item.quantity * item.protections, 0);
+        if (protectionLine) expect(protectionLine.count).toBeCloseTo(spent, 6);
+        else expect(spent).toBe(0);
+    });
+
     test('every line names something buyable and costs what it says', () => {
         for (let level = 1; level <= 10; level++) {
             const strategy = calculateEnhancementPath(ITEM, level, enhancingConfig).optimalStrategy;
