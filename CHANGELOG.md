@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The ⇄ Refined / ⇄ Regular button could end up inside another script's badge in the marketplace nav row and vanish when that badge redrew, as it does after pressing All Levels. It now always sits before the game's Refresh button.
 
+### Missing Mats shows the coin total for enhancing
+
+The enhancing Missing Mats button now shows what buying everything missing costs at your buy-side prices, such as "· 3 items · 12.4B". A line with no price is never counted as 0: the total then reads "≥" with a ⚠, and the hover names what was left out.
+
 <!-- shipped in 3.96.0 -->
 
 ### Shorter marketplace nav buttons

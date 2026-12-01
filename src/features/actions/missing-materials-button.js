@@ -25,7 +25,8 @@ import {
 } from '../../utils/material-calculator.js';
 import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
-import { formatWithSeparator } from '../../utils/formatters.js';
+import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
 import { snapshotOrderCredit, orderCreditState } from '../../utils/order-credit.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createAutofillManager, findQuantityInput } from '../../utils/marketplace-autofill.js';
@@ -191,27 +192,73 @@ export function buyableMissing(materials) {
 }
 
 /**
+ * What buying every missing line costs at the buy-side price the pricing mode picks.
+ *
+ * A line with no price is left out and counted, never valued at 0, so the caller can show the sum as
+ * a floor; a line priced off the game's official value rather than a listing is counted too.
+ *
+ * @param {Array<Object>} materials - Lines from the material calculator
+ * @param {(itemHrid: string) => {price: number|null, estimated?: boolean}} [priceOf] - Unit price of a line
+ * @returns {{total: number, unpriced: string[], estimated: string[]}} Coins, and the names left out or estimated
+ */
+export function missingBuyTotal(materials, priceOf = defaultBuyPrice) {
+    let total = 0;
+    const unpriced = [];
+    const estimated = [];
+    for (const line of buyableMissing(materials)) {
+        const info = priceOf(line.itemHrid) || {};
+        if (!(info.price > 0)) {
+            unpriced.push(line.itemName);
+            continue;
+        }
+        total += info.price * line.missing;
+        if (info.estimated) estimated.push(line.itemName);
+    }
+    return { total, unpriced, estimated };
+}
+
+/**
+ * Unit price of a material to buy: the buy side of the pricing mode, quoted off the order book.
+ * @param {string} itemHrid - Material
+ * @returns {{price: number|null, estimated: boolean}} Price and whether it is an estimate
+ */
+function defaultBuyPrice(itemHrid) {
+    return getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
+}
+
+/**
  * Label and tooltip for a button, from the same lines it will open.
  *
  * @param {Array<Object>} materials - Lines from the material calculator
- * @param {{note?: string}} [options] - `note` is appended to the tooltip
+ * @param {{note?: string, withTotal?: boolean, priceOf?: Function}} [options] - `note` is appended to the
+ *   tooltip; `withTotal` adds the coins it takes to buy every line (see {@link missingBuyTotal})
  * @returns {{label: string, title: string, count: number}} Nothing missing leaves the plain label
  */
-export function describeMissingMaterials(materials, { note = '' } = {}) {
+export function describeMissingMaterials(materials, { note = '', withTotal = false, priceOf } = {}) {
     const buy = buyableMissing(materials);
     if (buy.length === 0) return { label: BUTTON_LABEL, title: '', count: 0 };
     const list = buy.map((m) => `${m.itemName} ×${formatWithSeparator(m.missing)}`).join(', ');
-    const title = `Will buy: ${list}${
-        note
-            ? `
-${note}`
-            : ''
-    }`;
-    return {
-        label: `${BUTTON_LABEL} · ${buy.length} ${buy.length === 1 ? 'item' : 'items'}`,
-        title,
-        count: buy.length,
-    };
+    const lines = [`Will buy: ${list}`];
+    let label = `${BUTTON_LABEL} · ${buy.length} ${buy.length === 1 ? 'item' : 'items'}`;
+    if (withTotal) {
+        const { total, unpriced, estimated } = missingBuyTotal(materials, priceOf);
+        if (unpriced.length === buy.length) {
+            label += ' · no price';
+            lines.push(`No price for ${unpriced.join(', ')}.`);
+        } else {
+            // A sum missing some lines is a floor, never the whole cost
+            const floor = unpriced.length ? '≥ ' : '';
+            const flag = unpriced.length || estimated.length ? ' ⚠' : '';
+            label += ` · ${floor}${formatKMB(total)}${flag}`;
+            lines.push(`Costs about ${formatWithSeparator(Math.round(total))} coins at your buy-side prices.`);
+            if (unpriced.length) lines.push(`Left out, no price: ${unpriced.join(', ')}.`);
+            if (estimated.length) {
+                lines.push(`Estimated from the game's item value, no listing: ${estimated.join(', ')}.`);
+            }
+        }
+    }
+    if (note) lines.push(note);
+    return { label, title: lines.join('\n'), count: buy.length };
 }
 
 /**
@@ -820,7 +867,7 @@ function createEnhancementMissingMaterialsButton(
     } else if (adjustedAttempts) {
         notes.push(`Quantities are for ${repeatCount} attempts, as set in the Attempts box.`);
     }
-    const summary = describeMissingMaterials(missingMaterials, { note: notes.join('\n') });
+    const summary = describeMissingMaterials(missingMaterials, { note: notes.join('\n'), withTotal: true });
     button.textContent = summary.label;
     button.title = summary.title;
     button.disabled = disabled;
