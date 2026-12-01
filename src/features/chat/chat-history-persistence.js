@@ -3686,10 +3686,11 @@ class ChatHistoryPersistence {
     async _writeHeldGuild(key) {
         const held = this.heldGuildWrites.get(key);
         if (!held) return true;
-        const perTab = this.getMaxHistory();
         const ticket = captureOwner(this);
         const incoming = { tabs: held.tabs, live: held.live, decisions: held.decisions, at: Date.now() };
-        const result = await updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(key)));
+        const result = await updateRecord(key, (stored) =>
+            mergeSharedRecord(stored, incoming, MAX_MESSAGES_PER_TAB, budgetFor(key))
+        );
         if (result) {
             // Something held since this was sent is newer, and waits for its own write.
             if (this.heldGuildWrites.get(key) === held) this.heldGuildWrites.delete(key);
@@ -3776,8 +3777,9 @@ class ChatHistoryPersistence {
             decisions,
             at: Date.now(),
         };
-        const perTab = this.getMaxHistory();
-        const result = await updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(key)));
+        const result = await updateRecord(key, (stored) =>
+            mergeSharedRecord(stored, incoming, MAX_MESSAGES_PER_TAB, budgetFor(key))
+        );
         if (!result) return false;
         // On the record now, with their times; resent later, they would only race a newer decision.
         if (stillOurs(ticket)) this._acknowledge(decisions);
@@ -3869,7 +3871,7 @@ class ChatHistoryPersistence {
                 at: Date.now(),
             };
             const write = updateRecord(recordKey, (stored) =>
-                mergeSharedRecord(stored, incoming, perTab, budgetFor(recordKey))
+                mergeSharedRecord(stored, incoming, MAX_MESSAGES_PER_TAB, budgetFor(recordKey))
             );
             shared.push(
                 (async () => {
@@ -4084,9 +4086,9 @@ class ChatHistoryPersistence {
      * @returns {Promise<boolean>} Whether every channel record took its lines and the old record was settled
      */
     async _migratePublic(record) {
-        const perTab = this.getMaxHistory();
+        // Shared records are not one character's: the highest the setting allows, never this one's own cap.
         const live = liveFromRecord(record);
-        const tabs = tabsFromRecord(record, perTab, live, LEGACY_PUBLIC_MAX_CHARS);
+        const tabs = tabsFromRecord(record, MAX_MESSAGES_PER_TAB, live, LEGACY_PUBLIC_MAX_CHARS);
         const decisions = decisionsFromRecord(record);
         const storedAt = record.at && typeof record.at === 'object' ? record.at : {};
         const byKey = {};
@@ -4101,7 +4103,9 @@ class ChatHistoryPersistence {
             const tabKey = Object.keys(group)[0];
             const at = Number(storedAt[tabKey]) || Number(record.savedAt) || 0;
             const incoming = { tabs: group, live: liveForRecord(live, group), decisions, at };
-            return updateRecord(key, (stored) => mergeSharedRecord(stored, incoming, perTab, budgetFor(key)));
+            return updateRecord(key, (stored) =>
+                mergeSharedRecord(stored, incoming, MAX_MESSAGES_PER_TAB, budgetFor(key))
+            );
         });
         const landed = (await Promise.all(writes)).every(Boolean);
         if (!landed) return false;

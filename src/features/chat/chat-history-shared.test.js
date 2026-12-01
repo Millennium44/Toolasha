@@ -355,7 +355,33 @@ describe('several game tabs on one profile', () => {
         // Bob's own figure alone would cap at 5 + 1; the record allows 5 + 4.
         expect(texts(bob.persistence.messagesFor(GLOBAL))).toEqual(Array.from({ length: 9 }, (_, i) => `g${i + 1}`));
         await bob.persistence.flush();
-        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(Array.from({ length: 9 }, (_, i) => `g${i + 1}`));
+        // The shared record is cut at the setting's ceiling, not Bob's cap of 5: g0 stays on it.
+        expect(stored(pub(GLOBAL), GLOBAL)).toEqual(Array.from({ length: 10 }, (_, i) => `g${i}`));
+    });
+
+    test('a character with a low cap does not trim the public and guild records the others read', async () => {
+        const ada = await openPage('101', 'g1');
+        await ada.persistence.load();
+        for (let i = 0; i < 40; i += 1) {
+            ada.persistence.record(GLOBAL, line('Zed', `g${i}`, i % 60));
+            ada.persistence.record(GUILD, line('Gus', `u${i}`, i % 60));
+        }
+        await ada.persistence.flush();
+        expect(stored(pub(GLOBAL), GLOBAL)).toHaveLength(40);
+
+        // Bob wants five; his writes (and a guild's held write) merge into records Ada reads in full.
+        const bob = await openPage('202', 'g1');
+        bob.persistence.enable(() => 5);
+        await bob.persistence.load();
+        bob.persistence.setLiveCount(GLOBAL, 0);
+        bob.persistence.setLiveCount(GUILD, 0);
+        bob.persistence.record(GLOBAL, line('Zed', 'late', 59));
+        bob.persistence.record(GUILD, line('Gus', 'late', 59));
+        await bob.persistence.flush();
+
+        expect(stored(pub(GLOBAL), GLOBAL)).toHaveLength(41);
+        expect(stored(guildKey('g1'), GUILD)).toHaveLength(41);
+        expect(stored(guildKey('g1'), GUILD)[0]).toBe('u0');
     });
 
     test('the allowance a tab reads for a shared tab is the one its cap uses', async () => {

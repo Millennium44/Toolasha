@@ -2565,7 +2565,9 @@ describe('the cap counts lines older than the game’s live backlog', () => {
         await chatHistoryPersistence.flush();
 
         const stored = db.settings[GENERAL_KEY].tabs[SHARED];
-        expect(stored).toHaveLength(CAP + LIVE);
+        // A shared record is cut at what the setting allows at most, not at this character's cap, so the
+        // saved lines this pane's own (smaller) allowance leaves out stay on it.
+        expect(stored).toHaveLength(CAP + SAVED_LIVE + LIVE);
         expect(stored.at(-1)).toContain(line(50 + LIVE - 1));
         // The record keeps the larger figure of the game tabs showing it.
         expect(db.settings[GENERAL_KEY].live[SHARED]).toBe(LIVE);
