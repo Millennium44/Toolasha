@@ -539,6 +539,37 @@ describe('guild records', () => {
         expect(stored(guildKey('g2'), GUILD)).toEqual(['g2 after']);
     });
 
+    test('a non-writer moving guild drops its hand-off marker: no write loop for a guild with no lines', async () => {
+        const env = profile();
+        const ada = await openPage('101', 'g1', env);
+        const bob = await openPage('202', 'g1', env);
+        ada.persistence.record(GUILD, line('Ada', 'g1 before', 1));
+        await ada.persistence.flush();
+        await settle();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            bob.persistence.record(GUILD, line('Bob', 'bob in g1', 2));
+            const handedOff = bob.persistence.flush();
+            await vi.advanceTimersByTimeAsync(50);
+            await handedOff;
+            expect(bob.persistence.unwritten.has(GUILD)).toBe(true);
+            // Bob moves to g2, which stays quiet: his g1 lines are held and written to g1.
+            bob.guildId = 'g2';
+            bob.persistence.noteGuildRoster({ 202: { guildID: 'g2' } });
+            await vi.advanceTimersByTimeAsync(50);
+            expect(stored(guildKey('g1'), GUILD)).toEqual(expect.arrayContaining(['g1 before', 'bob in g1']));
+            const flush = vi.spyOn(bob.persistence, 'flush');
+            const { STALE_HANDOFF_MS } = await import('./chat-history-writer.js');
+            await vi.advanceTimersByTimeAsync(STALE_HANDOFF_MS + 60 * 1000);
+            // Nothing is left to write for g2; the marker must not re-arm a write every second.
+            expect(flush.mock.calls.length).toBeLessThanOrEqual(3);
+            expect(bob.persistence.unwritten.has(GUILD)).toBe(false);
+            expect(shared.db[guildKey('g2')]).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('a hand-off is taken only into the record it names in the writer’s own context', async () => {
         const env = profile();
         const ada = await openPage('101', 'g1', env);

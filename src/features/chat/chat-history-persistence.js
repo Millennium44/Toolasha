@@ -2608,6 +2608,9 @@ class ChatHistoryPersistence {
             delete this.liveCounts[tabKey];
             this.dirtyTabs.delete(tabKey);
             this.decisions.delete(tabKey);
+            // What it only handed to the old guild's writer is in the held write now, not owed to the new guild.
+            this.unwritten.delete(tabKey);
+            this.sharedDirtySince.delete(tabKey);
         }
         // The old guild's record is no longer this tab's to write: its lock goes to a tab still in that guild.
         if (context.guildKey) this.writers?.release(context.guildKey);
@@ -3385,8 +3388,13 @@ class ChatHistoryPersistence {
         // have waited too long (see `_mayWrite`).
         const now = Date.now();
         for (const [tabKey, since] of this.unwritten) {
-            if (!leaving && now - since < STALE_HANDOFF_MS) continue;
             const key = recordKeyFor(tabKey, context);
+            // Nothing of it left to land in a shared record: a marker kept would re-arm a write every second.
+            if (key === context.charKey || (!this.tabs[tabKey]?.length && !this.decisions.get(tabKey)?.size)) {
+                this.unwritten.delete(tabKey);
+                continue;
+            }
+            if (!leaving && now - since < STALE_HANDOFF_MS) continue;
             if (key !== context.charKey) sharedKeys.add(key);
         }
         // Cleared before the await so a line recorded while the write is in
