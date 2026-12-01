@@ -19,6 +19,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: vi.fn((key) => key === 'enhanceSim_autoProtectFrom' && settings.autoProtect),
         getSettingValue: vi.fn((_key, fallback) => fallback),
+        onSettingChange: vi.fn(() => () => {}),
     },
 }));
 
@@ -35,6 +36,10 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('./enhancement-display.js', () => ({
     displayEnhancementStats: vi.fn(),
     getProtectionItemFromUI: vi.fn(),
+}));
+vi.mock('./enhance-expected-actions-button.js', () => ({
+    syncExpectedActionsButton: vi.fn(),
+    removeExpectedActionsButton: vi.fn(),
 }));
 vi.mock('./profit-display.js', () => ({
     displayGatheringProfit: vi.fn(),

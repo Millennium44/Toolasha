@@ -1,0 +1,180 @@
+/**
+ * Enhancing "E" button
+ *
+ * Idea from MWI Hourly Rate Show (wangchyan, MIT).
+ *
+ * Fills the enhancing panel's Repeat field with the number of enhance actions the run is
+ * expected to take, from the item on the panel (its current level) to the panel's Target Level,
+ * with the panel's own protection choice. The figure comes from the same Markov calculator and
+ * the same character parameters the panel's calculator and the item tooltip use, so the three
+ * agree.
+ *
+ * The count is worked out again at the moment of the press from what the panel shows then, never
+ * from what the button last drew: the panel's inputs change faster than the button is refreshed.
+ *
+ * Where the answer would not be trustworthy the button is disabled and its title says why:
+ * no item, no readable Target Level, a target that is not above the current level, a
+ * Philosopher's Mirror in the protection slot (a different route the plain calculator does not
+ * describe), or a calculator failure.
+ */
+
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import { getEnhancingParams } from '../../utils/enhancement-config.js';
+import { calculateEnhancement, protectionKeepChance } from '../../utils/enhancement-calculator.js';
+import { setReactInputValue } from '../../utils/react-input.js';
+import { findActionInput } from '../../utils/action-panel-helper.js';
+import {
+    getProtectionItemFromUI,
+    getProtectFromLevelFromUI,
+    getTargetLevelFromUI,
+    getCurrentEnhancementLevel,
+} from './enhancement-display.js';
+
+/** Class of the injected button */
+export const EXPECTED_ACTIONS_BUTTON_CLASS = 'mwi-expected-actions-btn';
+
+const COUNT_CONTAINER_SEL = '[class*="maxActionCountInput"]';
+const MIRROR_HRID = '/items/philosophers_mirror';
+
+/**
+ * The expected number of enhance actions for what the panel shows right now.
+ * @param {HTMLElement} panel - Enhancing panel
+ * @param {string|null} itemHrid - The item on the panel
+ * @returns {{ok: true, count: number, expected: number, current: number, target: number}
+ *   | {ok: false, reason: string}} The count to fill, or why there is none
+ */
+export function computeExpectedActions(panel, itemHrid) {
+    try {
+        const itemDetails = itemHrid ? dataManager.getInitClientData()?.itemDetailMap?.[itemHrid] : null;
+        if (!itemDetails) return { ok: false, reason: 'Select an item to enhance first' };
+
+        const current = getCurrentEnhancementLevel(panel, itemHrid);
+        if (current === null || current === undefined) return { ok: false, reason: 'Select an item to enhance first' };
+
+        const target = getTargetLevelFromUI(panel);
+        if (target === null) return { ok: false, reason: 'Set a Target Level from 1 to 20 first' };
+        if (target <= current) {
+            return { ok: false, reason: `Target +${target} is not above the item's current +${current}` };
+        }
+
+        const protectionItem = getProtectionItemFromUI(panel);
+        if (protectionItem === MIRROR_HRID) {
+            return {
+                ok: false,
+                reason: "A Philosopher's Mirror in the protection slot changes the route; use the calculator's figures",
+            };
+        }
+        // No protection item means no protection, whatever the level says. With one, a Protect From
+        // Level of 0 or 1 behaves as 2 (nothing drops below +1), and a level above the target never fires.
+        const protectFromInput = protectionItem ? Math.max(2, getProtectFromLevelFromUI(panel)) : 0;
+        const protectFrom = protectFromInput >= 2 && protectFromInput <= target ? protectFromInput : 0;
+
+        const params = getEnhancingParams();
+        const result = calculateEnhancement({
+            enhancingLevel: params.enhancingLevel,
+            houseLevel: params.houseLevel,
+            toolBonus: params.toolBonus,
+            speedBonus: params.speedBonus,
+            itemLevel: itemDetails.itemLevel || 1,
+            startLevel: current,
+            targetLevel: target,
+            protectFrom,
+            blessedTea: Boolean(params.teas?.blessed),
+            guzzlingBonus: params.guzzlingBonus,
+            blessedTeaBonus: params.blessedTeaBonus,
+            conservation: protectionKeepChance(params.conservation, protectionItem),
+        });
+        const expected = result?.attempts;
+        if (!Number.isFinite(expected) || expected <= 0) {
+            return { ok: false, reason: 'The calculator could not work out an expected count' };
+        }
+        return { ok: true, count: Math.max(1, Math.ceil(expected)), expected, current, target };
+    } catch (error) {
+        console.error('[Expected Actions Button] Calculation failed:', error);
+        return { ok: false, reason: 'The calculator could not work out an expected count' };
+    }
+}
+
+/**
+ * Paint the button for a result.
+ * @param {HTMLButtonElement} button
+ * @param {ReturnType<typeof computeExpectedActions>} result
+ * @returns {void}
+ */
+function paint(button, result) {
+    if (result.ok) {
+        button.disabled = false;
+        button.title = `Expected ${result.count} actions from +${result.current} to +${result.target}`;
+        button.style.opacity = '1';
+        button.style.cursor = 'pointer';
+    } else {
+        button.disabled = true;
+        button.title = result.reason;
+        button.style.opacity = '0.5';
+        button.style.cursor = 'not-allowed';
+    }
+}
+
+/**
+ * Take the button off a panel.
+ * @param {HTMLElement} panel - Enhancing panel
+ * @returns {void}
+ */
+export function removeExpectedActionsButton(panel) {
+    panel?.querySelectorAll(`.${EXPECTED_ACTIONS_BUTTON_CLASS}`).forEach((el) => el.remove());
+}
+
+/**
+ * Draw (or refresh, or take down) the button on a panel to match the setting and the panel.
+ * @param {HTMLElement} panel - Enhancing panel
+ * @param {string|null} itemHrid - The item on the panel
+ * @returns {void}
+ */
+export function syncExpectedActionsButton(panel, itemHrid) {
+    if (!panel) return;
+    const container = panel.querySelector(COUNT_CONTAINER_SEL);
+    if (!config.getSetting('enhanceSim_expectedActionsButton') || !container) {
+        removeExpectedActionsButton(panel);
+        return;
+    }
+
+    // After the game's own count buttons (1 and the infinity one), before anything Toolasha adds
+    const gameButtons = Array.from(container.querySelectorAll('button')).filter(
+        (btn) => !btn.classList.contains(EXPECTED_ACTIONS_BUTTON_CLASS) && !/(^|\s)mwi-/.test(btn.className)
+    );
+    const anchor = gameButtons[gameButtons.length - 1] || container.querySelector('input')?.parentElement || null;
+
+    let button = panel.querySelector(`.${EXPECTED_ACTIONS_BUTTON_CLASS}`);
+    if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = EXPECTED_ACTIONS_BUTTON_CLASS;
+        button.textContent = 'E';
+        button.style.cssText = `
+            background-color: white;
+            color: black;
+            padding: 1px 6px;
+            margin: 1px;
+            border: 1px solid #ccc;
+            border-radius: 3px;
+            font-size: 0.9em;
+            flex-shrink: 0;
+        `;
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            // Worked out now, from the panel as it is now
+            const fresh = computeExpectedActions(panel, panel.dataset.mwiItemHrid || itemHrid);
+            paint(button, fresh);
+            if (!fresh.ok) return;
+            const input = findActionInput(panel);
+            if (input) setReactInputValue(input, fresh.count);
+        });
+    }
+    // Re-seat only when it is not already right after the anchor: moving a node mutates the panel
+    if (anchor && button.previousElementSibling !== anchor) anchor.insertAdjacentElement('afterend', button);
+    else if (!anchor && button.parentElement !== container) container.appendChild(button);
+
+    paint(button, computeExpectedActions(panel, itemHrid));
+}

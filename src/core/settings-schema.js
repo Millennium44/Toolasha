@@ -1568,6 +1568,13 @@ export const settingsGroups = {
                 max: 20,
                 help: "When non-zero, automatically sets the Target Level input to this value whenever you open an item's enhancement panel. Re-applies each time you switch items. Works even with the enhancement simulator calculations off.",
             },
+            enhanceSim_expectedActionsButton: {
+                id: 'enhanceSim_expectedActionsButton',
+                label: 'Enhancement: "E" button fills the expected action count',
+                type: 'checkbox',
+                default: true,
+                help: "Adds an E button after the Repeat field's own buttons on the enhancing panel. It fills the expected number of enhance actions from the item's current level to the Target Level, with your protection item and Protect From Level. Disabled when there is nothing to work out.",
+            },
             enhanceSim_autoProtectFrom: {
                 id: 'enhanceSim_autoProtectFrom',
                 label: 'Enhancement: Auto-fill optimal protect-from level when protection item is set',

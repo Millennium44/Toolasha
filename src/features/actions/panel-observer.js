@@ -14,6 +14,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { displayEnhancementStats, getProtectionItemFromUI } from './enhancement-display.js';
 import { releaseEnhancementMobileStyles } from './enhancement-mobile-layout.js';
+import { syncExpectedActionsButton, removeExpectedActionsButton } from './enhance-expected-actions-button.js';
 import { displayGatheringProfit, displayProductionProfit } from './profit-display.js';
 import { getOriginalText } from '../../utils/dom.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -94,6 +95,7 @@ function triggerEnhancementUpdate(panel, itemHrid) {
     // Set new timeout
     const timeoutId = timerRegistry.scheduleTimeout(async () => {
         await displayEnhancementStats(panel, itemHrid);
+        syncExpectedActionsButton(panel, panel.dataset.mwiItemHrid || itemHrid);
         updateTimeouts.delete(itemHrid);
     }, 500); // Wait 500ms after last change
 
@@ -127,6 +129,13 @@ export function initActionPanelObserver() {
 
     // Listen for equipment and consumable changes to refresh enhancement calculator
     setupEnhancementRefreshListeners();
+
+    // The E button follows its setting at once, on or off
+    unregisterHandlers.push(
+        config.onSettingChange('enhanceSim_expectedActionsButton', () => {
+            document.querySelectorAll(SELECTORS.ENHANCING_PANEL).forEach((panel) => handleEnhancingPanel(panel));
+        })
+    );
 
     // Initialize action filter
     actionFilter.initialize();
@@ -578,6 +587,8 @@ async function handleEnhancingPanel(panel) {
         if (existingDisplay) {
             existingDisplay.remove();
         }
+        // The Repeat count is read-only on the Current Action tab
+        removeExpectedActionsButton(panel);
         return;
     }
 
@@ -597,6 +608,8 @@ async function handleEnhancingPanel(panel) {
         if (existingDisplay) {
             existingDisplay.remove();
         }
+        // No item: the E button stays, disabled, and says so
+        syncExpectedActionsButton(panel, null);
         return;
     }
 
@@ -627,6 +640,9 @@ async function handleEnhancingPanel(panel) {
 
     // Store itemHrid on panel for later reference (when new inputs are added)
     panel.dataset.mwiItemHrid = itemHrid;
+
+    // The E button needs no prices and no calculator display, so it follows the panel on its own
+    syncExpectedActionsButton(panel, itemHrid);
 
     // Auto-fill target level if configured and not yet applied for this item
     if (panel.dataset.mwiAutoTargetFilledFor !== itemHrid) {
@@ -727,6 +743,7 @@ function setupTabClickListeners(panel) {
                     if (existingDisplay) {
                         existingDisplay.remove();
                     }
+                    removeExpectedActionsButton(panel);
                 } else {
                     // Enhance tab clicked - show calculator if item is selected
                     const itemHrid = panel.dataset.mwiItemHrid;
@@ -734,6 +751,7 @@ function setupTabClickListeners(panel) {
                         // Re-render calculator
                         await displayEnhancementStats(panel, itemHrid);
                     }
+                    syncExpectedActionsButton(panel, itemHrid || null);
                 }
             }, 100);
         });
@@ -794,6 +812,8 @@ export function disablePanelObserver() {
     // Unregister dom observers
     unregisterHandlers.forEach((unregister) => unregister());
     unregisterHandlers = [];
+
+    document.querySelectorAll('.mwi-expected-actions-btn').forEach((el) => el.remove());
 
     // Clear enhancing panel watchers
     enhancingPanelWatchers.forEach((unwatch) => unwatch());
