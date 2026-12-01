@@ -252,7 +252,10 @@ vi.mock('./gist-client.js', () => ({
         if (gist.readError) throw gist.readError;
         // GitHub's answer to a conditional read of an unchanged gist
         if (options?.etag && options.etag === gist.remoteEtag) return { notModified: true, etag: options.etag };
-        return gist.remoteEtag ? { ...gist.read, etag: gist.remoteEtag, files: gist.remoteFiles } : gist.read;
+        // The head version only once a write has produced one, or a test names it
+        const head = gist.headVersion ?? gist.lastWriteVersion;
+        const current = head ? { version: head, ...gist.read } : gist.read;
+        return gist.remoteEtag ? { ...current, etag: gist.remoteEtag, files: gist.remoteFiles } : current;
     },
     writeSyncGist: async (_token, id, manifest, chunks, previous, known, options) => {
         gist.writeAttempts += 1;
@@ -261,14 +264,19 @@ vi.mock('./gist-client.js', () => ({
         gist.writeHook?.(options);
         if (gist.writeAsk) await gist.writeAsk(options);
         gist.writes.push({ id, manifest, chunks, previous, known, options });
+        const intervening = gist.interveningQueue?.shift() ?? [];
+        // A write that replaced others has a version of its own (GitHub always gives one); others stay as before
+        const version = gist.writeVersion ?? (intervening.length ? `vWrite${gist.writes.length}` : undefined);
+        if (version) gist.lastWriteVersion = version;
         return {
+            version,
             id: id ?? 'created-id',
             updatedAt: 'now',
             etag: gist.writeEtag,
             files: gist.writeFiles,
             syncSeq: gist.writeSeq ?? manifest.syncSeq,
             // Versions another device wrote between this write's listing and the write, one list per write
-            intervening: gist.interveningQueue?.shift() ?? [],
+            intervening,
         };
     },
 }));
@@ -343,6 +351,9 @@ beforeEach(() => {
     gist.writeAsk = null;
     gist.revisions = null;
     gist.interveningQueue = null;
+    gist.writeVersion = undefined;
+    gist.lastWriteVersion = undefined;
+    gist.headVersion = undefined;
     gist.findServers = [];
     gist.findError = null;
     gist.inspected = [];
@@ -3599,7 +3610,8 @@ describe('a push whose write replaced the other server’s', () => {
                 payload: '{"test":1}',
             },
         };
-        await syncManager._restoreReplaced('tok', 'abc', 'vOld');
+        gist.headVersion = 'vMine';
+        await syncManager._restoreReplaced('tok', 'abc', 'vOld', [], { version: 'vMine' });
         expect(gist.writes.at(-1).options).toMatchObject({ unattended: true, markerServer: 'test' });
         expect(gist.writes.at(-1).options.server).toBeUndefined();
     });
@@ -3612,7 +3624,8 @@ describe('a push whose write replaced the other server’s', () => {
             payload: text,
         });
         gist.revisions = { vTest: revision('test', '{"test":1}'), vLive: revision('live', '{"live":1}') };
-        await syncManager._restoreReplaced('tok', 'abc', 'vLive', ['vTest']);
+        gist.headVersion = 'vMine';
+        await syncManager._restoreReplaced('tok', 'abc', 'vLive', ['vTest'], { version: 'vMine' });
         expect(payload.uploadMerges).toBe(0);
         expect(gist.writes.at(-1).chunks.join('')).toBe('{"live":1}');
     });
@@ -4132,11 +4145,152 @@ describe('a push whose rewrite pass cannot read a record', () => {
         expect(stored.map.toolasha_sync_lastPushedVersion).toBe('vPrev');
         expect(stored.map.toolasha_sync_lastSyncedAt).toBe('2026-08-01T00:00:00Z');
     });
+});
 
-    test('the device whose push was replaced sees it from the gist history', () => {
-        // The gist's newest write was based on a version older than this device's own push: it replaced it
-        const history = ['v4', 'v3', 'v2', 'v1'];
-        expect(syncManager._pushWasReplaced({ manifest: { basedOn: 'v1' }, history }, 'v3')).toBe(true);
-        expect(syncManager._pushWasReplaced({ manifest: { basedOn: 'v3' }, history }, 'v3')).toBe(false);
+describe('putting back a push this device replaced, after a rewrite pass that cannot read a record', () => {
+    const KEY = 'toolasha_sync_mergeHeld';
+    const revision = (text) => ({
+        manifest: { toolashaSync: 1, chunks: 1, exportedAt: '2026-10-28T00:00:00Z', server: 'live' },
+        server: 'live',
+        payload: text,
+    });
+    let warn;
+    let read;
+
+    /** The mergeHeld record reads fine for `okReads` reads, then is damaged */
+    const damageAfter = async (okReads) => {
+        const { default: storageFake } = await import('../../core/storage.js');
+        const originalTryGet = storageFake.tryGet;
+        let reads = 0;
+        read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (name, ...args) => {
+            if (name === KEY && ++reads > okReads && !stored.damaged.includes(KEY)) {
+                stored.unreadable.add(KEY);
+                stored.damaged.push(KEY);
+            }
+            return originalTryGet(name, ...args);
+        });
+    };
+
+    beforeEach(() => {
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-08-01T00:00:00Z';
+        stored.map.toolasha_sync_lastHash = 'h:older';
+        stored.map.toolasha_sync_baseline = { kept: 'hash' };
+    });
+
+    afterEach(() => {
+        read?.mockRestore();
+        warn.mockRestore();
+        vi.spyOn(console, 'error').mockRestore();
+    });
+
+    test('a third device that wrote on top of the first pass is not written over', async () => {
+        await damageAfter(2);
+        gist.interveningQueue = [['vOther']];
+        gist.revisions = { vOther: revision('{"other":1}') };
+        // Another device pushed after this device's first pass, before the restore looked
+        gist.headVersion = 'vThird';
+
+        const result = await syncManager.push({ silent: true, unattended: true });
+
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toHaveLength(1);
+        // The record's "gist untouched" claim is not made over a gist this push did write
+        expect(toasts.at(-1).message).not.toContain('untouched');
+        expect(toasts.at(-1).message).toContain('may have replaced');
+    });
+
+    test('a restore that failed does not say the gist is untouched', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await damageAfter(2);
+        gist.interveningQueue = [['vOther']];
+        gist.revisions = { vOther: revision('{"other":1}') };
+        // The restore's own write fails
+        gist.writeHook = () => {
+            if (gist.writes.length >= 1) throw new TypeError('write failed');
+        };
+
+        const result = await syncManager.push({ silent: true, unattended: true });
+        error.mockRestore();
+
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toHaveLength(1);
+        expect(toasts.at(-1).message).not.toContain('untouched');
+    });
+
+    test('a restore that wrote keeps the record’s own wording', async () => {
+        await damageAfter(2);
+        gist.interveningQueue = [['vOther']];
+        gist.revisions = { vOther: revision('{"other":1}') };
+
+        await syncManager.push({ silent: true, unattended: true });
+
+        expect(gist.writes).toHaveLength(2);
+        expect(toasts.at(-1).message).toContain('untouched');
+    });
+
+    test('a second round that fails restores once, and the first round does not write over it', async () => {
+        // Pass one and the first rewrite replaced a push each; the second rewrite finds the record damaged
+        await damageAfter(4);
+        gist.interveningQueue = [['vOther'], ['vOther2']];
+        gist.revisions = { vOther: revision('{"other":1}'), vOther2: revision('{"other":2}') };
+
+        const result = await syncManager.push({ silent: true, unattended: true });
+
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toHaveLength(3);
+        expect(gist.writes[2].chunks.join('')).toBe('{"other":2}');
+    });
+});
+
+describe('a merging pull whose push back is cancelled', () => {
+    test('leaves the push owed, as a failed one does', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:what-we-pushed';
+        gist.read = {
+            manifest: { exportedAt: '2026-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}', bytes: 12 },
+            payload: '{"remote":1}',
+        };
+        payload.merged = [{ store: 'settings', key: 'treasureTally_char', label: 'Treasure tally' }];
+        dialog.answer = 'merge';
+        // The trim dialog the push back raises, answered Cancel
+        const push = vi
+            .spyOn(syncManager, '_doPush')
+            .mockResolvedValue({ ok: true, skipped: true, reason: 'cancelled' });
+
+        const result = await syncManager.pull();
+        push.mockRestore();
+
+        expect(result).toMatchObject({ ok: true, pushedBack: false });
+        expect(stored.map.toolasha_sync_lastHash).toMatch(/^unsettled:/);
+    });
+});
+
+describe('noteFullRestore reports whether the marker was recorded', () => {
+    const restoreOf = () => syncManager.noteFullRestore({ stores: { settings: { a: 1 } } }, ['settings']);
+
+    test('a write that stored fewer keys than asked is not recorded', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { default: storageFake } = await import('../../core/storage.js');
+        const put = vi.spyOn(storageFake, 'putAll').mockResolvedValue(0);
+        try {
+            expect(await restoreOf()).toBe(false);
+        } finally {
+            put.mockRestore();
+            error.mockRestore();
+        }
+    });
+
+    test('with sync off, a baseline that cannot be read costs nothing and is not reported', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        settings.values.sync_enabled = false;
+        stored.unreadable.add('toolasha_sync_baseline');
+        try {
+            expect(await restoreOf()).toBe(true);
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

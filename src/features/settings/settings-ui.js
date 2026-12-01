@@ -2082,8 +2082,8 @@ class SettingsUI {
                 const recorded = await syncManager.noteFullRestore?.(payload, landed);
                 const syncWarning =
                     landed.length > 0 && recorded === false
-                        ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next ' +
-                          'pull from another device may undo parts of it. Check Settings after it runs.'
+                        ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +
+                          'may undo parts of it. Check Settings after it runs.'
                         : '';
 
                 // "Restored 0 entries" used to be reported as success. A store

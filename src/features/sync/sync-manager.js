@@ -1141,7 +1141,10 @@ class SyncManager {
                 `[Sync] More than ${written.intervening.length} other pushes landed while this one was written; ` +
                     'undid it and will merge onto the latest on the next interval.'
             );
-            await this._restoreReplaced(token, gistId, written.intervening.at(-1), written.intervening.slice(0, -1));
+            await this._restoreReplaced(token, gistId, written.intervening.at(-1), written.intervening.slice(0, -1), {
+                version: written.version,
+                opToken,
+            });
             return { ok: false, reason: 'raced' };
         }
 
@@ -1155,7 +1158,10 @@ class SyncManager {
                 '[Sync] Could not read the baseline to fold in the replaced pushes; putting them back:',
                 error
             );
-            await this._restoreReplaced(token, gistId, written.intervening.at(-1));
+            await this._restoreReplaced(token, gistId, written.intervening.at(-1), [], {
+                version: written.version,
+                opToken,
+            });
             return { ok: false, reason: 'storage' };
         }
         let text = uploadedText;
@@ -1177,7 +1183,10 @@ class SyncManager {
                 // Automatic pushes then find the gist tagged for the other server and are held there
                 if (error instanceof GistError && error.kind === 'wrong-server') {
                     console.warn(`[Sync] This push replaced the other game server's write (${version}); undid it.`);
-                    await this._restoreReplaced(token, gistId, written.intervening.at(-1));
+                    await this._restoreReplaced(token, gistId, written.intervening.at(-1), [], {
+                        version: written.version,
+                        opToken,
+                    });
                     throw error;
                 }
                 // A revision this device cannot read (no passphrase, a corrupt
@@ -1189,7 +1198,10 @@ class SyncManager {
                 // Put the gist back as it was, under a counter above this write,
                 // so the next automatic push finds it ahead and refuses it there
                 console.warn(`[Sync] Could not fold in a revision this push replaced (${version}):`, error);
-                await this._restoreReplaced(token, gistId, written.intervening.at(-1));
+                await this._restoreReplaced(token, gistId, written.intervening.at(-1), [], {
+                    version: written.version,
+                    opToken,
+                });
                 if (error instanceof GistError && error.kind === 'passphrase') {
                     return { ok: false, reason: 'passphrase' };
                 }
@@ -1207,7 +1219,10 @@ class SyncManager {
             await assertExternalKeysSaved();
         } catch (error) {
             console.warn('[Sync] Could not save what the replaced pushes taught; putting them back:', error);
-            await this._restoreReplaced(token, gistId, written.intervening.at(-1));
+            await this._restoreReplaced(token, gistId, written.intervening.at(-1), [], {
+                version: written.version,
+                opToken,
+            });
             return { ok: false, reason: 'storage' };
         }
         remoteAdds = remoteAdds || (await addsToRemoteSliced(text, localPayload, { forUpload: false }));
@@ -1237,11 +1252,21 @@ class SyncManager {
             if (
                 error instanceof GistError &&
                 error.kind === 'store-unreadable' &&
-                !error.gistRestored &&
+                !error.gistRestoreTried &&
                 this._stillOwns(opToken)
             ) {
-                await this._restoreReplaced(token, gistId, written.intervening.at(-1));
-                error.gistRestored = true;
+                error.gistRestoreTried = true;
+                const restored = await this._restoreReplaced(token, gistId, written.intervening.at(-1), [], {
+                    version: written.version,
+                    opToken,
+                });
+                // The record's message says the gist's copy is untouched; only a restore that wrote makes it so
+                if (!restored) {
+                    error.message = String(error.message).replace(
+                        "The gist's copy is untouched.",
+                        "This push may have replaced another device's push in the gist; that device puts it back at its next sync."
+                    );
+                }
             }
             throw error;
         }
@@ -1358,13 +1383,33 @@ class SyncManager {
      * @param {Array<string>} [older=[]] - Older replaced revisions, oldest first. When given and every one
      *   reads and merges, the restore is the newest folded with them (never this device's own payload, so
      *   the push still backs off); otherwise it is the newest byte for byte
-     * @returns {Promise<void>}
+     * @param {{version: string|null, opToken?: number}|null} [own=null] - The write this device made that
+     *   replaced them: the restore happens only while the gist's head is still that version
+     * @returns {Promise<boolean>} Whether a restore was written
      * @private
      */
-    async _restoreReplaced(token, gistId, version, older = []) {
-        if (older.length && (await this._restoreFolded(token, gistId, version, older))) return;
+    async _restoreReplaced(token, gistId, version, older = [], own = null) {
+        // Only while the gist still holds this device's own write. Another device that pushed on top of it has
+        // folded in or replaced what this restore would put back, and writing the older revision over theirs
+        // would lose their change with nothing to tell their device (its push is then not "replaced"). The
+        // replaced device recovers its push through the history instead. An unknown write cannot be told apart
+        // from a later one, so it is left too
+        try {
+            if (!own?.version) return false;
+            const head = await readSyncGist(token, gistId);
+            if (head?.version !== own.version) {
+                console.warn('[Sync] The gist moved on after this push; the push it replaced is not put back over it.');
+                return false;
+            }
+            if (own.opToken !== undefined && !this._stillOwns(own.opToken)) return false;
+        } catch (error) {
+            console.warn('[Sync] Could not check the gist before putting back the push this device replaced:', error);
+            return false;
+        }
+        if (older.length && (await this._restoreFolded(token, gistId, version, older))) return true;
         try {
             const revision = await readSyncGistRevision(token, gistId, version);
+            if (own.opToken !== undefined && !this._stillOwns(own.opToken)) return false;
             const chunks = chunkPayload(revision.payload);
             // `basedOn` is the write's own: the restore is based on what it undoes
             const { basedOn: _basedOn, ...manifest } = revision.manifest;
@@ -1374,8 +1419,10 @@ class SyncManager {
                 markerServer: gistServerOf(revision),
             });
             console.warn("[Sync] Put back another device's push that this device replaced and could not merge.");
+            return true;
         } catch (error) {
             console.error("[Sync] Could not put back another device's push that this device replaced:", error);
+            return false;
         }
     }
 
@@ -2269,7 +2316,8 @@ class SyncManager {
             await this._leavePushOwed(opToken, appliedHash);
             throw error;
         }
-        if (pushed?.ok === false) await this._leavePushOwed(opToken, appliedHash);
+        // A trim dialog the player cancelled sends nothing either, and stands the push down as a success
+        if (pushed?.ok === false || pushed?.reason === 'cancelled') await this._leavePushOwed(opToken, appliedHash);
         return { ok: true, merged: mergedCount, pushedBack: pushed?.ok === true && !pushed?.skipped };
     }
 
@@ -2286,6 +2334,7 @@ class SyncManager {
         if (!this._stillOwns(opToken)) return;
         try {
             await readBookkeeping(KEY_LAST_HASH, null);
+            if (!this._stillOwns(opToken)) return;
             await rememberLocal({ [KEY_LAST_HASH]: `unsettled:${appliedHash ?? 'pull'}` });
         } catch (error) {
             console.warn('[Sync] Could not mark the push back as owed:', error?.message || error);
@@ -2418,12 +2467,13 @@ class SyncManager {
             baseline = (await readBookkeeping(KEY_BASELINE, null)) || {};
         } catch (error) {
             console.warn('[Sync] The restore was not recorded for the next merge:', error?.message || error);
-            return false;
+            // With sync off nothing merges against the restore, so a marker that is missing costs nothing
+            return !config.getSetting('sync_enabled', false);
         }
-        await rememberLocal({
+        const written = await rememberLocal({
             [KEY_BASELINE]: { ...baseline, [RESTORED_BASELINE]: { at: Date.now(), keys } },
         });
-        return true;
+        return written || !config.getSetting('sync_enabled', false);
     }
 
     /**
@@ -3568,7 +3618,7 @@ function gistServerOf(remote) {
  * One transaction for the lot is also simply what these four keys want.
  *
  * @param {Record<string, *>} entries - Bookkeeping keys to write
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} Whether every key was written
  */
 async function rememberLocal(entries) {
     const written = await storage.putAll(STORE, entries, { bypassRestoreLatch: true });
@@ -3576,6 +3626,7 @@ async function rememberLocal(entries) {
     if (written !== expected) {
         console.error(`[Sync] Only ${written}/${expected} sync bookkeeping keys were written`);
     }
+    return written === expected;
 }
 
 /**

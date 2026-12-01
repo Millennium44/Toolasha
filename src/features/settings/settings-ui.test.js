@@ -1970,7 +1970,7 @@ describe('restoring a backup says whether it worked', () => {
 
         const said = globalThis.alert.mock.calls.at(-1)[0];
         expect(said).toContain('Reload now');
-        expect(said).toContain('next pull from another device may undo parts of it');
+        expect(said).toContain('next sync may undo parts of it');
     });
 
     test('a recorded restore carries no sync warning', async () => {
