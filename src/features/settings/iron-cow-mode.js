@@ -54,6 +54,7 @@ export const IRON_COW_SETTINGS = new Set([
     'market_showQueueLength',
     'market_showQueueFillTime',
     'market_enhanceProfitPerHour',
+    'market_enhanceProfitAllLevels',
     'market_volumeStats',
     // Buy buttons: the marketplace buttons, and the "Buy supplies" buttons that open the buying panel
     'enhanceSim_protectionMarketplaceButton',

@@ -143,7 +143,7 @@ export function pickRoute(candidates, price) {
  * @param {Object} result - {@link computeProfitPerHour}
  * @returns {string} Multi-line breakdown
  */
-function describeRow(route, result) {
+export function describeRow(route, result) {
     const lines = [
         `Revenue after tax: ${formatWithSeparator(Math.round(result.revenue))}`,
         `Expected cost from +0: ${formatWithSeparator(Math.round(route.totalCost))}`,
@@ -168,6 +168,27 @@ function describeRow(route, result) {
             : 'Your enhancing stats; best route at this price'
     );
     return lines.join('\n');
+}
+
+/**
+ * The figure one price gets, whether drawn in an order-book cell or in the "View All Enhancement
+ * Levels" view's second line: both call this, so one item, level and price never show two numbers.
+ * @param {Object} quote - {@link buildLevelCandidates} result for the level
+ * @param {number} price - The ask or bid, before tax
+ * @returns {{text: string, title: string, color: string, picked: {route: Object, result: Object}|null}}
+ *   `picked` is null when the cell shows a dash
+ */
+export function cellFigure(quote, price) {
+    if (!quote.ok) return { text: DASH, title: quote.reason, color: '#888', picked: null };
+    const picked = pickRoute(quote.candidates, price);
+    if (!picked) return { text: DASH, title: 'This row has no usable price', color: '#888', picked: null };
+    const { route, result } = picked;
+    return {
+        text: formatKMB(result.profitPerHour, 2),
+        title: describeRow(route, result),
+        color: result.profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
+        picked,
+    };
 }
 
 class EnhanceProfitColumn {
@@ -519,23 +540,10 @@ class EnhanceProfitColumn {
      * @param {number} askPrice - The row price (ask or bid)
      */
     fillCell(cell, quote, askPrice) {
-        if (!quote.ok) {
-            cell.textContent = DASH;
-            cell.title = quote.reason;
-            cell.style.color = '#888';
-            return;
-        }
-        const picked = pickRoute(quote.candidates, askPrice);
-        if (!picked) {
-            cell.textContent = DASH;
-            cell.title = 'This row has no usable price';
-            cell.style.color = '#888';
-            return;
-        }
-        const { route, result } = picked;
-        cell.textContent = formatKMB(result.profitPerHour, 2);
-        cell.title = describeRow(route, result);
-        cell.style.color = result.profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
+        const figure = cellFigure(quote, askPrice);
+        cell.textContent = figure.text;
+        cell.title = figure.title;
+        cell.style.color = figure.color;
     }
 
     clearDisplays() {

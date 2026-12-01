@@ -1011,6 +1011,16 @@ function registerFeatures() {
             async: false,
         },
         {
+            key: 'market_enhanceProfitAllLevels',
+            name: 'Enhance-to-sell Profit on All Levels',
+            category: 'Market',
+            module: Market.enhanceProfitAllLevels,
+            async: false,
+            // Its module only does anything while this is on; the gate lets a live switch-on start it
+            setting: 'market_enhanceProfitAllLevels',
+            liveStop: true,
+        },
+        {
             key: 'marketVolumeStats',
             name: 'Market Volume Stats',
             category: 'Market',

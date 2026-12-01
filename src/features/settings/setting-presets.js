@@ -324,6 +324,7 @@ const MARKET_EXTRAS = [
     'market_overbidPanel',
     'market_depthCapEnabled',
     'market_enhanceProfitPerHour',
+    'market_enhanceProfitAllLevels',
     'profitCalc_liquidityCap',
     'offlineProgressEconomics',
     'networth_abilityBooksAsInventory',

@@ -22,6 +22,7 @@ import queueLengthEstimator from '../features/market/queue-length-estimator.js';
 import marketDepthCap from '../features/market/market-depth-cap.js';
 import instantOrderGap from '../features/market/instant-order-gap.js';
 import enhanceProfitColumn from '../features/market/enhance-profit-column.js';
+import enhanceProfitAllLevels from '../features/market/enhance-profit-all-levels.js';
 import marketVolumeStats from '../features/market/market-volume-stats.js';
 import marketOrderTotals from '../features/market/market-order-totals.js';
 import marketHistoryViewer from '../features/market/market-history-viewer.js';
@@ -141,6 +142,7 @@ toolashaRoot.Market = {
     marketDepthCap,
     instantOrderGap,
     enhanceProfitColumn,
+    enhanceProfitAllLevels,
     marketVolumeStats,
     marketOrderTotals,
     marketHistoryViewer,

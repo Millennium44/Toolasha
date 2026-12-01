@@ -2479,6 +2479,15 @@ export const settingsGroups = {
                 default: true,
                 help: "On the order book of an enhanced (+1 and up) item, adds a Profit/h column to sell and buy listings: profit per hour of enhancing the base item yourself and selling at that row's price after tax, on the route with the best rate at that price. Hover for the breakdown.",
             },
+            market_enhanceProfitAllLevels: {
+                id: 'market_enhanceProfitAllLevels',
+                needsPrices: true,
+                requires: 'market_enhanceProfitPerHour',
+                label: 'Market: Show enhance-to-sell profit on View All Enhancement Levels',
+                type: 'checkbox',
+                default: true,
+                help: 'On the View All Enhancement Levels list, adds a second line under each best ask and bid: Profit/h and profit per item for enhancing to that level and selling there. The +0 row compares crafting the item with its lowest ask.',
+            },
         },
     },
 
