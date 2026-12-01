@@ -2110,6 +2110,13 @@ export const settingsGroups = {
                 default: true,
                 help: "On an item's marketplace page, [ and ] open the previous/next item from the grid you came from (respecting your filter), and Escape goes back to the grid. ◀ / ▶ buttons next to Refresh do the same. Stops at the ends of the list.",
             },
+            market_refinedVersionToggle: {
+                id: 'market_refinedVersionToggle',
+                label: 'Market: View Refined / Regular Version button',
+                type: 'checkbox',
+                default: true,
+                help: "Adds a button before Refresh that opens the other version of refined gear (a refined item's regular version, or a regular item's refined one) at the same enhancement level. On the all-levels view it opens the +0 book.",
+            },
             market_collectableListingsToTop: {
                 id: 'market_collectableListingsToTop',
                 needsPrices: true,

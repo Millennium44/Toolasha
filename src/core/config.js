@@ -301,6 +301,13 @@ class Config {
                 description: 'Step to the previous/next marketplace item without returning to the item grid',
                 settingKey: 'market_itemHop',
             },
+            refinedVersionToggle: {
+                enabled: false,
+                name: 'Refined Version Toggle',
+                category: 'Market',
+                description: 'View Refined / Regular Version button in the marketplace nav row',
+                settingKey: 'market_refinedVersionToggle',
+            },
             marketPricingControls: {
                 enabled: false,
                 name: 'Market Pricing Controls',

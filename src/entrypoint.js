@@ -1080,6 +1080,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'refinedVersionToggle',
+            name: 'Refined Version Toggle',
+            category: 'Market',
+            module: Market.refinedVersionToggle,
+            async: false,
+            setting: 'market_refinedVersionToggle',
+            liveStop: true,
+        },
+        {
             key: 'marketPricingControls',
             name: 'Market Pricing Controls',
             category: 'Market',

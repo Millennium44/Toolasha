@@ -81,6 +81,7 @@ const ESSENTIALS = [
     'actionPanel_showSpeedTime',
     'requiredMaterials',
     'actionPanel_enhanceMatLimitProtections',
+    'market_refinedVersionToggle',
     'enhanceSim_expectedActionsButton',
     'actionQueue',
     // Tooltips that describe the item rather than price it

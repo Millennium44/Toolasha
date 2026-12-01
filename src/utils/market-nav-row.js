@@ -28,6 +28,7 @@ export const OUR_NAV_ROW_ITEMS = [
     '#mwi-item-hop-prev',
     '#mwi-item-hop-next',
     '#mwi-listing-next-btn',
+    '#mwi-refined-toggle',
 ];
 
 const NAV_ROW_WRAP_CSS = `
