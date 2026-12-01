@@ -1098,7 +1098,7 @@ export const settingsGroups = {
                 label: 'Loot Log: Enhancing cost, luck and profit',
                 type: 'checkbox',
                 default: false,
-                help: 'Adds a summary to enhancing loot-log entries: material and protection cost vs the statistically expected cost (how lucky the run was), and the profit (finished item after-fee value minus base and spend). Assumes the cost-optimal protect level.',
+                help: 'Adds a summary to enhancing loot-log entries: material and protection cost vs the statistically expected cost (how lucky the run was), and the profit (finished item after-fee value minus base and spend), plus that profit per hour of the run. Assumes the cost-optimal protect level.',
             },
         },
     },

@@ -12,7 +12,7 @@ import { getItemPrices, getItemPriceInfo } from '../../utils/market-data.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
-import { formatLargeNumber, numberFormatter, formatDateTime } from '../../utils/formatters.js';
+import { formatLargeNumber, numberFormatter, formatDateTime, timeReadable } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { MARKET_TAX, GATHERING_TYPES } from '../../utils/profit-constants.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
@@ -38,7 +38,12 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import lootLogHistory from './loot-log-history.js';
 import { resolveCurrencyValue } from './loot-log-currency.js';
 import { lootEntryIdentity } from './loot-log-analytics.js';
-import { reconstructEnhancingRun, computeEnhancingSummary, mergeEnhancingSummaries } from './enhancing-loot-summary.js';
+import {
+    reconstructEnhancingRun,
+    computeEnhancingSummary,
+    mergeEnhancingSummaries,
+    computeProfitRate,
+} from './enhancing-loot-summary.js';
 import { enhancementCalculator, enhancementConfig } from '../../utils/bundle-bridge.js';
 import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
 
@@ -558,6 +563,9 @@ class LootLogStats {
             summary.protectionPartial =
                 Boolean(protectionQuote?.partial) && (summary.expectedProtects > 0 || summary.actualProtects > 0);
 
+            // The profit line's own figure over the entry's own duration; none when either is missing
+            summary.rate = computeProfitRate(summary.profit, logData.startTime, logData.endTime);
+
             const div = document.createElement('div');
             div.className = 'mwi-loot-log-enhancing';
             div.style.cssText = 'font-size: 13px; margin-top: 4px; line-height: 1.5;';
@@ -750,6 +758,13 @@ class LootLogStats {
             html += ` · <span style="color:${profitColor}; font-weight:600;">Profit ${sign}${fmt(Math.abs(s.profit))}</span>`;
         } else {
             html += ` · <span style="color:${DIM};">Profit: no +${s.targetLevel} price</span>`;
+        }
+        if (s.profit != null && s.rate) {
+            const rateColor = s.rate.perHour >= 0 ? GOOD : BAD;
+            const rateSign = s.rate.perHour >= 0 ? '+' : '−';
+            html +=
+                `<br><span style="color:${rateColor}; font-weight:600;">Rate: ${rateSign}${fmt(Math.abs(s.rate.perHour))}/h</span>` +
+                ` <span style="color:${DIM};">(over ${timeReadable(s.rate.seconds)})</span>`;
         }
         if (s.materialsUnpriced) html += ` · <span style="color:${DIM};">${UNPRICED_NOTE}</span>`;
         if (s.protectionUnpriced) html += ` · <span style="color:${DIM};">${PROTECTION_UNPRICED_NOTE}</span>`;

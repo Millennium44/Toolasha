@@ -1302,3 +1302,72 @@ describe('LootLogStats.renderHistoricalEntries pagination', () => {
         expect(container.querySelector('.mwi-loot-log-history-more')).toBe(null);
     });
 });
+
+describe('the enhancing summary shows the profit per hour of the run', () => {
+    const START = '2026-12-01T10:00:00.000Z';
+    const HOURS = (h) => new Date(Date.parse(START) + h * 3600 * 1000).toISOString();
+    const WIN = { '/items/sword::0': 5, '/items/sword::1': 1 };
+    const LOSS = { '/items/sword::0': 5, '/items/sword::1': 3 };
+
+    const render = (entry, { sellPrice = 1_000_000 } = {}) => {
+        enhancing.calculateEnhancement = () => ({ attempts: 6, protectionCount: 0 });
+        enhancing.protection.mockReturnValue({ price: 0 });
+        enhancing.material.mockReturnValue(10);
+        getItemPriceInfo.mockImplementation((hrid, opts) => ({
+            price: sellPrice === null ? null : opts.enhancementLevel === 1 ? sellPrice : 100_000,
+            estimated: false,
+        }));
+        dataManager.getInitClientData.mockReturnValue({
+            itemDetailMap: {
+                '/items/sword': { itemLevel: 10, enhancementCosts: [{ itemHrid: '/items/shard', count: 1 }] },
+            },
+        });
+        try {
+            const div = document.createElement('div');
+            new LootLogStats().injectEnhancingSummary(div, { actionCount: 6, startTime: START, ...entry });
+            return div.textContent;
+        } finally {
+            enhancing.calculateEnhancement = null;
+            enhancing.material.mockReturnValue(0);
+            getItemPriceInfo.mockImplementation(() => ({ price: null, source: null, estimated: false }));
+        }
+    };
+
+    test('a profitable run shows a positive rate over its duration', () => {
+        const text = render({ drops: WIN, endTime: HOURS(2) });
+        expect(text).toMatch(/Profit \+/);
+        expect(text).toMatch(/Rate: \+[\d.,]+[KMB]?\/h/);
+        expect(text).toContain('(over 2h 00m 00s)');
+    });
+
+    test('the rate is the profit shown, divided by the hours', () => {
+        const text = render({ drops: WIN, endTime: HOURS(1) });
+        const profit = text.match(/Profit \+([\d.,]+[KMB]?)/)[1];
+        const rate = text.match(/Rate: \+([\d.,]+[KMB]?)\/h/)[1];
+        expect(rate).toBe(profit);
+    });
+
+    test('a losing run shows a negative rate', () => {
+        const text = render({ drops: LOSS, endTime: HOURS(1) });
+        expect(text).toMatch(/Profit −/);
+        expect(text).toMatch(/Rate: −[\d.,]+\/h/);
+    });
+
+    test('no rate when the profit is not shown (no resale price)', () => {
+        const text = render({ drops: WIN, endTime: HOURS(2) }, { sellPrice: null });
+        expect(text).toContain('Profit: no +1 price');
+        expect(text).not.toContain('Rate:');
+    });
+
+    test('no rate for a missing, zero or negative duration', () => {
+        expect(render({ drops: WIN })).not.toContain('Rate:');
+        expect(render({ drops: WIN, endTime: START })).not.toContain('Rate:');
+        expect(render({ drops: WIN, endTime: HOURS(-1) })).not.toContain('Rate:');
+        expect(render({ drops: WIN, startTime: undefined, endTime: HOURS(1) })).not.toContain('Rate:');
+    });
+
+    test('an ongoing entry takes its rate from the current endTime on each refresh', () => {
+        expect(render({ drops: WIN, endTime: HOURS(1) })).toContain('(over 1h 00m 00s)');
+        expect(render({ drops: WIN, endTime: HOURS(4) })).toContain('(over 4h 00m 00s)');
+    });
+});

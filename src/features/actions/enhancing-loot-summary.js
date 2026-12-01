@@ -13,6 +13,8 @@
  * otherwise the run failed one short of `maxLevel + 1`. Protections are inferred
  * from the parity of the protect-level drop counts, assuming the cost-optimal
  * protect-from (the player's real choice is not recorded).
+ *
+ * Idea for the hourly rate from MWI Hourly Rate Show (wangchyan, MIT).
  */
 
 import { MARKET_TAX } from '../../utils/profit-constants.js';
@@ -250,6 +252,32 @@ export function computeEnhancingSummary(run, deps) {
         materialsUnpriced,
         protectionUnpriced,
     };
+}
+
+/**
+ * A loot-log time field as milliseconds: an ISO string (what the game sends) or a number.
+ * @param {string|number|null|undefined} value
+ * @returns {number} Milliseconds, or NaN when absent or unreadable
+ */
+function toMillis(value) {
+    if (value == null || value === '') return NaN;
+    return typeof value === 'number' ? value : Date.parse(value);
+}
+
+/**
+ * The profit already shown for a run, per hour of the run's own duration. Never re-values
+ * anything: it divides the figure it is handed, so the rate and the profit line cannot disagree.
+ * For an ongoing entry the caller passes its current endTime, so the rate follows it.
+ * @param {number|null|undefined} profit - The summary's profit (null when it is not shown)
+ * @param {string|number|null|undefined} startTime - Entry start
+ * @param {string|number|null|undefined} endTime - Entry end (or latest update while running)
+ * @returns {{perHour:number, seconds:number}|null} Null when there is no profit or no positive duration
+ */
+export function computeProfitRate(profit, startTime, endTime) {
+    if (profit == null || !Number.isFinite(profit)) return null;
+    const seconds = (toMillis(endTime) - toMillis(startTime)) / 1000;
+    if (!Number.isFinite(seconds) || seconds <= 0) return null;
+    return { perHour: profit / (seconds / 3600), seconds };
 }
 
 /**

@@ -4,6 +4,7 @@ import {
     countProtections,
     computeEnhancingSummary,
     mergeEnhancingSummaries,
+    computeProfitRate,
 } from './enhancing-loot-summary.js';
 
 describe('reconstructEnhancingRun', () => {
@@ -284,5 +285,28 @@ describe('mergeEnhancingSummaries', () => {
     test('returns null for an empty list', () => {
         expect(mergeEnhancingSummaries([])).toBeNull();
         expect(mergeEnhancingSummaries(null)).toBeNull();
+    });
+});
+
+describe('computeProfitRate', () => {
+    const START = '2026-12-01T10:00:00.000Z';
+    const at = (seconds) => new Date(Date.parse(START) + seconds * 1000).toISOString();
+
+    test('divides the given profit by the duration in hours', () => {
+        expect(computeProfitRate(900_000, START, at(7200))).toEqual({ perHour: 450_000, seconds: 7200 });
+        expect(computeProfitRate(-300, START, at(1800)).perHour).toBe(-600);
+    });
+
+    test('has no rate without a profit or a positive duration', () => {
+        expect(computeProfitRate(null, START, at(60))).toBeNull();
+        expect(computeProfitRate(undefined, START, at(60))).toBeNull();
+        expect(computeProfitRate(100, START, START)).toBeNull();
+        expect(computeProfitRate(100, START, at(-5))).toBeNull();
+        expect(computeProfitRate(100, undefined, at(60))).toBeNull();
+        expect(computeProfitRate(100, START, 'not a date')).toBeNull();
+    });
+
+    test('a zero profit still gets a (zero) rate', () => {
+        expect(computeProfitRate(0, START, at(3600))).toEqual({ perHour: 0, seconds: 3600 });
     });
 });
