@@ -162,12 +162,10 @@ describe('the count it computes', () => {
         expect(result.count).not.toBe(Math.ceil(direct({ start: 0, target: 12 })));
     });
 
-    test('with a protection item, a Protect From Level of 0 or 1 behaves as 2', () => {
+    test('with a protection item, a Protect From Level of 0 or 1 means never protect (as the panel table)', () => {
         for (const level of ['0', '1']) {
             const p = panel({ current: 0, target: '12', protectFrom: level, protection: 'cheese_sword' });
-            expect(computeExpectedActions(p, '/items/sword').count).toBe(
-                Math.ceil(direct({ start: 0, target: 12, protectFrom: 2 }))
-            );
+            expect(computeExpectedActions(p, '/items/sword').count).toBe(Math.ceil(direct({ start: 0, target: 12 })));
         }
     });
 

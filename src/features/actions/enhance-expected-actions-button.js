@@ -65,9 +65,9 @@ export function computeExpectedActions(panel, itemHrid) {
                 reason: "A Philosopher's Mirror in the protection slot changes the route; use the calculator's figures",
             };
         }
-        // No protection item means no protection, whatever the level says. With one, a Protect From
-        // Level of 0 or 1 behaves as 2 (nothing drops below +1), and a level above the target never fires.
-        const protectFromInput = protectionItem ? Math.max(2, getProtectFromLevelFromUI(panel)) : 0;
+        // The panel's own calculator rule: no protection item means no protection, a Protect From Level
+        // below 2 means never protect (even with an item), and a level above the target never fires.
+        const protectFromInput = protectionItem ? getProtectFromLevelFromUI(panel) : 0;
         const protectFrom = protectFromInput >= 2 && protectFromInput <= target ? protectFromInput : 0;
 
         const params = getEnhancingParams();
