@@ -1098,6 +1098,21 @@ describe('the combat income is priced once, not once per part of the tile', () =
         expect(incomePerDay()).toBe(44_000_000);
     });
 
+    test('an input the key cannot see is picked up within a minute', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-12-01T12:00:10Z'));
+            draw();
+            daily = 22_000_000; // e.g. a treasure ledger reset: no event, no setting
+            vi.setSystemTime(new Date('2026-12-01T12:00:50Z'));
+            expect(incomePerDay()).toBe(65_000_000);
+            vi.setSystemTime(new Date('2026-12-01T12:01:05Z'));
+            expect(incomePerDay()).toBe(22_000_000);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('the Combat Profit Tax toggle prices it again', () => {
         let netted = false;
         window.Toolasha.Combat.salesTaxView = { salesTaxNetted: () => netted };

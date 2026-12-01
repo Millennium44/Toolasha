@@ -1286,6 +1286,10 @@ function combatIncomePerDay() {
         revision: gameRevision,
         pricing: pricingStamp(),
         tax: combatSalesTaxNetted(),
+        // A floor under every input the key cannot see (a treasure ledger reset, and whatever the run's
+        // pricing reads next): a kept figure is never more than a minute old, and still priced once a
+        // minute rather than once per part of every draw
+        minute: Math.floor(Date.now() / 60_000),
     };
     if (
         combatIncomeCache &&
@@ -1294,7 +1298,8 @@ function combatIncomePerDay() {
         combatIncomeCache.noSell === key.noSell &&
         combatIncomeCache.revision === key.revision &&
         combatIncomeCache.pricing === key.pricing &&
-        combatIncomeCache.tax === key.tax
+        combatIncomeCache.tax === key.tax &&
+        combatIncomeCache.minute === key.minute
     ) {
         return combatIncomeCache.value;
     }
