@@ -100,7 +100,7 @@ vi.mock('../../utils/full-backup.js', () => ({
 }));
 
 const { GistError } = await import('./gist-client.js');
-const { registerSyncMerge, clearSyncMerges } = await import('../../utils/sync-merge-registry.js');
+const { registerSyncMerge, clearSyncMerges, onSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 const { addExternalKeyPrefixes } = await import('./sync-ownership.js');
 const { KEY_EXTERNAL_KEYS, _resetExternalKeys, ensureExternalKeysLoaded, registeredSyncKeys } =
     await import('./sync-external-keys.js');
@@ -464,6 +464,64 @@ describe('review fixes: timeouts, copies held by this page, ordering, stamps', (
 
         expect(state.puts[0].companions).toEqual({ [STAMPS]: {} });
         expect(state.stores.settings[STAMPS]).toEqual({});
+    });
+});
+
+describe('stamps alone, and consumers of a repaired record', () => {
+    test('a damaged stamps record is never replaced on its own, even though its map reads fine', async () => {
+        state.stores.settings[MAP] = { a: { isTrue: true } };
+        damage('settings', STAMPS);
+        const remote = gistOf({ settings: { [MAP]: { a: { isTrue: false } }, [STAMPS]: { a: { at: 1, seq: 1 } } } });
+
+        const result = await repairFromGist({ store: 'settings', key: STAMPS }, deps(remote));
+
+        expect(result).toMatchObject({ ok: false, reason: 'stamps-only' });
+        expect(result.message).toMatch(/Nothing was changed/);
+        expect(state.puts).toEqual([]);
+        expect(state.deletes).toEqual([]);
+        expect(state.damaged.has(id('settings', STAMPS))).toBe(true);
+    });
+
+    test('a pull subscriber hears the repaired key and its stamps, and a deleted key', async () => {
+        const heard = [];
+        const off = onSyncPullApplied((written, deleted) => heard.push({ written, deleted }));
+        try {
+            damage('settings', MAP);
+            await repairFromGist(
+                { store: 'settings', key: MAP },
+                deps(gistOf({ settings: { [MAP]: { a: { isTrue: true } }, [STAMPS]: { a: { at: 1, seq: 1 } } } }))
+            );
+            damage('settings', 'toolasha_collapsedGroups');
+            await repairFromGist(
+                { store: 'settings', key: 'toolasha_collapsedGroups' },
+                deps(gistOf({ settings: {} }))
+            );
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        } finally {
+            off();
+        }
+
+        expect(heard).toEqual([
+            { written: { settings: [MAP, STAMPS] }, deleted: {} },
+            { written: {}, deleted: { settings: ['toolasha_collapsedGroups'] } },
+        ]);
+    });
+
+    test('a refused repair announces nothing', async () => {
+        const heard = [];
+        const off = onSyncPullApplied((written) => heard.push(written));
+        try {
+            damage('settings', 'toolasha_collapsedGroups');
+            state.queued.add('settings:toolasha_collapsedGroups');
+            await repairFromGist(
+                { store: 'settings', key: 'toolasha_collapsedGroups' },
+                deps(gistOf({ settings: { toolasha_collapsedGroups: { a: 1 } } }))
+            );
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        } finally {
+            off();
+        }
+        expect(heard).toEqual([]);
     });
 });
 

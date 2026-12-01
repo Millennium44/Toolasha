@@ -71,7 +71,10 @@ export function describeDamagedRecord(record, rules = {}) {
     // other record the payload carries takes the gist's copy of that key
     let repair = null;
     if (store === 'settings' && key === KEY_EXTERNAL_KEYS) repair = 'registry';
-    else if (travels) repair = 'gist';
+    // Its stamps record cannot be replaced alone (see `readGistRecord`); it goes with its map
+    const stampsRecord = store === 'settings' && key.startsWith('settings_changedAt_');
+    if (stampsRecord) repair = null;
+    else if (repair === null && travels) repair = 'gist';
     return {
         ...described,
         travels,
@@ -81,6 +84,7 @@ export function describeDamagedRecord(record, rules = {}) {
         repair,
         syncOn: repair !== null && askRule(syncOn, [], false),
         settingsMap: store === 'settings' && key.startsWith('script_settingsMap'),
+        stampsRecord,
         sharedSettingsMap: store === 'settings' && key === 'script_settingsMap_shared',
         heldReadable: repair === 'gist' && askRule(heldReadable, [store, key], false),
     };

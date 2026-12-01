@@ -348,6 +348,17 @@ describe('repairing a damaged sync record from the gist', () => {
         expect(document.querySelector('.toolasha-diagnostics-damaged').textContent).toMatch(/and the change stamps/);
     });
 
+    test('a stamps record gets no repair button and says why', () => {
+        const STAMPS = { store: 'settings', key: 'settings_changedAt_script_settingsMap_c1', at: 1 };
+        expect(describeDamagedRecord(STAMPS, on)).toMatchObject({ repair: null, stampsRecord: true });
+        fake.damaged = [STAMPS];
+        section = openWithRepair(async () => ({ ok: true, message: 'x' }));
+        const row = document.querySelector('.toolasha-diagnostics-damaged');
+        expect(row.querySelector('button')).toBeNull();
+        expect(row.textContent).toMatch(/not replaced from the gist on its own/);
+        expect(row.textContent).toMatch(/Repairing the settings map it belongs to puts back both/);
+    });
+
     test('the registry says Rebuild from the gist', () => {
         fake.damaged = [REGISTRY];
         section = openWithRepair(async () => ({ ok: true, message: 'Rebuilt.' }));

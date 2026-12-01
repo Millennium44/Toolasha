@@ -524,6 +524,11 @@ export async function readGistRecord(text, storeName, key) {
     }
     if (!isApplicable(payload)) return { state: 'refused', reason: 'gist-unreadable' };
     if (!payloadCarriesKey(storeName, key)) return { state: 'refused', reason: 'not-carried' };
+    // A stamps record on its own would describe the gist's values, not this device's: a newer local setting would
+    // read as older than the gist's and lose the next fold. It is repaired only with its map, as a companion
+    if (storeName === SETTINGS_STORE && key.startsWith(SETTING_STAMPS_PREFIX)) {
+        return { state: 'refused', reason: 'stamps-only' };
+    }
     const entries = payload.stores[storeName];
     // A gist written for a narrower scope has no such store at all: it says nothing about the key, which is
     // not the same as holding no copy of it

@@ -25,6 +25,7 @@ import settingsStorage from '../../core/settings-storage.js';
 import { GistError } from './gist-client.js';
 import { readGistRecord, learnGistExternalKeys } from './sync-payload.js';
 import { latchKeysFor } from '../../utils/full-backup.js';
+import { announceSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { KEY_EXTERNAL_KEYS, rewriteDamagedExternalKeys } from './sync-external-keys.js';
 
 const SETTINGS_STORE = 'settings';
@@ -57,6 +58,9 @@ const REFUSALS = {
         'what the record held. Nothing was changed.',
     unusable: "The gist's copy of that record is not in a form this build can use. Nothing was changed.",
     unsupported: "The gist's copy of that record needs a pull to land it. Nothing was changed.",
+    'stamps-only':
+        'That record says when each setting last changed on this device. Replaced from the gist on its own it would ' +
+        'make newer local settings look older than the gist\u2019s, so it is not replaced. Nothing was changed.',
     'link-changed':
         'Sync was turned off, or its token or gist link changed, while the gist was downloading, so the download ' +
         'was not used. Nothing was changed.',
@@ -68,6 +72,20 @@ const REFUSALS = {
         'The browser did not report whether the write finished, so what the record holds now is unknown. Reload the ' +
         'page before trying again.',
 };
+
+/**
+ * Tell the pull subscribers what a repair wrote or deleted, as a pull does.
+ * @param {Record<string, string[]>} written - Keys written, by store
+ * @param {Record<string, string[]>} [deleted] - Keys deleted, by store
+ */
+function announceRepaired(written, deleted = {}) {
+    // As a pull announces what it landed: a record that cached an empty value after the damaged read re-reads
+    try {
+        announceSyncPullApplied(written, deleted);
+    } catch (error) {
+        console.error('[SyncRepair] Could not announce the repaired record:', error);
+    }
+}
 
 /**
  * Whether storage lists a record as damaged right now.
@@ -146,6 +164,7 @@ export async function repairFromGist(record, deps) {
     if (found.state === 'absent') {
         const outcome = await storage.deleteIfDamaged(key, store);
         if (!outcome?.deleted) return refused(translateStorageReason(outcome?.reason));
+        announceRepaired({}, { [store]: [key] });
         return {
             ok: true,
             action: 'deleted',
@@ -161,6 +180,7 @@ export async function repairFromGist(record, deps) {
     const companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
     const outcome = await storage.putIfDamaged(key, store, found.value, companions);
     if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
+    announceRepaired({ [store]: [key, ...Object.keys(companions)] });
 
     // As a pull latches what it replaced, right away: a save of this page's older copy would put it back over the
     // repair and up to the gist. Refused until the page reloads

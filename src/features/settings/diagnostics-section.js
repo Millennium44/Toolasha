@@ -617,6 +617,13 @@ export function createDiagnosticsSection(options = {}) {
                 advice = "It never travels with sync, so sync goes on without it. It is not Toolasha's to clear.";
             }
             const repairLabel = info.repair === 'registry' ? 'Rebuild from the gist' : "Replace with the gist's copy";
+            if (info.stampsRecord) {
+                advice +=
+                    ' It records when each setting last changed here. It is not replaced from the gist on its own: ' +
+                    "the gist's stamps would make newer settings on this device look older and lose the next merge. " +
+                    'Repairing the settings map it belongs to puts back both; otherwise changing a setting here ' +
+                    'rewrites it.';
+            }
             const heldHere = info.repair === 'gist' && info.heldReadable;
             if (info.repair && heldHere) {
                 advice +=
