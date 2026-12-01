@@ -48,7 +48,6 @@ function drawPage(spriteId, { level = 0, allLevels = false } = {}) {
                 <button id="native-back">View All Items</button>
                 ${levelsButton}
                 <button id="native-refresh">Refresh</button>
-                <button id="native-star">☆</button>
             </div>
         </div>
     `;
@@ -100,9 +99,26 @@ describe('readNavRow', () => {
         expect(row.singleLevel).toBe(true);
 
         drawPage('sword', { allLevels: true });
+        document.getElementById('native-refresh').textContent = '刷新';
         row = readNavRow(document.querySelector('[class*="marketNavButtonContainer"]'));
         expect(row.refresh.id).toBe('native-refresh');
         expect(row.singleLevel).toBe(false);
+    });
+
+    test("a Chinese row with another script's badge keeps the level and the button", () => {
+        drawPage('sword_refined', { level: 15 });
+        const row = document.querySelector('[class*="marketNavButtonContainer"]');
+        document.getElementById('native-refresh').textContent = '刷新';
+        row.insertAdjacentHTML('beforeend', '<div class="other-script-badge"><button>☆</button></div>');
+        const read = readNavRow(row);
+        expect(read.refresh.id).toBe('native-refresh');
+        expect(read.singleLevel).toBe(true);
+
+        drawPage('sword_refined', { allLevels: true });
+        const allRow = document.querySelector('[class*="marketNavButtonContainer"]');
+        document.getElementById('native-refresh').textContent = '刷新';
+        allRow.insertAdjacentHTML('beforeend', '<div class="other-script-badge"><button>☆</button></div>');
+        expect(readNavRow(allRow)?.refresh.id).toBe('native-refresh');
     });
 });
 
@@ -114,7 +130,6 @@ describe("another script's badge in the nav row", () => {
      */
     function drawLiveRow({ allLevels = false } = {}) {
         drawPage('sword_refined', { allLevels });
-        document.getElementById('native-star').remove();
         const badge = document.createElement('div');
         badge.className = 'other-script-badge';
         badge.innerHTML = '<span>Flip +12%</span><button>Buy at 61.5M</button><button>☆</button>';
