@@ -8397,6 +8397,147 @@ The marketplace layout change gave the price row its own "Max" button and put it
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
 
+## [3.96.0](https://github.com/Millennium44/Toolasha/compare/v3.95.0...v3.96.0) (2026-12-01)
+
+
+### Features
+
+* chat history keeps whispers that arrive while the Whisper tab is closed ([93078fc](https://github.com/Millennium44/Toolasha/commit/93078fc171fcef3cb5e30382b85b3c58d206a374))
+* diagnostics names a damaged saved record and can clear it ([6d48e85](https://github.com/Millennium44/Toolasha/commit/6d48e85e66e6c4dc3476cc59ad12c76836aa96a6))
+* enhance profit/h column on the buy side, with the best-rate route per price ([199f9d9](https://github.com/Millennium44/Toolasha/commit/199f9d95df5d722ca0fe12aca07f906f3888a81d))
+* enhance-to-sell profit on the view all enhancement levels list ([9c0f812](https://github.com/Millennium44/Toolasha/commit/9c0f812adfa2f2ed52fc7a17bd218120a7c4e43b))
+* enhancing E button fills the expected action count ([1a55fd0](https://github.com/Millennium44/Toolasha/commit/1a55fd0e70cf6bb51d37ae889f59028ccb29d89e))
+* loot log shows an enhancing run profit per hour ([8d4f3f8](https://github.com/Millennium44/Toolasha/commit/8d4f3f8a0cb591c1981850436b3985f8e9bc592d))
+* market button to view the refined or regular version of an item ([efb304f](https://github.com/Millennium44/Toolasha/commit/efb304f10e0926f48b88b6a5c585799a47fe3072))
+* performance export includes page context ([72df808](https://github.com/Millennium44/Toolasha/commit/72df80845b6fee68ce647342784c858d751a1ace))
+* performance export includes session totals per row ([a6ad0ff](https://github.com/Millennium44/Toolasha/commit/a6ad0ff2b8d830d5a3876e1fb944cddb92bafe3f))
+* performance export includes storage health ([4c0e610](https://github.com/Millennium44/Toolasha/commit/4c0e61083d73388f926bfa1d86658effbc2acefc))
+* performance export includes the cross-device sync state ([04e9c4f](https://github.com/Millennium44/Toolasha/commit/04e9c4f8f12aadb3505aef3932f79d4533c3de3f))
+* performance export includes the script's recent errors ([9669622](https://github.com/Millennium44/Toolasha/commit/966962264a011de08126680048eab432f57f81c2))
+* pformance panel shows one ws row per handler, named after the feature that subscribed ([27e725a](https://github.com/Millennium44/Toolasha/commit/27e725ade59e3cb02a0a0ea9a8561593235bab15))
+* pformance panel splits the equipment watch tile's cost into the parts of its pricing pass ([0eb31c2](https://github.com/Millennium44/Toolasha/commit/0eb31c2cd51052a8410d9a8a86e5b66c1cfbb320))
+* pformance panel times body-wide mutation watchers as mo: rows named after the feature ([af1d2d6](https://github.com/Millennium44/Toolasha/commit/af1d2d6c3d5e7fa7fb8c7d33e85090780615aa50))
+* pformance panel times dom observer handlers one by one only when asked ([6a84cdd](https://github.com/Millennium44/Toolasha/commit/6a84cdd93d9764e41f6ddf666e31bff4e1c20e3a))
+* queue monitor panel gets a close button ([86e4402](https://github.com/Millennium44/Toolasha/commit/86e44028095680bb5ae7981e07756c1c6666b717))
+* restored chat lines keep the sender's chat icons and name color ([47111bb](https://github.com/Millennium44/Toolasha/commit/47111bbadd8bf7ebe0c1805ffd85002fd02ff57a))
+* shorter view all buttons in the marketplace nav row ([ef023df](https://github.com/Millennium44/Toolasha/commit/ef023dfdc51c0cb21aefcf98d81ff1c72ff8497d))
+
+
+### Bug Fixes
+
+* a coverage marker that measured nothing cannot take over another's step ([6f8803b](https://github.com/Millennium44/Toolasha/commit/6f8803b921b9090bf6a09cbd5a226bd8797520d3))
+* a damaged public channel chat record is described as public chat history ([06fef30](https://github.com/Millennium44/Toolasha/commit/06fef3073e9a55ef3f91d9d105abbc01ebb43f47))
+* a damaged sync record keeps its own notice and says what unlink costs ([a3f8232](https://github.com/Millennium44/Toolasha/commit/a3f8232f790504c5133c307bdeb2f89844030687))
+* a damaged sync record pauses sync, and a damaged record is named with sync off ([a13c523](https://github.com/Millennium44/Toolasha/commit/a13c52327c3cc82c0faba61ebb0dab918913d0be))
+* a gist repair commits the map with its stamps and holds the sync lock throughout ([b7e0b18](https://github.com/Millennium44/Toolasha/commit/b7e0b18ff418be0255e6b074d01cf8962bb64847))
+* a gist repair holds back this page's stale copy and writes the map stamps ([8bcca3b](https://github.com/Millennium44/Toolasha/commit/8bcca3b6657e8f3d00a666053b914b47a3e40710))
+* a gist repair never replaces stamps alone and tells live-safe consumers ([46ddc92](https://github.com/Millennium44/Toolasha/commit/46ddc9232c046a06ed091dbaa518ed61d815ba43))
+* a low per-character history cap no longer trims shared public and guild records ([128f66c](https://github.com/Millennium44/Toolasha/commit/128f66c48ba6e3c8d2df03bd3125e5e7c46ed319)), closes [#1169](https://github.com/Millennium44/Toolasha/issues/1169)
+* a pending settings save retry from a switched-away character no longer blocks the next one ([4c626be](https://github.com/Millennium44/Toolasha/commit/4c626befa4c3b137aea96cb0af6ceea90b17ee84))
+* a restored whisper you sent reads "to &lt;recipient&gt;" as the game draws it ([292e1cd](https://github.com/Millennium44/Toolasha/commit/292e1cdaca34e04bdcf2c9382323aea60ab07073))
+* a sent whisper pairs only with the whole recipient name ([8ae55a4](https://github.com/Millennium44/Toolasha/commit/8ae55a4a4e0b76adcba19ce173d81365180f83d0))
+* a settings save waits out an unreadable map unless the record is damaged ([ff3e75a](https://github.com/Millennium44/Toolasha/commit/ff3e75a57d467ffed3768db113df36d99135d30f))
+* a whisper you send with the whisper tab open is saved once, not twice ([3e72c55](https://github.com/Millennium44/Toolasha/commit/3e72c55ea862e63094896e07737972257d15cd22)), closes [#1170](https://github.com/Millennium44/Toolasha/issues/1170)
+* block list updates bypass the websocket dedup so a repeated block lands ([dcb60a6](https://github.com/Millennium44/Toolasha/commit/dcb60a6144bf9a4aac7b08690e5015d19fc3c466))
+* bulk sell no longer sticks on "waiting for the game to close the modal" after a sale ([4933e1b](https://github.com/Millennium44/Toolasha/commit/4933e1b4032912784a6d56c3e1f746cf92ab990e))
+* bulk sell panel-dropped bypass only applies while a marketplace is mounted ([0b7797e](https://github.com/Millennium44/Toolasha/commit/0b7797e96021f3d15a1df709c5c878fcbe0bb9b6))
+* chat history asks for a shared record's writer lock when it has lines ([afb2438](https://github.com/Millennium44/Toolasha/commit/afb24380f3efbeb235f5887f93468e037c40e7c3))
+* chat history backs off a shared record whose write keeps failing ([1c0febf](https://github.com/Millennium44/Toolasha/commit/1c0febf5314fb5bba025bdbe953725f63675ee17))
+* chat history follows mid-session blocks and records socket lines cheaper ([0624c58](https://github.com/Millennium44/Toolasha/commit/0624c58df395e77be9f81b8cbee38c78434a1439))
+* chat history lowers its caps gradually, never trimming history on upgrade ([bf21cf5](https://github.com/Millennium44/Toolasha/commit/bf21cf5a663c45bf33a3a7615231baa8086717a8))
+* chat history stops a once-a-second write loop after a guild move ([1475464](https://github.com/Millennium44/Toolasha/commit/1475464c7d6a20ad24f7c20a69c950fab3477e68))
+* chat history writes shared lines when the writer or the page cannot be relied on ([83cc095](https://github.com/Millennium44/Toolasha/commit/83cc095a51b93a6cf229c91acc7b3c68c075ac4f))
+* clearing a damaged record re-checks it on disk, and pre-pr review points ([9fd2885](https://github.com/Millennium44/Toolasha/commit/9fd2885b460999bbd88054ace8f94ce5bf4f5692))
+* combat sim prices a scroll at its seal's own labyrinth shop cost ([44c8ab8](https://github.com/Millennium44/Toolasha/commit/44c8ab8c5f62e8eca5a47983937e8a5553eafba3))
+* enhance profit/h recomputes its routes when only wisdom changes ([047399a](https://github.com/Millennium44/Toolasha/commit/047399a055e5f76215d5a5c95ba1d0b63faf98df))
+* gist repair keeps a copy this page still holds and says when a write's result is unknown ([9e56d65](https://github.com/Millennium44/Toolasha/commit/9e56d650205722bfcb7c2774886a834efabaae68))
+* keep a coverage marker counting unless the change is placed elsewhere ([ada65ec](https://github.com/Millennium44/Toolasha/commit/ada65ec967ba1e51d0b79b4555fb9930c03c792d))
+* market item hop follows a filter changed while the grid is on screen ([acbbe09](https://github.com/Millennium44/Toolasha/commit/acbbe09b60d81c49d0a5f86c88762ec4c9ee14c0))
+* market pin follows icon moves, not only resizes ([44a0865](https://github.com/Millennium44/Toolasha/commit/44a086528cce51fbb8b4dc6f3e0d09d585f2d3f3))
+* market pin follows the item icon at once, and a shorter refined toggle ([75c8c92](https://github.com/Millennium44/Toolasha/commit/75c8c92c5ad55766bcae55a44ef89d9403999d34))
+* marketplace tab watchers also wake for a change inside the marketplace ([e8107bf](https://github.com/Millennium44/Toolasha/commit/e8107bfb0861020ae1bf285f065765050f7161c6))
+* net worth callers settle at the first publish that covers their trigger ([b2045d4](https://github.com/Millennium44/Toolasha/commit/b2045d4f305d771264f5bf59d5b7e301f8583a31))
+* net worth coverage markers count only where the step happened ([92247d1](https://github.com/Millennium44/Toolasha/commit/92247d168ecd81b90d9ecf34d8cd795ab9ea9052))
+* net worth history marks a release that widens what an include switch values ([9a83004](https://github.com/Millennium44/Toolasha/commit/9a830042a5f95514761e946eb7572c54b8088ee8))
+* net worth history marks the unmarked seal scroll jump from 3.92.0 once ([69a1305](https://github.com/Millennium44/Toolasha/commit/69a13051993c84aa6982e221224c2a94679c2f15))
+* only a measured coverage marker can take over another's step ([195167f](https://github.com/Millennium44/Toolasha/commit/195167f5f5ea9c6837bad92f6ef1dc1a8a97b4eb))
+* repair a damaged sync record from the gist instead of pausing sync for good ([1fb1ebe](https://github.com/Millennium44/Toolasha/commit/1fb1ebe76bd8d8573e8f3390725735fb0009d988))
+* seal jump repair needs the labyrinth token valued at both readings ([65008dc](https://github.com/Millennium44/Toolasha/commit/65008dc6928601976b7db3b84c2f2d48b7d91428))
+* settings ui watches damaged records before its first await and lets go in cleanup ([2cbaf43](https://github.com/Millennium44/Toolasha/commit/2cbaf43f7fbb7c38327af75fa3789f93cf879ee4))
+* shared settings carry-over decides nothing while a character map is unreadable ([70f0d37](https://github.com/Millennium44/Toolasha/commit/70f0d37ebec4394bb954b613aa6cc4392705889a))
+* shorter view all buttons watch every nav row for reused text ([51ad25f](https://github.com/Millennium44/Toolasha/commit/51ad25ff7a542482f68849a93721398d56b78196))
+* sync damaged-record follow-ups (restore warning, push-back after pull, rewrite pass) ([e3ae198](https://github.com/Millennium44/Toolasha/commit/e3ae198ea6f2cd790093ab690484b2603dcfcb5a))
+* sync goes on past a damaged device-local record instead of failing every push ([6a12ea3](https://github.com/Millennium44/Toolasha/commit/6a12ea3354ede99a58de71be3e8ca70db9e4a1e7))
+* sync restore of a replaced push refuses when the write-time listing shows another head ([ef31356](https://github.com/Millennium44/Toolasha/commit/ef313566935fe0236340245d59d9904f621a3274))
+* sync restores a replaced push only while the gist still holds this device's write ([57ef2a7](https://github.com/Millennium44/Toolasha/commit/57ef2a7e13a02a6b1930bb9496635f01fa2d48bb))
+* sync stops on an unreadable bookkeeping record instead of reading it as none ([aa48159](https://github.com/Millennium44/Toolasha/commit/aa48159297f35dd6ae3f441e73f3665b728d9039))
+* the E button refreshes whenever the protection slot changes ([a781d30](https://github.com/Millennium44/Toolasha/commit/a781d30cee83d5673b03b3417e15229d89a0915d))
+* the E count follows the panel on a protect level below 2 ([497b268](https://github.com/Millennium44/Toolasha/commit/497b268610d842d72e3f6693c8ba60c41e7907f3))
+* view all levels price check uses the shown rounding interval; column redraws on exp change ([3bd3e1c](https://github.com/Millennium44/Toolasha/commit/3bd3e1cb55b85c68b84d3b4698514310ea96d049))
+* websocket content dedup only collapses a repeat within one second ([ac8bc39](https://github.com/Millennium44/Toolasha/commit/ac8bc3930411c8b9daaa76c2dacf58d254992eeb))
+* websocket dedup compares only the latest message of a type, on a monotonic clock ([7f9fc3e](https://github.com/Millennium44/Toolasha/commit/7f9fc3e61426a2b9d2367437d2b7f6ade945f3f3))
+
+
+### Code Refactoring
+
+* one mutation-batch selector filter shared by the dom observer and the watchers ([b31709d](https://github.com/Millennium44/Toolasha/commit/b31709d69b97f54623d44172bdf015b54f467333))
+
+
+### Performance Improvements
+
+* build the guild credit table once per net worth run ([f2df679](https://github.com/Millennium44/Toolasha/commit/f2df679dbbd5e453b08132342ddb8e27e087e06b))
+* bulk sell assistant only rescans the tab strips when a tab strip changes ([b0e2463](https://github.com/Millennium44/Toolasha/commit/b0e246365f4951ba5a0440a80369513b6ed4b5aa))
+* chat history caps shared records at 400k and character records at 512k ([60e477a](https://github.com/Millennium44/Toolasha/commit/60e477a480a1519112067550bfd40a660fde8ef6))
+* chat history keeps a rendered line as its data line when the socket gave one ([eb68ddc](https://github.com/Millennium44/Toolasha/commit/eb68ddcecf0fe2bb6d6c7b49e3415776903ebe29))
+* chat history keeps each public channel in a record of its own ([977a090](https://github.com/Millennium44/Toolasha/commit/977a0904de3539f62ed6be2f97189c260c74c4e4))
+* dom observer debounce moves a deadline instead of re-arming a timer per node ([7234a75](https://github.com/Millennium44/Toolasha/commit/7234a756b48f4b161c8c389c6bfefc80f88005b4))
+* dom observer handlers can filter whole mutation batches with touchesSelector ([68b4f2d](https://github.com/Millennium44/Toolasha/commit/68b4f2d9b0a2c393c62c49a605691d9d78418b71))
+* labyrinth update handler finds the grid once and leaves a placed toolbar alone ([1376935](https://github.com/Millennium44/Toolasha/commit/1376935dc36f757dcfbbfc41cca3b8371deabcd1))
+* listing next navigator skips the page search when no refresh session is active ([d375547](https://github.com/Millennium44/Toolasha/commit/d375547b46c26a65c3275552903a9c856d0faa91))
+* listing refresh navigator only wakes for batches that add the listing count area ([d63a50d](https://github.com/Millennium44/Toolasha/commit/d63a50dfc917ed55e6c6fbf98a9433002b56c674))
+* market item hop only searches the page when the grid, open item or nav row changes ([e772111](https://github.com/Millennium44/Toolasha/commit/e772111367dafb9770638108d35dd897dbdc08fa))
+* marketplace tab watchers wake only for batches that touch a tab strip ([a3510c0](https://github.com/Millennium44/Toolasha/commit/a3510c00991f1ca7f0340974d2cc28e7a4f17af5))
+* one game tab per shared chat record writes it, every 30 s ([14863b1](https://github.com/Millennium44/Toolasha/commit/14863b18b505dc3886c5afbb8c7738169dab47a1))
+* overbid panel only looks for the tab strip when a tab strip or the marketplace changes ([eb0422d](https://github.com/Millennium44/Toolasha/commit/eb0422df07127dfa2b1564dd78e96ac6fcccf79b))
+* run one net worth pass at a time and coalesce triggers into one rerun ([ae7d050](https://github.com/Millennium44/Toolasha/commit/ae7d0508cbf0c5ba2987b3655aba46094a67da8b))
+* sync chunk cache clears with sync off and debounce runs on a monotonic clock ([c082b37](https://github.com/Millennium44/Toolasha/commit/c082b37504880ea7e438dd48cbd1a7cf8bace0d1))
+* sync keeps downloaded gist chunks so a revision is fetched once per tab ([8f2a704](https://github.com/Millennium44/Toolasha/commit/8f2a704b18d9b2fc21492ceca9fd8da66d1b8dbd))
+
+
+### Documentation
+
+* cap codex review rounds at three for mild-side edges ([1c456c8](https://github.com/Millennium44/Toolasha/commit/1c456c8e81dc04b12576c9c2da09512dd5a8fbe9))
+* changelog and credit for enhance profit/h on buy orders and all levels ([a7e9788](https://github.com/Millennium44/Toolasha/commit/a7e978874f8f84bb8b4ca19646fd9885ea521ca6))
+* changelog for bulk sell sticking after a sale ([b69b96b](https://github.com/Millennium44/Toolasha/commit/b69b96b8d8a77ab130c4b15ecb8200a64f80595c))
+* changelog for damaged saved record handling ([975a41a](https://github.com/Millennium44/Toolasha/commit/975a41a3a8864f5f2cbad6ca5a61b5212451c5c0))
+* changelog for net worth coverage markers ([06299da](https://github.com/Millennium44/Toolasha/commit/06299dad551a49ecd82baf760b6babeb09e9e3be))
+* changelog for repairing a damaged sync record from the gist ([d3f9f61](https://github.com/Millennium44/Toolasha/commit/d3f9f61e04a3979906605e70f7d3a53a33897fae))
+* changelog for the 2026-11-30 upstream sweep and performance work ([6468f3e](https://github.com/Millennium44/Toolasha/commit/6468f3ef0bf26ff2ffb40a58e10e4b034d8f46a4))
+* changelog for the 2026-12-01 audit round ([6894731](https://github.com/Millennium44/Toolasha/commit/6894731309040bcfc77b6e5cfd2dd69e4edb795c))
+* changelog for the chat history cap and sent whisper fixes ([b8315be](https://github.com/Millennium44/Toolasha/commit/b8315be92a8d9731c728d6dfb4a97981b9c95321))
+* changelog for the chat history storage rework ([ae82dd8](https://github.com/Millennium44/Toolasha/commit/ae82dd8a64fbed665dd65cffc43d0ac47c1e9e8c))
+* changelog for the expected-actions button, refined toggle and loot-log rate ([b0ad9e3](https://github.com/Millennium44/Toolasha/commit/b0ad9e303b03ae62a1cd157d1ef71d80f506275c))
+* changelog for the sync chunk cache and debounce timers ([f11974a](https://github.com/Millennium44/Toolasha/commit/f11974a6ab2b8a626440693f2784db371f042eec))
+* changelog for the sync pull and restore follow-ups ([c9d8df2](https://github.com/Millennium44/Toolasha/commit/c9d8df29d32cc5954bd3b80dd17adb68214c5d93))
+* changelog for the websocket dedup window ([1887e6e](https://github.com/Millennium44/Toolasha/commit/1887e6e1c7ff1b99f2e07e0c50b1543a1f8a6f66))
+* changelog for unreadable sync records and settings saves ([1791428](https://github.com/Millennium44/Toolasha/commit/17914280131e2bc1f825a1ceb574493d1943bc54))
+* changelog mentions the performance export additions ([04d3f9c](https://github.com/Millennium44/Toolasha/commit/04d3f9cc9b50ad10b7dbce06df23622d402f6bf5))
+
+
+### Tests
+
+* audit that every subscribed websocket type is classified for the dedup filter ([ae7a93f](https://github.com/Millennium44/Toolasha/commit/ae7a93f1552462de3eee9d1c089abf233754e96c))
+* expected-actions button test spreads the real bundle-bridge mock ([10c1afe](https://github.com/Millennium44/Toolasha/commit/10c1afef5f159108fb69fd5e017d7bca397bf44a))
+* per-handler ws timing adds no clock reads beyond the dedup window ([ccc282d](https://github.com/Millennium44/Toolasha/commit/ccc282dd00514dde35905775bf9a4d74039e2171))
+* pin the guild token switch to isGuildTokenHrid and cover excluded seals ([7e83195](https://github.com/Millennium44/Toolasha/commit/7e831950506cda86b288190d6f2b9d966a1fe13a))
+
+
+### Miscellaneous Chores
+
+* dev-load-branch records what the dev build holds ([45d4865](https://github.com/Millennium44/Toolasha/commit/45d48653373ca2ae47932b7a0f318c6069a7ea4c))
+* land-stack passes lockfile-only Dependabot PRs without --reviewed ([3129a62](https://github.com/Millennium44/Toolasha/commit/3129a62850bfa6259afcb4b0d2d47a9a839ef27c))
+* pr-thread-reply script and commitlint on whole message files ([57fb7b6](https://github.com/Millennium44/Toolasha/commit/57fb7b6045223e5498c3be01655269ee5734f98d))
+
 ## [3.95.0](https://github.com/Millennium44/Toolasha/compare/v3.94.0...v3.95.0) (2026-11-30)
 
 ### Features
