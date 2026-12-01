@@ -1212,22 +1212,39 @@ class SyncManager {
         }
         remoteAdds = remoteAdds || (await addsToRemoteSliced(text, localPayload, { forUpload: false }));
 
-        return this._doPush(silent, opToken, true, {
-            text,
-            localText: localPayload,
-            // What was just written is the base of the rewrite
-            known: gistVersion(gistId, written.etag, written.files, false, {
-                syncSeq: written.syncSeq,
-                encrypted,
-                version: written.version,
-                server: serverKind(),
-            }),
-            remoteAdds,
-            mergeFailed,
-            remoteAt: exportedAt,
-            remoteSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : null,
-            raceRound: round,
-        });
+        try {
+            return await this._doPush(silent, opToken, true, {
+                text,
+                localText: localPayload,
+                // What was just written is the base of the rewrite
+                known: gistVersion(gistId, written.etag, written.files, false, {
+                    syncSeq: written.syncSeq,
+                    encrypted,
+                    version: written.version,
+                    server: serverKind(),
+                }),
+                remoteAdds,
+                mergeFailed,
+                remoteAt: exportedAt,
+                remoteSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : null,
+                raceRound: round,
+            });
+        } catch (error) {
+            // A record that became unreadable between the first pass and the rewrite: the first pass has
+            // replaced another device's push and nothing here can fold it in. Put it back, as for the
+            // baseline read above, so the failure's "nothing was changed" is true of the gist. Marked, so a
+            // nested rewrite's restore (the newest revision) is not overwritten by this one's older one
+            if (
+                error instanceof GistError &&
+                error.kind === 'store-unreadable' &&
+                !error.gistRestored &&
+                this._stillOwns(opToken)
+            ) {
+                await this._restoreReplaced(token, gistId, written.intervening.at(-1));
+                error.gistRestored = true;
+            }
+            throw error;
+        }
     }
 
     /**
@@ -2153,8 +2170,7 @@ class SyncManager {
             // whether this device is merely in step or holds changes the gist lacks
             if (!silent) showToast(pushBack ? 'Already up to date with GitHub.' : await this._upToDateMessage(payload));
             if (pushBack) {
-                const pushed = await this._doPush(false, opToken);
-                return { ok: true, merged: 0, pushedBack: pushed?.ok === true && !pushed?.skipped };
+                return this._pushBackAfterPull(opToken, appliedHash, 0);
             }
             return { ok: true, merged: 0, reason: 'wrote-nothing' };
         }
@@ -2191,8 +2207,7 @@ class SyncManager {
                 });
             }
             if (pushBack && !mergeHeld?.length) {
-                const pushed = await this._doPush(false, opToken);
-                return { ok: true, merged: merged?.length || 0, pushedBack: pushed?.ok === true && !pushed?.skipped };
+                return this._pushBackAfterPull(opToken, appliedHash, merged?.length || 0);
             }
             return { ok: true, merged: merged?.length || 0 };
         }
@@ -2222,13 +2237,59 @@ class SyncManager {
         // the remote's stamp, so this push is no longer a "never synced" one
         // and will not stop to ask.
         if (pushBack && !mergeHeld?.length) {
-            const pushed = await this._doPush(false, opToken);
-            return { ok: true, merged: merged?.length || 0, pushedBack: pushed?.ok === true && !pushed?.skipped };
+            return this._pushBackAfterPull(opToken, appliedHash, merged?.length || 0);
         }
 
         if (pushBack && mergeHeld?.length) return { ok: true, merged: merged?.length || 0, pushedBack: false };
 
         return { ok: true, merged: merged?.length || 0 };
+    }
+
+    /**
+     * Send a merging pull's union back up, after the pull has already applied.
+     *
+     * The apply is done and latched by here, so a push that throws (a record that became unreadable, a failed
+     * write) must not be reported as a failed pull: the error is marked `pullApplied` for `_run` to say so. A
+     * failed push-back also leaves this device's fingerprint unsettled, since the one the pull stored matches
+     * the union and the next automatic push would call that unchanged and never send it.
+     *
+     * @param {number} opToken - The pull's ownership token
+     * @param {string|undefined} appliedHash - The fingerprint the pull remembered
+     * @param {number} mergedCount - Records the pull combined
+     * @returns {Promise<{ok: boolean, merged: number, pushedBack: boolean}>} The pull's result
+     * @throws {Error} What the push threw, marked `pullApplied`
+     * @private
+     */
+    async _pushBackAfterPull(opToken, appliedHash, mergedCount) {
+        let pushed;
+        try {
+            pushed = await this._doPush(false, opToken);
+        } catch (error) {
+            if (error && typeof error === 'object') error.pullApplied = true;
+            await this._leavePushOwed(opToken, appliedHash);
+            throw error;
+        }
+        if (pushed?.ok === false) await this._leavePushOwed(opToken, appliedHash);
+        return { ok: true, merged: mergedCount, pushedBack: pushed?.ok === true && !pushed?.skipped };
+    }
+
+    /**
+     * Mark this device's fingerprint as not settled with the gist, so the next automatic push builds and sends.
+     * Skipped when a newer operation owns the sync, or when the fingerprint record cannot be read (a damaged
+     * record is left for "Unlink gist" to rewrite, never overwritten here).
+     * @param {number} opToken - The operation's ownership token
+     * @param {string|undefined} appliedHash - The fingerprint to mark
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _leavePushOwed(opToken, appliedHash) {
+        if (!this._stillOwns(opToken)) return;
+        try {
+            await readBookkeeping(KEY_LAST_HASH, null);
+            await rememberLocal({ [KEY_LAST_HASH]: `unsettled:${appliedHash ?? 'pull'}` });
+        } catch (error) {
+            console.warn('[Sync] Could not mark the push back as owed:', error?.message || error);
+        }
     }
 
     /**
@@ -3323,7 +3384,7 @@ class SyncManager {
                     return { ok: false, reason: error.kind };
                 }
                 if (silent && once) this._toastedSilently.add(repeat);
-                showToast(describeFailure(label, error), {
+                showToast(error.pullApplied ? describePushBackFailure(error) : describeFailure(label, error), {
                     kind: error.kind === 'rate-limit' ? 'warn' : 'error',
                     // A failure the player has to act on must not fade before
                     // they have read what to do about it
@@ -3332,12 +3393,19 @@ class SyncManager {
             } else {
                 console.error(`[Sync] ${label} failed:`, error);
                 showToast(
-                    `Sync ${label} failed: ${error?.message || 'unexpected error'}. Try again; if it keeps ` +
-                        'happening, reload the page — the console has the detail.',
+                    error?.pullApplied
+                        ? `Sync pull applied, but sending the merged result back failed: ` +
+                              `${error?.message || 'unexpected error'}. The next push tries again.`
+                        : `Sync ${label} failed: ${error?.message || 'unexpected error'}. Try again; if it keeps ` +
+                              'happening, reload the page — the console has the detail.',
                     { kind: 'error' }
                 );
             }
-            return { ok: false, reason: error instanceof GistError ? error.kind : 'error' };
+            return {
+                ok: false,
+                reason: error instanceof GistError ? error.kind : 'error',
+                ...(error?.pullApplied ? { pullApplied: true } : {}),
+            };
         } finally {
             // Only if nobody took over: the wedged operation this one replaced
             // may still be in flight, and its `finally` must not unlock ours
@@ -3390,6 +3458,24 @@ const ACTIONABLE_KINDS = new Set(Object.keys(REMEDIES));
 function describeFailure(label, error) {
     const remedy = REMEDIES[error.kind];
     return `Sync ${label} failed: ${error.message}${remedy ? ` ${remedy}` : ''}`;
+}
+
+/**
+ * The toast for a merging pull that applied but could not send its result back up: the pull is not what failed.
+ * @param {GistError} error - The classified failure of the push back
+ * @returns {string} Toast text
+ */
+function describePushBackFailure(error) {
+    const remedy = REMEDIES[error.kind];
+    // A record's own message says nothing was synced or changed, which is true of the push and not of the pull
+    const message = String(error.message).replace(
+        /so nothing was synced( or changed)?/,
+        'so the merged result was not sent'
+    );
+    return (
+        `Sync pull applied, but sending the merged result back to GitHub failed: ${message}` +
+        `${remedy ? ` ${remedy}` : ''} The next push tries again.`
+    );
 }
 
 /**

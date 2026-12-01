@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => ({
     importResult: { restored: {}, expected: {}, failed: [], complete: true },
     /** The store lists handed to `syncManager.noteFullRestore`, in call order */
     restoreNotes: [],
+    noteRecorded: true,
     /** How many times the panel emptied config's settings map */
     cacheClears: 0,
     /** Times the command palette's own `open()` was called */
@@ -514,7 +515,10 @@ vi.mock('../sync/sync-manager.js', () => ({
             };
         },
         prepareFullRestore: () => {},
-        noteFullRestore: async (_payload, stores) => mocks.restoreNotes.push(stores),
+        noteFullRestore: async (_payload, stores) => {
+            mocks.restoreNotes.push(stores);
+            return mocks.noteRecorded;
+        },
     },
     getSyncTrace: () => [],
     unlinkRewritesKey: () => false,
@@ -1914,6 +1918,7 @@ describe('restoring a backup says whether it worked', () => {
         mocks.choiceAnswer = 'restore';
         mocks.importResult = { restored: {}, expected: {}, failed: [], complete: true };
         mocks.restoreNotes.length = 0;
+        mocks.noteRecorded = true;
         globalThis.alert = vi.fn();
     });
 
@@ -1950,6 +1955,35 @@ describe('restoring a backup says whether it worked', () => {
         await restore({ formatVersion: 1, stores: { settings: {}, xpHistory: {}, dungeonRuns: {} } });
 
         expect(mocks.restoreNotes).toEqual([['settings', 'dungeonRuns']]);
+    });
+
+    test('a restore the sync could not record warns that the next pull may undo it', async () => {
+        mocks.noteRecorded = false;
+        mocks.importResult = {
+            restored: { settings: 12 },
+            expected: { settings: 12 },
+            failed: [],
+            complete: true,
+        };
+
+        await restore({ formatVersion: 1, stores: { settings: {} } });
+
+        const said = globalThis.alert.mock.calls.at(-1)[0];
+        expect(said).toContain('Reload now');
+        expect(said).toContain('next pull from another device may undo parts of it');
+    });
+
+    test('a recorded restore carries no sync warning', async () => {
+        mocks.importResult = {
+            restored: { settings: 12 },
+            expected: { settings: 12 },
+            failed: [],
+            complete: true,
+        };
+
+        await restore({ formatVersion: 1, stores: { settings: {} } });
+
+        expect(globalThis.alert.mock.calls.at(-1)[0]).not.toContain('Warning');
     });
 
     test('a clean restore asks for a reload, and says what a delayed one costs', async () => {

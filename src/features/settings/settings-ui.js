@@ -2077,7 +2077,14 @@ class SettingsUI {
                 const landed = Object.keys(restored).filter(
                     (store) => restored[store] > 0 && !failed.some((entry) => entry.store === store)
                 );
-                await syncManager.noteFullRestore?.(payload, landed);
+                // False when the marker could not be recorded: the next merge may then take the gist's copy of a
+                // restored key the gist also changed. Said in the same alert, since the restore itself landed
+                const recorded = await syncManager.noteFullRestore?.(payload, landed);
+                const syncWarning =
+                    landed.length > 0 && recorded === false
+                        ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next ' +
+                          'pull from another device may undo parts of it. Check Settings after it runs.'
+                        : '';
 
                 // "Restored 0 entries" used to be reported as success. A store
                 // whose transaction aborts writes nothing, and one bad key aborts
@@ -2090,14 +2097,16 @@ class SettingsUI {
                     alert(
                         `The restore did not finish. These stores did not take their data: ${detail}. ` +
                             `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
-                            'space and restoring again is the usual fix.'
+                            'space and restoring again is the usual fix.' +
+                            syncWarning
                     );
                     return;
                 }
 
                 const restoredMessage =
                     `Restored ${total} entries across ${Object.keys(restored).length} stores. ` +
-                    'Reload now — changes made before reloading will not be kept.';
+                    'Reload now — changes made before reloading will not be kept.' +
+                    syncWarning;
                 alert(restoredMessage);
                 // Recorded after the alert closes, so an automatic reload's countdown starts when the
                 // player can see it. Closing the alert is not an answer, so the entry ends as

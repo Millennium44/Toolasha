@@ -4019,3 +4019,124 @@ describe('a push whose write replaced another device’s, with a baseline that c
         expect(stored.map.toolasha_sync_lastHash).toBe('h:older');
     });
 });
+
+describe('a merging pull whose push back fails after the pull applied', () => {
+    beforeEach(() => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:what-we-pushed';
+        gist.read = {
+            manifest: { exportedAt: '2026-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}', bytes: 12 },
+            payload: '{"remote":1}',
+        };
+        payload.merged = [{ store: 'settings', key: 'treasureTally_char', label: 'Treasure tally' }];
+        dialog.answer = 'merge';
+    });
+
+    test('says the pull applied, and leaves this device owing a push', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        gist.writeError = new TypeError('files is not iterable');
+        const result = await syncManager.pull();
+        error.mockRestore();
+
+        // What the pull did stands: it is applied, so the failure is the push's
+        expect(payload.applied).toBe('{"remote":1}');
+        expect(result).toMatchObject({ ok: false, reason: 'error', pullApplied: true });
+        const toast = toasts.at(-1).message;
+        expect(toast).toContain('pull applied');
+        expect(toast).not.toContain('Sync pull failed');
+        // The fingerprint the pull stored matched the union, so the next push would have called it unchanged
+        expect(stored.map.toolasha_sync_lastHash).toMatch(/^unsettled:/);
+    });
+
+    test('a damaged record the push back reads is not called a failed pull', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { default: storageFake } = await import('../../core/storage.js');
+        const originalTryGet = storageFake.tryGet;
+        const key = 'toolasha_sync_mergeHeld';
+        const read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (name, ...args) => {
+            // Readable for the pull, damaged by the time the push back looks
+            if (name === key && payload.applied !== undefined && !stored.damaged.includes(key)) {
+                stored.unreadable.add(key);
+                stored.damaged.push(key);
+            }
+            return originalTryGet(name, ...args);
+        });
+        let result;
+        try {
+            result = await syncManager.pull();
+        } finally {
+            read.mockRestore();
+            warn.mockRestore();
+        }
+
+        expect(payload.applied).toBe('{"remote":1}');
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable', pullApplied: true });
+        const toast = toasts.at(-1).message;
+        expect(toast).toContain('pull applied');
+        expect(toast).toContain('damaged');
+        expect(toast).not.toContain('nothing was synced or changed');
+        expect(gist.writes).toHaveLength(0);
+    });
+
+    test('a push back that fails with a gist error also leaves the push owed', async () => {
+        gist.writeError = new FakeGistError('offline', 'Could not reach GitHub.');
+        const result = await syncManager.pull();
+        expect(result).toMatchObject({ ok: false, pullApplied: true });
+        expect(stored.map.toolasha_sync_lastHash).toMatch(/^unsettled:/);
+    });
+});
+
+describe('a push whose rewrite pass cannot read a record', () => {
+    test('puts the replaced write back, and records no success for this device', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-08-01T00:00:00Z';
+        stored.map.toolasha_sync_lastHash = 'h:older';
+        stored.map.toolasha_sync_lastPushedVersion = 'vPrev';
+        stored.map.toolasha_sync_baseline = { kept: 'hash' };
+        const { default: storageFake } = await import('../../core/storage.js');
+        const originalTryGet = storageFake.tryGet;
+        const key = 'toolasha_sync_mergeHeld';
+        let reads = 0;
+        // Readable for the first pass (its two checks), damaged when the rewrite looks
+        const read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (name, ...args) => {
+            if (name === key && ++reads > 2 && !stored.damaged.includes(key)) {
+                stored.unreadable.add(key);
+                stored.damaged.push(key);
+            }
+            return originalTryGet(name, ...args);
+        });
+        gist.interveningQueue = [['vOther']];
+        gist.revisions = {
+            vOther: {
+                manifest: { toolashaSync: 1, chunks: 1, exportedAt: '2026-10-28T00:00:00Z', server: 'live' },
+                server: 'live',
+                payload: '{"other":1}',
+            },
+        };
+        let result;
+        try {
+            result = await syncManager.push({ silent: true, unattended: true });
+        } finally {
+            read.mockRestore();
+            warn.mockRestore();
+        }
+
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        // First pass, then the other device's write put back: "the gist's copy is untouched" holds
+        expect(gist.writes).toHaveLength(2);
+        expect(gist.writes[1].chunks.join('')).toBe('{"other":1}');
+        // Nothing of this device's pass was recorded, so the other device finds its push replaced
+        expect(stored.map.toolasha_sync_lastHash).toBe('h:older');
+        expect(stored.map.toolasha_sync_lastPushedVersion).toBe('vPrev');
+        expect(stored.map.toolasha_sync_lastSyncedAt).toBe('2026-08-01T00:00:00Z');
+    });
+
+    test('the device whose push was replaced sees it from the gist history', () => {
+        // The gist's newest write was based on a version older than this device's own push: it replaced it
+        const history = ['v4', 'v3', 'v2', 'v1'];
+        expect(syncManager._pushWasReplaced({ manifest: { basedOn: 'v1' }, history }, 'v3')).toBe(true);
+        expect(syncManager._pushWasReplaced({ manifest: { basedOn: 'v3' }, history }, 'v3')).toBe(false);
+    });
+});
