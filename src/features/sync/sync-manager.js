@@ -1315,7 +1315,7 @@ class SyncManager {
      * @returns {Promise<boolean>} True when the folded restore was written; false leaves the byte restore to the caller
      * @private
      */
-    async _restoreFolded(token, gistId, version, older) {
+    async _restoreFolded(token, gistId, version, older, own = null) {
         try {
             const newest = await this._readRemote(token, gistId, null, null, version);
             const newestServer = gistServerOf(newest);
@@ -1358,7 +1358,7 @@ class SyncManager {
                 0,
                 null,
                 // The newest revision's resolved server (an old build's push keeps the marker but not the manifest's word)
-                { unattended: true, markerServer: newestServer }
+                { unattended: true, markerServer: newestServer, isAhead: restoreGuard(own) }
             );
             console.warn("[Sync] Put back the other devices' pushes this device replaced, folded together.");
             return true;
@@ -1406,7 +1406,7 @@ class SyncManager {
             console.warn('[Sync] Could not check the gist before putting back the push this device replaced:', error);
             return false;
         }
-        if (older.length && (await this._restoreFolded(token, gistId, version, older))) return true;
+        if (older.length && (await this._restoreFolded(token, gistId, version, older, own))) return true;
         try {
             const revision = await readSyncGistRevision(token, gistId, version);
             if (own.opToken !== undefined && !this._stillOwns(own.opToken)) return false;
@@ -1417,6 +1417,7 @@ class SyncManager {
                 unattended: true,
                 // The revision's resolved server (marker, manifest, description), not only its manifest's word
                 markerServer: gistServerOf(revision),
+                isAhead: restoreGuard(own),
             });
             console.warn("[Sync] Put back another device's push that this device replaced and could not merge.");
             return true;
@@ -3508,6 +3509,18 @@ const ACTIONABLE_KINDS = new Set(Object.keys(REMEDIES));
 function describeFailure(label, error) {
     const remedy = REMEDIES[error.kind];
     return `Sync ${label} failed: ${error.message}${remedy ? ` ${remedy}` : ''}`;
+}
+
+/**
+ * The write-time guard of a restore: the listing the write is made against must still show this device's own
+ * write as the head. A device that pushed after the head was checked leaves a different version there, and the
+ * restore stops (`behind`) rather than write an older revision over it. The write is then based on the version
+ * the listing showed, which is the one it replaces.
+ * @param {{version: string|null}|null} own - The write this device made that replaced the pushes
+ * @returns {(listing: {version?: string|null}) => boolean} Whether the gist moved past `own`
+ */
+function restoreGuard(own) {
+    return (listing) => listing?.version !== own?.version;
 }
 
 /**

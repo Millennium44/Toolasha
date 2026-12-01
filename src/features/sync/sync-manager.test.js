@@ -261,6 +261,14 @@ vi.mock('./gist-client.js', () => ({
         gist.writeAttempts += 1;
         if (gist.writeWait) await gist.writeWait;
         if (gist.writeError) throw gist.writeError;
+        // The listing the real write fetches first, when a test says what it shows
+        if (
+            options?.isAhead &&
+            gist.listingVersion !== undefined &&
+            options.isAhead({ version: gist.listingVersion })
+        ) {
+            throw new FakeGistError('behind', 'The sync gist has changes this device has not taken yet.');
+        }
         gist.writeHook?.(options);
         if (gist.writeAsk) await gist.writeAsk(options);
         gist.writes.push({ id, manifest, chunks, previous, known, options });
@@ -354,6 +362,7 @@ beforeEach(() => {
     gist.writeVersion = undefined;
     gist.lastWriteVersion = undefined;
     gist.headVersion = undefined;
+    gist.listingVersion = undefined;
     gist.findServers = [];
     gist.findError = null;
     gist.inspected = [];
@@ -4199,6 +4208,20 @@ describe('putting back a push this device replaced, after a rewrite pass that ca
         // The record's "gist untouched" claim is not made over a gist this push did write
         expect(toasts.at(-1).message).not.toContain('untouched');
         expect(toasts.at(-1).message).toContain('may have replaced');
+    });
+
+    test('a third device that pushes between the head check and the restore write is not written over', async () => {
+        await damageAfter(2);
+        gist.interveningQueue = [['vOther']];
+        gist.revisions = { vOther: revision('{"other":1}') };
+        // The head check sees this device's own write; the listing the write is made against sees another's
+        gist.listingVersion = 'vThird';
+
+        const result = await syncManager.push({ silent: true, unattended: true });
+
+        expect(result).toMatchObject({ ok: false, reason: 'store-unreadable' });
+        expect(gist.writes).toHaveLength(1);
+        expect(toasts.at(-1).message).not.toContain('untouched');
     });
 
     test('a restore that failed does not say the gist is untouched', async () => {
