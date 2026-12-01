@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Repair a damaged sync record from your gist
+
+Settings > Diagnostics can now replace a damaged synced record with your gist's copy, and rebuild a damaged list of other scripts' sync keys from the gist, instead of leaving sync paused for good or pushing you toward a Reset that would upload defaults. It only ever writes over a record that is still unreadable, and never pushes by itself.
+
 ### Sync no longer reports a failed pull that applied
 
 When a pull merges and only sending the result back fails, sync now says the pull applied and tries the push again next time instead of claiming nothing changed. A push that has to undo itself no longer writes over another device's newer push, and a restore from backup warns when the next sync may undo part of it.
