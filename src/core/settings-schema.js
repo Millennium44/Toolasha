@@ -5974,6 +5974,17 @@ export const settingsGroups = {
                     'the rest — the same contents as "Back Up Everything" — which on a played-in account can be many ' +
                     'megabytes and is split across several files inside the gist.',
             },
+            sync_splitGist: {
+                id: 'sync_splitGist',
+                label: 'Upload only what changed',
+                type: 'checkbox',
+                default: false,
+                requires: 'sync_enabled',
+                help:
+                    'Upload only the parts of your sync data that changed, instead of the whole backup every time. ' +
+                    'Turn on only when every device you sync runs this version or newer: older versions can neither ' +
+                    'read nor push to a gist in this layout.',
+            },
             sync_onSwitch: {
                 id: 'sync_onSwitch',
                 label: 'Push to GitHub when another device takes over',

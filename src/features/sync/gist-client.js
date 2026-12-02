@@ -41,6 +41,15 @@ import {
     syncGistDescription,
     wrongServerMessage,
 } from './sync-server.js';
+import {
+    MAX_GIST_FILES,
+    SPLIT_LAYOUT,
+    isPartFileName,
+    isSplitManifest,
+    isSyncManifest,
+    referencedParts,
+    withoutLayoutFields,
+} from './sync-layout.js';
 
 /** Manifest file name; also how an existing sync gist is recognised */
 export const MANIFEST_FILE = 'toolasha-sync.json';
@@ -628,35 +637,62 @@ function fileSizes(files) {
  */
 function listedManifest(files) {
     const file = files?.[MANIFEST_FILE];
-    const unread = { syncSeq: null, encrypted: null, exportedAt: null, unordered: Boolean(file), server: null };
-    // No manifest and no sync chunks is a gist this sync never wrote: nothing in it can be encrypted.
-    // Sync chunks without a manifest are an encrypted gist whose manifest was deleted, so the encryption
-    // is unknown, as it is for a manifest that is there but unreadable; the push treats both as unsafe.
+    if (files && !file) return manifestFacts(files, null);
+    if (!file || file.truncated || typeof file.content !== 'string')
+        return manifestFacts(files, null, { unknown: true });
+    let manifest = null;
+    try {
+        manifest = JSON.parse(file.content);
+    } catch {
+        manifest = null;
+    }
+    return manifestFacts(files, manifest);
+}
+
+/**
+ * What a push needs to know about a gist's manifest (see {@link listedManifest}), from the manifest itself.
+ * @param {Object|null|undefined} files - The `files` map of a gist response
+ * @param {*} manifest - The parsed manifest, or null when it is missing, truncated or does not parse
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.unknown=false] - The manifest file is there but its content was not read
+ * @returns {{syncSeq: number|null, encrypted: boolean|null, exportedAt: string|null, unordered: boolean,
+ *   server: 'live'|'test'|null, manifest: Object|null, manifestUnknown: boolean}} What the manifest says, the
+ *   manifest when it is a sync manifest, and whether its content went unread
+ */
+function manifestFacts(files, manifest, { unknown = false } = {}) {
+    const file = files?.[MANIFEST_FILE];
+    const unread = {
+        syncSeq: null,
+        encrypted: null,
+        exportedAt: null,
+        unordered: Boolean(file),
+        server: null,
+        manifest: null,
+        // The manifest is there but its content was not read (left out of the answer): nothing is known of it
+        manifestUnknown: unknown,
+    };
+    // No manifest and no sync files is a gist this sync never wrote: nothing in it can be encrypted.
+    // Sync chunks or parts without a manifest are an encrypted gist whose manifest was deleted, so the
+    // encryption is unknown, as it is for a manifest that is there but unreadable; the push treats both as unsafe.
     if (files && !file) {
-        const hasChunks = Object.keys(files).some((name) => chunkIndexFromName(name) !== null);
+        const hasChunks = Object.keys(files).some((name) => chunkIndexFromName(name) !== null || isPartFileName(name));
         return { ...unread, encrypted: hasChunks ? null : false, unordered: hasChunks };
     }
-    if (!file || file.truncated || typeof file.content !== 'string') return unread;
-    try {
-        const manifest = JSON.parse(file.content);
-        // The same shape readSyncGist insists on; anything else parsed but says nothing about encryption
-        if (manifest?.toolashaSync !== 1 || Array.isArray(manifest) || !(Number(manifest.chunks) >= 1)) {
-            return unread;
-        }
-        const seq = manifest?.syncSeq;
-        const syncSeq = Number.isSafeInteger(seq) && seq >= 0 ? seq : null;
-        const exportedAt = typeof manifest?.exportedAt === 'string' ? manifest.exportedAt : null;
-        return {
-            syncSeq,
-            encrypted: Boolean(manifest?.encrypted),
-            exportedAt,
-            unordered: syncSeq === null && !Number.isFinite(Date.parse(exportedAt ?? '')),
-            // The game server the last push came from; null for a gist written before pushes said
-            server: isServerKind(manifest?.server) ? manifest.server : null,
-        };
-    } catch {
-        return unread;
-    }
+    // The same shape readSyncGist insists on; anything else parsed but says nothing about encryption
+    if (!isSyncManifest(manifest)) return unread;
+    const seq = manifest?.syncSeq;
+    const syncSeq = Number.isSafeInteger(seq) && seq >= 0 ? seq : null;
+    const exportedAt = typeof manifest?.exportedAt === 'string' ? manifest.exportedAt : null;
+    return {
+        syncSeq,
+        encrypted: Boolean(manifest?.encrypted),
+        exportedAt,
+        unordered: syncSeq === null && !Number.isFinite(Date.parse(exportedAt ?? '')),
+        // The game server the last push came from; null for a gist written before pushes said
+        server: isServerKind(manifest?.server) ? manifest.server : null,
+        manifest,
+        manifestUnknown: false,
+    };
 }
 
 /**
@@ -811,9 +847,13 @@ export async function inspectSyncGist(token, gistId) {
         server: gistFilesServer(files, gist?.description),
         // A sync gist must be secret: anyone can read a public one
         public: gist?.public === true,
-        // Files that are neither the manifest nor a chunk: other content a push would sit beside
+        // Files that are neither the manifest nor a chunk or part: other content a push would sit beside
         otherFiles: Object.keys(files).filter(
-            (name) => name !== MANIFEST_FILE && chunkIndexFromName(name) === null && !isServerMarkerFile(name)
+            (name) =>
+                name !== MANIFEST_FILE &&
+                chunkIndexFromName(name) === null &&
+                !isPartFileName(name) &&
+                !isServerMarkerFile(name)
         ).length,
     };
 }
@@ -967,7 +1007,8 @@ async function parseSyncGist(token, gistId, exchange, { current = false } = {}) 
     // chunk count. A file that parses but has neither is not ours — a backup
     // pasted into the gist by hand looks exactly like this, and reading it as
     // a manifest would quietly resolve to an empty payload.
-    if (manifest?.toolashaSync !== 1 || !(Number(manifest?.chunks) >= 1)) {
+    // A split manifest (layout 2) writes `chunks: 0` on purpose, so a build from before it stops right here
+    if (!isSyncManifest(manifest)) {
         throw new GistError(
             'parse',
             `The ${MANIFEST_FILE} in gist ${gistId} is not one this script wrote — it looks edited or replaced by ` +
@@ -975,34 +1016,160 @@ async function parseSyncGist(token, gistId, exchange, { current = false } = {}) 
         );
     }
 
-    const chunkCount = Number(manifest?.chunks) || 0;
-    const parts = [];
+    const history = historyVersions(gist);
+    // Only the current revision: what a past revision's response lists as its history is not this tab's to trust
+    if (current) rememberManifest(gistId, history?.[0] ?? null, manifest);
+
     const rawUrls = manifestFile.raw_url ? [manifestFile.raw_url] : [];
-    for (let index = 0; index < chunkCount; index += 1) {
-        const name = chunkFileName(index);
-        const file = files[name];
-        if (!file) {
-            throw new GistError('parse', `The sync gist is missing ${name}. Push again to replace it.`);
+    let payload;
+    let parts;
+    if (isSplitManifest(manifest)) {
+        parts = await readSplitParts(token, gistId, files, manifest, rawUrls, current);
+        payload = null;
+    } else {
+        const chunkCount = Number(manifest?.chunks) || 0;
+        const chunks = [];
+        for (let index = 0; index < chunkCount; index += 1) {
+            const name = chunkFileName(index);
+            const file = files[name];
+            if (!file) {
+                throw new GistError('parse', `The sync gist is missing ${name}. Push again to replace it.`);
+            }
+            chunks.push(await readFileContent(token, file, name, { remember: current }));
+            if (file.raw_url) rawUrls.push(file.raw_url);
         }
-        parts.push(await readFileContent(token, file, name, { remember: current }));
-        if (file.raw_url) rawUrls.push(file.raw_url);
+        payload = chunks.join('');
     }
 
     // Older revisions are never read again in the ordinary loop, so the cache holds one gist, not a pile of them
     if (current) keepOnlyRawFiles(rawUrls);
 
-    const history = historyVersions(gist);
     return {
         manifest,
         // The server the gist is tagged for: its marker file's word, else its manifest's, else its description's
         server: gistFilesServer(files, gist?.description, manifest),
-        payload: parts.join(''),
+        // The packed payload of a chunk gist; null for a split one, whose packed parts are in `parts`
+        payload,
+        ...(parts ? { parts } : {}),
         updatedAt: gist?.updated_at ?? null,
         etag: exchange.etag,
         files: fileSizes(files),
         history,
         version: history?.[0] ?? null,
     };
+}
+
+/** Part downloads a split read runs at once */
+const PART_READS_AT_ONCE = 6;
+
+/**
+ * The packed content of every part a split manifest lists, in its order.
+ *
+ * A part the manifest names may be missing from the gist: a write reuses parts its base manifest named, and
+ * another device's write, decided against an older listing, can delete one before this write lands (the write
+ * puts it back in a files-only write, which can itself fail: a closed tab, the network). Such a part is read
+ * from the revision the manifest says it was based on (`basedOn`), where the write found it. Names are content
+ * addressed and every part is checked against its hash when it is opened, so a file from there is the same part.
+ * Only when that revision does not have it either is the read refused, as `offline` (try again later), never
+ * `parse`, which would ask for a Push over a gist that is fine.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {Record<string, Object>} files - The gist response's files
+ * @param {Object} manifest - The split manifest
+ * @param {Array<string>} rawUrls - Collects the raw URLs read, for the raw cache
+ * @param {boolean} current - The gist's current revision (downloads are kept in the raw cache)
+ * @returns {Promise<Array<string>>} Each part's file content
+ */
+async function readSplitParts(token, gistId, files, manifest, rawUrls, current) {
+    const entries = manifest.parts;
+    const gone = () =>
+        new GistError(
+            'offline',
+            'The sync gist changed while it was being read (one of its parts is gone). Sync tries again shortly.'
+        );
+    // The base revision's files, read once and only when a part is not in this one
+    let baseFiles = null;
+    const fromBase = async (name) => {
+        const basedOn = typeof manifest.basedOn === 'string' && manifest.basedOn ? manifest.basedOn : null;
+        if (!basedOn) throw gone();
+        baseFiles ??= (async () => {
+            const path = `/gists/${encodeURIComponent(gistId)}/${encodeURIComponent(basedOn)}`;
+            const exchange = await apiExchange(token, 'GET', path);
+            return exchange.data?.files || {};
+        })();
+        let listed;
+        try {
+            listed = await baseFiles;
+        } catch (error) {
+            // The base revision itself cannot be read for being gone: still a moving gist, not a gone one
+            if (error instanceof GistError && error.kind === 'not-found') throw gone();
+            throw error;
+        }
+        const file = listed[name];
+        if (!file) throw gone();
+        const content = await readFileContent(token, file, name, { remember: current });
+        if (file.raw_url) rawUrls.push(file.raw_url);
+        return content;
+    };
+    const contents = new Array(entries.length);
+    let next = 0;
+    const worker = async () => {
+        while (next < entries.length) {
+            const index = next;
+            next += 1;
+            const name = entries[index].f;
+            const file = files[name];
+            if (!file) {
+                contents[index] = await fromBase(name);
+                continue;
+            }
+            try {
+                contents[index] = await readFileContent(token, file, name, { remember: current });
+                if (file.raw_url) rawUrls.push(file.raw_url);
+            } catch (error) {
+                // Listed, but deleted before its download (a 404 from the raw host): the same as not listed
+                if (!(error instanceof GistError) || !error.fileGone) throw error;
+                contents[index] = await fromBase(name);
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(PART_READS_AT_ONCE, entries.length) }, worker));
+    return contents;
+}
+
+/**
+ * Manifests this tab has read or written, by gist and version. A listing proved unchanged (a 304, or the head
+ * still at a version) carries no file contents, and a split write needs the manifest it is based on to know
+ * which parts are already there.
+ */
+const manifestMemo = new Map();
+
+/** Versions {@link manifestMemo} keeps */
+const MANIFEST_MEMO_MAX = 8;
+
+/**
+ * Remember the manifest a gist holds at a version.
+ * @param {string} gistId - Gist id
+ * @param {string|null} version - The version
+ * @param {Object|null} manifest - Its manifest
+ */
+function rememberManifest(gistId, version, manifest) {
+    if (!gistId || typeof version !== 'string' || !version || !isSyncManifest(manifest)) return;
+    const key = `${gistId}@${version}`;
+    manifestMemo.delete(key);
+    manifestMemo.set(key, manifest);
+    while (manifestMemo.size > MANIFEST_MEMO_MAX) manifestMemo.delete(manifestMemo.keys().next().value);
+}
+
+/**
+ * The manifest remembered for a gist version, or null.
+ * @param {string} gistId - Gist id
+ * @param {string|null|undefined} version - The version
+ * @returns {Object|null} The manifest
+ */
+function recalledManifest(gistId, version) {
+    if (!gistId || typeof version !== 'string' || !version) return null;
+    return manifestMemo.get(`${gistId}@${version}`) ?? null;
 }
 
 /**
@@ -1052,6 +1219,7 @@ export function clearRawFileCache() {
     rawFileCache.clear();
     rawCacheChars = 0;
     rawCacheEpoch += 1;
+    manifestMemo.clear();
 }
 
 /** A revision-pinned gist raw URL: `https://gist.githubusercontent.com/<owner>/<gist>/raw/<sha>/<file>` */
@@ -1129,9 +1297,11 @@ async function gitBlobHash(text) {
  * real download. Best effort: never throws, and nothing waits on it.
  * @param {Record<string, Object>|undefined} responseFiles - The `files` of the write's response
  * @param {Record<string, {content: string}>} sent - What the write sent, by file name
+ * @param {Array<string>} [unchanged=[]] - Files the write's manifest names that it did not send (a split write's
+ *   parts already in the gist): their pinned URLs are the same as before, and what the cache holds of them stays
  * @returns {Promise<number>} How many files were kept
  */
-async function seedRawCacheFromWrite(responseFiles, sent) {
+async function seedRawCacheFromWrite(responseFiles, sent, unchanged = []) {
     const startedAt = rawCacheEpoch;
     const matched = [];
     try {
@@ -1149,7 +1319,8 @@ async function seedRawCacheFromWrite(responseFiles, sent) {
         if (!matched.length || rawCacheEpoch !== startedAt) return 0;
         for (const [url, text] of matched) rememberRawFile(url, text);
         // The write is the gist's newest revision: what was cached of earlier ones is dead
-        keepOnlyRawFiles(matched.map(([url]) => url));
+        const kept = unchanged.map((name) => responseFiles[name]?.raw_url).filter((url) => typeof url === 'string');
+        keepOnlyRawFiles([...matched.map(([url]) => url), ...kept]);
         return matched.length;
     } catch (error) {
         console.warn('[GistClient] Could not keep the written chunks for the next read:', error?.message || error);
@@ -1219,6 +1390,16 @@ async function readFileContent(token, file, name = 'a gist file', { remember = t
         text = rawFileCache.get(file.raw_url);
     } else {
         const response = await readRawFile(token, file.raw_url);
+        // A file's download answering 404 is a file deleted since the listing (another device's write swapped
+        // the chunks or parts), not a gist that is gone: `not-found` would make this device forget its gist.
+        // Only the API's 404 for the gist itself means that
+        if (response.status === 404) {
+            throw new GistError(
+                'offline',
+                `The sync gist changed while it was being read (${name} is gone). Sync tries again shortly.`,
+                { fileGone: true }
+            );
+        }
         if (response.status < 200 || response.status >= 300) throw classify(response);
         text = response.text;
         downloaded = true;
@@ -1312,15 +1493,22 @@ export async function writeSyncGist(
 ) {
     let listing = known && gistId && known.gistId === gistId && known.etag && known.files ? known : null;
 
+    // A split source (see `sync-split.js`) in place of the chunks writes the split layout: which parts go up
+    // depends on the gist's manifest, so it is planned inside each attempt
+    const split = chunks && !Array.isArray(chunks) && chunks.layout === SPLIT_LAYOUT ? chunks : null;
+    const chunkList = split ? [] : chunks;
+
     // Everything but the orphan list is the same on every attempt, so the body
     // is serialized again only when a retry's listing names different orphans.
     // A full-scope body is megabytes; stringifying it once per 409 was waste.
     const files = {};
-    chunks.forEach((chunk, index) => {
+    chunkList.forEach((chunk, index) => {
         // A gist file may not be empty; a single space keeps an empty payload legal
         files[chunkFileName(index)] = { content: chunk === '' ? ' ' : chunk };
     });
-    const payloadBytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const payloadBytes = chunkList.reduce((sum, chunk) => sum + chunk.length, 0);
+    // Whether what goes up is sealed: a split source says; chunks carry it in their manifest
+    const writesEncrypted = split ? split.encrypted : Boolean(manifest?.encrypted);
     let serialized = null;
     let plaintextConfirmed = false;
     let serverConfirmed = false;
@@ -1357,17 +1545,41 @@ export async function writeSyncGist(
                 );
             }
             listing = fresh;
+            // A split write leaves the parts the gist already holds in place, so it must know exactly which the
+            // gist's manifest names. A listing proved unchanged carries no manifest; one this tab has not seen is
+            // read again in full. Unreadable, nothing is written: guessing could delete a part a reader needs.
+            // A manifest that was read and is missing or not a sync manifest names nothing, and the write
+            // replaces it (a Push over a damaged gist must be able to)
+            if (split && listing.files && listing.manifestUnknown && Object.keys(listing.files).some(isPartFileName)) {
+                const relisted = await listGistFiles(token, gistId, null);
+                if (relisted) listing = relisted;
+                if (listing.manifestUnknown) {
+                    throw new GistError(
+                        'unlisted',
+                        unattended
+                            ? "The sync gist's manifest could not be read before writing it."
+                            : "Couldn't read the gist's current state, so nothing was pushed. Try again."
+                    );
+                }
+            }
         }
         const existingFiles = listing?.files ?? null;
 
-        const orphans = [];
+        let orphans = [];
         let survivingBytes = 0;
-        if (existingFiles) {
+        // A split write: which parts go up, which are already there, and which files go. Planned before the
+        // guards below so its size and file ceilings refuse before a pressed push is asked anything
+        let splitWrite = null;
+        if (split) {
+            splitWrite = await planSplitWrite(split, listing?.manifest ?? null, existingFiles);
+            orphans = splitWrite.orphans;
+        } else if (existingFiles) {
             for (const [name, size] of Object.entries(existingFiles)) {
                 if (name === MANIFEST_FILE || Object.hasOwn(files, name)) continue; // being overwritten
                 if (isServerMarkerFile(name)) continue; // ours, a few bytes, rewritten or removed below
-                if (chunkIndexFromName(name) !== null) {
-                    // A chunk this payload does not reach is an orphan, whoever wrote it
+                // A chunk this payload does not reach is an orphan, whoever wrote it. So is every split part:
+                // this write's manifest names none, and left in place they would count towards the ceiling
+                if (chunkIndexFromName(name) !== null || isPartFileName(name)) {
                     orphans.push(name);
                     continue;
                 }
@@ -1376,13 +1588,13 @@ export async function writeSyncGist(
                 survivingBytes += Number(size) || 0;
             }
         } else {
-            for (let index = chunks.length; index < previousChunkCount; index += 1) {
+            for (let index = chunkList.length; index < previousChunkCount; index += 1) {
                 orphans.push(chunkFileName(index));
             }
         }
         orphans.sort();
 
-        if (payloadBytes + survivingBytes > MAX_GIST_BYTES) {
+        if (!split && payloadBytes + survivingBytes > MAX_GIST_BYTES) {
             throw new GistError(
                 'too-large',
                 'This backup is too big for a single gist. Switch Sync scope to "Settings only".'
@@ -1422,7 +1634,7 @@ export async function writeSyncGist(
 
         // Unknown counts as encrypted: an unreadable manifest, or no listing for a pressed push, must
         // not let plaintext replace what may be an encrypted gist without asking
-        if (gistId && listing?.encrypted !== false && !manifest?.encrypted) {
+        if (gistId && listing?.encrypted !== false && !writesEncrypted) {
             if (unattended) {
                 throw new GistError(
                     'passphrase',
@@ -1460,10 +1672,21 @@ export async function writeSyncGist(
         // came before this write, and a device whose own push was replaced
         // can tell from it that the replacement never saw that push.
         const basedOn = gistId && listing?.version ? listing.version : null;
-        const writtenManifest =
-            syncSeq === manifest?.syncSeq && !basedOn
-                ? manifest
-                : { ...manifest, syncSeq, ...(basedOn ? { basedOn } : {}) };
+        let writtenManifest;
+        if (splitWrite) {
+            writtenManifest = {
+                ...withoutLayoutFields(manifest),
+                syncSeq,
+                ...(basedOn ? { basedOn } : {}),
+                ...splitWrite.fields,
+            };
+        } else {
+            writtenManifest =
+                syncSeq === manifest?.syncSeq && !basedOn
+                    ? manifest
+                    : { ...manifest, syncSeq, ...(basedOn ? { basedOn } : {}) };
+        }
+        const sentFiles = splitWrite ? splitWrite.send : files;
 
         // The server the written marker names: this push's, or for a restore (no server named) the restored
         // manifest's own, so the marker never contradicts the data put back. None leaves the markers alone
@@ -1476,9 +1699,14 @@ export async function writeSyncGist(
             markerFor !== null &&
             Boolean(existingFiles && Object.hasOwn(existingFiles, otherMarker)) &&
             (!bothMarkers || bothMarkersConfirmed);
+        // A split write's body depends on the listing in more ways than its orphans (which parts it sends and
+        // which it leaves in place), so it is built again on every attempt rather than replayed from the last
         const orphanKey = `${orphans.join('\n')}|${syncSeq}|${basedOn}|${dropsOtherMarker}`;
-        if (serialized?.orphanKey !== orphanKey) {
-            const withOrphans = { [MANIFEST_FILE]: { content: JSON.stringify(writtenManifest, null, 2) }, ...files };
+        if (splitWrite || serialized?.orphanKey !== orphanKey) {
+            const withOrphans = {
+                [MANIFEST_FILE]: { content: JSON.stringify(writtenManifest, null, 2) },
+                ...sentFiles,
+            };
             for (const name of orphans) withOrphans[name] = null;
             // The server marker: the written server's own, and the other's removed if present
             if (markerFor !== null) {
@@ -1492,20 +1720,27 @@ export async function writeSyncGist(
                 ...(gistId ? {} : { public: false }),
             };
             serialized = {
-                orphanKey,
+                orphanKey: splitWrite ? null : orphanKey,
                 syncSeq,
                 basedOn,
                 manifestText: withOrphans[MANIFEST_FILE].content,
                 text: JSON.stringify(body),
             };
         }
+        // What this write sends, for the push's trace: the layout, and for a split write how many parts went up
+        const sent = splitWrite
+            ? {
+                  layout: SPLIT_LAYOUT,
+                  partsSent: Object.keys(splitWrite.send).length,
+                  partsTotal: splitWrite.referenced.length,
+                  bytesSent: splitWrite.sentBytes,
+              }
+            : { layout: 1, partsSent: chunkList.length, partsTotal: chunkList.length, bytesSent: payloadBytes };
 
         if (gistId) {
             const updated = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
                 body: serialized.text,
             });
-            // Not awaited: the caller records the write next, and nothing should widen that gap
-            rawCacheForTests.lastSeed = seedRawCacheFromWrite(updated.data?.files, files);
             // GitHub takes a PATCH unconditionally — the update endpoint has no
             // precondition and answers no 409 — so two devices that both listed
             // the gist before either wrote both succeed, and the later write
@@ -1534,18 +1769,45 @@ export async function writeSyncGist(
                 echoedManifest?.truncated === true ||
                 typeof echoedManifest?.content !== 'string' ||
                 echoedManifest.content === '';
-            const ownVersion =
+            let ownVersion =
                 typeof ownHistory?.[0] === 'string' &&
                 (serialized.basedOn
                     ? ownHistory[1] === serialized.basedOn && (echoMatches || echoLeftOut)
                     : echoMatches);
+            let answer = updated;
+            let version = history?.[0] ?? null;
+            let unproven = false;
+            if (splitWrite) {
+                // Every part the new manifest names must be in the gist the write left. One can be missing when
+                // another device's write, decided against an older listing, deleted it in between; the parts are
+                // then sent again on their own (the manifest is untouched), so the gist is never left naming a
+                // file it does not have
+                const repaired = await repairMissingParts(token, gistId, split, splitWrite, updated);
+                if (repaired !== updated) {
+                    answer = repaired;
+                    const repairHistory = historyVersions(repaired.data);
+                    // The repair is the newest version, holding this write's manifest when it sits right on it.
+                    // Otherwise the repair's answer may describe another device's commit: it is not recorded as
+                    // this device's version (no ETag, so the next write lists the gist afresh)
+                    ownVersion = ownVersion && repairHistory?.[1] === version;
+                    if (ownVersion) version = repairHistory?.[0] ?? version;
+                    else unproven = true;
+                }
+                if (ownVersion) rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
+            }
+            // Not awaited: the caller records the write next, and nothing should widen that gap
+            rawCacheForTests.lastSeed = seedRawCacheFromWrite(
+                answer.data?.files,
+                sentFiles,
+                splitWrite ? splitWrite.reused : []
+            );
             return {
-                id: updated.data?.id ?? gistId,
-                updatedAt: updated.data?.updated_at ?? null,
-                etag: updated.etag,
-                files: fileSizes(updated.data?.files),
+                id: answer.data?.id ?? gistId,
+                updatedAt: answer.data?.updated_at ?? null,
+                etag: unproven ? null : answer.etag,
+                files: fileSizes(answer.data?.files),
                 syncSeq: serialized.syncSeq,
-                version: history?.[0] ?? null,
+                version,
                 // The version is provably this write's (see `ownVersion`). One read back by a second listing,
                 // or a response showing another write, may be another device's
                 versionFromWrite: ownVersion,
@@ -1554,18 +1816,21 @@ export async function writeSyncGist(
                 basedOn: serialized.basedOn,
                 intervening: intervening.versions,
                 interveningTruncated: intervening.truncated,
+                sent,
             };
         }
 
         const created = await apiExchange(token, 'POST', '/gists', { body: serialized.text });
         if (!created.data?.id) throw new GistError('parse', 'GitHub created a gist but did not say which one.');
-        rawCacheForTests.lastSeed = seedRawCacheFromWrite(created.data.files, files);
+        rawCacheForTests.lastSeed = seedRawCacheFromWrite(created.data.files, sentFiles);
         return {
             id: created.data.id,
             updatedAt: created.data.updated_at ?? null,
             etag: created.etag,
             files: fileSizes(created.data.files),
             syncSeq: serialized.syncSeq,
+            manifest: JSON.parse(serialized.manifestText),
+            sent,
         };
     };
 
@@ -1585,6 +1850,143 @@ export async function writeSyncGist(
             }
             await new Promise((resolve) => setTimeout(resolve, 800 + Math.random() * 1200));
         }
+    }
+}
+
+/**
+ * What a split write sends, leaves in place and deletes, against the gist as listed.
+ *
+ * A part goes up unless the gist's manifest already names a file of the same name with the same hash and the
+ * listing shows the file is there: names are content addressed, so that file holds this part's text.
+ *
+ * A file is deleted only when neither the new manifest nor the manifest it is based on names it — one
+ * generation late. Another device's write decided against the same listing may leave that base manifest's
+ * parts in place too, and must find every one of them still there. The rule gives way only when keeping them
+ * would pass the gist's size or file ceiling (a full rewrite of a large gist); a write that then finds a part
+ * gone puts it back (see {@link repairMissingParts}). Chunk files are always deleted: a split manifest names none.
+ * @param {Object} split - The split source
+ * @param {Object|null} base - The gist's current manifest, either layout, or null for none
+ * @param {Record<string, number>|null} listed - The gist's files and sizes, or null for a new gist
+ * @returns {Promise<{fields: Object, keys: Object|null, parts: Array<Object>, send: Record<string, {content:
+ *   string}>, reused: Array<string>, referenced: Array<string>, orphans: Array<string>, sentBytes: number}>} The write
+ * @throws {GistError} `too-large` when even without the kept generation the gist would pass a ceiling
+ */
+async function planSplitWrite(split, base, listed) {
+    const { parts, fields, keys } = await split.plan(base);
+    const files = listed ?? {};
+    const baseHashes = new Map(isSplitManifest(base) ? base.parts.map((part) => [part.f, part.h]) : []);
+    const seen = new Set(parts.map((part) => part.f));
+    const referenced = [...seen];
+    const kept = new Set(referencedParts(base));
+
+    const orphans = [];
+    const retained = [];
+    let retainedBytes = 0;
+    let otherBytes = 0;
+    let otherFiles = 0;
+    let markers = 0;
+    for (const [name, size] of Object.entries(files)) {
+        if (name === MANIFEST_FILE || seen.has(name)) continue;
+        if (isServerMarkerFile(name)) {
+            markers += 1;
+            continue;
+        }
+        if (chunkIndexFromName(name) !== null) {
+            orphans.push(name);
+        } else if (isPartFileName(name)) {
+            if (kept.has(name)) {
+                retained.push(name);
+                retainedBytes += Number(size) || 0;
+            } else {
+                orphans.push(name);
+            }
+        } else {
+            // Something else lives in this gist. Not ours to delete, but it counts towards both ceilings
+            otherBytes += Number(size) || 0;
+            otherFiles += 1;
+        }
+    }
+    // The manifest, a marker or two, every part named, and what else is there. Checked before anything is packed
+    const fileCount = 1 + Math.max(markers, 1) + referenced.length + otherFiles;
+    if (fileCount > MAX_GIST_FILES) {
+        throw new GistError(
+            'too-large',
+            `This backup would need ${fileCount} files in the gist, more than GitHub lists. Switch Sync scope to ` +
+                '"Settings only".'
+        );
+    }
+
+    const send = {};
+    const reused = [];
+    let sentBytes = 0;
+    let reusedBytes = 0;
+    const done = new Set();
+    for (const part of parts) {
+        if (done.has(part.f)) continue;
+        done.add(part.f);
+        if (baseHashes.get(part.f) === part.h && Object.hasOwn(files, part.f)) {
+            reused.push(part.f);
+            reusedBytes += Number(files[part.f]) || 0;
+            continue;
+        }
+        const content = await split.pack(part, keys);
+        send[part.f] = { content };
+        sentBytes += content.length;
+    }
+    const bytes = sentBytes + reusedBytes + otherBytes;
+    if (bytes + retainedBytes > MAX_GIST_BYTES || fileCount + retained.length > MAX_GIST_FILES) {
+        orphans.push(...retained);
+        retained.length = 0;
+    }
+    if (bytes > MAX_GIST_BYTES) {
+        throw new GistError(
+            'too-large',
+            'This backup is too big for a single gist. Switch Sync scope to "Settings only".'
+        );
+    }
+    orphans.sort();
+    return { fields, keys, parts, send, reused, referenced, orphans, sentBytes };
+}
+
+/** Repair writes one split write makes at most */
+const PART_REPAIRS = 2;
+
+/**
+ * Put back any part a split write's manifest names that the gist it left does not have, in a write of those
+ * files alone (the manifest stays as written). Gone only when another device's write, decided against an older
+ * listing, deleted it between this write's listing and its landing.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {Object} split - The split source
+ * @param {Object} splitWrite - From {@link planSplitWrite}
+ * @param {{data: Object, etag: string|null}} response - The write's response
+ * @returns {Promise<{data: Object, etag: string|null}>} The last response: the write's own when nothing was missing
+ * @throws {GistError} `offline` when parts are still missing after the repairs (the next push sends them)
+ */
+async function repairMissingParts(token, gistId, split, splitWrite, response) {
+    let answer = response;
+    for (let round = 0; ; round += 1) {
+        const listed = answer.data?.files;
+        // No listing in the answer: nothing to check against
+        if (!listed || typeof listed !== 'object') return answer;
+        const missing = splitWrite.referenced.filter((name) => !Object.hasOwn(listed, name));
+        if (!missing.length) return answer;
+        if (round >= PART_REPAIRS) {
+            throw new GistError(
+                'offline',
+                'Another device changed the sync gist while this push was being written; sync tries again shortly.'
+            );
+        }
+        console.warn(`[GistClient] ${missing.length} part(s) went missing during the write; sending them again.`);
+        const files = {};
+        for (const name of missing) {
+            const part = splitWrite.parts.find((entry) => entry.f === name);
+            files[name] = { content: splitWrite.send[name]?.content ?? (await split.pack(part, splitWrite.keys)) };
+            splitWrite.send[name] = files[name];
+        }
+        answer = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
+            body: JSON.stringify({ files }),
+        });
     }
 }
 
@@ -1640,14 +2042,24 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
         const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}`, { ifNoneMatch });
         if (exchange.notModified) return unchangedListing(gistId, previous, exchange.etag);
         const files = fileSizes(exchange.data?.files);
-        const listed = listedManifest(exchange.data?.files);
+        let listed = listedManifest(exchange.data?.files);
+        const version = historyVersions(exchange.data)?.[0] ?? null;
+        // A split gist's manifest names the parts a split write may leave in place, and its counter and encryption
+        // are what the write's guards read. GitHub leaves it out of a large gist's answer, so it is downloaded by
+        // its pinned URL (a few kilobytes, and from the raw cache when this tab has it). A chunk gist is listed as
+        // it always was
+        const manifestFile = exchange.data?.files?.[MANIFEST_FILE];
+        if (files && listed.manifestUnknown && manifestFile && Object.keys(files).some(isPartFileName)) {
+            listed = (await readListedManifest(token, exchange.data.files, manifestFile)) ?? listed;
+        }
+        if (listed.manifest) rememberManifest(gistId, version, listed.manifest);
         return files
             ? {
                   gistId,
                   etag: exchange.etag,
                   files,
                   fresh: true,
-                  version: historyVersions(exchange.data)?.[0] ?? null,
+                  version,
                   history: historyVersions(exchange.data),
                   ...listed,
                   // The marker file's word on the server, else the manifest's, else the description's
@@ -1658,6 +2070,32 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
         console.warn('[GistClient] Could not list the gist before writing it:', error?.message || error);
         return null;
     }
+}
+
+/**
+ * The facts of a manifest the listing left out, read from its raw URL.
+ * @param {string} token - GitHub personal access token
+ * @param {Record<string, Object>} files - The listing's files
+ * @param {Object} manifestFile - The manifest's file entry
+ * @returns {Promise<Object|null>} What {@link manifestFacts} says of it, or null when it could not be read
+ */
+async function readListedManifest(token, files, manifestFile) {
+    let text;
+    try {
+        text = await readFileContent(token, manifestFile, MANIFEST_FILE);
+    } catch (error) {
+        // Not read: the listing keeps saying its manifest is unknown
+        console.warn('[GistClient] Could not read the manifest of a split gist:', error?.message || error);
+        return null;
+    }
+    // Read: one that does not parse, or is not a sync manifest, names nothing (a Push replaces it)
+    let manifest = null;
+    try {
+        manifest = JSON.parse(text);
+    } catch {
+        manifest = null;
+    }
+    return manifestFacts(files, manifest);
 }
 
 /**
@@ -1672,6 +2110,9 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
  */
 function unchangedListing(gistId, previous, etag) {
     return {
+        // The manifest of that version when this tab has read or written it; a split write lists again without it
+        manifest: recalledManifest(gistId, previous.version),
+        manifestUnknown: !recalledManifest(gistId, previous.version),
         gistId,
         etag,
         files: previous.files,

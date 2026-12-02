@@ -61,7 +61,17 @@ import {
 } from './gist-client.js';
 import { compressionAvailable, gzipText, gunzipToText } from './sync-compress.js';
 import { isServerKind, parseGistId, serverKind, serverName, wrongServerMessage } from './sync-server.js';
-import { encryptText, encryptBytes, decryptText, decryptBytes, bytesToBase64, base64ToBytes } from './sync-crypto.js';
+import {
+    encryptText,
+    encryptBytes,
+    decryptText,
+    decryptBytes,
+    bytesToBase64,
+    base64ToBytes,
+    clearSplitKeys,
+} from './sync-crypto.js';
+import { createSplitSource, createVerbatimSplitSource, unpackSplit } from './sync-split.js';
+import { isSplitManifest, withoutLayoutFields } from './sync-layout.js';
 import {
     buildPayloadJSON,
     applyPayload,
@@ -424,7 +434,11 @@ class SyncManager {
         this.settingListeners.push(['sync_token', forgetChunks]);
         // The held upload is only ever read as the gist this device's last push left: another token or
         // passphrase is a different situation, and it is let go rather than reasoned about
-        const dropHeld = () => this._dropHeldUpload();
+        // The split layout's derived keys are kept per passphrase; an old passphrase's are let go with it
+        const dropHeld = () => {
+            this._dropHeldUpload();
+            clearSplitKeys();
+        };
         for (const key of ['sync_token', 'sync_passphrase']) {
             config.onSettingChange(key, dropHeld);
             this.settingListeners.push([key, dropHeld]);
@@ -520,6 +534,7 @@ class SyncManager {
         for (const [key, callback] of this.settingListeners) config.offSettingChange(key, callback);
         this.settingListeners = [];
         clearRawFileCache();
+        clearSplitKeys();
         this._dropHeldUpload();
         this.isInitialized = false;
     }
@@ -722,9 +737,10 @@ class SyncManager {
         // Pipeline order is gzip first, encrypt second: JSON compresses ~5-10×
         // and ciphertext does not compress at all. This is what fits the
         // "everything" scope under the gist ceiling.
-        const { body, compressed, encrypted } = await this._packBody(payload);
-
-        const chunks = chunkPayload(body);
+        //
+        // In the split layout (see `sync-split.js`) each part is packed on its own, by the write, once it knows
+        // which parts the gist already holds; `chunks` is then the split source.
+        const { chunks, compressed, encrypted } = await this._packForWrite(payload);
         const previousChunks = Number(await readBookkeeping(KEY_CHUNK_COUNT, 0)) || 0;
 
         const exportedAt = new Date().toISOString();
@@ -749,7 +765,8 @@ class SyncManager {
             syncSeq,
             // Which game server pushed it, so the other one's automatic syncs refuse it
             server: serverKind(),
-            chunks: chunks.length,
+            // A split write replaces this and the encoding fields with its own (`chunks: 0`, see sync-layout.js)
+            chunks: Array.isArray(chunks) ? chunks.length : 0,
             bytes: payload.length,
             hash,
             ...(compressed ? { compressed } : {}),
@@ -874,7 +891,13 @@ class SyncManager {
         // this `exportedAt`/`hash` describe a snapshot from before the wait,
         // and stamping them now would make a perfectly good later sync look
         // unsynced again.
+        // What went up and how: the saving the split layout makes is read off these
+        traceSync('push-written', { ...(written.sent ?? {}) });
+
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'push', opToken);
+
+        // The manifest as written says whether it is sealed: a split write builds its own encryption record
+        const writtenEncrypted = written.manifest?.encrypted ?? manifest.encrypted;
 
         // Another device wrote between this push's listing and its write, and
         // this write replaced it (GitHub has no conditional update). Fold what
@@ -890,7 +913,7 @@ class SyncManager {
                 uploadedText: payload,
                 localPayload,
                 exportedAt,
-                encrypted: manifest.encrypted,
+                encrypted: writtenEncrypted,
                 merged,
             });
         }
@@ -903,7 +926,9 @@ class SyncManager {
             // Never null: a pull reads a missing fingerprint as "no local changes" and would skip its
             // conflict check; this value is truthy and matches no real hash
             hash: merged?.mergeFailed ? `unsettled:${localHash}` : localHash,
-            chunkCount: chunks.length,
+            // None for a split write: what the chunk count is kept for (orphans of a gist that cannot be listed)
+            // is read off a split gist's listing
+            chunkCount: Array.isArray(chunks) ? chunks.length : 0,
             // What the manifest actually carries: the write raises it above a
             // gist another device has since moved further along
             syncSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : syncSeq,
@@ -916,7 +941,7 @@ class SyncManager {
             version: writtenVersion(
                 gistVersion(written.id, written.etag, written.files, !merged?.remoteAdds, {
                     syncSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : syncSeq,
-                    encrypted: manifest.encrypted,
+                    encrypted: writtenEncrypted,
                     version: written.version,
                     server: manifest.server,
                 }),
@@ -942,7 +967,7 @@ class SyncManager {
             },
         });
         // What went up, for the next upload merge to fold into instead of downloading it again
-        this._holdUpload(written, chunks);
+        this._holdUpload(written, chunks, payload);
 
         // The fingerprint just stored is of the payload built above, so the
         // database as it stood then is clean. A merged upload's local text was
@@ -1336,6 +1361,35 @@ class SyncManager {
     }
 
     /**
+     * Whether this device's writes use the split layout: the setting, and the SubtleCrypto every part's hash
+     * needs. Read at each write, so a setting changed mid-session counts from the next write on.
+     * @returns {boolean} True to write split
+     * @private
+     */
+    _writesSplit() {
+        return Boolean(config.getSetting('sync_splitGist', false)) && Boolean(globalThis.crypto?.subtle);
+    }
+
+    /**
+     * What `writeSyncGist` takes for a payload in the layout this device writes: the packed chunks with their
+     * manifest flags, or a split source that packs each part itself (no flags: the write records its own).
+     * @param {string} payload - Plaintext payload
+     * @returns {Promise<{chunks: Array<string>|Object, compressed: ?string, encrypted: ?Object}>} What to write
+     * @private
+     */
+    async _packForWrite(payload) {
+        if (this._writesSplit()) {
+            return {
+                chunks: createSplitSource(payload, { passphrase: this._passphrase() }),
+                compressed: null,
+                encrypted: null,
+            };
+        }
+        const { body, compressed, encrypted } = await this._packBody(payload);
+        return { chunks: chunkPayload(body), compressed, encrypted };
+    }
+
+    /**
      * Run a payload through the push pipeline: gzip first, then encrypt with
      * this device's passphrase when it has one.
      * @param {string} payload - Plaintext payload
@@ -1402,16 +1456,16 @@ class SyncManager {
             for (const incoming of payloads.slice(1)) {
                 text = (await mergeForUploadSliced(text, incoming, null, { revisionFold: true, scope })).text;
             }
-            const { body, compressed, encrypted } = await this._packBody(text);
-            const chunks = chunkPayload(body);
+            // Repacked in the layout this device writes
+            const { chunks, compressed, encrypted } = await this._packForWrite(text);
             // The manifest is the newest revision's, repacked: its size, hash and encoding describe the new body
-            const { basedOn: _basedOn, compressed: _c, encrypted: _e, ...manifest } = newest.manifest;
+            const { basedOn: _basedOn, ...manifest } = withoutLayoutFields(newest.manifest);
             await writeSyncGist(
                 token,
                 gistId,
                 {
                     ...manifest,
-                    chunks: chunks.length,
+                    chunks: Array.isArray(chunks) ? chunks.length : 0,
                     bytes: text.length,
                     hash: contentHash(text),
                     ...(compressed ? { compressed } : {}),
@@ -1473,10 +1527,14 @@ class SyncManager {
         try {
             const revision = await readSyncGistRevision(token, gistId, version);
             if (own.opToken !== undefined && !this._stillOwns(own.opToken)) return false;
-            const chunks = chunkPayload(revision.payload);
             // `basedOn` is the write's own: the restore is based on what it undoes
             const { basedOn: _basedOn, ...manifest } = revision.manifest;
-            await writeSyncGist(token, gistId, { ...manifest, chunks: chunks.length }, chunks, 0, null, {
+            // Put back in the revision's own layout, whatever this device writes: its packed files are written
+            // as they were, never opened, since this is the restore for a revision this device cannot read
+            const split = isSplitManifest(manifest);
+            const chunks = split ? createVerbatimSplitSource(manifest, revision.parts) : chunkPayload(revision.payload);
+            const written = split ? withoutLayoutFields(manifest) : { ...manifest, chunks: chunks.length };
+            await writeSyncGist(token, gistId, written, chunks, 0, null, {
                 unattended: true,
                 // The revision's resolved server (marker, manifest, description), not only its manifest's word
                 markerServer: gistServerOf(revision),
@@ -1537,7 +1595,8 @@ class SyncManager {
             version: remote.version,
             server: gistServerOf(remote),
         });
-        const { payload, payloadHash } = await this._unpackPayload(manifest, remote.payload, phase);
+        const packed = isSplitManifest(manifest) ? remote.parts : remote.payload;
+        const { payload, payloadHash } = await this._unpackPayload(manifest, packed, phase);
         return {
             manifest,
             payload,
@@ -1552,7 +1611,7 @@ class SyncManager {
      * Undo the push pipeline on a gist's wire text: decrypt, decompress, and check the result against its
      * manifest.
      * @param {Object} manifest - The gist's manifest
-     * @param {string} packed - The chunks, joined
+     * @param {string|Array<string>} packed - The chunks, joined; for a split gist, each part's file content in order
      * @param {(name: string, fn: Function) => Promise<*>} [phase] - Names each step for the stall ledger
      * @returns {Promise<{payload: string, payloadHash: string|null}>} The plaintext payload and its content hash
      * @private
@@ -1560,9 +1619,12 @@ class SyncManager {
     async _unpackPayload(manifest, packed, phase = (_name, fn) => fn()) {
         let payload = packed;
 
-        // Decrypt first, then decompress. A manifest without either flag is a
-        // payload from before they existed, and reads exactly as it always did.
-        if (manifest?.encrypted) {
+        // A split gist: every part opened and checked on its own, then joined back into the text that was hashed
+        if (isSplitManifest(manifest)) {
+            payload = await phase('unpack-parts', () => unpackSplit(manifest, packed, this._passphrase()));
+        } else if (manifest?.encrypted) {
+            // Decrypt first, then decompress. A manifest without either flag is a
+            // payload from before they existed, and reads exactly as it always did.
             const passphrase = this._passphrase();
             if (!passphrase) {
                 throw new GistError(
@@ -1590,10 +1652,13 @@ class SyncManager {
      * response named its version is kept: that version is the one the merge later finds at the head.
      * @param {{id: string, version?: string|null, versionFromWrite?: boolean, manifest?: Object}} written -
      *   What `writeSyncGist` returned
-     * @param {Array<string>} chunks - The wire chunks it sent
+     * @param {Array<string>|Object} chunks - The wire chunks it sent, or for a split write its split source
+     * @param {string} [text] - The plaintext it sent: what a split write's held copy keeps, since most of its
+     *   parts were never packed by this write
      * @private
      */
-    _holdUpload(written, chunks) {
+    _holdUpload(written, chunks, text) {
+        const split = isSplitManifest(written?.manifest);
         const keep =
             written?.versionFromWrite === true &&
             typeof written.version === 'string' &&
@@ -1601,9 +1666,15 @@ class SyncManager {
             typeof written.id === 'string' &&
             written.manifest !== null &&
             typeof written.manifest === 'object' &&
-            Array.isArray(chunks);
+            (split ? typeof text === 'string' : Array.isArray(chunks));
         this.heldUpload = keep
-            ? { gistId: written.id, version: written.version, manifest: written.manifest, chunks, server: serverKind() }
+            ? {
+                  gistId: written.id,
+                  version: written.version,
+                  manifest: written.manifest,
+                  ...(split ? { text } : { chunks }),
+                  server: serverKind(),
+              }
             : null;
     }
 
@@ -1639,7 +1710,19 @@ class SyncManager {
         if (this.heldUpload !== held) return null;
         let unpacked;
         try {
-            unpacked = await this._unpackPayload(held.manifest, held.chunks.join(''));
+            if (typeof held.text === 'string') {
+                // A split write's copy is its plaintext. Refused as a download would be without the passphrase
+                // it was sealed with, and checked against the manifest the same way
+                if (held.manifest?.encrypted && !this._passphrase()) {
+                    throw new GistError(
+                        'passphrase',
+                        'This sync gist is encrypted, and no sync passphrase is set on this device.'
+                    );
+                }
+                unpacked = { payload: held.text, payloadHash: await verifyAgainstManifest(held.manifest, held.text) };
+            } else {
+                unpacked = await this._unpackPayload(held.manifest, held.chunks.join(''));
+            }
         } catch (error) {
             // Whatever is wrong with the held copy, a download says the same thing or does not: let it go and
             // download, rather than stall every automatic push on it until a reload
