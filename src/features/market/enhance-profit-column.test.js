@@ -9,6 +9,7 @@ const world = vi.hoisted(() => ({
     ironCowCharacter: false,
     stamp: 'ask|ask|||buy||0',
     experienceBonus: 0,
+    stored: undefined,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -35,7 +36,23 @@ vi.mock('../../api/marketplace.js', () => ({ default: { on: vi.fn(), off: vi.fn(
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     enhancementRouteCandidates: vi.fn(() => world.routes),
 }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: vi.fn(async (key, store, fallback) => (world.stored === undefined ? fallback : world.stored)),
+        set: vi.fn(async () => true),
+    },
+}));
 vi.mock('../../utils/enhancement-config.js', () => ({
+    describeParamsSource: () => null,
+    getProRatesParams: vi.fn(() => ({
+        paramsSource: 'pro',
+        enhancingLevel: 140,
+        houseLevel: 8,
+        toolBonus: 20,
+        speedBonus: 30,
+        teas: {},
+        experienceBonus: 0,
+    })),
     getEnhancingParams: () => ({
         enhancingLevel: 100,
         houseLevel: 4,
@@ -54,8 +71,11 @@ const {
     buildLevelCandidates,
     pickRoute,
     ENHANCE_PROFIT_SETTING,
+    BENCH_STORAGE_KEY,
 } = await import('./enhance-profit-column.js');
 const { enhancementRouteCandidates } = await import('../enhancement/tooltip-enhancement.js');
+const { default: storage } = await import('../../core/storage.js');
+const { getProRatesParams } = await import('../../utils/enhancement-config.js');
 const { default: dataManager } = await import('../../core/data-manager.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
 const { formatKMB } = await import('../../utils/formatters.js');
@@ -169,7 +189,11 @@ beforeEach(() => {
     world.ironCowCharacter = false;
     world.stamp = 'ask|ask|||buy||0';
     world.experienceBonus = 0;
+    world.stored = undefined;
+    column.bench = 'yours';
     world.routes = routesFixture();
+    storage.set.mockClear();
+    getProRatesParams.mockClear();
     dataManager.on.mockClear();
     enhancementRouteCandidates.mockClear();
     vi.useFakeTimers();
@@ -288,7 +312,7 @@ describe('the order-book column', () => {
         feedBook('/items/iron_sword', 5, [25_000_000, 26_000_000, 27_000_000]);
         column.processContainer(container);
 
-        const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.textContent);
+        const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '');
         expect(headers).toEqual(['Quantity', 'Price', 'Profit/h', '']);
         const cells = [...sellTable.querySelectorAll('.mwi-enh-profit-cell')];
         expect(cells).toHaveLength(3);
@@ -421,7 +445,7 @@ describe('the order-book column', () => {
         const { container, sellTable } = buildMarket({ askRows: 0, buyRows: 2, ageHeader: true });
         feedBook('/items/iron_sword', 5, []);
         column.processContainer(container);
-        const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.textContent);
+        const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '');
         expect(headers).toEqual(['Quantity', 'Price', 'Profit/h', '', '~Age']);
     });
 
@@ -430,7 +454,7 @@ describe('the order-book column', () => {
         column.lastPriceIndex = -1;
         feedBook('/items/iron_sword', 5, []);
         column.processContainer(container);
-        const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.textContent);
+        const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '');
         expect(headers.indexOf('Profit/h')).toBeLessThan(headers.indexOf('~Age'));
         expect(headers.at(-1)).toBe('~Age');
     });
@@ -447,7 +471,7 @@ describe('both sides of the book and the route per price', () => {
         feedBook('/items/iron_sword', 5, [30_000_000], [24_000_000, 22_000_000, 20_000_000]);
         column.processContainer(container);
 
-        const headers = [...buyTable.querySelectorAll('thead th')].map((th) => th.textContent);
+        const headers = [...buyTable.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '');
         expect(headers).toEqual(['Quantity', 'Price', 'Profit/h', '']);
         const cells = cellsOf(buyTable);
         expect(cells.map((c) => c.textContent)).toEqual(
@@ -490,7 +514,7 @@ describe('both sides of the book and the route per price', () => {
         feedBook('/items/iron_sword', 5, [], []);
         column.processContainer(container);
         for (const table of [sellTable, buyTable]) {
-            expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual([
+            expect([...table.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '')).toEqual([
                 'Quantity',
                 'Price',
                 'Profit/h',
@@ -715,4 +739,144 @@ test('disabling the column takes the scroll marker and shared styles with it', a
     column.disable();
     expect(document.querySelector('[data-mwi-listing-scroll]')).toBeNull();
     expect(document.getElementById('mwi-market-mobile-layout')).toBeNull();
+});
+
+describe('the Y/P bench switch', () => {
+    const chipOf = (table) => table.querySelector('thead .mwi-enh-bench-chip');
+    const cellText = (table) => table.querySelector('.mwi-enh-profit-cell').textContent;
+
+    /** Routes that depend on who is enhancing: the pro bench is twice as fast */
+    function routesByBench() {
+        enhancementRouteCandidates.mockImplementation((hrid, level, params) =>
+            routesFixture([route({ hours: params.paramsSource === 'pro' ? 1.5 : 3 })])
+        );
+    }
+
+    afterEach(() => {
+        enhancementRouteCandidates.mockReset();
+        enhancementRouteCandidates.mockImplementation(() => world.routes);
+    });
+
+    test('defaults to Y: your own params, a Y chip on both headers, no pro bench in the hover', () => {
+        routesByBench();
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1 });
+        feedBook('/items/iron_sword', 5, [25_000_000], [24_000_000]);
+        column.processContainer(container);
+        for (const table of [sellTable, buyTable]) {
+            expect(chipOf(table).textContent).toBe('Y');
+            expect(chipOf(table).title).toMatch(/^Yours: .*Click for Pro/);
+        }
+        expect(enhancementRouteCandidates.mock.calls.at(-1)[2].enhancingLevel).toBe(100);
+        expect(getProRatesParams).not.toHaveBeenCalledWith();
+        expect(sellTable.querySelector('.mwi-enh-profit-cell').title).not.toMatch(/Bench:/);
+        expect(sellTable.querySelector('.mwi-enh-profit-cell').title).toMatch(/Your enhancing stats/);
+    });
+
+    test('pressing the chip flips to P: pro params, recomputed figures, a filled chip, the bench named', () => {
+        routesByBench();
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1 });
+        feedBook('/items/iron_sword', 5, [25_000_000], [24_000_000]);
+        column.processContainer(container);
+        const yoursText = cellText(sellTable);
+        expect(yoursText).toBe(figure(25_000_000, route({ hours: 3 })));
+
+        chipOf(sellTable).click();
+
+        expect(column.bench).toBe('pro');
+        expect(storage.set).toHaveBeenCalledWith(BENCH_STORAGE_KEY, 'pro', 'settings');
+        expect(enhancementRouteCandidates.mock.calls.at(-1)[2].paramsSource).toBe('pro');
+        for (const table of [sellTable, buyTable]) {
+            expect(chipOf(table).textContent).toBe('P');
+            expect(chipOf(table).style.background).toBeTruthy();
+            expect(chipOf(table).title).toMatch(/^Pro: enhancing 140.*not yours\. Click for yours/);
+        }
+        expect(cellText(sellTable)).toBe(figure(25_000_000, route({ hours: 1.5 })));
+        expect(cellText(sellTable)).not.toBe(yoursText);
+        const hover = sellTable.querySelector('.mwi-enh-profit-cell').title;
+        expect(hover).toMatch(/Bench: pro rates/);
+        expect(hover).toMatch(/not yours/);
+        expect(hover).not.toMatch(/Your enhancing stats/);
+        // The figure keeps its profit color
+        expect(sellTable.querySelector('.mwi-enh-profit-cell').style.color).toBeTruthy();
+    });
+
+    test('flipping back shows the Yours figure again, not a held pro one', () => {
+        routesByBench();
+        const { container, sellTable } = buildMarket({ askRows: 1 });
+        feedBook('/items/iron_sword', 5, [25_000_000]);
+        column.processContainer(container);
+        const yoursText = cellText(sellTable);
+        chipOf(sellTable).click();
+        chipOf(sellTable).click();
+        expect(column.bench).toBe('yours');
+        expect(storage.set).toHaveBeenLastCalledWith(BENCH_STORAGE_KEY, 'yours', 'settings');
+        expect(cellText(sellTable)).toBe(yoursText);
+        expect(chipOf(sellTable).textContent).toBe('Y');
+    });
+
+    test('the quote cache tells the benches apart even when their numbers are identical', () => {
+        // The pro bench reports exactly the player's numbers: only the label and the choice differ
+        const same = {
+            enhancingLevel: 100,
+            houseLevel: 4,
+            toolBonus: 10,
+            speedBonus: 20,
+            teas: {},
+            experienceBonus: 0,
+        };
+        getProRatesParams.mockReturnValue({ ...same, paramsSource: 'pro' });
+        const yoursSig = column.paramsSignature({ ...same });
+        column.bench = 'pro';
+        expect(column.paramsSignature({ ...same, paramsSource: 'pro' })).not.toBe(yoursSig);
+        const proQuote = column.getQuote('/items/iron_sword', 5);
+        column.bench = 'yours';
+        const yoursQuote = column.getQuote('/items/iron_sword', 5);
+        expect(proQuote.bench).toBe('pro');
+        expect(yoursQuote.bench).toBe('yours');
+        expect(proQuote.benchNote).toMatch(/not yours/);
+        expect(yoursQuote.benchNote).toBeNull();
+    });
+
+    test('the saved choice is read when the column starts', async () => {
+        column.disable();
+        world.stored = 'pro';
+        column.initialize();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(column.bench).toBe('pro');
+    });
+
+    test('a press made before the saved choice loads wins over it', async () => {
+        column.disable();
+        world.stored = 'pro';
+        column.initialize();
+        column.setBench('pro');
+        column.setBench('yours');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(column.bench).toBe('yours');
+    });
+
+    test('the keyboard flips it too', () => {
+        const { container, sellTable } = buildMarket({ askRows: 1 });
+        feedBook('/items/iron_sword', 5, [25_000_000]);
+        column.processContainer(container);
+        chipOf(sellTable).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(column.bench).toBe('pro');
+    });
+
+    test('disabling the setting removes the switch and its listeners', () => {
+        const { container, sellTable, buyTable } = buildMarket({ askRows: 1 });
+        feedBook('/items/iron_sword', 5, [25_000_000], [24_000_000]);
+        column.processContainer(container);
+        const chip = chipOf(sellTable);
+        const listener = vi.fn();
+        column.onBenchChange(listener);
+        world.settings.market_enhanceProfitPerHour = false;
+        world.settingCallbacks[ENHANCE_PROFIT_SETTING](false);
+        expect(document.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(0);
+        expect(chipOf(sellTable)).toBeNull();
+        expect(chipOf(buyTable)).toBeNull();
+        // The detached chip no longer reaches the column
+        chip.click();
+        expect(document.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(0);
+    });
 });

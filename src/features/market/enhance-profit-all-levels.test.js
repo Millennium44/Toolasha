@@ -10,6 +10,7 @@ const world = vi.hoisted(() => ({
     producers: {},
     craftCost: {},
     artisan: 0,
+    stored: undefined,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -33,7 +34,22 @@ vi.mock('../../api/marketplace.js', () => ({ default: { on: vi.fn(), off: vi.fn(
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     enhancementRouteCandidates: vi.fn(() => world.routes),
 }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: vi.fn(async (key, store, fallback) => (world.stored === undefined ? fallback : world.stored)),
+        set: vi.fn(async () => true),
+    },
+}));
 vi.mock('../../utils/enhancement-config.js', () => ({
+    describeParamsSource: () => null,
+    getProRatesParams: () => ({
+        paramsSource: 'pro',
+        enhancingLevel: 140,
+        houseLevel: 8,
+        toolBonus: 20,
+        speedBonus: 30,
+        teas: {},
+    }),
     getEnhancingParams: () => ({ enhancingLevel: 100, houseLevel: 4, toolBonus: 10, speedBonus: 20, teas: {} }),
 }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => 'stamp' }));
@@ -52,6 +68,7 @@ vi.mock('../../utils/enhancement-pricing.js', () => ({
 
 const { default: allLevels, parseDisplayedPrice, priceMatchesDisplay } = await import('./enhance-profit-all-levels.js');
 const { default: column } = await import('./enhance-profit-column.js');
+const { enhancementRouteCandidates } = await import('../enhancement/tooltip-enhancement.js');
 const { default: dataManager } = await import('../../core/data-manager.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
 const { formatKMB } = await import('../../utils/formatters.js');
@@ -140,6 +157,8 @@ beforeEach(() => {
     world.producers = {};
     world.craftCost = {};
     world.artisan = 0;
+    world.stored = undefined;
+    column.bench = 'yours';
     dataManager.on.mockClear();
     column.quoteCache.clear();
     vi.useFakeTimers();
@@ -425,5 +444,90 @@ describe('redraw and teardown', () => {
         feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
         allLevels.repaint();
         expect(table.querySelectorAll('.mwi-enh-all-lines')).toHaveLength(0);
+    });
+});
+
+describe('the shared Y/P switch', () => {
+    const chip = (table) => table.querySelector('thead .mwi-enh-bench-chip');
+
+    function proFaster() {
+        enhancementRouteCandidates.mockImplementation((hrid, level, params) => ({
+            pricesPartial: false,
+            candidates: [route({ hours: params.paramsSource === 'pro' ? 1.5 : 3 })],
+        }));
+    }
+
+    afterEach(() => {
+        enhancementRouteCandidates.mockReset();
+        enhancementRouteCandidates.mockImplementation(() => world.routes);
+    });
+
+    test('a Y chip sits in the Best Ask Price header and the lines use your bench', () => {
+        proFaster();
+        const table = buildSummary([{ level: 5, ask: '25M', bid: '24M' }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000, bid: 24_000_000 } });
+        allLevels.repaint();
+        expect(chip(table).textContent).toBe('Y');
+        expect(chip(table).closest('th').className).toMatch(/bestAskPrice/);
+        expect(table.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(1);
+        expect(lines(table, 0, 'Ask')[0].textContent).not.toMatch(/· P$/);
+    });
+
+    test('pressing the chip switches the lines to the pro bench, and says so on hover', () => {
+        proFaster();
+        const table = buildSummary([{ level: 5, ask: '25M', bid: '24M' }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000, bid: 24_000_000 } });
+        allLevels.repaint();
+        const before = lines(table, 0, 'Ask')[0].textContent;
+
+        chip(table).click();
+        vi.advanceTimersByTime(100);
+
+        expect(chip(table).textContent).toBe('P');
+        expect(table.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(1);
+        const ask = lines(table, 0, 'Ask')[0];
+        const bid = lines(table, 0, 'Bid')[0];
+        expect(ask.textContent).not.toBe(before);
+        expect(ask.textContent).toMatch(/· P$/);
+        expect(bid.textContent).toMatch(/· P$/);
+        expect(ask.title).toMatch(/Bench: pro rates/);
+        // Same switch state as the order book: its cell for the same price shows the same figure
+        expect(orderBookText(5, 25_000_000).text).toBe(ask.textContent.split('/h')[0]);
+
+        chip(table).click();
+        vi.advanceTimersByTime(100);
+        expect(lines(table, 0, 'Ask')[0].textContent).toBe(before);
+        expect(chip(table).textContent).toBe('Y');
+    });
+
+    test('flipping the order-book switch redraws the levels list too', () => {
+        proFaster();
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
+        allLevels.repaint();
+        column.flipBench();
+        vi.advanceTimersByTime(100);
+        expect(lines(table, 0, 'Ask')[0].textContent).toMatch(/· P$/);
+        expect(chip(table).textContent).toBe('P');
+    });
+
+    test('a table with only the +0 row gets no chip', () => {
+        const table = buildSummary([{ level: 0, ask: '1.2M', bid: null }]);
+        feedBooks('/items/iron_sword', { 0: { ask: 1_200_000 } });
+        allLevels.repaint();
+        expect(table.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(0);
+    });
+
+    test('turning the setting off removes the chip, and the old chip does nothing', () => {
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
+        allLevels.repaint();
+        const old = chip(table);
+        allLevels.disable();
+        expect(table.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(0);
+        old.click();
+        vi.advanceTimersByTime(100);
+        expect(table.querySelectorAll('.mwi-enh-all-lines')).toHaveLength(0);
+        allLevels.initialize();
     });
 });

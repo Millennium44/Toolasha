@@ -25,7 +25,12 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
 import { pricesMoved } from '../../utils/price-change.js';
-import column, { ENHANCE_PROFIT_SETTING, cellFigure } from './enhance-profit-column.js';
+import column, {
+    ENHANCE_PROFIT_SETTING,
+    cellFigure,
+    buildBenchChip,
+    BENCH_CHIP_CLASS,
+} from './enhance-profit-column.js';
 import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { findProducingAction } from '../../utils/production-index.js';
@@ -38,6 +43,7 @@ export const ENHANCE_PROFIT_ALL_LEVELS_SETTING = 'market_enhanceProfitAllLevels'
 
 const TABLE_SELECTOR = 'table[class*="MarketplacePanel_itemSummaryTable"]';
 const LINES_CLASS = 'mwi-enh-all-lines';
+const CHIP_HOST_SELECTOR = 'th[class*="MarketplacePanel_bestAskPrice"]';
 const STAMP_ATTR = 'data-mwi-enh-all';
 const REPAINT_DEBOUNCE_MS = 50;
 const DASH = '—';
@@ -251,6 +257,10 @@ class EnhanceProfitAllLevels {
         const paramEvents = ['items_updated', 'skills_updated', 'consumables_updated'];
         paramEvents.forEach((event) => dataManager.on(event, paramsHandler));
 
+        // The Y/P switch is shared with the order-book column: either one flips both views
+        column.loadBench();
+        const unsubscribeBench = column.onBenchChange(() => this.scheduleRepaint());
+
         const unregisterObserver = domObserver.onClass(
             'EnhanceProfitAllLevels',
             'MarketplacePanel_itemSummaryTable',
@@ -262,6 +272,7 @@ class EnhanceProfitAllLevels {
             marketAPI.off(priceHandler);
             paramEvents.forEach((event) => dataManager.off(event, paramsHandler));
             unregisterObserver();
+            unsubscribeBench();
             clearTimeout(this._repaintTimer);
             this._repaintTimer = null;
             this._disconnectTable();
@@ -304,7 +315,7 @@ class EnhanceProfitAllLevels {
     }
 
     removeFrom(table) {
-        table.querySelectorAll(`.${LINES_CLASS}`).forEach((el) => el.remove());
+        table.querySelectorAll(`.${LINES_CLASS}, .${BENCH_CHIP_CLASS}`).forEach((el) => el.remove());
         table.removeAttribute(STAMP_ATTR);
     }
 
@@ -359,9 +370,11 @@ class EnhanceProfitAllLevels {
                     if (!figure.picked) return [{ text: DASH, title: figure.title, color: figure.color }];
                     const { result } = figure.picked;
                     const net = `${result.profit > 0 ? '+' : ''}${formatKMB(result.profit, 2)}`;
-                    return [{ text: `${figure.text}/h · ${net}`, title: figure.title, color: figure.color }];
+                    const mark = quote.bench === 'pro' ? ' · P' : '';
+                    return [{ text: `${figure.text}/h · ${net}${mark}`, title: figure.title, color: figure.color }];
                 };
                 plan.push({
+                    enhanced: true,
                     row,
                     ask: this._cellPlan(askCell, book.asks?.[0]?.price, linesFor),
                     bid: this._cellPlan(bidCell, book.bids?.[0]?.price, linesFor),
@@ -386,9 +399,14 @@ class EnhanceProfitAllLevels {
         this._watchTable(table);
 
         const plan = this._plan(table);
-        const stamp = JSON.stringify(plan.map(({ ask, bid }) => [ask, bid]));
+        const wantChip = plan.some(({ enhanced }) => enhanced);
+        const stamp = JSON.stringify([column.bench, wantChip, plan.map(({ ask, bid }) => [ask, bid])]);
         const wanted = plan.reduce((n, { ask, bid }) => n + (ask ? 1 : 0) + (bid ? 1 : 0), 0);
-        if (table.getAttribute(STAMP_ATTR) === stamp && table.querySelectorAll(`.${LINES_CLASS}`).length === wanted) {
+        if (
+            table.getAttribute(STAMP_ATTR) === stamp &&
+            table.querySelectorAll(`.${LINES_CLASS}`).length === wanted &&
+            table.querySelectorAll(`.${BENCH_CHIP_CLASS}`).length === (wantChip ? 1 : 0)
+        ) {
             return;
         }
 
@@ -400,6 +418,9 @@ class EnhanceProfitAllLevels {
             this._draw(row.querySelector('td[class*="MarketplacePanel_bestAskPrice"]'), ask);
             this._draw(row.querySelector('td[class*="MarketplacePanel_bestBidPrice"]'), bid);
         }
+        // The list has no header of its own for the switch: it goes in the Best Ask Price header
+        const host = wantChip ? table.querySelector(CHIP_HOST_SELECTOR) : null;
+        if (host) host.appendChild(buildBenchChip(column.bench, () => column.flipBench()));
     }
 
     _draw(cell, lines) {
@@ -419,7 +440,7 @@ class EnhanceProfitAllLevels {
     }
 
     clearDisplays() {
-        document.querySelectorAll(`.${LINES_CLASS}`).forEach((el) => el.remove());
+        document.querySelectorAll(`.${LINES_CLASS}, .${BENCH_CHIP_CLASS}`).forEach((el) => el.remove());
         document.querySelectorAll(`[${STAMP_ATTR}]`).forEach((el) => el.removeAttribute(STAMP_ATTR));
     }
 
