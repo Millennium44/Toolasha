@@ -3778,6 +3778,12 @@ if (combatSimulatorSite === 'metz') {
         errors: () => errorLog?.getEntries?.() || [],
         // This tab's cross-device sync events: leadership, the schedule, and why each tick did what it did
         syncTrace: () => UI.syncTrace?.() || [],
+        // Which game tab leads sync, from any tab: every tab answers with its character. Logs and returns the text
+        syncLeader: async () => {
+            const text = (await UI.syncLeader?.()) ?? 'not in this build';
+            console.log(text);
+            return text;
+        },
         clearErrors: () => errorLog?.clear?.(),
         // The selector canary, callable directly for a spot-check without
         // waiting for the delayed health pass to run it on its own.

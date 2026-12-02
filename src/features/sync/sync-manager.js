@@ -99,6 +99,7 @@ import {
     lastPullSummary,
 } from './pull-summary.js';
 import { openPullSummaryPanel } from './pull-summary-panel.js';
+import { askSyncWho, formatSyncWho, startSyncWhoResponder } from './sync-who.js';
 import { latchedRecordLabels } from './pull-report.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
 
@@ -259,6 +260,22 @@ function traceSync(event, detail = {}) {
  * This tab's recent sync events, oldest first.
  * @returns {Array<Object>} A copy of the trace
  */
+/**
+ * Which tab leads sync, asked of every open game tab. For the console: `Toolasha.debug.syncLeader()`.
+ * @returns {Promise<string>} One line per tab, the leader first
+ */
+export async function askSyncLeader() {
+    const answers = await askSyncWho();
+    let locksHeld = null;
+    try {
+        const state = await navigator.locks?.query?.();
+        if (state) locksHeld = (state.held || []).filter((lock) => lock.name === LEADER_LOCK).length;
+    } catch {
+        locksHeld = null;
+    }
+    return formatSyncWho(answers, { locksHeld });
+}
+
 export function getSyncTrace() {
     return syncTrace.map((entry) => ({ ...entry }));
 }
@@ -356,6 +373,15 @@ class SyncManager {
     async initialize() {
         if (this.isInitialized) return;
         this.isInitialized = true;
+
+        // Answers `Toolasha.debug.syncLeader()` asked from any tab
+        this.whoStop?.();
+        this.whoStop = startSyncWhoResponder(() => ({
+            character: dataManager.getCurrentCharacterName?.() ?? null,
+            isLeader: this.isLeader,
+            enabled: config.getSetting('sync_enabled', false),
+            visible: typeof document !== 'undefined' ? document.visibilityState : null,
+        }));
 
         const restart = () => {
             traceSync('restart', { enabled: config.getSetting('sync_enabled', false) });
@@ -478,6 +504,8 @@ class SyncManager {
         unregisterCommand('Sync push');
         unregisterCommand('Sync pull');
         unregisterCommand('Sync pull summary');
+        this.whoStop?.();
+        this.whoStop = null;
         this.handoffUnregister?.();
         this.handoffUnregister = null;
         this.handoffPushed = false;
