@@ -387,6 +387,7 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         inputPartials: {
             base: Boolean(prices.basePartial),
             materials: Boolean(prices.materialsPartial),
+            protection: Boolean(prices.protectionPartial),
             mirror: mirrorPartial,
             copy: copyPartial,
         },

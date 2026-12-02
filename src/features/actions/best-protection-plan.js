@@ -86,6 +86,7 @@ export function resolveBestProtectionPlan(itemHrid, targetLevel, { startLevel = 
             if (line.partial) return true;
             if (line.kind === 'material') return Boolean(partials.materials);
             if (line.kind === 'mirror') return Boolean(partials.mirror);
+            if (line.kind === 'protection') return Boolean(partials.protection);
             if (line.kind === 'base') {
                 return Boolean(
                     strategy.copyItemHrid && line.itemHrid === strategy.copyItemHrid ? partials.copy : partials.base
@@ -163,7 +164,10 @@ export function resolveBestProtectionPlan(itemHrid, targetLevel, { startLevel = 
                 };
             }
         } else if (!unitPrices[protectionItemHrid]) {
-            unitPrices[protectionItemHrid] = { unitPrice: strategy.protectionAskPrice || 0 };
+            unitPrices[protectionItemHrid] = {
+                unitPrice: strategy.protectionAskPrice || 0,
+                ...(partials.protection ? { partial: true } : {}),
+            };
         }
         // Protecting with nothing to protect with would plan attempts the bill cannot buy for
         if (!protectionItemHrid || protectionItemHrid === MIRROR_HRID) return null;

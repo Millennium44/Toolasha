@@ -889,3 +889,32 @@ describe('review round: partial inputs and Copies', () => {
         expect(mmButton().title).toContain("Philosopher's Mirror ×14");
     });
 });
+
+describe('review round: a partial protection price', () => {
+    test('a mirror route whose protection is a lower bound shows a floor, from the path flag alone', () => {
+        state.path = { ...mirrorStrategy(), inputPartials: { protection: true } };
+        const s = plan.summarizeBestProtectionPlan(plan.resolveBestProtectionPlan(REFINED, 16));
+        expect(s.buys.find((b) => b.itemHrid === PROT).partial).toBe(true);
+        expect(s.total).toMatchObject({ estimated: true, lowerBound: true });
+        expect(s.lines[1]).toContain('⚠');
+    });
+
+    test('a single-item plan whose protection is a lower bound shows a floor too', () => {
+        state.path = { ...singleStrategy(), inputPartials: { protection: true } };
+        const p = plan.resolveBestProtectionPlan(REFINED, 16);
+        const s = plan.summarizeBestProtectionPlan(p, undefined, {
+            requirements: [{ itemHrid: PROT, itemName: 'Mirror of Protection', missing: 40, isTradeable: true }],
+        });
+        expect(s.total).toMatchObject({ estimated: true, lowerBound: true });
+        expect(s.lines[0]).toContain('≥');
+    });
+
+    test('a single-item plan with no protection bought stays a whole price', () => {
+        state.path = { ...singleStrategy(), inputPartials: { protection: true } };
+        const p = plan.resolveBestProtectionPlan(REFINED, 16);
+        const s = plan.summarizeBestProtectionPlan(p, undefined, {
+            requirements: [{ itemHrid: CHEESE, itemName: 'Holy Cheese', missing: 10, isTradeable: true }],
+        });
+        expect(s.total.estimated).toBe(false);
+    });
+});
