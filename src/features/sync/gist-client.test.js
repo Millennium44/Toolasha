@@ -1827,6 +1827,17 @@ describe('conditional reads and the cost of a sync', () => {
         });
     });
 
+    /** GitHub's PATCH answer: the given history, and the manifest the write sent (or another one) */
+    const echoWrite =
+        (history, manifestOf = (sent) => sent) =>
+        (request) => {
+            const sent = JSON.parse(request.body ?? request.data).files[MANIFEST_FILE].content;
+            return {
+                status: 200,
+                body: { id: 'abc', history, files: { [MANIFEST_FILE]: { content: manifestOf(sent) } } },
+            };
+        };
+
     test('a head read is never served from a cache, on either transport', async () => {
         const { readGistHead } = await import('./gist-client.js');
         responses.push({ status: 200, body: [{ version: 'v9' }] }, { status: 200, body: [{ version: 'v9' }] });
@@ -1842,6 +1853,33 @@ describe('conditional reads and the cost of a sync', () => {
         expect(managed).toHaveLength(1);
         expect(managed[0].url).toMatch(/[?&]t=/);
         expect(new Set(calls.filter((call) => call.transport === 'fetch').map((call) => call.url)).size).toBe(3);
+    });
+
+    test("a write answered with another device's newer commit is not taken for its own", async () => {
+        // Another device's commit landed before GitHub rendered this write's answer: its manifest heads it
+        responses.push(
+            gistAt(ETAG),
+            echoWrite([{ version: 'vTheirs' }, { version: 'vMine' }], () => '{"toolashaSync":1,"chunks":1}')
+        );
+        const raced = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(raced).toMatchObject({ version: 'vTheirs', versionFromWrite: false });
+
+        // Based on v1, but the answer does not put this write right on it
+        const listedAtV1 = {
+            status: 200,
+            body: {
+                files: { [MANIFEST_FILE]: { size: 60, content: JSON.stringify({ toolashaSync: 1, chunks: 1 }) } },
+                history: [{ version: 'v1' }],
+            },
+        };
+        responses.push(listedAtV1, echoWrite([{ version: 'v3' }, { version: 'v2' }, { version: 'v1' }]));
+        const between = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(between).toMatchObject({ version: 'v3', versionFromWrite: false, intervening: ['v2'] });
+
+        // Its own manifest, right on its base: its own
+        responses.push(listedAtV1, echoWrite([{ version: 'v2' }, { version: 'v1' }]));
+        const own = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(own).toMatchObject({ version: 'v2', versionFromWrite: true });
     });
 
     test('readGistHead asks for one commit and returns its version, or null', async () => {
@@ -1885,11 +1923,8 @@ describe('conditional reads and the cost of a sync', () => {
     });
 
     test('a write says whether its version came from its own response or a second listing', async () => {
-        // The PATCH answer names the write's version
-        responses.push(gistAt(ETAG), {
-            status: 200,
-            body: { id: 'abc', history: [{ version: 'v2' }, { version: 'v1' }] },
-        });
+        // The PATCH answer names the write's version, and carries the manifest it wrote
+        responses.push(gistAt(ETAG), echoWrite([{ version: 'v2' }, { version: 'v1' }]));
         const direct = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
         expect(direct).toMatchObject({ version: 'v2', versionFromWrite: true });
 

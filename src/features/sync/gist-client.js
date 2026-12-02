@@ -1519,6 +1519,13 @@ export async function writeSyncGist(
                 history = relisted?.history ?? null;
             }
             const intervening = interveningVersions(history, serialized.basedOn);
+            // The response's newest version is this write's only when the response carries this write's own
+            // manifest (it names this push's stamp and counter) and, for a write based on a version, sits
+            // right on it. Another device's commit landing before GitHub rendered the answer fails both
+            const ownVersion =
+                typeof ownHistory?.[0] === 'string' &&
+                updated.data?.files?.[MANIFEST_FILE]?.content === serialized.manifestText &&
+                (!serialized.basedOn || ownHistory[1] === serialized.basedOn);
             return {
                 id: updated.data?.id ?? gistId,
                 updatedAt: updated.data?.updated_at ?? null,
@@ -1526,9 +1533,9 @@ export async function writeSyncGist(
                 files: fileSizes(updated.data?.files),
                 syncSeq: serialized.syncSeq,
                 version: history?.[0] ?? null,
-                // The version came from this write's own response, so it is this write's. One read back by a
-                // second listing may already be another device's later write
-                versionFromWrite: typeof ownHistory?.[0] === 'string',
+                // The version is provably this write's (see `ownVersion`). One read back by a second listing,
+                // or a response showing another write, may be another device's
+                versionFromWrite: ownVersion,
                 // The manifest as it now sits in the gist (counter raised, `basedOn` added), as a read parses it
                 manifest: JSON.parse(serialized.manifestText),
                 basedOn: serialized.basedOn,
