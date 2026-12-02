@@ -190,6 +190,179 @@ export async function decryptBytes(sealed, passphrase) {
     }
 }
 
+/**
+ * Keys a split gist was derived for, by iterations, salt and passphrase: one PBKDF2 run per salt for the
+ * life of the page, not one per part (a split gist has dozens) and not one per push.
+ */
+const splitKeyCache = new Map();
+
+/** How many derivations {@link splitKeyCache} keeps */
+const SPLIT_KEY_CACHE_MAX = 4;
+
+/** What a split manifest's key check is the MAC of */
+const SPLIT_CHECK_LABEL = 'toolasha-split-check';
+
+/**
+ * Hex of a byte buffer.
+ * @param {ArrayBuffer|Uint8Array} buffer - Bytes
+ * @returns {string} Lowercase hex
+ */
+function toHex(buffer) {
+    return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The keys of a split gist, from one PBKDF2 run: an AES-GCM key that seals every part, and an HMAC key that
+ * names them. The part hashes are keyed so that a gist's file names and manifest say nothing about a
+ * plaintext anyone could guess and hash, and so that a different passphrase names every part differently
+ * (nothing sealed under another key is ever taken as already uploaded). `check` is a MAC of a fixed label,
+ * kept in the manifest: a passphrase that does not match is caught before any part is downloaded.
+ *
+ * The salt is kept from one push to the next (the writer passes the gist's own), so the part names stay
+ * stable; a fresh salt names every part anew.
+ * @param {string} passphrase - The shared secret
+ * @param {string|null} [salt] - Base64 salt to derive with; null draws a fresh one
+ * @param {number} [iterations] - PBKDF2 rounds
+ * @returns {Promise<{aes: CryptoKey, mac: CryptoKey, salt: string, iterations: number, check: string}>} Keys
+ * @throws {GistError} `parse` for a salt or round count outside the format, `passphrase` without WebCrypto
+ */
+export async function deriveSplitKeys(passphrase, salt = null, iterations = KDF_ITERATIONS) {
+    const api = subtle();
+    if (!api) {
+        throw new GistError('passphrase', 'This browser does not expose WebCrypto, so encrypted sync cannot run.');
+    }
+    if (!Number.isSafeInteger(iterations) || iterations < MIN_KDF_ITERATIONS || iterations > MAX_KDF_ITERATIONS) {
+        throw new GistError('parse', 'The sync gist’s encryption record is incomplete. Push again to replace it.');
+    }
+    let saltBytes;
+    if (salt === null) {
+        saltBytes = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+    } else {
+        try {
+            saltBytes = base64ToBytes(String(salt));
+        } catch {
+            saltBytes = null;
+        }
+        if (!saltBytes || saltBytes.length !== SALT_BYTES) {
+            throw new GistError('parse', 'The sync gist’s encryption record is incomplete. Push again to replace it.');
+        }
+    }
+    const saltText = bytesToBase64(saltBytes);
+    const cacheKey = `${iterations}|${saltText}|${passphrase}`;
+    const cached = splitKeyCache.get(cacheKey);
+    if (cached) return cached;
+
+    const pending = (async () => {
+        const material = await api.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, [
+            'deriveBits',
+        ]);
+        // One PBKDF2 block (256 bits), then HKDF for the two keys: an attacker testing a guess pays the same
+        // rounds the defender did, where a 512-bit output costs the defender two blocks and the attacker one
+        const bits = await api.deriveBits(
+            { name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations },
+            material,
+            256
+        );
+        const root = await api.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+        const hkdf = (info) => ({
+            name: 'HKDF',
+            hash: 'SHA-256',
+            salt: new Uint8Array(0),
+            info: new TextEncoder().encode(info),
+        });
+        const aes = await api.deriveKey(hkdf('toolasha-split/aes'), root, { name: 'AES-GCM', length: 256 }, false, [
+            'encrypt',
+            'decrypt',
+        ]);
+        const mac = await api.deriveKey(
+            hkdf('toolasha-split/mac'),
+            root,
+            { name: 'HMAC', hash: 'SHA-256', length: 256 },
+            false,
+            ['sign']
+        );
+        const check = toHex(await api.sign('HMAC', mac, new TextEncoder().encode(SPLIT_CHECK_LABEL))).slice(0, 32);
+        return { aes, mac, salt: saltText, iterations, check };
+    })();
+    splitKeyCache.set(cacheKey, pending);
+    while (splitKeyCache.size > SPLIT_KEY_CACHE_MAX) splitKeyCache.delete(splitKeyCache.keys().next().value);
+    try {
+        return await pending;
+    } catch (error) {
+        splitKeyCache.delete(cacheKey);
+        throw error;
+    }
+}
+
+/** Forget every derived split key (sync switched off, another passphrase). */
+export function clearSplitKeys() {
+    splitKeyCache.clear();
+}
+
+/**
+ * SHA-256 of a text, keyed (HMAC) when keys are given.
+ * @param {string} text - Text
+ * @param {{mac: CryptoKey}|null} keys - Split keys, or null for a plain hash
+ * @returns {Promise<string>} 64 hex characters
+ */
+export async function partDigest(text, keys = null) {
+    const api = subtle();
+    if (!api)
+        throw new GistError('passphrase', 'This browser does not expose WebCrypto, so the split sync cannot run.');
+    const bytes = new TextEncoder().encode(text);
+    return toHex(keys ? await api.sign('HMAC', keys.mac, bytes) : await api.digest('SHA-256', bytes));
+}
+
+/**
+ * Seal one part's bytes under the split key: a fresh IV, carried in the file itself (`<iv>:<ciphertext>`, both
+ * base64), so the file reads the same whichever device wrote it last.
+ * @param {Uint8Array} bytes - The part's bytes
+ * @param {{aes: CryptoKey}} keys - Split keys
+ * @returns {Promise<string>} The file's content
+ */
+export async function sealPart(bytes, keys) {
+    const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+    const sealed = await subtle().encrypt({ name: 'AES-GCM', iv }, keys.aes, bytes);
+    return `${bytesToBase64(iv)}:${bytesToBase64(new Uint8Array(sealed))}`;
+}
+
+/**
+ * Open a part sealed by {@link sealPart}.
+ * @param {string} content - The file's content
+ * @param {{aes: CryptoKey}} keys - Split keys
+ * @returns {Promise<Uint8Array>} The part's bytes
+ * @throws {GistError} `parse` for a file not in the format, `passphrase` when the seal does not open
+ */
+export async function openPart(content, keys) {
+    const text = typeof content === 'string' ? content : '';
+    const colon = text.indexOf(':');
+    let ivBytes, cipherBytes;
+    try {
+        if (colon < 0) throw new Error('no separator');
+        ivBytes = base64ToBytes(text.slice(0, colon));
+        cipherBytes = base64ToBytes(text.slice(colon + 1));
+    } catch {
+        throw new GistError(
+            'parse',
+            'A part of the sync gist is not in the encrypted format. Push again to replace it.'
+        );
+    }
+    if (ivBytes.length !== IV_BYTES || cipherBytes.length < 16) {
+        throw new GistError(
+            'parse',
+            'A part of the sync gist is not in the encrypted format. Push again to replace it.'
+        );
+    }
+    try {
+        return new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: ivBytes }, keys.aes, cipherBytes));
+    } catch {
+        throw new GistError(
+            'passphrase',
+            'The gist could not be decrypted — the sync passphrase here does not match the one it was pushed with.'
+        );
+    }
+}
+
 export default {
     KDF_ITERATIONS,
     MIN_KDF_ITERATIONS,
@@ -200,4 +373,9 @@ export default {
     decryptBytes,
     bytesToBase64,
     base64ToBytes,
+    deriveSplitKeys,
+    clearSplitKeys,
+    partDigest,
+    sealPart,
+    openPart,
 };

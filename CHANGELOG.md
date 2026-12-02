@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync can upload only what changed
+
+A new sync setting, off by default, uploads only the parts of your backup that changed instead of the whole backup every time, which cuts each upload to a fraction of its size. Turn it on only once every device you sync runs this version or newer: older versions can neither read nor push to a gist in this layout.
+
 ### Reroll walk answers faster
 
 The walk now shows its next step as soon as the board shows the result of a press, instead of after a fixed wait. Start and opening a reroll menu answer at once, rerolls show the next step sooner, and Read unread tasks no longer waits 2.5 seconds.
