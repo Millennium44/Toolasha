@@ -93,14 +93,14 @@ const gistOf = (stores, syncScope = 'settings') => ({
     payload: JSON.stringify({ formatVersion: 1, exportedAt: '2026-12-01T00:00:00.000Z', syncScope, stores }),
 });
 
-/** The last exchange's `exportedAt`: after every tombstone seeded below unless a test says otherwise */
+/** This device's last push (`exportedAt`): after every tombstone seeded below unless a test says otherwise */
 const EXCHANGE_AT = 1700000001000;
 
 const deps = (remote, exchangedAt = new Date(EXCHANGE_AT).toISOString()) => ({
     configured: true,
     busy: () => false,
     readGist: vi.fn(async () => remote),
-    lastExchangeAt: async () => exchangedAt,
+    lastPushedAt: async () => exchangedAt,
 });
 
 const damage = (store, key, value = 'garbage') => {

@@ -147,8 +147,8 @@ function refused(reason) {
  * @param {{store: string, key: string}} record - The damaged record
  * @param {{configured: boolean, busy: () => boolean, readGist: () => Promise<{payload: string}|null>}} deps -
  *   Whether sync is set up, whether a sync is running (asked again right before the write), and the gist
- *   download (refusing the other server's gist); `lastExchangeAt` answers the last exchange's stamp, for the
- *   tombstones a repair keeps
+ *   download (refusing the other server's gist); `lastPushedAt` answers when this device last uploaded its
+ *   own data, for the tombstones a repair keeps
  * @returns {Promise<{ok: boolean, action?: 'replaced'|'deleted', reason?: string, message: string}>} What happened
  */
 export async function repairFromGist(record, deps) {
@@ -172,9 +172,9 @@ export async function repairFromGist(record, deps) {
     /** Tombstone keys written, and the stored value each was built from: re-checked in the write's transaction */
     let expect = null;
     if (found.state === 'present') {
-        // A tombstone stamped after the last exchange is this device's own deletion, not yet pushed: the gist's copy
+        // A tombstone stamped after this device's last push is its own deletion, not yet pushed: the gist's copy
         // still holding that id says nothing about it, so it is kept (see reconcileRepairedTombstones)
-        const keepAfter = await lastExchangeAt(deps);
+        const keepAfter = await lastPushedAt(deps);
         const reconciled = await reconcileRepairedTombstones(store, { [key]: found.value }, { keepAfter });
         // Unreadable tombstones: writing them empty would bring back what this device deleted, and leaving them would
         // let the next push carry them up, so nothing is written
@@ -247,16 +247,16 @@ export async function repairFromGist(record, deps) {
 }
 
 /**
- * When this device last exchanged with the gist, for keeping the tombstones it wrote since.
+ * When this device last uploaded its own data, for keeping the tombstones it wrote since.
  *
- * The stamp is the exchanged payload's `exportedAt`, from the clock of whichever device wrote it. One that is
- * missing, unreadable as a time, or ahead of this device's clock (a fast clock elsewhere would make this device's
- * newer deletions look older) answers -Infinity: every tombstone is then kept, the mild side.
- * @param {{lastExchangeAt?: () => Promise<*>}} deps - The repair's deps
+ * The stamp is this device's last successful push's `exportedAt`, on its own clock: a pull never moves it, so a
+ * deletion made after it has not reached the gist. One that is missing (never pushed), unreadable as a time, or
+ * ahead of this device's clock (set back since) answers -Infinity: every tombstone is then kept, the mild side.
+ * @param {{lastPushedAt?: () => Promise<*>}} deps - The repair's deps
  * @returns {Promise<number>} Epoch ms, or -Infinity when not known
  */
-async function lastExchangeAt(deps) {
-    const raw = typeof deps.lastExchangeAt === 'function' ? await deps.lastExchangeAt() : null;
+async function lastPushedAt(deps) {
+    const raw = typeof deps.lastPushedAt === 'function' ? await deps.lastPushedAt() : null;
     const at = typeof raw === 'number' ? raw : Date.parse(String(raw ?? ''));
     return Number.isFinite(at) && at <= Date.now() ? at : -Infinity;
 }

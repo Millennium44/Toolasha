@@ -50,10 +50,12 @@ vi.mock('../../core/storage.js', () => ({
         },
         damagedRecords: () => stored.damaged.map((key) => ({ store: 'settings', key })),
         // As the real ones: a write or delete only over a record that is still damaged
-        putIfDamaged: async (key, _store, value) => {
+        putIfDamaged: async (key, _store, value, companions) => {
             storageCalls.push(`putIfDamaged:${key}`);
             if (!stored.damaged.includes(key)) return { written: false, reason: 'readable' };
             stored.map[key] = value;
+            // One transaction: the companions (a map's stamps, a record's tombstones) land with it
+            Object.assign(stored.map, companions || {});
             stored.damaged = stored.damaged.filter((damagedKey) => damagedKey !== key);
             return { written: true };
         },
@@ -4382,6 +4384,54 @@ describe('repairing a damaged record from the gist, through the manager', () => 
         // Nothing was pushed or pulled
         expect(gist.writes).toHaveLength(0);
         expect(payload.applyCalls).toBe(0);
+    });
+
+    describe("a repaired sessions record keeps this device's unpushed deletions", () => {
+        const SESSIONS = 'enhancementTracker_sessions_12345';
+        const GRAVES = 'enhancementTracker_sessionTombstones_12345';
+        const at = (iso) => Date.parse(iso);
+
+        beforeEach(() => {
+            stored.damaged = [SESSIONS];
+            stored.map[SESSIONS] = 'garbage';
+            // The gist still holds S (deleted here, never pushed) and R (deleted here before the last push, restored
+            // on another device since)
+            payload.gistRecord = () => ({ state: 'present', value: { S: { startTime: 1 }, R: { startTime: 2 } } });
+        });
+        afterEach(() => {
+            for (const key of [SESSIONS, GRAVES, 'toolasha_sync_lastPushedAt', 'toolasha_sync_lastSyncedAt']) {
+                delete stored.map[key];
+            }
+        });
+
+        test('a startup merge pull moved the last exchange past the deletion: its grave stays', async () => {
+            linked();
+            // This device pushed at 09:00, deleted S at 10:00 and closed; another device pushed at 11:00, and this
+            // device's startup merge pull recorded that exchange without uploading anything
+            stored.map.toolasha_sync_lastPushedAt = '2025-06-01T09:00:00.000Z';
+            stored.map.toolasha_sync_lastSyncedAt = '2025-06-01T11:00:00.000Z';
+            stored.map[GRAVES] = { S: at('2025-06-01T10:00:00.000Z'), R: at('2025-06-01T08:00:00.000Z') };
+
+            const result = await syncManager.repairDamagedRecord({ store: 'settings', key: SESSIONS });
+
+            expect(result).toMatchObject({ ok: true, action: 'replaced' });
+            // S stays deleted; R, deleted before the last push, shows again
+            expect(stored.map[GRAVES]).toEqual({ S: at('2025-06-01T10:00:00.000Z') });
+        });
+
+        test('never pushed from this device: every grave stays', async () => {
+            linked();
+            stored.map.toolasha_sync_lastSyncedAt = '2025-06-01T11:00:00.000Z';
+            stored.map[GRAVES] = { S: at('2025-06-01T10:00:00.000Z'), R: at('2025-06-01T08:00:00.000Z') };
+
+            const result = await syncManager.repairDamagedRecord({ store: 'settings', key: SESSIONS });
+
+            expect(result.ok).toBe(true);
+            expect(stored.map[GRAVES]).toEqual({
+                S: at('2025-06-01T10:00:00.000Z'),
+                R: at('2025-06-01T08:00:00.000Z'),
+            });
+        });
     });
 
     test('the other server’s gist is refused before anything is written', async () => {

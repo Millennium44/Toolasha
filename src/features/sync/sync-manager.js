@@ -2572,8 +2572,10 @@ class SyncManager {
                     this.isConfigured() &&
                     this._token() === token &&
                     (await readBookkeeping(KEY_GIST_ID, null)) === linkedGistId,
-                // The exchange a pull weighs this device's changes against: tombstones stamped after it stay
-                lastExchangeAt: () => readBookkeeping(KEY_LAST_SYNCED_AT, null),
+                // This device's last upload of its own data, on its own clock: every tombstone stamped after it is
+                // one the gist has not seen, and stays. Not KEY_LAST_SYNCED_AT, which a pull (a startup merge that
+                // uploads nothing included) moves to the remote's stamp, past this device's unpushed deletions
+                lastPushedAt: () => readBookkeeping(KEY_LAST_PUSHED_AT, null),
             };
             try {
                 if (record?.store === STORE && record?.key === KEY_EXTERNAL_KEYS)

@@ -240,8 +240,8 @@ async function reconcileRestoredTombstones(storeName, entries, options = {}) {
 class TombstonesUnreadableError extends Error {}
 
 /**
- * Whether a tombstone is kept whatever the restored record holds: one stamped after `keepAfter` (the last sync
- * exchange) is a deletion this device made since and has not pushed, which the gist's copy cannot have seen.
+ * Whether a tombstone is kept whatever the restored record holds: one stamped after `keepAfter` (this device's last
+ * push) is a deletion this device made since and has not pushed, which the gist's copy cannot have seen.
  * A stamp that is not a number is kept too. Always false without `keepAfter` (a pull or a restore).
  * @param {*} at - The tombstone's removal time, epoch ms
  * @param {number|null} keepAfter - Epoch ms, or null for no such rule
@@ -261,13 +261,14 @@ function deletedAfter(at, keepAfter) {
  *
  * A pull never lets the gist undo a deletion this device made after the last exchange: `keepMine` keeps a record
  * changed since then, and its tombstones with it. The repair cannot weigh the damaged record that way, so it keeps,
- * per id, every tombstone stamped after the last exchange (`keepAfter`). A record another device restored then
- * stays hidden here (mild); this device's own unpushed deletion is never undone. With no exchange known, every
- * tombstone stays.
+ * per id, every tombstone stamped after this device's last push (`keepAfter`): the gist has not seen it. A pull
+ * can move the last exchange past such a deletion without uploading it, so the exchange is not the cutoff. A record
+ * another device restored then stays hidden here (mild); this device's own unpushed deletion is never undone. With
+ * no push known, every tombstone stays.
  * @param {string} storeName - Object store
  * @param {Record<string, *>} entries - What the repair is about to write; not mutated
- * @param {{keepAfter?: number}} [options] - `keepAfter`: the last exchange, epoch ms (the default, -Infinity, keeps
- *   every one)
+ * @param {{keepAfter?: number}} [options] - `keepAfter`: this device's last push, epoch ms (the default, -Infinity,
+ *   keeps every one)
  * @returns {Promise<{entries: Record<string, *>, read: Record<string, *>}|null>} `entries` (or a copy with
  *   tombstone keys set) and the stored value each tombstone key was built from; null when one could not be read
  */
