@@ -57,6 +57,7 @@ vi.mock('../../../core/settings-storage.js', () => ({
     default: { reconcileKeyMigrationState: vi.fn(async () => {}) },
 }));
 vi.mock('../../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => ({ entries, read: {} }),
     tombstoneCompanionKey: () => null,
     importEverything: async (payload) => {
         importedPayloads.push(payload);

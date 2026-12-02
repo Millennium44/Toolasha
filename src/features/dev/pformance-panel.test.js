@@ -364,12 +364,12 @@ describe('the heap trend in the panel', () => {
         expect(body).toContain('Leak canary');
     });
 
-    test('is omitted before there are two readings to compare', () => {
+    test('holds its line as measuring before there are two readings', () => {
         settings.pformanceAttribution = true;
         trendValue = null;
         pformancePanel.show();
 
-        expect(onScreen().children[1].textContent).not.toContain('Tab heap');
+        expect(onScreen().children[1].textContent).toContain('Tab heap: measuring');
     });
 });
 

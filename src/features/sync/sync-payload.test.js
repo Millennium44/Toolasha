@@ -123,6 +123,7 @@ const EXCLUDED_STORE_KEY_PREFIXES = vi.hoisted(() => ({
     guildHistory: ['trialTraceManifest', 'trialTraceChunk_'],
 }));
 vi.mock('../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => ({ entries, read: {} }),
     // One pair, as the real one declares for the settings store
     tombstoneCompanionKey: (store, key, { recordOnly = false } = {}) => {
         if (store !== 'settings') return null;
