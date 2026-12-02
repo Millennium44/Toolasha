@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### What's New keeps your choices after a downgrade
+
+"New settings start turned off" no longer switches off a setting you had already changed, and briefly running an older build no longer makes the next update list weeks-old settings as new.
+
 ### Profit/h weighs faster mirror routes
 
 The enhance-to-sell Profit/h on enhanced order books now also considers Philosopher's Mirror plans that switch at other levels, so at a high sale price a dearer but faster mirror plan can win on profit per hour. Hover shows the level it switches at.

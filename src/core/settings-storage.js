@@ -701,6 +701,29 @@ class SettingsStorage {
     }
 
     /**
+     * The setting ids a player has changed, read from the change stamps of the character's map and of the
+     * device-wide map. A stamp that is neither a system write (seed, migration, rewrite, pin) nor a fill
+     * (a default this install added) is a value a person chose, here or on a synced device. A setting
+     * left at its default has none, and neither has one set to the value it already had.
+     * @returns {Promise<{readable: boolean, ids: Set<string>}>} `readable` false when a stamp record could not
+     *   be read; a caller about to overwrite a value must then treat every id as changed
+     */
+    async tryPlayerChangedSettingIds() {
+        const ids = new Set();
+        for (const mapKey of [this.getCharacterStorageKey(), SHARED_SETTINGS_KEY]) {
+            const key = `${SETTING_STAMPS_PREFIX}${mapKey}`;
+            const probed = await storage.tryGet(key, this.storageArea);
+            if (probed === null) return { readable: false, ids };
+            const stamps = probed.found ? storage.parseJSON(probed.value, key, null) : null;
+            if (!stamps || typeof stamps !== 'object' || Array.isArray(stamps)) continue;
+            for (const [id, stamp] of Object.entries(stamps)) {
+                if (stamp && typeof stamp === 'object' && !stamp.system && !stamp.fill) ids.add(id);
+            }
+        }
+        return { readable: true, ids };
+    }
+
+    /**
      * Load all settings from storage
      * Merges saved values with defaults from settings-schema
      * @returns {Promise<Object>} Settings map

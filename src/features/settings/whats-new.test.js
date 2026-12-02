@@ -54,6 +54,8 @@ const mocks = vi.hoisted(() => ({
     settingsLoaded: true,
     // What config.getSetting answers per id (anything absent reads as off)
     settingValues: {},
+    // Ids the player has changed (stamped), and whether that record could be read
+    playerChanged: { readable: true, ids: new Set() },
 }));
 
 vi.mock('../../utils/choice-dialog.js', () => ({
@@ -82,6 +84,7 @@ vi.mock('../../core/config.js', () => ({
         },
         getKnownCharacterCount: async () => mocks.knownCount,
         tryStoredSettingIds: async () => mocks.idsRead,
+        tryPlayerChangedSettingIds: async () => mocks.playerChanged,
         storedSettingIds: async () => mocks.idsRead.ids,
     },
 }));
@@ -195,6 +198,7 @@ beforeEach(() => {
     mocks.saved = [];
     mocks.settingsLoaded = true;
     mocks.settingValues = {};
+    mocks.playerChanged = { readable: true, ids: new Set() };
     whatsNew._pending = null;
     virtualChangelog.text = '';
     delete whatsNew._pickSourceCharacter; // restore the real method if a test replaced it
@@ -1122,5 +1126,105 @@ describe('a re-offered setting: not new, off for this player, shown once, never 
 
         expect(whatsNew.panel.querySelector('.toolasha-whats-new-reoffered')).toBeNull();
         whatsNew.close();
+    });
+});
+
+describe('new defaults off, and an older build that runs in between', () => {
+    const OLD = { fork: 'Toolasha', version: '3.48.0' };
+    const NEW = { fork: 'Toolasha', version: '3.96.0' };
+    // The re-offered settings, already shown: they would speak on any build otherwise
+    const OFFERED = [
+        'simulateScrollEffects',
+        'simulateScrollEffects#2',
+        'networth_abilityBooksAsInventory',
+        'scrollPlanner',
+    ];
+    const lastState = () => mocks.saved.filter(([key]) => key === 'whatsNew_state_char-1').at(-1)?.[1];
+
+    beforeEach(() => {
+        mocks.settingValues = { whatsNew_newDefaultsOff: true };
+        domWindow.Toolasha = { ...NEW };
+    });
+
+    test('a default-on setting the player changed stays on; one they never touched is turned off', async () => {
+        defineSchema(['mine', 'untouched']);
+        mocks.stateRead = { found: true, value: { ...OLD, knownIds: [] } };
+        mocks.playerChanged = { readable: true, ids: new Set(['mine']) };
+
+        await whatsNew.applyPolicy();
+
+        expect(mocks.written).toEqual([['untouched', false]]);
+        expect(whatsNew._pending.newIds).toEqual(['mine', 'untouched']);
+        expect([...whatsNew._pending.turnedOff]).toEqual(['untouched']);
+    });
+
+    test('a change record that cannot be read turns nothing off', async () => {
+        defineSchema(['mine', 'untouched']);
+        mocks.stateRead = { found: true, value: { ...OLD, knownIds: [] } };
+        mocks.playerChanged = { readable: false, ids: new Set() };
+
+        await whatsNew.applyPolicy();
+
+        expect(mocks.written).toEqual([]);
+    });
+
+    test('a downgrade then an upgrade announces no old setting and flips nothing', async () => {
+        // 3.96 had shown all three; the older build knows only the first
+        mocks.stateRead = { found: true, value: { ...NEW, knownIds: ['a', 'b', 'c'], offeredIds: OFFERED } };
+        domWindow.Toolasha = { ...OLD };
+        defineSchema(['a']);
+
+        await whatsNew.applyPolicy();
+
+        expect(whatsNew._pending).toBeNull();
+        expect(mocks.written).toEqual([]);
+        // The version follows the build that ran; the known list does not shrink
+        expect(lastState().version).toBe('3.48.0');
+        expect(lastState().knownIds).toEqual(['a', 'b', 'c']);
+
+        mocks.stateRead = { found: true, value: lastState() };
+        mocks.saved = [];
+        domWindow.Toolasha = { ...NEW };
+        defineSchema(['a', 'b', 'c']);
+
+        await whatsNew.applyPolicy();
+
+        expect(whatsNew._pending.newIds).toEqual([]);
+        expect(whatsNew._pending.headline).toBe('Updated 3.48.0 → 3.96.0');
+        expect(mocks.written).toEqual([]);
+    });
+
+    test('a downgrade that meets a setting it has never seen still announces that one', async () => {
+        defineSchema(['a', 'x']);
+        mocks.stateRead = { found: true, value: { ...NEW, knownIds: ['a'], offeredIds: OFFERED } };
+        domWindow.Toolasha = { ...OLD };
+
+        await whatsNew.applyPolicy();
+
+        expect(whatsNew._pending.newIds).toEqual(['x']);
+        expect(whatsNew._pending.headline).toBe('Now running 3.48.0 (was 3.96.0)');
+        expect(lastState().knownIds).toEqual(['a', 'x']);
+    });
+
+    test('a real upgrade lists what is genuinely new and turns off only the never-set default-on ones', async () => {
+        defineSchema(['old', 'fresh', 'freshMine'], ['freshOff']);
+        mocks.stateRead = { found: true, value: { ...OLD, knownIds: ['old'] } };
+        mocks.playerChanged = { readable: true, ids: new Set(['freshMine']) };
+
+        await whatsNew.applyPolicy();
+
+        expect(whatsNew._pending.newIds).toEqual(['fresh', 'freshMine', 'freshOff']);
+        expect(mocks.written).toEqual([['fresh', false]]);
+        expect(lastState().knownIds).toEqual(['old', 'fresh', 'freshMine', 'freshOff']);
+    });
+
+    test('a saved state written before the list only grew still reconciles', async () => {
+        defineSchema(['a', 'b']);
+        mocks.stateRead = { found: true, value: { ...OLD } };
+
+        await whatsNew.applyPolicy();
+
+        expect(whatsNew._pending.newIds).toEqual(['a', 'b']);
+        expect(lastState().knownIds).toEqual(['a', 'b']);
     });
 });

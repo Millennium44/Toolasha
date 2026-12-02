@@ -1425,6 +1425,26 @@ describe('flipped checkbox defaults reach new players only', () => {
         for (const id of IDS) expect(stamps[id]).toEqual({ at: 0, seq: null, system: true, pin: true });
     });
 
+    test('only a stamp a player made counts as a changed setting; pins, fills and system writes do not', async () => {
+        stored.set(`json:settings_changedAt_${KEY}`, {
+            chosen: { at: 1700000000000, seq: 3 },
+            pinned: { at: 0, seq: null, system: true, pin: true },
+            filled: { at: 0, seq: null, system: true, fill: true },
+            seeded: { at: 0, seq: null, system: true },
+        });
+
+        const result = await settingsStorage.tryPlayerChangedSettingIds();
+
+        expect(result.readable).toBe(true);
+        expect([...result.ids]).toEqual(['chosen']);
+    });
+
+    test('no stamp record at all means nothing was changed, and is still readable', async () => {
+        const result = await settingsStorage.tryPlayerChangedSettingIds();
+        expect(result.readable).toBe(true);
+        expect(result.ids.size).toBe(0);
+    });
+
     test('with no map on disk (an earlier write failed), the pins are not written alone', async () => {
         const saved = { someOther: box('someOther', true) };
         const result = await settingsStorage.applyPinnedPreviousDefaults(saved, KEY);
