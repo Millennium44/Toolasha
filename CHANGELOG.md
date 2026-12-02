@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Fewer reload prompts after a sync pull
+
+Alchemy sessions, combat loot, chest openings, production income, character status and the notice log now take a pulled copy in place, so a routine sync pull no longer asks you to reload for them. The consumables tracker stays on each device, since it only describes that device's current fight.
+
 ### Reroll walk answers faster
 
 The walk now shows its next step as soon as the board shows the result of a press, instead of after a fixed wait. Start and opening a reroll menu answer at once, rerolls show the next step sooner, and Read unread tasks no longer waits 2.5 seconds.
