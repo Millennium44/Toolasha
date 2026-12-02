@@ -1840,6 +1840,33 @@ describe('conditional reads and the cost of a sync', () => {
         expect(await readGistHead('tok', 'abc')).toBeNull();
     });
 
+    test('a write hands back its manifest exactly as the gist now holds it', async () => {
+        // Listed at v1 with a counter above this push's: the write raises it and records what it was based on
+        responses.push(
+            {
+                status: 200,
+                body: {
+                    files: {
+                        [MANIFEST_FILE]: {
+                            size: 60,
+                            content: JSON.stringify({ toolashaSync: 1, chunks: 1, syncSeq: 7 }),
+                        },
+                    },
+                    history: [{ version: 'v1' }],
+                },
+            },
+            { status: 200, body: { id: 'abc', history: [{ version: 'v2' }, { version: 'v1' }] } }
+        );
+        const manifest = { toolashaSync: 1, chunks: 1, syncSeq: 5, exportedAt: 'T', hash: 'h', skipped: undefined };
+        const result = await writeSyncGist('tok', 'abc', manifest, ['new'], 0, null, { unattended: false });
+
+        const sent = JSON.parse(JSON.parse(calls[1].data).files[MANIFEST_FILE].content);
+        expect(sent).toMatchObject({ syncSeq: 8, basedOn: 'v1' });
+        expect(result.manifest).toEqual(sent);
+        // The caller's own object is left as it was
+        expect(manifest.syncSeq).toBe(5);
+    });
+
     test('a write says whether its version came from its own response or a second listing', async () => {
         // The PATCH answer names the write's version
         responses.push(gistAt(ETAG), {
