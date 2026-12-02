@@ -411,6 +411,12 @@ class TaskRerollWalk {
          * when a fixed timer runs out: `{ card, key, serverBound, replied }`. Read only; it never clicks.
          */
         this.settleWatch = null;
+        /**
+         * Start is reading the stored cap block because the shield popup is not up. The label says "Walking…" but
+         * the walk is not waiting on a game answer: nothing may plan until the read lands, or a reply arriving
+         * meanwhile would plan the first card under stale thresholds.
+         */
+        this.loadingStart = false;
         this.protectedHrids = new Set();
         /** The cap ceiling the current step was planned under */
         this.planCap = '';
@@ -566,7 +572,7 @@ class TaskRerollWalk {
         // player made, so the next label describes the task that actually
         // arrived rather than the one that was there before.
         const questHandler = () => {
-            if (this.state !== 'waiting') return;
+            if (this.state !== 'waiting' || this.loadingStart) return;
             // The timer stays as the fallback; the reply additionally lets the board's redraw cut it short
             this._replanSoon(UI_SETTLE_MS);
             if (this.settleWatch) this.settleWatch.replied = true;
@@ -1478,6 +1484,7 @@ class TaskRerollWalk {
         this.frameQueued = false;
         this.settleWatch = null;
         this.readReplied = false;
+        this.loadingStart = false;
         // Awaited, because the plan below is what obeys these numbers. Read
         // fire-and-forget they landed *after* the first plan was drawn, so a
         // threshold edited in the shield popup seconds earlier — the case this
@@ -1493,8 +1500,14 @@ class TaskRerollWalk {
         } else {
             this.state = 'waiting';
             this.step = null;
+            this.loadingStart = true;
             this._render();
-            await this._loadThresholds();
+            try {
+                await this._loadThresholds();
+            } finally {
+                // Only the start that set it clears it; a later start or a stop has reset it already
+                if (generation === this.startGeneration) this.loadingStart = false;
+            }
         }
         // Stopped, or superseded by a later start, while that read was in
         // flight: this walk is not the one the player is waiting on any more
@@ -1526,6 +1539,7 @@ class TaskRerollWalk {
         // Bumped so a start still awaiting its thresholds cannot come back and
         // re-arm the walk this call just cancelled
         this.startGeneration += 1;
+        this.loadingStart = false;
         this.state = 'idle';
         this.step = null;
         this.hidden = true;
@@ -1558,6 +1572,8 @@ class TaskRerollWalk {
      * @private
      */
     _replan() {
+        // Start is still reading the thresholds the plan must obey; its own re-plan follows the read
+        if (this.loadingStart) return;
         // Held while the post-read sort is still to come: planning against a
         // board that is about to be reordered names the wrong slot
         if (this.awaitingReadSort) {

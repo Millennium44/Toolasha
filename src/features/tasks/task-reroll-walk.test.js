@@ -3038,6 +3038,38 @@ describe('the first press does not wait on storage', () => {
         slow.mockRestore();
     });
 
+    test('without the popup a game reply during the storage read does not plan under stale thresholds', async () => {
+        // The reply has to reach the walk's own quests_updated handler, which initialize registers
+        walk.isInitialized = false;
+        watcher.callback = null;
+        await walk.initialize();
+        // Stale, permissive copy; the stored one the read returns blocks the 10K reroll
+        walk.coinThreshold = 320000;
+        walk.cowbellThreshold = 32;
+        board([{ name: 'Milking - Cow', buttons: ['Back', '10,000', '2'], quest: quest(MILKING, 0, 0) }]);
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const slow = vi.spyOn(walk, '_loadThresholds').mockImplementation(async () => {
+            await gate;
+            walk.capProtectionEnabled = true;
+            walk.coinThreshold = 10000;
+            walk.cowbellThreshold = 1;
+        });
+
+        const started = walk.start();
+        emit('quests_updated');
+        vi.advanceTimersByTime(500);
+        expect(walk.state).toBe('waiting');
+        expect(walk.step).toBe(null);
+        release();
+        await started;
+        expect(walk.state).toBe('ready');
+        expect(walk.step.kind).toBe('back');
+        slow.mockRestore();
+    });
+
     test('a start stopped during the background read never re-arms', async () => {
         board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
         let release;
