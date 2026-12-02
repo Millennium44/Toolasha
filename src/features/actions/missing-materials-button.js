@@ -18,7 +18,6 @@ import {
 import {
     calculateMaterialRequirements,
     mergeMaterialsByItem,
-    calculateEnhancementMaterialRequirements,
     calculateEnhancementWholeAttempts,
     calculateQueuedMaterialsForAction,
     unclaimedBoughtCount,
@@ -47,8 +46,14 @@ import {
     getProtectFromLevelFromUI,
     getCurrentEnhancementLevel,
 } from './enhancement-display.js';
-import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
-import { getEnhancingParams } from '../../utils/enhancement-config.js';
+import {
+    isProtectionUnset,
+    resolveBestProtectionPlan,
+    describeBestProtectionPlan,
+    planRequirementLines,
+    summarizeBestProtectionPlan,
+} from './best-protection-plan.js';
+import { publishPlanBill, planBillKey, syncPlanSummaryBox, PLAN_BOX_ID } from './plan-summary-box.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { buildItemHash, parseItemHash } from '../../utils/item-hash.js';
 import { readAlchemyPanelSelection } from '../alchemy/alchemy-profit.js';
@@ -545,7 +550,10 @@ function processEnhancingPanel(panel) {
             const isOwnButton = mutations.every((m) => {
                 const nodes = [...m.addedNodes, ...m.removedNodes];
                 return (
-                    nodes.length > 0 && nodes.every((n) => n.id === 'mwi-missing-mats-button' || n.id === CONTROLS_ID)
+                    nodes.length > 0 &&
+                    nodes.every(
+                        (n) => n.id === 'mwi-missing-mats-button' || n.id === CONTROLS_ID || n.id === PLAN_BOX_ID
+                    )
                 );
             });
             if (isOwnButton) return;
@@ -615,6 +623,7 @@ function updateEnhancementButton(panel) {
 
     if (!config.getSetting('actions_missingMaterialsButton')) {
         panel.querySelector(`#${CONTROLS_ID}`)?.remove();
+        syncPlanSummaryBox(panel, null);
         return;
     }
 
@@ -622,6 +631,7 @@ function updateEnhancementButton(panel) {
     const itemHrid = panel.dataset.mwiItemHrid;
     if (!itemHrid) {
         panel.querySelector(`#${CONTROLS_ID}`)?.remove();
+        syncPlanSummaryBox(panel, null);
         return;
     }
 
@@ -631,6 +641,7 @@ function updateEnhancementButton(panel) {
     const targetLevel = getTargetLevelFromUI(panel);
     if (targetLevel === null || targetLevel <= startLevel) {
         panel.querySelector(`#${CONTROLS_ID}`)?.remove();
+        syncPlanSummaryBox(panel, null);
         return;
     }
 
@@ -639,26 +650,43 @@ function updateEnhancementButton(panel) {
     const protectFromLevel = getProtectFromLevelFromUI(panel);
     const repeatCount = getRepeatCountFromUI(panel);
 
-    // Auto-calculate optimal protection if user hasn't set one
+    // With no protection set, plan for the best one (setting on) or for none (setting off). The player's
+    // own slot and Protect From Level are never replaced.
     let resolvedProtectFrom = protectFromLevel;
     let resolvedProtectionItem = protectionItemHrid;
     let autoProtection = false;
-    if (protectFromLevel === 0) {
-        const enhancingConfig = getEnhancingParams();
-        const pathResult = calculateEnhancementPath(itemHrid, targetLevel, enhancingConfig);
-        if (pathResult?.optimalStrategy) {
-            resolvedProtectFrom = pathResult.optimalStrategy.protectFrom;
-            resolvedProtectionItem = pathResult.optimalStrategy.protectionItemHrid || protectionItemHrid;
+    let planNote = '';
+    let plan = null;
+    if (isProtectionUnset(protectionItemHrid, protectFromLevel)) {
+        plan = resolveBestProtectionPlan(itemHrid, targetLevel, { startLevel });
+        if (plan) {
+            resolvedProtectFrom = plan.protectFrom;
+            resolvedProtectionItem = plan.protectionItemHrid;
             autoProtection = true;
+            // Worked out once the bill is: a mirror route's note carries what is held
+            planNote = describeBestProtectionPlan(plan, !protectionItemHrid);
+        } else {
+            resolvedProtectFrom = 0;
         }
     }
+    const mirrorRoute = plan?.route === 'mirror';
 
     // The whole attempts the bill covers untouched: the repeat count, else the expected attempts rounded up
-    const computedAttempts =
-        repeatCount ?? calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, resolvedProtectFrom);
+    // A mirror route is several builds, not one run: it has no attempts figure to adjust
+    const computedAttempts = mirrorRoute
+        ? null
+        : (repeatCount ?? calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, resolvedProtectFrom));
 
     // Any change to the setup the numbers describe resets the player's adjustments
-    const key = [itemHrid, startLevel, targetLevel, resolvedProtectionItem, resolvedProtectFrom, repeatCount].join('|');
+    const key = [
+        itemHrid,
+        startLevel,
+        targetLevel,
+        resolvedProtectionItem,
+        resolvedProtectFrom,
+        mirrorRoute ? '' : repeatCount,
+        plan?.route || '',
+    ].join('|');
     let adjust = enhancementAdjustments.get(panel);
     if (!adjust || adjust.key !== key) {
         adjust = { key, attempts: null, copies: 1, computed: computedAttempts, render: null };
@@ -668,9 +696,10 @@ function updateEnhancementButton(panel) {
     // Controls outlive a refresh, so they read the current computed value and renderer from here
     adjust.computed = computedAttempts;
 
-    const strategyInfo = autoProtection
-        ? { protectFrom: resolvedProtectFrom, protectionItemHrid: resolvedProtectionItem }
-        : null;
+    const strategyInfo =
+        autoProtection && !mirrorRoute
+            ? { protectFrom: resolvedProtectFrom, protectionItemHrid: resolvedProtectionItem }
+            : null;
 
     const placeNode = (node) => {
         const itemRequirements = panel.querySelector('.SkillActionDetail_itemRequirements__3SPnA');
@@ -690,16 +719,36 @@ function updateEnhancementButton(panel) {
     const renderButton = () => {
         panel.querySelector('#mwi-missing-mats-button')?.remove();
         const attempts = adjust.attempts ?? repeatCount;
-        const missingMaterials = calculateEnhancementMaterialRequirements(
+        const missingMaterials = planRequirementLines(plan, {
             itemHrid,
             startLevel,
             targetLevel,
-            resolvedProtectionItem,
-            resolvedProtectFrom,
-            attempts,
-            RESERVATION_OWNER,
-            adjust.copies
-        );
+            protectionItemHrid: resolvedProtectionItem,
+            protectFrom: resolvedProtectFrom,
+            repeatCount: attempts,
+            ownerId: RESERVATION_OWNER,
+            copies: adjust.copies,
+        });
+        // The plan summary box shows the lines this bill buys, never its own count of them
+        if (plan) {
+            publishPlanBill(panel, {
+                key: planBillKey(itemHrid, startLevel, targetLevel, plan),
+                lines: missingMaterials,
+                copies: adjust.copies,
+            });
+        }
+        // A mirror route's note carries the steps and what is held, so it is worked out from this bill
+        const noteNow = mirrorRoute
+            ? describeBestProtectionPlan(
+                  plan,
+                  !protectionItemHrid,
+                  summarizeBestProtectionPlan(plan, undefined, {
+                      requirements: missingMaterials,
+                      copies: adjust.copies,
+                      ownerId: RESERVATION_OWNER,
+                  })
+              )
+            : planNote;
         const button = createEnhancementMissingMaterialsButton(
             missingMaterials,
             itemHrid,
@@ -710,7 +759,13 @@ function updateEnhancementButton(panel) {
             attempts,
             missingMaterials.length === 0,
             strategyInfo,
-            { copies: adjust.copies, adjustedAttempts: adjust.attempts !== null, computedAttempts: adjust.computed }
+            {
+                copies: adjust.copies,
+                adjustedAttempts: adjust.attempts !== null,
+                computedAttempts: adjust.computed,
+                planNote: noteNow,
+                plan,
+            }
         );
         const controls = panel.querySelector(`#${CONTROLS_ID}`);
         if (controls) {
@@ -718,6 +773,8 @@ function updateEnhancementButton(panel) {
         } else {
             placeNode(button);
         }
+        // The box sits right before the button it shares its bill with
+        syncPlanSummaryBox(panel, itemHrid);
     };
 
     adjust.render = renderButton;
@@ -850,16 +907,24 @@ function createEnhancementMissingMaterialsButton(
     strategyInfo,
     adjustment = {}
 ) {
-    const { copies = 1, adjustedAttempts = false, computedAttempts = null } = adjustment;
+    const { copies = 1, adjustedAttempts = false, computedAttempts = null, planNote = '', plan = null } = adjustment;
+    const mirrorRoute = plan?.route === 'mirror';
     const button = document.createElement('button');
     button.id = 'mwi-missing-mats-button';
     const notes = [];
-    if (repeatCount === null) {
+    if (planNote) notes.push(planNote);
+    if (mirrorRoute) {
+        notes.push(
+            'The mirror route builds several copies and joins them, so Repeat and Attempts do not apply; Copies does. What you hold counts toward each step.'
+        );
+    } else if (repeatCount === null) {
         notes.push(
             'Repeat is ∞: quantities cover the expected attempts to reach the target, rounded up to whole attempts.'
         );
     }
-    if (copies > 1) {
+    if (mirrorRoute) {
+        // Nothing more to say: the attempts figures are not part of this bill
+    } else if (copies > 1) {
         const perCopy = repeatCount ?? computedAttempts;
         notes.push(
             `Quantities are for ${perCopy ?? '?'} attempts × ${copies} copies (attempts are per copy); what you hold counts once.`
@@ -869,7 +934,8 @@ function createEnhancementMissingMaterialsButton(
     }
     const summary = describeMissingMaterials(missingMaterials, { note: notes.join('\n'), withTotal: true });
     button.textContent = summary.label;
-    button.title = summary.title;
+    // Nothing missing leaves the summary without a tooltip; a plan the player did not set still says what it assumed
+    button.title = summary.title || planNote;
     button.disabled = disabled;
     button.style.cssText = `
         width: 100%;
@@ -913,7 +979,8 @@ function createEnhancementMissingMaterialsButton(
                 protectFromLevel,
                 repeatCount,
                 strategyInfo,
-                copies
+                copies,
+                plan
             );
         });
     }
@@ -938,10 +1005,12 @@ async function handleEnhancementMissingMaterialsClick(
     protectFromLevel,
     repeatCount,
     strategyInfo,
-    copies = 1
+    copies = 1,
+    plan = null
 ) {
     // Store context for live updates (already resolved values)
     storedEnhancementContext = {
+        plan,
         itemHrid,
         startLevel,
         targetLevel,
@@ -960,16 +1029,16 @@ async function handleEnhancementMissingMaterialsClick(
     storedMaterialList = null;
 
     // Recalculate materials fresh (inventory may have changed since button was rendered)
-    const freshMaterials = calculateEnhancementMaterialRequirements(
+    const freshMaterials = planRequirementLines(plan, {
         itemHrid,
         startLevel,
         targetLevel,
         protectionItemHrid,
-        protectFromLevel,
+        protectFrom: protectFromLevel,
         repeatCount,
-        RESERVATION_OWNER,
-        copies
-    );
+        ownerId: RESERVATION_OWNER,
+        copies,
+    });
 
     // Open the marketplace, or the Tester shop, with a tab per material
     if (!(await openWhereBought(freshMaterials, strategyInfo))) return;
@@ -2269,16 +2338,16 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
     if (storedEnhancementContext) {
         // Enhancement mode
         const ctx = storedEnhancementContext;
-        updatedMaterials = calculateEnhancementMaterialRequirements(
-            ctx.itemHrid,
-            ctx.startLevel,
-            ctx.targetLevel,
-            ctx.protectionItemHrid,
-            ctx.protectFromLevel,
-            ctx.repeatCount,
-            RESERVATION_OWNER,
-            ctx.copies
-        );
+        updatedMaterials = planRequirementLines(ctx.plan || null, {
+            itemHrid: ctx.itemHrid,
+            startLevel: ctx.startLevel,
+            targetLevel: ctx.targetLevel,
+            protectionItemHrid: ctx.protectionItemHrid,
+            protectFrom: ctx.protectFromLevel,
+            repeatCount: ctx.repeatCount,
+            ownerId: RESERVATION_OWNER,
+            copies: ctx.copies,
+        });
     } else if (storedActionHrid && storedNumActions > 0) {
         // Production mode
         const ignoreQueue = config.getSetting('actions_missingMaterialsButton_ignoreQueue') || false;

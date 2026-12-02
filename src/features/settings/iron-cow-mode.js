@@ -113,6 +113,7 @@ export const IRON_COW_SETTINGS = new Set([
     // Missing materials marketplace button
     'actions_missingMaterialsButton',
     'actions_missingMaterialsButton_ignoreQueue',
+    'enhanceSim_planBestProtection',
     // Marketplace-screen and trading tools: they only act on the marketplace screen, on a buy or sell dialog,
     // or on your own listings, so a character with no marketplace has nothing for them to do
     'sellQueue',

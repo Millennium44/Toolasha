@@ -5,7 +5,8 @@
  *
  * Fills the enhancing panel's Repeat field with the number of enhance actions the run is
  * expected to take, from the item on the panel (its current level) to the panel's Target Level,
- * with the panel's own protection choice. The figure comes from the same Markov calculator and
+ * with the panel's own protection choice. With none set (an empty slot or a Protect From Level of 0) and
+ * the "plan for the best protection" setting on, it counts the best plan, as the Missing Mats bill does. The figure comes from the same Markov calculator and
  * the same character parameters the panel's calculator and the item tooltip use, so the three
  * agree.
  *
@@ -22,8 +23,17 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { calculateEnhancement, protectionKeepChance } from '../../utils/enhancement-calculator.js';
+import { calculateEnhancementWholeAttempts } from '../../utils/material-calculator.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { findActionInput } from '../../utils/action-panel-helper.js';
+import {
+    isProtectionUnset,
+    resolveBestProtectionPlan,
+    describeBestProtectionPlan,
+    planNextStep,
+    summarizeBestProtectionPlan,
+} from './best-protection-plan.js';
+import { publishedCopiesFor } from './plan-summary-box.js';
 import {
     getProtectionItemFromUI,
     getProtectFromLevelFromUI,
@@ -65,6 +75,52 @@ export function computeExpectedActions(panel, itemHrid) {
                 reason: "A Philosopher's Mirror in the protection slot changes the route; use the calculator's figures",
             };
         }
+        // No protection set and the setting on: the best plan, counted the way the Missing Mats bill counts it
+        // (the same whole attempts), so pressing E fills exactly what that bill plans for
+        if (isProtectionUnset(protectionItem, protectionItem ? getProtectFromLevelFromUI(panel) : 0)) {
+            const plan = resolveBestProtectionPlan(itemHrid, target, { startLevel: current });
+            if (plan?.route === 'mirror') {
+                // The attempts for the next copy to build (the first one held copies do not cover); with every
+                // copy held, the mirror combines left, one action per mirror
+                // The Copies the Missing Mats bill is for, so E, the box and the bill plan the same finished items
+                const copies = publishedCopiesFor(panel, itemHrid, current, target, plan);
+                const next = planNextStep(plan, undefined, copies);
+                const count = next.kind === 'build' ? next.attempts : next.mirrors;
+                if (!Number.isFinite(count) || count <= 0) {
+                    return { ok: false, reason: 'The calculator could not work out an expected count' };
+                }
+                const summary = summarizeBestProtectionPlan(plan, undefined, { copies });
+                return {
+                    ok: true,
+                    count: Math.max(1, count),
+                    expected: count,
+                    current,
+                    target: next.kind === 'build' ? next.level : target,
+                    headline:
+                        next.kind === 'build'
+                            ? `Expected ${count} actions to build the next +${next.level} copy`
+                            : `${count} mirror combines left to reach +${target}`,
+                    planNote: `${describeBestProtectionPlan(plan, !protectionItem, summary)}
+${summary.lines[summary.lines.length - 1]}${
+                        next.kind === 'build' ? `; set Target Level to +${next.level} to build it` : ''
+                    }`,
+                };
+            }
+            if (plan) {
+                const count = calculateEnhancementWholeAttempts(itemHrid, current, target, plan.protectFrom);
+                if (!Number.isFinite(count) || count <= 0) {
+                    return { ok: false, reason: 'The calculator could not work out an expected count' };
+                }
+                return {
+                    ok: true,
+                    count: Math.max(1, count),
+                    expected: count,
+                    current,
+                    target,
+                    planNote: describeBestProtectionPlan(plan, !protectionItem),
+                };
+            }
+        }
         // The panel's own calculator rule: no protection item means no protection, a Protect From Level
         // below 2 means never protect (even with an item), and a level above the target never fires.
         const protectFromInput = protectionItem ? getProtectFromLevelFromUI(panel) : 0;
@@ -105,7 +161,12 @@ export function computeExpectedActions(panel, itemHrid) {
 function paint(button, result) {
     if (result.ok) {
         button.disabled = false;
-        button.title = `Expected ${result.count} actions from +${result.current} to +${result.target}`;
+        button.title =
+            (result.headline || `Expected ${result.count} actions from +${result.current} to +${result.target}`) +
+            (result.planNote
+                ? `
+${result.planNote}`
+                : '');
         button.style.opacity = '1';
         button.style.cursor = 'pointer';
     } else {
