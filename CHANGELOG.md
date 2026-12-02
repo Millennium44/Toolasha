@@ -18,6 +18,10 @@ The enhancing Missing Mats button now shows what buying everything missing costs
 
 The overlay's Equipment Watch row priced your combat income up to four times per redraw; it now works it out once and reuses it until prices, items, gear or the run change, so its occasional 120 ms stalls drop to about 20 ms.
 
+### Foldable enhancing calculator
+
+Click Your Enhancing Stats or Costs by Enhancement Level to fold or unfold it, and the choice is remembered on this device. The costs table no longer has its own scroll box, so the mouse wheel scrolls the panel; the full-table view keeps its header in place.
+
 <!-- shipped in 3.96.0 -->
 
 ### Shorter marketplace nav buttons
