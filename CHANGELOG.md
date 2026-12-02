@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Enhancing plans for the best protection when none is set
 
-With the protection slot empty, Missing Mats now also buys the cheapest protection item for the best plan, and the E button fills the same protected count, so the two always agree. The hover names the item and level assumed; turn it off in Settings to plan without protection.
+With the protection slot empty, a plan box above Missing Mats shows the cheapest route, including a Philosopher's Mirror route from +0, and what it buys; Missing Mats buys exactly that and E fills the next copy's attempts. With your own protection set, the box compares your plan with the best one. Turn it off in Settings.
 
 <!-- shipped in 3.96.0 -->
 
