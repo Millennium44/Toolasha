@@ -1786,12 +1786,16 @@ export async function writeSyncGist(
                 if (repaired !== updated) {
                     answer = repaired;
                     const repairHistory = historyVersions(repaired.data);
-                    // The repair is the newest version, holding this write's manifest when it sits right on it.
-                    // Otherwise the repair's answer may describe another device's commit: it is not recorded as
-                    // this device's version (no ETag, so the next write lists the gist afresh)
-                    ownVersion = ownVersion && repairHistory?.[1] === version;
-                    if (ownVersion) version = repairHistory?.[0] ?? version;
-                    else unproven = true;
+                    // A repair that sits right on this write's commit is the gist's head, holding this write's
+                    // manifest: it is the version a restore of a push this write replaced is held to (the
+                    // restore refuses unless the head is still this device's write), whether or not the write
+                    // itself landed right on its base. Trusting its answer for the version record (ETag, held
+                    // upload) is a separate question: only when the write's own commit was provably its own.
+                    // Otherwise no ETag, so the next write lists the gist afresh
+                    const onThisWrite = typeof repairHistory?.[0] === 'string' && repairHistory[1] === version;
+                    ownVersion = ownVersion && onThisWrite;
+                    if (onThisWrite) version = repairHistory[0];
+                    if (!ownVersion) unproven = true;
                 }
                 if (ownVersion) rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
             }

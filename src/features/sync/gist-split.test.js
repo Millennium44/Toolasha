@@ -608,9 +608,9 @@ describe('races and damage', () => {
         expect(warn.mock.calls.some(([message]) => String(message).includes('went missing'))).toBe(true);
         warn.mockRestore();
         expect(written.versionFromWrite).toBe(false);
-        // The repair's answer is not claimed as this device's version: the version is the write's own commit,
-        // and no ETag, so the manager records nothing a later write could revalidate against
-        expect(written.version).toBe(gist.history[1]);
+        // The version is the repair, which sits on this write (what a restore is held to); its answer is not
+        // trusted as this device's record: no ETag, so the manager records nothing a later write revalidates
+        expect(written.version).toBe(gist.history[0]);
         expect(written.etag).toBeNull();
         // The repair put the parts back: the head reads whole
         expect((await readBack()).text).toBe(text);
