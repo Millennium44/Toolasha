@@ -395,7 +395,7 @@ describe('an automatic push of a large payload hands the page a frame as it goes
         await expect(sync.learnExternalKeysFromTextSliced('{"externalKeys":["x"')).resolves.toBe(false);
     });
 
-    test('a hidden tab is not yielded in, where throttled timers would hold the push for minutes', async () => {
+    test('a hidden tab waits on no frame or timer, which throttling would hold for minutes', async () => {
         storeState.stores = buildFixture(0.05);
         const hadDocument = 'document' in globalThis;
         globalThis.document = { visibilityState: 'hidden' };
@@ -406,6 +406,109 @@ describe('an automatic push of a large payload hands the page a frame as it goes
             await sync.registeredKeysDivergeSliced(text, sync.wholeKeyHashes(text));
             await sync.contentHashSliced(text);
             expect(yields.count).toBe(0);
+        } finally {
+            clock.mockRestore();
+            if (!hadDocument) delete globalThis.document;
+        }
+    });
+
+    /** Run `work` in a hidden document on the stepped clock; true when a task queued before it ran mid-run */
+    async function taskRanMidRun(work) {
+        const hadDocument = 'document' in globalThis;
+        globalThis.document = { visibilityState: 'hidden' };
+        let fired = false;
+        let sawMidRun = false;
+        let now = 0;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
+            if (fired) sawMidRun = true;
+            return (now += 1);
+        });
+        // Queued before the run starts, as another tab's write (or a read's commit) waits on the page's thread
+        setTimeout(() => {
+            fired = true;
+        }, 0);
+        try {
+            const result = await work();
+            return { sawMidRun, result };
+        } finally {
+            clock.mockRestore();
+            if (!hadDocument) delete globalThis.document;
+        }
+    }
+
+    test('a hidden tab still ends the task between slices, so a storage read before a merge can commit', async () => {
+        const local = buildFixture(0.05);
+        const remote = structuredClone(local);
+        remote.rerollSpending.r_0 = { changed: true };
+        const text = payloadText(local);
+        const remoteText = payloadText(remote);
+        const baseline = sync.wholeKeyHashes(text);
+        // Several runs: a task queued before the run must get the thread every time, not by luck
+        for (let run = 0; run < 20; run += 1) {
+            const { sawMidRun } = await taskRanMidRun(() => sync.mergeForUploadSliced(text, remoteText, baseline));
+            expect(sawMidRun).toBe(true);
+        }
+        expect((await taskRanMidRun(() => sync.addsToRemoteSliced(text, remoteText))).sawMidRun).toBe(true);
+        expect((await taskRanMidRun(() => sync.exchangeBaselineSliced(remoteText, text))).sawMidRun).toBe(true);
+    });
+
+    test('a hidden tab ends the task through the message port, not a timer the tab would throttle', async () => {
+        const local = buildFixture(0.05);
+        const text = payloadText(local);
+        const remoteText = payloadText({ ...local, rerollSpending: { r_new: { changed: true } } });
+        const hadDocument = 'document' in globalThis;
+        globalThis.document = { visibilityState: 'hidden' };
+        // Timers that never fire, as a throttled background tab's barely do; only the port can end a slice
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        let fired = false;
+        let sawMidRun = false;
+        let now = 0;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
+            if (fired) sawMidRun = true;
+            return (now += 1);
+        });
+        setImmediate(() => {
+            fired = true;
+        });
+        try {
+            await sync.mergeForUploadSliced(text, remoteText, sync.wholeKeyHashes(text));
+            expect(sawMidRun).toBe(true);
+        } finally {
+            clock.mockRestore();
+            vi.useRealTimers();
+            if (!hadDocument) delete globalThis.document;
+        }
+    });
+
+    test('a hidden run merges, compares and fingerprints exactly as the one-go versions do', async () => {
+        const local = buildFixture(0.05);
+        const remote = structuredClone(local);
+        remote.rerollSpending.r_0 = { changed: true };
+        remote.guildHistory.g_new = { only: 'remote' };
+        local.marketListings.l_new = { only: 'local' };
+        const text = payloadText(local);
+        const remoteText = payloadText(remote);
+        // The merge stamps the time it ran; everything else must match
+        const unstamped = (merged) => ({ ...merged, text: merged.text.replace(/"exportedAt":"[^"]*"/, '') });
+        for (const baseline of [sync.wholeKeyHashes(text), null]) {
+            const { result } = await taskRanMidRun(() => sync.mergeForUploadSliced(text, remoteText, baseline));
+            expect(unstamped(result)).toEqual(unstamped(sync.mergeForUpload(text, remoteText, baseline)));
+        }
+        const adds = await taskRanMidRun(() => sync.addsToRemoteSliced(text, remoteText));
+        expect(adds.result).toBe(sync.addsToRemote(text, remoteText));
+        const exchanged = await taskRanMidRun(() => sync.exchangeBaselineSliced(remoteText, text));
+        expect(exchanged.result).toEqual(sync.exchangeBaseline(remoteText, text));
+    });
+
+    test('a visible tab still hands the page its frames through the shared yield', async () => {
+        const text = payloadText(buildFixture(0.05));
+        const hadDocument = 'document' in globalThis;
+        globalThis.document = { visibilityState: 'visible' };
+        const clock = steppedClock();
+        try {
+            yields.count = 0;
+            await sync.mergeForUploadSliced(text, text, sync.wholeKeyHashes(text));
+            expect(yields.count).toBeGreaterThan(5);
         } finally {
             clock.mockRestore();
             if (!hadDocument) delete globalThis.document;

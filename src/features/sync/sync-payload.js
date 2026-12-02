@@ -867,6 +867,8 @@ const READ_BATCH = 50;
  * A clock for a long loop: each call answers at once until the slice has run `SLICE_BUDGET_MS`, then
  * yields to the browser and starts the next slice. A storage read in between counts toward the slice: one
  * that settled on a microtask (or deserialized a lot on the page's thread) did not let the page run.
+ * Every slice ends a task, hidden tab or not: a loop that starts inside a storage read's success callback
+ * keeps that read's transaction open until it does, and an open one holds every tab's writes to its store.
  * @returns {() => Promise<void>} Await once per item
  */
 function createSlicer() {
@@ -879,14 +881,54 @@ function createSlicer() {
 }
 
 /**
- * Hand the page a frame, unless it is hidden. A hidden tab paints nothing a frame could save, and its
- * timers are throttled to one a second or slower, so a pull yielding there would hold the restore — and every
- * write queued behind it — for minutes.
- * @returns {Promise<void>} Settles on the next frame, or at once in a hidden tab
+ * Hand the page a frame, or in a hidden tab end the task. A hidden tab paints nothing a frame could save, and
+ * its timers are throttled to one a second or slower, so a pull waiting on one there would hold the restore —
+ * and every write queued behind it — for minutes. It still ends the task: run as one unbroken chain of
+ * microtasks, a merge begun right after a storage read kept that read's transaction from committing, and
+ * every tab's writes to the store waited behind it (10-25 s stalls, about once an hour, from a hidden leader).
+ * @returns {Promise<void>} Settles on the next frame, or on the next task in a hidden tab
  */
 async function pageFrame() {
-    if (globalThis.document?.visibilityState === 'hidden') return;
+    if (globalThis.document?.visibilityState === 'hidden') {
+        await nextTask();
+        return;
+    }
     await yieldToBrowser();
+}
+
+/**
+ * Settle on the next task, through a message port: messages are not throttled in a background tab the way
+ * timers are. A timer races it, so a port that never delivers costs a throttled wait, not a hung sync. With no
+ * `MessageChannel` at all it settles at once, as a hidden tab's slice did before.
+ * @returns {Promise<void>} Settles on the next task
+ */
+function nextTask() {
+    if (typeof MessageChannel !== 'function') return Promise.resolve();
+    return new Promise((resolve) => {
+        let channel = null;
+        let settled = false;
+        let timer = null;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            // Closed, a port neither keeps a worker alive nor holds a handler
+            if (channel) {
+                channel.port1.onmessage = null;
+                channel.port1.close();
+                channel.port2.close();
+            }
+            resolve();
+        };
+        timer = setTimeout(done, 0);
+        try {
+            channel = new MessageChannel();
+            channel.port1.onmessage = done;
+            channel.port2.postMessage(null);
+        } catch {
+            // The timer still ends the wait
+        }
+    });
 }
 
 /** Below this, a payload is parsed in one go: the work is smaller than one look at the clock is worth */
