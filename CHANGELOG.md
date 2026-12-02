@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### What's New keeps your choices after a downgrade
+
+"New settings start turned off" no longer switches off a setting you had already changed, and briefly running an older build no longer makes the next update list weeks-old settings as new.
+
 ### Pro rates switch on enhance-to-sell Profit/h
 
 A small Y/P chip in the Profit/h header of enhanced order books, and on View All Enhancement Levels, switches the figures between your own enhancing stats and a top-end enhancer's bench at the same market prices. P is orange so pro figures are never mistaken for yours; hover the chip for what each bench means.
