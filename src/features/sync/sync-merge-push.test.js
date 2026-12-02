@@ -2526,6 +2526,22 @@ describe('an upload merge with the gist unchanged since this tab pushed', () => 
         expect(gist.writes).toBe(writes);
     });
 
+    test('a held copy that does not read back is let go, and the merge downloads instead', async () => {
+        const { a } = await aMergedB();
+        // Damaged in memory: it no longer matches its manifest's hash
+        syncManager.heldUpload = { ...syncManager.heldUpload, chunks: ['{"not":"what went up"}'] };
+        a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, 'a2'];
+        const merges = heldMerges();
+        await as(a, async () => {
+            const downloads = gist.downloads;
+            expect(await auto.push()).toEqual({ ok: true });
+            expect(gist.downloads).toBe(downloads + 1);
+        });
+        expect(heldMerges()).toBe(merges);
+        expect(gistStores().xpHistory.testHistory_c1).toEqual(['s1', 'a1', 'a2']);
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+    });
+
     test('a gist link change lets the held upload go, and the next merge downloads', async () => {
         const { a } = await aMergedB();
         syncManager._notifyLinkChange();

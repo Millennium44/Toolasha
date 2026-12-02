@@ -1609,8 +1609,18 @@ class SyncManager {
         if (!(await this._headIsOwnWrite(token, gistId, known))) return null;
         // Dropped or replaced while the head was asked
         if (this.heldUpload !== held) return null;
+        let unpacked;
+        try {
+            unpacked = await this._unpackPayload(held.manifest, held.chunks.join(''));
+        } catch (error) {
+            // Whatever is wrong with the held copy, a download says the same thing or does not: let it go and
+            // download, rather than stall every automatic push on it until a reload
+            console.warn('[Sync] The held upload could not be read back; downloading the gist instead:', error);
+            if (this.heldUpload === held) this._dropHeldUpload();
+            return null;
+        }
+        const { payload, payloadHash } = unpacked;
         traceSync('merge-held-copy');
-        const { payload, payloadHash } = await this._unpackPayload(held.manifest, held.chunks.join(''));
         return {
             // A copy, as each download parses its own: nothing a merge does reaches the next one's
             manifest: structuredClone(held.manifest),
