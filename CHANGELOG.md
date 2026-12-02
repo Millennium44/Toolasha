@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pro rates switch on enhance-to-sell Profit/h
+
+A small Y/P chip in the Profit/h header of enhanced order books, and on View All Enhancement Levels, switches the figures between your own enhancing stats and a top-end enhancer's bench at the same market prices. P is orange so pro figures are never mistaken for yours; hover the chip for what each bench means.
+
 ### Refined toggle stays in the nav row
 
 The ⇄ Refined / ⇄ Regular button could end up inside another script's badge in the marketplace nav row and vanish when that badge redrew, as it does after pressing All Levels. It now always sits before the game's Refresh button.
