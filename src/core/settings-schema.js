@@ -1581,6 +1581,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: "When the protection slot is empty or Protect From is 0, Missing Mats, the E button and a plan box under the costs use the cheapest route, including a Philosopher's Mirror route from +0, minus what you hold. With your own protection set, the box compares it with the best plan.",
+                needsPrices: true,
             },
             enhanceSim_autoProtectFrom: {
                 id: 'enhanceSim_autoProtectFrom',

@@ -84,7 +84,6 @@ const ESSENTIALS = [
     'market_refinedVersionToggle',
     'market_navShortLabels',
     'enhanceSim_expectedActionsButton',
-    'enhanceSim_planBestProtection',
     'actionQueue',
     // Tooltips that describe the item rather than price it
     'showConsumTips',
@@ -303,6 +302,7 @@ const MARKET_EXTRAS = [
     'alchemy_decomposeHistory',
     'alchemy_actionProtection',
     'actions_missingMaterialsButton',
+    'enhanceSim_planBestProtection',
     'actions_budgetCalculator',
     'actions_costSummary',
     'actionPanel_bestCraftingPlan',
