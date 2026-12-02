@@ -2572,6 +2572,8 @@ class SyncManager {
                     this.isConfigured() &&
                     this._token() === token &&
                     (await readBookkeeping(KEY_GIST_ID, null)) === linkedGistId,
+                // The exchange a pull weighs this device's changes against: tombstones stamped after it stay
+                lastExchangeAt: () => readBookkeeping(KEY_LAST_SYNCED_AT, null),
             };
             try {
                 if (record?.store === STORE && record?.key === KEY_EXTERNAL_KEYS)

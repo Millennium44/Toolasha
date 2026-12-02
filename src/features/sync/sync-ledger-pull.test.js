@@ -57,7 +57,7 @@ const storageMock = vi.hoisted(() => {
 vi.mock('../../core/storage.js', () => ({ default: storageMock }));
 vi.mock('../../core/settings-storage.js', () => ({ default: { reconcileKeyMigrationState: vi.fn(async () => {}) } }));
 vi.mock('../../utils/full-backup.js', () => ({
-    reconcileRepairedTombstones: async (_store, entries) => entries,
+    reconcileRepairedTombstones: async (_store, entries) => ({ entries, read: {} }),
     tombstoneCompanionKey: () => null,
     importEverything: async (payload, options) => {
         importedPayloads.push(payload);

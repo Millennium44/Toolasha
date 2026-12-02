@@ -61,6 +61,8 @@ const REFUSALS = {
     'stamps-only':
         'That record says when each setting last changed on this device. Replaced from the gist on its own it would ' +
         'make newer local settings look older than the gist\u2019s, so it is not replaced. Nothing was changed.',
+    'companion-changed':
+        "Another tab changed the record's list of deletions while the repair ran, so nothing was changed. Try again.",
     'tombstones-unreadable':
         'The list of what was deleted from that record could not be read, so nothing was changed. If Diagnostics ' +
         'lists that one as damaged too, repair it first, then this one.',
@@ -145,7 +147,8 @@ function refused(reason) {
  * @param {{store: string, key: string}} record - The damaged record
  * @param {{configured: boolean, busy: () => boolean, readGist: () => Promise<{payload: string}|null>}} deps -
  *   Whether sync is set up, whether a sync is running (asked again right before the write), and the gist
- *   download (refusing the other server's gist)
+ *   download (refusing the other server's gist); `lastExchangeAt` answers the last exchange's stamp, for the
+ *   tombstones a repair keeps
  * @returns {Promise<{ok: boolean, action?: 'replaced'|'deleted', reason?: string, message: string}>} What happened
  */
 export async function repairFromGist(record, deps) {
@@ -166,13 +169,22 @@ export async function repairFromGist(record, deps) {
     // for the ids the gist's copy holds dropped, as a pull drops them. Without the second, a session or archived
     // listing another device restored stays hidden here, and this device's next push carries its tombstone back up
     let companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
+    /** Tombstone keys written, and the stored value each was built from: re-checked in the write's transaction */
+    let expect = null;
     if (found.state === 'present') {
-        const reconciled = await reconcileRepairedTombstones(store, { [key]: found.value });
+        // A tombstone stamped after the last exchange is this device's own deletion, not yet pushed: the gist's copy
+        // still holding that id says nothing about it, so it is kept (see reconcileRepairedTombstones)
+        const keepAfter = await lastExchangeAt(deps);
+        const reconciled = await reconcileRepairedTombstones(store, { [key]: found.value }, { keepAfter });
         // Unreadable tombstones: writing them empty would bring back what this device deleted, and leaving them would
         // let the next push carry them up, so nothing is written
         if (reconciled === null) return refused('tombstones-unreadable');
-        for (const [companionKey, value] of Object.entries(reconciled)) {
-            if (companionKey !== key) companions = { ...companions, [companionKey]: value };
+        for (const [companionKey, value] of Object.entries(reconciled.entries)) {
+            if (companionKey === key) continue;
+            companions = { ...companions, [companionKey]: value };
+            if (Object.hasOwn(reconciled.read, companionKey)) {
+                expect = { ...(expect || {}), [companionKey]: reconciled.read[companionKey] };
+            }
         }
     }
     if (deps.busy()) return refused('busy');
@@ -194,7 +206,9 @@ export async function repairFromGist(record, deps) {
     // The record and what a pull writes beside it (a settings map's stamps, describing the values kept, empty when
     // the gist has none; the reconciled tombstones) commit in one transaction, only if the record is still damaged:
     // all land or none does, so the gist's values never sit beside this device's older stamps or tombstones
-    const outcome = await storage.putIfDamaged(key, store, found.value, companions);
+    const outcome = expect
+        ? await storage.putIfDamaged(key, store, found.value, companions, { expect })
+        : await storage.putIfDamaged(key, store, found.value, companions);
     if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
     announceRepaired({ [store]: [key, ...Object.keys(companions)] });
 
@@ -230,6 +244,21 @@ export async function repairFromGist(record, deps) {
         action: 'replaced',
         message: `Replaced ${key} with the gist's copy. Sync reads this device in full again on its next run.` + reload,
     };
+}
+
+/**
+ * When this device last exchanged with the gist, for keeping the tombstones it wrote since.
+ *
+ * The stamp is the exchanged payload's `exportedAt`, from the clock of whichever device wrote it. One that is
+ * missing, unreadable as a time, or ahead of this device's clock (a fast clock elsewhere would make this device's
+ * newer deletions look older) answers -Infinity: every tombstone is then kept, the mild side.
+ * @param {{lastExchangeAt?: () => Promise<*>}} deps - The repair's deps
+ * @returns {Promise<number>} Epoch ms, or -Infinity when not known
+ */
+async function lastExchangeAt(deps) {
+    const raw = typeof deps.lastExchangeAt === 'function' ? await deps.lastExchangeAt() : null;
+    const at = typeof raw === 'number' ? raw : Date.parse(String(raw ?? ''));
+    return Number.isFinite(at) && at <= Date.now() ? at : -Infinity;
 }
 
 /**

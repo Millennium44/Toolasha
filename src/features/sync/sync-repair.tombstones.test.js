@@ -44,10 +44,17 @@ vi.mock('../../core/storage.js', () => ({
                 : { found: false, value: null };
         },
         wasReadableThisSession: () => false,
-        putIfDamaged: async (key, store, value, companions) => {
+        putIfDamaged: async (key, store, value, companions, options) => {
             state.puts.push({ key, store, value, companions: structuredClone(companions) });
+            if (options !== undefined) state.puts.at(-1).options = structuredClone(options);
             if (state.failPut) return state.failPut;
             if (!state.damaged.has(id(store, key))) return { written: false, reason: 'readable' };
+            // As the real one does, in the write's own transaction: a companion changed since the caller read it
+            for (const [companionKey, was] of Object.entries(options?.expect || {})) {
+                if (JSON.stringify(state.stores[store]?.[companionKey]) !== JSON.stringify(was)) {
+                    return { written: false, reason: 'companion-changed' };
+                }
+            }
             // One transaction: the record and every companion land together
             Object.assign((state.stores[store] ||= {}), { [key]: value }, structuredClone(companions || {}));
             state.damaged.delete(id(store, key));
@@ -86,7 +93,15 @@ const gistOf = (stores, syncScope = 'settings') => ({
     payload: JSON.stringify({ formatVersion: 1, exportedAt: '2026-12-01T00:00:00.000Z', syncScope, stores }),
 });
 
-const deps = (remote) => ({ configured: true, busy: () => false, readGist: vi.fn(async () => remote) });
+/** The last exchange's `exportedAt`: after every tombstone seeded below unless a test says otherwise */
+const EXCHANGE_AT = 1700000001000;
+
+const deps = (remote, exchangedAt = new Date(EXCHANGE_AT).toISOString()) => ({
+    configured: true,
+    busy: () => false,
+    readGist: vi.fn(async () => remote),
+    lastExchangeAt: async () => exchangedAt,
+});
 
 const damage = (store, key, value = 'garbage') => {
     (state.stores[store] ||= {})[key] = value;
@@ -307,6 +322,89 @@ describe('archived market listings repaired from the gist', () => {
         expect(result).toMatchObject({ ok: false, reason: 'tombstones-unreadable' });
         expect(state.puts).toEqual([]);
         expect(state.stores).toEqual(before);
+    });
+});
+
+describe("this device's own deletions since the last exchange", () => {
+    /** Deleted here after the last exchange, in the write whose sessions blob was then damaged: never pushed */
+    const T2 = EXCHANGE_AT + 60_000;
+
+    test('a grave newer than the exchange stays, though the gist copy still holds the session', async () => {
+        damage('settings', SESSIONS);
+        // s1: deleted before the exchange and restored elsewhere since; s2: deleted here after the exchange
+        state.stores.settings[GRAVES] = { s1: 1700000000000, s2: T2, s3: 1700000000500 };
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        // s2 stays hidden (its grave stands); s1, whose grave predates the exchange, shows again
+        expect(state.stores.settings[GRAVES]).toEqual({ s2: T2, s3: 1700000000500 });
+
+        const payload = JSON.parse(await buildPayloadJSON('settings'));
+        expect(payload.stores.settings[GRAVES]).toEqual({ s2: T2, s3: 1700000000500 });
+    });
+
+    test('an archived listing deleted after the exchange keeps its stone', async () => {
+        seedArchive();
+        state.stores.marketListings[TOMBS][102] = { at: T2, fp: 'x', bulk: false };
+
+        await repairFromGist({ store: 'marketListings', key: CHUNK }, deps(archiveGist()));
+
+        expect(Object.keys(state.stores.marketListings[TOMBS]).sort()).toEqual(['102', '105', '107']);
+        expect(state.stores.marketListings[TOMBS][102]).toEqual({ at: T2, fp: 'x', bulk: false });
+    });
+
+    test('no exchange on record, or one stamped ahead of this clock: every grave stays', async () => {
+        for (const exchangedAt of [null, 'not a time', new Date(Date.now() + 3_600_000).toISOString()]) {
+            state.stores = { settings: {} };
+            state.damaged = new Set();
+            seedSessions();
+
+            const result = await repairFromGist(
+                { store: 'settings', key: SESSIONS },
+                deps(sessionsGist(), exchangedAt)
+            );
+
+            expect(result.ok).toBe(true);
+            expect(state.stores.settings[GRAVES]).toEqual({ s1: 1700000000000, s3: 1700000000500, s4: 1700000000900 });
+        }
+    });
+});
+
+describe('another tab writing the tombstones during the repair', () => {
+    test('a grave written between the read and the put is not overwritten; nothing is written', async () => {
+        seedSessions();
+        // The other tab's write lands right after the repair's own read of the tombstones
+        state.onTryGet = (key) => {
+            if (key !== GRAVES) return;
+            state.onTryGet = null;
+            queueMicrotask(() => {
+                state.stores.settings[GRAVES] = { ...state.stores.settings[GRAVES], s7: EXCHANGE_AT + 5 };
+            });
+        };
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result).toMatchObject({ ok: false, reason: 'companion-changed' });
+        expect(result.message).toMatch(/nothing was changed/i);
+        expect(state.stores.settings[GRAVES]).toEqual({
+            s1: 1700000000000,
+            s3: 1700000000500,
+            s4: 1700000000900,
+            s7: EXCHANGE_AT + 5,
+        });
+        expect(state.damaged.has(id('settings', SESSIONS))).toBe(true);
+        expect(state.latched).toEqual([]);
+    });
+
+    test('the put names the tombstones it was built from', async () => {
+        seedSessions();
+
+        await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(state.puts[0].options).toEqual({
+            expect: { [GRAVES]: { s1: 1700000000000, s3: 1700000000500, s4: 1700000000900 } },
+        });
     });
 });
 
