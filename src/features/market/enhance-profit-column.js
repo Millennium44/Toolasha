@@ -29,10 +29,12 @@ import { syncListingScroll, releaseListingScroll } from './market-mobile-layout.
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
+import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { pricesMoved } from '../../utils/price-change.js';
 import { enhancementRouteCandidates } from '../enhancement/tooltip-enhancement.js';
-import { getEnhancingParams } from '../../utils/enhancement-config.js';
+import { describeEnhancementSource, benchNote } from '../enhancement/enhancement-params-source.js';
+import { getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -41,6 +43,13 @@ import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/format
 import { GAME } from '../../utils/selectors.js';
 
 export const ENHANCE_PROFIT_SETTING = 'market_enhanceProfitPerHour';
+
+/**
+ * Which bench the figures use: 'yours' (getEnhancingParams) or 'pro' (getProRatesParams). A view
+ * switch for this browser only: the `toolasha_local_` prefix keeps it out of sync and backups.
+ */
+export const BENCH_STORAGE_KEY = 'toolasha_local_enhProfitBench';
+export const BENCH_CHIP_CLASS = 'mwi-enh-bench-chip';
 
 const HEADER_CLASS = 'mwi-enh-profit-header';
 const CELL_CLASS = 'mwi-enh-profit-cell';
@@ -141,9 +150,10 @@ export function pickRoute(candidates, price) {
  * The tooltip for one row.
  * @param {Object} route - The chosen route
  * @param {Object} result - {@link computeProfitPerHour}
+ * @param {string|null} [bench=null] - benchNote() text when the figures use the pro bench
  * @returns {string} Multi-line breakdown
  */
-export function describeRow(route, result) {
+export function describeRow(route, result, bench = null) {
     const lines = [
         `Revenue after tax: ${formatWithSeparator(Math.round(result.revenue))}`,
         `Expected cost from +0: ${formatWithSeparator(Math.round(route.totalCost))}`,
@@ -162,11 +172,16 @@ export function describeRow(route, result) {
     if (route.expectedXp > 0 && route.hours > 0) {
         lines.push(`Exp/h: ${formatKMB(route.expectedXp / route.hours, 2)}`);
     }
-    lines.push(
+    const routeNote =
         route.kind === 'mirror'
-            ? "Your enhancing stats; the Philosopher's Mirror route (best profit per hour at this price)"
-            : 'Your enhancing stats; best route at this price'
-    );
+            ? "the Philosopher's Mirror route (best profit per hour at this price)"
+            : 'best route at this price';
+    if (bench) {
+        lines.unshift(`Bench: ${bench}`);
+        lines.push(`Pro bench; ${routeNote}`);
+    } else {
+        lines.push(`Your enhancing stats; ${routeNote}`);
+    }
     return lines.join('\n');
 }
 
@@ -185,10 +200,60 @@ export function cellFigure(quote, price) {
     const { route, result } = picked;
     return {
         text: formatKMB(result.profitPerHour, 2),
-        title: describeRow(route, result),
+        title: describeRow(route, result, quote.benchNote || null),
         color: result.profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
         picked,
     };
+}
+
+/**
+ * The hover text of a Y/P chip: what the current bench is and what a click does.
+ * @param {'yours'|'pro'} bench - The bench in use
+ * @returns {string} Title text
+ */
+export function benchChipTitle(bench) {
+    if (bench === 'pro') {
+        const detail = describeEnhancementSource(getProRatesParams()).detail || '';
+        return `Pro: ${detail.replace(/^Pro rates:\s*/, '')} — a top-end enhancer's bench, not yours. Click for yours.`;
+    }
+    const detail = describeEnhancementSource(getEnhancingParams()).detail;
+    return `Yours: ${detail || 'your own enhancing stats'}. Click for Pro.`;
+}
+
+/**
+ * The small Y/P switch: Y for the player's own stats, P (filled, warning color) for the pro bench.
+ * @param {'yours'|'pro'} bench - The bench in use
+ * @param {Function} onFlip - Called when the chip is pressed (click, Enter or Space)
+ * @returns {HTMLElement} The chip
+ */
+export function buildBenchChip(bench, onFlip) {
+    const isPro = bench === 'pro';
+    const proColor = config.COLOR_TOOLTIP_WARNING || '#ffb020';
+    const chip = document.createElement('span');
+    chip.className = BENCH_CHIP_CLASS;
+    chip.setAttribute('role', 'button');
+    chip.setAttribute('tabindex', '0');
+    chip.dataset.bench = bench;
+    chip.textContent = isPro ? 'P' : 'Y';
+    chip.title = benchChipTitle(bench);
+    chip.style.cssText =
+        'cursor: pointer; margin-left: 4px; padding: 0 5px; border-radius: 8px; font-size: 0.8em; ' +
+        'font-weight: 700; user-select: none; ' +
+        (isPro
+            ? `background: ${proColor}; color: #14181f; border: 1px solid ${proColor};`
+            : 'background: rgba(255,255,255,0.10); color: inherit; border: 1px solid rgba(255,255,255,0.30);');
+    chip.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onFlip();
+    });
+    chip.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onFlip();
+    });
+    return chip;
 }
 
 class EnhanceProfitColumn {
@@ -204,6 +269,73 @@ class EnhanceProfitColumn {
         this._observedContainer = null;
         /** Price column index seen last time a table had rows */
         this.lastPriceIndex = -1;
+        /** 'yours' | 'pro': whose enhancing stats the figures use (this browser only) */
+        this.bench = 'yours';
+        this._benchLoad = null;
+        this._benchTouched = false;
+        this._benchListeners = new Set();
+    }
+
+    /**
+     * Read the saved bench once. A press made before the read lands wins over the saved value.
+     * @returns {Promise<void>} Settles when the saved choice has been applied
+     */
+    loadBench() {
+        if (this._benchLoad) return this._benchLoad;
+        this._benchLoad = (async () => {
+            try {
+                const saved = await storage.get(BENCH_STORAGE_KEY, 'settings', 'yours');
+                if (this._benchTouched || (saved !== 'pro' && saved !== 'yours') || saved === this.bench) return;
+                this.bench = saved;
+                this._benchChanged();
+            } catch (error) {
+                console.error('[EnhanceProfitColumn] Could not read the saved bench:', error);
+            }
+        })();
+        return this._benchLoad;
+    }
+
+    /**
+     * Switch the bench, save it and redraw every view that follows it.
+     * @param {'yours'|'pro'} next - The bench to use
+     */
+    setBench(next) {
+        if ((next !== 'pro' && next !== 'yours') || next === this.bench) return;
+        this.bench = next;
+        this._benchTouched = true;
+        this._persistBench(next);
+        this._benchChanged();
+    }
+
+    flipBench() {
+        this.setBench(this.bench === 'pro' ? 'yours' : 'pro');
+    }
+
+    async _persistBench(value) {
+        try {
+            await storage.set(BENCH_STORAGE_KEY, value, 'settings');
+        } catch (error) {
+            console.error('[EnhanceProfitColumn] Could not save the bench:', error);
+        }
+    }
+
+    _benchChanged() {
+        this.repaint();
+        this._benchListeners.forEach((listener) => listener(this.bench));
+    }
+
+    /**
+     * @param {Function} listener - Called with the new bench after it changes
+     * @returns {Function} Unsubscribe
+     */
+    onBenchChange(listener) {
+        this._benchListeners.add(listener);
+        return () => this._benchListeners.delete(listener);
+    }
+
+    /** @returns {Object} Enhancing parameters for the bench in use */
+    getBenchParams() {
+        return this.bench === 'pro' ? getProRatesParams() : getEnhancingParams();
     }
 
     /** Whether the column should be shown at all for this character. */
@@ -217,6 +349,7 @@ class EnhanceProfitColumn {
         if (this.isInitialized) return;
         if (!config.getSetting(ENHANCE_PROFIT_SETTING)) return;
         this.isInitialized = true;
+        this.loadBench();
 
         const bookHandler = (data) => {
             const books = data?.marketItemOrderBooks;
@@ -312,6 +445,9 @@ class EnhanceProfitColumn {
     paramsSignature(params) {
         return JSON.stringify([
             dataManager.getCurrentCharacterId?.() ?? null,
+            // The two benches can share every number below; the label and the choice tell them apart
+            this.bench,
+            params?.paramsSource ?? null,
             params?.enhancingLevel,
             params?.houseLevel,
             params?.toolBonus,
@@ -337,14 +473,18 @@ class EnhanceProfitColumn {
      * @returns {Object} {@link buildLevelCandidates} result
      */
     getQuote(itemHrid, level) {
-        const params = getEnhancingParams();
+        const params = this.getBenchParams();
         const signature = this.paramsSignature(params);
         const key = `${itemHrid}|${level}`;
         const held = this.quoteCache.get(key);
         if (held && held.signature === signature && Date.now() - held.at < QUOTE_TTL_MS) {
             return held.quote;
         }
-        const quote = buildLevelCandidates(itemHrid, level, params);
+        const quote = {
+            ...buildLevelCandidates(itemHrid, level, params),
+            bench: this.bench,
+            benchNote: this.bench === 'pro' ? benchNote(params) : null,
+        };
         this.quoteCache.set(key, { quote, signature, at: Date.now() });
         return quote;
     }
@@ -439,7 +579,7 @@ class EnhanceProfitColumn {
                   ])
               )
             : quote.reason;
-        const stamp = `${side}|${itemHrid}|${level}|${askSignature}|${routesSignature}`;
+        const stamp = `${this.bench}|${side}|${itemHrid}|${level}|${askSignature}|${routesSignature}`;
         const complete =
             table.getAttribute(STAMP_ATTR) === stamp &&
             theadRow.querySelectorAll(`.${HEADER_CLASS}`).length === 1 &&
@@ -460,9 +600,11 @@ class EnhanceProfitColumn {
         header.textContent = 'Profit/h';
         header.title =
             'Profit per hour of enhancing the base item to this level yourself and selling it at this ' +
-            `row's ${side === 'bid' ? 'bid' : 'ask'} (after tax), using your enhancing stats and the route ` +
-            'with the best profit per hour at that price';
+            `row's ${side === 'bid' ? 'bid' : 'ask'} (after tax), using ` +
+            (this.bench === 'pro' ? "a pro enhancer's bench, not your stats" : 'your enhancing stats') +
+            ' and the route with the best profit per hour at that price';
         header.style.whiteSpace = 'nowrap';
+        header.appendChild(buildBenchChip(this.bench, () => this.flipBench()));
         insertAt(theadRow, header, priceIndex >= 0 ? priceIndex + 1 : -1);
 
         let index = 0;
@@ -571,6 +713,8 @@ class EnhanceProfitColumn {
         this.clearDisplays();
         this.orderBooks.clear();
         this.quoteCache.clear();
+        this._benchLoad = null;
+        this._benchTouched = false;
         this.isInitialized = false;
     }
 

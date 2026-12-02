@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pro rates switch on enhance-to-sell Profit/h
+
+A small Y/P chip in the Profit/h header of enhanced order books, and on View All Enhancement Levels, switches the figures between your own enhancing stats and a top-end enhancer's bench at the same market prices. P is orange so pro figures are never mistaken for yours; hover the chip for what each bench means.
+
 ### Enhancing plans for the best protection when none is set
 
 With the protection slot empty, a plan box above Missing Mats shows the cheapest route, including a Philosopher's Mirror route from +0, and what it buys; Missing Mats buys exactly that and E fills the next copy's attempts. With your own protection set, the box compares your plan with the best one. Turn it off in Settings.
