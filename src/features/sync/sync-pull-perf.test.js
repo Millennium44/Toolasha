@@ -77,6 +77,7 @@ vi.mock('../../core/settings-storage.js', () => ({
 
 const imported = vi.hoisted(() => []);
 vi.mock('../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => entries,
     tombstoneCompanionKey: () => null,
     importEverything: async (payload) => {
         imported.push(payload);

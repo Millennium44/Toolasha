@@ -113,6 +113,7 @@ vi.mock('../../utils/toast.js', () => ({
 }));
 
 vi.mock('../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => entries,
     tombstoneCompanionKey: () => null,
     importEverything: async () => ({}),
     stripExcludedKeys: (_storeName, entries) => entries,

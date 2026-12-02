@@ -536,6 +536,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
     getEnhancingParams: () => ({}),
 }));
 vi.mock('../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => entries,
     tombstoneCompanionKey: () => null,
     exportEverythingJSON: async () => '{}',
     importEverything: async () => mocks.importResult,

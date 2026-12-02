@@ -24,7 +24,7 @@ import storage from '../../core/storage.js';
 import settingsStorage from '../../core/settings-storage.js';
 import { GistError } from './gist-client.js';
 import { readGistRecord, learnGistExternalKeys } from './sync-payload.js';
-import { latchKeysFor } from '../../utils/full-backup.js';
+import { latchKeysFor, reconcileRepairedTombstones } from '../../utils/full-backup.js';
 import { announceSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { KEY_EXTERNAL_KEYS, rewriteDamagedExternalKeys } from './sync-external-keys.js';
 
@@ -61,6 +61,9 @@ const REFUSALS = {
     'stamps-only':
         'That record says when each setting last changed on this device. Replaced from the gist on its own it would ' +
         'make newer local settings look older than the gist\u2019s, so it is not replaced. Nothing was changed.',
+    'tombstones-unreadable':
+        'The list of what was deleted from that record could not be read, so nothing was changed. If Diagnostics ' +
+        'lists that one as damaged too, repair it first, then this one.',
     'link-changed':
         'Sync was turned off, or its token or gist link changed, while the gist was downloading, so the download ' +
         'was not used. Nothing was changed.',
@@ -158,6 +161,20 @@ export async function repairFromGist(record, deps) {
 
     const found = await readGistRecord(download.text, store, key);
     if (found.state === 'refused') return refused(found.reason);
+
+    // What a pull writes beside the record: a settings map's stamps (from the gist), and this device's tombstones
+    // for the ids the gist's copy holds dropped, as a pull drops them. Without the second, a session or archived
+    // listing another device restored stays hidden here, and this device's next push carries its tombstone back up
+    let companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
+    if (found.state === 'present') {
+        const reconciled = await reconcileRepairedTombstones(store, { [key]: found.value });
+        // Unreadable tombstones: writing them empty would bring back what this device deleted, and leaving them would
+        // let the next push carry them up, so nothing is written
+        if (reconciled === null) return refused('tombstones-unreadable');
+        for (const [companionKey, value] of Object.entries(reconciled)) {
+            if (companionKey !== key) companions = { ...companions, [companionKey]: value };
+        }
+    }
     if (deps.busy()) return refused('busy');
     if (deps.stillLinked && !(await deps.stillLinked())) return refused('link-changed');
 
@@ -174,10 +191,9 @@ export async function repairFromGist(record, deps) {
         };
     }
 
-    // The record and what a pull writes beside it (a settings map's stamps, describing the values kept; empty when
-    // the gist has none) commit in one transaction, only if the record is still damaged: both land or neither does,
-    // so the gist's values never sit beside this device's older stamps
-    const companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
+    // The record and what a pull writes beside it (a settings map's stamps, describing the values kept, empty when
+    // the gist has none; the reconciled tombstones) commit in one transaction, only if the record is still damaged:
+    // all land or none does, so the gist's values never sit beside this device's older stamps or tombstones
     const outcome = await storage.putIfDamaged(key, store, found.value, companions);
     if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
     announceRepaired({ [store]: [key, ...Object.keys(companions)] });

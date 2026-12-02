@@ -1,0 +1,313 @@
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+/**
+ * A gist repair reconciles the repaired record's tombstones as a pull does (issue #1177).
+ *
+ * Unlike `sync-repair.test.js`, `utils/full-backup.js` is real here: the reconcile, its companion rules and the
+ * latch are the ones a pull uses. The storage fake answers `putIfDamaged` as one transaction (the real one is tested
+ * against a fake IndexedDB in `core/storage-damaged-record.test.js`). Payloads are the real `{formatVersion,
+ * exportedAt, stores}` shape; the keys are the real scoped ones: `enhancementTracker_sessions_<charId>` beside
+ * `enhancementTracker_sessionTombstones_<charId>` (`{id: removedAt}`), and `marketListingArchiveRec_<charId>_<YYYY-MM>`
+ * (an array of listings with numeric ids) beside `marketListingArchiveRecTomb_<charId>` (`{id: {at}}`).
+ */
+
+const state = vi.hoisted(() => ({
+    stores: {},
+    damaged: new Set(),
+    unreadable: new Set(),
+    puts: [],
+    latched: [],
+    failPut: null,
+}));
+
+const id = (store, key) => `${store}:${key}`;
+
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        ready: Promise.resolve(),
+        damagedRecords: () =>
+            [...state.damaged].map((entry) => {
+                const [store, ...rest] = entry.split(':');
+                return { store, key: rest.join(':'), error: 'NotReadableError', at: 1, writtenBytes: null };
+            }),
+        async getAllChecked(name) {
+            return { ok: true, rows: structuredClone(state.stores[name] || {}) };
+        },
+        listStores: async () => Object.keys(state.stores),
+        tryGet: async (key, store) => {
+            if (state.damaged.has(id(store, key)) || state.unreadable.has(id(store, key))) return null;
+            const rows = state.stores[store] || {};
+            return Object.hasOwn(rows, key)
+                ? { found: true, value: structuredClone(rows[key]) }
+                : { found: false, value: null };
+        },
+        wasReadableThisSession: () => false,
+        putIfDamaged: async (key, store, value, companions) => {
+            state.puts.push({ key, store, value, companions: structuredClone(companions) });
+            if (state.failPut) return state.failPut;
+            if (!state.damaged.has(id(store, key))) return { written: false, reason: 'readable' };
+            // One transaction: the record and every companion land together
+            Object.assign((state.stores[store] ||= {}), { [key]: value }, structuredClone(companions || {}));
+            state.damaged.delete(id(store, key));
+            return { written: true };
+        },
+        deleteIfDamaged: async () => ({ deleted: false, reason: 'readable' }),
+        finishRestore: (written) => {
+            state.latched.push(written);
+        },
+        beginRestore: async () => {},
+        endRestore: async () => {},
+    },
+}));
+
+vi.mock('../../core/settings-storage.js', () => ({
+    default: { reconcileKeyMigrationState: async () => {} },
+}));
+
+const { onSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
+const { _resetExternalKeys } = await import('./sync-external-keys.js');
+const { buildPayloadJSON } = await import('./sync-payload.js');
+const { repairFromGist } = await import('./sync-repair.js');
+
+const SESSIONS = 'enhancementTracker_sessions_12345';
+const GRAVES = 'enhancementTracker_sessionTombstones_12345';
+const OTHER_GRAVES = 'enhancementTracker_sessionTombstones_67890';
+const CHUNK = 'marketListingArchiveRec_12345_2026-11';
+const TOMBS = 'marketListingArchiveRecTomb_12345';
+const OTHER_TOMBS = 'marketListingArchiveRecTomb_67890';
+
+const session = (startTime) => ({ startTime, totalAttempts: 3, itemHrid: '/items/holy_sword' });
+const listing = (listingId, extra = {}) => ({ id: listingId, itemHrid: '/items/holy_sword', price: 1000, ...extra });
+
+/** A downloaded gist: the real payload shape */
+const gistOf = (stores, syncScope = 'settings') => ({
+    payload: JSON.stringify({ formatVersion: 1, exportedAt: '2026-12-01T00:00:00.000Z', syncScope, stores }),
+});
+
+const deps = (remote) => ({ configured: true, busy: () => false, readGist: vi.fn(async () => remote) });
+
+const damage = (store, key, value = 'garbage') => {
+    (state.stores[store] ||= {})[key] = value;
+    state.damaged.add(id(store, key));
+};
+
+/** This device: s1 and s3 deleted here (s1 later restored on another device), another character's graves beside */
+function seedSessions() {
+    damage('settings', SESSIONS);
+    state.stores.settings[GRAVES] = { s1: 1700000000000, s3: 1700000000500, s4: 1700000000900 };
+    state.stores.settings[OTHER_GRAVES] = { s1: 1700000000000, s2: 1700000000100 };
+}
+
+/** The gist: s1 restored by another device, s2 kept; s3 and s4 not held, so still deleted */
+const sessionsGist = () =>
+    gistOf({
+        settings: {
+            [SESSIONS]: { s1: session(1), s2: session(2) },
+            // The gist's own graves never come down with a repair: only the one record is taken
+            [GRAVES]: { s9: 1700000000000 },
+        },
+    });
+
+/** This device: listings 101 and 105 deleted here (101 later restored elsewhere), another character's beside */
+function seedArchive() {
+    state.stores.marketListings = {};
+    damage('marketListings', CHUNK);
+    state.stores.marketListings[TOMBS] = {
+        101: { at: 1700000000000 },
+        105: { at: 1700000000200 },
+        107: { at: 1700000000300, bulk: true },
+    };
+    state.stores.marketListings[OTHER_TOMBS] = { 101: { at: 1700000000000 } };
+}
+
+/** The gist's chunk: 101 restored (held twice, as two devices' copies can leave it), 102 and 103 kept */
+const archiveGist = () =>
+    gistOf(
+        {
+            settings: {},
+            marketListings: {
+                [CHUNK]: [listing(101), listing(101, { price: 1200 }), listing(102), listing(103)],
+            },
+        },
+        'everything'
+    );
+
+let offs = [];
+
+beforeEach(() => {
+    state.stores = { settings: {} };
+    state.damaged = new Set();
+    state.unreadable = new Set();
+    state.puts = [];
+    state.latched = [];
+    state.failPut = null;
+    _resetExternalKeys();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    offs = [];
+});
+
+afterEach(() => {
+    for (const off of offs) off();
+    vi.restoreAllMocks();
+});
+
+describe('enhancement sessions repaired from the gist', () => {
+    test('a session the gist restored loses its tombstone here; the others keep theirs', async () => {
+        seedSessions();
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        expect(state.stores.settings[SESSIONS]).toEqual({ s1: session(1), s2: session(2) });
+        // s1 shows again; s3 and s4, which the gist's copy does not hold, stay deleted
+        expect(state.stores.settings[GRAVES]).toEqual({ s3: 1700000000500, s4: 1700000000900 });
+        // Another character's tombstones are not this record's
+        expect(state.stores.settings[OTHER_GRAVES]).toEqual({ s1: 1700000000000, s2: 1700000000100 });
+        // One write: the record and its tombstones together
+        expect(state.puts).toHaveLength(1);
+        expect(state.puts[0].companions).toEqual({ [GRAVES]: { s3: 1700000000500, s4: 1700000000900 } });
+    });
+
+    test('the next push carries no tombstone for the restored session', async () => {
+        seedSessions();
+        await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        const payload = JSON.parse(await buildPayloadJSON('settings'));
+
+        expect(payload.stores.settings[GRAVES]).toEqual({ s3: 1700000000500, s4: 1700000000900 });
+        expect(payload.stores.settings[SESSIONS]).toEqual({ s1: session(1), s2: session(2) });
+    });
+
+    test('the tombstones are latched and announced with the record, as a pull does', async () => {
+        seedSessions();
+        const heard = [];
+        offs.push(onSyncPullApplied((written) => heard.push(written)));
+
+        await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(state.latched).toHaveLength(1);
+        expect([...state.latched[0].get('settings')].sort()).toEqual([GRAVES, SESSIONS].sort());
+        expect(heard).toEqual([{ settings: [SESSIONS, GRAVES] }]);
+    });
+
+    test('with no tombstones stored here, none are written', async () => {
+        damage('settings', SESSIONS);
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result.ok).toBe(true);
+        expect(state.puts[0].companions).toEqual({});
+        expect(Object.hasOwn(state.stores.settings, GRAVES)).toBe(false);
+    });
+
+    test('tombstones that cannot be read: nothing is written, the record stays damaged and unlatched', async () => {
+        seedSessions();
+        state.unreadable.add(id('settings', GRAVES));
+        const before = structuredClone(state.stores);
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result).toMatchObject({ ok: false, reason: 'tombstones-unreadable' });
+        expect(result.message).toMatch(/nothing was changed/i);
+        expect(state.puts).toEqual([]);
+        expect(state.latched).toEqual([]);
+        expect(state.stores).toEqual(before);
+        expect(state.damaged.has(id('settings', SESSIONS))).toBe(true);
+    });
+
+    test('a write that fails leaves the record and its tombstones as they were', async () => {
+        seedSessions();
+        state.failPut = { written: false, reason: 'aborted' };
+        const before = structuredClone(state.stores);
+        const heard = [];
+        offs.push(onSyncPullApplied((written) => heard.push(written)));
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result.ok).toBe(false);
+        expect(state.stores).toEqual(before);
+        expect(state.stores.settings[GRAVES]).toEqual({ s1: 1700000000000, s3: 1700000000500, s4: 1700000000900 });
+        expect(state.latched).toEqual([]);
+        expect(heard).toEqual([]);
+    });
+
+    test('a sync that starts while the tombstones are read writes nothing', async () => {
+        seedSessions();
+        let calls = 0;
+        // Idle for the download, busy at the check after the tombstone read
+        const busy = () => ++calls > 1;
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, { ...deps(sessionsGist()), busy });
+
+        expect(result).toMatchObject({ ok: false, reason: 'busy' });
+        expect(state.puts).toEqual([]);
+    });
+});
+
+describe('archived market listings repaired from the gist', () => {
+    test('a listing the gist restored loses its tombstone; the others keep theirs', async () => {
+        seedArchive();
+
+        const result = await repairFromGist({ store: 'marketListings', key: CHUNK }, deps(archiveGist()));
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        expect(state.stores.marketListings[CHUNK].map((row) => row.id)).toEqual([101, 101, 102, 103]);
+        expect(state.stores.marketListings[TOMBS]).toEqual({
+            105: { at: 1700000000200 },
+            107: { at: 1700000000300, bulk: true },
+        });
+        expect(state.stores.marketListings[OTHER_TOMBS]).toEqual({ 101: { at: 1700000000000 } });
+        expect(Object.keys(state.puts[0].companions)).toEqual([TOMBS]);
+        expect([...state.latched[0].get('marketListings')].sort()).toEqual([CHUNK, TOMBS].sort());
+    });
+
+    test('the next push carries no tombstone for the restored listing', async () => {
+        seedArchive();
+        await repairFromGist({ store: 'marketListings', key: CHUNK }, deps(archiveGist()));
+
+        const payload = JSON.parse(await buildPayloadJSON('everything'));
+
+        expect(Object.keys(payload.stores.marketListings[TOMBS]).sort()).toEqual(['105', '107']);
+    });
+
+    test('tombstones that cannot be read: nothing is written', async () => {
+        seedArchive();
+        state.unreadable.add(id('marketListings', TOMBS));
+        const before = structuredClone(state.stores);
+
+        const result = await repairFromGist({ store: 'marketListings', key: CHUNK }, deps(archiveGist()));
+
+        expect(result).toMatchObject({ ok: false, reason: 'tombstones-unreadable' });
+        expect(state.puts).toEqual([]);
+        expect(state.stores).toEqual(before);
+    });
+});
+
+describe('records without tombstones', () => {
+    test('a record of no tombstone pair is written exactly as before, with no companions', async () => {
+        damage('settings', 'toolasha_collapsedGroups');
+        // A tombstones-looking key that is not this record's companion stays out of it
+        state.stores.settings[GRAVES] = { s1: 1700000000000 };
+        const remote = gistOf({ settings: { toolasha_collapsedGroups: { market: true } } });
+
+        const result = await repairFromGist({ store: 'settings', key: 'toolasha_collapsedGroups' }, deps(remote));
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        expect(state.puts).toEqual([
+            { key: 'toolasha_collapsedGroups', store: 'settings', value: { market: true }, companions: {} },
+        ]);
+        expect(state.stores.settings[GRAVES]).toEqual({ s1: 1700000000000 });
+    });
+
+    test('a damaged tombstones record itself is replaced from the gist without reconciling anything', async () => {
+        damage('settings', GRAVES);
+        state.stores.settings[SESSIONS] = { s1: session(1) };
+        const remote = gistOf({ settings: { [GRAVES]: { s1: 1700000000000 } } });
+
+        const result = await repairFromGist({ store: 'settings', key: GRAVES }, deps(remote));
+
+        expect(result.ok).toBe(true);
+        expect(state.puts).toEqual([{ key: GRAVES, store: 'settings', value: { s1: 1700000000000 }, companions: {} }]);
+    });
+});

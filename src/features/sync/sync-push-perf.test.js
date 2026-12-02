@@ -52,6 +52,7 @@ vi.mock('../../core/settings-storage.js', () => ({
 }));
 
 vi.mock('../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => entries,
     tombstoneCompanionKey: () => null,
     importEverything: async () => ({}),
     stripExcludedKeys: (storeName, entries) => entries,
