@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
     current: 0,
     target: 16,
     writes: [],
+    compare: null,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -78,6 +79,7 @@ vi.mock('./enhancement-display.js', () => ({
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     calculateEnhancementPath: () => state.path,
     getCheapestProtectionPrice: () => ({ price: null, itemHrid: null }),
+    compareProtectionCosts: () => state.compare,
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({
     getEnhancingParams: () => ({
@@ -238,6 +240,7 @@ beforeEach(() => {
     state.current = 0;
     state.target = 16;
     state.writes = [];
+    state.compare = null;
 });
 
 afterEach(() => {
@@ -606,5 +609,128 @@ describe('through the buttons and the box', () => {
         syncExpectedActionsButton(panel, REFINED);
         expect(boxText()).toContain('Best plan: protect from +5');
         expect(mmButton().title ?? '').not.toContain("Philosopher's Mirror ×");
+    });
+});
+
+describe("the compare line, when the player's own protection is set", () => {
+    const GRIFFIN = '/items/griffin_bulwark_15';
+    const cost = (extra = {}) => ({ cost: 1.1e9, unpriced: false, estimated: false, ...extra });
+    const best = (extra = {}) => ({
+        cost: 1.06e9,
+        kind: 'mirror',
+        protectFrom: 0,
+        protectionItemHrid: null,
+        unpriced: false,
+        estimated: false,
+        ...extra,
+    });
+
+    beforeEach(() => {
+        state.items[GRIFFIN] = { name: 'Griffin Bulwark +15', isTradable: true };
+        state.protItem = GRIFFIN;
+        state.protFrom = 2;
+        state.compare = { own: cost(), best: best() };
+    });
+
+    test('a dearer own plan shows one line with both figures and the saving, no Buys or Next lines', async () => {
+        mountPanel();
+        await openMissingMats();
+        const box = document.getElementById(PLAN_BOX_ID);
+        expect(box.nextElementSibling).toBe(mmButton());
+        expect(box.children).toHaveLength(1);
+        expect(boxText()).toBe(
+            'Your plan: prot from +2 with Griffin Bulwark +15 ≈ 1.10B · Best: mirror route ≈ 1.06B (saves ≈ 40.00M)'
+        );
+        expect(boxText()).not.toContain('Buys');
+        expect(boxText()).not.toContain('Next');
+    });
+
+    test('Missing Mats and E keep following the own setting', async () => {
+        mountPanel();
+        await openMissingMats();
+        syncExpectedActionsButton(panel, REFINED);
+        const e = panel.querySelector(`.${EXPECTED_ACTIONS_BUTTON_CLASS}`);
+        expect(e.title).not.toContain('Assumes');
+        expect(mmButton().title ?? '').not.toContain("Philosopher's Mirror");
+    });
+
+    test('hidden when the own plan costs the same or less', async () => {
+        mountPanel();
+        addStandInButton();
+        state.compare = { own: cost({ cost: 1.06e9 }), best: best() };
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toBeNull();
+        state.compare = { own: cost({ cost: 0.9e9 }), best: best() };
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toBeNull();
+    });
+
+    test('hidden when the best plan is the own plan', () => {
+        mountPanel();
+        addStandInButton();
+        state.compare = {
+            own: cost(),
+            best: best({ kind: 'single', protectFrom: 2, protectionItemHrid: GRIFFIN, cost: 1.1e9 }),
+        };
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toBeNull();
+    });
+
+    test("hidden when the slot holds a Philosopher's Mirror", () => {
+        mountPanel();
+        addStandInButton();
+        state.protItem = MIRROR;
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toBeNull();
+    });
+
+    test('hidden when Protect From is below 2, and with the setting off', () => {
+        mountPanel();
+        addStandInButton();
+        state.protFrom = 1;
+        syncPlanSummaryBox(panel, REFINED);
+        // 1 means never protect (the player's own choice): no compare line either
+        expect(boxText()).toBeNull();
+        state.protFrom = 2;
+        state.settings[SETTING] = false;
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toBeNull();
+    });
+
+    test('a partial best figure never claims a saving', () => {
+        mountPanel();
+        addStandInButton();
+        state.compare = { own: cost(), best: best({ estimated: true }) };
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toContain('Best: mirror route (prices missing)');
+        expect(boxText()).not.toContain('saves');
+    });
+
+    test('a partial own figure is a floor with a warning, and claims no saving either', () => {
+        mountPanel();
+        addStandInButton();
+        state.compare = { own: cost({ unpriced: true }), best: best() };
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toContain('≥ 1.10B ⚠');
+        expect(boxText()).toContain('(prices missing)');
+        expect(boxText()).not.toContain('saves');
+    });
+
+    test('an own protection nobody prices has no figure at all', () => {
+        mountPanel();
+        addStandInButton();
+        state.compare = { own: { cost: null, unpriced: true, estimated: false }, best: best() };
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toContain('Your plan: prot from +2 with Griffin Bulwark +15 (prices missing)');
+    });
+
+    test('the line goes when the player empties the slot, and the plan box comes back', () => {
+        mountPanel();
+        addStandInButton();
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toContain('Your plan');
+        state.protItem = null;
+        syncPlanSummaryBox(panel, REFINED);
+        expect(boxText()).toContain('Mirror route');
     });
 });

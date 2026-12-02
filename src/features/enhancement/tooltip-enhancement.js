@@ -394,6 +394,112 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
 }
 
 /**
+ * What a player's own protection choice costs against the best plan, on one cost model: the protect-from sweep
+ * the tooltip's strategies come from, priced at the ask (or the context's side), the base item included
+ * when the run starts at +0 (an item already enhanced is held, so a run from a higher level pays no base).
+ *
+ * The best plan is the cheapest sweep row (any protect-from level, the cheapest protection item, or none) and,
+ * from +0, the Philosopher's Mirror route when the path chose one. A figure is flagged `unpriced` when an input
+ * it needs has no price and `estimated` when a priced input is itself a lower bound; neither is ever shown as a
+ * whole price.
+ *
+ * @param {string} itemHrid - Item being enhanced
+ * @param {number} targetLevel - Target level (1-20)
+ * @param {Object} config - Enhancement configuration from enhancement-config.js
+ * @param {{startLevel?: number, protectFrom: number, protectionItemHrid: string}} own - The player's choice
+ * @param {{priceContext?: 'profit'|'networth'|'ask'}} [options] - Pricing side
+ * @returns {{own: {cost: number|null, unpriced: boolean, estimated: boolean},
+ *   best: {cost: number|null, kind: 'mirror'|'single', protectFrom: number, protectionItemHrid: string|null,
+ *   unpriced: boolean, estimated: boolean}}|null} null when the item cannot be costed
+ */
+export function compareProtectionCosts(
+    itemHrid,
+    targetLevel,
+    config,
+    { startLevel = 0, protectFrom, protectionItemHrid },
+    { priceContext = 'profit' } = {}
+) {
+    const gameData = dataManager.getInitClientData();
+    const itemDetails = gameData?.itemDetailMap?.[itemHrid];
+    if (!itemDetails?.enhancementCosts?.length || !(targetLevel >= 1) || targetLevel <= startLevel) return null;
+
+    const prices = priceEnhancementInputs(itemHrid, itemDetails, priceContext);
+    const ownPick =
+        protectionItemHrid === itemHrid
+            ? priceBase(itemHrid, pricingOf(priceContext))
+            : priceGuarded(protectionItemHrid, pricingOf(priceContext));
+    const ownPrice = ownPick.price || 0;
+    const options = [...prices.protectionOptions];
+    if (ownPrice > 0 && !options.some((option) => option.itemHrid === protectionItemHrid)) {
+        options.push({ itemHrid: protectionItemHrid, price: ownPrice });
+    }
+
+    const { rows } = sweepProtectFrom({
+        chain: {
+            enhancingLevel: config.enhancingLevel,
+            toolBonus: config.toolBonus || 0,
+            speedBonus: config.speedBonus || 0,
+            itemLevel: itemDetails.itemLevel || 1,
+            blessedTea: config.teas.blessed,
+            guzzlingBonus: config.guzzlingBonus,
+            blessedTeaBonus: config.blessedTeaBonus,
+            conservation: protectionKeepChance(config.conservation, null),
+        },
+        targetLevel,
+        startLevel,
+        materialCostPerAttempt: prices.materialCostPerAttempt,
+        fixedCost: startLevel > 0 ? 0 : prices.baseCost,
+        protectionOptions: options,
+    });
+    if (rows.length === 0) return null;
+
+    // Inputs every route needs: an unpriced one makes every figure a floor, a partial one an estimate
+    const commonUnpriced = Boolean(prices.pricesPartial);
+    const commonEstimated = Boolean(prices.basePartial || prices.materialsPartial);
+
+    const effective = protectFrom >= 2 && protectFrom <= targetLevel ? protectFrom : 0;
+    const ownRow = rows.find((row) =>
+        effective === 0 ? row.protectFrom === 0 : row.protectFrom === effective && row.itemHrid === protectionItemHrid
+    );
+    const ownUsesProtection = effective > 0 && (ownRow?.protections || 0) > 0;
+    const ownResult = {
+        cost: ownRow ? ownRow.expectedCost : null,
+        unpriced: commonUnpriced || !ownRow || (effective > 0 && !(ownPrice > 0)),
+        estimated: commonEstimated || (ownUsesProtection && Boolean(ownPick.partial)),
+    };
+
+    // Rows are priced with the cheapest option and the player's own; the player's pricier item is not "best"
+    const cheapestOptionHrids = new Set(prices.protectionOptions.map((option) => option.itemHrid));
+    const candidates = rows.filter((row) => row.protectFrom === 0 || cheapestOptionHrids.has(row.itemHrid));
+    let bestRow = candidates[0];
+    for (const row of candidates) if (row.expectedCost < bestRow.expectedCost) bestRow = row;
+    let best = {
+        cost: bestRow.expectedCost,
+        kind: 'single',
+        protectFrom: bestRow.protectFrom,
+        protectionItemHrid: bestRow.protectFrom > 0 ? bestRow.itemHrid : null,
+        unpriced: commonUnpriced,
+        estimated: commonEstimated || (bestRow.protections > 0 && prices.protectionPartial),
+    };
+
+    if (startLevel === 0) {
+        const path = calculateEnhancementPath(itemHrid, targetLevel, config, { priceContext });
+        const strategy = path?.optimalStrategy;
+        if (strategy?.usedMirror && strategy.totalCost < best.cost) {
+            best = {
+                cost: strategy.totalCost,
+                kind: 'mirror',
+                protectFrom: 0,
+                protectionItemHrid: null,
+                unpriced: Boolean(path.pricesPartial),
+                estimated: Boolean(path.inputsPartial),
+            };
+        }
+    }
+    return { own: ownResult, best };
+}
+
+/**
  * Every route to one enhancement level that the minimum-cost picker of {@link calculateEnhancementPath}
  * weighs: each protect-from strategy of the target level, and the Philosopher's Mirror plan when the
  * path chose one. The picker keeps only the cheapest; a caller that cares about speed too (a rate per

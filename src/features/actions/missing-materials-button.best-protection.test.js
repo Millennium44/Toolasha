@@ -83,6 +83,7 @@ vi.mock('./enhancement-display.js', () => ({
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     calculateEnhancementPath: () => state.path,
     getCheapestProtectionPrice: () => state.cheapest,
+    compareProtectionCosts: () => null,
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({
     getEnhancingParams: () => ({

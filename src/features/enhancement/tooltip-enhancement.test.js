@@ -178,6 +178,7 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
 }));
 vi.mock('../../utils/game-lookups.js', () => ({ getShopCoinCost: () => 0 }));
 
+let compareProtectionCosts;
 let calculateEnhancementPath;
 let enhancementRouteCandidates;
 let buildEnhancementTooltipHTML;
@@ -200,6 +201,7 @@ beforeAll(async () => {
         getCheapestProtectionPrice,
         getRealisticBaseItemPrice,
         buildMaterialBill,
+        compareProtectionCosts,
     } = await import('./tooltip-enhancement.js'));
 });
 
@@ -1245,5 +1247,54 @@ describe('enhancementRouteCandidates', () => {
         expect(after.optimalStrategy.totalCost).toBe(before.optimalStrategy.totalCost);
         expect(after.optimalStrategy.totalTime).toBe(before.optimalStrategy.totalTime);
         expect(after.xpPerHour).toBe(before.xpPerHour);
+    });
+});
+
+describe('compareProtectionCosts: a chosen protection against the best plan, on one cost model', () => {
+    test("the player's own pick at the plan's own level costs what the path quotes for it", () => {
+        const strategy = calculateEnhancementPath(ITEM, 2, enhancingConfig).optimalStrategy;
+        expect(strategy.usedMirror).toBe(false);
+        const compared = compareProtectionCosts(ITEM, 2, enhancingConfig, {
+            protectFrom: strategy.protectFrom,
+            protectionItemHrid: strategy.protectionItemHrid || PROTECTION,
+        });
+        expect(compared.best.kind).toBe('single');
+        expect(compared.best.cost).toBeCloseTo(strategy.totalCost, 4);
+        if (strategy.protectFrom >= 2) expect(compared.own.cost).toBeCloseTo(strategy.totalCost, 4);
+        expect(compared.own.unpriced).toBe(false);
+    });
+
+    test('a worse pick costs more than the best, and a mirror route is the best when the path chose one', () => {
+        const path = calculateEnhancementPath(ITEM, 8, enhancingConfig);
+        expect(path.optimalStrategy.usedMirror).toBe(true);
+        const compared = compareProtectionCosts(ITEM, 8, enhancingConfig, {
+            protectFrom: 8,
+            protectionItemHrid: PROTECTION,
+        });
+        expect(compared.best.kind).toBe('mirror');
+        expect(compared.best.cost).toBeCloseTo(path.optimalStrategy.totalCost, 4);
+        expect(compared.own.cost).toBeGreaterThan(compared.best.cost);
+    });
+
+    test('from a higher level there is no mirror route and no base item to buy', () => {
+        const fresh = compareProtectionCosts(ITEM, 8, enhancingConfig, {
+            protectFrom: 2,
+            protectionItemHrid: PROTECTION,
+        });
+        const held = compareProtectionCosts(ITEM, 8, enhancingConfig, {
+            startLevel: 3,
+            protectFrom: 2,
+            protectionItemHrid: PROTECTION,
+        });
+        expect(held.best.kind).toBe('single');
+        expect(held.own.cost).toBeLessThan(fresh.own.cost);
+    });
+
+    test('a protection item nobody prices is unpriced, never free', () => {
+        const compared = compareProtectionCosts(ITEM, 8, enhancingConfig, {
+            protectFrom: 3,
+            protectionItemHrid: '/items/unpriced_guard',
+        });
+        expect(compared.own.unpriced).toBe(true);
     });
 });

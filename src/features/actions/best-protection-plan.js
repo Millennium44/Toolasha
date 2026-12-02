@@ -16,7 +16,11 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { calculateEnhancementPath, getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
+import {
+    calculateEnhancementPath,
+    compareProtectionCosts,
+    getCheapestProtectionPrice,
+} from '../enhancement/tooltip-enhancement.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { INVENTORY_LOCATION, effectiveInventory } from '../../utils/inventory-reservations.js';
@@ -510,6 +514,66 @@ export function summarizeBestProtectionPlan(plan, holdings, { requirements = nul
         text,
         lines: outLines,
     };
+}
+
+/**
+ * The compare line for a player who set their own protection: what it costs against the best plan.
+ * Both figures are the expected total cost to reach the target from the current level, from one cost model
+ * (`compareProtectionCosts`). Nothing is returned (no line) when the setting is off, the slot holds a
+ * Philosopher's Mirror, Protect From is below 2, the best plan is the player's own, or the player's plan costs
+ * the same or less. A figure with an unpriced or estimated input is a floor, and a saving is never claimed
+ * from a floor: the line then says the prices are missing.
+ * @param {string} itemHrid - Item being enhanced
+ * @param {number} targetLevel - Target level
+ * @param {{startLevel?: number, protectionItemHrid: string|null, protectFrom: number}} own - The player's choice
+ * @returns {{kind: 'compare', own: Object, best: Object, saves: number|null, text: string, lines: string[]}|null}
+ *   The line, or null when there is nothing to say
+ */
+export function compareOwnProtection(itemHrid, targetLevel, { startLevel = 0, protectionItemHrid, protectFrom }) {
+    if (!config.getSetting(PLAN_BEST_PROTECTION_SETTING)) return null;
+    if (!protectionItemHrid || protectionItemHrid === MIRROR_HRID || !(protectFrom >= 2)) return null;
+    try {
+        const compared = compareProtectionCosts(
+            itemHrid,
+            targetLevel,
+            getEnhancingParams(),
+            { startLevel, protectFrom, protectionItemHrid },
+            { priceContext: 'profit' }
+        );
+        if (!compared) return null;
+        const { own, best } = compared;
+        const effective = effectiveProtectFrom(protectFrom, targetLevel);
+        if (
+            best.kind === 'single' &&
+            best.protectFrom === effective &&
+            (effective === 0 || best.protectionItemHrid === protectionItemHrid)
+        ) {
+            return null;
+        }
+        const ownPartial = own.unpriced || own.estimated || !(own.cost > 0);
+        const bestPartial = best.unpriced || best.estimated || !(best.cost > 0);
+        let saves = null;
+        if (!ownPartial && !bestPartial) {
+            // The same or cheaper than the best: nothing to say, and never a "saves 0"
+            if (own.cost - best.cost <= best.cost * 1e-6) return null;
+            saves = own.cost - best.cost;
+        }
+        const figure = (cost, partial) => (partial ? `≥ ${formatKMB(cost || 0, 2)} ⚠` : `≈ ${formatKMB(cost, 2)}`);
+        const route = (kind, from, hrid) => {
+            if (kind === 'mirror') return 'mirror route';
+            return from > 0 ? `prot from +${from} with ${nameOf(hrid)}` : 'no protection';
+        };
+        const ownLabel = route('single', effective, protectionItemHrid);
+        const ownText = own.cost > 0 ? figure(own.cost, ownPartial) : '(prices missing)';
+        const bestLabel = route(best.kind, best.protectFrom, best.protectionItemHrid);
+        const bestText =
+            saves !== null ? `${figure(best.cost, false)} (saves ${figure(saves, false)})` : '(prices missing)';
+        const text = `Your plan: ${ownLabel} ${ownText} · Best: ${bestLabel} ${bestText}`;
+        return { kind: 'compare', own, best, saves, text, lines: [text] };
+    } catch (error) {
+        console.error('[Best Protection Plan] Could not compare the plans:', error);
+        return null;
+    }
 }
 
 /**

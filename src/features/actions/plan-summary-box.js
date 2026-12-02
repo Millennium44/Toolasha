@@ -11,6 +11,9 @@
  * (right column, under the costs rows, full width of the button), so the two always sit together. With no
  * Missing Mats button on the panel there is nothing to sit beside and no box.
  *
+ * When the player HAS set protection (an item that is not a Philosopher's Mirror and a Protect From of 2 or
+ * more) the box is one compare line against the best plan, or absent when the player's plan is as cheap.
+ *
  * The panel observer syncs it with the E button, on every trigger the button has (target, item, slot, inventory,
  * setting). For a single-item plan the buy list is the one the Missing Mats button published for the same panel
  * state, so the two cannot disagree; a mirror route's lines come from the same function the button calls.
@@ -21,6 +24,7 @@ import {
     PLAN_BEST_PROTECTION_SETTING,
     isProtectionUnset,
     resolveBestProtectionPlan,
+    compareOwnProtection,
     summarizeBestProtectionPlan,
 } from './best-protection-plan.js';
 import {
@@ -136,10 +140,18 @@ export function syncPlanSummaryBox(panel, itemHrid) {
 function buildSummary(panel, itemHrid) {
     if (!config.getSetting(PLAN_BEST_PROTECTION_SETTING) || !itemHrid) return null;
     const protectionItem = getProtectionItemFromUI(panel);
-    if (!isProtectionUnset(protectionItem, protectionItem ? getProtectFromLevelFromUI(panel) : 0)) return null;
+    const protectFromInput = protectionItem ? getProtectFromLevelFromUI(panel) : 0;
     const current = getCurrentEnhancementLevel(panel, itemHrid) ?? 0;
     const target = getTargetLevelFromUI(panel);
     if (target === null || target <= current) return null;
+    // The player's own protection: the box is one compare line against the best plan, or nothing
+    if (!isProtectionUnset(protectionItem, protectFromInput)) {
+        return compareOwnProtection(itemHrid, target, {
+            startLevel: current,
+            protectionItemHrid: protectionItem,
+            protectFrom: protectFromInput,
+        });
+    }
 
     const plan = resolveBestProtectionPlan(itemHrid, target, { startLevel: current });
     if (!plan) return null;
