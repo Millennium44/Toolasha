@@ -193,6 +193,8 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
     // Which Trials-tab history sections this device has folded: a display preference for the screen in
     // front of it, rewritten whole on each fold, so a pulled copy would reset another device's folds
     'guildTrialSectionFolds',
+    // Which enhancing-calculator sub-sections this device has folded: a display preference, like the folds above
+    'enhancementCalcFolds',
 ];
 
 /**
