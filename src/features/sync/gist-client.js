@@ -818,6 +818,39 @@ export async function inspectSyncGist(token, gistId) {
     };
 }
 
+/** Head reads so far, so two in one millisecond still ask different URLs */
+let headReadCount = 0;
+
+/**
+ * The gist's newest version (the head of its `history`), read without its files.
+ *
+ * A conditional read of the gist answers 304 only against an ETag a GET gave: the ETag a write's
+ * response carries never matches a later GET, so after this device's own push the next conditional
+ * read downloaded the whole gist to learn that nothing had moved. This asks the commits list for one
+ * entry instead, about a kilobyte. A version is the sha of a commit, and every write makes a new one,
+ * so a head equal to the version this device wrote proves nobody has written since.
+ *
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @returns {Promise<string|null>} The newest version, or null when it could not be read (the caller then
+ *   reads the gist in full, as it did before)
+ */
+export async function readGistHead(token, gistId) {
+    try {
+        // Never from a cache: GitHub marks the answer cacheable for 60 s, a write does not invalidate it, and
+        // the manager fallback has no `no-store`. A query no two reads share keeps any cache out of it
+        headReadCount += 1;
+        const fresh = `${Date.now()}-${headReadCount}`;
+        const path = `/gists/${encodeURIComponent(gistId)}/commits?per_page=1&t=${fresh}`;
+        const exchange = await apiExchange(token, 'GET', path);
+        const head = Array.isArray(exchange.data) ? exchange.data[0]?.version : null;
+        return typeof head === 'string' && head ? head : null;
+    } catch (error) {
+        console.warn('[GistClient] Could not read the gist head:', error?.message || error);
+        return null;
+    }
+}
+
 /**
  * Read the manifest and every chunk out of a gist.
  *
@@ -1299,7 +1332,9 @@ export async function writeSyncGist(
         // towards the ceiling as much as what is being written. Inside the
         // attempt so a conflict retry sees the file set that just beat it.
         if (gistId) {
-            const fresh = await listGistFiles(token, gistId, listing);
+            // Only an automatic push takes a head check for its listing: it checks its write afterwards and
+            // folds back a push it replaced (sync-manager `_recoverReplaced`); a pressed push does not
+            const fresh = await listGistFiles(token, gistId, listing, { headCheck: unattended });
             // Fail closed, pressed push or not: with no listing the write cannot
             // see the counter or the encryption it would be writing over. A
             // device with a stale counter would write it below the gist's, and
@@ -1456,7 +1491,13 @@ export async function writeSyncGist(
                 files: withOrphans,
                 ...(gistId ? {} : { public: false }),
             };
-            serialized = { orphanKey, syncSeq, basedOn, text: JSON.stringify(body) };
+            serialized = {
+                orphanKey,
+                syncSeq,
+                basedOn,
+                manifestText: withOrphans[MANIFEST_FILE].content,
+                text: JSON.stringify(body),
+            };
         }
 
         if (gistId) {
@@ -1471,12 +1512,33 @@ export async function writeSyncGist(
             // replaces the earlier one. The write's own history says whether
             // that happened: the entry under this write should be the version
             // this write was based on.
-            let history = historyVersions(updated.data);
+            const ownHistory = historyVersions(updated.data);
+            let history = ownHistory;
             if (!history && serialized.basedOn) {
                 const relisted = await listGistFiles(token, gistId, null);
                 history = relisted?.history ?? null;
             }
             const intervening = interveningVersions(history, serialized.basedOn);
+            // The response's newest version is this write's only when the response carries this write's own
+            // manifest (it names this push's stamp and counter) and, for a write based on a version, sits
+            // right on it. Another device's commit landing before GitHub rendered the answer fails both
+            //
+            // GitHub budgets file content across the whole answer: on a gist of a few megabytes even the
+            // manifest comes back `truncated` and empty (measured 2026-12-02), so the echo cannot be required
+            // there. A write based on a version needs no echo: its own commit is in the history after that base,
+            // so the base sitting right under the newest entry leaves no room for another device's commit.
+            // A write with no base still needs the echo, and answers no when GitHub left it out
+            const echoedManifest = updated.data?.files?.[MANIFEST_FILE];
+            const echoMatches = echoedManifest?.content === serialized.manifestText;
+            const echoLeftOut =
+                echoedManifest?.truncated === true ||
+                typeof echoedManifest?.content !== 'string' ||
+                echoedManifest.content === '';
+            const ownVersion =
+                typeof ownHistory?.[0] === 'string' &&
+                (serialized.basedOn
+                    ? ownHistory[1] === serialized.basedOn && (echoMatches || echoLeftOut)
+                    : echoMatches);
             return {
                 id: updated.data?.id ?? gistId,
                 updatedAt: updated.data?.updated_at ?? null,
@@ -1484,6 +1546,11 @@ export async function writeSyncGist(
                 files: fileSizes(updated.data?.files),
                 syncSeq: serialized.syncSeq,
                 version: history?.[0] ?? null,
+                // The version is provably this write's (see `ownVersion`). One read back by a second listing,
+                // or a response showing another write, may be another device's
+                versionFromWrite: ownVersion,
+                // The manifest as it now sits in the gist (counter raised, `basedOn` added), as a read parses it
+                manifest: JSON.parse(serialized.manifestText),
                 basedOn: serialized.basedOn,
                 intervening: intervening.versions,
                 interveningTruncated: intervening.truncated,
@@ -1543,33 +1610,35 @@ function wrongServerError(gistServer, here = serverKind()) {
  * listing unchanged. The pair is only ever stored together — an ETag and the
  * file sizes of the response that carried it — so a match proves the file set.
  *
+ * A `previous` this device recorded from its own write carries that write's ETag, which a GET never
+ * answers 304 to. With `headCheck`, such a listing is revalidated by the gist's head instead (see
+ * {@link readGistHead}): still the version written, it is returned unchanged exactly as a 304 returns it.
+ *
  * @param {string} token - GitHub personal access token
  * @param {string} gistId - Gist id
- * @param {{etag: string, files: Record<string, number>}|null} previous - Listing to revalidate
+ * @param {{etag: string, files: Record<string, number>, version?: string|null, fromWrite?: boolean}|null} previous -
+ *   Listing to revalidate
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.headCheck=false] - Revalidate a listing recorded from this device's write by its head
  * @returns {Promise<{gistId: string, etag: string|null, files: Record<string, number>, syncSeq: number|null,
  *   encrypted: boolean|null}|null>} The listing, with what the gist's manifest says (null when unread, or kept
  *   from `previous` on a 304)
  */
-async function listGistFiles(token, gistId, previous) {
+async function listGistFiles(token, gistId, previous, { headCheck = false } = {}) {
     try {
+        if (
+            headCheck &&
+            previous?.fromWrite === true &&
+            typeof previous.version === 'string' &&
+            previous.version &&
+            previous.files &&
+            (await readGistHead(token, gistId)) === previous.version
+        ) {
+            return unchangedListing(gistId, previous, previous.etag);
+        }
         const ifNoneMatch = previous?.etag && previous.files ? previous.etag : null;
         const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}`, { ifNoneMatch });
-        if (exchange.notModified) {
-            return {
-                gistId,
-                etag: exchange.etag,
-                files: previous.files,
-                syncSeq: previous.syncSeq ?? null,
-                encrypted: previous.encrypted ?? null,
-                exportedAt: null,
-                unordered: false,
-                version: previous.version ?? null,
-                server:
-                    markerServer(Object.keys(previous.files)) ??
-                    (isServerKind(previous.server) ? previous.server : null),
-                fresh: false,
-            };
-        }
+        if (exchange.notModified) return unchangedListing(gistId, previous, exchange.etag);
         const files = fileSizes(exchange.data?.files);
         const listed = listedManifest(exchange.data?.files);
         return files
@@ -1591,6 +1660,31 @@ async function listGistFiles(token, gistId, previous) {
     }
 }
 
+/**
+ * A remembered listing, proved still current (a 304, or the head still at its version), in the shape a
+ * fresh listing has. Not `fresh`: it carries no manifest read just now, so the caller's "is the gist ahead"
+ * check is not asked of it.
+ * @param {string} gistId - Gist id
+ * @param {{files: Record<string, number>, syncSeq?: *, encrypted?: *, version?: *, server?: *}} previous - The
+ *   remembered listing
+ * @param {string|null} etag - The ETag to carry
+ * @returns {Object} The listing
+ */
+function unchangedListing(gistId, previous, etag) {
+    return {
+        gistId,
+        etag,
+        files: previous.files,
+        syncSeq: previous.syncSeq ?? null,
+        encrypted: previous.encrypted ?? null,
+        exportedAt: null,
+        unordered: false,
+        version: previous.version ?? null,
+        server: markerServer(Object.keys(previous.files)) ?? (isServerKind(previous.server) ? previous.server : null),
+        fresh: false,
+    };
+}
+
 export default {
     MANIFEST_FILE,
     MAX_CHUNK_BYTES,
@@ -1600,6 +1694,7 @@ export default {
     chunkFileName,
     findSyncGist,
     inspectSyncGist,
+    readGistHead,
     readSyncGist,
     readSyncGistRevision,
     writeSyncGist,

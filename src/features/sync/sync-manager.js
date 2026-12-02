@@ -52,6 +52,7 @@ import {
     GistError,
     findSyncGist,
     inspectSyncGist,
+    readGistHead,
     readSyncGist,
     readSyncGistRevision,
     writeSyncGist,
@@ -338,6 +339,13 @@ class SyncManager {
         this.handoffLook = 0;
         /** Stops the settings-loaded listener */
         this.settingsLoadedOff = null;
+        /**
+         * What this tab's last push sent, held for the next upload merge (see `_heldRemote`): `{gistId,
+         * version, manifest, chunks, server}` — the wire chunks, the strings the gist client's raw cache
+         * also keeps. One payload at most; dropped on every new write, a pull that downloads, sync off,
+         * a token or passphrase change, a character switch and any gist link change.
+         */
+        this.heldUpload = null;
     }
 
     /**
@@ -352,7 +360,10 @@ class SyncManager {
         const restart = () => {
             traceSync('restart', { enabled: config.getSetting('sync_enabled', false) });
             // Sync switched off: the chunks kept for the next read are only memory now
-            if (!config.getSetting('sync_enabled', false)) clearRawFileCache();
+            if (!config.getSetting('sync_enabled', false)) {
+                clearRawFileCache();
+                this._dropHeldUpload();
+            }
             this.timers.clearAll();
             this._releaseLeadership();
             this.handoffUnregister?.();
@@ -385,6 +396,13 @@ class SyncManager {
         const forgetChunks = () => clearRawFileCache();
         config.onSettingChange('sync_token', forgetChunks);
         this.settingListeners.push(['sync_token', forgetChunks]);
+        // The held upload is only ever read as the gist this device's last push left: another token or
+        // passphrase is a different situation, and it is let go rather than reasoned about
+        const dropHeld = () => this._dropHeldUpload();
+        for (const key of ['sync_token', 'sync_passphrase']) {
+            config.onSettingChange(key, dropHeld);
+            this.settingListeners.push([key, dropHeld]);
+        }
 
         // This instance outlives a character switch, so this runs for every load
         this.settingsLoadedOff =
@@ -433,7 +451,10 @@ class SyncManager {
     _noteCharacter() {
         const characterId = dataManager.getCurrentCharacterId?.() ?? null;
         if (characterId === null) return;
-        if (lastCharacterId !== null && characterId !== lastCharacterId) clearPullSummary();
+        if (lastCharacterId !== null && characterId !== lastCharacterId) {
+            clearPullSummary();
+            this._dropHeldUpload();
+        }
         lastCharacterId = characterId;
     }
 
@@ -471,6 +492,7 @@ class SyncManager {
         for (const [key, callback] of this.settingListeners) config.offSettingChange(key, callback);
         this.settingListeners = [];
         clearRawFileCache();
+        this._dropHeldUpload();
         this.isInitialized = false;
     }
 
@@ -743,6 +765,8 @@ class SyncManager {
         // The version a pressed push is held to: with none on record (no ETag came back) there is nothing to hold to
         const heldTo = unattended ? null : (merged ? merged.known : checked) || null;
         const aheadOf = merged ? { at: merged.remoteAt, seq: merged.remoteSeq } : { at: lastSyncedAt, seq: lastSeq };
+        // Whatever this write does, the gist is no longer what the held upload describes
+        this._dropHeldUpload();
         let written;
         try {
             written = await writeSyncGist(token, gistId, manifest, chunks, previousChunks, usableKnown, {
@@ -860,12 +884,16 @@ class SyncManager {
             // next read then downloads in full, as it always did.
             // A merged upload holding changes this device has not applied is
             // not this device's data, so not `current`
-            version: gistVersion(written.id, written.etag, written.files, !merged?.remoteAdds, {
-                syncSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : syncSeq,
-                encrypted: manifest.encrypted,
-                version: written.version,
-                server: manifest.server,
-            }),
+            // Marked as a write's record when the version is this write's own (see `_headIsOwnWrite`)
+            version: writtenVersion(
+                gistVersion(written.id, written.etag, written.files, !merged?.remoteAdds, {
+                    syncSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : syncSeq,
+                    encrypted: manifest.encrypted,
+                    version: written.version,
+                    server: manifest.server,
+                }),
+                written
+            ),
             // In the same transaction as the counter. Written after it, a page
             // closing between the two kept the advanced counter and lost the
             // note that the gist holds changes not applied here — and the next
@@ -885,6 +913,9 @@ class SyncManager {
                 [KEY_UNAPPLIED]: merged?.remoteAdds ? { since: exportedAt } : null,
             },
         });
+        // What went up, for the next upload merge to fold into instead of downloading it again
+        this._holdUpload(written, chunks);
+
         // The fingerprint just stored is of the payload built above, so the
         // database as it stood then is clean. A merged upload's local text was
         // built by an earlier call; its next push builds once to say so.
@@ -935,7 +966,8 @@ class SyncManager {
             // automatic one is toasted once by `_run`. A pressed plain Push still asks instead
             remote = downloaded?.payload
                 ? downloaded
-                : await this._readRemote(token, gistId, null, null, null, { refuseOtherServer: true });
+                : ((await this._heldRemote(token, gistId)) ??
+                  (await this._readRemote(token, gistId, null, null, null, { refuseOtherServer: true })));
             const tagged = gistServerOf(remote);
             if (tagged && tagged !== serverKind()) {
                 throw new GistError('wrong-server', wrongServerMessage(tagged, serverKind()));
@@ -1477,7 +1509,28 @@ class SyncManager {
             version: remote.version,
             server: gistServerOf(remote),
         });
-        let payload = remote.payload;
+        const { payload, payloadHash } = await this._unpackPayload(manifest, remote.payload, phase);
+        return {
+            manifest,
+            payload,
+            payloadHash,
+            seen,
+            history: remote.history ?? null,
+            server: remote.server ?? null,
+        };
+    }
+
+    /**
+     * Undo the push pipeline on a gist's wire text: decrypt, decompress, and check the result against its
+     * manifest.
+     * @param {Object} manifest - The gist's manifest
+     * @param {string} packed - The chunks, joined
+     * @param {(name: string, fn: Function) => Promise<*>} [phase] - Names each step for the stall ledger
+     * @returns {Promise<{payload: string, payloadHash: string|null}>} The plaintext payload and its content hash
+     * @private
+     */
+    async _unpackPayload(manifest, packed, phase = (_name, fn) => fn()) {
+        let payload = packed;
 
         // Decrypt first, then decompress. A manifest without either flag is a
         // payload from before they existed, and reads exactly as it always did.
@@ -1501,13 +1554,82 @@ class SyncManager {
 
         // The content hash the check worked out, kept so a pull does not hash the same text again
         const payloadHash = await phase('manifest-check', () => verifyAgainstManifest(manifest, payload));
+        return { payload, payloadHash };
+    }
+
+    /**
+     * Keep what a push just sent, for the next upload merge (see `_heldRemote`). Only a write whose own
+     * response named its version is kept: that version is the one the merge later finds at the head.
+     * @param {{id: string, version?: string|null, versionFromWrite?: boolean, manifest?: Object}} written -
+     *   What `writeSyncGist` returned
+     * @param {Array<string>} chunks - The wire chunks it sent
+     * @private
+     */
+    _holdUpload(written, chunks) {
+        const keep =
+            written?.versionFromWrite === true &&
+            typeof written.version === 'string' &&
+            Boolean(written.version) &&
+            typeof written.id === 'string' &&
+            written.manifest !== null &&
+            typeof written.manifest === 'object' &&
+            Array.isArray(chunks);
+        this.heldUpload = keep
+            ? { gistId: written.id, version: written.version, manifest: written.manifest, chunks, server: serverKind() }
+            : null;
+    }
+
+    /** Let the held upload go. */
+    _dropHeldUpload() {
+        this.heldUpload = null;
+    }
+
+    /**
+     * The gist as this tab's last push left it, read from the held upload instead of downloaded: the
+     * leader's automatic push merges every interval, and each merge downloaded the whole gist again though
+     * nobody had written since its own push.
+     *
+     * Used only when the held upload is of this gist, the version on record is that write's (`fromWrite`) and
+     * is the recorded last push, and the gist's head is still that version (`_headIsOwnWrite`). Any doubt —
+     * nothing held, another tab's or device's write since, a head that cannot be read — answers null, and the
+     * merge downloads as before. Unpacked through the same steps as a download, so a passphrase this device no
+     * longer has refuses it the same way, and the text is checked against the manifest's hash.
+     *
+     * @param {string} token - GitHub token
+     * @param {string} gistId - Gist id
+     * @returns {Promise<{manifest: Object, payload: string, payloadHash: string|null, seen: Object,
+     *   history: null, server: string|null}|null>} What a download of that version gives, or null
+     * @private
+     */
+    async _heldRemote(token, gistId) {
+        const held = this.heldUpload;
+        if (!held || held.gistId !== gistId) return null;
+        const known = await this._knownVersion(gistId);
+        if (!known || known.version !== held.version) return null;
+        if (!(await this._headIsOwnWrite(token, gistId, known))) return null;
+        // Dropped or replaced while the head was asked
+        if (this.heldUpload !== held) return null;
+        let unpacked;
+        try {
+            unpacked = await this._unpackPayload(held.manifest, held.chunks.join(''));
+        } catch (error) {
+            // Whatever is wrong with the held copy, a download says the same thing or does not: let it go and
+            // download, rather than stall every automatic push on it until a reload
+            console.warn('[Sync] The held upload could not be read back; downloading the gist instead:', error);
+            if (this.heldUpload === held) this._dropHeldUpload();
+            return null;
+        }
+        const { payload, payloadHash } = unpacked;
+        traceSync('merge-held-copy');
         return {
-            manifest,
+            // A copy, as each download parses its own: nothing a merge does reaches the next one's
+            manifest: structuredClone(held.manifest),
             payload,
             payloadHash,
-            seen,
-            history: remote.history ?? null,
-            server: remote.server ?? null,
+            // As a download made with no remembered version records it: not `current`
+            seen: { ...known, current: false },
+            history: null,
+            server: held.server,
         };
     }
 
@@ -1784,6 +1906,15 @@ class SyncManager {
         // whatever is left.
         const conditional =
             silent && !takeUnapplied && known && !(await readBookkeeping(KEY_MERGE_HELD, null)) ? known.etag : null;
+        // The version on record is this device's own last write, whose ETag no GET ever answers 304 to: the
+        // conditional read below would download the whole gist every interval to learn it had not moved.
+        // Asked of the gist's head instead, and taken as the 304 it stands for when the head is still that write
+        if (conditional && (await this._headIsOwnWrite(token, gistId, known))) {
+            if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
+            traceSync('head-unchanged');
+            await retryPendingDisplacedDeletes();
+            return { ok: true, skipped: true, reason: 'not-modified' };
+        }
         // The other game server's gist is never applied here, pressed or not: the cure for a wrong
         // gist is choosing the right one (the Gist ID box), not importing the other world's data.
         // Refused before any passphrase is asked for, and nothing is recorded, so choosing the
@@ -1799,6 +1930,8 @@ class SyncManager {
             await retryPendingDisplacedDeletes();
             return { ok: true, skipped: true, reason: 'not-modified' };
         }
+        // A pull that downloads goes on to weigh and maybe apply: the held upload is let go
+        this._dropHeldUpload();
         const { manifest, seen } = remote;
         const payload = remote.payload;
         // `contentHash(payload)`, worked out once and sliced: the download is hashed by up to four of the
@@ -2522,6 +2655,7 @@ class SyncManager {
     _notifyLinkChange() {
         // Another gist (or none): the chunks kept from the old one are never read again
         clearRawFileCache();
+        this._dropHeldUpload();
         for (const listener of [...(this._linkListeners || [])]) {
             try {
                 listener();
@@ -3158,6 +3292,28 @@ class SyncManager {
         });
         // A push that created the gist: whoever shows the id redraws
         if (before !== gistId) this._notifyLinkChange();
+    }
+
+    /**
+     * Whether the gist's head is still the version this device's own last push wrote: nobody has written
+     * since, so the gist holds exactly what that push sent.
+     *
+     * Asked only of a version record taken from this device's write (`fromWrite`, whose version came from
+     * the write's own response) that is also the recorded last push. Any doubt answers no, and the caller
+     * reads the gist in full as before: a head that could not be read, a record from a read, another
+     * device's write since (a new commit is a new head; a head never goes back).
+     *
+     * @param {string} token - GitHub token
+     * @param {string} gistId - Gist id
+     * @param {Object|null} known - The remembered version (`_knownVersion`)
+     * @returns {Promise<boolean>} True only when the head is that write
+     * @private
+     */
+    async _headIsOwnWrite(token, gistId, known) {
+        if (!known || known.gistId !== gistId || known.fromWrite !== true) return false;
+        if (typeof known.version !== 'string' || !known.version) return false;
+        if ((await readBookkeeping(KEY_LAST_PUSHED_VERSION, null)) !== known.version) return false;
+        return (await readGistHead(token, gistId)) === known.version;
     }
 
     /**
@@ -3837,6 +3993,20 @@ function gistVersion(gistId, etag, files, current, manifest) {
         // still knows what it was based on
         version: typeof manifest?.version === 'string' ? manifest.version : null,
     };
+}
+
+/**
+ * A version record from this device's own write, marked so when the write's own response named the version
+ * (`fromWrite`). Its ETag is the write's, which a GET never answers 304 to, so a read or a listing against it
+ * asks the gist's head instead (see `_headIsOwnWrite`). A version read back by a second listing is not marked:
+ * it may already be another device's later write.
+ * @param {Object|null} record - From `gistVersion`
+ * @param {{versionFromWrite?: boolean, version?: string|null}} written - What `writeSyncGist` returned
+ * @returns {Object|null} The record, marked when it may be
+ */
+function writtenVersion(record, written) {
+    if (!record || written?.versionFromWrite !== true || typeof written.version !== 'string') return record;
+    return { ...record, fromWrite: true };
 }
 
 /**

@@ -235,6 +235,8 @@ const gist = vi.hoisted(() => ({
     inspected: [],
     inspectError: null,
     inspect: null,
+    headReads: 0,
+    versionFromWrite: undefined,
 }));
 
 class FakeGistError extends Error {
@@ -265,6 +267,11 @@ vi.mock('./gist-client.js', () => ({
         gist.inspected.push(id);
         if (gist.inspectError) throw gist.inspectError;
         return { id, isSyncGist: true, server: null, ...gist.inspect };
+    },
+    // The gist's newest version, read without its files: as `readSyncGist` reports it
+    readGistHead: async () => {
+        gist.headReads += 1;
+        return gist.headVersion ?? gist.lastWriteVersion ?? null;
     },
     readSyncGist: async (_token, _id, options) => {
         gist.readCalls += 1;
@@ -304,6 +311,8 @@ vi.mock('./gist-client.js', () => ({
             etag: gist.writeEtag,
             files: gist.writeFiles,
             syncSeq: gist.writeSeq ?? manifest.syncSeq,
+            // Whether the version came from the write's own response (the real write's history), not a relisting
+            versionFromWrite: Boolean(version) && gist.versionFromWrite === true,
             // Versions another device wrote between this write's listing and the write, one list per write
             intervening,
         };
@@ -383,6 +392,8 @@ beforeEach(() => {
     gist.writeVersion = undefined;
     gist.lastWriteVersion = undefined;
     gist.headVersion = undefined;
+    gist.headReads = 0;
+    gist.versionFromWrite = undefined;
     gist.listingVersion = undefined;
     gist.findServers = [];
     gist.findError = null;
@@ -4557,5 +4568,218 @@ describe('repairing a damaged record from the gist, through the manager', () => 
             syncManager.busy = false;
         }
         expect(stored.map[KEY]).toBe('garbage');
+    });
+});
+
+describe("the interval pull after this device's own push", () => {
+    // GitHub's write answers with an ETag no later GET matches: the conditional read against it never got a 304
+    const FILES = { 'toolasha-sync.json': 120, 'toolasha-data-000.json': 900000 };
+    const remote = (exportedAt, body = '{"remote":1}') => ({
+        manifest: { exportedAt, chunks: 1, hash: `h:${body}`, bytes: body.length },
+        payload: body,
+    });
+
+    /** This device pushes, and the write's own response names its version `vMine` */
+    async function pushOwn() {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
+        payload.text = '{"local":2}';
+        gist.remoteEtag = 'W/"get1"';
+        gist.remoteFiles = FILES;
+        gist.writeEtag = 'W/"write1"';
+        gist.writeFiles = FILES;
+        gist.writeVersion = 'vMine';
+        if (gist.versionFromWrite === undefined) gist.versionFromWrite = true;
+        expect(await syncManager.push({ silent: true, unattended: true })).toMatchObject({ ok: true });
+        // A read of the gist now: this device's push, at another ETag than the write's
+        gist.read = remote(stored.map.toolasha_sync_lastSyncedAt, '{"local":2}');
+        gist.readCalls = 0;
+        gist.readOptions = [];
+        gist.headReads = 0;
+        payload.retries = 0;
+    }
+
+    test('downloads nothing while the head is still that push, and settles as not modified', async () => {
+        await pushOwn();
+        expect(stored.map.toolasha_sync_gistVersion).toMatchObject({ version: 'vMine', fromWrite: true });
+
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ ok: true, reason: 'not-modified' });
+        expect(gist.readCalls).toBe(0);
+        expect(gist.headReads).toBe(1);
+        // As a 304 does: owed deletes retried, nothing applied, the version record left as the push wrote it
+        expect(payload.retries).toBe(1);
+        expect(payload.applyCalls).toBe(0);
+        expect(stored.map.toolasha_sync_gistVersion).toMatchObject({ version: 'vMine', fromWrite: true });
+    });
+
+    test("another device's push since is downloaded and applied as before", async () => {
+        await pushOwn();
+        gist.headVersion = 'vOther';
+        gist.remoteEtag = 'W/"get2"';
+        gist.read = remote('2099-03-01T00:00:00.000Z');
+
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ ok: true });
+        expect(gist.headReads).toBe(1);
+        expect(gist.readCalls).toBe(1);
+        expect(payload.applyCalls).toBe(1);
+        // Remembered as a read's record: the next pull asks with its ETag, not the head
+        expect(stored.map.toolasha_sync_gistVersion).toMatchObject({ etag: 'W/"get2"', current: true });
+        expect(stored.map.toolasha_sync_gistVersion.fromWrite).toBeUndefined();
+    });
+
+    test("another device's push that stands down on a conflict is still downloaded", async () => {
+        await pushOwn();
+        gist.headVersion = 'vOther';
+        gist.remoteEtag = 'W/"get2"';
+        gist.read = remote('2099-03-01T00:00:00.000Z');
+        payload.text = '{"local":3}';
+
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'conflict' });
+        expect(gist.readCalls).toBe(1);
+    });
+
+    test('a head that cannot be read downloads as before', async () => {
+        await pushOwn();
+        gist.lastWriteVersion = undefined;
+
+        await syncManager.pull({ silent: true });
+        expect(gist.headReads).toBe(1);
+        expect(gist.readCalls).toBe(1);
+    });
+
+    test('a version the write only read back afterwards is never taken for its own', async () => {
+        // The write's response carried no history, and a second listing named the version: it may already
+        // be another device's later write
+        gist.versionFromWrite = false;
+        await pushOwn();
+        expect(stored.map.toolasha_sync_gistVersion.fromWrite).toBeUndefined();
+
+        await syncManager.pull({ silent: true });
+        expect(gist.headReads).toBe(0);
+        expect(gist.readCalls).toBe(1);
+    });
+
+    test("a record whose version is not the last push's (another tab's or an older one) downloads", async () => {
+        await pushOwn();
+        stored.map.toolasha_sync_lastPushedVersion = 'vEarlier';
+
+        await syncManager.pull({ silent: true });
+        expect(gist.headReads).toBe(0);
+        expect(gist.readCalls).toBe(1);
+    });
+
+    test('a pressed pull still downloads', async () => {
+        await pushOwn();
+        await syncManager.pull();
+        expect(gist.headReads).toBe(0);
+        expect(gist.readCalls).toBe(1);
+    });
+});
+
+describe('the upload held for the next merge', () => {
+    const FILES = { 'toolasha-sync.json': 120, 'toolasha-data-000.json': 900000 };
+    /** Change a setting and tell its listeners, as config does */
+    const change = async (key, value) => {
+        settings.values[key] = value;
+        for (const callback of [...(settings.listeners[key] || [])]) await callback(value);
+    };
+    const held = () => ({ gistId: 'abc', version: 'vMine', manifest: { chunks: 1 }, chunks: ['x'], server: 'live' });
+
+    afterEach(() => {
+        syncManager.cleanup();
+        settings.values.sync_enabled = true;
+        settings.values.sync_token = 'ghp_secret';
+        delete settings.values.sync_passphrase;
+        character.id = 'char-A';
+    });
+
+    test('turning sync off lets it go; turning it on does not', async () => {
+        await syncManager.initialize();
+        syncManager.heldUpload = held();
+        await change('sync_enabled', true);
+        expect(syncManager.heldUpload).not.toBeNull();
+        await change('sync_enabled', false);
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a new token or passphrase lets it go', async () => {
+        await syncManager.initialize();
+        syncManager.heldUpload = held();
+        await change('sync_token', 'ghp_other');
+        expect(syncManager.heldUpload).toBeNull();
+        syncManager.heldUpload = held();
+        await change('sync_passphrase', 'pw');
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a character switch lets it go; a reload of the same character does not', async () => {
+        syncManager._noteCharacter();
+        syncManager.heldUpload = held();
+        syncManager._noteCharacter();
+        expect(syncManager.heldUpload).not.toBeNull();
+        character.id = 'char-B';
+        syncManager._noteCharacter();
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('another gist, or none, lets it go', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        syncManager.heldUpload = held();
+        await syncManager.forgetGist();
+        expect(syncManager.heldUpload).toBeNull();
+        syncManager.heldUpload = held();
+        await syncManager.startNewGist();
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('teardown lets it go', async () => {
+        await syncManager.initialize();
+        syncManager.heldUpload = held();
+        syncManager.cleanup();
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a pull that downloads lets it go; one the head settles keeps it', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
+        stored.map.toolasha_sync_lastPushedVersion = 'vMine';
+        stored.map.toolasha_sync_gistVersion = {
+            gistId: 'abc',
+            etag: 'W/"write1"',
+            files: FILES,
+            current: true,
+            syncSeq: null,
+            encrypted: false,
+            server: null,
+            version: 'vMine',
+            fromWrite: true,
+        };
+        gist.read = {
+            manifest: { exportedAt: '2026-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}', bytes: 12 },
+            payload: '{"remote":1}',
+        };
+        gist.remoteEtag = 'W/"get1"';
+        gist.remoteFiles = FILES;
+        gist.headVersion = 'vMine';
+        syncManager.heldUpload = held();
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'not-modified' });
+        expect(syncManager.heldUpload).not.toBeNull();
+
+        gist.headVersion = 'vOther';
+        await syncManager.pull({ silent: true });
+        expect(gist.readCalls).toBe(1);
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a write that cannot name its own version lets it go', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        payload.text = '{"local":2}';
+        syncManager.heldUpload = held();
+        await syncManager.push({ silent: true, unattended: true });
+        expect(gist.writes).toHaveLength(1);
+        expect(syncManager.heldUpload).toBeNull();
     });
 });

@@ -168,6 +168,7 @@ vi.mock('./gist-client.js', () => ({
     },
     findSyncGist: async () => (world.gist ? 'gist-1' : null),
     inspectSyncGist: async (_token, id) => ({ id, isSyncGist: true, server: null }),
+    readGistHead: async () => null,
     readSyncGist: async () => {
         if (!world.gist) throw new FakeGistError('not-found', 'no gist');
         return { manifest: world.gist.manifest, payload: world.gist.payload, updatedAt: 'now' };

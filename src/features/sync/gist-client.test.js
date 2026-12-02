@@ -1735,6 +1735,246 @@ describe('conditional reads and the cost of a sync', () => {
             vi.useRealTimers();
         }
     });
+
+    describe("a listing of this device's own write", () => {
+        // The write answered with an ETag no GET matches; the gist's head is the version the write produced
+        const WRITE_ETAG = 'W/"patched"';
+        const own = {
+            gistId: 'abc',
+            etag: WRITE_ETAG,
+            files: sizes,
+            current: true,
+            syncSeq: 4,
+            encrypted: false,
+            version: 'vMine',
+            fromWrite: true,
+        };
+        const written = {
+            id: 'abc',
+            updated_at: 'T2',
+            files: { [MANIFEST_FILE]: { size: 10 } },
+            history: [{ version: 'vNext' }, { version: 'vMine' }],
+        };
+
+        /** GitHub: the head list, the gist (304 only to a GET's own ETag), and the PATCH */
+        const github = (head) => (request) => {
+            if (request.url.includes('/commits')) return { status: 200, body: [{ version: head }] };
+            if (request.method === 'PATCH') return { status: 200, headers: { ETag: 'W/"next"' }, body: written };
+            return gistAt(ETAG)(request);
+        };
+        const fullReads = () => calls.filter((call) => call.method === 'GET' && call.url.endsWith('/gists/abc'));
+
+        test('an automatic push whose head is still that write reads the head, not the gist', async () => {
+            responses.push(github('vMine'), github('vMine'), github('vMine'));
+            let asked = 0;
+            const push = await measure(() =>
+                writeSyncGist('tok', 'abc', { chunks: 1, syncSeq: 5 }, ['new'], 1, own, {
+                    unattended: true,
+                    isAhead: () => {
+                        asked += 1;
+                        return true;
+                    },
+                })
+            );
+
+            expect(fullReads()).toHaveLength(0);
+            expect(calls[0].url).toContain('/gists/abc/commits?per_page=1');
+            expect(push.requests).toBe(2);
+            expect(push.received).toBeLessThan(1000);
+            // As a 304 listing: not asked whether it is ahead, orphans from the write's own file list,
+            // and the write based on that version
+            expect(asked).toBe(0);
+            const body = JSON.parse(calls[1].data);
+            for (const index of [1, 2, 3, 4]) expect(body.files[chunkFileName(index)]).toBeNull();
+            expect(JSON.parse(body.files[MANIFEST_FILE].content).basedOn).toBe('vMine');
+        });
+
+        test("another device's write since is listed in full and asked whether it is ahead", async () => {
+            responses.push(github('vOther'), github('vOther'), github('vOther'));
+            let asked = 0;
+            const error = await writeSyncGist('tok', 'abc', { chunks: 1, syncSeq: 5 }, ['new'], 1, own, {
+                unattended: true,
+                isAhead: () => {
+                    asked += 1;
+                    return true;
+                },
+            }).catch((caught) => caught);
+
+            expect(error).toMatchObject({ kind: 'behind' });
+            expect(asked).toBe(1);
+            expect(fullReads()).toHaveLength(1);
+        });
+
+        test('a head that cannot be read lists in full', async () => {
+            responses.push({ status: 500, body: {} }, github('vMine'), github('vMine'));
+            await writeSyncGist('tok', 'abc', { chunks: 1, syncSeq: 5 }, ['new'], 1, own, { unattended: true });
+            expect(fullReads()).toHaveLength(1);
+        });
+
+        test('a pressed push lists in full: it has no check after its write', async () => {
+            responses.push(github('vMine'), github('vMine'));
+            await writeSyncGist('tok', 'abc', { chunks: 1, syncSeq: 5 }, ['new'], 1, own);
+            expect(calls.some((call) => call.url.includes('/commits'))).toBe(false);
+            expect(fullReads()).toHaveLength(1);
+        });
+
+        test('a listing from a read is revalidated by its ETag as before, never by the head', async () => {
+            responses.push(github('vMine'), github('vMine'));
+            const read = { ...own, etag: ETAG, fromWrite: undefined };
+            await writeSyncGist('tok', 'abc', { chunks: 1, syncSeq: 5 }, ['new'], 1, read, { unattended: true });
+            expect(calls.some((call) => call.url.includes('/commits'))).toBe(false);
+            expect(calls[0].headers['If-None-Match']).toBe(ETAG);
+        });
+    });
+
+    /** GitHub's PATCH answer: the given history, and the manifest the write sent (or another one) */
+    const echoWrite =
+        (history, manifestOf = (sent) => sent) =>
+        (request) => {
+            const sent = JSON.parse(request.body ?? request.data).files[MANIFEST_FILE].content;
+            return {
+                status: 200,
+                body: { id: 'abc', history, files: { [MANIFEST_FILE]: { content: manifestOf(sent) } } },
+            };
+        };
+
+    test('a head read is never served from a cache, on either transport', async () => {
+        const { readGistHead } = await import('./gist-client.js');
+        responses.push({ status: 200, body: [{ version: 'v9' }] }, { status: 200, body: [{ version: 'v9' }] });
+        await readGistHead('tok', 'abc');
+        await readGistHead('tok', 'abc');
+        expect(calls[0].url).toMatch(/[?&]t=/);
+        expect(calls[1].url).not.toBe(calls[0].url);
+
+        // The manager fallback (a page fetch refused) asks a URL no earlier read used too
+        responses.push({ fetchThrows: true }, { status: 200, body: [{ version: 'v10' }] });
+        expect(await readGistHead('tok', 'abc')).toBe('v10');
+        const managed = calls.filter((call) => call.transport === 'gm');
+        expect(managed).toHaveLength(1);
+        expect(managed[0].url).toMatch(/[?&]t=/);
+        expect(new Set(calls.filter((call) => call.transport === 'fetch').map((call) => call.url)).size).toBe(3);
+    });
+
+    test("a write answered with another device's newer commit is not taken for its own", async () => {
+        // Another device's commit landed before GitHub rendered this write's answer: its manifest heads it
+        responses.push(
+            gistAt(ETAG),
+            echoWrite([{ version: 'vTheirs' }, { version: 'vMine' }], () => '{"toolashaSync":1,"chunks":1}')
+        );
+        const raced = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(raced).toMatchObject({ version: 'vTheirs', versionFromWrite: false });
+
+        // Based on v1, but the answer does not put this write right on it
+        const listedAtV1 = {
+            status: 200,
+            body: {
+                files: { [MANIFEST_FILE]: { size: 60, content: JSON.stringify({ toolashaSync: 1, chunks: 1 }) } },
+                history: [{ version: 'v1' }],
+            },
+        };
+        responses.push(listedAtV1, echoWrite([{ version: 'v3' }, { version: 'v2' }, { version: 'v1' }]));
+        const between = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(between).toMatchObject({ version: 'v3', versionFromWrite: false, intervening: ['v2'] });
+
+        // Its own manifest, right on its base: its own
+        responses.push(listedAtV1, echoWrite([{ version: 'v2' }, { version: 'v1' }]));
+        const own = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(own).toMatchObject({ version: 'v2', versionFromWrite: true });
+    });
+
+    test('a write whose answer leaves the manifest out (a large gist) is still its own when right on its base', async () => {
+        // GitHub's real answer on a ~5 MB gist (2026-12-02): the manifest truncated, its content empty
+        const leftOut = (history) => ({
+            status: 200,
+            body: {
+                id: 'abc',
+                history,
+                files: { [MANIFEST_FILE]: { size: 461, truncated: true, content: '' } },
+            },
+        });
+        const listedAtV1 = {
+            status: 200,
+            body: {
+                files: { [MANIFEST_FILE]: { size: 60, content: JSON.stringify({ toolashaSync: 1, chunks: 1 }) } },
+                history: [{ version: 'v1' }],
+            },
+        };
+        responses.push(listedAtV1, leftOut([{ version: 'v2' }, { version: 'v1' }]));
+        const own = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(own).toMatchObject({ version: 'v2', versionFromWrite: true });
+
+        // Another device's commit between the base and this answer's head: still not its own
+        responses.push(listedAtV1, leftOut([{ version: 'v3' }, { version: 'v2' }, { version: 'v1' }]));
+        const between = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(between).toMatchObject({ version: 'v3', versionFromWrite: false });
+
+        // No base to stand on: the echo is required, and a left-out one answers no
+        responses.push(gistAt(ETAG), leftOut([{ version: 'v2' }, { version: 'v1' }]));
+        const unbased = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(unbased).toMatchObject({ version: 'v2', versionFromWrite: false });
+    });
+
+    test('readGistHead asks for one commit and returns its version, or null', async () => {
+        const { readGistHead } = await import('./gist-client.js');
+        responses.push({ status: 200, body: [{ version: 'v9', committed_at: 'T' }] });
+        expect(await readGistHead('tok', 'abc')).toBe('v9');
+        expect(calls[0]).toMatchObject({ method: 'GET' });
+        expect(calls[0].url).toMatch(/\/gists\/abc\/commits\?per_page=1&t=/);
+
+        responses.push({ status: 200, body: [] }, { status: 404, body: {} }, { networkError: true });
+        expect(await readGistHead('tok', 'abc')).toBeNull();
+        expect(await readGistHead('tok', 'abc')).toBeNull();
+        expect(await readGistHead('tok', 'abc')).toBeNull();
+    });
+
+    test('a write hands back its manifest exactly as the gist now holds it', async () => {
+        // Listed at v1 with a counter above this push's: the write raises it and records what it was based on
+        responses.push(
+            {
+                status: 200,
+                body: {
+                    files: {
+                        [MANIFEST_FILE]: {
+                            size: 60,
+                            content: JSON.stringify({ toolashaSync: 1, chunks: 1, syncSeq: 7 }),
+                        },
+                    },
+                    history: [{ version: 'v1' }],
+                },
+            },
+            { status: 200, body: { id: 'abc', history: [{ version: 'v2' }, { version: 'v1' }] } }
+        );
+        const manifest = { toolashaSync: 1, chunks: 1, syncSeq: 5, exportedAt: 'T', hash: 'h', skipped: undefined };
+        const result = await writeSyncGist('tok', 'abc', manifest, ['new'], 0, null, { unattended: false });
+
+        const sent = JSON.parse(JSON.parse(calls[1].data).files[MANIFEST_FILE].content);
+        expect(sent).toMatchObject({ syncSeq: 8, basedOn: 'v1' });
+        expect(result.manifest).toEqual(sent);
+        // The caller's own object is left as it was
+        expect(manifest.syncSeq).toBe(5);
+    });
+
+    test('a write says whether its version came from its own response or a second listing', async () => {
+        // The PATCH answer names the write's version, and carries the manifest it wrote
+        responses.push(gistAt(ETAG), echoWrite([{ version: 'v2' }, { version: 'v1' }]));
+        const direct = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(direct).toMatchObject({ version: 'v2', versionFromWrite: true });
+
+        // No history in the answer: the version is read back, and may be a later write's
+        responses.push(
+            {
+                status: 200,
+                body: {
+                    files: { [MANIFEST_FILE]: { size: 60, content: JSON.stringify({ toolashaSync: 1, chunks: 1 }) } },
+                    history: [{ version: 'v1' }],
+                },
+            },
+            { status: 200, body: { id: 'abc' } },
+            { status: 200, body: { files: {}, history: [{ version: 'v5' }, { version: 'v2' }, { version: 'v1' }] } }
+        );
+        const relisted = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(relisted).toMatchObject({ version: 'v5', versionFromWrite: false });
+    });
 });
 
 describe('raw chunks already downloaded are not downloaded again', () => {
