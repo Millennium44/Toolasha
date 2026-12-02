@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The enhance-to-sell Profit/h on enhanced order books now also considers Philosopher's Mirror plans that switch at other levels, so at a high sale price a dearer but faster mirror plan can win on profit per hour. Hover shows the level it switches at.
 
+### Performance panel holds still
+
+The ▶ on this tab's row under All tabs now opens its requests by host (with bytes sent) and top writes, and the panel no longer jumps or scrolls back to the top as it refreshes.
+
 ### Pro rates switch on enhance-to-sell Profit/h
 
 A small Y/P chip in the Profit/h header of enhanced order books, and on View All Enhancement Levels, switches the figures between your own enhancing stats and a top-end enhancer's bench at the same market prices. P is orange so pro figures are never mistaken for yours; hover the chip for what each bench means.
