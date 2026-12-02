@@ -915,6 +915,20 @@ class SettingsStorage {
     }
 
     /**
+     * One device-wide setting's stored entry, read now. Another tab that changed it wrote the shared map, but
+     * this tab's config keeps what it loaded until a reload; a reader that must act on the device's current
+     * choice (sync, deciding how to write) asks here.
+     * @param {string} settingId - A shared setting id
+     * @returns {Promise<{readable: boolean, entry: Object|null}>} The stored entry (null when none is stored),
+     *   and whether the read worked; a failed read is never "none stored"
+     */
+    async readSharedSetting(settingId) {
+        const { readable, map } = await this._readSharedSettings();
+        const entry = map && Object.hasOwn(map, settingId) ? map[settingId] : null;
+        return { readable, entry: entry && typeof entry === 'object' ? entry : null };
+    }
+
+    /**
      * Carry the account-wide settings out of the per-character maps, once.
      *
      * Before this, every alt needed its own GitHub token pasted in by hand.
