@@ -1596,6 +1596,179 @@ describe('passphrase encryption', () => {
     });
 });
 
+describe('the split layout, through the manager', () => {
+    /** A split gist's manifest and part files for a payload, as a read returns them */
+    async function splitGist(text, passphrase = '') {
+        const { createSplitSource } = await import('./sync-split.js');
+        const source = createSplitSource(text, { passphrase });
+        const { parts, fields, keys } = await source.plan(null);
+        const contents = [];
+        for (const part of parts) contents.push(await source.pack(part, keys));
+        return {
+            manifest: { toolashaSync: 1, exportedAt: '2026-08-05T12:00:00Z', hash: `h:${text}`, ...fields },
+            parts: contents,
+            payload: null,
+        };
+    }
+
+    test('with the setting on, a push hands the write a split source and no chunk encoding', async () => {
+        settings.values.sync_splitGist = true;
+        settings.values.sync_passphrase = 'moo moo';
+
+        const result = await syncManager.push();
+        expect(result.ok).toBe(true);
+        const write = gist.writes[0];
+        expect(Array.isArray(write.chunks)).toBe(false);
+        expect(write.chunks.layout).toBe(2);
+        expect(write.chunks.encrypted).toBe(true);
+        expect(write.manifest).toMatchObject({ chunks: 0, hash: `h:${payload.text}`, bytes: payload.text.length });
+        expect(write.manifest.encrypted).toBeUndefined();
+        expect(write.manifest.compressed).toBeUndefined();
+
+        // What the source packs opens back into the payload
+        const { parts, fields, keys } = await write.chunks.plan(null);
+        const contents = [];
+        for (const part of parts) contents.push(await write.chunks.pack(part, keys));
+        const { unpackSplit } = await import('./sync-split.js');
+        await expect(unpackSplit({ ...write.manifest, ...fields }, contents, 'moo moo')).resolves.toBe(payload.text);
+    });
+
+    test('with the setting off, a push writes chunks as before', async () => {
+        settings.values.sync_splitGist = false;
+        const result = await syncManager.push();
+        expect(result.ok).toBe(true);
+        expect(Array.isArray(gist.writes[0].chunks)).toBe(true);
+        expect(gist.writes[0].manifest.chunks).toBe(1);
+    });
+
+    test('a pull reads a split gist whatever the setting says, encrypted or not', async () => {
+        settings.values.sync_splitGist = false;
+        settings.values.sync_passphrase = 'moo moo';
+        // Payload shaped, so it is cut into a header and its store
+        const remote = '{"formatVersion":1,"stores":{"settings":{"a":1},"history":{"b":2}}}';
+        stored.map['toolasha_sync_gistId'] = 'gist-1';
+        gist.read = await splitGist(remote, 'moo moo');
+        expect(gist.read.manifest.parts).toHaveLength(3);
+
+        const result = await syncManager.pull();
+        expect(result.ok).toBe(true);
+        expect(payload.applied).toBe(remote);
+    });
+
+    test('a split gist whose parts join into a payload its manifest does not describe is refused', async () => {
+        const remote = '{"formatVersion":1,"stores":{"settings":{"a":1},"history":{"b":2}}}';
+        stored.map['toolasha_sync_gistId'] = 'gist-1';
+        const read = await splitGist(remote);
+        // Every part is what its entry says; the whole is not what the manifest's hash says
+        read.manifest.hash = 'h:{"formatVersion":1,"stores":{"settings":{"a":2}}}';
+        gist.read = read;
+
+        const result = await syncManager.pull();
+        expect(result.ok).toBe(false);
+        expect(result.reason).toBe('parse');
+        expect(payload.applied).toBeUndefined();
+    });
+
+    test('a split gist sealed with a passphrase this device lacks is refused, nothing applied', async () => {
+        const remote = '{"remote":5}';
+        stored.map['toolasha_sync_gistId'] = 'gist-1';
+        gist.read = await splitGist(remote, 'theirs');
+
+        const result = await syncManager.pull();
+        expect(result.ok).toBe(false);
+        expect(result.reason).toBe('passphrase');
+        expect(payload.applied).toBeUndefined();
+    });
+
+    test('a split revision this device cannot open is put back verbatim, in its own layout', async () => {
+        settings.values.sync_splitGist = false;
+        stored.map.toolasha_sync_gistId = 'abc';
+        const revision = await splitGist('{"theirs":1}', 'their secret');
+        gist.revisions = { vTheirs: { ...revision, manifest: { ...revision.manifest, basedOn: 'vOld' } } };
+        gist.headVersion = 'vMine';
+
+        await syncManager._restoreReplaced('tok', 'abc', 'vTheirs', [], { version: 'vMine' });
+        const write = gist.writes.at(-1);
+        expect(write.chunks.layout).toBe(2);
+        expect(write.chunks.encrypted).toBe(true);
+        expect(write.manifest.basedOn).toBeUndefined();
+        expect(write.manifest.parts).toBeUndefined();
+        const plan = await write.chunks.plan(null);
+        expect(plan.fields.parts).toEqual(revision.manifest.parts);
+        expect(plan.fields.encrypted).toEqual(revision.manifest.encrypted);
+        const packed = [];
+        for (const part of plan.parts) packed.push(await write.chunks.pack(part));
+        expect(packed).toEqual(revision.parts);
+    });
+
+    test('a folded restore is repacked in the layout this device writes', async () => {
+        settings.values.sync_splitGist = true;
+        stored.map.toolasha_sync_gistId = 'abc';
+        const chunkRevision = (text) => ({
+            manifest: { toolashaSync: 1, chunks: 1, exportedAt: '2026-10-28T00:00:00Z', hash: `h:${text}` },
+            payload: text,
+        });
+        gist.revisions = {
+            vOlder: chunkRevision('{"older":1}'),
+            vNewest: { ...(await splitGist('{"newest":1}')), server: null },
+        };
+        gist.headVersion = 'vMine';
+
+        await syncManager._restoreReplaced('tok', 'abc', 'vNewest', ['vOlder'], { version: 'vMine' });
+        const write = gist.writes.at(-1);
+        expect(write.chunks.layout).toBe(2);
+        expect(write.manifest.chunks).toBe(0);
+        expect(write.manifest.parts).toBeUndefined();
+        expect(write.manifest.layout).toBeUndefined();
+        const { parts, fields, keys } = await write.chunks.plan(null);
+        const contents = [];
+        for (const part of parts) contents.push(await write.chunks.pack(part, keys));
+        const { unpackSplit } = await import('./sync-split.js');
+        const text = await unpackSplit({ ...write.manifest, ...fields }, contents, '');
+        expect(text.length).toBe(write.manifest.bytes);
+    });
+
+    test('a split write is held as its plaintext, and read back only with the passphrase it needs', async () => {
+        const text = '{"local":1}';
+        const { manifest } = await splitGist(text, 'moo moo');
+        manifest.bytes = text.length;
+        syncManager._holdUpload({ versionFromWrite: true, version: 'vMine', id: 'abc', manifest }, { layout: 2 }, text);
+        expect(syncManager.heldUpload).toMatchObject({ text, version: 'vMine' });
+        expect(syncManager.heldUpload.chunks).toBeUndefined();
+        const known = vi.spyOn(syncManager, '_knownVersion').mockResolvedValue({ version: 'vMine' });
+        const head = vi.spyOn(syncManager, '_headIsOwnWrite').mockResolvedValue(true);
+        try {
+            settings.values.sync_passphrase = 'moo moo';
+            expect((await syncManager._heldRemote('tok', 'abc')).payload).toBe(text);
+            // Without the passphrase it is refused as a download would be, and let go
+            delete settings.values.sync_passphrase;
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            expect(await syncManager._heldRemote('tok', 'abc')).toBeNull();
+            warn.mockRestore();
+            expect(syncManager.heldUpload).toBeNull();
+        } finally {
+            known.mockRestore();
+            head.mockRestore();
+            syncManager._dropHeldUpload();
+        }
+    });
+
+    test('a split gist whose part does not match its manifest is refused, nothing applied', async () => {
+        const remote = '{"remote":6}';
+        stored.map['toolasha_sync_gistId'] = 'gist-1';
+        const read = await splitGist(remote);
+        const { bytesToBase64 } = await import('./sync-crypto.js');
+        const { gzipText } = await import('./sync-compress.js');
+        read.parts[0] = bytesToBase64(await gzipText('{"remote":7}'));
+        gist.read = read;
+
+        const result = await syncManager.pull();
+        expect(result.ok).toBe(false);
+        expect(result.reason).toBe('parse');
+        expect(payload.applied).toBeUndefined();
+    });
+});
+
 describe('the silent startup pull never raises a dialog', () => {
     test('both sides changed in silent mode stands down as a conflict, without asking', async () => {
         stored.map.toolasha_sync_gistId = 'abc';

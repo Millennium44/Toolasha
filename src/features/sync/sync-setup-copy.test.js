@@ -67,6 +67,7 @@ function configureHere() {
         sync_token: { id: 'sync_token', type: 'password', value: 'ghp_secret' },
         sync_passphrase: { id: 'sync_passphrase', type: 'password', value: 'hunter2' },
         sync_scope: { id: 'sync_scope', type: 'select', value: 'everything' },
+        sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: true },
         sync_onSwitch: { id: 'sync_onSwitch', type: 'checkbox', isTrue: true },
         sync_auto: { id: 'sync_auto', type: 'checkbox', isTrue: true },
         // Not part of the sync group, so it must not travel
@@ -102,6 +103,7 @@ describe('copySyncSetupToOtherCharacters', () => {
             'sync_token',
             'sync_passphrase',
             'sync_scope',
+            'sync_splitGist',
             'sync_onSwitch',
             'sync_auto',
         ]);
