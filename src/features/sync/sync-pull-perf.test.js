@@ -293,7 +293,7 @@ describe('a pull of a large gist hands the page a frame as it goes', () => {
         }
     });
 
-    test('a hidden tab is not yielded in, where throttled timers would hold the restore for minutes', async () => {
+    test('a hidden tab waits on no frame or timer, which throttling would hold the restore behind for minutes', async () => {
         const { local, text } = fixturePair();
         const clock = steppedClock();
         const hadDocument = 'document' in globalThis;
