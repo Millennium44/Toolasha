@@ -1827,12 +1827,29 @@ describe('conditional reads and the cost of a sync', () => {
         });
     });
 
+    test('a head read is never served from a cache, on either transport', async () => {
+        const { readGistHead } = await import('./gist-client.js');
+        responses.push({ status: 200, body: [{ version: 'v9' }] }, { status: 200, body: [{ version: 'v9' }] });
+        await readGistHead('tok', 'abc');
+        await readGistHead('tok', 'abc');
+        expect(calls[0].url).toMatch(/[?&]t=/);
+        expect(calls[1].url).not.toBe(calls[0].url);
+
+        // The manager fallback (a page fetch refused) asks a URL no earlier read used too
+        responses.push({ fetchThrows: true }, { status: 200, body: [{ version: 'v10' }] });
+        expect(await readGistHead('tok', 'abc')).toBe('v10');
+        const managed = calls.filter((call) => call.transport === 'gm');
+        expect(managed).toHaveLength(1);
+        expect(managed[0].url).toMatch(/[?&]t=/);
+        expect(new Set(calls.filter((call) => call.transport === 'fetch').map((call) => call.url)).size).toBe(3);
+    });
+
     test('readGistHead asks for one commit and returns its version, or null', async () => {
         const { readGistHead } = await import('./gist-client.js');
         responses.push({ status: 200, body: [{ version: 'v9', committed_at: 'T' }] });
         expect(await readGistHead('tok', 'abc')).toBe('v9');
         expect(calls[0]).toMatchObject({ method: 'GET' });
-        expect(calls[0].url).toMatch(/\/gists\/abc\/commits\?per_page=1$/);
+        expect(calls[0].url).toMatch(/\/gists\/abc\/commits\?per_page=1&t=/);
 
         responses.push({ status: 200, body: [] }, { status: 404, body: {} }, { networkError: true });
         expect(await readGistHead('tok', 'abc')).toBeNull();

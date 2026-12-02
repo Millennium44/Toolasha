@@ -818,6 +818,9 @@ export async function inspectSyncGist(token, gistId) {
     };
 }
 
+/** Head reads so far, so two in one millisecond still ask different URLs */
+let headReadCount = 0;
+
 /**
  * The gist's newest version (the head of its `history`), read without its files.
  *
@@ -834,7 +837,12 @@ export async function inspectSyncGist(token, gistId) {
  */
 export async function readGistHead(token, gistId) {
     try {
-        const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}/commits?per_page=1`);
+        // Never from a cache: GitHub marks the answer cacheable for 60 s, a write does not invalidate it, and
+        // the manager fallback has no `no-store`. A query no two reads share keeps any cache out of it
+        headReadCount += 1;
+        const fresh = `${Date.now()}-${headReadCount}`;
+        const path = `/gists/${encodeURIComponent(gistId)}/commits?per_page=1&t=${fresh}`;
+        const exchange = await apiExchange(token, 'GET', path);
         const head = Array.isArray(exchange.data) ? exchange.data[0]?.version : null;
         return typeof head === 'string' && head ? head : null;
     } catch (error) {
