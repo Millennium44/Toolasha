@@ -579,6 +579,7 @@ describe('both sides of the book and the route per price', () => {
         expect(low.textContent).toBe(figure(10_000_000, mirror));
         expect(low.title).toMatch(/Philosopher's Mirrors: 2.5/);
         expect(low.title).toMatch(/Mirror from: \+3/);
+        expect(low.title).toMatch(/switching at \+3/);
     });
 
     test('the tooltip adds exp/h of the chosen route, from that route', () => {

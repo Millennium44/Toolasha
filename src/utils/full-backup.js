@@ -228,10 +228,59 @@ export function tombstoneCompanionKey(storeName, key, { recordOnly = false } = {
  * restored sessions showing is the point, and a tombstone only ever hides.
  * @param {string} storeName
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
+ * @param {{strict?: boolean}} [options] - `strict`: a tombstone read that fails throws instead of being skipped or
+ *   written empty
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
-async function reconcileRestoredTombstones(storeName, entries) {
-    return reconcileChunkedTombstones(storeName, await reconcileKeyedTombstones(storeName, entries));
+async function reconcileRestoredTombstones(storeName, entries, options = {}) {
+    return reconcileChunkedTombstones(storeName, await reconcileKeyedTombstones(storeName, entries, options), options);
+}
+
+/** Thrown by a `strict` reconcile when this device's tombstones for a record could not be read */
+class TombstonesUnreadableError extends Error {}
+
+/**
+ * Whether a tombstone is kept whatever the restored record holds: one stamped after `keepAfter` (this device's last
+ * push) is a deletion this device made since and has not pushed, which the gist's copy cannot have seen.
+ * A stamp that is not a number is kept too. Always false without `keepAfter` (a pull or a restore).
+ * @param {*} at - The tombstone's removal time, epoch ms
+ * @param {number|null} keepAfter - Epoch ms, or null for no such rule
+ * @returns {boolean} True when the tombstone stays
+ */
+function deletedAfter(at, keepAfter) {
+    if (keepAfter === null || keepAfter === undefined) return false;
+    return !(Number(at) <= keepAfter);
+}
+
+/**
+ * {@link reconcileRestoredTombstones} for one record replaced from the sync gist (the Diagnostics repair), as a pull
+ * reconciles it: the tombstone keys to write with the record so the ids it holds are not hidden again here, nor
+ * carried back up by the next push. Strict where a pull is lenient: when this device's tombstones cannot be read the
+ * answer is null, and the caller writes nothing, rather than writing them empty (a pull's keyed rule) or leaving
+ * them to hide the record and go up with the next push (its chunked rule).
+ *
+ * A pull never lets the gist undo a deletion this device made after the last exchange: `keepMine` keeps a record
+ * changed since then, and its tombstones with it. The repair cannot weigh the damaged record that way, so it keeps,
+ * per id, every tombstone stamped after this device's last push (`keepAfter`): the gist has not seen it. A pull
+ * can move the last exchange past such a deletion without uploading it, so the exchange is not the cutoff. A record
+ * another device restored then stays hidden here (mild); this device's own unpushed deletion is never undone. With
+ * no push known, every tombstone stays.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the repair is about to write; not mutated
+ * @param {{keepAfter?: number}} [options] - `keepAfter`: this device's last push, epoch ms (the default, -Infinity,
+ *   keeps every one)
+ * @returns {Promise<{entries: Record<string, *>, read: Record<string, *>}|null>} `entries` (or a copy with
+ *   tombstone keys set) and the stored value each tombstone key was built from; null when one could not be read
+ */
+export async function reconcileRepairedTombstones(storeName, entries, { keepAfter = -Infinity } = {}) {
+    const reads = {};
+    try {
+        const reconciled = await reconcileRestoredTombstones(storeName, entries, { strict: true, keepAfter, reads });
+        return { entries: reconciled, read: reads };
+    } catch (error) {
+        if (error instanceof TombstonesUnreadableError) return null;
+        throw error;
+    }
 }
 
 /**
@@ -240,9 +289,10 @@ async function reconcileRestoredTombstones(storeName, entries) {
  * carries one, else this device's; a character with no map anywhere has nothing to hide a record behind.
  * @param {string} storeName
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
+ * @param {{strict?: boolean}} [options] - See {@link reconcileRestoredTombstones}
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
-async function reconcileChunkedTombstones(storeName, entries) {
+async function reconcileChunkedTombstones(storeName, entries, { strict = false, keepAfter = null, reads = null } = {}) {
     const rules = CHUNKED_TOMBSTONES[storeName];
     if (!rules) return entries;
     let out = entries;
@@ -266,13 +316,15 @@ async function reconcileChunkedTombstones(storeName, entries) {
                 const probed = typeof storage.tryGet === 'function' ? await storage.tryGet(tombKey, storeName) : null;
                 // A read that failed (null) says nothing about what is stored: keep it, rather than write {} over
                 // tombstones this device may hold
+                if (probed === null && strict) throw new TombstonesUnreadableError(tombKey);
                 if (probed === null || !probed.found) continue;
                 stones = probed.value;
+                if (reads) reads[tombKey] = probed.value;
             }
             const kept = {};
             if (stones && typeof stones === 'object' && !Array.isArray(stones)) {
                 for (const [id, stone] of Object.entries(stones)) {
-                    if (!ids.has(id)) kept[id] = stone;
+                    if (!ids.has(id) || deletedAfter(stone?.at, keepAfter)) kept[id] = stone;
                 }
             }
             if (out === entries) out = { ...entries };
@@ -286,9 +338,10 @@ async function reconcileChunkedTombstones(storeName, entries) {
  * {@link reconcileRestoredTombstones} for the per-key record and tombstone pairs in {@link TOMBSTONE_COMPANIONS}.
  * @param {string} storeName
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
+ * @param {{strict?: boolean}} [options] - See {@link reconcileRestoredTombstones}
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
-async function reconcileKeyedTombstones(storeName, entries) {
+async function reconcileKeyedTombstones(storeName, entries, { strict = false, keepAfter = null, reads = null } = {}) {
     const rules = TOMBSTONE_COMPANIONS[storeName];
     if (!rules) return entries;
     let out = entries;
@@ -301,14 +354,16 @@ async function reconcileKeyedTombstones(storeName, entries) {
                 graves = entries[graveKey];
             } else {
                 const probed = typeof storage.tryGet === 'function' ? await storage.tryGet(graveKey, storeName) : null;
+                if (probed === null && strict) throw new TombstonesUnreadableError(graveKey);
                 // Nothing stored, so nothing to hide the restored record behind
                 if (probed && !probed.found) continue;
                 graves = probed?.value;
+                if (reads && probed) reads[graveKey] = probed.value;
             }
             const restored = entries[key] && typeof entries[key] === 'object' ? entries[key] : {};
             const kept = {};
             for (const [id, at] of Object.entries(graves && typeof graves === 'object' ? graves : {})) {
-                if (!Object.hasOwn(restored, id)) kept[id] = at;
+                if (!Object.hasOwn(restored, id) || deletedAfter(at, keepAfter)) kept[id] = at;
             }
             if (out === entries) out = { ...entries };
             out[graveKey] = kept;

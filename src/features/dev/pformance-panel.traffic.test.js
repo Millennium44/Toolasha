@@ -446,3 +446,75 @@ describe('the exported report', () => {
         expect(json.timerCounters.reason).toContain('no timer counters');
     });
 });
+
+describe('the all-tabs row and refresh stability', () => {
+    const tick = () => vi.advanceTimersByTime(1000);
+    const arrows = () => [...onScreen().querySelectorAll('[data-row-toggle]')];
+    const lineCount = () => onScreen().querySelectorAll('div').length;
+
+    const open = () => {
+        settings.pformanceAttribution = true;
+        gmSetValue('toolasha_init_client_data', 'x'.repeat(4096));
+        vi.stubGlobal('GM_xmlhttpRequest', () => {});
+        gmRequest({ url: 'https://api.github.com/gists' });
+        pformancePanel.initialize();
+        pformancePanel.show();
+    };
+
+    test('pressing the arrow expands this tab and stays open across ticks', () => {
+        open();
+        expect(arrows()).toHaveLength(1);
+        expect(arrows()[0].textContent).toBe('▶');
+        expect(text()).not.toContain('Requests by host:');
+
+        arrows()[0].click();
+        expect(arrows()[0].textContent).toBe('▼');
+        expect(text()).toContain('Top writes by key:');
+        expect(text()).toMatch(/Requests by host:\s*api\.github\.com: 1x, [\d.]+ ?[KM]?B/);
+
+        tick();
+        tick();
+        expect(arrows()[0].textContent).toBe('▼');
+        expect(text()).toContain('Requests by host:');
+        expect(text()).not.toContain('could not be drawn');
+
+        arrows()[0].click();
+        expect(arrows()[0].textContent).toBe('▶');
+        expect(text()).not.toContain('Requests by host:');
+    });
+
+    test('a row for another tab has no arrow', () => {
+        settings.pformanceAttribution = true;
+        const other = new FakeChannel('toolasha-tab-census');
+        other.onmessage = (event) => {
+            if (event.data.type !== 'poll') return;
+            other.postMessage({
+                v: 1,
+                type: 'summary',
+                tabId: 'zzz',
+                replyTo: event.data.tabId,
+                round: event.data.round,
+                summary: { characterName: 'Other', uptimeMs: 7200000, traffic: null, heapMb: 512, stalls: null },
+            });
+        };
+        pformancePanel.initialize();
+        pformancePanel.show();
+        tick();
+        expect(text()).toContain('zzz — Other');
+        expect(arrows()).toHaveLength(1);
+        expect(text()).not.toContain('▶ zzz');
+    });
+
+    test('a tick keeps scrollTop and, with unchanged data, the same number of lines', () => {
+        open();
+        tick();
+        const content = pformancePanel.contentEl;
+        content.scrollTop = 120;
+        const before = lineCount();
+        tick();
+        expect(content.scrollTop).toBe(120);
+        expect(lineCount()).toBe(before);
+        tick();
+        expect(lineCount()).toBe(before);
+    });
+});

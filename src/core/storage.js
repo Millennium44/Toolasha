@@ -4326,16 +4326,19 @@ class Storage {
      * @param {*} value - What to store over the damaged record
      * @param {Record<string, *>} [companions] - Other records of the same store written in the same transaction,
      *   only when the damaged-read check passes: all land or none does
+     * @param {{expect?: Record<string, *>}} [options] - `expect`: companions the caller built from a read of their
+     *   own (`key -> the value it read`). Each is read again in the write's transaction, and nothing is written when
+     *   one no longer holds that value (another tab wrote it since): reason `companion-changed`
      * @returns {Promise<{written: boolean, reason?: string}>} Whether it was written, and why not
-     *   (`readable`, `missing`, `queued-write`, `timed-out`, `error`, ...)
+     *   (`readable`, `missing`, `queued-write`, `companion-changed`, `timed-out`, `error`, ...)
      */
-    async putIfDamaged(key, storeName, value, companions = null) {
+    async putIfDamaged(key, storeName, value, companions = null, options = {}) {
         if (value === undefined) return { written: false, reason: 'error' };
         if (this._refuseDuringRestore(key, storeName, 'save')) return { written: false, reason: 'restoring' };
         if (!this.db && !(await this._awaitConnection())) return { written: false, reason: 'no-database' };
         if (this.pendingWrites.has(`${storeName}:${key}`)) return { written: false, reason: 'queued-write' };
         return this._guardedWrite('putIfDamaged', key, storeName, { written: false, reason: 'timed-out' }, () =>
-            this._runPutIfDamaged(key, storeName, value, companions)
+            this._runPutIfDamaged(key, storeName, value, companions, options?.expect || null)
         );
     }
 
@@ -4345,10 +4348,11 @@ class Storage {
      * @param {string} storeName - Object store name
      * @param {*} value - What to store
      * @param {Record<string, *>|null} companions - Records written in the same transaction
+     * @param {Record<string, *>|null} expected - Companions that must still hold these values (see `putIfDamaged`)
      * @returns {Promise<{written: boolean, reason?: string}>} The outcome
      * @private
      */
-    _runPutIfDamaged(key, storeName, value, companions) {
+    _runPutIfDamaged(key, storeName, value, companions, expected) {
         return new Promise((resolve) => {
             let settled = false;
             let outcome = { written: false, reason: 'aborted' };
@@ -4371,13 +4375,38 @@ class Storage {
                     }
                     // Handled: the transaction stays open for the put instead of aborting
                     event?.preventDefault?.();
-                    const request = store.put(value, key);
-                    request.onsuccess = () => {
-                        outcome = { written: true };
+                    const writeAll = () => {
+                        const request = store.put(value, key);
+                        request.onsuccess = () => {
+                            outcome = { written: true };
+                        };
+                        // A companion that fails aborts the transaction, which takes the record's write with it
+                        for (const [companionKey, companionValue] of Object.entries(companions || {})) {
+                            store.put(companionValue, companionKey);
+                        }
                     };
-                    // A companion that fails aborts the transaction, which takes the record's write with it
-                    for (const [companionKey, companionValue] of Object.entries(companions || {})) {
-                        store.put(companionValue, companionKey);
+                    const checks = Object.entries(expected || {});
+                    if (checks.length === 0) {
+                        writeAll();
+                        return;
+                    }
+                    // Read again here, in the write's own transaction: a companion another tab wrote since the
+                    // caller's read is not overwritten with what was built from the older value
+                    const tally = { left: checks.length, changed: false };
+                    const settle = (same) => {
+                        if (!same) tally.changed = true;
+                        if (--tally.left > 0) return;
+                        if (tally.changed) outcome = { written: false, reason: 'companion-changed' };
+                        else writeAll();
+                    };
+                    for (const [companionKey, was] of checks) {
+                        const check = store.get(companionKey);
+                        check.onsuccess = () =>
+                            settle(JSON.stringify(check.result) === JSON.stringify(was ?? undefined));
+                        check.onerror = (checkEvent) => {
+                            checkEvent?.preventDefault?.();
+                            settle(false);
+                        };
                     }
                 };
                 transaction.oncomplete = () => {

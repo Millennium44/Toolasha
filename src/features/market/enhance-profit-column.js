@@ -164,7 +164,7 @@ export function describeRow(route, result, bench = null) {
     ];
     if (route.kind === 'mirror') {
         lines.push(`Philosopher's Mirrors: ${Math.round(route.mirrors * 10) / 10}`);
-        if (route.mirrorFromLevel) lines.push(`Mirror from: +${route.mirrorFromLevel}`);
+        if (route.mirrorFromLevel) lines.push(`Mirror from: +${route.mirrorFromLevel} (switch level)`);
         lines.push('Protect from: set per built level');
     } else {
         lines.push(route.protectFrom > 0 ? `Protect from: +${route.protectFrom}` : 'Protect from: never');
@@ -174,7 +174,7 @@ export function describeRow(route, result, bench = null) {
     }
     const routeNote =
         route.kind === 'mirror'
-            ? "the Philosopher's Mirror route (best profit per hour at this price)"
+            ? `the Philosopher's Mirror plan${route.mirrorFromLevel ? ` switching at +${route.mirrorFromLevel}` : ''} (best profit per hour at this price)`
             : 'best route at this price';
     if (bench) {
         lines.unshift(`Bench: ${bench}`);

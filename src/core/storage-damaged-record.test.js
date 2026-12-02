@@ -349,6 +349,45 @@ describe('clearing and rewriting a damaged record (pre-PR review)', () => {
         expect(storage.damagedRecords()).toEqual([]);
     });
 
+    test('an expected companion another tab changed since the read stops the whole write', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        fake.data.set('reg_graves', { a: 1, b: 2, c: 3 });
+
+        const outcome = await storage.putIfDamaged(
+            'reg',
+            'settings',
+            { v: 1 },
+            { reg_graves: { b: 2 } },
+            { expect: { reg_graves: { a: 1, b: 2 } } }
+        );
+
+        expect(outcome).toEqual({ written: false, reason: 'companion-changed' });
+        expect(fake.data.get('reg_graves')).toEqual({ a: 1, b: 2, c: 3 });
+        expect(fake.data.get('reg')).not.toEqual({ v: 1 });
+        expect(storage.damagedRecords().map((entry) => entry.key)).toEqual(['reg']);
+    });
+
+    test('an expected companion still holding what was read is written with the record', async () => {
+        const fake = fakeDb(liveLikeData(), { damaged: ['reg'] });
+        storage.db = fake.db;
+        await storage.tryGet('reg', 'settings');
+        fake.data.set('reg_graves', { a: 1, b: 2 });
+
+        const outcome = await storage.putIfDamaged(
+            'reg',
+            'settings',
+            { v: 1 },
+            { reg_graves: { b: 2 } },
+            { expect: { reg_graves: { a: 1, b: 2 } } }
+        );
+
+        expect(outcome).toEqual({ written: true });
+        expect(fake.data.get('reg')).toEqual({ v: 1 });
+        expect(fake.data.get('reg_graves')).toEqual({ b: 2 });
+    });
+
     test('a companion that fails leaves the record unwritten and still damaged', async () => {
         const fake = fakeDb(liveLikeData(), { damaged: ['reg'], failPuts: ['reg_stamps'] });
         storage.db = fake.db;
