@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
     puts: [],
     latched: [],
     failPut: null,
+    onTryGet: null,
 }));
 
 const id = (store, key) => `${store}:${key}`;
@@ -35,6 +36,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         listStores: async () => Object.keys(state.stores),
         tryGet: async (key, store) => {
+            state.onTryGet?.(key, store);
             if (state.damaged.has(id(store, key)) || state.unreadable.has(id(store, key))) return null;
             const rows = state.stores[store] || {};
             return Object.hasOwn(rows, key)
@@ -114,7 +116,7 @@ function seedArchive() {
     damage('marketListings', CHUNK);
     state.stores.marketListings[TOMBS] = {
         101: { at: 1700000000000 },
-        105: { at: 1700000000200 },
+        105: { at: 1700000000200, fp: '', bulk: false },
         107: { at: 1700000000300, bulk: true },
     };
     state.stores.marketListings[OTHER_TOMBS] = { 101: { at: 1700000000000 } };
@@ -141,6 +143,7 @@ beforeEach(() => {
     state.puts = [];
     state.latched = [];
     state.failPut = null;
+    state.onTryGet = null;
     _resetExternalKeys();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -234,13 +237,36 @@ describe('enhancement sessions repaired from the gist', () => {
 
     test('a sync that starts while the tombstones are read writes nothing', async () => {
         seedSessions();
-        let calls = 0;
-        // Idle for the download, busy at the check after the tombstone read
-        const busy = () => ++calls > 1;
+        let syncing = false;
+        // The sync starts during the tombstone read itself, so only a check after that read can see it
+        state.onTryGet = (key) => {
+            if (key === GRAVES) syncing = true;
+        };
 
-        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, { ...deps(sessionsGist()), busy });
+        const result = await repairFromGist(
+            { store: 'settings', key: SESSIONS },
+            { ...deps(sessionsGist()), busy: () => syncing }
+        );
 
+        expect(syncing).toBe(true);
         expect(result).toMatchObject({ ok: false, reason: 'busy' });
+        expect(state.puts).toEqual([]);
+        expect(state.stores.settings[GRAVES]).toEqual({ s1: 1700000000000, s3: 1700000000500, s4: 1700000000900 });
+    });
+
+    test('a gist link that changes while the tombstones are read writes nothing', async () => {
+        seedSessions();
+        let linked = true;
+        state.onTryGet = (key) => {
+            if (key === GRAVES) linked = false;
+        };
+
+        const result = await repairFromGist(
+            { store: 'settings', key: SESSIONS },
+            { ...deps(sessionsGist()), stillLinked: async () => linked }
+        );
+
+        expect(result).toMatchObject({ ok: false, reason: 'link-changed' });
         expect(state.puts).toEqual([]);
     });
 });
@@ -254,7 +280,7 @@ describe('archived market listings repaired from the gist', () => {
         expect(result).toMatchObject({ ok: true, action: 'replaced' });
         expect(state.stores.marketListings[CHUNK].map((row) => row.id)).toEqual([101, 101, 102, 103]);
         expect(state.stores.marketListings[TOMBS]).toEqual({
-            105: { at: 1700000000200 },
+            105: { at: 1700000000200, fp: '', bulk: false },
             107: { at: 1700000000300, bulk: true },
         });
         expect(state.stores.marketListings[OTHER_TOMBS]).toEqual({ 101: { at: 1700000000000 } });
