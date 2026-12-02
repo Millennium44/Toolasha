@@ -4626,3 +4626,110 @@ describe("the interval pull after this device's own push", () => {
         expect(gist.readCalls).toBe(1);
     });
 });
+
+describe('the upload held for the next merge', () => {
+    const FILES = { 'toolasha-sync.json': 120, 'toolasha-data-000.json': 900000 };
+    /** Change a setting and tell its listeners, as config does */
+    const change = async (key, value) => {
+        settings.values[key] = value;
+        for (const callback of [...(settings.listeners[key] || [])]) await callback(value);
+    };
+    const held = () => ({ gistId: 'abc', version: 'vMine', manifest: { chunks: 1 }, chunks: ['x'], server: 'live' });
+
+    afterEach(() => {
+        syncManager.cleanup();
+        settings.values.sync_enabled = true;
+        settings.values.sync_token = 'ghp_secret';
+        delete settings.values.sync_passphrase;
+        character.id = 'char-A';
+    });
+
+    test('turning sync off lets it go; turning it on does not', async () => {
+        await syncManager.initialize();
+        syncManager.heldUpload = held();
+        await change('sync_enabled', true);
+        expect(syncManager.heldUpload).not.toBeNull();
+        await change('sync_enabled', false);
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a new token or passphrase lets it go', async () => {
+        await syncManager.initialize();
+        syncManager.heldUpload = held();
+        await change('sync_token', 'ghp_other');
+        expect(syncManager.heldUpload).toBeNull();
+        syncManager.heldUpload = held();
+        await change('sync_passphrase', 'pw');
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a character switch lets it go; a reload of the same character does not', async () => {
+        syncManager._noteCharacter();
+        syncManager.heldUpload = held();
+        syncManager._noteCharacter();
+        expect(syncManager.heldUpload).not.toBeNull();
+        character.id = 'char-B';
+        syncManager._noteCharacter();
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('another gist, or none, lets it go', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        syncManager.heldUpload = held();
+        await syncManager.forgetGist();
+        expect(syncManager.heldUpload).toBeNull();
+        syncManager.heldUpload = held();
+        await syncManager.startNewGist();
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('teardown lets it go', async () => {
+        await syncManager.initialize();
+        syncManager.heldUpload = held();
+        syncManager.cleanup();
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a pull that downloads lets it go; one the head settles keeps it', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
+        stored.map.toolasha_sync_lastPushedVersion = 'vMine';
+        stored.map.toolasha_sync_gistVersion = {
+            gistId: 'abc',
+            etag: 'W/"write1"',
+            files: FILES,
+            current: true,
+            syncSeq: null,
+            encrypted: false,
+            server: null,
+            version: 'vMine',
+            fromWrite: true,
+        };
+        gist.read = {
+            manifest: { exportedAt: '2026-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}', bytes: 12 },
+            payload: '{"remote":1}',
+        };
+        gist.remoteEtag = 'W/"get1"';
+        gist.remoteFiles = FILES;
+        gist.headVersion = 'vMine';
+        syncManager.heldUpload = held();
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'not-modified' });
+        expect(syncManager.heldUpload).not.toBeNull();
+
+        gist.headVersion = 'vOther';
+        await syncManager.pull({ silent: true });
+        expect(gist.readCalls).toBe(1);
+        expect(syncManager.heldUpload).toBeNull();
+    });
+
+    test('a write that cannot name its own version lets it go', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        payload.text = '{"local":2}';
+        syncManager.heldUpload = held();
+        await syncManager.push({ silent: true, unattended: true });
+        expect(gist.writes).toHaveLength(1);
+        expect(syncManager.heldUpload).toBeNull();
+    });
+});

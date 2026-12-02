@@ -149,6 +149,11 @@ const gist = vi.hoisted(() => ({
     downloads: 0,
     revisionReads: [],
     betweenListAndWrite: null,
+    // As GitHub answers: a write's ETag no GET matches, its version named in its own response, and the
+    // listing of an automatic push revalidating a write's record by the gist's head
+    liveEtags: false,
+    headReads: 0,
+    fullListings: 0,
 }));
 
 vi.mock('./gist-client.js', async () => {
@@ -168,7 +173,10 @@ vi.mock('./gist-client.js', async () => {
         chunkPayload: (text) => [text],
         findSyncGist: async () => (gist.state ? 'g1' : null),
         inspectSyncGist: async (_token, id) => ({ id, isSyncGist: Boolean(gist.state), server: null }),
-        readGistHead: async () => null,
+        readGistHead: async () => {
+            gist.headReads += 1;
+            return gist.state ? versionOf(gist.etag) : null;
+        },
         readSyncGist: async (_token, _id, { etag } = {}) => {
             gist.requests += 1;
             if (!gist.state) throw new GistError('not-found', 'no gist');
@@ -197,8 +205,16 @@ vi.mock('./gist-client.js', async () => {
             let listing = null;
             if (gist.state) {
                 gist.requests += 1;
+                // The real listing's head check (gist-client `listGistFiles`): an automatic push whose
+                // remembered version is its own write takes an unchanged head as a 304
+                const headUnchanged =
+                    gist.liveEtags &&
+                    unattended &&
+                    known?.fromWrite === true &&
+                    (gist.headReads++, known.version === versionOf(gist.etag));
+                if (!headUnchanged && !(known && known.etag === current)) gist.fullListings += 1;
                 listing =
-                    known && known.etag === current
+                    headUnchanged || (known && known.etag === current)
                         ? {
                               syncSeq: known.syncSeq,
                               encrypted: known.encrypted,
@@ -251,10 +267,13 @@ vi.mock('./gist-client.js', async () => {
             return {
                 id: id ?? 'g1',
                 updatedAt: 'now',
-                etag: `W/"${gist.etag}"`,
+                etag: gist.liveEtags ? `W/"write-${gist.etag}"` : `W/"${gist.etag}"`,
                 files: files(),
                 syncSeq,
                 version: versionOf(gist.etag),
+                ...(gist.liveEtags
+                    ? { versionFromWrite: true, manifest: JSON.parse(JSON.stringify(gist.state.manifest)) }
+                    : {}),
                 basedOn,
                 intervening,
                 interveningTruncated: between.length > 5,
@@ -443,6 +462,9 @@ beforeEach(() => {
     gist.downloads = 0;
     gist.revisionReads = [];
     gist.betweenListAndWrite = null;
+    gist.liveEtags = false;
+    gist.headReads = 0;
+    gist.fullListings = 0;
     toasts.length = 0;
     dialog.calls = 0;
     dialog.answer = null;
@@ -2344,5 +2366,175 @@ describe('one damaged record on this device (2026-11-30, Firefox lost a large va
 
         expect(push).toMatchObject({ ok: false, reason: 'store-unreadable' });
         expect(gist.writes).toBe(writes);
+    });
+});
+
+describe('an upload merge with the gist unchanged since this tab pushed', () => {
+    beforeEach(() => {
+        gist.liveEtags = true;
+    });
+
+    const heldMerges = () => getSyncTrace().filter((entry) => entry.event === 'merge-held-copy').length;
+
+    /**
+     * A and B synced; B pushed a setting; A's next automatic push merged it into its upload. The gist now
+     * holds A's write, which carries B's change A has not applied, so A's upload differs from A's own data.
+     */
+    async function aMergedB() {
+        const { a, b } = await syncedPair();
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        a.db.xpHistory.testHistory_c1 = ['s1', 'a1'];
+        expect((await as(a, auto.push)).ok).toBe(true);
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+        expect(a.db.settings[MAP].X.isTrue).toBe(false);
+        expect(syncManager.heldUpload).toMatchObject({ gistId: 'g1', version: `v${gist.etag}` });
+        return { a, b };
+    }
+
+    test('the next tick downloads nothing, and uploads exactly what the download path uploads', async () => {
+        const { a } = await aMergedB();
+        a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, 'a2'];
+        const snapshot = {
+            state: structuredClone(gist.state),
+            etag: gist.etag,
+            revisions: structuredClone(gist.revisions),
+            db: structuredClone(a.db),
+            elapsed,
+        };
+        const downloads = gist.downloads;
+        const listings = gist.fullListings;
+        const merges = heldMerges();
+
+        await as(a, async () => {
+            expect(await auto.pull()).toMatchObject({ reason: 'not-modified' });
+            expect(await auto.push()).toEqual({ ok: true });
+        });
+        // Neither the pull, the merge nor the write's listing read the gist
+        expect(gist.downloads).toBe(downloads);
+        expect(gist.fullListings).toBe(listings);
+        expect(heldMerges()).toBe(merges + 1);
+        const viaHeld = structuredClone(gist.state);
+        const recordViaHeld = structuredClone(a.db.settings);
+        expect(JSON.parse(viaHeld.payload).stores.xpHistory.testHistory_c1).toEqual(['s1', 'a1', 'a2']);
+        expect(JSON.parse(viaHeld.payload).stores.settings[MAP].X.isTrue).toBe(true);
+
+        // The same tick from the same state, with nothing held: the merge downloads, and sends the same bytes
+        gist.state = snapshot.state;
+        gist.etag = snapshot.etag;
+        gist.revisions = snapshot.revisions;
+        a.db = snapshot.db;
+        elapsed = snapshot.elapsed;
+        syncManager._dropHeldUpload();
+        await as(a, async () => {
+            expect(await auto.pull()).toMatchObject({ reason: 'not-modified' });
+            expect(await auto.push()).toEqual({ ok: true });
+        });
+        expect(gist.downloads).toBe(downloads + 1);
+        expect(heldMerges()).toBe(merges + 1);
+        expect(gist.state.payload).toBe(viaHeld.payload);
+        expect(gist.state.manifest).toEqual(viaHeld.manifest);
+        // ...and leaves the same bookkeeping behind
+        expect(a.db.settings).toEqual(recordViaHeld);
+    });
+
+    test("a merge after another device's push downloads it, and keeps both sides", async () => {
+        const { a, b } = await aMergedB();
+        await as(b, async () => {
+            changeSetting(b, 'Y', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, 'a2'];
+        const merges = heldMerges();
+
+        await as(a, async () => {
+            await auto.pull();
+            const downloads = gist.downloads;
+            expect((await auto.push()).ok).toBe(true);
+            expect(gist.downloads).toBe(downloads + 1);
+        });
+        expect(heldMerges()).toBe(merges);
+        expect(gistStores().settings[MAP].Y.isTrue).toBe(true);
+        expect(gistStores().xpHistory.testHistory_c1).toEqual(['s1', 'a1', 'a2']);
+    });
+
+    test("another tab's push since (the same device, another leader) downloads", async () => {
+        const { a } = await aMergedB();
+        // Another tab of A pushed: its write is the device's record now, and this tab still holds its own
+        const mine = syncManager.heldUpload;
+        a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, 'other-tab'];
+        await as(a, auto.push);
+        expect(syncManager.heldUpload.version).not.toBe(mine.version);
+        syncManager.heldUpload = mine;
+
+        a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, 'a2'];
+        const merges = heldMerges();
+        await as(a, async () => {
+            const downloads = gist.downloads;
+            expect((await auto.push()).ok).toBe(true);
+            expect(gist.downloads).toBe(downloads + 1);
+        });
+        expect(heldMerges()).toBe(merges);
+        expect(gistStores().xpHistory.testHistory_c1).toEqual(['s1', 'a1', 'other-tab', 'a2']);
+    });
+
+    test('an encrypted, compressed upload is unsealed from the held copy as a download would be', async () => {
+        // The real gzip and WebCrypto; fake timers would starve their promises
+        vi.useRealTimers();
+        world.gzip = true;
+        const { a, b } = await syncedPair({ sync_passphrase: 'pw' }, { sync_passphrase: 'pw' });
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            await auto.push();
+        });
+        a.db.xpHistory.testHistory_c1 = ['s1', 'a1'];
+        expect((await as(a, auto.push)).ok).toBe(true);
+        a.db.xpHistory.testHistory_c1 = ['s1', 'a1', 'a2'];
+        const merges = heldMerges();
+        const downloads = gist.downloads;
+
+        expect((await as(a, auto.push)).ok).toBe(true);
+        expect(heldMerges()).toBe(merges + 1);
+        expect(gist.downloads).toBe(downloads);
+        expect(gist.state.manifest.encrypted).toBeTruthy();
+        expect(gist.state.payload).not.toContain('"a2"');
+
+        // B reads it back whole: A's history and its own setting
+        await as(b, auto.startup);
+        expect(b.db.xpHistory.testHistory_c1).toEqual(['s1', 'a1', 'a2']);
+        expect(b.db.settings[MAP].X.isTrue).toBe(true);
+    });
+
+    test('a passphrase removed since the push refuses the held copy as it refuses a download', async () => {
+        vi.useRealTimers();
+        world.gzip = true;
+        const { a, b } = await syncedPair({ sync_passphrase: 'pw' }, { sync_passphrase: 'pw' });
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            await auto.push();
+        });
+        a.db.xpHistory.testHistory_c1 = ['s1', 'a1'];
+        expect((await as(a, auto.push)).ok).toBe(true);
+        // Removed without its listener firing, so the held copy is still there to be refused
+        delete a.settings.sync_passphrase;
+        a.db.xpHistory.testHistory_c1 = ['s1', 'a1', 'a2'];
+        const writes = gist.writes;
+
+        expect(await as(a, auto.push)).toEqual({ ok: false, reason: 'passphrase' });
+        expect(gist.writes).toBe(writes);
+    });
+
+    test('a gist link change lets the held upload go, and the next merge downloads', async () => {
+        const { a } = await aMergedB();
+        syncManager._notifyLinkChange();
+        expect(syncManager.heldUpload).toBeNull();
+        a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, 'a2'];
+        await as(a, async () => {
+            const downloads = gist.downloads;
+            expect((await auto.push()).ok).toBe(true);
+            expect(gist.downloads).toBe(downloads + 1);
+        });
     });
 });

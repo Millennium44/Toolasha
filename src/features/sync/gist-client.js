@@ -1483,7 +1483,13 @@ export async function writeSyncGist(
                 files: withOrphans,
                 ...(gistId ? {} : { public: false }),
             };
-            serialized = { orphanKey, syncSeq, basedOn, text: JSON.stringify(body) };
+            serialized = {
+                orphanKey,
+                syncSeq,
+                basedOn,
+                manifestText: withOrphans[MANIFEST_FILE].content,
+                text: JSON.stringify(body),
+            };
         }
 
         if (gistId) {
@@ -1515,6 +1521,8 @@ export async function writeSyncGist(
                 // The version came from this write's own response, so it is this write's. One read back by a
                 // second listing may already be another device's later write
                 versionFromWrite: typeof ownHistory?.[0] === 'string',
+                // The manifest as it now sits in the gist (counter raised, `basedOn` added), as a read parses it
+                manifest: JSON.parse(serialized.manifestText),
                 basedOn: serialized.basedOn,
                 intervening: intervening.versions,
                 interveningTruncated: intervening.truncated,
