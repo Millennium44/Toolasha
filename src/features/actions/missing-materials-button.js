@@ -637,7 +637,7 @@ function updateEnhancementButton(panel) {
         targetLevel,
         resolvedProtectionItem,
         resolvedProtectFrom,
-        repeatCount,
+        mirrorRoute ? '' : repeatCount,
         plan?.route || '',
     ].join('|');
     let adjust = enhancementAdjustments.get(panel);

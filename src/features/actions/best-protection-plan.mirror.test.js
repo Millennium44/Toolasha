@@ -106,7 +106,10 @@ vi.mock('../../utils/tester-shop.js', () => ({
     MIRROR_HRID: '/items/philosophers_mirror',
 }));
 vi.mock('../../utils/react-input.js', () => ({
-    setReactInputValue: (_input, value) => state.writes.push(value),
+    setReactInputValue: (input, value) => {
+        state.writes.push(value);
+        input.value = String(value);
+    },
 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
@@ -916,5 +919,27 @@ describe('review round: a partial protection price', () => {
             requirements: [{ itemHrid: CHEESE, itemName: 'Holy Cheese', missing: 10, isTradeable: true }],
         });
         expect(s.total.estimated).toBe(false);
+    });
+});
+
+describe('review round: Copies survive a Repeat change on a mirror route', () => {
+    test('pressing E (which fills Repeat) leaves Copies and the bill as they were', async () => {
+        mountPanel();
+        await openMissingMats();
+        const copies = () => panel.querySelector('[data-mwi-adjust="copies"]');
+        copies().value = '2';
+        copies().dispatchEvent(new Event('input', { bubbles: true }));
+        expect(mmButton().title).toContain("Philosopher's Mirror ×14");
+
+        syncExpectedActionsButton(panel, REFINED);
+        panel.querySelector(`.${EXPECTED_ACTIONS_BUTTON_CLASS}`).click();
+        // E wrote the Repeat field; the panel then redraws the bill
+        expect(panel.querySelector('[class*="maxActionCountInput"] input').value).not.toBe('∞');
+        missingMaterials.cleanup();
+        missingMaterials.initialize();
+        await vi.advanceTimersByTimeAsync(600);
+
+        expect(copies().value).toBe('2');
+        expect(mmButton().title).toContain("Philosopher's Mirror ×14");
     });
 });
