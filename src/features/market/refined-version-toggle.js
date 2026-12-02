@@ -23,7 +23,7 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { GAME } from '../../utils/selectors.js';
-import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
+import { allowNavRowToWrap, gameNavButtons } from '../../utils/market-nav-row.js';
 
 const NAV_CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
 const WATCH_SEL = `${GAME.MARKETPLACE_CURRENT_ITEM}, ${NAV_CONTAINER_SEL}`;
@@ -51,21 +51,22 @@ export function counterpartOf(itemHrid, itemDetailMap) {
 
 /**
  * Read the game's own buttons in the nav row by position, so no client language matters. The row
- * is `[View All Items] [View All Enhancement Levels] [Refresh] [star]` on a single-level book and
- * `[View All Items] [Refresh] [star]` on the all-levels view, so Refresh sits before the
- * icon-only last button and, with the levels button present, third.
+ * is `[View All Items] [View All Enhancement Levels] [Refresh]` on a single-level book and
+ * `[View All Items] [Refresh]` on the all-levels view, so Refresh is last and, with the levels
+ * button present, third. Only the row's own top-level buttons count (see `gameNavButtons`): a ☆
+ * read off another script's badge in the row once passed for a game star, and on a badge with more
+ * buttons one of those passed for Refresh, which put this button inside the badge, where the
+ * badge's next redraw (pressing All Levels redraws it) took it away.
  * @param {Element} container - The nav row
  * @returns {{refresh: HTMLButtonElement, singleLevel: boolean}|null} Null when the row is not recognizable
  */
 export function readNavRow(container) {
-    const natives = Array.from(container.querySelectorAll('button')).filter((btn) => !btn.id.startsWith('mwi-'));
+    const natives = gameNavButtons(container);
     if (natives.length < 2) return null;
-    const last = natives[natives.length - 1];
-    const hasStar = last.textContent.trim().length <= 2;
-    const refreshIndex = natives.length - (hasStar ? 2 : 1);
+    // Refresh is the row's last game button. Nothing is read off its label: on a Chinese client it is
+    // 刷新, as short as the icon-only button an older reading allowed for, which the row never has
+    const refreshIndex = natives.length - 1;
     const refresh = natives[refreshIndex];
-    // Never the first button: that one is View All Items
-    if (!refresh || refreshIndex < 1) return null;
     return { refresh, singleLevel: refreshIndex >= 2 };
 }
 

@@ -214,6 +214,7 @@ export const OWNED_KEY_PREFIXES = [
     'overlayLayouts',
     'overlayAppliedLayout',
     'charmPanelFolds',
+    'enhancementCalcFolds',
     'bulkSellPanelPosition',
     'consumablesBuyWidgetPosition',
     'queueMonitor_collapsed',

@@ -44,6 +44,11 @@ const state = vi.hoisted(() => ({
     characterId: 'char1',
 }));
 
+// The bill's coin total prices through market-data, whose real module wants a socket at load
+const buyPrices = vi.hoisted(() => ({}));
+vi.mock('../../utils/market-data.js', () => ({
+    getItemPriceInfo: (hrid) => buyPrices[hrid] || { price: null, source: null, estimated: false },
+}));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => state.inventory,
@@ -672,11 +677,32 @@ describe('the button says what it will buy', () => {
         await vi.advanceTimersByTimeAsync(600);
 
         const button = document.querySelector('#mwi-missing-mats-button');
-        expect(button.textContent).toBe('Missing Mats Marketplace · 2 items');
+        // No prices in this test: the total says so rather than showing 0
+        expect(button.textContent).toBe('Missing Mats Marketplace · 2 items · no price');
         expect(button.title).toContain('Sinister Essence ×8, Sorcerer Essence ×2,000');
         expect(button.title).not.toContain('Gobo');
         expect(button.title).not.toContain('Coin');
         expect(button.title).toContain('expected attempts');
+    });
+
+    test('the coin total of the missing lines is on the button', async () => {
+        buyPrices['/items/sinister_essence'] = { price: 10_000, source: 'book', estimated: false };
+        buyPrices['/items/sorcerer_essence'] = { price: 500, source: 'book', estimated: false };
+        try {
+            state.enhancementMaterials = [
+                line('/items/sinister_essence', 'Sinister Essence', 8, 8),
+                line('/items/sorcerer_essence', 'Sorcerer Essence', 2000, 2000),
+            ];
+            missingMaterials.initialize();
+            await vi.advanceTimersByTimeAsync(600);
+
+            const button = document.querySelector('#mwi-missing-mats-button');
+            expect(button.textContent).toBe('Missing Mats Marketplace · 2 items · 1.1M');
+            expect(button.title).toContain('Costs about 1,080,000 coins');
+        } finally {
+            delete buyPrices['/items/sinister_essence'];
+            delete buyPrices['/items/sorcerer_essence'];
+        }
     });
 
     test('nothing missing shows no count', async () => {
@@ -2589,5 +2615,61 @@ describe('a craft bill for several things at once (the dungeon key route)', () =
     test('nothing to craft opens nothing', async () => {
         expect(await missingMaterials.openCraftBill([{ actionHrid: '/actions/x', numActions: 0 }])).toBe(false);
         expect(state.calcCalls).toHaveLength(0);
+    });
+});
+
+describe('the enhancing button shows what buying the missing lines costs', () => {
+    const lines = [
+        { itemHrid: '/items/sinister_essence', itemName: 'Sinister Essence', missing: 1000, isTradeable: true },
+        { itemHrid: '/items/arcane_lumber', itemName: 'Arcane Lumber', missing: 3, isTradeable: true },
+        { itemHrid: '/items/coin', itemName: 'Coin', missing: 50, isTradeable: true },
+        { itemHrid: '/items/bound_thing', itemName: 'Bound Thing', missing: 9, isTradeable: false },
+        { itemHrid: '/items/arcane_lumber', itemName: 'Arcane Lumber', missing: 0, isTradeable: true },
+    ];
+    const prices = {
+        '/items/sinister_essence': { price: 12_000, estimated: false },
+        '/items/arcane_lumber': { price: 1_500_000, estimated: false },
+    };
+    const priceOf = (hrid) => prices[hrid] || { price: null, estimated: false };
+
+    test('sums price × missing over the buyable lines only, and shows it on the label', () => {
+        expect(missingMaterials.missingBuyTotal(lines, priceOf)).toEqual({
+            total: 12_000 * 1000 + 1_500_000 * 3,
+            unpriced: [],
+            estimated: [],
+        });
+        const { label, title } = missingMaterials.describeMissingMaterials(lines, { withTotal: true, priceOf });
+        expect(label).toBe('Missing Mats Marketplace · 2 items · 16.5M');
+        expect(title).toContain('Costs about 16,500,000 coins');
+    });
+
+    test('an unpriced line is never counted as 0: the sum is shown as a floor with a mark', () => {
+        const withUnpriced = [
+            ...lines,
+            { itemHrid: '/items/rare', itemName: 'Rare Thing', missing: 2, isTradeable: true },
+        ];
+        const { label, title } = missingMaterials.describeMissingMaterials(withUnpriced, { withTotal: true, priceOf });
+        expect(label).toBe('Missing Mats Marketplace · 3 items · ≥ 16.5M ⚠');
+        expect(title).toContain('Left out, no price: Rare Thing.');
+    });
+
+    test('an estimated price is counted and marked', () => {
+        const est = (hrid) => (hrid === '/items/arcane_lumber' ? { price: 1_500_000, estimated: true } : priceOf(hrid));
+        const { label, title } = missingMaterials.describeMissingMaterials(lines, { withTotal: true, priceOf: est });
+        expect(label).toBe('Missing Mats Marketplace · 2 items · 16.5M ⚠');
+        expect(title).toContain('Estimated from the game');
+    });
+
+    test('nothing priced says so instead of a 0 total', () => {
+        const none = () => ({ price: null });
+        const { label } = missingMaterials.describeMissingMaterials(lines, { withTotal: true, priceOf: none });
+        expect(label).toBe('Missing Mats Marketplace · 2 items · no price');
+    });
+
+    test('without the total the label is unchanged, and nothing missing stays the plain label', () => {
+        expect(missingMaterials.describeMissingMaterials(lines).label).toBe('Missing Mats Marketplace · 2 items');
+        expect(missingMaterials.describeMissingMaterials([], { withTotal: true, priceOf }).label).toBe(
+            'Missing Mats Marketplace'
+        );
     });
 });

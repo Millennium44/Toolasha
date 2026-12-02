@@ -103,6 +103,10 @@ vi.mock('../../core/config.js', () => ({
         onSettingChange: (key, callback) => {
             (settingChangeCallbacks[key] ||= []).push(callback);
         },
+        onAnySettingChange: (callback) => {
+            (settingChangeCallbacks['*'] ||= []).push(callback);
+            return () => {};
+        },
         offSettingChange: (key, callback) => {
             if (!settingChangeCallbacks[key]) return;
             settingChangeCallbacks[key] = settingChangeCallbacks[key].filter((cb) => cb !== callback);
@@ -1023,6 +1027,145 @@ describe('income per day', () => {
     });
 
     test('no combat at all is nothing rather than a crash', () => {
+        expect(incomePerDay()).toBeNull();
+    });
+});
+
+describe('the combat income is priced once, not once per part of the tile', () => {
+    // The run's loot is priced by the combat calculator, the dearest read on the tile. One draw asks for the
+    // income four times (targets, abilities, houses, totals); a redraw nothing moved asks again for the same
+    const tile = () => rowsByKey.get('equipmentWatch');
+    let run;
+    let calls;
+    let daily;
+
+    const draw = () => {
+        const container = document.createElement('div');
+        tile().render(container);
+        return container.textContent;
+    };
+
+    beforeEach(() => {
+        calls = 0;
+        daily = 65_000_000;
+        run = { durationSeconds: 3600, players: [{ isCurrentPlayer: true, loot: {} }] };
+        window.Toolasha = {
+            Combat: {
+                combatStatsDataCollector: { getLatestData: () => run },
+                combatStatsCalculator: {
+                    calculatePlayerStats: () => {
+                        calls++;
+                        return { dailyProfit: { ask: daily * 2, bid: daily } };
+                    },
+                },
+            },
+        };
+        watchTarget('/items/holy_sword');
+    });
+
+    afterEach(() => {
+        delete window.Toolasha;
+    });
+
+    test('one draw prices the run once, and an unchanged redraw not at all', () => {
+        draw();
+        expect(calls).toBe(1);
+        draw();
+        draw();
+        expect(calls).toBe(1);
+    });
+
+    test('a price update prices it again and the figure follows', () => {
+        draw();
+        daily = 130_000_000;
+        game.priceListeners.forEach((handler) => handler());
+        draw();
+        expect(calls).toBe(2);
+        expect(incomePerDay()).toBe(130_000_000);
+    });
+
+    test('a game event that moves prices or gear prices it again', () => {
+        draw();
+        daily = 10_000_000;
+        (game.gameListeners.items_updated || []).forEach((handler) => handler({}));
+        expect(incomePerDay()).toBe(10_000_000);
+    });
+
+    test('a setting no feed reports (key pricing mode, drop-luck adjustment) prices it again', () => {
+        draw();
+        daily = 44_000_000;
+        (settingChangeCallbacks['*'] || []).forEach((handler) => handler('profitCalc_keyPricingMode', 'bid'));
+        expect(incomePerDay()).toBe(44_000_000);
+    });
+
+    test('an input the key cannot see is picked up within a minute', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-12-01T12:00:10Z'));
+            draw();
+            daily = 22_000_000; // e.g. a treasure ledger reset: no event, no setting
+            vi.setSystemTime(new Date('2026-12-01T12:00:50Z'));
+            expect(incomePerDay()).toBe(65_000_000);
+            vi.setSystemTime(new Date('2026-12-01T12:01:05Z'));
+            expect(incomePerDay()).toBe(22_000_000);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('the Combat Profit Tax toggle prices it again', () => {
+        let netted = false;
+        window.Toolasha.Combat.salesTaxView = { salesTaxNetted: () => netted };
+        draw();
+        daily = 33_000_000;
+        netted = true;
+        expect(incomePerDay()).toBe(33_000_000);
+    });
+
+    test('openable loot repriced by the expected-value calculator prices it again', () => {
+        draw();
+        daily = 55_000_000;
+        // include cowbells / respect pricing mode: no feed, no game event, only the EV recompute
+        (game.gameListeners.expected_value_initialized || []).forEach((handler) => handler({}));
+        expect(incomePerDay()).toBe(55_000_000);
+    });
+
+    test('a new run, a longer run, the book side, the pricing mode and a custom price each price it again', () => {
+        draw();
+        expect(calls).toBe(1);
+
+        run = { ...run, players: [{ isCurrentPlayer: true, loot: { a: 1 } }] };
+        incomePerDay();
+        expect(calls).toBe(2);
+
+        run = { ...run, durationSeconds: 7200 };
+        incomePerDay();
+        expect(calls).toBe(3);
+
+        setNoSell(true);
+        expect(incomePerDay()).toBe(130_000_000);
+        expect(calls).toBe(4);
+
+        game.profitMode = 'hybrid';
+        incomePerDay();
+        expect(calls).toBe(5);
+
+        game.customVersion++;
+        incomePerDay();
+        expect(calls).toBe(6);
+    });
+
+    test('resetting the tile (a character switch) forgets it', () => {
+        draw();
+        resetEquipmentSavings();
+        watchTarget('/items/holy_sword');
+        draw();
+        expect(calls).toBe(2);
+    });
+
+    test('combat stopping is not answered from the cache', () => {
+        draw();
+        run = null;
         expect(incomePerDay()).toBeNull();
     });
 });

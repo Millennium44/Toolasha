@@ -39,6 +39,10 @@ const state = vi.hoisted(() => ({
     characterId: 'char1',
 }));
 
+// The bill's coin total prices through market-data, whose real module wants a socket at load
+vi.mock('../../utils/market-data.js', () => ({
+    getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
+}));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => state.inventory,

@@ -19,6 +19,8 @@ import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { timeReadable, formatLargeNumber } from '../../utils/formatters.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { testerShopEnabled, testerGearPrice, MIRROR_HRID } from '../../utils/tester-shop.js';
+import storage from '../../core/storage.js';
+import { loadWhenReady } from '../../utils/deferred-load.js';
 import { missingMaterialsButton } from '../../utils/bundle-bridge.js';
 import { calculatePriceAfterTax, resolveItemPrice } from '../../utils/profit-helpers.js';
 import {
@@ -47,6 +49,75 @@ import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
  * @param {number} num - Number to format
  * @returns {string} Formatted number (e.g., "1,234.56")
  */
+/** Where the calculator's folded sub-sections are remembered (the `settings` store; device-local, listed in `LOCAL_ONLY_KEY_PREFIXES`) */
+const FOLDS_KEY = 'enhancementCalcFolds';
+
+/**
+ * Which calculator sub-sections the player has folded, `{stats, costs}`; true means folded. Module-level so a
+ * fold survives an item change and a redraw (every redraw builds a fresh container), and saved so it survives
+ * a reload. A section absent from it is open.
+ *
+ * @type {Object<string, boolean>}
+ */
+let sectionFolded = {};
+
+// Not read at module scope: IndexedDB opens after the libraries evaluate. When the read lands, a calculator
+// already on screen is folded to match, since it was drawn open
+loadWhenReady(
+    FOLDS_KEY,
+    'settings',
+    (saved) => {
+        if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+        // A fold the player made before the read landed wins over the stored one
+        sectionFolded = { ...saved, ...sectionFolded };
+        const live = typeof document === 'undefined' ? null : document.getElementById('mwi-enhancement-stats');
+        if (live) applyFolds(live);
+    },
+    'the enhancement calculator folds'
+);
+
+/**
+ * A sub-section title that folds its body. The caret and the label are the click target; anything a caller
+ * puts beside it (the expand button) is not.
+ * @param {string} key - `stats` or `costs`
+ * @param {string} label - The title text
+ * @returns {string} Markup
+ */
+function foldTitle(key, label) {
+    return (
+        `<div class="mwi-enh-fold" data-enh-fold="${key}" role="button" tabindex="0" aria-expanded="true" ` +
+        'style="color: #ffa500; font-weight: bold; font-size: 0.95em; cursor: pointer; user-select: none;" ' +
+        'title="Click to fold or unfold">' +
+        '<span class="mwi-enh-fold-caret" style="display: inline-block; width: 1em; color: #888;">▾</span>' +
+        `${label}</div>`
+    );
+}
+
+/**
+ * Show each sub-section the way the remembered fold says.
+ * @param {HTMLElement} container - The calculator container
+ */
+function applyFolds(container) {
+    container.querySelectorAll('.mwi-enh-fold').forEach((title) => {
+        const key = title.dataset.enhFold;
+        const folded = sectionFolded[key] === true;
+        const body = container.querySelector(`[data-enh-fold-body="${key}"]`);
+        if (body) body.style.display = folded ? 'none' : '';
+        title.setAttribute('aria-expanded', folded ? 'false' : 'true');
+        const caret = title.querySelector('.mwi-enh-fold-caret');
+        if (caret) caret.textContent = folded ? '▸' : '▾';
+    });
+}
+
+/** Remember the folds across reloads. A failed write leaves the fold held for this session */
+async function saveFolds() {
+    try {
+        await storage.setJSON(FOLDS_KEY, sectionFolded, 'settings');
+    } catch (error) {
+        console.error('[EnhancementDisplay] Saving the calculator folds failed:', error);
+    }
+}
+
 function formatAttempts(num) {
     return new Intl.NumberFormat('en-US', {
         minimumFractionDigits: 2,
@@ -319,11 +390,12 @@ function generateCostsByLevelTable(
 
     lines.push('<div style="margin-top: 12px; background: rgba(0,0,0,0.2); padding: 8px; border-radius: 4px;">');
     lines.push('<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">');
-    lines.push('<div style="color: #ffa500; font-weight: bold; font-size: 0.95em;">Costs by Enhancement Level:</div>');
+    lines.push(foldTitle('costs', 'Costs by Enhancement Level:'));
     lines.push(
         `<button id="mwi-expand-costs-table-btn" style="background: ${BUTTON_LOOK.quiet.rest}; border: none; color: ${GAME_COLORS.text}; cursor: pointer; font-size: 18px; font-weight: bold; padding: 4px 10px; border-radius: var(--radius-sm, 0.25rem); transition: all 0.15s ease;" title="View full table">⤢</button>`
     );
     lines.push('</div>');
+    lines.push('<div data-enh-fold-body="costs">');
 
     // Calculate costs for each level
     const costData = [];
@@ -512,8 +584,11 @@ function generateCostsByLevelTable(
         lines.push('</div>');
     }
 
-    // Create scrollable table
-    lines.push('<div id="mwi-enhancement-table-scroll" style="max-height: 300px; overflow-y: auto;">');
+    // Wide tables scroll sideways inside this wrapper; it has no height limit, so the panel is the only thing
+    // that scrolls vertically. (That also means the header row cannot stick to the panel: a sticky header
+    // sticks to its nearest scrolling ancestor, and an overflow-x wrapper is one. The expanded view, whose
+    // table sits directly in its own scroller, does keep a sticky header.)
+    lines.push('<div id="mwi-enhancement-table-scroll" style="overflow-x: auto;">');
     lines.push('<table style="width: 100%; border-collapse: collapse; font-size: 0.85em;">');
 
     // Get all unique material names
@@ -524,9 +599,7 @@ function generateCostsByLevelTable(
     const materialNames = Array.from(allMaterials);
 
     // Header row
-    lines.push(
-        '<tr style="color: #888; border-bottom: 1px solid #444; position: sticky; top: 0; background: rgba(0,0,0,0.9);">'
-    );
+    lines.push('<tr style="color: #888; border-bottom: 1px solid #444;">');
     lines.push('<th style="text-align: left; padding: 4px;">Level</th>');
     lines.push('<th style="text-align: right; padding: 4px;">Attempts</th>');
     lines.push('<th style="text-align: right; padding: 4px;">Protection</th>');
@@ -633,6 +706,7 @@ function generateCostsByLevelTable(
 
     lines.push('</table>');
     lines.push('</div>'); // Close scrollable container
+    lines.push('</div>'); // Close fold body
     lines.push('</div>'); // Close section
 
     return { html: lines.join(''), mirrorSummary };
@@ -1326,9 +1400,8 @@ function formatEnhancementDisplay(
 
     // Current stats section
     lines.push('<div style="background: rgba(0,0,0,0.2); padding: 8px; border-radius: 4px; margin-bottom: 12px;">');
-    lines.push(
-        '<div style="color: #ffa500; font-weight: bold; margin-bottom: 6px; font-size: 0.95em;">Your Enhancing Stats:</div>'
-    );
+    lines.push(`<div style="margin-bottom: 6px;">${foldTitle('stats', 'Your Enhancing Stats:')}</div>`);
+    lines.push('<div data-enh-fold-body="stats">');
 
     // Two column layout for stats
     lines.push('<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.85em;">');
@@ -1609,6 +1682,7 @@ function formatEnhancementDisplay(
     lines.push('</div>');
 
     lines.push('</div>'); // Close grid
+    lines.push('</div>'); // Close fold body
     lines.push('</div>'); // Close stats section
 
     // Read once and shared by both sections below it, the way the panel's other lookups
@@ -1783,14 +1857,9 @@ function injectDisplay(panel, html) {
         }
     }
 
-    // Save scroll position and expand state before removing existing display
-    let savedScrollTop = 0;
+    // Save expand state before removing existing display
     const expandedSections = new Set();
     if (existing) {
-        const scrollContainer = existing.querySelector('#mwi-enhancement-table-scroll');
-        if (scrollContainer) {
-            savedScrollTop = scrollContainer.scrollTop;
-        }
         existing.querySelectorAll('.mwi-enh-toggle').forEach((toggle) => {
             const target = existing.querySelector(`#${toggle.dataset.target}`);
             if (target && target.style.display !== 'none') {
@@ -1811,16 +1880,22 @@ function injectDisplay(panel, html) {
     // so the calculator can span both columns
     placeCalculator(panel, container);
 
-    // Restore scroll position after DOM insertion
-    if (savedScrollTop > 0) {
-        const newScrollContainer = container.querySelector('#mwi-enhancement-table-scroll');
-        if (newScrollContainer) {
-            // Use requestAnimationFrame to ensure DOM is fully updated
-            requestAnimationFrame(() => {
-                newScrollContainer.scrollTop = savedScrollTop;
-            });
-        }
-    }
+    // Fold the sub-sections the player has folded
+    applyFolds(container);
+    container.querySelectorAll('.mwi-enh-fold').forEach((title) => {
+        const toggleFold = () => {
+            const key = title.dataset.enhFold;
+            sectionFolded = { ...sectionFolded, [key]: sectionFolded[key] !== true };
+            applyFolds(container);
+            saveFolds();
+        };
+        title.addEventListener('click', toggleFold);
+        title.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            toggleFold();
+        });
+    });
 
     // Attach click-to-expand handlers for stat breakdowns
     container.querySelectorAll('.mwi-tester-pin').forEach((btn) => {
@@ -1929,6 +2004,13 @@ function showCostsTableModal(container) {
     // Clone and style the table
     const clonedTable = table.cloneNode(true);
     clonedTable.style.fontSize = '1em'; // Larger font
+
+    // The table sits directly in the modal's own scroller here, so a sticky header does stick
+    clonedTable.querySelectorAll('th').forEach((cell) => {
+        cell.style.position = 'sticky';
+        cell.style.top = '0';
+        cell.style.background = GAME_FRAME.background;
+    });
 
     // Update all cell padding for better readability
     const cells = clonedTable.querySelectorAll('th, td');

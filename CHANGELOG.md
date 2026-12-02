@@ -10,6 +10,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 With the protection slot empty, a plan box above Missing Mats shows the cheapest route, including a Philosopher's Mirror route from +0, and what it buys; Missing Mats buys exactly that and E fills the next copy's attempts. With your own protection set, the box compares your plan with the best one. Turn it off in Settings.
 
+### Refined toggle stays in the nav row
+
+The ⇄ Refined / ⇄ Regular button could end up inside another script's badge in the marketplace nav row and vanish when that badge redrew, as it does after pressing All Levels. It now always sits before the game's Refresh button.
+
+### Missing Mats shows the coin total for enhancing
+
+The enhancing Missing Mats button now shows what buying everything missing costs at your buy-side prices, such as "· 3 items · 12.4B". A line with no price is never counted as 0: the total then reads "≥" with a ⚠, and the hover names what was left out.
+
+### Equipment Watch no longer stutters the page
+
+The overlay's Equipment Watch row priced your combat income up to four times per redraw; it now works it out once and reuses it until prices, items, gear or the run change, so its occasional 120 ms stalls drop to about 20 ms.
+
+### Foldable enhancing calculator
+
+Click Your Enhancing Stats or Costs by Enhancement Level to fold or unfold it, and the choice is remembered on this device. The costs table no longer has its own scroll box, so the mouse wheel scrolls the panel; the full-table view keeps its header in place.
+
 <!-- shipped in 3.96.0 -->
 
 ### Shorter marketplace nav buttons

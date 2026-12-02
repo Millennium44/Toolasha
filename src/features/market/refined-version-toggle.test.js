@@ -48,7 +48,6 @@ function drawPage(spriteId, { level = 0, allLevels = false } = {}) {
                 <button id="native-back">View All Items</button>
                 ${levelsButton}
                 <button id="native-refresh">Refresh</button>
-                <button id="native-star">☆</button>
             </div>
         </div>
     `;
@@ -100,9 +99,64 @@ describe('readNavRow', () => {
         expect(row.singleLevel).toBe(true);
 
         drawPage('sword', { allLevels: true });
+        document.getElementById('native-refresh').textContent = '刷新';
         row = readNavRow(document.querySelector('[class*="marketNavButtonContainer"]'));
         expect(row.refresh.id).toBe('native-refresh');
         expect(row.singleLevel).toBe(false);
+    });
+
+    test("a Chinese row with another script's badge keeps the level and the button", () => {
+        drawPage('sword_refined', { level: 15 });
+        const row = document.querySelector('[class*="marketNavButtonContainer"]');
+        document.getElementById('native-refresh').textContent = '刷新';
+        row.insertAdjacentHTML('beforeend', '<div class="other-script-badge"><button>☆</button></div>');
+        const read = readNavRow(row);
+        expect(read.refresh.id).toBe('native-refresh');
+        expect(read.singleLevel).toBe(true);
+
+        drawPage('sword_refined', { allLevels: true });
+        const allRow = document.querySelector('[class*="marketNavButtonContainer"]');
+        document.getElementById('native-refresh').textContent = '刷新';
+        allRow.insertAdjacentHTML('beforeend', '<div class="other-script-badge"><button>☆</button></div>');
+        expect(readNavRow(allRow)?.refresh.id).toBe('native-refresh');
+    });
+});
+
+describe("another script's badge in the nav row", () => {
+    /**
+     * The row as the game draws it on live (no star button of its own), with another script's badge
+     * after Refresh holding buttons of its own, as one does when it has something to offer.
+     * @param {{allLevels?: boolean}} [options] - The all-levels view's row
+     */
+    function drawLiveRow({ allLevels = false } = {}) {
+        drawPage('sword_refined', { allLevels });
+        const badge = document.createElement('div');
+        badge.className = 'other-script-badge';
+        badge.innerHTML = '<span>Flip +12%</span><button>Buy at 61.5M</button><button>☆</button>';
+        document.querySelector('[class*="marketNavButtonContainer"]').appendChild(badge);
+        return badge;
+    }
+
+    test("readNavRow finds the game's Refresh, never a badge button, on both views", () => {
+        drawLiveRow();
+        let row = readNavRow(document.querySelector('[class*="marketNavButtonContainer"]'));
+        expect(row.refresh.id).toBe('native-refresh');
+        expect(row.singleLevel).toBe(true);
+
+        drawLiveRow({ allLevels: true });
+        row = readNavRow(document.querySelector('[class*="marketNavButtonContainer"]'));
+        expect(row.refresh.id).toBe('native-refresh');
+        expect(row.singleLevel).toBe(false);
+    });
+
+    test('the toggle sits in the row before Refresh and survives the badge redrawing', () => {
+        const badge = drawLiveRow({ allLevels: true });
+        toggle.initialize();
+        expect(button().parentElement.className).toContain('marketNavButtonContainer');
+        expect(button().nextElementSibling.id).toBe('native-refresh');
+
+        badge.innerHTML = '<span>No flip</span><button>☆</button>';
+        expect(button()).not.toBeNull();
     });
 });
 

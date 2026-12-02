@@ -111,6 +111,7 @@ import { roomSkill } from '../../utils/room-skills.js';
 import {
     combatStatsDataCollector,
     combatStatsCalculator,
+    combatSalesTaxNetted,
     marketOrderTotals,
     enhancementCalculator,
     craftingPlanCalculator,
@@ -285,6 +286,9 @@ dataManager.on('character_switched', reload);
  */
 let gameRevision = 0;
 
+/** The last combat income and what it was read from; see {@link combatIncomePerDay}. Cleared on reset */
+let combatIncomeCache = null;
+
 [
     'character_initialized',
     'character_switched',
@@ -300,6 +304,9 @@ let gameRevision = 0;
     'community_buffs_updated',
     'personal_buffs_updated',
     'new_battle',
+    // Container values for openable loot are recomputed on settings that touch neither the feed nor
+    // the game (include cowbells, respect pricing mode); the run's income prices that loot
+    'expected_value_initialized',
 ].forEach((event) =>
     dataManager.on(event, () => {
         gameRevision++;
@@ -309,6 +316,12 @@ let gameRevision = 0;
 // Every figure on the tile is a price or a difference of prices, so a new feed
 // is a new tile
 marketAPI.on(() => {
+    gameRevision++;
+});
+
+// The run's income also follows settings no feed or game event reports (the key pricing mode, the
+// drop-luck profit adjustment, pricing modes): any setting change is a new tile. Settings change rarely.
+config.onAnySettingChange?.(() => {
     gameRevision++;
 });
 
@@ -872,6 +885,7 @@ export function resetEquipmentSavings() {
     state.marketValue = true;
     state.selected = null;
     state.locked = false;
+    combatIncomeCache = null;
     resetAbilityGoals();
     resetHouseGoals();
 }
@@ -1260,13 +1274,45 @@ function combatIncomePerDay() {
     const seconds = data.durationSeconds || 0;
     if (!(seconds > 0)) return null;
 
+    // Pricing the whole run's loot is the dearest read on the tile (~18 ms), and nothing it reads moves
+    // between market snapshots: the run (a new snapshot object per battle), its duration, the book side, and
+    // every price input, which `gameRevision` and `pricingStamp` already stand for in the tile's `version()`.
+    // The minute-bucket redraw, which changes none of them, used to pay it again
+    // The Combat Profit panel's Tax toggle is not a setting; its choice is read here
+    const key = {
+        data,
+        seconds,
+        noSell: state.noSell,
+        revision: gameRevision,
+        pricing: pricingStamp(),
+        tax: combatSalesTaxNetted(),
+        // A floor under every input the key cannot see (a treasure ledger reset, and whatever the run's
+        // pricing reads next): a kept figure is never more than a minute old, and still priced once a
+        // minute rather than once per part of every draw
+        minute: Math.floor(Date.now() / 60_000),
+    };
+    if (
+        combatIncomeCache &&
+        combatIncomeCache.data === key.data &&
+        combatIncomeCache.seconds === key.seconds &&
+        combatIncomeCache.noSell === key.noSell &&
+        combatIncomeCache.revision === key.revision &&
+        combatIncomeCache.pricing === key.pricing &&
+        combatIncomeCache.tax === key.tax &&
+        combatIncomeCache.minute === key.minute
+    ) {
+        return combatIncomeCache.value;
+    }
+
     // `dailyProfit` is `{ask, bid}`, not a number — the two sides of the book,
     // which is the same Lazy/Mid distinction the Combat Profit panel draws.
     // Compared as a number it is NaN, so this returned null however long the run
     // had been, on top of the duration being read from a field that is not there.
     const stats = combatStatsCalculator()?.calculatePlayerStats?.(player, seconds);
     const profit = state.noSell ? stats?.dailyProfit?.ask : stats?.dailyProfit?.bid;
-    return profit > 0 ? profit : null;
+    const value = profit > 0 ? profit : null;
+    combatIncomeCache = { ...key, value };
+    return value;
 }
 
 /**
@@ -1288,6 +1334,12 @@ export function incomeEstimate() {
 }
 
 function incomeEstimateBody() {
+    // Asked four times by one costing pass (the targets, the abilities, the houses and the totals), each
+    // time for the same answer: nothing moves while the pass runs
+    return oncePerPass('incomeEstimate', incomeEstimateUncached);
+}
+
+function incomeEstimateUncached() {
     const combat = combatIncomePerDay();
     if (combat !== null) return { perDay: combat, source: 'combat' };
 
