@@ -561,7 +561,56 @@ class SyncManager {
     async push({ silent = false, unattended = false } = {}) {
         const heldBack = this._holdForSettings('push', silent);
         if (heldBack) return heldBack;
-        return this._run('push', silent, (opToken) => this._doPush(silent, opToken, unattended));
+        return this._run('push', silent, (opToken) =>
+            this._withScope(opToken, () => this._doPush(silent, opToken, unattended))
+        );
+    }
+
+    /**
+     * The sync scope as stored for the device, read now. `sync_scope` lives in the device-wide shared settings
+     * map, and a tab keeps the value it loaded until a reload: a leader opened before the scope changed would
+     * build a settings-only payload over an "everything" gist, or apply a pull under the old scope. A stored map
+     * that cannot be read, or holds no usable entry, leaves this tab's value.
+     * @returns {Promise<'settings'|'everything'>} The scope
+     * @private
+     */
+    async _readScope() {
+        let scope = config.getSetting('sync_scope', 'settings');
+        try {
+            const { readable, entry } = await settingsStorage.readSharedSetting('sync_scope');
+            if (readable && (entry?.value === 'settings' || entry?.value === 'everything')) scope = entry.value;
+        } catch (error) {
+            console.warn('[Sync] Could not read the stored sync scope; using this tab’s:', error);
+        }
+        return scope;
+    }
+
+    /**
+     * Run one operation (a push or a pull, with whatever merge or push-back it leads to) under one scope, read
+     * once at its start: two reads could disagree mid-operation.
+     * @param {number} opToken - The operation's ownership token
+     * @param {() => Promise<*>} operation - The operation
+     * @returns {Promise<*>} Its outcome
+     * @private
+     */
+    async _withScope(opToken, operation) {
+        this._opScopes ??= new Map();
+        this._opScopes.set(opToken, await this._readScope());
+        try {
+            return await operation();
+        } finally {
+            this._opScopes.delete(opToken);
+        }
+    }
+
+    /**
+     * The scope an operation runs under (see {@link _withScope}); this tab's value for a call made outside one.
+     * @param {number} opToken - The operation's ownership token
+     * @returns {'settings'|'everything'} The scope
+     * @private
+     */
+    _scopeFor(opToken) {
+        return this._opScopes?.get(opToken) ?? config.getSetting('sync_scope', 'settings');
     }
 
     /**
@@ -599,7 +648,8 @@ class SyncManager {
         // would replace that counterpart in the gist before it can be retried.
         if (await readBookkeeping(KEY_MERGE_HELD, null)) return this._heldBackResult(silent);
         const token = this._token();
-        const scope = config.getSetting('sync_scope', 'settings');
+        // The stored scope, read once for this whole operation (see `_withScope`)
+        const scope = this._scopeFor(opToken);
 
         // `buildPayloadJSON` reads IndexedDB, and `storage.set` holds a value
         // for three seconds before it gets there — so an unflushed payload is
@@ -1050,7 +1100,7 @@ class SyncManager {
         // below is of a payload with the registry it now has — not of one
         // without it, which every later rebuild would read as a local change
         if (await learnExternalKeysFromTextSliced(remote.payload)) {
-            localText = await buildPayloadJSON(config.getSetting('sync_scope', 'settings'));
+            localText = await buildPayloadJSON(this._scopeFor(opToken));
         }
 
         const baseline = await readBookkeeping(KEY_BASELINE, null);
@@ -1976,7 +2026,9 @@ class SyncManager {
     async pull({ silent = false, startup = false } = {}) {
         const heldBack = this._holdForSettings('pull', silent, startup);
         if (heldBack) return heldBack;
-        return this._run('pull', silent, (opToken) => this._doPull(silent, opToken, startup));
+        return this._run('pull', silent, (opToken) =>
+            this._withScope(opToken, () => this._doPull(silent, opToken, startup))
+        );
     }
 
     /**
@@ -2096,7 +2148,7 @@ class SyncManager {
                 ...(held && isNewer(lastSyncedAt, held.exportedAt) ? { [KEY_MERGE_HELD]: null } : {}),
             };
             if (Object.keys(settled).length) await rememberLocal(settled);
-            if (!silent) showToast(await this._upToDateMessage(payload));
+            if (!silent) showToast(await this._upToDateMessage(payload, this._scopeFor(opToken)));
             return { ok: true, skipped: true, reason: 'not-newer' };
         }
 
@@ -2115,7 +2167,7 @@ class SyncManager {
                 syncSeq: advanceSeq(lastSeq, remoteSeq),
                 version: seen ? { ...seen, current: true } : null,
             });
-            if (!silent) showToast(await this._upToDateMessage(payload));
+            if (!silent) showToast(await this._upToDateMessage(payload, this._scopeFor(opToken)));
             return { ok: true, skipped: true, reason: 'in-step' };
         }
 
@@ -2129,9 +2181,7 @@ class SyncManager {
             await flushPersistedRecords();
             await storage.flushAll?.();
         });
-        const localText = await phase('build-local', () =>
-            buildPayloadJSON(config.getSetting('sync_scope', 'settings'))
-        );
+        const localText = await phase('build-local', () => buildPayloadJSON(this._scopeFor(opToken)));
         const localHash = await phase('hash-local', () => contentHashSliced(localText));
 
         // The gist holds exactly what this device would build now: in one
@@ -2345,9 +2395,7 @@ class SyncManager {
         let appliedHash;
         try {
             if (silent && !mergeHeld?.length) {
-                mergedRebuild = await phase('build-local', () =>
-                    buildPayloadJSON(config.getSetting('sync_scope', 'settings'))
-                );
+                mergedRebuild = await phase('build-local', () => buildPayloadJSON(this._scopeFor(opToken)));
                 pushOwed = await phase('push-check', () => addsToRemoteSliced(mergedRebuild, payload));
                 // Also owed when this device's scope or cleaning would take something
                 // out of the gist (a Settings-only device pulling a gist that still
@@ -2377,7 +2425,7 @@ class SyncManager {
                     : await phase('hash-applied', () => contentHashSliced(mergedRebuild))
                 : mergeHeld?.length
                   ? await phase('hash-applied', async () =>
-                        contentHashSliced(await buildPayloadJSON(config.getSetting('sync_scope', 'settings')))
+                        contentHashSliced(await buildPayloadJSON(this._scopeFor(opToken)))
                     )
                   : (applied ?? payload) === payload
                     ? pulledHash
@@ -2475,7 +2523,12 @@ class SyncManager {
             console.debug('[Sync] Pull matched this device; nothing written.', summary);
             // A merge that pushes back is about to say what it sent; only a bare pull has to tell
             // whether this device is merely in step or holds changes the gist lacks
-            if (!silent) showToast(pushBack ? 'Already up to date with GitHub.' : await this._upToDateMessage(payload));
+            if (!silent)
+                showToast(
+                    pushBack
+                        ? 'Already up to date with GitHub.'
+                        : await this._upToDateMessage(payload, this._scopeFor(opToken))
+                );
             if (pushBack) {
                 return this._pushBackAfterPull(opToken, appliedHash, 0);
             }
@@ -2628,15 +2681,16 @@ class SyncManager {
      * has nothing the gist lacks; otherwise the next push has something to send, and saying so is the
      * difference between a settled sync and one that is waiting on a push.
      * @param {string} remoteText - The gist's payload, as downloaded
+     * @param {string} scope - The scope the pull runs under
      * @returns {Promise<string>} The toast text
      * @private
      */
-    async _upToDateMessage(remoteText) {
+    async _upToDateMessage(remoteText, scope) {
         const upToDate = 'Already up to date with GitHub.';
         try {
             await flushPersistedRecords();
             await storage.flushAll?.();
-            const localText = await buildPayloadJSON(config.getSetting('sync_scope', 'settings'));
+            const localText = await buildPayloadJSON(scope);
             if (
                 (await addsToRemoteSliced(localText, remoteText)) ||
                 (await mergeForUploadSliced(localText, remoteText, null)).dropsFromRemote

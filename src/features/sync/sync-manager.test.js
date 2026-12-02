@@ -139,8 +139,9 @@ vi.mock('./sync-payload.js', () => {
         },
         // Read by the write counter in sync-dirty.js, which this storage fake never feeds
         payloadCarriesKey: () => true,
-        buildPayloadJSON: async () => {
+        buildPayloadJSON: async (scope) => {
             storageCalls.push('buildPayloadJSON');
+            (payload.builtScopes ??= []).push(scope);
             if (payload.buildWait) await payload.buildWait;
             return payload.text;
         },
@@ -347,6 +348,7 @@ beforeEach(() => {
     payload.drops = false;
     payload.mergeThrows = null;
     payload.text = '{"local":1}';
+    payload.builtScopes = [];
     payload.pendingText = undefined;
     payload.applied = undefined;
     payload.applyCalls = 0;
@@ -1800,6 +1802,77 @@ describe('the split layout, through the manager', () => {
         expect(result.ok).toBe(false);
         expect(result.reason).toBe('parse');
         expect(payload.applied).toBeUndefined();
+    });
+});
+
+describe('an operation runs under the stored scope, not this tab’s loaded copy', () => {
+    const SHARED = 'script_settingsMap_shared';
+    const storedScope = (value) => {
+        stored.map[SHARED] = { sync_scope: { id: 'sync_scope', type: 'select', value } };
+    };
+    afterEach(() => {
+        delete stored.map[SHARED];
+        stored.unreadable.delete(SHARED);
+        settings.values.sync_scope = 'settings';
+    });
+    const newerGist = () => {
+        stored.map.toolasha_sync_gistId = 'gist-1';
+        gist.read = {
+            manifest: { exportedAt: '2027-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}' },
+            payload: '{"remote":1}',
+        };
+    };
+
+    test('stored "everything", tab still on "settings": the push builds and sends the full scope', async () => {
+        settings.values.sync_scope = 'settings';
+        storedScope('everything');
+        expect((await syncManager.push()).ok).toBe(true);
+        expect(payload.builtScopes.length).toBeGreaterThan(0);
+        expect(new Set(payload.builtScopes)).toEqual(new Set(['everything']));
+        expect(gist.writes[0].manifest.scope).toBe('everything');
+    });
+
+    test('stored "settings", tab still on "everything": the push builds settings only', async () => {
+        settings.values.sync_scope = 'everything';
+        storedScope('settings');
+        expect((await syncManager.push()).ok).toBe(true);
+        expect(new Set(payload.builtScopes)).toEqual(new Set(['settings']));
+        expect(gist.writes[0].manifest.scope).toBe('settings');
+    });
+
+    test('a pull compares and applies under the stored scope', async () => {
+        settings.values.sync_scope = 'settings';
+        storedScope('everything');
+        newerGist();
+        expect((await syncManager.pull()).ok).toBe(true);
+        expect(payload.applied).toBe('{"remote":1}');
+        expect(payload.builtScopes.length).toBeGreaterThan(0);
+        expect(new Set(payload.builtScopes)).toEqual(new Set(['everything']));
+    });
+
+    test('a stored map that cannot be read leaves this tab’s scope', async () => {
+        settings.values.sync_scope = 'everything';
+        storedScope('settings');
+        stored.unreadable.add(SHARED);
+        expect((await syncManager.push()).ok).toBe(true);
+        expect(new Set(payload.builtScopes)).toEqual(new Set(['everything']));
+    });
+
+    test('a setting changed mid-operation does not change the scope the operation runs under', async () => {
+        settings.values.sync_scope = 'settings';
+        storedScope('everything');
+        let release;
+        payload.buildWait = new Promise((resolve) => {
+            release = resolve;
+        });
+        const pushing = syncManager.push();
+        await vi.waitFor(() => expect(storageCalls).toContain('buildPayloadJSON'));
+        storedScope('settings');
+        settings.values.sync_scope = 'settings';
+        payload.buildWait = null;
+        release();
+        expect((await pushing).ok).toBe(true);
+        expect(gist.writes[0].manifest.scope).toBe('everything');
     });
 });
 
