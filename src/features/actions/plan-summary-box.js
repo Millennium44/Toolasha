@@ -63,6 +63,21 @@ export function publishPlanBill(panel, bill) {
 }
 
 /**
+ * The Copies the Missing Mats button is billing for on this panel, when its bill is for this plan.
+ * The E button and the box read it so all three plan the same number of finished items.
+ * @param {HTMLElement} panel - Enhancing panel
+ * @param {string} itemHrid - Item on the panel
+ * @param {number} startLevel - Its level
+ * @param {number} targetLevel - Target level
+ * @param {Object} plan - Resolved plan
+ * @returns {number} Copies, 1 when no bill for this plan is published
+ */
+export function publishedCopiesFor(panel, itemHrid, startLevel, targetLevel, plan) {
+    const published = publishedBills.get(panel);
+    return published?.key === planBillKey(itemHrid, startLevel, targetLevel, plan) ? published.copies || 1 : 1;
+}
+
+/**
  * Take the box off a panel.
  * @param {HTMLElement} panel - Enhancing panel
  * @returns {void}

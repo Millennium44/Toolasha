@@ -33,6 +33,7 @@ import {
     planNextStep,
     summarizeBestProtectionPlan,
 } from './best-protection-plan.js';
+import { publishedCopiesFor } from './plan-summary-box.js';
 import {
     getProtectionItemFromUI,
     getProtectFromLevelFromUI,
@@ -81,12 +82,14 @@ export function computeExpectedActions(panel, itemHrid) {
             if (plan?.route === 'mirror') {
                 // The attempts for the next copy to build (the first one held copies do not cover); with every
                 // copy held, the mirror combines left, one action per mirror
-                const next = planNextStep(plan);
+                // The Copies the Missing Mats bill is for, so E, the box and the bill plan the same finished items
+                const copies = publishedCopiesFor(panel, itemHrid, current, target, plan);
+                const next = planNextStep(plan, undefined, copies);
                 const count = next.kind === 'build' ? next.attempts : next.mirrors;
                 if (!Number.isFinite(count) || count <= 0) {
                     return { ok: false, reason: 'The calculator could not work out an expected count' };
                 }
-                const summary = summarizeBestProtectionPlan(plan);
+                const summary = summarizeBestProtectionPlan(plan, undefined, { copies });
                 return {
                     ok: true,
                     count: Math.max(1, count),

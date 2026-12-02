@@ -76,10 +76,27 @@ function nameOf(hrid) {
 export function resolveBestProtectionPlan(itemHrid, targetLevel, { startLevel = 0 } = {}) {
     if (!config.getSetting(PLAN_BEST_PROTECTION_SETTING)) return null;
     try {
-        const strategy = calculateEnhancementPath(itemHrid, targetLevel, getEnhancingParams())?.optimalStrategy;
+        const path = calculateEnhancementPath(itemHrid, targetLevel, getEnhancingParams());
+        const strategy = path?.optimalStrategy;
         if (!strategy) return null;
 
-        const bill = Array.isArray(strategy.materialBill) ? strategy.materialBill : [];
+        // A line priced from a craft cost with an unpriced ingredient is a lower bound, not a quote
+        const partials = path.inputPartials || {};
+        const linePartial = (line) => {
+            if (line.partial) return true;
+            if (line.kind === 'material') return Boolean(partials.materials);
+            if (line.kind === 'mirror') return Boolean(partials.mirror);
+            if (line.kind === 'base') {
+                return Boolean(
+                    strategy.copyItemHrid && line.itemHrid === strategy.copyItemHrid ? partials.copy : partials.base
+                );
+            }
+            return false;
+        };
+        const bill = (Array.isArray(strategy.materialBill) ? strategy.materialBill : []).map((line) => ({
+            ...line,
+            partial: linePartial(line),
+        }));
         const unitPrices = {};
         for (const line of bill) {
             if (!unitPrices[line.itemHrid]) unitPrices[line.itemHrid] = { unitPrice: line.unitPrice || 0 };
@@ -282,16 +299,17 @@ export function mirrorRouteRequirements(plan, { ownerId = MISSING_MATS_OWNER, co
 
     for (const line of plan.bill) {
         if (line.kind === 'material')
-            add(line.itemHrid, line.count * n * materialShare, line.unitPrice, false, 'material', line.name);
+            add(line.itemHrid, line.count * n * materialShare, line.unitPrice, line.partial, 'material', line.name);
         else if (line.kind === 'protection')
             add(line.itemHrid, line.count * n * protectionShare, line.unitPrice, line.partial, 'protection', line.name);
-        else if (line.kind === 'mirror') add(line.itemHrid, line.count * n, line.unitPrice, false, 'mirror', line.name);
+        else if (line.kind === 'mirror')
+            add(line.itemHrid, line.count * n, line.unitPrice, line.partial, 'mirror', line.name);
     }
     // Every copy still to build starts from a +0 of its own lineage
     const baseLines = plan.bill.filter((line) => line.kind === 'base');
     for (const step of steps) {
         const baseLine = baseLines.find((line) => line.itemHrid === step.itemHrid);
-        add(step.itemHrid, step.toBuild, baseLine?.unitPrice || 0, false, 'base', baseLine?.name);
+        add(step.itemHrid, step.toBuild, baseLine?.unitPrice || 0, baseLine?.partial, 'base', baseLine?.name);
     }
 
     const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};

@@ -382,6 +382,14 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         pricesPartialOnlyByAssumedBase: prices.onlyBaseAssumed === true,
         // Whether the inputs the plan SELECTED include a partial crafting bill; net worth flags its value
         inputsPartial,
+        // Which priced input is a lower bound (a craft cost with an unpriced ingredient): a bill line
+        // built from it must not read as a quote
+        inputPartials: {
+            base: Boolean(prices.basePartial),
+            materials: Boolean(prices.materialsPartial),
+            mirror: mirrorPartial,
+            copy: copyPartial,
+        },
         optimalStrategy,
         allStrategies: [optimalStrategy], // Only return optimal
         xpPerHour,

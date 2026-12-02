@@ -834,3 +834,58 @@ describe('held counts in the route wording', () => {
         expect(line(p, 1)).toContain('2× +6 copies (1 held; prot from +3');
     });
 });
+
+describe('review round: partial inputs and Copies', () => {
+    const withPartials = (inputPartials) => ({ ...mirrorStrategy(), inputPartials });
+    const summaryFor = () => plan.summarizeBestProtectionPlan(plan.resolveBestProtectionPlan(REFINED, 16));
+
+    test.each([
+        ['the primary +0 (a craft cost missing an ingredient)', { base: true }],
+        ['the plain copies', { copy: true }],
+        ['the materials', { materials: true }],
+        ['the mirror', { mirror: true }],
+    ])('a partial price on %s makes the total a floor with a warning', (_name, partials) => {
+        state.path = withPartials(partials);
+        const s = summaryFor();
+        expect(s.total.estimated).toBe(true);
+        expect(s.total.lowerBound).toBe(true);
+        expect(s.lines[1]).toContain('≥');
+        expect(s.lines[1]).toContain('⚠');
+    });
+
+    test('with no partial input the total is a whole price', () => {
+        state.path = withPartials({});
+        expect(summaryFor().total.estimated).toBe(false);
+    });
+
+    test('a partial base that is held, so not bought, does not mark the total', () => {
+        state.path = withPartials({ base: true });
+        state.inventory = [hold(REFINED, 0, 5), hold(REFINED, 8, 1)];
+        const s = summaryFor();
+        expect(s.buys.some((b) => b.itemHrid === REFINED)).toBe(false);
+        expect(s.total.estimated).toBe(false);
+    });
+
+    test('E, the box and the bill all plan the Copies the Missing Mats bill is for', async () => {
+        // Held: everything one finished item needs
+        state.inventory = [hold(REFINED, 8, 1), hold(BASE, 8, 3), hold(BASE, 6, 2)];
+        mountPanel();
+        await openMissingMats();
+        syncExpectedActionsButton(panel, REFINED);
+        const e = panel.querySelector(`.${EXPECTED_ACTIONS_BUTTON_CLASS}`);
+        e.click();
+        expect(state.writes.at(-1)).toBe(7);
+
+        // Two copies wanted: the held leaves cover only one finished item, so the next step is a build
+        const input = panel.querySelector('[data-mwi-adjust="copies"]');
+        input.value = '2';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        syncExpectedActionsButton(panel, REFINED);
+        e.click();
+        expect(state.writes.at(-1)).toBe(603);
+        expect(boxText()).toContain('Next: build a +6 copy');
+        expect(e.title).toContain('+6');
+        // The bill buys for two: 14 mirrors
+        expect(mmButton().title).toContain("Philosopher's Mirror ×14");
+    });
+});
