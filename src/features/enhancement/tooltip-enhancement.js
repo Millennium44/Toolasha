@@ -110,6 +110,9 @@ function expectedXPFromRun(run, itemHrid, wisdom) {
  * @param {'profit'|'networth'|'ask'} [options.priceContext='profit'] - How the inputs are priced:
  *   'profit' is the player's profit mode (no side named), 'networth' the net-worth mode, 'ask' the rule
  *   forced to the ask - what a surface that labels its columns Ask and Bid passes
+ * @param {boolean} [options.mirrorAlternatives=false] - Also return `mirrorAlternatives`: the Philosopher's
+ *   Mirror plans that switch to the mirror at each level from +3 up, whether or not they are the cheapest.
+ *   Only what a caller weighing speed against cost reads; nothing else in the result changes
  * @returns {Object|null} Enhancement analysis or null if not enhanceable
  */
 /**
@@ -121,7 +124,12 @@ function pricingOf(priceContext) {
     return priceContext === 'ask' ? { mode: 'ask' } : { context: priceContext };
 }
 
-export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, config, { priceContext = 'profit' } = {}) {
+export function calculateEnhancementPath(
+    itemHrid,
+    currentEnhancementLevel,
+    config,
+    { priceContext = 'profit', mirrorAlternatives = false } = {}
+) {
     // Validate inputs
     if (!itemHrid || currentEnhancementLevel < 1 || currentEnhancementLevel > 20) {
         return null;
@@ -229,49 +237,94 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
     // that mirrors but is never reached from the target contributes nothing.
     const mirrorPlan = expandMirrorPlan(currentEnhancementLevel, usedMirror, mirrorBlessedChance);
 
-    // Which of the inputs the finished plan selected is a partial crafting bill. A level built the
+    // Which of the inputs a finished plan selected is a partial crafting bill. A level built the
     // traditional way is partial when its chosen strategy spends a protection that is; a level built
     // with the mirror is partial when the mirror is, or either level it stands on is. The base and the
     // materials are bought on every route.
     const mirrorPartial = Boolean(priceMirror(pricingOf(priceContext)).partial);
-    const levelPartial = [];
-    for (let level = 0; level <= currentEnhancementLevel; level++) {
-        levelPartial[level] =
-            level >= 3 && usedMirror[level]
-                ? mirrorPartial || levelPartial[level - 1] || levelPartial[level - 2]
-                : traditionalProtections[level] > 0 && prices.protectionPartial;
-    }
     const copyHrid = unrefinedBaseOf(itemHrid);
-    const copyPartial =
-        mirrorPlan.mirrorCount > 0 && copyHrid ? Boolean(priceBase(copyHrid, pricingOf(priceContext)).partial) : false;
-    const inputsPartial = Boolean(
-        prices.basePartial || prices.materialsPartial || levelPartial[currentEnhancementLevel] || copyPartial
-    );
+    const partialsOf = (flags, plan) => {
+        const levelPartial = [];
+        for (let level = 0; level <= currentEnhancementLevel; level++) {
+            levelPartial[level] =
+                level >= 3 && flags[level]
+                    ? mirrorPartial || levelPartial[level - 1] || levelPartial[level - 2]
+                    : traditionalProtections[level] > 0 && prices.protectionPartial;
+        }
+        const copyPartial =
+            plan.mirrorCount > 0 && copyHrid ? Boolean(priceBase(copyHrid, pricingOf(priceContext)).partial) : false;
+        const inputsPartial = Boolean(
+            prices.basePartial || prices.materialsPartial || levelPartial[currentEnhancementLevel] || copyPartial
+        );
+        return { copyPartial, inputsPartial };
+    };
+    const { copyPartial, inputsPartial } = partialsOf(usedMirror, mirrorPlan);
 
-    let optimalStrategy;
-
-    if (mirrorPlan.mirrorCount > 0) {
-        // Mirror was used - build mirror-optimized result
-        optimalStrategy = buildMirrorOptimizedResult(
+    // The mirror-optimized result of one expanded plan, with what each bought copy is built with: the
+    // route a planner has to follow, copy by copy
+    const mirrorStrategyOf = (plan, costs) => {
+        const strategy = buildMirrorOptimizedResult(
             itemHrid,
             currentEnhancementLevel,
-            mirrorPlan,
+            plan,
             traditionalCosts,
             traditionalTimes,
             traditionalAttempts,
             traditionalProtections,
-            targetCosts,
+            costs,
             optimalTraditional,
             mirrorPrice,
             priceContext
         );
-        // What each bought copy is built with: the route a planner has to follow, copy by copy
-        optimalStrategy.consumedItems = optimalStrategy.consumedItems.map((item) => ({
+        strategy.consumedItems = strategy.consumedItems.map((item) => ({
             ...item,
             protectFrom: targetProtectFroms[item.level] || 0,
             attempts: traditionalAttempts[item.level] || 0,
             protections: traditionalProtections[item.level] || 0,
         }));
+        return strategy;
+    };
+
+    // The experience of one expanded mirror plan, before Epiphany. Throws when the XP tables give nothing
+    const mirrorXpOf = (plan) => {
+        const benchWisdom = (config.experienceBonus || 0) / 100;
+        const planCopyHrid = unrefinedBaseOf(itemHrid) || itemHrid;
+        let xp = 0;
+        // Each bought leaf follows the cheapest traditional route for its own level.
+        for (const leaf of plan.leaves) {
+            if (leaf.level <= 0) continue;
+            const leafResults = allResults[leaf.level - 1];
+            const leafStrategy = leafResults.reduce((best, curr) => (curr.totalCost < best.totalCost ? curr : best));
+            const leafHrid = leaf.primary ? itemHrid : planCopyHrid;
+            const leafItemLevel = gameData.itemDetailMap[leafHrid]?.itemLevel || itemLevel;
+            const leafRun = calculateEnhancement({
+                enhancingLevel: config.enhancingLevel,
+                houseLevel: config.houseLevel,
+                toolBonus: config.toolBonus || 0,
+                speedBonus: config.speedBonus || 0,
+                itemLevel: leafItemLevel,
+                targetLevel: leaf.level,
+                protectFrom: leafStrategy.protectFrom,
+                blessedTea: config.teas.blessed,
+                guzzlingBonus: config.guzzlingBonus,
+                blessedTeaBonus: config.blessedTeaBonus,
+            });
+            xp += leaf.quantity * expectedXPFromRun(leafRun, leafHrid, benchWisdom);
+        }
+
+        // The game guarantees mirror success and awards the usual success XP at that level.
+        for (const operation of plan.mirrorOperations) {
+            const operationHrid = operation.primary ? itemHrid : planCopyHrid;
+            xp += operation.quantity * calculateSuccessXP(operation.level - 1, operationHrid, benchWisdom);
+        }
+        return xp;
+    };
+
+    let optimalStrategy;
+
+    if (mirrorPlan.mirrorCount > 0) {
+        // Mirror was used - build mirror-optimized result
+        optimalStrategy = mirrorStrategyOf(mirrorPlan, targetCosts);
     } else {
         // No mirror used - return traditional result
         optimalStrategy = {
@@ -312,37 +365,7 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         let totalXP = 0;
 
         if (mirrorPlan.mirrorCount > 0) {
-            const copyHrid = unrefinedBaseOf(itemHrid) || itemHrid;
-
-            // Each bought leaf follows the cheapest traditional route for its own level.
-            for (const leaf of mirrorPlan.leaves) {
-                if (leaf.level <= 0) continue;
-                const leafResults = allResults[leaf.level - 1];
-                const leafStrategy = leafResults.reduce((best, curr) =>
-                    curr.totalCost < best.totalCost ? curr : best
-                );
-                const leafHrid = leaf.primary ? itemHrid : copyHrid;
-                const leafItemLevel = gameData.itemDetailMap[leafHrid]?.itemLevel || itemLevel;
-                const leafRun = calculateEnhancement({
-                    enhancingLevel: config.enhancingLevel,
-                    houseLevel: config.houseLevel,
-                    toolBonus: config.toolBonus || 0,
-                    speedBonus: config.speedBonus || 0,
-                    itemLevel: leafItemLevel,
-                    targetLevel: leaf.level,
-                    protectFrom: leafStrategy.protectFrom,
-                    blessedTea: config.teas.blessed,
-                    guzzlingBonus: config.guzzlingBonus,
-                    blessedTeaBonus: config.blessedTeaBonus,
-                });
-                totalXP += leaf.quantity * expectedXPFromRun(leafRun, leafHrid, benchWisdom);
-            }
-
-            // The game guarantees mirror success and awards the usual success XP at that level.
-            for (const operation of mirrorPlan.mirrorOperations) {
-                const operationHrid = operation.primary ? itemHrid : copyHrid;
-                totalXP += operation.quantity * calculateSuccessXP(operation.level - 1, operationHrid, benchWisdom);
-            }
+            totalXP = mirrorXpOf(mirrorPlan);
         } else {
             const xpCalc = calculateEnhancement({
                 enhancingLevel: config.enhancingLevel,
@@ -370,10 +393,39 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         // XP data is optional; don't let it break the tooltip
     }
 
+    // The mirror plans that switch to the mirror at each level from +3 up, on the same cost model as the
+    // chosen plan (the same sweep, expansion and strategy builder), for a caller that weighs speed. A plan
+    // with a partial input, or any plan when the mirror has no price, is left out, never priced at 0.
+    const alternatives = [];
+    if (mirrorAlternatives && mirrorPrice > 0 && !prices.pricesPartial) {
+        for (let switchLevel = 3; switchLevel <= currentEnhancementLevel; switchLevel++) {
+            const costs = [...traditionalCosts];
+            const flags = applyMirrorOptimization(costs, mirrorPrice, mirrorBlessedChance, copyCosts, switchLevel);
+            const plan = expandMirrorPlan(currentEnhancementLevel, flags, mirrorBlessedChance);
+            if (!(plan.mirrorCount > 0)) continue;
+            if (partialsOf(flags, plan).inputsPartial) continue;
+            const strategy = mirrorStrategyOf(plan, costs);
+            let totalXP = null;
+            try {
+                totalXP = mirrorXpOf(plan) * (1 + (config.epiphany || 0));
+            } catch {
+                // XP data is optional
+            }
+            alternatives.push({
+                switchLevel,
+                // The same plan as the chosen one: it is already a candidate
+                isChosen: usedMirror.every((flag, level) => flag === flags[level]),
+                strategy,
+                totalExpectedXP: Number.isFinite(totalXP) ? Math.round(totalXP) : null,
+            });
+        }
+    }
+
     return {
         itemHrid,
         targetLevel: currentEnhancementLevel,
         itemLevel,
+        ...(mirrorAlternatives ? { mirrorAlternatives: alternatives } : {}),
         // Whether anything the quote is built on could not be priced; the tooltip says so
         // rather than presenting a partial bill as a full one
         pricesPartial: prices.pricesPartial,
@@ -510,8 +562,9 @@ export function compareProtectionCosts(
 
 /**
  * Every route to one enhancement level that the minimum-cost picker of {@link calculateEnhancementPath}
- * weighs: each protect-from strategy of the target level, and the Philosopher's Mirror plan when the
- * path chose one. The picker keeps only the cheapest; a caller that cares about speed too (a rate per
+ * weighs: each protect-from strategy of the target level, and the Philosopher's Mirror plans: the one the
+ * path chose when it chose one, and one per switch level from +3 up (mirrors from that level to the target,
+ * built on the same cost model, dearer or not). The picker keeps only the cheapest; a caller that cares about speed too (a rate per
  * hour at a given sale price) takes the whole set. Nothing here changes what the path returns.
  *
  * A route with any unpriced input is left out: when the base item or a material has no price, or a
@@ -526,11 +579,11 @@ export function compareProtectionCosts(
  *   route needs is unpriced (then `candidates` is empty). Each candidate carries `kind`
  *   ('protection'|'mirror'), `totalCost` (base item included), `totalTime` (seconds), `hours`,
  *   `attempts`, `protections`, `protectionItemHrid`, `protectFrom` (0 = never, null for a mirror
- *   plan, whose built levels each use their own), `mirrors`, `mirrorFromLevel` and `expectedXp`
+ *   plan, whose built levels each use their own), `mirrors`, `mirrorFromLevel`, `mirrorSwitchLevel` and `expectedXp`
  *   (null when the XP tables gave nothing)
  */
 export function enhancementRouteCandidates(itemHrid, level, config) {
-    const path = calculateEnhancementPath(itemHrid, level, config);
+    const path = calculateEnhancementPath(itemHrid, level, config, { mirrorAlternatives: true });
     if (!path) return null;
     if (path.pricesPartial) return { candidates: [], pricesPartial: true };
 
@@ -584,25 +637,37 @@ export function enhancementRouteCandidates(itemHrid, level, config) {
         });
     }
 
-    // The mirror plan exists only when the path found it cheaper than every protection route
+    // A mirror plan is one candidate per switch level, the one the path chose (when it chose one) first: a
+    // dearer plan that switches earlier can be faster, which is what a rate per hour weighs. Each goes
+    // through the same gate: a plan with a partial input is not a candidate.
+    const mirrorCandidate = (strategy, expectedXp, switchLevel) => {
+        if (!Number.isFinite(strategy.totalCost) || !(strategy.totalCost > 0) || !(strategy.totalTime > 0)) return null;
+        const protection = (strategy.materialBill || []).find((entry) => entry.kind === 'protection');
+        return {
+            kind: 'mirror',
+            totalCost: strategy.totalCost,
+            totalTime: strategy.totalTime,
+            hours: strategy.totalTime / 3600,
+            attempts: strategy.expectedAttempts || 0,
+            protections: protection?.count || 0,
+            protectionItemHrid: protection?.itemHrid || null,
+            protectFrom: null,
+            mirrors: strategy.mirrorCount || 0,
+            mirrorFromLevel: strategy.mirrorStartLevel ?? null,
+            // The level the plan switches to the mirror at, whether or not its lowest mirrored level is it
+            mirrorSwitchLevel: switchLevel,
+            expectedXp: Number.isFinite(expectedXp) ? expectedXp : null,
+        };
+    };
     const chosen = path.optimalStrategy;
     if (chosen?.usedMirror && !path.inputsPartial) {
-        const protection = (chosen.materialBill || []).find((entry) => entry.kind === 'protection');
-        if (Number.isFinite(chosen.totalCost) && chosen.totalCost > 0 && chosen.totalTime > 0) {
-            candidates.push({
-                kind: 'mirror',
-                totalCost: chosen.totalCost,
-                totalTime: chosen.totalTime,
-                hours: chosen.totalTime / 3600,
-                attempts: chosen.expectedAttempts || 0,
-                protections: protection?.count || 0,
-                protectionItemHrid: protection?.itemHrid || null,
-                protectFrom: null,
-                mirrors: chosen.mirrorCount || 0,
-                mirrorFromLevel: chosen.mirrorStartLevel ?? null,
-                expectedXp: Number.isFinite(path.totalExpectedXP) ? path.totalExpectedXP : null,
-            });
-        }
+        const entry = mirrorCandidate(chosen, path.totalExpectedXP, chosen.mirrorStartLevel ?? null);
+        if (entry) candidates.push(entry);
+    }
+    for (const alternative of path.mirrorAlternatives || []) {
+        if (alternative.isChosen) continue;
+        const entry = mirrorCandidate(alternative.strategy, alternative.totalExpectedXP, alternative.switchLevel);
+        if (entry) candidates.push(entry);
     }
 
     return { candidates, pricesPartial: false };

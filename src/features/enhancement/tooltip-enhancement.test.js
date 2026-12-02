@@ -1219,8 +1219,8 @@ describe('enhancementRouteCandidates', () => {
         const path = calculateEnhancementPath(ITEM, level, enhancingConfig);
         expect(path.optimalStrategy.usedMirror).toBe(true);
         const { candidates } = enhancementRouteCandidates(ITEM, level, enhancingConfig);
+        // The chosen plan comes first, ahead of the other switch levels
         const mirror = candidates.filter((c) => c.kind === 'mirror');
-        expect(mirror).toHaveLength(1);
         expect(mirror[0].totalCost).toBe(path.optimalStrategy.totalCost);
         expect(mirror[0].mirrors).toBe(path.optimalStrategy.mirrorCount);
         expect(mirror[0].mirrorFromLevel).toBe(path.optimalStrategy.mirrorStartLevel);
@@ -1247,6 +1247,106 @@ describe('enhancementRouteCandidates', () => {
         expect(after.optimalStrategy.totalCost).toBe(before.optimalStrategy.totalCost);
         expect(after.optimalStrategy.totalTime).toBe(before.optimalStrategy.totalTime);
         expect(after.xpPerHour).toBe(before.xpPerHour);
+    });
+});
+
+describe('enhancementRouteCandidates: a mirror plan for every switch level', () => {
+    const LEVEL = 10;
+    const setMirror = (ask) => {
+        prices[MIRROR] = ask === null ? undefined : { ask, bid: ask };
+    };
+    afterEach(() => {
+        prices[MIRROR] = { ask: 2000, bid: 1900 };
+    });
+    // What the order-book column weighs: profit per hour at a sale price, after tax
+    const perHour = (c, price) => (price * (1 - MARKET_TAX) - c.totalCost) / c.hours;
+    const bestAt = (candidates, price) =>
+        candidates
+            .filter((c) => price * (1 - MARKET_TAX) > c.totalCost)
+            .reduce((best, c) => (!best || perHour(c, price) > perHour(best, price) ? c : best), null);
+
+    test('a dearer, faster mirror plan is a candidate and wins at a high price, while the cheapest keeps a low one', () => {
+        // A dear mirror: the path finds a protection route cheapest, and every mirror plan costs more
+        setMirror(400_000);
+        const path = calculateEnhancementPath(ITEM, LEVEL, enhancingConfig);
+        expect(path.optimalStrategy.usedMirror).toBe(false);
+        const { candidates } = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig);
+        const mirrors = candidates.filter((c) => c.kind === 'mirror');
+        // One plan per switch level from +3 to the target, none repeated
+        expect(mirrors.map((c) => c.mirrorFromLevel).sort((x, y) => x - y)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+        const cheapest = candidates.reduce((best, c) => (c.totalCost < best.totalCost ? c : best));
+        expect(cheapest.totalCost).toBe(path.optimalStrategy.totalCost);
+
+        const rich = bestAt(candidates, 50_000_000);
+        expect(rich.kind).toBe('mirror');
+        expect(rich.totalCost).toBeGreaterThan(cheapest.totalCost);
+        expect(rich.hours).toBeLessThan(cheapest.hours);
+        // Barely above the cheapest plan's cost, no faster plan makes a profit and the cheapest stays
+        const thin = bestAt(candidates, cheapest.totalCost / (1 - MARKET_TAX) + 1);
+        expect(thin.totalCost).toBe(cheapest.totalCost);
+    });
+
+    test('the chosen mirror plan is not listed twice, and the path itself does not change', () => {
+        setMirror(100_000);
+        const before = calculateEnhancementPath(ITEM, LEVEL, enhancingConfig);
+        expect(before.optimalStrategy.usedMirror).toBe(true);
+        const { candidates } = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig);
+        const mirrors = candidates.filter((c) => c.kind === 'mirror');
+        const from = mirrors.map((c) => c.mirrorFromLevel);
+        expect(new Set(from).size).toBe(from.length);
+        expect(mirrors[0].totalCost).toBe(before.optimalStrategy.totalCost);
+        expect(mirrors[0].mirrorFromLevel).toBe(before.optimalStrategy.mirrorStartLevel);
+        const after = calculateEnhancementPath(ITEM, LEVEL, enhancingConfig);
+        expect(after).toEqual(before);
+        // The alternatives are asked for, never part of an ordinary path
+        expect(after.mirrorAlternatives).toBeUndefined();
+        const cheapest = candidates.reduce((best, c) => (c.totalCost < best.totalCost ? c : best));
+        expect(cheapest.totalCost).toBe(before.optimalStrategy.totalCost);
+        // A low price keeps the cheapest, the chosen plan
+        expect(bestAt(candidates, 3_500_000).totalCost).toBe(cheapest.totalCost);
+        // A forced plan prices the same recursion: its bill adds up to its total
+        const forced = calculateEnhancementPath(ITEM, LEVEL, enhancingConfig, { mirrorAlternatives: true });
+        for (const alternative of forced.mirrorAlternatives) {
+            const strategy = alternative.strategy;
+            const consumed = strategy.consumedItems.reduce((sum, item) => sum + item.totalCost, 0);
+            expect(consumed + strategy.philosopherMirrorCost).toBeCloseTo(strategy.totalCost, 6);
+        }
+    });
+
+    test('a mirror nobody prices makes no mirror plan, never a free one', () => {
+        setMirror(null);
+        const { candidates } = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig);
+        expect(candidates.length).toBeGreaterThan(0);
+        expect(candidates.some((c) => c.kind === 'mirror')).toBe(false);
+    });
+
+    test('an unpriced material leaves no mirror plan either', () => {
+        expect(enhancementRouteCandidates(PARTLY_PRICED, LEVEL, enhancingConfig)).toEqual({
+            candidates: [],
+            pricesPartial: true,
+        });
+    });
+
+    test('the pro bench gets its own mirror plans', () => {
+        setMirror(400_000);
+        const mine = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig).candidates;
+        const pro = enhancementRouteCandidates(ITEM, LEVEL, {
+            ...enhancingConfig,
+            enhancingLevel: 130,
+            speedBonus: 0.5,
+            paramsSource: 'pro',
+        }).candidates;
+        const pick = (list) => list.find((c) => c.kind === 'mirror' && c.mirrorFromLevel === 5);
+        expect(pick(pro).hours).toBeLessThan(pick(mine).hours);
+        expect(pick(pro).totalCost).not.toBe(pick(mine).totalCost);
+    });
+
+    test('a refined piece is mirrored with plain copies in every plan', () => {
+        setMirror(400_000);
+        const { candidates } = enhancementRouteCandidates(REFINED, LEVEL, enhancingConfig);
+        const mirrors = candidates.filter((c) => c.kind === 'mirror');
+        expect(mirrors.length).toBeGreaterThan(1);
+        expect(mirrors.every((c) => c.totalCost > 0 && c.hours > 0)).toBe(true);
     });
 });
 
