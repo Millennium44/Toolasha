@@ -412,20 +412,28 @@ function routeStepsText(plan, steps) {
     const built = groups.filter((g) => g.level > 0);
     const named = new Set(groups.map((g) => g.itemHrid)).size > 1;
     const shared = built.length > 0 && built.every((g) => g.protectFrom === built[0].protectFrom);
-    const part = (g, withNote) => {
+    const totalBuilt = built.reduce((sum, g) => sum + g.needed, 0);
+    const part = (g, last) => {
         const count = `${formatCount(g.needed)}× +${g.level}`;
         if (g.level === 0) return named ? `${count} ${nameOf(g.itemHrid)}` : count;
         const held = g.held > 0 ? `${formatCount(g.held)} held` : '';
         const who = named ? ` ${nameOf(g.itemHrid)}` : '';
-        const noun = named || shared ? '' : ` ${g.needed === 1 ? 'copy' : 'copies'}`;
-        const note = withNote ? [held, protectionNote(plan, g)].filter(Boolean).join('; ') : held;
+        // The noun follows the count; a shared note puts it after the last step only
+        const noun = named
+            ? ''
+            : shared
+              ? last
+                  ? totalBuilt === 1
+                      ? ' copy'
+                      : ' copies'
+                  : ''
+              : ` ${g.needed === 1 ? 'copy' : 'copies'}`;
+        const note = shared ? held : [held, protectionNote(plan, g)].filter(Boolean).join('; ');
         return `${count}${who}${noun}${note ? ` (${note})` : ''}`;
     };
-    const parts = groups.map((g) => part(g, !shared));
+    const parts = groups.map((g, index) => part(g, index === groups.length - 1));
     const joined = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
-    if (!shared) return joined;
-    const noun = named ? '' : built.reduce((sum, g) => sum + g.needed, 0) === 1 ? ' copy' : ' copies';
-    return `${joined}${noun} (${protectionNote(plan, built[0])})`;
+    return shared ? `${joined} (${protectionNote(plan, built[0])})` : joined;
 }
 
 function mirrorsText(count) {

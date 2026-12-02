@@ -792,7 +792,45 @@ describe('the route wording', () => {
         const summary = plan.summarizeBestProtectionPlan(p, (hrid, level) => (level === 13 ? 5 : 0), {
             requirements: [],
         });
-        expect(summary.lines[0]).toContain('21× +13 (5 held) copies (prot from +7, Mirror of Protection)');
-        expect(plan.describeBestProtectionPlan(p, true, summary)).toContain('21× +13 (5 held) copies');
+        expect(summary.lines[0]).toContain('21× +13 copies (5 held) (prot from +7, Mirror of Protection)');
+        expect(plan.describeBestProtectionPlan(p, true, summary)).toContain('21× +13 copies (5 held)');
+    });
+});
+
+describe('held counts in the route wording', () => {
+    const leaf = (itemHrid, level, quantity, primary) => ({
+        level,
+        quantity,
+        itemHrid,
+        primary,
+        protectFrom: 7,
+        attempts: 10,
+        protections: 1,
+    });
+    const route = (leaves) => ({
+        route: 'mirror',
+        itemHrid: BASE,
+        targetLevel: 20,
+        protectFrom: 7,
+        protectionItemHrid: PROT,
+        mirrorCount: 3,
+        leaves,
+        bill: [],
+        unitPrices: {},
+    });
+    const line = (p, held) => plan.summarizeBestProtectionPlan(p, () => held, { requirements: [] }).lines[0];
+
+    test('a single held copy reads "1× +13 copy (1 held)"', () => {
+        expect(line(route([leaf(BASE, 13, 1, true)]), 1)).toContain('1× +13 copy (1 held) (prot from +7');
+    });
+
+    test('a named step puts its held count after the item name', () => {
+        const p = route([leaf(REFINED, 13, 1, true), leaf(BASE, 13, 20, false)]);
+        expect(line(p, 5)).toContain('1× +13 Refined Bow (1 held) and 20× +13 Cursed Bow (5 held) (prot');
+    });
+
+    test('differing Protect From levels keep held inside each step note, after the noun', () => {
+        const p = route([{ ...leaf(BASE, 6, 2, false), protectFrom: 3 }, leaf(BASE, 8, 1, true)]);
+        expect(line(p, 1)).toContain('2× +6 copies (1 held; prot from +3');
     });
 });
