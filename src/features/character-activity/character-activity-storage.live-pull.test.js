@@ -50,13 +50,12 @@ describe('the registered merge', () => {
         expect(mergeCharacterActivity(newer, tie)).toBe(tie);
     });
 
-    test('a pull keeps this device’s account preferences, an upload takes the incoming copy', () => {
+    test('account preferences, which carry no stamp, take the incoming copy on a pull as on an upload', () => {
         const registration = mergeForKey('characterActivityStatus', 'accountPreferences');
         const mine = { enabled: true, dateFormat: 'MM-DD', timeFormat: '24h' };
         const theirs = { enabled: true, dateFormat: 'DD-MM', timeFormat: 'auto' };
-        // No stamp on either side: the contract's incoming-wins fold, and the pull's local-wins fold
         expect(registration.merge(mine, theirs)).toBe(theirs);
-        expect(registration.mergeForPull(mine, theirs)).toBe(mine);
+        expect(registration.mergeForPull(mine, theirs)).toBe(theirs);
     });
 
     test('empty local, empty incoming and unstamped records do not throw', () => {

@@ -65,7 +65,7 @@ function createState(characterId = null) {
         loadedFor: null,
         entries: [],
         seenAt: 0,
-        clearedAt: 0,
+        clearedIds: [],
         loading: null,
         dirty: false,
         generation: 0,
@@ -138,29 +138,47 @@ export function noticeLogKey(characterId) {
 }
 
 /**
+ * What makes two entries the same notice.
+ * @param {Object} entry - A log entry
+ * @returns {string} Identity
+ */
+function noticeId(entry) {
+    return JSON.stringify([entry.at, entry.key, entry.subject, entry.text]);
+}
+
+/**
  * Two copies of one character's log, as the one log they are.
  *
  * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
  * different notices can share a millisecond and an event key), the read mark is the later
- * of the two, and a clear is a `clearedAt` stamp that drops every entry at or before it from either side, so a
- * clear on one device is not undone by the other's copy. Trimmed to the newest `MAX_ENTRIES`.
- * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedAt?}`)
+ * of the two, and a clear is the list of identities of the entries it cleared (`clearedIds`), so a clear on one
+ * device is not undone by the other's copy. A clear names the notices it removed rather than a time, so a device
+ * whose clock runs ahead cannot drop another device's later notices. Trimmed to the newest `MAX_ENTRIES`.
+ * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedIds?}`)
  * @param {Object|null|undefined} incoming - The other
  * @returns {Object} The merged log
  */
 export function mergeNoticeLogs(local, incoming) {
-    const clearedAt = Math.max(Number(local?.clearedAt) || 0, Number(incoming?.clearedAt) || 0);
+    const clearedIds = [
+        ...new Set([
+            ...(Array.isArray(local?.clearedIds) ? local.clearedIds : []),
+            ...(Array.isArray(incoming?.clearedIds) ? incoming.clearedIds : []),
+        ]),
+    ].slice(-MAX_ENTRIES);
+    const cleared = new Set(clearedIds);
     const seen = new Map();
     for (const entry of [
         ...(Array.isArray(local?.entries) ? local.entries : []),
         ...(Array.isArray(incoming?.entries) ? incoming.entries : []),
     ]) {
-        if (!entry || !(Number(entry.at) > clearedAt)) continue;
-        seen.set(JSON.stringify([entry.at, entry.key, entry.subject, entry.text]), entry);
+        if (!entry) continue;
+        const id = noticeId(entry);
+        if (cleared.has(id)) continue;
+        seen.set(id, entry);
     }
     const entries = [...seen.values()].sort((a, b) => (a?.at || 0) - (b?.at || 0)).slice(-MAX_ENTRIES);
     const merged = { entries, seenAt: Math.max(Number(local?.seenAt) || 0, Number(incoming?.seenAt) || 0) };
-    if (clearedAt > 0) merged.clearedAt = clearedAt;
+    if (clearedIds.length > 0) merged.clearedIds = clearedIds;
     return merged;
 }
 
@@ -246,12 +264,12 @@ export async function loadNoticeLog() {
  */
 function adoptSaved(shared, saved) {
     const merged = mergeNoticeLogs(
-        { entries: shared.entries, seenAt: shared.seenAt, clearedAt: shared.clearedAt },
+        { entries: shared.entries, seenAt: shared.seenAt, clearedIds: shared.clearedIds },
         saved
     );
     shared.entries = merged.entries;
     shared.seenAt = merged.seenAt;
-    shared.clearedAt = merged.clearedAt || 0;
+    shared.clearedIds = merged.clearedIds || [];
 }
 
 /**
@@ -262,9 +280,11 @@ function adoptSaved(shared, saved) {
  * transactions for a record nobody is reading yet.
  *
  * @param {Object} shared - The character record that initiated the write
+ * @param {Object} [options] - `clearing`: this write is a clear, so what the write finds stored is named in the
+ *   clear too, whether or not this device had read it
  * @returns {Promise<void>} When the write has been handed to storage
  */
-async function persist(shared) {
+async function persist(shared, { clearing = false } = {}) {
     if (!shared.characterId) return;
     // Nothing is written before the saved log has been read back. A notice can
     // arrive first — the websocket is talking while IndexedDB is still
@@ -278,12 +298,30 @@ async function persist(shared) {
             {
                 entries: shared.entries,
                 seenAt: shared.seenAt,
-                ...(shared.clearedAt ? { clearedAt: shared.clearedAt } : {}),
+                ...(shared.clearedIds.length > 0 ? { clearedIds: shared.clearedIds } : {}),
             },
             'settings',
             false,
             // Another device's notices may have been pulled in since this one was read: the write keeps them
-            { fold: (stored, value) => mergeNoticeLogs(stored, value) }
+            {
+                fold: (stored, value) =>
+                    mergeNoticeLogs(
+                        stored,
+                        clearing
+                            ? {
+                                  ...value,
+                                  clearedIds: [
+                                      ...new Set([
+                                          ...(value.clearedIds || []),
+                                          ...(Array.isArray(stored?.entries) ? stored.entries : [])
+                                              .filter(Boolean)
+                                              .map(noticeId),
+                                      ]),
+                                  ].slice(-MAX_ENTRIES),
+                              }
+                            : value
+                    ),
+            }
         );
         shared.dirty = false;
     } catch (error) {
@@ -399,11 +437,12 @@ export async function clearNotices() {
     // merge underneath, so the write is allowed even if the read never happened
     shared.loadedFor = shared.characterId;
     shared.generation += 1;
+    // What is cleared is named, not dated: the notices held here, and (in the write's fold) whatever is stored
+    const ids = shared.entries.filter(Boolean).map(noticeId);
+    shared.clearedIds = [...new Set([...shared.clearedIds, ...ids])].slice(-MAX_ENTRIES);
     shared.entries = [];
     shared.seenAt = Date.now();
-    // The stamp lets the fold in `persist` (and a peer's merge) drop what this device cleared
-    shared.clearedAt = shared.seenAt;
-    await persist(shared);
+    await persist(shared, { clearing: true });
 }
 
 /**

@@ -50,7 +50,11 @@ vi.mock('../../utils/chunked-history.js', () => ({
         forget: () => {},
     }),
 }));
-vi.mock('./day-row-retention.js', () => ({ registerDayRowRetention: () => {}, pruneDayRows: () => (rows) => rows }));
+vi.mock('./day-row-retention.js', () => ({
+    registerDayRowRetention: () => {},
+    pruneDayRows: () => (rows) => rows,
+    foldPulledDays: () => null,
+}));
 vi.mock('./gold-sources.js', () => ({
     localDayId: (time) => new Date(time).toISOString().slice(0, 10),
     dayStart: (time) => Date.parse(new Date(time).toISOString().slice(0, 10)),

@@ -1,6 +1,6 @@
 /**
  * A pull brings another device's notice log. It folds by union (an entry is the same notice when its time and key
- * match), the read mark takes the later of the two, a clear is a `clearedAt` stamp, and a save folds under what is
+ * match), the read mark takes the later of the two, a clear names the entries it cleared, and a save folds under what is
  * stored, so a notice recorded on either device survives the other's save.
  *
  * Worst failure: a notice recorded on one device vanishing when the other saves. Mild: a cleared notice that
@@ -103,13 +103,26 @@ describe('mergeNoticeLogs', () => {
         expect(merged.entries.at(-1).at).toBe(MAX_ENTRIES + 5);
     });
 
-    test('a clear on either side drops everything at or before it, and keeps what came after', () => {
+    test('a clear drops the notices it named from either side, and keeps every other', () => {
+        const cleared = entry(50, 'gone');
         const merged = mergeNoticeLogs(
-            { entries: [], seenAt: 50, clearedAt: 50 },
-            { entries: [entry(40), entry(50), entry(60)], seenAt: 10 }
+            { entries: [], seenAt: 50, clearedIds: [JSON.stringify([50, 'gone', '', 'gone'])] },
+            { entries: [entry(40), cleared, entry(60)], seenAt: 10 }
         );
-        expect(merged.entries.map((e) => e.at)).toEqual([60]);
-        expect(merged.clearedAt).toBe(50);
+        expect(merged.entries.map((e) => e.at)).toEqual([40, 60]);
+        expect(merged.clearedIds).toHaveLength(1);
+    });
+
+    test('a clear made on a device whose clock runs a day ahead drops nothing it did not name', () => {
+        const day = 24 * 60 * 60 * 1000;
+        // The skewed device clears while its clock says tomorrow; a peer's real notices at ordinary times follow
+        const clearer = { entries: [], seenAt: 1000 + day, clearedIds: [JSON.stringify([900, 'old', '', 'old'])] };
+        const peer = { entries: [entry(900, 'old'), entry(1500, 'later'), entry(1000 + day - 5, 'recent')], seenAt: 0 };
+        expect(
+            mergeNoticeLogs(clearer, peer)
+                .entries.map((e) => e.key)
+                .sort()
+        ).toEqual(['later', 'recent']);
     });
 });
 
@@ -166,6 +179,11 @@ describe('a save folds under what a pull wrote', () => {
             at: Date.now() - 5000,
         });
         await flush();
+        // A notice only the stored copy holds (pulled, not yet read here) is cleared too
+        store.data.set(noticeLogKey('char-1'), {
+            entries: [{ ...entry(5, 'stored'), text: 'stored' }],
+            seenAt: 0,
+        });
         await clearNotices();
         expect(store.data.get(noticeLogKey('char-1')).entries).toEqual([]);
 

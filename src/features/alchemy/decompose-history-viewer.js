@@ -2019,11 +2019,13 @@ class DecomposeHistoryViewer {
      */
     async deleteSession(sessionId) {
         try {
-            // Reload before filtering — persisting the modal-open snapshot would erase
-            // sessions the tracker saved while the modal was open
+            // Name what is deleted, never what is kept: the tracker removes only these ids from the
+            // list as it stands, so a session saved or pulled while the modal was open is not erased
             const fresh = await decomposeHistoryTracker.loadSessions();
-            this.sessions = fresh.filter((s) => s.id !== sessionId);
-            await decomposeHistoryTracker.deleteSessions(this.sessions);
+            const row = fresh.find((s) => s.id === sessionId);
+            const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
+            await decomposeHistoryTracker.deleteSessions(ids);
+            this.sessions = await decomposeHistoryTracker.loadSessions();
         } catch (error) {
             console.error('[DecomposeHistoryViewer] Failed to delete session:', error);
         }

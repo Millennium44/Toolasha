@@ -38,8 +38,8 @@ const DEFAULT_ACCOUNT_PREFS = Object.freeze({
  *
  * A character's record is a projection of the queue as one device last saw it, stamped `observedAt`; the later
  * observation is the better statement of where the queue stands, and a tie goes to `incoming` (the registry's
- * contract). The account preferences carry no stamp of their own, so there the incoming copy is returned and
- * a pull (its own fold, below) keeps this device's.
+ * contract). The account preferences carry no stamp of their own, so there the incoming copy is returned, as
+ * every pull did before this merge existed.
  * @param {*} local - This device's copy
  * @param {*} incoming - The other copy
  * @returns {*} The copy to keep
@@ -64,12 +64,6 @@ registerSyncMerge({
     store: STORE_NAME,
     match: (key) => key === ACCOUNT_PREFS_KEY || String(key).startsWith(RECORD_KEY_PREFIX),
     merge: mergeCharacterActivity,
-    // Stamped records go by their stamp, ties to the incoming copy; the unstamped account preferences keep
-    // this device's copy on a pull
-    pull: (local, incoming) =>
-        Number.isFinite(Number(local?.observedAt)) || Number.isFinite(Number(incoming?.observedAt))
-            ? mergeCharacterActivity(local, incoming)
-            : (local ?? incoming),
     liveSafe: true,
     label: 'Character activity',
 });

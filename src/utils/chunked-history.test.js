@@ -423,6 +423,21 @@ describe('clearing', () => {
         expect(await history.load('c1')).toEqual([]);
     });
 
+    test('tombstones the entries a pull wrote after the load, not only the ones that were loaded', async () => {
+        storageMock.store.set('rec_c1_2026-06', [at(2026, 6)]);
+        const history = build();
+        await history.load('c1');
+
+        // A pull writes a chunk this store has not read, and an entry into a chunk it has
+        storageMock.store.set('rec_c1_2026-07', [at(2026, 7)]);
+        storageMock.store.set('rec_c1_2026-06', [at(2026, 6), at(2026, 6, 9)]);
+
+        expect(await history.clear('c1')).toBe(true);
+
+        const stones = storageMock.store.get('recTomb_c1');
+        expect(Object.keys(stones)).toHaveLength(3);
+    });
+
     test('a clear that worked says so', async () => {
         storageMock.store.set('rec_c1_2026-06', [at(2026, 6)]);
         expect(await build().clear('c1')).toBe(true);

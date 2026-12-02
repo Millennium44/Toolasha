@@ -1605,11 +1605,13 @@ class CoinifyHistoryViewer {
      */
     async deleteSession(sessionId) {
         try {
-            // Reload before filtering — persisting the modal-open snapshot would erase
-            // sessions the tracker saved while the modal was open
+            // Name what is deleted, never what is kept: the tracker removes only these ids from the
+            // list as it stands, so a session saved or pulled while the modal was open is not erased
             const fresh = await coinifyHistoryTracker.loadSessions();
-            this.sessions = fresh.filter((s) => s.id !== sessionId);
-            await coinifyHistoryTracker.deleteSessions(this.sessions);
+            const row = fresh.find((s) => s.id === sessionId);
+            const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
+            await coinifyHistoryTracker.deleteSessions(ids);
+            this.sessions = await coinifyHistoryTracker.loadSessions();
         } catch (error) {
             console.error('[CoinifyHistoryViewer] Failed to delete session:', error);
         }
