@@ -1137,6 +1137,14 @@ class Config {
         return settingsStorage.tryStoredSettingIds();
     }
 
+    /**
+     * Setting ids a player has changed, with a flag for whether the read worked.
+     * @returns {Promise<{readable: boolean, ids: Set<string>}>}
+     */
+    async tryPlayerChangedSettingIds() {
+        return settingsStorage.tryPlayerChangedSettingIds();
+    }
+
     getSettingValue(key, defaultValue = null) {
         if (key in this._pendingValues) return this._pendingValues[key];
 

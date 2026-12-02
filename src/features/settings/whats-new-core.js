@@ -14,6 +14,8 @@
  * the diff is the part that must be right.
  */
 
+import { compareVersions } from '../../utils/compare-versions.js';
+
 /**
  * Which fork+version this build is, as one comparable identity.
  *
@@ -44,6 +46,19 @@ export function identityChanged(stored, current) {
 }
 
 /**
+ * Whether this build is an older version of the same fork than the one that last ran. Forks share
+ * numbering, so a different fork is never a downgrade.
+ *
+ * @param {{fork: string, version: string}|null} stored - Previous identity
+ * @param {{fork: string, version: string}} current - This build
+ * @returns {boolean}
+ */
+export function isDowngrade(stored, current) {
+    if (!stored || stored.fork !== current.fork) return false;
+    return compareVersions(current.version, stored.version) < 0;
+}
+
+/**
  * The update, described the way a person would ask about it.
  *
  * A same-fork bump reads as an update; a fork change is called out as one,
@@ -68,6 +83,9 @@ export function describeUpdate(stored, current) {
     }
     if (stored.version === current.version) {
         return `New in ${current.version}`;
+    }
+    if (isDowngrade(stored, current)) {
+        return `Now running ${current.version} (was ${stored.version})`;
     }
     return `Updated ${stored.version} → ${current.version}`;
 }
