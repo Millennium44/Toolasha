@@ -67,6 +67,45 @@ export function pruneDayRows(days, now = () => Date.now()) {
 }
 
 /**
+ * Fold the days a sync pull brought into a recorder's rows as they stand now, so a fall recorded since the pull
+ * started is kept and a day only this device holds is never dropped.
+ * @param {Array<{d: string}>} rows - The recorder's rows (not mutated)
+ * @param {Array<{d: string}>} pulled - Days the store did not hold, or held an older copy of
+ * @param {Array<{d: string}>} removed - Days a deletion the pull brought took out
+ * @param {(local: Object, incoming: Object) => Object} merge - The recorder's own day merge (this device's first)
+ * @returns {Array<{d: string}>|null} The new rows, oldest first, or null when nothing changed
+ */
+export function foldPulledDays(rows, pulled, removed, merge) {
+    let next = rows;
+    let changed = false;
+    const gone = new Set((removed || []).map((row) => row?.d));
+    if (gone.size > 0) {
+        const kept = next.filter((entry) => !gone.has(entry.d));
+        if (kept.length !== next.length) {
+            next = kept;
+            changed = true;
+        }
+    }
+    next = [...next];
+    for (const row of pulled || []) {
+        if (!row?.d) continue;
+        const at = next.findIndex((entry) => entry.d === row.d);
+        if (at === -1) {
+            next.push(row);
+            changed = true;
+            continue;
+        }
+        // Only a fold that differs is news: the merges answer a new object every time
+        const folded = merge(next[at], row);
+        if (JSON.stringify(folded) === JSON.stringify(next[at])) continue;
+        next[at] = folded;
+        changed = true;
+    }
+    if (!changed) return null;
+    return next.sort((a, b) => String(a.d).localeCompare(String(b.d)));
+}
+
+/**
  * Register the retention rule for one per-day recorder family.
  * @param {Object} options - The family
  * @param {string} options.store - Object store the keys live in

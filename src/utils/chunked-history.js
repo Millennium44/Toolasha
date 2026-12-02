@@ -534,7 +534,10 @@ class ChunkedHistory {
 
         registerChunkedStore(storeName, prefix);
         this._registerSyncMerge();
-        if (this.liveSafe) onSyncPullApplied((written, deleted) => this._onPulled(written, deleted));
+        /** Stops listening for pulls; see `dispose` */
+        this._unsubscribePull = this.liveSafe
+            ? onSyncPullApplied((written, deleted) => this._onPulled(written, deleted))
+            : null;
     }
 
     /**
@@ -2272,6 +2275,17 @@ class ChunkedHistory {
      */
     wasUnreadable(charId) {
         return this._unreadableFor === charId && !(this._loaded && this._charId === charId);
+    }
+
+    /**
+     * Stop listening for sync pulls and drop the in-memory copy, for a store made to read once and thrown away.
+     * A live-safe store otherwise stays subscribed (and re-reads on every pull) for as long as the page runs.
+     */
+    dispose() {
+        this._unsubscribePull?.();
+        this._unsubscribePull = null;
+        this._refreshListeners.clear();
+        this.forget();
     }
 
     /**

@@ -59,6 +59,10 @@ export function createAlchemySessionStore(baseKey, label) {
         revisionOf: (session) => finite(session?.totalAttempts),
         // ...except a hand-corrected import made after the clear, which is not an older snapshot of what was cleared
         editedAtOf: (session) => finite(session?.editedAt),
+        // Every holder re-reads before it writes: the trackers upsert into `loadStoredSessions()`, the viewers
+        // reload before a delete or an import, and the resume check reads the stored copy. The open session
+        // is upserted by id, so a pull lands under a running page
+        liveSafe: true,
         label,
     });
 }

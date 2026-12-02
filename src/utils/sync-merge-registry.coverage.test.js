@@ -602,18 +602,15 @@ describe('which chunked histories take a pull without a reload', () => {
         ['lootLogHistory', `lootLogRec_${CHAR}_2026-01-05T09`, `lootLogRecTomb_${CHAR}`],
         ['xpHistory', `skillCheckpointRec_${CHAR}_2026-01`, `skillCheckpointRecTomb_${CHAR}`],
         ['xpHistory', `abilityCheckpointRec_${CHAR}_2026-01`, `abilityCheckpointRecTomb_${CHAR}`],
+        ['alchemyHistory', `coinifySessionsRec_${CHAR}_2026-01-05`, `coinifySessionsRecTomb_${CHAR}`],
+        ['alchemyHistory', `decomposeSessionsRec_${CHAR}_2026-01-05`, `decomposeSessionsRecTomb_${CHAR}`],
+        ['alchemyHistory', `transmuteSessionsRec_${CHAR}_2026-01-05`, `transmuteSessionsRecTomb_${CHAR}`],
+        ['networthHistory', `chestOpenRec_${CHAR}_2026-01`, `chestOpenRecTomb_${CHAR}`],
+        ['networthHistory', `combatLootRec_${CHAR}_2026-01-05`, `combatLootRecTomb_${CHAR}`],
+        ['networthHistory', `prodIncomeRec_${CHAR}_2026-01`, `prodIncomeRecTomb_${CHAR}`],
     ])('%s %s and its deletions are live-safe', (store, record, tombs) => {
         expect(isLiveSafeKey(store, record)).toBe(true);
         expect(isLiveSafeKey(store, tombs)).toBe(true);
-    });
-
-    test.each([
-        ['alchemyHistory', 'transmuteSessionsRec'],
-        ['networthHistory', 'chestOpenRec'],
-        ['networthHistory', 'combatLootRec'],
-        ['networthHistory', 'prodIncomeRec'],
-    ])('%s %s is not (it keeps the latch)', (store, prefix) => {
-        expect(isLiveSafeKey(store, `${prefix}_${CHAR}_2026-01`)).toBe(false);
     });
 
     test('the legacy single-array keys are never live-safe: the next load migrates and deletes them', () => {
