@@ -9,15 +9,44 @@
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
+/** The device's sync settings, and its bookkeeping records (what storage holds under the settings store) */
+const device = vi.hoisted(() => ({ settings: {}, records: new Map(), localText: '' }));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key, fallback) => device.settings[key] ?? fallback,
+        onSettingChange: () => {},
+        offSettingChange: () => {},
+    },
+}));
+// This device's payload, as `buildPayloadJSON` would build it; everything else in the payload module is real
+vi.mock('./sync-payload.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    buildPayloadJSON: async () => device.localText,
+}));
 vi.mock('../../core/storage.js', () => ({
     default: {
-        get: async (_key, _name, fallback = null) => fallback,
-        set: async () => true,
-        setMany: async () => true,
-        delete: async () => true,
-        getJSON: async (_key, _name, fallback = null) => fallback,
-        setJSON: async () => true,
-        tryGet: async () => ({ found: false, value: null }),
+        get: async (key, _name, fallback = null) => (device.records.has(key) ? device.records.get(key) : fallback),
+        set: async (key, value) => {
+            device.records.set(key, value);
+            return true;
+        },
+        setMany: async (entries) => {
+            for (const [key, value] of Object.entries(entries)) device.records.set(key, value);
+            return true;
+        },
+        delete: async (key) => device.records.delete(key),
+        getJSON: async (key, _name, fallback = null) => (device.records.has(key) ? device.records.get(key) : fallback),
+        setJSON: async (key, value) => {
+            device.records.set(key, value);
+            return true;
+        },
+        tryGet: async (key) =>
+            device.records.has(key) ? { found: true, value: device.records.get(key) } : { found: false, value: null },
+        putAll: async (_store, entries) => {
+            for (const [key, value] of Object.entries(entries)) device.records.set(key, value);
+            return Object.keys(entries).length;
+        },
         parseJSON: (raw, _key, fallback) => raw ?? fallback,
         listStores: async () => ['settings'],
         getAll: async () => ({}),
@@ -108,6 +137,9 @@ async function route(url, init = {}) {
             gist.beforePatch = null;
             await hook();
         }
+        gist.patches += 1;
+        // A write that never lands: the network, a closed tab
+        if (gist.failPatch === gist.patches) return { status: 500, body: { message: 'Server Error' } };
         await commit(body.files);
         return { status: 200, body: gistBody(gist.files, gist.history), headers: { etag: `W/"w-${gist.counter}"` } };
     }
@@ -115,7 +147,19 @@ async function route(url, init = {}) {
 }
 
 beforeEach(() => {
-    gist = { files: new Map(), blobs: new Map(), revisions: new Map(), history: [], counter: 0, beforePatch: null };
+    gist = {
+        files: new Map(),
+        blobs: new Map(),
+        revisions: new Map(),
+        history: [],
+        counter: 0,
+        beforePatch: null,
+        patches: 0,
+        failPatch: 0,
+    };
+    device.settings = {};
+    device.records = new Map();
+    device.localText = '';
     resetTransportForTests();
     clearRawFileCache();
     clearSplitKeys();
@@ -205,5 +249,67 @@ describe('a split write that replaced a push this device cannot read', () => {
         // The other device's push reads back as it wrote it
         const read = await readSyncGist('tok', GIST);
         expect(read.manifest.hash).toBe(contentHash(theirs));
+    });
+});
+
+describe('a failed repair after a write that replaced a push', () => {
+    test('the push still folds back or restores the push it replaced', async () => {
+        const { serverKind } = await import('./sync-server.js');
+        const base = payloadText('base');
+        const baseManifest = manifestFor(base, { server: serverKind() });
+        await writeSyncGist('tok', GIST, baseManifest, createSplitSource(base, { passphrase: 'mine' }), 0, null);
+
+        // This device: split layout, sealed, last synced at the base write
+        device.settings = {
+            sync_enabled: true,
+            sync_token: 'tok',
+            sync_passphrase: 'mine',
+            sync_splitGist: true,
+            sync_scope: 'everything',
+        };
+        device.records.set('toolasha_sync_gistId', GIST);
+        device.records.set('toolasha_sync_lastSyncedAt', baseManifest.exportedAt);
+        device.records.set('toolasha_sync_lastSyncedSeq', 1);
+        device.localText = payloadText('mine');
+
+        // Another device, with a passphrase this one lacks, pushes chunks between this write's listing and its
+        // landing (deleting every part it reuses); then this write's repair never lands
+        const theirs = payloadText('theirs');
+        gist.beforePatch = async () => {
+            const sealed = await encryptBytes(await gzipText(theirs), 'theirs');
+            const chunks = chunkPayload(sealed.ciphertext);
+            const { ciphertext: _ciphertext, ...envelope } = sealed;
+            await writeSyncGist(
+                'tok',
+                GIST,
+                manifestFor(theirs, {
+                    server: serverKind(),
+                    chunks: chunks.length,
+                    compressed: 'gzip',
+                    encrypted: { v: 1, ...envelope },
+                }),
+                chunks,
+                0,
+                null
+            );
+        };
+        // Patches: the base write (1), theirs inside this one (2), this write (3), its repair (4)
+        gist.failPatch = 4;
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        let outcome;
+        try {
+            outcome = await syncManager.push({ silent: true, unattended: true });
+        } finally {
+            warn.mockRestore();
+            error.mockRestore();
+        }
+        // The write (3), its failed repair (4), and the restore of their push after it
+        expect(gist.patches).toBeGreaterThanOrEqual(5);
+
+        // Their push is back at the head, as they wrote it
+        const head = JSON.parse(gist.files.get(MANIFEST_FILE).content);
+        expect({ hash: head.hash, outcome }).toMatchObject({ hash: contentHash(theirs) });
+        expect(head.encrypted).toMatchObject({ v: 1 });
     });
 });

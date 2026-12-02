@@ -644,9 +644,11 @@ describe('races and damage', () => {
         // Patches: the base write (1), this write (2, after the old build's 3 inside it), the repair (4)
         gist.failPatch = 4;
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        await expect(
-            writeSyncGist('tok', GIST, baseManifest(text), createSplitSource(text), 0, null)
-        ).rejects.toBeInstanceOf(GistError);
+        // The write landed, so it reports what it replaced (for the manager's recovery), flagged and untrusted
+        const written = await writeSyncGist('tok', GIST, baseManifest(text), createSplitSource(text), 0, null);
+        expect(written).toMatchObject({ repairFailed: true, versionFromWrite: false, etag: null });
+        expect(written.intervening).toHaveLength(1);
+        expect(written.version).toBe(gist.history[0]);
         warn.mockRestore();
         const head = JSON.parse(gist.files.get(MANIFEST_FILE).content);
         expect(head.parts.some((part) => !gist.files.has(part.f))).toBe(true);

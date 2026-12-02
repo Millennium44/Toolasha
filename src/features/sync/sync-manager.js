@@ -943,7 +943,11 @@ class SyncManager {
         // and stamping them now would make a perfectly good later sync look
         // unsynced again.
         // What went up and how: the saving the split layout makes is read off these
-        traceSync('push-written', { ...(written.sent ?? {}) });
+        traceSync('push-written', {
+            ...(written.sent ?? {}),
+            // Parts the gist still lacks after this write; the next write sends them again
+            ...(written.repairFailed ? { repairFailed: true } : {}),
+        });
 
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'push', opToken);
 

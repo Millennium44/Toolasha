@@ -1777,12 +1777,21 @@ export async function writeSyncGist(
             let answer = updated;
             let version = history?.[0] ?? null;
             let unproven = false;
+            let repairFailed = false;
             if (splitWrite) {
                 // Every part the new manifest names must be in the gist the write left. One can be missing when
                 // another device's write, decided against an older listing, deleted it in between; the parts are
                 // then sent again on their own (the manifest is untouched), so the gist is never left naming a
                 // file it does not have
-                const repaired = await repairMissingParts(token, gistId, split, splitWrite, updated);
+                const repair = await repairMissingParts(token, gistId, split, splitWrite, updated);
+                const repaired = repair.answer;
+                if (repair.failed) {
+                    // Nothing about the gist after this write is trusted for the version record; the version and
+                    // what it replaced still go back, so the caller can fold back or restore another device's push
+                    repairFailed = true;
+                    ownVersion = false;
+                    unproven = true;
+                }
                 if (repaired !== updated) {
                     answer = repaired;
                     const repairHistory = historyVersions(repaired.data);
@@ -1821,6 +1830,8 @@ export async function writeSyncGist(
                 intervening: intervening.versions,
                 interveningTruncated: intervening.truncated,
                 sent,
+                // Parts this write's manifest names may still be missing (see `repairMissingParts`)
+                ...(repairFailed ? { repairFailed: true } : {}),
             };
         }
 
@@ -1969,28 +1980,36 @@ const PART_REPAIRS = 2;
  */
 async function repairMissingParts(token, gistId, split, splitWrite, response) {
     let answer = response;
-    for (let round = 0; ; round += 1) {
-        const listed = answer.data?.files;
-        // No listing in the answer: nothing to check against
-        if (!listed || typeof listed !== 'object') return answer;
-        const missing = splitWrite.referenced.filter((name) => !Object.hasOwn(listed, name));
-        if (!missing.length) return answer;
-        if (round >= PART_REPAIRS) {
-            throw new GistError(
-                'offline',
-                'Another device changed the sync gist while this push was being written; sync tries again shortly.'
-            );
+    try {
+        for (let round = 0; ; round += 1) {
+            const listed = answer.data?.files;
+            // No listing in the answer: nothing to check against
+            if (!listed || typeof listed !== 'object') return { answer, failed: false };
+            const missing = splitWrite.referenced.filter((name) => !Object.hasOwn(listed, name));
+            if (!missing.length) return { answer, failed: false };
+            if (round >= PART_REPAIRS) {
+                throw new GistError(
+                    'offline',
+                    'Another device changed the sync gist while this push was being written; sync tries again shortly.'
+                );
+            }
+            console.warn(`[GistClient] ${missing.length} part(s) went missing during the write; sending them again.`);
+            const files = {};
+            for (const name of missing) {
+                const part = splitWrite.parts.find((entry) => entry.f === name);
+                files[name] = { content: splitWrite.send[name]?.content ?? (await split.pack(part, splitWrite.keys)) };
+                splitWrite.send[name] = files[name];
+            }
+            answer = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
+                body: JSON.stringify({ files }),
+            });
         }
-        console.warn(`[GistClient] ${missing.length} part(s) went missing during the write; sending them again.`);
-        const files = {};
-        for (const name of missing) {
-            const part = splitWrite.parts.find((entry) => entry.f === name);
-            files[name] = { content: splitWrite.send[name]?.content ?? (await split.pack(part, splitWrite.keys)) };
-            splitWrite.send[name] = files[name];
-        }
-        answer = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
-            body: JSON.stringify({ files }),
-        });
+    } catch (error) {
+        // The manifest write has landed whatever happens here: what it replaced must still reach the caller, so
+        // a repair that fails is reported, not thrown. The gist names a part it lacks until the next write sends
+        // it again (a write reuses only parts the listing shows), and readers take it from the base revision
+        console.warn('[GistClient] Could not put back the parts missing after the write:', error?.message || error);
+        return { answer, failed: true };
     }
 }
 
