@@ -52,6 +52,10 @@ describe('the declared store list', () => {
         expect(ownsKey('combatStats', 'latestCombatRun_12345')).toBe(false);
         expect(ownsKey('combatStats', 'someOtherCombatStatsKey')).toBe(true);
         expect(ownsKey('combatExport', 'spawnCensus')).toBe(false);
+        // one device's running consumption window; a pulled copy from another device would be a different one
+        expect(ownsKey('combatStats', 'consumableTracker_12345')).toBe(false);
+        expect(ownsKey('combatStats', 'partyConsumableTrackers_12345')).toBe(false);
+        expect(ownsKey('combatStats', 'partyConsumableSnapshots_12345')).toBe(false);
         // order-book depth stays on the device; the prices beside it in the same store sync
         expect(ownsKey('marketListings', 'mooketDepth')).toBe(false);
         expect(ownsKey('marketListings', 'mooketDepthHistory')).toBe(false);

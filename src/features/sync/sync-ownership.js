@@ -97,6 +97,8 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  * - `combatStats` `latestCombatRun`: the live snapshot of the fight in
  *   progress, rewritten every battle and meaningful only on the device that is
  *   fighting (`features/combat-stats/combat-stats-data-collector.js`).
+ * - `combatStats` `consumableTracker`, `partyConsumableTrackers`, `partyConsumableSnapshots`: this device's
+ *   running consumption window and the party counters behind it; only the device that watched them can read them.
  * - `marketListings` `mooketDepth`: the order-book levels this device last saw per item, beside the
  *   synced `mooketPrices` rather than inside it (`features/market/mooket/market-price-store.js`).
  * - `networthHistory` `networthMovers`: the per-item value maps behind the
@@ -111,7 +113,11 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  * build that still carries them cannot plant one. Backups are unaffected.
  */
 export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
-    combatStats: ['latestCombatRun'],
+    // `consumableTracker_<id>`, `partyConsumableTrackers_<id>`, `partyConsumableSnapshots_<id>`: the running window
+    // of what this device has watched a character consume (combat-stats-data-collector.js), rewritten on every
+    // fight tick. It is one device's measurement of one stretch of play; another device's copy is a different
+    // window, and a pull that applied it replaced a live record (and latched the key until a reload).
+    combatStats: ['latestCombatRun', 'consumableTracker', 'partyConsumableTrackers', 'partyConsumableSnapshots'],
     combatExport: ['spawnCensus'],
     // `networthMarkerState`: the valuation settings as this device last stored a reading under them, which
     // decides where a setting-change marker goes. Another device's copy would hide or double a marker.
