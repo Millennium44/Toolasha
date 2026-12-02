@@ -38,6 +38,7 @@
  */
 
 import config from '../../core/config.js';
+import settingsStorage from '../../core/settings-storage.js';
 import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
@@ -1362,12 +1363,23 @@ class SyncManager {
 
     /**
      * Whether this device's writes use the split layout: the setting, and the SubtleCrypto every part's hash
-     * needs. Read at each write, so a setting changed mid-session counts from the next write on.
-     * @returns {boolean} True to write split
+     * needs. Decided at each write from the stored device-wide value, read now: another tab that switched it
+     * wrote the shared map, while this tab's config keeps what it loaded until a reload, and a leader on that
+     * stale copy would rewrite the gist in the other layout every time leadership moved. A stored value that
+     * cannot be read (or is not stored) leaves the in-memory one, never "off".
+     * @returns {Promise<boolean>} True to write split
      * @private
      */
-    _writesSplit() {
-        return Boolean(config.getSetting('sync_splitGist', false)) && Boolean(globalThis.crypto?.subtle);
+    async _writesSplit() {
+        if (!globalThis.crypto?.subtle) return false;
+        let on = Boolean(config.getSetting('sync_splitGist', false));
+        try {
+            const { readable, entry } = await settingsStorage.readSharedSetting('sync_splitGist');
+            if (readable && typeof entry?.isTrue === 'boolean') on = entry.isTrue;
+        } catch (error) {
+            console.warn('[Sync] Could not read the stored split-layout setting; using this tab’s:', error);
+        }
+        return on;
     }
 
     /**
@@ -1378,7 +1390,7 @@ class SyncManager {
      * @private
      */
     async _packForWrite(payload) {
-        if (this._writesSplit()) {
+        if (await this._writesSplit()) {
             return {
                 chunks: createSplitSource(payload, { passphrase: this._passphrase() }),
                 compressed: null,

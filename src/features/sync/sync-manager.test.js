@@ -48,6 +48,7 @@ vi.mock('../../core/storage.js', () => ({
             const value = stored.map[key];
             return value != null ? { found: true, value } : { found: false, value: null };
         },
+        parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
         damagedRecords: () => stored.damaged.map((key) => ({ store: 'settings', key })),
         // As the real ones: a write or delete only over a record that is still damaged
         putIfDamaged: async (key, _store, value, companions) => {
@@ -1631,6 +1632,39 @@ describe('the split layout, through the manager', () => {
         for (const part of parts) contents.push(await write.chunks.pack(part, keys));
         const { unpackSplit } = await import('./sync-split.js');
         await expect(unpackSplit({ ...write.manifest, ...fields }, contents, 'moo moo')).resolves.toBe(payload.text);
+    });
+
+    describe('the layout follows the stored device-wide setting, not this tab’s loaded copy', () => {
+        const SHARED = 'script_settingsMap_shared';
+        const storedSplit = (isTrue) => {
+            stored.map[SHARED] = { sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue } };
+        };
+        afterEach(() => {
+            delete stored.map[SHARED];
+            stored.unreadable.delete(SHARED);
+        });
+
+        test('switched on in another tab: this tab, still holding off, writes split', async () => {
+            settings.values.sync_splitGist = false;
+            storedSplit(true);
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes[0].chunks.layout).toBe(2);
+        });
+
+        test('switched off in another tab: this tab, still holding on, writes chunks', async () => {
+            settings.values.sync_splitGist = true;
+            storedSplit(false);
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(Array.isArray(gist.writes[0].chunks)).toBe(true);
+        });
+
+        test('a stored map that cannot be read leaves this tab’s value, never off', async () => {
+            settings.values.sync_splitGist = true;
+            storedSplit(false);
+            stored.unreadable.add(SHARED);
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes[0].chunks.layout).toBe(2);
+        });
     });
 
     test('with the setting off, a push writes chunks as before', async () => {
