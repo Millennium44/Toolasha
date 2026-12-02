@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### No more save freezes during a background sync
+
+When the tab running cross-device sync was in the background, its merge could block saving in every Toolasha tab for 10–25 seconds about once an hour. The merge now pauses between steps in a background tab too, so other tabs keep saving.
+
 ### Pro rates switch on enhance-to-sell Profit/h
 
 A small Y/P chip in the Profit/h header of enhanced order books, and on View All Enhancement Levels, switches the figures between your own enhancing stats and a top-end enhancer's bench at the same market prices. P is orange so pro figures are never mistaken for yours; hover the chip for what each bench means.
