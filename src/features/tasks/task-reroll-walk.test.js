@@ -105,7 +105,13 @@ vi.mock('../../core/websocket.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 // The board watcher would re-render the widget on every DOM change a test makes;
 // the tests drive the walk directly instead
-vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
+const watcher = vi.hoisted(() => ({ callback: null }));
+vi.mock('../../utils/dom-observer-helpers.js', () => ({
+    createMutationWatcher: (_target, callback) => {
+        watcher.callback = callback;
+        return () => {};
+    },
+}));
 vi.mock('./task-profit-calculator.js', () => ({ getCowbellValue: () => market.cowbellValue }));
 const sorter = vi.hoisted(() => ({ sortTasks: vi.fn() }));
 vi.mock('./task-sorter.js', () => ({ default: sorter }));
@@ -1984,7 +1990,10 @@ describe('the post-read sort survives the message that proves the read landed', 
         walk.advance();
         notice.remove();
 
-        // The websocket re-plan fires long before the sort would
+        // The websocket re-plan fires long before the sort would, but the notice
+        // still stands, so the read has not visibly landed and nothing is sorted
+        // or planned until the fallback timer says so
+        list.prepend(notice);
         emit('quests_updated');
         vi.advanceTimersByTime(200);
         expect(walk.state).toBe('waiting');
@@ -2803,5 +2812,246 @@ describe('a spend the walk cannot vouch for is never pressed', () => {
 
         expect(walk.advance()).toBe(false);
         expect(clicks).toEqual([]);
+    });
+});
+
+describe('the walk answers as soon as the board does', () => {
+    /** Tell the walk's board watcher that something outside its widget changed */
+    const mutate = () => watcher.callback([{ target: document.body }]);
+    const rename = (list, slot, text) => {
+        list.children[slot - 1].querySelector('[class*="RandomTask_name"]').textContent = text;
+    };
+
+    beforeEach(async () => {
+        settings.values.taskSorter_sortAfterRead = true;
+        sorter.sortTasks.mockReset();
+        walk.isInitialized = false;
+        watcher.callback = null;
+        await walk.initialize();
+    });
+
+    test('a free reroll: reply, then the redraw, re-plans inside a frame', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: CHOOSER, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        expect(walk.state).toBe('waiting');
+        const planSpy = vi.spyOn(walk, '_plan');
+
+        emit('quests_updated');
+        rename(list, 1, 'Brewing - Coffee');
+        mutate();
+        vi.advanceTimersByTime(20);
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        expect(walk.state).not.toBe('waiting');
+        planSpy.mockRestore();
+    });
+
+    test('the redraw before the reply does not re-plan; the reply then does', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: CHOOSER, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        const planSpy = vi.spyOn(walk, '_plan');
+
+        rename(list, 1, 'Brewing - Coffee');
+        mutate();
+        vi.advanceTimersByTime(20);
+        expect(planSpy).not.toHaveBeenCalled();
+
+        emit('quests_updated');
+        vi.advanceTimersByTime(20);
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        planSpy.mockRestore();
+    });
+
+    test('a reply with no redraw falls back to the settle timer', async () => {
+        board([{ name: 'Milking - Cow', buttons: CHOOSER, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        const planSpy = vi.spyOn(walk, '_plan');
+
+        emit('quests_updated');
+        mutate();
+        vi.advanceTimersByTime(50);
+        expect(planSpy).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(100);
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        planSpy.mockRestore();
+    });
+
+    test('no reply at all still falls back to the server timer', async () => {
+        board([{ name: 'Milking - Cow', buttons: CHOOSER, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        const planSpy = vi.spyOn(walk, '_plan');
+        vi.advanceTimersByTime(2400);
+        expect(planSpy).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(200);
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        planSpy.mockRestore();
+    });
+
+    test('opening the chooser re-plans when the chooser appears, not after the timer', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:Reroll']);
+
+        setButtons(list, 1, CHOOSER);
+        mutate();
+        vi.advanceTimersByTime(20);
+        expect(chipText()).toBe('▶ Reroll #1 — free');
+        // and nothing but a label was written
+        expect(clicks).toEqual(['Milking - Cow:Reroll']);
+    });
+
+    test('a storm of mutations makes one re-plan', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        const planSpy = vi.spyOn(walk, '_plan');
+
+        setButtons(list, 1, CHOOSER);
+        for (let i = 0; i < 50; i++) mutate();
+        vi.advanceTimersByTime(20);
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 50; i++) mutate();
+        vi.advanceTimersByTime(20);
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        planSpy.mockRestore();
+    });
+
+    test('the widget’s own writes never re-plan', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        walk.advance();
+        const planSpy = vi.spyOn(walk, '_plan');
+
+        setButtons(list, 1, CHOOSER);
+        const own = walk.widget.element;
+        watcher.callback([{ target: own }, { target: own.firstChild || own }]);
+        vi.advanceTimersByTime(20);
+        expect(planSpy).not.toHaveBeenCalled();
+        planSpy.mockRestore();
+    });
+
+    test('Read: the reply with the notice gone sorts, then plans, within a frame', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const notice = unreadNotice(list);
+        await walk.start();
+        walk.advance();
+        expect(clicks).toEqual(['Notice:Read']);
+        const order = [];
+        sorter.sortTasks.mockImplementation(() => order.push('sort'));
+        const planSpy = vi.spyOn(walk, '_plan').mockImplementation(() => {
+            order.push('plan');
+            return null;
+        });
+
+        notice.remove();
+        emit('quests_updated');
+        vi.advanceTimersByTime(20);
+        expect(order).toEqual(['sort', 'plan']);
+        // the 2.5 s timer was cancelled, not left to sort a second time
+        vi.advanceTimersByTime(5000);
+        expect(sorter.sortTasks).toHaveBeenCalledTimes(1);
+        planSpy.mockRestore();
+    });
+
+    test('Read: the notice clearing after the reply also runs the sort early', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const notice = unreadNotice(list);
+        await walk.start();
+        walk.advance();
+
+        emit('quests_updated');
+        vi.advanceTimersByTime(20);
+        expect(sorter.sortTasks).not.toHaveBeenCalled();
+        notice.remove();
+        mutate();
+        vi.advanceTimersByTime(20);
+        expect(sorter.sortTasks).toHaveBeenCalledTimes(1);
+        expect(chipText()).toContain('Reroll #1');
+    });
+
+    test('Read with no reply still sorts on the 2.5 s fallback', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const notice = unreadNotice(list);
+        await walk.start();
+        walk.advance();
+        notice.remove();
+        mutate();
+        vi.advanceTimersByTime(2000);
+        expect(sorter.sortTasks).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(600);
+        expect(sorter.sortTasks).toHaveBeenCalledTimes(1);
+        expect(walk.state).toBe('ready');
+    });
+});
+
+describe('the first press does not wait on storage', () => {
+    test('with the popup up, the first plan is drawn before the storage read resolves', async () => {
+        taskRerollProtection.protection.isInitialized = true;
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const slow = vi.spyOn(walk, '_loadThresholds').mockImplementation(() => gate);
+
+        const started = walk.start();
+        expect(walk.state).toBe('ready');
+        expect(chipText()).toContain('Reroll #1');
+        release();
+        await started;
+        slow.mockRestore();
+    });
+
+    test('a threshold changed in the live popup governs that first card', async () => {
+        taskRerollProtection.protection.isInitialized = true;
+        taskRerollProtection.protection.coinThreshold = 10000;
+        taskRerollProtection.protection.cowbellThreshold = 1;
+        // The walk's own stored copy is stale and permissive; only the live copy blocks
+        walk.coinThreshold = 320000;
+        walk.cowbellThreshold = 32;
+        board([{ name: 'Milking - Cow', buttons: ['Back', '10,000', '2'], quest: quest(MILKING, 0, 0) }]);
+        const slow = vi.spyOn(walk, '_loadThresholds').mockImplementation(() => new Promise(() => {}));
+        walk.start();
+        expect(walk.state).toBe('ready');
+        expect(walk.step.kind).toBe('back');
+        slow.mockRestore();
+    });
+
+    test('without the popup the label says it is working while storage is read', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const slow = vi.spyOn(walk, '_loadThresholds').mockImplementation(() => gate);
+
+        const started = walk.start();
+        expect(walk.state).toBe('waiting');
+        expect(document.querySelector('.mwi-task-reroll-walk-advance')).toBeTruthy();
+        release();
+        await started;
+        expect(walk.state).toBe('ready');
+        slow.mockRestore();
+    });
+
+    test('a start stopped during the background read never re-arms', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const slow = vi.spyOn(walk, '_loadThresholds').mockImplementation(() => gate);
+
+        const started = walk.start();
+        walk.stop();
+        release();
+        await started;
+        expect(walk.state).toBe('idle');
+        expect(walk.step).toBe(null);
+        slow.mockRestore();
     });
 });

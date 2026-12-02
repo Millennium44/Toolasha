@@ -91,6 +91,7 @@ import {
     widgetReadOnlyRow,
     widgetSelectRow,
 } from '../../utils/floating-widget.js';
+import performanceMonitor from '../../utils/performance-monitor.js';
 import { cardTaskKey } from './task-card-state.js';
 import { questForTaskCard } from './task-card-quest.js';
 import taskRerollProtection from './task-reroll-protection.js';
@@ -142,6 +143,8 @@ const READ_PRESS_LIMIT = 3;
 const UI_SETTLE_MS = 120;
 /** How long it waits for a reroll or discard to come back from the server */
 const SERVER_SETTLE_MS = 2500;
+/** One frame: an early re-plan waits this long so a burst of board mutations makes one re-plan */
+const FRAME_MS = 16;
 
 /** The game's reroll price ladder: the first coin reroll, doubling, and its ceiling */
 const COIN_REROLL_BASE = 10000;
@@ -394,6 +397,20 @@ class TaskRerollWalk {
          * worked, on every board, every time.
          */
         this.sortTimerRegistry = createTimerRegistry();
+        /**
+         * The one-frame timer behind an early re-plan. Its own registry for the same reason as the sort's:
+         * `_replanSoon` clears {@link timerRegistry} and must not cancel the re-plan it is racing.
+         */
+        this.settleRegistry = createTimerRegistry();
+        /** An early re-plan is already queued for this frame */
+        this.frameQueued = false;
+        /** The game's reply to the Read press has arrived */
+        this.readReplied = false;
+        /**
+         * What the last press should change on the board, so the walk can re-plan the moment it does instead of
+         * when a fixed timer runs out: `{ card, key, serverBound, replied }`. Read only; it never clicks.
+         */
+        this.settleWatch = null;
         this.protectedHrids = new Set();
         /** The cap ceiling the current step was planned under */
         this.planCap = '';
@@ -529,6 +546,7 @@ class TaskRerollWalk {
                 const own = this.widget?.element;
                 if (own && mutations.every((m) => own.contains(m.target))) return;
                 this._syncWidget();
+                this._settleCheck();
             },
             // class changes too: the game hides an inactive tab panel by class
             { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }
@@ -548,7 +566,11 @@ class TaskRerollWalk {
         // player made, so the next label describes the task that actually
         // arrived rather than the one that was there before.
         const questHandler = () => {
-            if (this.state === 'waiting') this._replanSoon(UI_SETTLE_MS);
+            if (this.state !== 'waiting') return;
+            // The timer stays as the fallback; the reply additionally lets the board's redraw cut it short
+            this._replanSoon(UI_SETTLE_MS);
+            if (this.settleWatch) this.settleWatch.replied = true;
+            this._settleCheck(true);
         };
         webSocketHook.on('quests_updated', questHandler);
         this.unregisterHandlers.push(() => webSocketHook.off('quests_updated', questHandler));
@@ -613,6 +635,15 @@ class TaskRerollWalk {
         } catch (error) {
             console.error('[TaskRerollWalk] Failed to read the block-reroll thresholds:', error);
         }
+    }
+
+    /**
+     * Whether the shield popup's module is up, so its copy of the cap block is the live one.
+     * @returns {boolean}
+     * @private
+     */
+    _hasLiveCapBlock() {
+        return Boolean(taskRerollProtection?.protection?.isInitialized);
     }
 
     /**
@@ -1403,6 +1434,19 @@ class TaskRerollWalk {
      * @returns {Promise<void>} Resolved once the first press is planned
      */
     async start() {
+        const startedAt = performance.now();
+        try {
+            await this._start();
+        } finally {
+            performanceMonitor.recordElapsed('rerollWalk:start', performance.now() - startedAt);
+        }
+    }
+
+    /**
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _start() {
         // Which start this is. `_loadThresholds` awaits storage, so between the
         // reset below and the plan at the bottom the player can press Stop — or
         // press Start again — and the resumed half of an abandoned start would
@@ -1430,12 +1474,28 @@ class TaskRerollWalk {
         this.hidden = false;
         this.timerRegistry.clearAll();
         this.sortTimerRegistry.clearAll();
+        this.settleRegistry.clearAll();
+        this.frameQueued = false;
+        this.settleWatch = null;
+        this.readReplied = false;
         // Awaited, because the plan below is what obeys these numbers. Read
         // fire-and-forget they landed *after* the first plan was drawn, so a
         // threshold edited in the shield popup seconds earlier — the case this
         // re-read exists for — missed the very card the player was looking at
         // while they edited it.
-        await this._loadThresholds();
+        //
+        // The popup's own module holds the live copy of those same numbers, written the instant a select
+        // changes, so when it is up they are read from there and the storage read (which queues behind every
+        // other feature's transactions) only refreshes the fallback copy in the background. Without it the
+        // stored copy is the only source and the plan still waits for it, with the label already saying so.
+        if (this._hasLiveCapBlock()) {
+            this._loadThresholds();
+        } else {
+            this.state = 'waiting';
+            this.step = null;
+            this._render();
+            await this._loadThresholds();
+        }
         // Stopped, or superseded by a later start, while that read was in
         // flight: this walk is not the one the player is waiting on any more
         if (generation !== this.startGeneration) return;
@@ -1479,6 +1539,10 @@ class TaskRerollWalk {
         this.awaitingReadSort = false;
         this.timerRegistry.clearAll();
         this.sortTimerRegistry.clearAll();
+        this.settleRegistry.clearAll();
+        this.frameQueued = false;
+        this.settleWatch = null;
+        this.readReplied = false;
         this._removeWidget();
     }
 
@@ -1502,7 +1566,13 @@ class TaskRerollWalk {
             return;
         }
         this.pending = false;
-        this.step = this._plan();
+        this.settleWatch = null;
+        const planStart = performance.now();
+        try {
+            this.step = this._plan();
+        } finally {
+            performanceMonitor.record('rerollWalk:plan', performance.now() - planStart);
+        }
         if (this.step) {
             this.state = 'ready';
         } else if (this.pending) {
@@ -1528,6 +1598,92 @@ class TaskRerollWalk {
             this.summary = this._summaryText();
         }
         this._render();
+    }
+
+    /**
+     * What a card's view looks like for the purpose of telling that a press landed: which task it is, what its
+     * reroll counters read, and whether the chooser is open. 'gone' once the card is off the page.
+     * @param {HTMLElement|null} card
+     * @returns {string}
+     * @private
+     */
+    _viewKey(card) {
+        if (!card || !document.contains(card)) return 'gone';
+        const f = this._rerollFingerprint(card);
+        return `${f.signature}|${f.coin}|${f.cowbell}|${this._backButton(card) ? 1 : 0}|${this._rerollButton(card) ? 1 : 0}`;
+    }
+
+    /**
+     * Note what the press about to be made should change on the board. Called before the click, since a
+     * UI-only press can redraw within the click itself.
+     * @param {Object} planned - The step
+     * @param {boolean} serverBound - Whether the game's reply is part of the answer
+     * @private
+     */
+    _armSettleWatch(planned, serverBound) {
+        this.settleWatch = { card: planned.card, key: this._viewKey(planned.card), serverBound, replied: false };
+    }
+
+    /**
+     * Re-plan early if the board now shows what the last press was waiting for. Read-only: re-reads the board
+     * and rewrites the label, never clicks. Cheap enough for every board mutation while the walk waits.
+     * @param {boolean} [fromReply] - Called because the game's `quests_updated` just arrived
+     * @private
+     */
+    _settleCheck(fromReply = false) {
+        if (this.state !== 'waiting') return;
+        if (this.awaitingReadSort) {
+            // Read: the reply has come and the notice is gone, so the new cards are on the board
+            if (fromReply) this.readReplied = true;
+            if (this.readReplied && !this._readButton()) this._queueSettle();
+            return;
+        }
+        const watch = this.settleWatch;
+        if (!watch) return;
+        if (watch.serverBound && !watch.replied) return;
+        if (this._viewKey(watch.card) === watch.key) return;
+        this._queueSettle();
+    }
+
+    /**
+     * Queue one early re-plan for the next frame, however many mutations ask for it.
+     * @private
+     */
+    _queueSettle() {
+        if (this.frameQueued) return;
+        this.frameQueued = true;
+        this.settleRegistry.scheduleTimeout(() => {
+            this.frameQueued = false;
+            if (this.state !== 'waiting') return;
+            if (this.awaitingReadSort) {
+                // Proven again at the moment of running: the notice may have come back
+                if (this.readReplied && !this._readButton()) this._finishReadSort();
+                return;
+            }
+            this.timerRegistry.clearAll();
+            this._replan();
+        }, FRAME_MS);
+    }
+
+    /**
+     * The sort that follows a Read press, then the re-plan against the sorted board. Run by the reply's arrival
+     * or, failing that, the fallback timer; whichever comes first cancels the other.
+     * @private
+     */
+    _finishReadSort() {
+        this.sortTimerRegistry.clearAll();
+        this.settleRegistry.clearAll();
+        this.frameQueued = false;
+        this.readReplied = false;
+        this.awaitingReadSort = false;
+        if (config.getSetting('taskSorter_sortAfterRead') || config.getSetting('taskSorter_autoSort')) {
+            try {
+                taskSorter.sortTasks(true);
+            } catch (error) {
+                console.error('[TaskRerollWalk] Post-read sort failed:', error);
+            }
+        }
+        this._replan();
     }
 
     /**
@@ -1623,18 +1779,12 @@ class TaskRerollWalk {
             // card it was". So the `quests_updated` re-plan is held off until
             // the board is in its final order.
             this.awaitingReadSort = true;
+            this.readReplied = false;
+            this.settleRegistry.clearAll();
+            this.frameQueued = false;
             this.sortTimerRegistry.clearAll();
-            this.sortTimerRegistry.scheduleTimeout(() => {
-                this.awaitingReadSort = false;
-                if (config.getSetting('taskSorter_sortAfterRead') || config.getSetting('taskSorter_autoSort')) {
-                    try {
-                        taskSorter.sortTasks(true);
-                    } catch (error) {
-                        console.error('[TaskRerollWalk] Post-read sort failed:', error);
-                    }
-                }
-                this._replan();
-            }, SERVER_SETTLE_MS);
+            // The fallback: the game's reply normally runs this a frame after the notice clears (`_settleCheck`)
+            this.sortTimerRegistry.scheduleTimeout(() => this._finishReadSort(), SERVER_SETTLE_MS);
             this.timerRegistry.clearAll();
             return true;
         }
@@ -1708,16 +1858,17 @@ class TaskRerollWalk {
             return false;
         }
 
+        // A press the server has to answer for waits for its answer; a press
+        // that only opened or closed a menu is React state and is back within a
+        // frame. Either way what comes back is a label, not another click.
+        const serverBound = planned.kind === 'pay' || planned.kind === 'confirmDiscard' || planned.kind === 'claim';
+        this._armSettleWatch(planned, serverBound);
         clickThroughReact(button, { reactFirst: true });
         if (planned.kind === 'claim') this._armClaim(planned);
         else this.walkBegun = true;
 
         if (planned.kind === 'pay' || planned.kind === 'confirmDiscard') this._armSettle(planned);
 
-        // A press the server has to answer for waits for its answer; a press
-        // that only opened or closed a menu is React state and is back within a
-        // frame. Either way what comes back is a label, not another click.
-        const serverBound = planned.kind === 'pay' || planned.kind === 'confirmDiscard' || planned.kind === 'claim';
         this.state = 'waiting';
         this._render();
         this._replanSoon(serverBound ? SERVER_SETTLE_MS : UI_SETTLE_MS);
@@ -1732,6 +1883,7 @@ class TaskRerollWalk {
     _manualPressed() {
         const planned = this.step;
         if (!planned?.manual) return;
+        this._armSettleWatch(planned, true);
         if (planned.kind === 'claim') this._armClaim(planned);
         else this.walkBegun = true;
 
@@ -2537,6 +2689,7 @@ class TaskRerollWalk {
         this.stop();
         this.timerRegistry.clearAll();
         this.sortTimerRegistry.clearAll();
+        this.settleRegistry.clearAll();
         for (const unregister of this.unregisterHandlers) {
             try {
                 unregister();
