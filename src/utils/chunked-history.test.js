@@ -438,6 +438,35 @@ describe('clearing', () => {
         expect(Object.keys(stones)).toHaveLength(3);
     });
 
+    test('tombstones the newest copy it deletes when a pull advanced a cached entry on disk', async () => {
+        const session = (attempts) => ({ id: 's1', t: Date.UTC(2026, 5, 3), v: 'x', attempts });
+        const build2 = () =>
+            createChunkedHistory({
+                storeName: 'testStore',
+                prefix: 'rec',
+                legacyKey: (charId) => `legacy_${charId}`,
+                groupOf: (point) => timeChunkId(point?.t, 'month'),
+                compare: (a, b) => a.t - b.t,
+                identityOf: (entry) => entry.id,
+                mergeCopies: (a, b) => (b.attempts > a.attempts ? b : a),
+                revisionOf: (entry) => entry.attempts,
+                label: 'ClearRev',
+            });
+        storageMock.store.set('rec_c1_2026-06', [session(2)]);
+        const history = build2();
+        await history.load('c1');
+
+        // A pull advances the same session on disk; memory still holds the 2-attempt copy
+        storageMock.store.set('rec_c1_2026-06', [session(9)]);
+
+        expect(await history.clear('c1')).toBe(true);
+        expect(storageMock.store.get('recTomb_c1').s1.rev).toBe(9);
+
+        // A peer still holding the 9-attempt copy does not bring it back
+        storageMock.store.set('rec_c1_2026-06', [session(9)]);
+        expect(await build2().load('c1')).toEqual([]);
+    });
+
     test('a clear that worked says so', async () => {
         storageMock.store.set('rec_c1_2026-06', [at(2026, 6)]);
         expect(await build().clear('c1')).toBe(true);

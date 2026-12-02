@@ -1977,8 +1977,8 @@ class ChunkedHistory {
     }
 
     /**
-     * The entries held by some record keys, added to those already known, so a clear can tombstone what it
-     * actually deletes. A read that fails adds nothing: the clear then tells a peer only about what was loaded.
+     * The entries held by some record keys, folded into those already known (a copy a pull advanced replaces the
+     * older one through `mergeCopies`), so a clear can tombstone what it actually deletes. A read that fails adds nothing: the clear then tells a peer only about what was loaded.
      * @param {Array<string>} recordKeys - Record keys about to be deleted
      * @param {Array<Object>} known - Entries already known
      * @returns {Promise<Array<Object>>} The known entries plus any on disk that were not
@@ -1988,18 +1988,31 @@ class ChunkedHistory {
         if (recordKeys.length === 0) return known;
         try {
             const buckets = await storage.getMany(recordKeys, this.storeName);
-            const seen = new Set(known.map((entry) => this._identity(entry)));
-            const extra = [];
+            const byId = new Map();
+            const order = [];
+            const take = (entry) => {
+                const id = this._identity(entry);
+                if (id === undefined || id === null) return;
+                if (!byId.has(id)) {
+                    byId.set(id, entry);
+                    order.push(id);
+                    return;
+                }
+                // The same entry twice: a copy a pull advanced on disk since this store read it. The tombstone
+                // must cover the copy that is deleted, so the two are folded as any two copies are
+                if (this.mergeCopies) byId.set(id, this.mergeCopies(byId.get(id), entry));
+            };
+            for (const entry of known) take(entry);
             for (const value of buckets?.values?.() || []) {
                 if (!Array.isArray(value)) continue;
-                for (const entry of value) {
-                    const id = this._identity(entry);
-                    if (id === undefined || id === null || seen.has(id)) continue;
-                    seen.add(id);
-                    extra.push(entry);
-                }
+                for (const entry of value) take(entry);
             }
-            return extra.length > 0 ? [...known, ...extra] : known;
+            // Entries with no usable identity stay as they were (the clear skips them)
+            const unnamed = known.filter((entry) => {
+                const id = this._identity(entry);
+                return id === undefined || id === null;
+            });
+            return [...order.map((id) => byId.get(id)), ...unnamed];
         } catch (error) {
             console.error(`[${this.label}] Reading the records to clear failed; they are not all named:`, error);
             return known;
