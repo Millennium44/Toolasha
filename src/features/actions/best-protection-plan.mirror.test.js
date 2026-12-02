@@ -401,7 +401,7 @@ describe('the summary', () => {
         });
         // The next copy is the lowest uncovered one, built with its own Protect From
         expect(s.next).toMatchObject({ kind: 'build', level: 6, protectFrom: 3, attempts: 603 });
-        expect(s.lines[0]).toContain('Mirror route: build 2× +6 copies (prot from +3, Mirror of Protection)');
+        expect(s.lines[0]).toContain('build 2× +6 Cursed Bow (prot from +3, Mirror of Protection), 1× +8 Refined Bow');
         expect(s.lines[0]).toContain("7 Philosopher's Mirrors to +16");
         expect(s.lines[1]).toContain('Buys:');
         expect(s.lines[1]).toContain('≈');
@@ -732,5 +732,67 @@ describe("the compare line, when the player's own protection is set", () => {
         state.protItem = null;
         syncPlanSummaryBox(panel, REFINED);
         expect(boxText()).toContain('Mirror route');
+    });
+});
+
+describe('the route wording', () => {
+    const leaf = (level, quantity, primary, itemHrid, protectFrom = 7) => ({
+        level,
+        quantity,
+        itemHrid,
+        primary,
+        protectFrom,
+        attempts: 10,
+        protections: 1,
+    });
+    const route = (leaves, extra = {}) => ({
+        route: 'mirror',
+        itemHrid: BASE,
+        targetLevel: 20,
+        protectFrom: 7,
+        protectionItemHrid: PROT,
+        mirrorCount: 33,
+        leaves,
+        bill: [],
+        unitPrices: {},
+        ...extra,
+    });
+    const line = (p, holdings) => plan.summarizeBestProtectionPlan(p, holdings, { requirements: [] }).lines[0];
+
+    test('steps of one item and level merge, and a shared Protect From is said once', () => {
+        const p = route([leaf(12, 13, true, BASE), leaf(13, 1, true, BASE), leaf(13, 20, false, BASE)]);
+        expect(line(p, () => 0)).toBe(
+            "Mirror route: build 13× +12 and 21× +13 copies (prot from +7, Mirror of Protection), then 33 Philosopher's Mirrors to +20"
+        );
+    });
+
+    test('a single copy reads in the singular', () => {
+        const p = route([leaf(13, 1, true, BASE)], { mirrorCount: 1 });
+        expect(line(p, () => 0)).toBe(
+            "Mirror route: build 1× +13 copy (prot from +7, Mirror of Protection), then 1 Philosopher's Mirror to +20"
+        );
+    });
+
+    test('different Protect From levels keep their own notes', () => {
+        const p = route([leaf(6, 2, false, BASE, 3), leaf(8, 1, true, BASE, 5)]);
+        expect(line(p, () => 0)).toContain(
+            'build 2× +6 copies (prot from +3, Mirror of Protection) and 1× +8 copy (prot from +5, Mirror of Protection)'
+        );
+    });
+
+    test("a refined piece's plain copies stay apart from it and are named", () => {
+        const p = route([leaf(13, 1, true, REFINED), leaf(13, 20, false, BASE)]);
+        expect(line(p, () => 0)).toContain(
+            'build 1× +13 Refined Bow and 20× +13 Cursed Bow (prot from +7, Mirror of Protection)'
+        );
+    });
+
+    test('held copies show once per merged step, and the E hover carries the same wording', () => {
+        const p = route([leaf(13, 1, true, BASE), leaf(13, 20, false, BASE)]);
+        const summary = plan.summarizeBestProtectionPlan(p, (hrid, level) => (level === 13 ? 5 : 0), {
+            requirements: [],
+        });
+        expect(summary.lines[0]).toContain('21× +13 (5 held) copies (prot from +7, Mirror of Protection)');
+        expect(plan.describeBestProtectionPlan(p, true, summary)).toContain('21× +13 (5 held) copies');
     });
 });

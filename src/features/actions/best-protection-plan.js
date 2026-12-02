@@ -382,6 +382,52 @@ function protectionNote(plan, step) {
     return `prot from +${step.protectFrom}, ${nameOf(plan.protectionItemHrid)}`;
 }
 
+/**
+ * The steps of a mirror route as one phrase. Steps of the same item, level and Protect From merge (a primary and a
+ * plain copy of the same item are one step to the player); copies of a different item than the primary (a refined
+ * piece's unrefined base) stay apart and are named. A Protect From and protection item every step shares is said once.
+ * @param {Object} plan - A `mirror` plan
+ * @param {Array<Object>} steps - From {@link mirrorRouteSteps}
+ * @returns {string} e.g. "13× +12 and 21× +13 copies (prot from +7, Regal Jewel)"
+ */
+function routeStepsText(plan, steps) {
+    const groups = [];
+    for (const step of steps) {
+        const found = groups.find(
+            (g) => g.itemHrid === step.itemHrid && g.level === step.level && g.protectFrom === step.protectFrom
+        );
+        if (found) {
+            found.needed += step.needed;
+            found.held += step.held;
+        } else {
+            groups.push({
+                itemHrid: step.itemHrid,
+                level: step.level,
+                protectFrom: step.protectFrom,
+                needed: step.needed,
+                held: step.held,
+            });
+        }
+    }
+    const built = groups.filter((g) => g.level > 0);
+    const named = new Set(groups.map((g) => g.itemHrid)).size > 1;
+    const shared = built.length > 0 && built.every((g) => g.protectFrom === built[0].protectFrom);
+    const part = (g, withNote) => {
+        const count = `${formatCount(g.needed)}× +${g.level}`;
+        if (g.level === 0) return named ? `${count} ${nameOf(g.itemHrid)}` : count;
+        const held = g.held > 0 ? `${formatCount(g.held)} held` : '';
+        const who = named ? ` ${nameOf(g.itemHrid)}` : '';
+        const noun = named || shared ? '' : ` ${g.needed === 1 ? 'copy' : 'copies'}`;
+        const note = withNote ? [held, protectionNote(plan, g)].filter(Boolean).join('; ') : held;
+        return `${count}${who}${noun}${note ? ` (${note})` : ''}`;
+    };
+    const parts = groups.map((g) => part(g, !shared));
+    const joined = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+    if (!shared) return joined;
+    const noun = named ? '' : built.reduce((sum, g) => sum + g.needed, 0) === 1 ? ' copy' : ' copies';
+    return `${joined}${noun} (${protectionNote(plan, built[0])})`;
+}
+
 function mirrorsText(count) {
     return `${formatCount(count)} ${count === 1 ? "Philosopher's Mirror" : "Philosopher's Mirrors"}`;
 }
@@ -461,14 +507,7 @@ export function summarizeBestProtectionPlan(plan, holdings, { requirements = nul
     const outLines = [];
     let text;
     if (isMirror) {
-        const stepText = steps
-            .map((step) => {
-                const held = step.held > 0 ? `${formatCount(step.held)} held; ` : '';
-                return step.level === 0
-                    ? `${formatCount(step.needed)}× +0`
-                    : `${formatCount(step.needed)}× +${step.level} copies (${held}${protectionNote(plan, step)})`;
-            })
-            .join(' + ');
+        const stepText = routeStepsText(plan, steps);
         outLines.push(`Mirror route: build ${stepText}, then ${mirrorsText(mirrorsNeeded)} to +${plan.targetLevel}`);
         if (buys)
             outLines.push(
