@@ -37,6 +37,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import { registerSyncMerge, onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 
 /** Entries kept per character; the oldest fall off the end */
 export const MAX_ENTRIES = 200;
@@ -59,7 +60,16 @@ const UNKNOWN_CHARACTER = 'unknown';
  * @returns {Object} Character log state
  */
 function createState(characterId = null) {
-    return { characterId, loadedFor: null, entries: [], seenAt: 0, loading: null, dirty: false, generation: 0 };
+    return {
+        characterId,
+        loadedFor: null,
+        entries: [],
+        seenAt: 0,
+        clearedAt: 0,
+        loading: null,
+        dirty: false,
+        generation: 0,
+    };
 }
 
 /** @returns {Object} Shared character records and the log currently displayed */
@@ -128,6 +138,43 @@ export function noticeLogKey(characterId) {
 }
 
 /**
+ * Two copies of one character's log, as the one log they are.
+ *
+ * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
+ * different notices can share a millisecond and an event key), the read mark is the later
+ * of the two, and a clear is a `clearedAt` stamp that drops every entry at or before it from either side, so a
+ * clear on one device is not undone by the other's copy. Trimmed to the newest `MAX_ENTRIES`.
+ * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedAt?}`)
+ * @param {Object|null|undefined} incoming - The other
+ * @returns {Object} The merged log
+ */
+export function mergeNoticeLogs(local, incoming) {
+    const clearedAt = Math.max(Number(local?.clearedAt) || 0, Number(incoming?.clearedAt) || 0);
+    const seen = new Map();
+    for (const entry of [
+        ...(Array.isArray(local?.entries) ? local.entries : []),
+        ...(Array.isArray(incoming?.entries) ? incoming.entries : []),
+    ]) {
+        if (!entry || !(Number(entry.at) > clearedAt)) continue;
+        seen.set(JSON.stringify([entry.at, entry.key, entry.subject, entry.text]), entry);
+    }
+    const entries = [...seen.values()].sort((a, b) => (a?.at || 0) - (b?.at || 0)).slice(-MAX_ENTRIES);
+    const merged = { entries, seenAt: Math.max(Number(local?.seenAt) || 0, Number(incoming?.seenAt) || 0) };
+    if (clearedAt > 0) merged.clearedAt = clearedAt;
+    return merged;
+}
+
+// A pull folds another device's log under the running page: `persist` folds under what is stored when its
+// write lands, and the listener below reads a pulled copy into memory
+registerSyncMerge({
+    store: 'settings',
+    prefix: KEY_PREFIX,
+    merge: mergeNoticeLogs,
+    liveSafe: true,
+    label: 'Notice log',
+});
+
+/**
  * Load this character's log from storage, once.
  *
  * Idempotent and re-entrant: the first caller starts the read and everyone
@@ -170,14 +217,7 @@ export async function loadNoticeLog() {
             readSucceeded = true;
             // Clearing is authoritative, even if a saved log arrives later.
             if (shared.generation !== generation) return;
-            if (saved && Array.isArray(saved.entries)) {
-                const merged = [...saved.entries, ...shared.entries];
-                merged.sort((a, b) => (a?.at || 0) - (b?.at || 0));
-                // Trimmed on the way in as well as on the way out: a log written
-                // by a build with a larger bound must not stay over it forever
-                shared.entries = merged.slice(-MAX_ENTRIES);
-                shared.seenAt = Math.max(shared.seenAt, Number(saved.seenAt) || 0);
-            }
+            if (saved && Array.isArray(saved.entries)) adoptSaved(shared, saved);
         } catch (error) {
             // Leave live entries in memory, but do not mark the log loaded or
             // write them over saved history we could not read. A later load or
@@ -194,6 +234,24 @@ export async function loadNoticeLog() {
     })();
 
     await shared.loading;
+}
+
+/**
+ * Put a saved copy of the log underneath what is in memory.
+ *
+ * Trimmed on the way in as well as on the way out: a log written by a build with a larger bound must not stay
+ * over it forever.
+ * @param {Object} shared - The character record
+ * @param {Object} saved - What storage holds
+ */
+function adoptSaved(shared, saved) {
+    const merged = mergeNoticeLogs(
+        { entries: shared.entries, seenAt: shared.seenAt, clearedAt: shared.clearedAt },
+        saved
+    );
+    shared.entries = merged.entries;
+    shared.seenAt = merged.seenAt;
+    shared.clearedAt = merged.clearedAt || 0;
 }
 
 /**
@@ -217,8 +275,15 @@ async function persist(shared) {
     try {
         await storage.setJSON(
             noticeLogKey(shared.characterId),
-            { entries: shared.entries, seenAt: shared.seenAt },
-            'settings'
+            {
+                entries: shared.entries,
+                seenAt: shared.seenAt,
+                ...(shared.clearedAt ? { clearedAt: shared.clearedAt } : {}),
+            },
+            'settings',
+            false,
+            // Another device's notices may have been pulled in since this one was read: the write keeps them
+            { fold: (stored, value) => mergeNoticeLogs(stored, value) }
         );
         shared.dirty = false;
     } catch (error) {
@@ -336,6 +401,8 @@ export async function clearNotices() {
     shared.generation += 1;
     shared.entries = [];
     shared.seenAt = Date.now();
+    // The stamp lets the fold in `persist` (and a peer's merge) drop what this device cleared
+    shared.clearedAt = shared.seenAt;
     await persist(shared);
 }
 
@@ -357,4 +424,22 @@ dataManager.on?.('character_switching', () => {
     shared.visible = createState();
     shared.hiddenFor = currentCharacterId();
     releaseInactiveState(departing);
+});
+
+// A pull that carried this character's log: read the stored (already merged) copy under what memory holds,
+// so the panel shows it without a reload. Memory and storage are both folded, so nothing is lost either way.
+onSyncPullApplied(async (written) => {
+    const keys = written?.settings;
+    if (!Array.isArray(keys)) return;
+    const characterId = currentCharacterId();
+    const key = noticeLogKey(characterId);
+    if (!keys.includes(key)) return;
+    const shared = registry().characters.get(characterId);
+    // Not read yet: the load reads what the pull wrote
+    if (!shared || shared.loadedFor !== characterId || shared.loading) return;
+    const generation = shared.generation;
+    const probe = await storage.tryGet(key, 'settings');
+    if (!probe?.found || shared.generation !== generation || shared.loadedFor !== characterId) return;
+    const saved = storage.parseJSON(probe.value, key, null);
+    if (saved && Array.isArray(saved.entries)) adoptSaved(shared, saved);
 });
