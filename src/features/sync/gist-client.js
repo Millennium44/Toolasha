@@ -1522,10 +1522,23 @@ export async function writeSyncGist(
             // The response's newest version is this write's only when the response carries this write's own
             // manifest (it names this push's stamp and counter) and, for a write based on a version, sits
             // right on it. Another device's commit landing before GitHub rendered the answer fails both
+            //
+            // GitHub budgets file content across the whole answer: on a gist of a few megabytes even the
+            // manifest comes back `truncated` and empty (measured 2026-12-02), so the echo cannot be required
+            // there. A write based on a version needs no echo: its own commit is in the history after that base,
+            // so the base sitting right under the newest entry leaves no room for another device's commit.
+            // A write with no base still needs the echo, and answers no when GitHub left it out
+            const echoedManifest = updated.data?.files?.[MANIFEST_FILE];
+            const echoMatches = echoedManifest?.content === serialized.manifestText;
+            const echoLeftOut =
+                echoedManifest?.truncated === true ||
+                typeof echoedManifest?.content !== 'string' ||
+                echoedManifest.content === '';
             const ownVersion =
                 typeof ownHistory?.[0] === 'string' &&
-                updated.data?.files?.[MANIFEST_FILE]?.content === serialized.manifestText &&
-                (!serialized.basedOn || ownHistory[1] === serialized.basedOn);
+                (serialized.basedOn
+                    ? ownHistory[1] === serialized.basedOn && (echoMatches || echoLeftOut)
+                    : echoMatches);
             return {
                 id: updated.data?.id ?? gistId,
                 updatedAt: updated.data?.updated_at ?? null,

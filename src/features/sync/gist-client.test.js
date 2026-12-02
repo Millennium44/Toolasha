@@ -1882,6 +1882,38 @@ describe('conditional reads and the cost of a sync', () => {
         expect(own).toMatchObject({ version: 'v2', versionFromWrite: true });
     });
 
+    test('a write whose answer leaves the manifest out (a large gist) is still its own when right on its base', async () => {
+        // GitHub's real answer on a ~5 MB gist (2026-12-02): the manifest truncated, its content empty
+        const leftOut = (history) => ({
+            status: 200,
+            body: {
+                id: 'abc',
+                history,
+                files: { [MANIFEST_FILE]: { size: 461, truncated: true, content: '' } },
+            },
+        });
+        const listedAtV1 = {
+            status: 200,
+            body: {
+                files: { [MANIFEST_FILE]: { size: 60, content: JSON.stringify({ toolashaSync: 1, chunks: 1 }) } },
+                history: [{ version: 'v1' }],
+            },
+        };
+        responses.push(listedAtV1, leftOut([{ version: 'v2' }, { version: 'v1' }]));
+        const own = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(own).toMatchObject({ version: 'v2', versionFromWrite: true });
+
+        // Another device's commit between the base and this answer's head: still not its own
+        responses.push(listedAtV1, leftOut([{ version: 'v3' }, { version: 'v2' }, { version: 'v1' }]));
+        const between = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(between).toMatchObject({ version: 'v3', versionFromWrite: false });
+
+        // No base to stand on: the echo is required, and a left-out one answers no
+        responses.push(gistAt(ETAG), leftOut([{ version: 'v2' }, { version: 'v1' }]));
+        const unbased = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['new'], 0, null);
+        expect(unbased).toMatchObject({ version: 'v2', versionFromWrite: false });
+    });
+
     test('readGistHead asks for one commit and returns its version, or null', async () => {
         const { readGistHead } = await import('./gist-client.js');
         responses.push({ status: 200, body: [{ version: 'v9', committed_at: 'T' }] });
