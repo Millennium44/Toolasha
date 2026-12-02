@@ -440,7 +440,9 @@ class EnhanceProfitAllLevels {
     }
 
     clearDisplays() {
-        document.querySelectorAll(`.${LINES_CLASS}, .${BENCH_CHIP_CLASS}`).forEach((el) => el.remove());
+        // Scoped to the summary tables: the order-book Profit/h headers carry the same chip class
+        document.querySelectorAll(TABLE_SELECTOR).forEach((table) => this.removeFrom(table));
+        document.querySelectorAll(`.${LINES_CLASS}`).forEach((el) => el.remove());
         document.querySelectorAll(`[${STAMP_ATTR}]`).forEach((el) => el.removeAttribute(STAMP_ATTR));
     }
 

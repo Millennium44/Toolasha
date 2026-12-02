@@ -530,4 +530,24 @@ describe('the shared Y/P switch', () => {
         expect(table.querySelectorAll('.mwi-enh-all-lines')).toHaveLength(0);
         allLevels.initialize();
     });
+
+    test('turning the setting off leaves the order-book Profit/h chips alone', () => {
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
+        allLevels.repaint();
+        // An order-book header outside the summary table carries the same chip class
+        const orderBookHeader = document.createElement('th');
+        orderBookHeader.className = 'mwi-enh-profit-header';
+        const orderBookChip = document.createElement('span');
+        orderBookChip.className = 'mwi-enh-bench-chip';
+        orderBookHeader.appendChild(orderBookChip);
+        document.body.appendChild(orderBookHeader);
+
+        allLevels.disable();
+
+        expect(table.querySelectorAll('.mwi-enh-bench-chip')).toHaveLength(0);
+        expect(orderBookHeader.contains(orderBookChip)).toBe(true);
+        orderBookHeader.remove();
+        allLevels.initialize();
+    });
 });
