@@ -52,6 +52,7 @@ import {
     GistError,
     findSyncGist,
     inspectSyncGist,
+    readGistHead,
     readSyncGist,
     readSyncGistRevision,
     writeSyncGist,
@@ -860,12 +861,16 @@ class SyncManager {
             // next read then downloads in full, as it always did.
             // A merged upload holding changes this device has not applied is
             // not this device's data, so not `current`
-            version: gistVersion(written.id, written.etag, written.files, !merged?.remoteAdds, {
-                syncSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : syncSeq,
-                encrypted: manifest.encrypted,
-                version: written.version,
-                server: manifest.server,
-            }),
+            // Marked as a write's record when the version is this write's own (see `_headIsOwnWrite`)
+            version: writtenVersion(
+                gistVersion(written.id, written.etag, written.files, !merged?.remoteAdds, {
+                    syncSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : syncSeq,
+                    encrypted: manifest.encrypted,
+                    version: written.version,
+                    server: manifest.server,
+                }),
+                written
+            ),
             // In the same transaction as the counter. Written after it, a page
             // closing between the two kept the advanced counter and lost the
             // note that the gist holds changes not applied here — and the next
@@ -1784,6 +1789,15 @@ class SyncManager {
         // whatever is left.
         const conditional =
             silent && !takeUnapplied && known && !(await readBookkeeping(KEY_MERGE_HELD, null)) ? known.etag : null;
+        // The version on record is this device's own last write, whose ETag no GET ever answers 304 to: the
+        // conditional read below would download the whole gist every interval to learn it had not moved.
+        // Asked of the gist's head instead, and taken as the 304 it stands for when the head is still that write
+        if (conditional && (await this._headIsOwnWrite(token, gistId, known))) {
+            if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
+            traceSync('head-unchanged');
+            await retryPendingDisplacedDeletes();
+            return { ok: true, skipped: true, reason: 'not-modified' };
+        }
         // The other game server's gist is never applied here, pressed or not: the cure for a wrong
         // gist is choosing the right one (the Gist ID box), not importing the other world's data.
         // Refused before any passphrase is asked for, and nothing is recorded, so choosing the
@@ -3157,6 +3171,28 @@ class SyncManager {
     }
 
     /**
+     * Whether the gist's head is still the version this device's own last push wrote: nobody has written
+     * since, so the gist holds exactly what that push sent.
+     *
+     * Asked only of a version record taken from this device's write (`fromWrite`, whose version came from
+     * the write's own response) that is also the recorded last push. Any doubt answers no, and the caller
+     * reads the gist in full as before: a head that could not be read, a record from a read, another
+     * device's write since (a new commit is a new head; a head never goes back).
+     *
+     * @param {string} token - GitHub token
+     * @param {string} gistId - Gist id
+     * @param {Object|null} known - The remembered version (`_knownVersion`)
+     * @returns {Promise<boolean>} True only when the head is that write
+     * @private
+     */
+    async _headIsOwnWrite(token, gistId, known) {
+        if (!known || known.gistId !== gistId || known.fromWrite !== true) return false;
+        if (typeof known.version !== 'string' || !known.version) return false;
+        if ((await readBookkeeping(KEY_LAST_PUSHED_VERSION, null)) !== known.version) return false;
+        return (await readGistHead(token, gistId)) === known.version;
+    }
+
+    /**
      * The remembered gist version, if it is for this gist and well formed.
      * @param {string|null} gistId - The gist about to be read or written
      * @returns {Promise<{gistId: string, etag: string, files: Record<string, number>, current: boolean}|null>}
@@ -3833,6 +3869,20 @@ function gistVersion(gistId, etag, files, current, manifest) {
         // still knows what it was based on
         version: typeof manifest?.version === 'string' ? manifest.version : null,
     };
+}
+
+/**
+ * A version record from this device's own write, marked so when the write's own response named the version
+ * (`fromWrite`). Its ETag is the write's, which a GET never answers 304 to, so a read or a listing against it
+ * asks the gist's head instead (see `_headIsOwnWrite`). A version read back by a second listing is not marked:
+ * it may already be another device's later write.
+ * @param {Object|null} record - From `gistVersion`
+ * @param {{versionFromWrite?: boolean, version?: string|null}} written - What `writeSyncGist` returned
+ * @returns {Object|null} The record, marked when it may be
+ */
+function writtenVersion(record, written) {
+    if (!record || written?.versionFromWrite !== true || typeof written.version !== 'string') return record;
+    return { ...record, fromWrite: true };
 }
 
 /**
