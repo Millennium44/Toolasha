@@ -92,6 +92,7 @@ vi.mock('../../core/settings-storage.js', () => ({
 }));
 
 vi.mock('../../utils/full-backup.js', () => ({
+    reconcileRepairedTombstones: async (_store, entries) => ({ entries, read: {} }),
     tombstoneCompanionKey: () => null,
     // A live-safe record is never latched (its real rule is tested in full-backup.test.js)
     latchKeysFor: (_store, key) => (key.startsWith('liveRec') ? new Set() : new Set([key])),

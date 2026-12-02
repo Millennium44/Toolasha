@@ -38,6 +38,7 @@ import {
     buildIdentity,
     identityChanged,
     describeUpdate,
+    isDowngrade,
     newSettingIds,
     conservativeOverrides,
     REOFFERED_SETTINGS,
@@ -548,19 +549,30 @@ class WhatsNew {
             );
             if (!changed && fresh.length === 0 && unoffered.length === 0) return;
 
+            // An older build of the same fork than the one that last ran: nothing was updated, so a version
+            // change alone says nothing. Settings this build genuinely has not seen are still announced.
+            const downgraded = isDowngrade(stored, current);
+
             let turnedOff = [];
             if (fresh.length > 0 && config.getSetting('whatsNew_newDefaultsOff')) {
-                turnedOff = conservativeOverrides(fresh, getSettingDefinition);
+                const candidates = conservativeOverrides(fresh, getSettingDefinition);
+                if (candidates.length > 0) {
+                    // Only a setting the player has never changed is held back: one they set themselves is
+                    // their choice, whatever this reconcile thinks is new. A stamp record that cannot be
+                    // read holds nothing back, since leaving a new default on is the milder mistake.
+                    const playerSet = await config.tryPlayerChangedSettingIds();
+                    if (playerSet.readable) turnedOff = candidates.filter((id) => !playerSet.ids.has(id));
+                }
                 for (const id of turnedOff) config.setSetting(id, false);
             }
 
             // A re-offer alone (nothing new, same build) still speaks; a mark with nothing to show does not
-            if (changed || fresh.length > 0 || reoffer.length > 0) {
+            if ((changed && !downgraded) || fresh.length > 0 || reoffer.length > 0) {
                 this._pending = {
                     // Only a re-offer to speak of on a build that did not change: "New in <version>" would
                     // claim an update that did not happen
                     headline:
-                        !changed && fresh.length === 0
+                        (!changed || downgraded) && fresh.length === 0
                             ? 'Settings worth another look'
                             : describeUpdate(stored, current),
                     forkChanged: Boolean(stored.fork && stored.fork !== current.fork),
@@ -579,7 +591,14 @@ class WhatsNew {
             // Recorded now rather than after the popup, so a closed tab cannot
             // re-run the policy and flip a switch the user turned back on, or
             // offer the same setting a second time
-            await this._saveState(current, schemaIds, markOffered(stored.offeredIds, REOFFERED_SETTINGS));
+            // The known list only grows: an older build's smaller schema must not shrink it, or the next
+            // upgrade would announce every setting in between as new (and, with new defaults off, switch
+            // them off). The version still moves, so the changelog filter follows the build that ran.
+            await this._saveState(
+                current,
+                [...new Set([...(stored.knownIds || []), ...schemaIds])],
+                markOffered(stored.offeredIds, REOFFERED_SETTINGS)
+            );
         } catch (error) {
             console.error('[WhatsNew] Reconciling the update state failed:', error);
         }

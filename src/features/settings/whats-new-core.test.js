@@ -12,6 +12,7 @@ import {
     buildIdentity,
     identityChanged,
     describeUpdate,
+    isDowngrade,
     newSettingIds,
     conservativeOverrides,
     REOFFERED_SETTINGS,
@@ -58,6 +59,15 @@ describe('how the update is described', () => {
     test('the same version on the same fork is not "Updated X → X"', () => {
         // A dev build, or a release that adds settings without a version bump
         expect(describeUpdate(MINE, MINE)).toBe('New in 2.88.0');
+    });
+
+    test('an older version of the same fork is a downgrade and reads as one; a fork switch is not', () => {
+        const older = { ...MINE, version: '2.10.0' };
+        expect(isDowngrade(MINE, older)).toBe(true);
+        expect(isDowngrade(older, MINE)).toBe(false);
+        expect(isDowngrade(MINE, MINE)).toBe(false);
+        expect(isDowngrade(UPSTREAM, older)).toBe(false);
+        expect(describeUpdate(MINE, older)).toBe('Now running 2.10.0 (was 2.88.0)');
     });
 
     test('a build that does not say who it is still compares sanely', () => {

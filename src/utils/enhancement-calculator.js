@@ -164,9 +164,12 @@ export function buildEnhancementMarkov(math, options) {
  *   item consumed at n-2 is then priced from this lineage, so a route that is only feasible with the cheap
  *   copy is compared at its real price instead of at the refined one. Not mutated. Without it the consumed
  *   item is priced from `targetCosts` itself, as for any non-refined piece.
- * @returns {boolean[]} Per-level flag, true where the mirror combination won
+ * @param {number} [forceFrom=0] - A switch level of at least 3 forces the mirror at every level from it up and
+ *   at none below it, whatever is cheaper: one plan of the family a caller weighs for speed. 0 (the default)
+ *   is the cheapest-plan sweep
+ * @returns {boolean[]} Per-level flag, true where the mirror combination won (or was forced)
  */
-export function applyMirrorOptimization(targetCosts, mirrorPrice, blessedChance = 0, copyCosts = null) {
+export function applyMirrorOptimization(targetCosts, mirrorPrice, blessedChance = 0, copyCosts = null, forceFrom = 0) {
     const usedMirror = new Array(targetCosts.length).fill(false);
     if (!(mirrorPrice > 0)) return usedMirror;
 
@@ -187,7 +190,7 @@ export function applyMirrorOptimization(targetCosts, mirrorPrice, blessedChance 
     for (let level = 3; level < targetCosts.length; level++) {
         const consumed = copy ? copy[level - 2] : targetCosts[level - 2];
         const mirrorCost = targetCosts[level - 1] + landing[level - 1] * (consumed + mirrorPrice);
-        if (mirrorCost < targetCosts[level]) {
+        if (forceFrom >= 3 ? level >= forceFrom : mirrorCost < targetCosts[level]) {
             usedMirror[level] = true;
             targetCosts[level] = mirrorCost;
             if (copy) copy[level] = copy[level - 1] + landing[level - 1] * (copy[level - 2] + mirrorPrice);

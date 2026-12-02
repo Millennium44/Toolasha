@@ -24,7 +24,7 @@ import storage from '../../core/storage.js';
 import settingsStorage from '../../core/settings-storage.js';
 import { GistError } from './gist-client.js';
 import { readGistRecord, learnGistExternalKeys } from './sync-payload.js';
-import { latchKeysFor } from '../../utils/full-backup.js';
+import { latchKeysFor, reconcileRepairedTombstones } from '../../utils/full-backup.js';
 import { announceSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { KEY_EXTERNAL_KEYS, rewriteDamagedExternalKeys } from './sync-external-keys.js';
 
@@ -61,6 +61,11 @@ const REFUSALS = {
     'stamps-only':
         'That record says when each setting last changed on this device. Replaced from the gist on its own it would ' +
         'make newer local settings look older than the gist\u2019s, so it is not replaced. Nothing was changed.',
+    'companion-changed':
+        "Another tab changed the record's list of deletions while the repair ran, so nothing was changed. Try again.",
+    'tombstones-unreadable':
+        'The list of what was deleted from that record could not be read, so nothing was changed. If Diagnostics ' +
+        'lists that one as damaged too, repair it first, then this one.',
     'link-changed':
         'Sync was turned off, or its token or gist link changed, while the gist was downloading, so the download ' +
         'was not used. Nothing was changed.',
@@ -142,7 +147,8 @@ function refused(reason) {
  * @param {{store: string, key: string}} record - The damaged record
  * @param {{configured: boolean, busy: () => boolean, readGist: () => Promise<{payload: string}|null>}} deps -
  *   Whether sync is set up, whether a sync is running (asked again right before the write), and the gist
- *   download (refusing the other server's gist)
+ *   download (refusing the other server's gist); `lastPushedAt` answers when this device last uploaded its
+ *   own data, for the tombstones a repair keeps
  * @returns {Promise<{ok: boolean, action?: 'replaced'|'deleted', reason?: string, message: string}>} What happened
  */
 export async function repairFromGist(record, deps) {
@@ -158,6 +164,29 @@ export async function repairFromGist(record, deps) {
 
     const found = await readGistRecord(download.text, store, key);
     if (found.state === 'refused') return refused(found.reason);
+
+    // What a pull writes beside the record: a settings map's stamps (from the gist), and this device's tombstones
+    // for the ids the gist's copy holds dropped, as a pull drops them. Without the second, a session or archived
+    // listing another device restored stays hidden here, and this device's next push carries its tombstone back up
+    let companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
+    /** Tombstone keys written, and the stored value each was built from: re-checked in the write's transaction */
+    let expect = null;
+    if (found.state === 'present') {
+        // A tombstone stamped after this device's last push is its own deletion, not yet pushed: the gist's copy
+        // still holding that id says nothing about it, so it is kept (see reconcileRepairedTombstones)
+        const keepAfter = await lastPushedAt(deps);
+        const reconciled = await reconcileRepairedTombstones(store, { [key]: found.value }, { keepAfter });
+        // Unreadable tombstones: writing them empty would bring back what this device deleted, and leaving them would
+        // let the next push carry them up, so nothing is written
+        if (reconciled === null) return refused('tombstones-unreadable');
+        for (const [companionKey, value] of Object.entries(reconciled.entries)) {
+            if (companionKey === key) continue;
+            companions = { ...companions, [companionKey]: value };
+            if (Object.hasOwn(reconciled.read, companionKey)) {
+                expect = { ...(expect || {}), [companionKey]: reconciled.read[companionKey] };
+            }
+        }
+    }
     if (deps.busy()) return refused('busy');
     if (deps.stillLinked && !(await deps.stillLinked())) return refused('link-changed');
 
@@ -174,11 +203,12 @@ export async function repairFromGist(record, deps) {
         };
     }
 
-    // The record and what a pull writes beside it (a settings map's stamps, describing the values kept; empty when
-    // the gist has none) commit in one transaction, only if the record is still damaged: both land or neither does,
-    // so the gist's values never sit beside this device's older stamps
-    const companions = found.companions && typeof found.companions === 'object' ? found.companions : {};
-    const outcome = await storage.putIfDamaged(key, store, found.value, companions);
+    // The record and what a pull writes beside it (a settings map's stamps, describing the values kept, empty when
+    // the gist has none; the reconciled tombstones) commit in one transaction, only if the record is still damaged:
+    // all land or none does, so the gist's values never sit beside this device's older stamps or tombstones
+    const outcome = expect
+        ? await storage.putIfDamaged(key, store, found.value, companions, { expect })
+        : await storage.putIfDamaged(key, store, found.value, companions);
     if (!outcome?.written) return refused(translateStorageReason(outcome?.reason));
     announceRepaired({ [store]: [key, ...Object.keys(companions)] });
 
@@ -214,6 +244,21 @@ export async function repairFromGist(record, deps) {
         action: 'replaced',
         message: `Replaced ${key} with the gist's copy. Sync reads this device in full again on its next run.` + reload,
     };
+}
+
+/**
+ * When this device last uploaded its own data, for keeping the tombstones it wrote since.
+ *
+ * The stamp is this device's last successful push's `exportedAt`, on its own clock: a pull never moves it, so a
+ * deletion made after it has not reached the gist. One that is missing (never pushed), unreadable as a time, or
+ * ahead of this device's clock (set back since) answers -Infinity: every tombstone is then kept, the mild side.
+ * @param {{lastPushedAt?: () => Promise<*>}} deps - The repair's deps
+ * @returns {Promise<number>} Epoch ms, or -Infinity when not known
+ */
+async function lastPushedAt(deps) {
+    const raw = typeof deps.lastPushedAt === 'function' ? await deps.lastPushedAt() : null;
+    const at = typeof raw === 'number' ? raw : Date.parse(String(raw ?? ''));
+    return Number.isFinite(at) && at <= Date.now() ? at : -Infinity;
 }
 
 /**

@@ -281,6 +281,11 @@ const COLORS = {
  * percentage cell by title, and a table headed "CPU %" over elapsed numbers is
  * the exact bug this section exists to end.
  */
+/** One by-key traffic row: calls and bytes */
+const keyLine = (row) => `  ${row.name}: ${row.calls}x, ${formatBytes(row.bytes)}`;
+/** One by-host traffic row, with failures */
+const hostLine = (row) => keyLine(row) + (row.errors ? `, ${row.errors} failed` : '');
+
 const ELAPSED_SECTION = 'Elapsed (yields, not CPU)';
 
 /** Title of the trigger-to-draw latency section */
@@ -683,6 +688,8 @@ class PFormancePanel {
         this.heapTrend?.reset();
         this.heapTrend = null;
         this._churnSample = null;
+        this.expandedRows = new Set();
+        this._seenSections = new Set();
         this.detachResize?.();
         this.detachResize = null;
         this._pinnedHeight = null;
@@ -772,7 +779,38 @@ class PFormancePanel {
         activityEntries.sort((a, b) => b.cpuPercent - a.cpuPercent);
         overlayRowEntries.sort((a, b) => b.cpuPercent - a.cpuPercent);
 
-        this.contentEl.innerHTML = '';
+        // Built off-screen and swapped in one step, so the scroller is never
+        // empty (an empty scroller clamps scrollTop to 0) and the reader keeps their place
+        const scrollTop = this.contentEl.scrollTop;
+        const target = this.contentEl;
+        const frag = document.createDocumentFragment();
+        this.contentEl = frag;
+        try {
+            this._buildContent(pm, snapshots, {
+                initEntries,
+                domEntries,
+                activityEntries,
+                elapsedEntries,
+                overlayRowEntries,
+                panelDelayEntries,
+                stallEntries,
+            });
+        } finally {
+            this.contentEl = target;
+        }
+        target.replaceChildren(frag);
+        target.scrollTop = scrollTop;
+    }
+
+    /**
+     * Draw every section into `this.contentEl`.
+     * @private
+     */
+    _buildContent(
+        pm,
+        snapshots,
+        { initEntries, domEntries, activityEntries, elapsedEntries, overlayRowEntries, panelDelayEntries, stallEntries }
+    ) {
         this.contentEl.appendChild(this._createStartupSection(pm, snapshots));
         this.contentEl.appendChild(
             this._createSection('Feature Init', initEntries, this.featureSectionCollapsed, (v) => {
@@ -791,7 +829,7 @@ class PFormancePanel {
         );
         // Only once something has reported one: a session with no yielding
         // measurement has no section to show
-        if (elapsedEntries.length) {
+        if (this._seen(ELAPSED_SECTION, elapsedEntries.length)) {
             this.contentEl.appendChild(
                 this._createSection(ELAPSED_SECTION, elapsedEntries, this.elapsedSectionCollapsed, (v) => {
                     this.elapsedSectionCollapsed = v;
@@ -802,7 +840,7 @@ class PFormancePanel {
         if (churn) this.contentEl.appendChild(churn);
         // Only once the overlay has reported a row — a session with the
         // overlay off has no section to show
-        if (overlayRowEntries.length) {
+        if (this._seen('Overlay Rows', overlayRowEntries.length)) {
             this.contentEl.appendChild(
                 this._createSection('Overlay Rows', overlayRowEntries, this.overlayRowSectionCollapsed, (v) => {
                     this.overlayRowSectionCollapsed = v;
@@ -811,7 +849,7 @@ class PFormancePanel {
         }
         // Only once something has drawn: a session that has opened no
         // instrumented panel has nothing to show
-        if (panelDelayEntries.length) {
+        if (this._seen(PANEL_DELAYS_SECTION, panelDelayEntries.length)) {
             this.contentEl.appendChild(
                 this._createSection(PANEL_DELAYS_SECTION, panelDelayEntries, this.panelDelaySectionCollapsed, (v) => {
                     this.panelDelaySectionCollapsed = v;
@@ -832,6 +870,21 @@ class PFormancePanel {
             this.contentEl.appendChild(this._createTrafficSection());
             this.contentEl.appendChild(this._createTabsSection());
         }
+    }
+
+    /**
+     * Whether a conditional section is drawn. Once it has had data it stays,
+     * showing "No data" when empty, so its appearing and vanishing does not
+     * shove everything below it up and down between ticks.
+     * @param {string} name - Section title
+     * @param {number} count - Entries it has now
+     * @returns {boolean} True to draw it
+     * @private
+     */
+    _seen(name, count) {
+        if (!this._seenSections) this._seenSections = new Set();
+        if (count) this._seenSections.add(name);
+        return this._seenSections.has(name);
     }
 
     /**
@@ -898,11 +951,39 @@ class PFormancePanel {
         section.appendChild(header);
         if (collapsed) return section;
 
-        for (const text of lines) {
+        for (const line of lines) {
+            const item = typeof line === 'string' ? { text: line } : line;
             const row = document.createElement('div');
-            row.textContent = text;
+            row.textContent = item.text;
             Object.assign(row.style, { padding: '1px 6px', fontSize: '11px', whiteSpace: 'normal' });
             section.appendChild(row);
+            if (!item.detail) continue;
+
+            if (!this.expandedRows) this.expandedRows = new Set();
+            const open = this.expandedRows.has(item.rowKey);
+            const arrow = document.createElement('span');
+            arrow.textContent = open ? '▼' : '▶';
+            arrow.dataset.rowToggle = item.rowKey;
+            Object.assign(arrow.style, { cursor: 'pointer', userSelect: 'none' });
+            arrow.addEventListener('click', () => {
+                if (this.expandedRows.has(item.rowKey)) this.expandedRows.delete(item.rowKey);
+                else this.expandedRows.add(item.rowKey);
+                this._updateContent();
+            });
+            row.textContent = item.text;
+            row.prepend(arrow, ' ');
+            if (!open) continue;
+            for (const detailText of item.detail) {
+                const detailRow = document.createElement('div');
+                detailRow.textContent = detailText;
+                Object.assign(detailRow.style, {
+                    padding: '1px 6px 1px 18px',
+                    fontSize: '11px',
+                    whiteSpace: 'normal',
+                    color: COLORS.textDim,
+                });
+                section.appendChild(detailRow);
+            }
         }
         return section;
     }
@@ -919,7 +1000,6 @@ class PFormancePanel {
     _createTrafficSection() {
         const snap = getGmTrafficSnapshot();
         const hourly = snap.perHour;
-        const keyLine = (row) => `  ${row.name}: ${row.calls}x, ${formatBytes(row.bytes)}`;
         const lines = [
             `Writes: ${snap.totals.writeCalls} calls, ${formatBytes(snap.totals.writeBytes)} — ` +
                 `${hourly.writeCalls}/h, ${formatBytes(hourly.writeBytes)}/h` +
@@ -933,11 +1013,11 @@ class PFormancePanel {
             `Requests: ${snap.totals.requestCalls} calls, ${formatBytes(snap.totals.requestBytes)} sent, ` +
                 `${formatBytes(snap.totals.responseBytes)} received — ${hourly.requestCalls}/h, ` +
                 `${formatBytes(hourly.requestBytes)}/h sent`,
-            ...snap.requestsByHost.map((row) => keyLine(row) + (row.errors ? `, ${row.errors} failed` : '')),
+            ...snap.requestsByHost.map((row) => hostLine(row)),
             `Page fetches (bypass Tampermonkey): ${snap.totals.pageRequestCalls} calls, ` +
                 `${formatBytes(snap.totals.pageRequestBytes)} sent, ${formatBytes(snap.totals.pageResponseBytes)} ` +
                 `received — ${hourly.pageRequestCalls}/h`,
-            ...snap.pageRequestsByHost.map((row) => keyLine(row) + (row.errors ? `, ${row.errors} failed` : '')),
+            ...snap.pageRequestsByHost.map((row) => hostLine(row)),
             `Since this page loaded (${formatSpan(snap.uptimeMs)}); /h extrapolates the last ` +
                 `${formatSpan(snap.rateWindowMs)}. Counts Toolasha's own calls only.`,
         ];
@@ -963,13 +1043,24 @@ class PFormancePanel {
             const traffic = summary.traffic;
             const heap = typeof summary.heapMb === 'number' ? `, heap ${summary.heapMb.toFixed(0)}MB` : '';
             const stalls = summary.stalls ? `, ${summary.stalls.count} stalls (worst ${summary.stalls.worstMs}ms)` : '';
-            return (
-                `${self ? '▶ this tab' : tabId} — ${summary.characterName || 'no character yet'}, up ` +
+            const text =
+                `${self ? 'this tab' : tabId} — ${summary.characterName || 'no character yet'}, up ` +
                 `${formatSpan(summary.uptimeMs)}, writes ${formatBytes(traffic?.totals?.writeBytes ?? 0)} ` +
                 `(${formatBytes(traffic?.perHour?.writeBytes ?? 0)}/h), requests ` +
                 `${(traffic?.totals?.requestCalls ?? 0) + (traffic?.totals?.pageRequestCalls ?? 0)}` +
-                `${heap}${stalls}`
-            );
+                `${heap}${stalls}`;
+            // Only this tab shares its breakdown; the census carries totals for the others
+            if (!self) return { text };
+            const snap = getGmTrafficSnapshot();
+            const detail = [
+                'Requests by host:',
+                ...(snap.requestsByHost.length ? snap.requestsByHost.map(hostLine) : ['  none']),
+                'Page fetches by host:',
+                ...(snap.pageRequestsByHost.length ? snap.pageRequestsByHost.map(hostLine) : ['  none']),
+                'Top writes by key:',
+                ...(snap.writesByKey.length ? snap.writesByKey.slice(0, 5).map(keyLine) : ['  none']),
+            ];
+            return { text, detail, rowKey: 'tab:self' };
         });
         return this._createTextSection('All tabs', lines, 'tabsSectionCollapsed');
     }
@@ -1032,15 +1123,14 @@ class PFormancePanel {
 
         const trend = this.heapTrend.getTrend();
         // Before the second reading there is no trend, only a number
-        if (!trend) return null;
-
-        const direction = trend.changeMb >= 0 ? '+' : '';
+        const direction = trend && trend.changeMb >= 0 ? '+' : '';
         const line = document.createElement('div');
-        line.textContent =
-            `Tab heap: ${trend.usedMb.toFixed(1)}MB, ${direction}${trend.changeMb.toFixed(1)}MB over ` +
-            `${(trend.spanMs / 1000).toFixed(0)}s (${direction}${trend.perMinuteMb.toFixed(1)}MB/min). ` +
-            'Whole tab — the game and every other extension share this heap — and Chrome rounds it. ' +
-            'It can show that something leaks, never whose.';
+        line.textContent = !trend
+            ? 'Tab heap: measuring…'
+            : `Tab heap: ${trend.usedMb.toFixed(1)}MB, ${direction}${trend.changeMb.toFixed(1)}MB over ` +
+              `${(trend.spanMs / 1000).toFixed(0)}s (${direction}${trend.perMinuteMb.toFixed(1)}MB/min). ` +
+              'Whole tab — the game and every other extension share this heap — and Chrome rounds it. ' +
+              'It can show that something leaks, never whose.';
         Object.assign(line.style, {
             padding: '2px 6px 6px',
             fontSize: '11px',
@@ -1164,7 +1254,7 @@ class PFormancePanel {
         const previous = this._churnSample;
         this._churnSample = { at: now, total, domRearm: counters.domRearm };
 
-        let rate = '';
+        let rate = ' — now measuring';
         if (previous && now > previous.at) {
             const seconds = (now - previous.at) / 1000;
             const created = ((total - previous.total) / seconds).toFixed(1);
