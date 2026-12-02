@@ -213,6 +213,9 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** How long to wait before reconnecting the reporting socket */
 const RECONNECT_DELAY_MS = 30_000;
 
+/** Books held for a socket that is not open yet; the oldest is dropped past this, so an outage cannot grow it */
+export const PENDING_BOOKS_MAX = 20;
+
 /**
  * Consecutive fetch failures, module-wide, before the shared cool-down engages.
  *
@@ -312,6 +315,14 @@ class MarketHistoryAPI {
         this.closing = false;
         /** Which pool the open socket is contributing to, so a source switch can redirect it */
         this.socketSourceKey = null;
+        /**
+         * Books observed while the socket was missing or still connecting, newest per item, oldest
+         * first. Each is `{ payload, time }` with `time` stamped when the book was seen. They belong
+         * to one pool (`pendingSourceKey`) and are sent when that pool's socket opens.
+         */
+        this.pendingBooks = new Map();
+        this.pendingSourceKey = null;
+        this.pendingSeq = 0;
         /** Said once. The getter is read on every book, and on every reconnect. */
         this.notedTestServer = false;
         /** Failures since the last success or the last cool-down, shared by every caller */
@@ -860,8 +871,16 @@ class MarketHistoryAPI {
             // null out the one that replaced it
             if (this.socket !== socket) return;
             this.socket = null;
+            // A socket that closes before it opens keeps the held books (bounded) for the reconnect
             if (this.closing || !this.contributing) return;
-            this.reconnectTimer = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
+            this.reconnectTimer = setTimeout(() => {
+                this.reconnectTimer = null;
+                this.connect();
+            }, RECONNECT_DELAY_MS);
+        });
+        socket.addEventListener('open', () => {
+            if (this.socket !== socket) return;
+            this.flushPending(socket, source.key);
         });
         socket.addEventListener('error', () => {
             // 'close' follows and handles the reconnect; logging both would
@@ -878,6 +897,53 @@ class MarketHistoryAPI {
         this.socket?.close();
         this.socket = null;
         this.socketSourceKey = null;
+        this.clearPending();
+    }
+
+    /** Drop every book held for a socket that was not open yet */
+    clearPending() {
+        this.pendingBooks.clear();
+        this.pendingSourceKey = null;
+    }
+
+    /**
+     * Hold a book until the socket opens. Keyed by item (one message carries every enhancement
+     * level of that item), so a newer book for the same item replaces the older one.
+     * @param {Object} payload - The market_item_order_books_updated message
+     * @param {string} sourceKey - The pool it is for
+     */
+    holdBook(payload, sourceKey) {
+        if (this.pendingSourceKey !== sourceKey) this.clearPending();
+        this.pendingSourceKey = sourceKey;
+        const hrid = payload?.marketItemOrderBooks?.itemHrid;
+        const key = hrid ?? `#${this.pendingSeq++}`;
+        this.pendingBooks.delete(key); // re-insert so the newest sits last
+        this.pendingBooks.set(key, { payload, time: Math.floor(Date.now() / 1000) });
+        while (this.pendingBooks.size > PENDING_BOOKS_MAX) {
+            this.pendingBooks.delete(this.pendingBooks.keys().next().value);
+        }
+    }
+
+    /**
+     * Send the held books once the socket is open, if it is still the current socket, still
+     * contributing, and still for the pool the books were held for. Otherwise drop them.
+     * @param {WebSocket} socket - The socket that just opened
+     * @param {string} sourceKey - The pool it was opened for
+     */
+    flushPending(socket, sourceKey) {
+        const books = [...this.pendingBooks.values()];
+        const heldFor = this.pendingSourceKey;
+        this.clearPending();
+        if (!books.length) return;
+        if (this.socket !== socket || !this.contributing) return;
+        if (heldFor !== sourceKey || this.currentSource().key !== sourceKey) return;
+        for (const { payload, time } of books) {
+            try {
+                socket.send(JSON.stringify({ ...payload, time }));
+            } catch (error) {
+                console.error('[MooketHistory] Reporting an order book failed:', error);
+            }
+        }
     }
 
     /**
@@ -885,7 +951,10 @@ class MarketHistoryAPI {
      * @param {Object} payload - The market_item_order_books_updated message
      */
     report(payload) {
-        if (!this.contributing) return;
+        if (!this.contributing) {
+            this.clearPending();
+            return;
+        }
 
         // A socket still open to the pool that was selected a moment ago is closed
         // and reopened to the one selected now, so contributions follow the source
@@ -895,9 +964,14 @@ class MarketHistoryAPI {
 
         if (!this.socket) {
             this.connect();
+            // Held for the socket that connect() just started, or for the reconnect timer's
+            this.holdBook(payload, this.currentSource().key);
             return;
         }
-        if (this.socket.readyState !== WebSocket.OPEN) return;
+        if (this.socket.readyState !== WebSocket.OPEN) {
+            this.holdBook(payload, this.socketSourceKey);
+            return;
+        }
 
         try {
             this.socket.send(JSON.stringify({ ...payload, time: Math.floor(Date.now() / 1000) }));
