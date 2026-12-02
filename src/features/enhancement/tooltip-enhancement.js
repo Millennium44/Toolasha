@@ -164,6 +164,8 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
     // Kept alongside the attempts because a mirror plan's protection bill is the sum over the
     // levels it actually builds, and there is nowhere else that number survives
     const targetProtections = new Array(currentEnhancementLevel + 1);
+    // The Protect From level each level's cheapest route uses: a mirror plan builds each bought copy with its own
+    const targetProtectFroms = new Array(currentEnhancementLevel + 1).fill(0);
     targetCosts[0] = priceBase(itemHrid, pricingOf(priceContext)).price || 0; // Level 0: base item
     targetTimes[0] = 0; // Level 0: no time needed
     targetAttempts[0] = 0; // Level 0: no attempts needed
@@ -181,6 +183,7 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         targetTimes[level] = minResult.totalTime;
         targetAttempts[level] = minResult.expectedAttempts;
         targetProtections[level] = minResult.protectionCount || 0;
+        targetProtectFroms[level] = minResult.protectFrom || 0;
     }
 
     // Snapshot the pre-mirror numbers before the mirror pass rewrites targetCosts in place.
@@ -262,6 +265,13 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
             mirrorPrice,
             priceContext
         );
+        // What each bought copy is built with: the route a planner has to follow, copy by copy
+        optimalStrategy.consumedItems = optimalStrategy.consumedItems.map((item) => ({
+            ...item,
+            protectFrom: targetProtectFroms[item.level] || 0,
+            attempts: traditionalAttempts[item.level] || 0,
+            protections: traditionalProtections[item.level] || 0,
+        }));
     } else {
         // No mirror used - return traditional result
         optimalStrategy = {
@@ -372,6 +382,15 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         pricesPartialOnlyByAssumedBase: prices.onlyBaseAssumed === true,
         // Whether the inputs the plan SELECTED include a partial crafting bill; net worth flags its value
         inputsPartial,
+        // Which priced input is a lower bound (a craft cost with an unpriced ingredient): a bill line
+        // built from it must not read as a quote
+        inputPartials: {
+            base: Boolean(prices.basePartial),
+            materials: Boolean(prices.materialsPartial),
+            protection: Boolean(prices.protectionPartial),
+            mirror: mirrorPartial,
+            copy: copyPartial,
+        },
         optimalStrategy,
         allStrategies: [optimalStrategy], // Only return optimal
         xpPerHour,
@@ -381,6 +400,112 @@ export function calculateEnhancementPath(itemHrid, currentEnhancementLevel, conf
         enhancementParams: config,
         paramsNote: describeEnhancementSource(config).detail,
     };
+}
+
+/**
+ * What a player's own protection choice costs against the best plan, on one cost model: the protect-from sweep
+ * the tooltip's strategies come from, priced at the ask (or the context's side), the base item included
+ * when the run starts at +0 (an item already enhanced is held, so a run from a higher level pays no base).
+ *
+ * The best plan is the cheapest sweep row (any protect-from level, the cheapest protection item, or none) and,
+ * from +0, the Philosopher's Mirror route when the path chose one. A figure is flagged `unpriced` when an input
+ * it needs has no price and `estimated` when a priced input is itself a lower bound; neither is ever shown as a
+ * whole price.
+ *
+ * @param {string} itemHrid - Item being enhanced
+ * @param {number} targetLevel - Target level (1-20)
+ * @param {Object} config - Enhancement configuration from enhancement-config.js
+ * @param {{startLevel?: number, protectFrom: number, protectionItemHrid: string}} own - The player's choice
+ * @param {{priceContext?: 'profit'|'networth'|'ask'}} [options] - Pricing side
+ * @returns {{own: {cost: number|null, unpriced: boolean, estimated: boolean},
+ *   best: {cost: number|null, kind: 'mirror'|'single', protectFrom: number, protectionItemHrid: string|null,
+ *   unpriced: boolean, estimated: boolean}}|null} null when the item cannot be costed
+ */
+export function compareProtectionCosts(
+    itemHrid,
+    targetLevel,
+    config,
+    { startLevel = 0, protectFrom, protectionItemHrid },
+    { priceContext = 'profit' } = {}
+) {
+    const gameData = dataManager.getInitClientData();
+    const itemDetails = gameData?.itemDetailMap?.[itemHrid];
+    if (!itemDetails?.enhancementCosts?.length || !(targetLevel >= 1) || targetLevel <= startLevel) return null;
+
+    const prices = priceEnhancementInputs(itemHrid, itemDetails, priceContext);
+    const ownPick =
+        protectionItemHrid === itemHrid
+            ? priceBase(itemHrid, pricingOf(priceContext))
+            : priceGuarded(protectionItemHrid, pricingOf(priceContext));
+    const ownPrice = ownPick.price || 0;
+    const options = [...prices.protectionOptions];
+    if (ownPrice > 0 && !options.some((option) => option.itemHrid === protectionItemHrid)) {
+        options.push({ itemHrid: protectionItemHrid, price: ownPrice });
+    }
+
+    const { rows } = sweepProtectFrom({
+        chain: {
+            enhancingLevel: config.enhancingLevel,
+            toolBonus: config.toolBonus || 0,
+            speedBonus: config.speedBonus || 0,
+            itemLevel: itemDetails.itemLevel || 1,
+            blessedTea: config.teas.blessed,
+            guzzlingBonus: config.guzzlingBonus,
+            blessedTeaBonus: config.blessedTeaBonus,
+            conservation: protectionKeepChance(config.conservation, null),
+        },
+        targetLevel,
+        startLevel,
+        materialCostPerAttempt: prices.materialCostPerAttempt,
+        fixedCost: startLevel > 0 ? 0 : prices.baseCost,
+        protectionOptions: options,
+    });
+    if (rows.length === 0) return null;
+
+    // Inputs every route needs: an unpriced one makes every figure a floor, a partial one an estimate
+    const commonUnpriced = Boolean(prices.pricesPartial);
+    const commonEstimated = Boolean(prices.basePartial || prices.materialsPartial);
+
+    const effective = protectFrom >= 2 && protectFrom <= targetLevel ? protectFrom : 0;
+    const ownRow = rows.find((row) =>
+        effective === 0 ? row.protectFrom === 0 : row.protectFrom === effective && row.itemHrid === protectionItemHrid
+    );
+    const ownUsesProtection = effective > 0 && (ownRow?.protections || 0) > 0;
+    const ownResult = {
+        cost: ownRow ? ownRow.expectedCost : null,
+        unpriced: commonUnpriced || !ownRow || (effective > 0 && !(ownPrice > 0)),
+        estimated: commonEstimated || (ownUsesProtection && Boolean(ownPick.partial)),
+    };
+
+    // Rows are priced with the cheapest option and the player's own; the player's pricier item is not "best"
+    const cheapestOptionHrids = new Set(prices.protectionOptions.map((option) => option.itemHrid));
+    const candidates = rows.filter((row) => row.protectFrom === 0 || cheapestOptionHrids.has(row.itemHrid));
+    let bestRow = candidates[0];
+    for (const row of candidates) if (row.expectedCost < bestRow.expectedCost) bestRow = row;
+    let best = {
+        cost: bestRow.expectedCost,
+        kind: 'single',
+        protectFrom: bestRow.protectFrom,
+        protectionItemHrid: bestRow.protectFrom > 0 ? bestRow.itemHrid : null,
+        unpriced: commonUnpriced,
+        estimated: commonEstimated || (bestRow.protections > 0 && prices.protectionPartial),
+    };
+
+    if (startLevel === 0) {
+        const path = calculateEnhancementPath(itemHrid, targetLevel, config, { priceContext });
+        const strategy = path?.optimalStrategy;
+        if (strategy?.usedMirror && strategy.totalCost < best.cost) {
+            best = {
+                cost: strategy.totalCost,
+                kind: 'mirror',
+                protectFrom: 0,
+                protectionItemHrid: null,
+                unpriced: Boolean(path.pricesPartial),
+                estimated: Boolean(path.inputsPartial),
+            };
+        }
+    }
+    return { own: ownResult, best };
 }
 
 /**

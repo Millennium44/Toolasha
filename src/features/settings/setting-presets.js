@@ -302,6 +302,7 @@ const MARKET_EXTRAS = [
     'alchemy_decomposeHistory',
     'alchemy_actionProtection',
     'actions_missingMaterialsButton',
+    'enhanceSim_planBestProtection',
     'actions_budgetCalculator',
     'actions_costSummary',
     'actionPanel_bestCraftingPlan',

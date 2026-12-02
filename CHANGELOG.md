@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Enhancing plans for the best protection when none is set
+
+With the protection slot empty, a plan box above Missing Mats shows the cheapest route, including a Philosopher's Mirror route from +0, and what it buys; Missing Mats buys exactly that and E fills the next copy's attempts. With your own protection set, the box compares your plan with the best one. Turn it off in Settings.
+
 ### Refined toggle stays in the nav row
 
 The ⇄ Refined / ⇄ Regular button could end up inside another script's badge in the marketplace nav row and vanish when that badge redrew, as it does after pressing All Levels. It now always sits before the game's Refresh button.
