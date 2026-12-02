@@ -105,7 +105,8 @@ vi.mock('../../utils/tester-shop.js', () => ({
     testerGearPrice: () => null,
     MIRROR_HRID: '/items/philosophers_mirror',
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
