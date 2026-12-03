@@ -2451,6 +2451,16 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'partyBadgeSplit',
+            name: 'Party Badge Split',
+            category: 'Chat',
+            module: UI.partyBadgeSplit,
+            async: true,
+            // initialize() bails on this setting, so the gate follows it; disable() removes every node, style and listener
+            setting: 'chat_partyBadgeSplit',
+            liveStop: true,
+        },
+        {
             key: 'mentionTracker',
             name: 'Mention Tracker',
             category: 'Chat',

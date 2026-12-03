@@ -43,6 +43,7 @@ import collectionFilters from '../features/collection/collection-filters.js';
 
 // Chat features
 import chatCommands from '../features/chat/chat-commands.js';
+import partyBadgeSplit from '../features/chat/party-badge-split.js';
 import chatProfileLink from '../features/chat/chat-profile-link.js';
 import mentionTracker from '../features/chat/mention-tracker.js';
 import popOutChat from '../features/chat/pop-out-chat.js';
@@ -240,6 +241,7 @@ toolashaRoot.UI = {
     collectionFilters,
     chatCommands,
     chatProfileLink,
+    partyBadgeSplit,
     mentionTracker,
     popOutChat,
     chatBlockList,

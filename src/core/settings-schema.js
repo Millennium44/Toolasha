@@ -80,6 +80,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'Displays a red badge on chat tabs when someone @mentions you',
             },
+            chat_partyBadgeSplit: {
+                id: 'chat_partyBadgeSplit',
+                label: 'Split the Party tab badge: chat vs game notices',
+                type: 'checkbox',
+                default: true,
+                help: 'The Party tab badge counts only player messages. Game notices (like the key counts at every dungeon run) show as a small dim number beside the tab name instead.',
+            },
             chat_profileLink: {
                 id: 'chat_profileLink',
                 label: 'Chat: Clickable names in announcements',

@@ -221,6 +221,7 @@ describe('feature registry gates', () => {
     test.each([
         ['popOutChat', 'chat_popOut'],
         ['mentionTracker', 'chat_mentionTracker'],
+        ['partyBadgeSplit', 'chat_partyBadgeSplit'],
         ['alchemyProfitDisplay', 'alchemy_profitDisplay'],
         ['outputTotals', 'actionPanel_outputTotals'],
         ['craftingPlan', 'actionPanel_bestCraftingPlan'],

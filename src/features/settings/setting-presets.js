@@ -55,6 +55,7 @@ const ESSENTIALS = [
     'whatsNew_showPopup',
     'chatCommands',
     'chat_mentionTracker',
+    'chat_partyBadgeSplit',
     'chat_profileLink',
     'chat_calculator',
     'profileGuildBackButton',
