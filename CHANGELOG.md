@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round (2026-12-03): enhancing bills
+
+- Using an item as its own protection with Copies above 1 now sets aside one copy per copy being enhanced, so Missing Mats no longer under-buys protection.
+- A plan with no price on any line says "no price" instead of "≥ 0".
+
 ### Lab sim upgrades use gear you already own
 
 The Lab sim's upgrade rows now offer a refined ★ piece you hold (at its own level) beside the plain one, and price any piece you already own at nothing, "your X (owned)", instead of as a purchase. A plan never counts one copy as both sold and kept.
