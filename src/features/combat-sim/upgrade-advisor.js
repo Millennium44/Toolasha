@@ -168,11 +168,40 @@ export function weaponStyleGroup(hrid, item) {
 }
 
 /**
+ * The weapon of another line that stands in for the worn one: the maintainer's "equivalent only" rule
+ * (2026-12-03). A worn ★ is offered the other line's ★ and never its plain version; a worn plain weapon is
+ * offered the plain version and never a ★. Item levels are then compared like with like (★ against ★).
+ * @param {string} plainHrid - A plain (non-★) weapon of the other line
+ * @param {boolean} wornRefined - Whether the worn weapon is a ★
+ * @param {Object} details - `itemDetailMap`
+ * @returns {{hrid: string, item: Object}|null} The equivalent, or null when the line has no ★
+ */
+function equivalentWeapon(plainHrid, wornRefined, details) {
+    const hrid = wornRefined ? `${plainHrid}_refined` : plainHrid;
+    const item = details[hrid];
+    return item ? { hrid, item } : null;
+}
+
+/**
+ * Whether two weapons that both name an element name the same one. A weapon with no element fits anywhere.
+ * @param {Object} a - Item detail
+ * @param {Object} b - Item detail
+ * @returns {boolean}
+ */
+function sameWeaponElement(a, b) {
+    const x = a?.equipmentDetail?.combatStats?.damageType;
+    const y = b?.equipmentDetail?.combatStats?.damageType;
+    return !x || !y || x === y;
+}
+
+/**
  * Other weapons a worn weapon could be swapped for, in its own slot: every weapon of the same damage style (and,
  * where both name one, the same element) at the worn item level or higher, across weapon lines, that the character
- * can equip. A same-tier one is a sidegrade the sim scores (`sidegrade`), never offered as the "next tier" the tier
- * walk names; refined items are left to the tier and crafting walks, which reach the worn line's own ★. Plus the
- * one lower-tier swap offered for its saving ({@link WEAPON_SAVING_SWAPS}).
+ * can equip. Only the equivalent of what is worn is offered: a worn ★ gets the other lines' ★ at the worn level,
+ * a worn plain weapon their plain versions (see {@link equivalentWeapon}). A same-tier one is a sidegrade the sim
+ * scores (`sidegrade`), never offered as the "next tier" the tier walk names; the worn line's own ★ is left to
+ * the tier and crafting walks. Plus the one lower-tier swap offered for its saving
+ * ({@link WEAPON_SAVING_SWAPS}), likewise the ★ of the saving weapon when a ★ is worn.
  *
  * @param {string} slot - The worn weapon's slot (main hand or two hand)
  * @param {string} currentHrid - The worn weapon
@@ -183,19 +212,21 @@ export function weaponStyleGroup(hrid, item) {
 export function crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData) {
     const details = gameData?.itemDetailMap || {};
     const current = details[currentHrid];
-    const currentStats = current?.equipmentDetail?.combatStats;
     const style = weaponStyleGroup(currentHrid, current);
     if (style === 'unknown') return [];
     const currentLevel = current?.itemLevel || 0;
     const baseHrid = currentHrid.replace(/_refined$/, '');
+    const wornRefined = currentHrid.endsWith('_refined');
     const options = [];
-    for (const [hrid, item] of Object.entries(details)) {
-        const eq = item?.equipmentDetail;
-        if (eq?.type !== slot || hrid === currentHrid || hrid === baseHrid) continue;
-        if (hrid.endsWith('_refined') || !hasCombatStats(item)) continue;
+    for (const [plainHrid, plain] of Object.entries(details)) {
+        if (plainHrid.endsWith('_refined') || plainHrid === baseHrid) continue;
+        if (plain?.equipmentDetail?.type !== slot) continue;
+        const target = equivalentWeapon(plainHrid, wornRefined, details);
+        if (!target || target.hrid === currentHrid) continue;
+        const { hrid, item } = target;
+        if (item.equipmentDetail?.type !== slot || !hasCombatStats(item)) continue;
         if (weaponStyleGroup(hrid, item) !== style) continue;
-        const element = eq.combatStats?.damageType;
-        if (element && currentStats?.damageType && element !== currentStats.damageType) continue;
+        if (!sameWeaponElement(item, current)) continue;
         if ((item.itemLevel || 0) < currentLevel) continue;
         if (!meetsLevelRequirements(item, playerDTO)) continue;
         options.push({
@@ -205,12 +236,12 @@ export function crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData) {
             saving: false,
         });
     }
-    const savingHrid = WEAPON_SAVING_SWAPS.get(baseHrid);
-    const saving = savingHrid && details[savingHrid];
-    if (saving?.equipmentDetail?.type === slot && meetsLevelRequirements(saving, playerDTO)) {
+    const savingBase = WEAPON_SAVING_SWAPS.get(baseHrid);
+    const savingTarget = savingBase ? equivalentWeapon(savingBase, wornRefined, details) : null;
+    if (savingTarget?.item?.equipmentDetail?.type === slot && meetsLevelRequirements(savingTarget.item, playerDTO)) {
         options.push({
-            hrid: savingHrid,
-            name: saving.name || savingHrid.split('/').pop(),
+            hrid: savingTarget.hrid,
+            name: savingTarget.item.name || savingTarget.hrid.split('/').pop(),
             sidegrade: false,
             saving: true,
         });
@@ -1430,6 +1461,7 @@ export function generateCandidates(
                         swapLabel: { from: currentName, to: [option.name] },
                         description: swapDescription(currentName, currentLevel, [option.name], [currentLevel]),
                         type: 'tier',
+                        crossLine: true,
                         ...sidegradeFields(option.sidegrade),
                         ...(option.saving ? { saving: true, caveat: SAVING_CAVEAT } : {}),
                     });
@@ -1481,10 +1513,13 @@ export function generateCandidates(
                     const eq = item.equipmentDetail;
                     if (!eq || eq.type !== '/equipment_types/main_hand') continue;
                     if (!hasCombatStats(item)) continue;
+                    // Only the equivalent of what is worn: a worn ★ trades for a ★, a plain weapon for a plain one
+                    if (itemHrid.endsWith('_refined') !== twoHandEquip.hrid.endsWith('_refined')) continue;
                     if ((item.itemLevel || 0) < twoHandLevel) continue;
                     if (!meetsLevelRequirements(item, playerDTO)) continue;
 
                     if (weaponStyleGroup(itemHrid, item) !== wornGroup) continue;
+                    if (!sameWeaponElement(item, twoHandItem)) continue;
 
                     // Find candidate off-hands at this tier (may return 1 or 2 options:
                     // style-matched and/or highest-itemLevel).
@@ -1541,10 +1576,13 @@ export function generateCandidates(
                     const eq = item.equipmentDetail;
                     if (!eq || eq.type !== '/equipment_types/two_hand') continue;
                     if (!hasCombatStats(item)) continue;
+                    // Only the equivalent of what is worn: a worn ★ trades for a ★, a plain weapon for a plain one
+                    if (itemHrid.endsWith('_refined') !== mainHandEquip.hrid.endsWith('_refined')) continue;
                     if ((item.itemLevel || 0) < mainHandLevel) continue;
                     if (!meetsLevelRequirements(item, playerDTO)) continue;
 
                     if (weaponStyleGroup(itemHrid, item) !== wornGroup) continue;
+                    if (!sameWeaponElement(item, mainHandItem)) continue;
                     if (getItemRole(eq.combatStats) === 'defensive') continue;
 
                     const twoHandName = item.name || itemHrid.split('/').pop();
@@ -12101,7 +12139,11 @@ function tierAppliesToWorn(candidate, worn, equipment, gameData) {
     if (!upgrade || !current) return worn.hrid === candidate.currentHrid;
 
     // The one lower-tier swap offered for its saving reaches only the loadouts wearing a piece it is the saving for
-    if (candidate.saving) return WEAPON_SAVING_SWAPS.get(worn.hrid.replace(/_refined$/, '')) === candidate.upgradeHrid;
+    if (candidate.saving) {
+        const savingBase = WEAPON_SAVING_SWAPS.get(worn.hrid.replace(/_refined$/, ''));
+        const expected = savingBase && worn.hrid.endsWith('_refined') ? `${savingBase}_refined` : savingBase;
+        return expected === candidate.upgradeHrid;
+    }
 
     // A lower-tier piece is not an upgrade for this room even though it is for
     // the room the candidate came from
@@ -12111,6 +12153,10 @@ function tierAppliesToWorn(candidate, worn, equipment, gameData) {
     // is the same tier, and a step-up row only where it is not (that loadout has its own sidegrade row). A ★ of the
     // worn line at the same level is the tier walk's step up and stays one
     if (candidate.slot === MAIN_HAND_SLOT || candidate.slot === TWO_HAND_SLOT) {
+        // Another line's weapon is the equivalent of a ★ only as a ★, and of a plain weapon only as a plain one
+        if (candidate.crossLine && candidate.upgradeHrid.endsWith('_refined') !== worn.hrid.endsWith('_refined')) {
+            return false;
+        }
         const sameTier = (upgrade.itemLevel || 0) === (current.itemLevel || 0);
         const sameLine =
             candidate.upgradeHrid.replace(/_refined$/, '') === worn.hrid.replace(/_refined$/, '') ||

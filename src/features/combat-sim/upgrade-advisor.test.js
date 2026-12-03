@@ -13202,9 +13202,185 @@ describe('weapon swaps across lines of the same style', () => {
         abilities: [],
     });
 
-    test('a worn ★ Griffin Bulwark gets the saving row too', () => {
-        const candidates = generateCandidates(wearing('/items/griffin_bulwark_refined'), gameData(), 'equipment');
-        expect(candidates.filter((c) => c.upgradeHrid === '/items/spiked_bulwark' && c.saving)).toHaveLength(1);
+    // The equivalent-only rule (maintainer, 2026-12-03): a worn ★ is offered other lines' ★ and never their plain
+    // version, a worn plain weapon the plain versions and never a ★
+    const withStars = () => {
+        const data = gameData();
+        const map = data.itemDetailMap;
+        const star = (hrid, name) => {
+            const base = map[hrid];
+            map[`${hrid}_refined`] = {
+                ...base,
+                name: `${name} ★`,
+                isTradable: false,
+                equipmentDetail: {
+                    ...base.equipmentDetail,
+                    levelRequirements: base.equipmentDetail.levelRequirements.map((r) => ({ ...r, level: 110 })),
+                },
+            };
+        };
+        star('/items/sundering_crossbow', 'Sundering Crossbow');
+        star('/items/cursed_bow', 'Cursed Bow');
+        star('/items/other_crossbow', 'Other Crossbow');
+        star('/items/chaotic_flail', 'Chaotic Flail');
+        star('/items/great_hammer', 'Great Hammer');
+        star('/items/spiked_bulwark', 'Spiked Bulwark');
+        star('/items/blazing_trident', 'Blazing Trident');
+        return data;
+    };
+    const starCrossbow = (rangedLevel = 120, level = 20) => ({
+        rangedLevel,
+        magicLevel: 100,
+        defenseLevel: 120,
+        attackLevel: 100,
+        equipment: {
+            [MAIN_HAND]: { hrid: '/items/sundering_crossbow_refined', enhancementLevel: level },
+            [OFF]: { hrid: '/items/manticore_shield', enhancementLevel: 5 },
+        },
+        abilities: [],
+    });
+
+    test('a worn ★ crossbow is offered the other lines only as ★, in the same hand and as a hand switch', () => {
+        const candidates = generateCandidates(starCrossbow(), withStars(), 'equipment');
+        const hrids = offered(candidates);
+        expect(hrids).toContain('/items/other_crossbow_refined');
+        expect(hrids).toContain('/items/cursed_bow_refined');
+        expect(hrids).not.toContain('/items/other_crossbow');
+        expect(hrids).not.toContain('/items/cursed_bow');
+        const bow = candidates.find((c) => c.upgradeHrid === '/items/cursed_bow_refined');
+        expect(bow).toMatchObject({ type: 'cross_slot', upgradeLevel: 20, sidegrade: true });
+        expect(bow.addedSlots[TWO_HAND_SLOT]).toEqual({ hrid: '/items/cursed_bow_refined', enhancementLevel: 20 });
+        const other = candidates.find((c) => c.upgradeHrid === '/items/other_crossbow_refined');
+        expect(other).toMatchObject({ type: 'tier', crossLine: true, sidegrade: true, upgradeLevel: 20 });
+    });
+
+    test('a worn plain crossbow is offered the plain versions and never a ★', () => {
+        const hrids = offered(generateCandidates(crossbowLoadout(120), withStars(), 'equipment'));
+        expect(hrids).toContain('/items/other_crossbow');
+        expect(hrids).toContain('/items/cursed_bow');
+        expect(hrids.filter((hrid) => hrid.endsWith('_refined') && !hrid.startsWith('/items/sundering'))).toEqual([]);
+    });
+
+    test('a worn ★ two-hander is offered one-hand ★ only, with the off hand; a plain one the plain ones', () => {
+        const star = {
+            rangedLevel: 120,
+            equipment: { [TWO_HAND_SLOT]: { hrid: '/items/cursed_bow_refined', enhancementLevel: 20 } },
+            abilities: [],
+        };
+        const swaps = generateCandidates(star, withStars(), 'equipment').filter((c) => c.type === 'cross_slot');
+        expect(offered(swaps)).toContain('/items/sundering_crossbow_refined');
+        expect(offered(swaps)).toContain('/items/other_crossbow_refined');
+        expect(offered(swaps)).not.toContain('/items/sundering_crossbow');
+        expect(offered(swaps)).not.toContain('/items/other_crossbow');
+        const plain = { ...star, equipment: { [TWO_HAND_SLOT]: { hrid: '/items/cursed_bow', enhancementLevel: 20 } } };
+        const plainSwaps = generateCandidates(plain, withStars(), 'equipment').filter((c) => c.type === 'cross_slot');
+        expect(offered(plainSwaps)).toContain('/items/sundering_crossbow');
+        expect(offered(plainSwaps).filter((hrid) => hrid.endsWith('_refined'))).toEqual([]);
+    });
+
+    test('a hand switch skips a magic weapon of another element, like the same-hand swap does', () => {
+        const data = gameData();
+        const magic = (name, slot, element) =>
+            weapon(name, slot, 95, { magicDamage: 50, damageType: `/damage_types/${element}` }, 95, 'magic');
+        data.itemDetailMap['/items/frost_staff'] = magic('Frost Staff', TWO_HAND_SLOT, 'water');
+        data.itemDetailMap['/items/fire_staff_x'] = magic('Fire Staff X', TWO_HAND_SLOT, 'fire');
+        data.itemDetailMap['/items/frost_trident'] = magic('Frost Trident', MAIN_HAND, 'water');
+        const fire = {
+            magicLevel: 120,
+            equipment: { [MAIN_HAND]: { hrid: '/items/blazing_trident', enhancementLevel: 10 } },
+            abilities: [],
+        };
+        const fromTrident = offered(generateCandidates(fire, data, 'equipment'));
+        expect(fromTrident).not.toContain('/items/frost_staff');
+        expect(fromTrident).toContain('/items/fire_staff_x');
+        const wornStaff = {
+            magicLevel: 120,
+            equipment: { [TWO_HAND_SLOT]: { hrid: '/items/fire_staff_x', enhancementLevel: 10 } },
+            abilities: [],
+        };
+        expect(offered(generateCandidates(wornStaff, data, 'equipment'))).not.toContain('/items/frost_trident');
+    });
+
+    test('a ★ whose requirement the character does not meet is not offered', () => {
+        // The ★ lines need Ranged 110 in this fixture; the plain ones 95
+        const hrids = offered(generateCandidates(starCrossbow(100), withStars(), 'equipment'));
+        expect(hrids).not.toContain('/items/cursed_bow_refined');
+        expect(hrids).not.toContain('/items/other_crossbow_refined');
+        expect(offered(generateCandidates(starCrossbow(110), withStars(), 'equipment'))).toContain(
+            '/items/cursed_bow_refined'
+        );
+    });
+
+    test('a line with no ★ offers nothing to a worn ★, not even its plain version', () => {
+        const data = withStars();
+        delete data.itemDetailMap['/items/other_crossbow_refined'];
+        const hrids = offered(generateCandidates(starCrossbow(), data, 'equipment'));
+        expect(hrids).not.toContain('/items/other_crossbow');
+        expect(hrids).not.toContain('/items/other_crossbow_refined');
+    });
+
+    test('a ★ row reaches only ★ wearers and a plain row only plain wearers', () => {
+        const data = withStars();
+        const star = generateCandidates(starCrossbow(), data, 'equipment').find(
+            (c) => c.upgradeHrid === '/items/other_crossbow_refined'
+        );
+        const plain = generateCandidates(crossbowLoadout(120), data, 'equipment').find(
+            (c) => c.upgradeHrid === '/items/other_crossbow'
+        );
+        expect(candidateAppliesToDTO(star, starCrossbow(), data)).toBe(true);
+        expect(candidateAppliesToDTO(star, crossbowLoadout(120), data)).toBe(false);
+        expect(candidateAppliesToDTO(plain, crossbowLoadout(120), data)).toBe(true);
+        expect(candidateAppliesToDTO(plain, starCrossbow(), data)).toBe(false);
+    });
+
+    test('a worn ★ Griffin Bulwark gets the ★ of the saving bulwark, and only when that ★ exists', () => {
+        const data = withStars();
+        const wearer = wearing('/items/griffin_bulwark_refined');
+        const candidates = generateCandidates(wearer, data, 'equipment');
+        const saving = candidates.filter((c) => c.saving);
+        expect(saving.map((c) => c.upgradeHrid)).toEqual(['/items/spiked_bulwark_refined']);
+        expect(offered(candidates)).not.toContain('/items/spiked_bulwark');
+        expect(candidateAppliesToDTO(saving[0], wearer, data)).toBe(true);
+        expect(candidateAppliesToDTO(saving[0], wearing('/items/griffin_bulwark'), data)).toBe(false);
+        // No ★ of the saving bulwark in the data: no saving row for a worn ★
+        expect(generateCandidates(wearer, gameData(), 'equipment').filter((c) => c.saving)).toEqual([]);
+        // A worn plain Griffin keeps the plain saving row
+        const plain = generateCandidates(wearing('/items/griffin_bulwark'), data, 'equipment');
+        expect(plain.filter((c) => c.saving).map((c) => c.upgradeHrid)).toEqual(['/items/spiked_bulwark']);
+    });
+
+    describe('pricing a ★ swap', () => {
+        const STAR = '/items/other_crossbow_refined';
+        const row = () =>
+            generateCandidates(starCrossbow(), withStars(), 'equipment').find((c) => c.upgradeHrid === STAR);
+        const copy = (enhancementLevel, itemLocationHrid = '/item_locations/inventory') => ({
+            itemHrid: STAR,
+            enhancementLevel,
+            count: 1,
+            itemLocationHrid,
+        });
+        afterEach(() => {
+            held.items = [];
+        });
+
+        test('a spare ★ held at or above the level is free; a lower one leaves the row unpriced', () => {
+            getItemPrices.mockReturnValue({ ask: 900_000_000, bid: 800_000_000 });
+            held.items = [copy(20)];
+            expect(calculateUpgradeCost(row(), withStars())).toBeLessThanOrEqual(0);
+            // Two copies at different levels: the one that reaches +20 is used
+            held.items = [copy(12), copy(21)];
+            expect(calculateUpgradeCost(row(), withStars())).toBeLessThanOrEqual(0);
+            // Only a +12 spare and no enhancing data: never ranked as free
+            held.items = [copy(12)];
+            expect(calculateUpgradeCost(row(), withStars())).toBeNull();
+        });
+
+        test('an unowned ★ with nothing to price it by stays unpriced, never free', () => {
+            getItemPrices.mockReturnValue(null);
+            resolveItemPrice.mockReturnValue({ price: null });
+            held.items = [];
+            expect(calculateUpgradeCost(row(), withStars())).toBeNull();
+        });
     });
 
     test('bulwark tiers step up among bulwarks, as a step and not a sidegrade', () => {
