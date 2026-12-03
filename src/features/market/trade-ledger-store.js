@@ -408,11 +408,29 @@ function groupByBucket(records) {
  * load), so the registry is complete by the time sync consults it. See
  * utils/sync-merge-registry.js.
  */
+/**
+ * The day records a pre-split single key's fills would be filed under, as `_split` files them, for sync to carry
+ * in place of a single key this device no longer holds (it deletes it once the days are written). Pure, like the
+ * merges: written back raw, the key is absorbed and deleted again on the next load, and the gist hands it back.
+ * @param {string} key - A key under the single-key base
+ * @param {*} value - Its value
+ * @returns {Record<string, Array<Object>>|null} Day record key → fills; null for a key or value it cannot split
+ */
+function splitSingleKey(key, value) {
+    if (!Array.isArray(value) || typeof key !== 'string' || !key.startsWith(`${RECORDS_BASE}_`)) return null;
+    const charId = key.slice(RECORDS_BASE.length + 1);
+    if (!/^[0-9a-zA-Z]+$/.test(charId)) return null;
+    const records = {};
+    for (const [bucket, rows] of groupByBucket(value)) records[recordKey(charId, bucket)] = rows;
+    return records;
+}
+
 registerSyncMerge({
     store: LEDGER_STORE,
     base: RECORDS_BASE,
     merge: mergeRecords,
     label: 'Trade ledger fills',
+    split: splitSingleKey,
 });
 /*
  * A pull folds a day record through the store's `_foldPulledDay`, not the plain union: the over-recorded repair

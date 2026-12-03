@@ -41,7 +41,7 @@
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { isTestServer } from '../../utils/game-server.js';
-import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { registerSyncMerge, registerSyncRetention } from '../../utils/sync-merge-registry.js';
 import config from '../../core/config.js';
 import {
     BUILDING_BONUS_PER_LEVEL,
@@ -2285,6 +2285,20 @@ registerSyncMerge({
     prefix: `${KEY_PREFIX}_`,
     merge: mergeTrialRecords,
     label: 'Guild trial records',
+});
+
+/*
+ * The shared bucket an older build wrote, which `purgeLegacyTrialRecord` deletes on every start. Absence is not a
+ * deletion to sync: the gist kept the key an old build uploaded, every pull wrote it back, and the next start
+ * purged it again. Retired by exact key (not by prefix: a guild named "defaultGuild" is a real record), so it is
+ * left out of an upload and a download alike; a guild literally named "default" shares the key and is purged
+ * locally anyway.
+ */
+registerSyncRetention({
+    store: STORE_NAME,
+    prefix: `${KEY_PREFIX}_default`,
+    parse: () => null,
+    supersededBy: (key) => key === `${KEY_PREFIX}_default`,
 });
 
 /**
