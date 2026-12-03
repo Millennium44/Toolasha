@@ -85,6 +85,76 @@ describe('upgrade descriptions', () => {
         expect(candidate).toEqual(original);
     });
 
+    test('a row widened across loadouts draws one line per slot, each replaced piece with its icon', () => {
+        // The shape widenReplacedDescription leaves: per slot, the new piece and every piece taken off there
+        const host = render(
+            simCandidateLabelHtml({
+                type: 'cross_slot',
+                labArmor: true,
+                upgradeHrid: '/items/fire_top',
+                description: 'Tunic +7 + Legs ★ +10 / Robe Top +7 + Robe Bottoms +7 → Fire Top +7 + Fire Bottoms +7',
+                replacedSlots: [
+                    {
+                        slot: '/equipment_types/body',
+                        to: { hrid: '/items/fire_top', label: 'Fire Top +7' },
+                        from: [
+                            { hrid: '/items/tunic', label: 'Tunic +7' },
+                            { hrid: '/items/robe_top', label: 'Robe Top +7' },
+                        ],
+                    },
+                    {
+                        slot: '/equipment_types/legs',
+                        to: { hrid: '/items/fire_bottoms', label: 'Fire Bottoms +7' },
+                        from: [
+                            { hrid: '/items/legs_refined', label: 'Legs ★ +10' },
+                            { hrid: null, label: 'nothing' },
+                        ],
+                    },
+                    {
+                        slot: '/equipment_types/off_hand',
+                        to: null,
+                        from: [{ hrid: '/items/shield', label: 'Shield +3' }],
+                    },
+                ],
+            })
+        );
+        expect(ids(host)).toEqual([
+            '/items/fire_top',
+            '/items/tunic',
+            '/items/robe_top',
+            '/items/fire_bottoms',
+            '/items/legs_refined',
+            '/items/shield',
+        ]);
+        const cells = [...host.querySelector('[data-sim-replaced-slots]').children].map((cell) => cell.textContent);
+        expect(cells).toEqual([
+            'Fire Top +7',
+            '←',
+            'Tunic +7or Robe Top +7',
+            'Fire Bottoms +7',
+            '←',
+            'Legs ★ +10or nothing',
+            'emptied',
+            '←',
+            'Shield +3',
+        ]);
+        expect(host.textContent).not.toContain(' / ');
+    });
+
+    test('a replaced piece name never becomes markup', () => {
+        const host = render(
+            simCandidateLabelHtml({
+                description: 'x / y → z',
+                replacedSlots: [
+                    { slot: 's', to: { hrid: null, label: '<b>z</b>' }, from: [{ hrid: null, label: '<img src=x>' }] },
+                ],
+            })
+        );
+        expect(host.querySelector('img')).toBeNull();
+        expect(host.querySelector('b')).toBeNull();
+        expect(host.textContent).toContain('<img src=x>');
+    });
+
     test('same-named items on opposite sides retain their identities', () => {
         const host = render(
             simCandidateLabelHtml(

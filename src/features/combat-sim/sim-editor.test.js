@@ -4577,3 +4577,44 @@ describe('the owner is told when one slot is replaced by an import', () => {
         expect(calls).toEqual([]);
     });
 });
+
+describe('party controls by mode', () => {
+    const openWithParty = async (options = {}) => {
+        game.characterData.partyInfo = {
+            partySlotMap: { 1: { characterID: 'me' }, 2: { characterID: 'a', characterName: 'Ally' } },
+        };
+        game.allPlayers = { ...game.allPlayers, missingMembers: ['Ally'] };
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el, ...options });
+        await editor.initEditor();
+        return { el, editor };
+    };
+
+    test('the combat editor shows Reset to Party, the party note and the Not loaded warning', async () => {
+        const { el } = await openWithParty();
+
+        expect(el.querySelector('[data-reset-players="party"]')).toBeTruthy();
+        expect(el.textContent).toContain('Party as of');
+        expect(el.textContent).toContain('Not loaded: Ally');
+    });
+
+    test.each([
+        ['lab', { labMode: true }],
+        ['skilling', { labMode: true, skillingMode: true }],
+    ])('the %s editor shows none of them, and keeps Reset to Me', async (_name, options) => {
+        const { el, editor } = await openWithParty(options);
+
+        expect(el.querySelector('[data-reset-players="self"]')).toBeTruthy();
+        expect(el.querySelector('[data-reset-players="party"]')).toBeNull();
+        expect(el.textContent).not.toContain('Reset to Party');
+        expect(el.textContent).not.toContain('Party as of');
+        expect(el.textContent).not.toContain('Not loaded');
+
+        // A party change must not redraw an editor that shows nothing about it
+        game.battleParty = [
+            { characterID: 'me', characterName: 'Milkman' },
+            { characterID: 'b', characterName: 'Buddy' },
+        ];
+        expect(editor.refreshFromGame()).toBe(false);
+    });
+});

@@ -1115,27 +1115,9 @@ function roomLevelCells(result, roomLevels) {
     };
 }
 
-/**
- * Hours of grind per expected attempt a combat level saves: the combat-level
- * counterpart of the gear table's Per 1M. Lower is better. Infinity where the
- * levels save nothing (or make things worse) or no XP accrues to time them,
- * which the table draws as a dash and scores as nothing.
- * @param {Object} row - A combat-level result row
- * @returns {number} Hours, or Infinity
- */
-export function levelHoursPerAttemptSaved(row) {
-    const saved = -row?.attemptsDelta;
-    if (!Number.isFinite(row?.levelTimeHours) || !(saved > 0)) return Infinity;
-    return row.levelTimeHours / saved;
-}
-
 /** True for a result row whose candidate is a combat level. */
 function isLevelRow(row) {
     return row?.candidate?.type === 'combat_level';
-}
-
-function finiteOrNull(value) {
-    return Number.isFinite(value) ? value : null;
 }
 
 /** What each candidate type is called in the CSV's Type column; anything not listed is a piece of gear. */
@@ -1174,18 +1156,19 @@ export function csvUpgradeKind(row) {
 }
 
 /**
- * What the Combat levels table scores on: hours per attempt saved (lower is
- * better) and the average win-rate change (higher is better), counted equally.
- * A row whose change is inside the sims' noise has no figure in either, so a
- * lucky sample cannot top the default sort.
+ * What the Combat levels table scores on: expected attempts saved and the average win-rate change, both higher
+ * is better, counted equally. No grind time: a Labyrinth fight earns no combat experience in the sim, so there is
+ * no rate to time a level by, and levels are trained elsewhere anyway. A row whose change is inside the sims'
+ * noise has no figure in either, so a lucky sample cannot top the default sort; a row that saves nothing scores
+ * nothing on attempts.
  */
 const measuredOnly = (row, value) => (row?.significant === false ? null : value);
 const LEVEL_SCORE_METRICS = [
     {
-        key: 'hoursPer',
-        label: 'Hours per attempt saved',
-        lowerIsBetter: true,
-        value: (row) => measuredOnly(row, levelHoursPerAttemptSaved(row)),
+        key: 'attemptsSaved',
+        label: 'Attempts saved',
+        lowerIsBetter: false,
+        value: (row) => measuredOnly(row, -row.attemptsDelta > 0 ? -row.attemptsDelta : null),
     },
     {
         key: 'avgWinDelta',
@@ -1198,9 +1181,7 @@ const LEVEL_SCORE_METRICS = [
 /** What each Combat levels column sorts by, and which way is the good news. */
 const LEVEL_SORTS = {
     skill: { get: (r) => r.candidate?.description || '', dir: 'asc' },
-    time: { get: (r) => r.levelTimeHours, dir: 'asc' },
     attemptsDelta: { get: (r) => r.attemptsDelta, dir: 'asc' },
-    hoursPer: { get: (r) => levelHoursPerAttemptSaved(r), dir: 'asc' },
     rooms: { get: (r) => r.appliedFights ?? r.fights.length, dir: 'desc' },
     avgWinDelta: { get: (r) => r.avgWinDelta, dir: 'desc' },
     // A row that scored nothing has no figure, so it stays last either way
@@ -9597,8 +9578,6 @@ class LabSimUI {
                     { key: 'roomsTotal', label: 'Rooms total' },
                     { key: 'avgWinDelta', label: 'Avg win rate change' },
                     { key: 'tokenCost', label: 'Token cost' },
-                    { key: 'levelTimeHours', label: 'Hours to level' },
-                    { key: 'hoursPerAttemptSaved', label: 'Hours per attempt saved' },
                     { key: 'levelScore', label: 'Combat levels score' },
                 ],
                 // Raw numbers rather than the formatted cells: a spreadsheet cannot
@@ -9619,8 +9598,6 @@ class LabSimUI {
                     roomsTotal: r.fights.length,
                     avgWinDelta: r.avgWinDelta,
                     tokenCost: r.tokenCost ?? null,
-                    levelTimeHours: isLevelRow(r) && Number.isFinite(r.levelTimeHours) ? r.levelTimeHours : null,
-                    hoursPerAttemptSaved: isLevelRow(r) ? finiteOrNull(levelHoursPerAttemptSaved(r)) : null,
                     levelScore: isLevelRow(r) && r.score > 0 ? r.score : null,
                 })),
             }));
@@ -9775,21 +9752,9 @@ class LabSimUI {
             `${label}${arrow(key)}</th>`;
         const deltaPct = (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`;
         const deltaColor = (v) => (v > 0.0001 ? '#4caf50' : v < -0.0001 ? '#f44336' : '#888');
-        const fmtLevelTime = (h) => {
-            if (!Number.isFinite(h)) return '\u2014';
-            if (h < 24) return `${h.toFixed(1)}h`;
-            return `${(h / 24).toFixed(1)}d`;
-        };
-        const label = (skill) => skill.charAt(0).toUpperCase() + skill.slice(1);
         const scoreTitle =
-            combatSimUI.scoreScaleTitle(
-                combatSimUI.DEFAULT_LEVEL_SCORE_SCALE,
-                'Hours per attempt saved and Avg \u0394Win'
-            ) + ' Both columns count equally.';
-        const primaryNames = [...new Set(levelRows.flatMap((r) => r.primarySkills || []))];
-        const primaryNote = primaryNames.length
-            ? ` Your weapon trains ${primaryNames.map(label).join(' / ')} with 30% of all combat XP whatever charm is worn, so each row also shows where that skill lands by the time the grind is done \u2014 the \u0394 columns are for both together.`
-            : '';
+            combatSimUI.scoreScaleTitle(combatSimUI.DEFAULT_LEVEL_SCORE_SCALE, 'Attempts saved and Avg \u0394Win') +
+            ' Both columns count equally.';
         const bestDelta = Math.min(...levelRows.map((r) => r.attemptsDelta));
 
         // Every cell of a level row, worked out once: the table draws them in cells and the cards print the same text
@@ -9801,46 +9766,20 @@ class LabSimUI {
                     : '';
             const reach = r.appliedFights ?? r.fights.length;
             const total = r.fights.length;
-            const hoursPer = levelHoursPerAttemptSaved(r);
-            const along = Array.isArray(r.alongside) ? r.alongside : [];
-
-            // Where the weapon's own skill lands, under the skill name
-            let alongLine = '';
-            if (along.length) {
-                alongLine = along
-                    .map(
-                        (a) =>
-                            `<div style="color:${GAME_COLORS.textDim}; font-size:10px;">+ ${a.label} ${a.currentLevel} \u2192 ${a.upgradeLevel} along the way${
-                                a.fights < total ? ` (trained in ${a.fights} of ${total} rooms)` : ''
-                            }</div>`
-                    )
-                    .join('');
-            } else if (r.isMainSkill) {
-                alongLine = `<div style="color:${GAME_COLORS.textDim}; font-size:10px;">your weapon's own skill</div>`;
-            } else if (r.primarySkills?.length) {
-                alongLine = `<div style="color:${GAME_COLORS.textDim}; font-size:10px;">${r.primarySkills.map(label).join(' / ')} gains no level along the way</div>`;
-            }
-            const timeTitle = Number.isFinite(r.levelTimeHours)
-                ? 'Grinding time at the XP rates your fights earn now, to earn these levels'
-                : 'No XP accrues in this skill in these fights';
-            const deltaTitle = along.length
-                ? `\u0394 is for both together: ${r.candidate.description}, ${along.map((a) => `${a.label} ${a.currentLevel} \u2192 ${a.upgradeLevel}`).join(', ')}`
-                : '';
             const scoreColor = combatSimUI.scoreValueColor(r.score);
             const isBest = r.attemptsDelta === bestDelta && bestDelta < -0.05;
-            return { measured, noise, reach, total, hoursPer, alongLine, timeTitle, deltaTitle, scoreColor, isBest };
+            return { measured, noise, reach, total, scoreColor, isBest };
         };
 
         const levelIntro = `<div style="color:${ACCENT}; font-size:12px; font-weight:600; margin-bottom:2px;">Combat levels</div>
             <div style="color:${GAME_COLORS.textDim}; font-size:10px; margin-bottom:6px;">
-                Levels can't be bought, so these are ranked by hours of grind per expected attempt saved (lower is
-                better), not against the gold costs above. Level time assumes you train that skill at the XP rates
-                your fights earn now, and each row is one step on its own \u2014 they don't stack.${primaryNote}
+                Levels can't be bought, so these are ranked by the attempts they save and the win rate they add, not
+                against the gold costs above. Each row is one step on its own \u2014 they don't stack.
             </div>`;
         if (styles.asCards) {
             return (
                 `<div style="margin-top:14px; padding:8px 10px; background:${GAME_COLORS.box}; border:1px solid ${GAME_COLORS.border}; border-radius:6px;">` +
-                `${levelIntro}${this._allFightsLevelCards({ levelRows, levelCellsOf, styles, sort, fmtLevelTime, deltaPct, scoreTitle })}</div>`
+                `${levelIntro}${this._allFightsLevelCards({ levelRows, levelCellsOf, styles, sort, deltaPct, scoreTitle })}</div>`
             );
         }
 
@@ -9849,30 +9788,25 @@ class LabSimUI {
             <div class="mwi-utable-wrap"><table style="width:100%; border-collapse:collapse; font-size:11px;">
             <thead><tr>
                 ${th('skill', 'Skill', 'Sort by name')}
-                ${th('time', 'Level Time', 'Hours of combat, at the XP rates your fights earn now, to earn these levels')}
-                ${th('attemptsDelta', '\u0394Attempts', 'Change in expected attempts vs baseline \u2014 negative is better. The \u00B1 is one standard error of the simulation. Includes the weapon\u2019s own skill where the same hours carry it.')}
-                ${th('hoursPer', 'Hours / attempt saved', 'Level Time divided by the attempts saved. Lower is better; a dash where the levels save nothing.')}
+                ${th('attemptsDelta', '\u0394Attempts', 'Change in expected attempts vs baseline \u2014 negative is better. The \u00B1 is one standard error of the simulation.')}
                 ${th('rooms', 'Rooms', 'How many fights this reaches. A combat level is every fight.')}
                 ${th('avgWinDelta', 'Avg \u0394Win', 'Average win rate change across the rooms it reaches')}
                 <th data-af-level-sort="score" style="${thStyle} cursor:pointer; user-select:none; color:${ACCENT};" title="${scoreTitle}">Score<br>${combatSimUI.scoreDepthLabel(combatSimUI.DEFAULT_LEVEL_SCORE_SCALE)}${arrow('score')}</th>
             </tr></thead><tbody>`;
 
         levelRows.forEach((r, i) => {
-            const { measured, noise, reach, total, hoursPer, alongLine, timeTitle, deltaTitle, scoreColor, isBest } =
-                levelCellsOf(r);
+            const { measured, noise, reach, total, scoreColor, isBest } = levelCellsOf(r);
 
             html += `<tr style="cursor:pointer; color:#e0e0e0;" data-allfights-level-row="${i}">
-                <td style="${tdNameStyle}${measured ? '' : ' opacity:0.55;'}">${simCandidateLabelHtml(r.candidate)}${alongLine}</td>
-                <td style="${tdStyle}" title="${timeTitle}">${fmtLevelTime(r.levelTimeHours)}</td>
+                <td style="${tdNameStyle}${measured ? '' : ' opacity:0.55;'}">${simCandidateLabelHtml(r.candidate)}</td>
                 <td style="${tdStyle} color:${measured ? attemptsDeltaColor(r.attemptsDelta) : '#666'}; ${isBest && measured ? 'font-weight:700;' : ''}"
-                    title="${measured ? deltaTitle : 'Smaller than the simulation\u2019s own error \u2014 not a measured gain'}">${fmtAttemptsDelta(r.attemptsDelta)}${noise}</td>
-                <td style="${tdStyle}" data-level-hours-per>${combatSimUI.formatCompactHours(hoursPer)}</td>
+                    title="${measured ? '' : 'Smaller than the simulation\u2019s own error \u2014 not a measured gain'}">${fmtAttemptsDelta(r.attemptsDelta)}${noise}</td>
                 <td style="${tdStyle} color:${reach === total ? '#888' : '#8ab4f8'};">${reach} / ${total}</td>
                 <td style="${tdStyle} color:${deltaColor(r.avgWinDelta)};">${deltaPct(r.avgWinDelta)}</td>
                 <td style="${tdStyle}${scoreColor ? ` color:${scoreColor};` : ''}" data-level-score>${combatSimUI.formatScore(r.score)}</td>
             </tr>
             <tr data-allfights-level-detail="${i}" style="display:none;">
-                <td colspan="7" style="padding:6px 12px; background:${GAME_COLORS.raised}; border-bottom:1px solid #222; font-size:11px;">
+                <td colspan="5" style="padding:6px 12px; background:${GAME_COLORS.raised}; border-bottom:1px solid #222; font-size:11px;">
                     ${this._renderAllFightsCostExplanation(r)}${fightBreakdown(r)}${this._renderAllFightsNotes(r)}</td>
             </tr>`;
         });
@@ -10197,25 +10131,11 @@ class LabSimUI {
      * @returns {string} HTML
      * @private
      */
-    _allFightsLevelCards({ levelRows, levelCellsOf, styles, sort, fmtLevelTime, deltaPct, scoreTitle }) {
+    _allFightsLevelCards({ levelRows, levelCellsOf, styles, sort, deltaPct, scoreTitle }) {
         const { fmtAttemptsDelta, redraw, analysisResult, fightBreakdown } = styles;
         const bestDir = Object.fromEntries(Object.entries(LEVEL_SORTS).map(([key, value]) => [key, value.dir]));
         const lead = sort.key;
         const columns = [
-            {
-                key: 'time',
-                label: 'Level time',
-                band: 'face',
-                html: (r) => fmtLevelTime(r.levelTimeHours),
-                title: (r) => levelCellsOf(r).timeTitle,
-            },
-            {
-                key: 'hoursPer',
-                label: 'Hours / attempt saved',
-                band: 'face',
-                html: (r) => combatSimUI.formatCompactHours(levelCellsOf(r).hoursPer),
-                title: 'Level Time divided by the attempts saved. Lower is better; a dash where the levels save nothing.',
-            },
             {
                 key: 'score',
                 label: 'Score',
@@ -10240,9 +10160,7 @@ class LabSimUI {
                     levelCellsOf(r).measured
                         ? signTone(r.attemptsDelta, { lowerIsBetter: true, epsilon: 0.05 })
                         : 'muted',
-                title: (r) =>
-                    levelCellsOf(r).deltaTitle ||
-                    'Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation.',
+                title: 'Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation.',
             },
             {
                 key: 'avgWinDelta',
@@ -10262,8 +10180,8 @@ class LabSimUI {
             nameHtmlOf: (r) => simCandidateLabelHtml(r.candidate),
             keyOf: (r) => `level:${r.candidate.description}`,
             extra: (r) => ({
-                detailHtml: `${levelCellsOf(r).alongLine}${this._renderAllFightsCostExplanation(r)}<div>${fightBreakdown(r)}</div>${this._renderAllFightsNotes(r)}`,
-                within: !levelCellsOf(r).measured && ['attemptsDelta', 'hoursPer', 'score'].includes(lead),
+                detailHtml: `${this._renderAllFightsCostExplanation(r)}<div>${fightBreakdown(r)}</div>${this._renderAllFightsNotes(r)}`,
+                within: !levelCellsOf(r).measured && ['attemptsDelta', 'score'].includes(lead),
                 offerVerify: false,
             }),
         });
@@ -10276,9 +10194,7 @@ class LabSimUI {
             rank: {
                 options: [
                     { key: 'skill', label: 'Skill name' },
-                    { key: 'time', label: 'Level time' },
                     { key: 'attemptsDelta', label: 'ΔAttempts' },
-                    { key: 'hoursPer', label: 'Hours / attempt saved' },
                     { key: 'rooms', label: 'Rooms' },
                     { key: 'avgWinDelta', label: 'Avg ΔWin' },
                     { key: 'score', label: 'Score' },

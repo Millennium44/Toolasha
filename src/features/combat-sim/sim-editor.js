@@ -723,7 +723,12 @@ export class SimEditor {
         // that silently replaced them on reopen would throw away edits. What
         // changes is the note and the Reset to Party button, which is the hint
         // the user needs to make that call themselves.
-        const partyMoved = this._partyKeyAtLoad !== null && this._partySignature().key !== this._partyKeyAtLoad;
+        // The lab and skilling editors draw no party hints, so a party change would redraw them for nothing.
+        const partyMoved =
+            !this.labMode &&
+            !this.skillingMode &&
+            this._partyKeyAtLoad !== null &&
+            this._partySignature().key !== this._partyKeyAtLoad;
         if (!moved && !partyMoved) return false;
         this.renderEditor();
         return true;
@@ -2410,9 +2415,12 @@ export class SimEditor {
 
         let html = `<button data-reset-players="self" style="${base} color:#888; cursor:pointer;"
             title="Reload just this character as they are right now, replacing everyone in the list">Reset to Me</button>`;
-        html += `<button data-reset-players="party" style="${partyStyle}" title="${partyTitle}"${
-            inParty ? '' : ' disabled'
-        }>Reset to Party</button>`;
+        // A lab or skilling run is always solo, so there is no party to reset to
+        if (!this.labMode && !this.skillingMode) {
+            html += `<button data-reset-players="party" style="${partyStyle}" title="${partyTitle}"${
+                inParty ? '' : ' disabled'
+            }>Reset to Party</button>`;
+        }
         // Only where the game can View Loadout at all: a build without it gets no button
         const target =
             inParty &&
@@ -2454,6 +2462,7 @@ export class SimEditor {
      * @returns {string} HTML for the note, or '' when there is nothing to say
      */
     _renderPartyNote() {
+        if (this.labMode || this.skillingMode) return '';
         const { key, count, source } = this._partySignature();
 
         if (this._partyKeyAtLoad !== null && key !== this._partyKeyAtLoad) {
@@ -2496,7 +2505,7 @@ export class SimEditor {
      */
     _renderMissingMembersNote() {
         const missing = this._missingMembers || [];
-        if (!missing.length) return '';
+        if (!missing.length || this.labMode || this.skillingMode) return '';
         return `<div style="color:#c9a227; font-size:11px; margin:-4px 0 8px;">
             Not loaded: ${escapeHtml(missing.join(', '))} — the sim needs their profile for levels.
             In My Party, click them → Profile; they are added when it opens.
