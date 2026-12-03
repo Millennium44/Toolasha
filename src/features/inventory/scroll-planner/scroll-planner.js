@@ -1214,9 +1214,10 @@ class ScrollPlanner {
         const totalLine = this.makeLine('', '#ddd');
         const updateTotal = () => {
             const total = Object.values(this.draft).reduce((sum, value) => sum + value, 0);
-            // How long each planned scroll's buff lasts, where known: one figure, or the range
+            // How long each planned row lasts (its count times one scroll's buff), where known: one figure,
+            // or the range when rows differ
             const lengths = Object.entries(this.draft)
-                .map(([hrid, count]) => (count > 0 ? getScrollBuffSeconds(hrid) : null))
+                .map(([hrid, count]) => (count > 0 ? count * (getScrollBuffSeconds(hrid) || 0) : 0))
                 .filter((seconds) => seconds > 0);
             let text = `Total: ${total}`;
             if (total > 0) {
@@ -1225,7 +1226,7 @@ class ScrollPlanner {
             if (lengths.length > 0) {
                 const low = shortDuration(Math.min(...lengths));
                 const high = shortDuration(Math.max(...lengths));
-                text += ` · ${low === high ? low : `${low}–${high}`} each`;
+                text += ` · ${low === high ? low : `${low}–${high}`} each row`;
             }
             totalLine.textContent = text;
         };

@@ -1158,11 +1158,11 @@ describe('ScrollPlanner', () => {
             expect(lasts(DAMAGE)).toBe('2h');
         });
 
-        test('the total line shows one length, or the range when rows differ', () => {
+        test('the total line shows how long each row lasts: one length, or the range when rows differ', () => {
             typeQty(DAMAGE, '4');
-            expect(modal().textContent).toContain('Total: 4 scrolls · 30m each');
+            expect(modal().textContent).toContain('Total: 4 scrolls · 2h each row');
             row(GATHERING).querySelector('button:last-child').click();
-            expect(modal().textContent).toContain('Total: 7 scrolls · 30m–1h each');
+            expect(modal().textContent).toContain('Total: 7 scrolls · 2h–3h each row');
         });
 
         test('top up: none running asks for the whole target', () => {
