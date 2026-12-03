@@ -206,7 +206,7 @@ beforeEach(() => {
 afterEach(() => keepSpy.mockRestore());
 
 describe('a held ★ piece another loadout wears', () => {
-    test('is offered to the loadout that lacks it, at the level held, and wins on score', async () => {
+    test('is offered to the loadout that lacks it, at the level held, in place of the plain piece', async () => {
         // Not the loadout being worn right now, so the ★ sits in the bag
         state.items = [bag(ANCHOR_LEGS_R, 10)];
         const raw = await run(reportedFights());
@@ -217,12 +217,45 @@ describe('a held ★ piece another loadout wears', () => {
         expect(star.fights.map((f) => f.applied)).toEqual([false, false, true]);
         expect(star.candidate.description).toBe('Royal Nature Robe Bottoms +7 → Anchorbound Plate Legs ★ +10');
 
-        const plain = legsOnly(raw, ANCHOR_LEGS, 7);
-        expect(plain).toBeDefined();
-        expect(star.attemptsDelta).toBeLessThan(plain.attemptsDelta);
-        // Ranked ahead of every row that buys the plain legs
-        const rank = (row) => raw.results.indexOf(row);
-        expect(rank(star)).toBeLessThan(rank(plain));
+        // No row proposes the plain legs at +7 while the ★ +10 is held: not alone, not in a pair
+        expect(
+            raw.results.some((row) =>
+                Object.values(row.candidate.addedSlots || {}).some((piece) => piece.hrid === ANCHOR_LEGS)
+            )
+        ).toBe(false);
+        // A body change paired with the held ★ is still offered
+        expect(
+            raw.results.some(
+                (row) =>
+                    row.candidate.addedSlots?.[BODY]?.hrid === ANCHOR_BODY &&
+                    row.candidate.addedSlots?.[LEGS]?.hrid === ANCHOR_LEGS_R
+            )
+        ).toBe(true);
+    });
+
+    test('with no held ★, the plain +7 legs are still offered', async () => {
+        const raw = await run(reportedFights().slice(2));
+        expect(legsOnly(raw, ANCHOR_LEGS, 7)).toBeDefined();
+    });
+
+    test('a plain row never reaches a loadout wearing the better ★ copy', () => {
+        const plainPair = {
+            type: 'cross_slot',
+            labArmor: true,
+            slot: BODY,
+            upgradeHrid: ANCHOR_BODY,
+            upgradeLevel: 7,
+            addedSlots: {
+                [BODY]: { hrid: ANCHOR_BODY, enhancementLevel: 7 },
+                [LEGS]: { hrid: ANCHOR_LEGS, enhancementLevel: 7 },
+            },
+            clearedSlots: [],
+            removedItems: [],
+        };
+        const gameData = { itemDetailMap: itemDetailMap() };
+        const [mimic, , bat] = reportedFights();
+        expect(advisor.candidateAppliesToDTO(plainPair, mimic.dto, gameData)).toBe(false);
+        expect(advisor.candidateAppliesToDTO(plainPair, bat.dto, gameData)).toBe(true);
     });
 
     test('is owned, not bought: no cost, and a breakdown that says so', async () => {
@@ -276,7 +309,8 @@ describe('a held ★ piece another loadout wears', () => {
         const star = legsOnly(await run(reportedFights()), ANCHOR_LEGS_R, 10);
         expect(star.cost).toBe(0);
         // A piece not held is still quoted by the shop
-        expect(legsOnly(await run(reportedFights()), ANCHOR_LEGS, 7).cost).toBe(7_000_000);
+        state.items = [];
+        expect(legsOnly(await run(reportedFights().slice(2)), ANCHOR_LEGS, 7).cost).toBe(7_000_000);
     });
 
     test('is never offered when no copy is held', async () => {

@@ -253,6 +253,34 @@ function heldRefinedPiece(piece, playerDTO, inventory, toPiece) {
 }
 
 /**
+ * The options for one forced piece: the held ★ copy when it is at least the plain piece's level, alone, since
+ * buying the plain piece at a lower level than a ★ already held is never worth simming (the plain piece is
+ * already at its own best held level, or the assumed +7). Otherwise the plain piece, beside a held ★ if any.
+ * @param {Object} plain - The plain piece
+ * @param {Object|null} refined - From {@link heldRefinedPiece}
+ * @returns {Array<Object>} The pieces to offer
+ */
+function withoutWorsePlain(plain, refined) {
+    if (!refined) return [plain];
+    return refined.enhancementLevel >= plain.enhancementLevel ? [refined] : [plain, refined];
+}
+
+/**
+ * Whether a worn piece is strictly better than an offered one of the same item: its ★ at the offered level or
+ * higher, or the same item at a higher level.
+ * @param {{hrid: string, enhancementLevel?: number}|null|undefined} worn - The piece worn in the slot
+ * @param {{hrid: string, enhancementLevel?: number}} offered - The piece a row would put there
+ * @returns {boolean}
+ */
+export function wornBeatsOffered(worn, offered) {
+    if (!worn?.hrid || !offered?.hrid) return false;
+    const wornLevel = worn.enhancementLevel || 0;
+    const offeredLevel = offered.enhancementLevel || 0;
+    if (worn.hrid === offered.hrid) return wornLevel > offeredLevel;
+    return worn.hrid === `${offered.hrid}${REFINED_SUFFIX}` && wornLevel >= offeredLevel;
+}
+
+/**
  * Top-tier armor for a slot, preferring the piece that serves the weapon's style.
  * "Top tier" is the highest item level present rather than a hardcoded 95, so a
  * future tier doesn't quietly leave this pinned to old gear.
@@ -545,7 +573,7 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         for (const pieces of [anchorPieces, ...setPieces]) {
             const piece = pieces[slot];
             if (!piece) continue;
-            for (const option of [piece, heldRefinedPiece(piece, playerDTO, inventory, toPiece)]) {
+            for (const option of withoutWorsePlain(piece, heldRefinedPiece(piece, playerDTO, inventory, toPiece))) {
                 if (!option || seenHrids.has(option.hrid)) continue;
                 seenHrids.add(option.hrid);
                 options.push(option);
@@ -571,8 +599,8 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         if (!plainWeapon) continue;
 
         // A held ★ copy of that weapon is tried the same ways
-        for (const weaponPiece of [plainWeapon, heldRefinedPiece(plainWeapon, playerDTO, inventory, toPiece)]) {
-            if (!weaponPiece) continue;
+        const heldWeapon = heldRefinedPiece(plainWeapon, playerDTO, inventory, toPiece);
+        for (const weaponPiece of withoutWorsePlain(plainWeapon, heldWeapon)) {
             assignments.push({ [weaponPiece.slot]: weaponPiece });
 
             const robes = elementSets.get(element);

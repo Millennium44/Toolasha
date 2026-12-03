@@ -13288,4 +13288,88 @@ describe('two rows that each sell the same held item', () => {
         expect(plan.blocked ?? []).toEqual([]);
         expect(plan.picks).toHaveLength(2);
     });
+
+    // Codex on #1220: with two copies, each pair of three rows looked fine, so two rows sold a copy each while a
+    // third forced row wore one for free
+    const wearer = () => ({
+        candidate: { type: 'cross_slot', slot: '/equipment_types/ring', upgradeHrid: CAPE, description: 'wear' },
+        cost: 0,
+        costDetail: {
+            buys: [{ hrid: CAPE, enhancementLevel: 7, price: 0, owned: true }],
+            credits: [],
+            gross: 0,
+            net: 0,
+            ladder: {
+                itemHrid: CAPE,
+                fromLevel: 7,
+                toLevel: 7,
+                alreadyHeld: true,
+                owned: true,
+                copiesAtLevel: 2,
+                isSelf: true,
+            },
+        },
+        attemptsDelta: -1,
+        significant: true,
+    });
+
+    test('two copies cannot be sold twice and also worn: the copies are counted across all the rows', () => {
+        held.items = [atSeven('/item_locations/back'), atSeven('/item_locations/inventory')];
+        const all = [...rows(), wearer()];
+        const greedy = planWithinBudget(all, 1e12, {});
+        expect(greedy.picks).toHaveLength(2);
+        const pinned = planWithinBudget(all, 1e12, { required: all.map(candidateKey) });
+        expect(pinned.picks).toEqual([]);
+        expect(pinned.blocked).toHaveLength(1);
+        expect(pinned.blocked[0].ids).toHaveLength(3);
+        expect(pinned.blocked[0].reason).toContain('one sells a copy you hold that the other uses');
+        // One sale and the wearer fit in two copies
+        const two = [rows()[0], wearer()];
+        expect(planWithinBudget(two, 1e12, { required: two.map(candidateKey) }).picks).toHaveLength(2);
+    });
+});
+
+describe('two rows that buy the same piece for different loadouts', () => {
+    const SPIKED = '/items/spiked_bulwark';
+    // Two loadouts: the step-up row (from a Holy Bulwark) helps the first, the saving row (from a Griffin) the second
+    const row = (name, fightIndex, credit) => ({
+        candidate: {
+            type: 'tier',
+            slot: '/equipment_types/two_hand',
+            upgradeHrid: SPIKED,
+            upgradeLevel: 10,
+            description: name,
+            ...(name === 'saving' ? { saving: true } : {}),
+        },
+        cost: 20_000_000 - credit,
+        costDetail: {
+            buys: [{ hrid: SPIKED, enhancementLevel: 10, price: 20_000_000, source: 'market' }],
+            credits: [],
+            gross: 20_000_000,
+            net: 20_000_000 - credit,
+        },
+        fights: [0, 1].map((i) => ({ applied: i === fightIndex, winRate: i === fightIndex ? 0.8 : 0.5 })),
+        attemptsDelta: -1,
+        significant: true,
+    });
+    const rows = () => [row('step', 0, 1_000_000), row('saving', 1, 5_000_000)];
+    const baselineFights = [{ winRate: 0.5 }, { winRate: 0.5 }];
+
+    test('pay for the piece once, the second row adding only what differs', () => {
+        const plan = planWithinBudget(rows(), 1e12, { baselineFights });
+        expect(plan.picks).toHaveLength(2);
+        // 19M + 15M, less the second 20M purchase
+        expect(plan.totalCost).toBe(19_000_000 + 15_000_000 - 20_000_000);
+    });
+
+    test('a budget that fits the one purchase takes both rows', () => {
+        const plan = planWithinBudget(rows(), 19_000_000, { baselineFights });
+        expect(plan.picks).toHaveLength(2);
+    });
+
+    test('pins of both are priced the same way', () => {
+        const plan = planWithinBudget(rows(), 19_000_000, { baselineFights, required: rows().map(candidateKey) });
+        expect(plan.blocked ?? []).toEqual([]);
+        expect(plan.totalCost).toBe(14_000_000);
+    });
 });

@@ -355,7 +355,7 @@ describe('generateLabArmorCandidates', () => {
         });
         const legsOf = (candidates) => candidates.map((c) => c.addedSlots[LEGS]).filter(Boolean);
 
-        test('is offered beside the plain piece, alone and in every pair, at the level held', () => {
+        test('is offered in place of the plain piece, alone and in every pair, at the level held', () => {
             const candidates = generateLabArmorCandidates(rangedLoadout(), withStar(), [copy(LEGS_R, 10)]);
             const stars = legsOf(candidates).filter((piece) => piece.hrid === LEGS_R);
             // Alone, and with each of the two body options
@@ -365,8 +365,18 @@ describe('generateLabArmorCandidates', () => {
                 (c) => Object.keys(c.addedSlots).length === 1 && c.addedSlots[LEGS]?.hrid === LEGS_R
             );
             expect(single.description).toBe('empty → Anchorbound Plate Legs ★ +10');
-            // The plain piece is still offered at the assumed level
-            expect(legsOf(candidates).some((p) => p.hrid === '/items/anchorbound_plate_legs')).toBe(true);
+            // The plain piece at the assumed +7 is worse than the ★ +10 held, so it is not offered at all
+            expect(legsOf(candidates).some((p) => p.hrid === '/items/anchorbound_plate_legs')).toBe(false);
+        });
+
+        test('a held ★ below a plain copy held higher leaves both offered', () => {
+            const candidates = generateLabArmorCandidates(rangedLoadout(), withStar(), [
+                copy(LEGS_R, 5),
+                copy('/items/anchorbound_plate_legs', 12),
+            ]);
+            const legs = legsOf(candidates).map((p) => `${p.hrid}@${p.enhancementLevel}`);
+            expect(legs).toContain(`${LEGS_R}@5`);
+            expect(legs).toContain('/items/anchorbound_plate_legs@12');
         });
 
         test('worn by the character now (another loadout) counts as held', () => {
@@ -650,12 +660,8 @@ describe('elemental weapon swaps', () => {
             .filter(Boolean)
             .map((piece) => `${piece.hrid}@${piece.enhancementLevel}`)
             .sort();
-        expect(weapons).toEqual([
-            '/items/blazing_trident@7',
-            '/items/blazing_trident@7',
-            '/items/blazing_trident_refined@10',
-            '/items/blazing_trident_refined@10',
-        ]);
+        // The held ★ +10 is better than the plain one at +7, which is not offered
+        expect(weapons).toEqual(['/items/blazing_trident_refined@10', '/items/blazing_trident_refined@10']);
     });
 
     test('credits the weapon it replaces', () => {

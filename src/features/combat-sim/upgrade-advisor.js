@@ -35,7 +35,12 @@ import { runSimulation, runLabyrinthSimulation, getMaxWorkers } from './combat-s
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
 import { buildBuffDrinkPools, estimateFoodSimCount, runFoodOptimization } from './food-optimizer.js';
 import { isUnrankedSwap } from './upgrade-fold.js';
-import { generateLabArmorCandidates, getWeaponStyleFamily, labelItemWithLevel } from './lab-armor-candidates.js';
+import {
+    generateLabArmorCandidates,
+    getWeaponStyleFamily,
+    labelItemWithLevel,
+    wornBeatsOffered,
+} from './lab-armor-candidates.js';
 import { buildGuidePlan } from './build-guide.js';
 import {
     ABILITY_ORDER_HRID,
@@ -9227,19 +9232,91 @@ export function heldCopyUses(result) {
 }
 
 /**
- * Whether two rows' lists of copy uses clash anywhere, and the first pair that does.
- * @param {Array<Object>|null} a - From {@link heldCopyUses}
- * @param {Array<Object>|null} b - From {@link heldCopyUses}
- * @param {Function} conflict - The pairwise rule
- * @returns {Array<Object>|null} The clashing pair, or null
+ * Whether a set of copy uses (from {@link heldCopyUses}, across every row of a plan) cannot all stand, counted per
+ * item and level rather than pair by pair, and the uses on the first key that fails.
+ *
+ * Per key: an enhance takes the one copy its ladder picked, so two enhances, or an enhance and a sale, clash; the
+ * sales together need a copy each out of the copies held; and every row that wears a copy (`relies`) needs one
+ * left after the copies the others sell or enhance that it could have used (an enhance of the worn copy does not
+ * take from a row that may only wear a spare). Two copies let two rows each sell one, but not also a third row
+ * wear one for free.
+ *
+ * @param {Array<Object>} uses - Copy uses, each `{key, mode, sold?, copies?, fromEquipped?, withWorn?}`
+ * @returns {{key: string, uses: Array<Object>}|null} The failing key and its uses, or null when all can stand
  */
-function clashingUses(a, b, conflict) {
-    for (const x of a || []) {
-        for (const y of b || []) {
-            if (conflict(x, y)) return [x, y];
+export function copyLedgerClash(uses) {
+    const byKey = new Map();
+    for (const use of uses || []) {
+        if (!use?.key) continue;
+        if (!byKey.has(use.key)) byKey.set(use.key, []);
+        byKey.get(use.key).push(use);
+    }
+    for (const [key, list] of byKey) {
+        const consumes = list.filter((use) => use.mode === 'consumes');
+        const enhances = consumes.filter((use) => !use.sold);
+        const sold = consumes.filter((use) => use.sold);
+        // The uses that cannot stand together, so a refusal names those rows and no others
+        if (enhances.length > 1) return { key, uses: enhances };
+        if (enhances.length && sold.length) return { key, uses: consumes };
+        if (sold.length > Math.max(1, ...sold.map((use) => use.copies || 1))) return { key, uses: sold };
+        for (const use of list) {
+            if (use.mode !== 'relies') continue;
+            const taking = consumes.filter((other) => !other.fromEquipped || use.withWorn === true);
+            if ((use.copies || 1) - taking.length < 1) return { key, uses: [...taking, use] };
         }
     }
     return null;
+}
+
+/**
+ * How a copy-ledger refusal reads, from the uses on the key that failed.
+ * @param {Array<Object>} uses - From {@link copyLedgerClash}
+ * @returns {string}
+ */
+function copyClashWording(uses) {
+    const consumes = uses.filter((use) => use.mode === 'consumes');
+    if (consumes.length && consumes.length === uses.length && consumes.every((use) => use.sold)) {
+        return 'both sell the copy you hold';
+    }
+    if (uses.some((use) => use.sold)) return 'one sells a copy you hold that the other uses';
+    if (consumes.length === uses.length) return 'both enhance the same copy you hold';
+    return 'one uses the copy you hold and the other enhances it';
+}
+
+/**
+ * The purchases a priced row makes, by item and level: each bought line of its breakdown (not a copy already
+ * owned, not a sale given up). Two rows that buy the same piece at the same level, for different loadouts, buy it
+ * once: one piece serves every loadout that wears it.
+ * @param {Object} result - A priced result row
+ * @returns {Map<string, number>} Item@level → price of that line
+ */
+export function rowPurchases(result) {
+    const out = new Map();
+    for (const buy of result?.costDetail?.buys || []) {
+        if (!buy?.hrid || buy.owned || buy.forgone || !(buy.price > 0)) continue;
+        const key = `${buy.hrid}@${Math.max(0, Math.floor(Number(buy.enhancementLevel) || 0))}`;
+        out.set(key, Math.max(out.get(key) || 0, buy.price));
+    }
+    return out;
+}
+
+/**
+ * What a set of plan rows costs together: each row's Cost, less every repeat purchase of a piece another row in
+ * the set already buys (at the cheaper of the two quotes), so a piece that serves two loadouts is paid once.
+ * @param {Array<Object>} rows - Priced result rows
+ * @returns {number}
+ */
+export function planSpend(rows) {
+    let total = 0;
+    const bought = new Map();
+    for (const row of rows || []) {
+        total += row.cost;
+        for (const [key, price] of rowPurchases(row)) {
+            if (bought.has(key)) total -= Math.min(price, bought.get(key));
+            else bought.set(key, price);
+        }
+    }
+    return total;
 }
 
 /**
@@ -9486,9 +9563,14 @@ function planWithinBudgetOnce(
         }
         return displaced;
     };
+    /**
+     * What taking `entry` adds to the spend, with the picks in `gone` given back: the plan's spend with it, less the
+     * spend now. A piece another retained pick already buys is not paid again (see `planSpend`)
+     */
+    const addedSpend = (entry, gone = new Set()) =>
+        planSpend([...picks.filter((pick) => !gone.has(pick)), entry.result]) - planSpend(picks);
     /** Spend after buying `entry`, with whatever it displaces given back */
-    const costWithReplacements = (entry, displaced) =>
-        entry.result.cost - displaced.reduce((sum, i) => sum + picks[i].cost, 0);
+    const costWithReplacements = (entry, displaced) => addedSpend(entry, new Set(displaced.map((i) => picks[i])));
 
     // Coffees of different families do not conflict with each other, but they share the free drink slots: no
     // more additions can be picked together than the bar had free (a single empty slot holds one)
@@ -9503,22 +9585,6 @@ function planWithinBudgetOnce(
     // it or as well as it, and neither is a basket the confirm run can simulate
     const pinnedKeys = new Set();
     const copyUseOfPick = new WeakMap();
-    /**
-     * Whether two rows' copy uses cannot both stand (see `heldCopyUse`). Rows that only equip share any copy. Two
-     * enhances of one key take the same copy. An equip and an enhance clash when the enhanced copy is one the equip
-     * row could use and it has no second copy to fall back on.
-     */
-    const copyUsesConflict = (a, b) => {
-        if (a.key !== b.key) return false;
-        if (a.mode === 'relies' && b.mode === 'relies') return false;
-        // Two sales need a copy each; any other two uses-up take the one copy the ladder picked
-        if (a.mode === 'consumes' && b.mode === 'consumes') {
-            return !(a.sold && b.sold) || Math.min(a.copies || 1, b.copies || 1) < 2;
-        }
-        const [enh, eq] = a.mode === 'consumes' ? [a, b] : [b, a];
-        const usable = !enh.fromEquipped || eq.withWorn === true;
-        return usable && (eq.copies || 1) < 2;
-    };
     const blockedByPin = (entry) => singleLoadout && entry.keys.some((key) => pinnedKeys.has(key));
 
     // The picks already in the basket that cannot be worn with `entry`: they hold a key it needs under another group
@@ -9584,7 +9650,6 @@ function planWithinBudgetOnce(
             taken.add(key);
             pinnedKeys.add(key);
         }
-        spent += entry.result.cost;
         const credited = entry.savings;
         const pick = {
             ...entry.result,
@@ -9594,6 +9659,7 @@ function planWithinBudgetOnce(
             rooms: credited.filter((saving) => saving !== 0).length,
         };
         picks.push(pick);
+        spent = planSpend(picks);
         creditedOf.set(pick, credited);
         if (entry.copyUse) copyUseOfPick.set(pick, entry.copyUse);
         bestBySlot.set(entry.key, next);
@@ -9625,23 +9691,26 @@ function planWithinBudgetOnce(
                 if (!holder) claimedBy.set(key, entry);
             }
         }
-        for (let i = 0; i < pinnedEntries.length; i++) {
-            for (let j = i + 1; j < pinnedEntries.length; j++) {
-                const a = pinnedEntries[i];
-                const b = pinnedEntries[j];
-                const clash = clashingUses(a.copyUse, b.copyUse, copyUsesConflict);
-                if (!clash) continue;
-                const sold = clash.some((use) => use.sold);
-                let how = 'one uses the copy you hold and the other enhances it';
-                if (clash.every((use) => use.sold)) how = 'both sell the copy you hold';
-                else if (sold) how = 'one sells a copy you hold that the other uses';
-                else if (clash.every((use) => use.mode === 'consumes')) how = 'both enhance the same copy you hold';
-                blocked.push({
-                    kind: 'conflict',
-                    ids: [a.id, b.id],
-                    reason: `Pinned "${a.result.candidate.description}" and "${b.result.candidate.description}" cannot be taken together — ${how}.`,
-                });
+        // The held copies are counted across every pin at once, per item and level: two pins can each sell one of
+        // two copies, but not also leave a third pin wearing one for free. Pins join the ledger in order, and the
+        // one that breaks it is named with the earlier pins on that copy
+        const ledger = [];
+        for (const entry of pinnedEntries) {
+            const uses = (entry.copyUse || []).map((use) => ({ ...use, entry }));
+            const clash = copyLedgerClash([...ledger, ...uses]);
+            if (!clash) {
+                ledger.push(...uses);
+                continue;
             }
+            const involved = [...new Set(clash.uses.map((use) => use.entry))];
+            const names = involved.map((pin) => `"${pin.result.candidate.description}"`);
+            const listed =
+                names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and ');
+            blocked.push({
+                kind: 'conflict',
+                ids: involved.map((pin) => pin.id),
+                reason: `Pinned ${listed} cannot be taken together — ${copyClashWording(clash.uses)}.`,
+            });
         }
         for (const [a, b] of conflicting) {
             const shares = (prefix) => a.keys.some((key) => key.startsWith(prefix) && b.keys.includes(key));
@@ -9672,7 +9741,8 @@ function planWithinBudgetOnce(
                 reason: `${pinnedDrinks.length} pinned drinks but only ${drinkRoom} free drink slot${drinkRoom === 1 ? '' : 's'}.`,
             });
         }
-        const pinCost = pinnedEntries.reduce((sum, entry) => sum + entry.result.cost, 0);
+        // A piece two pins buy for different loadouts is paid once
+        const pinCost = planSpend(pinnedEntries.map((entry) => entry.result));
         if (!blocked.length && pinCost > budget) {
             blocked.push({
                 kind: 'over-budget',
@@ -9707,10 +9777,8 @@ function planWithinBudgetOnce(
             ...displacedBy(entry).map((i) => picks[i]),
             ...overlapping(entry).filter((pick) => !pick.pinned),
         ]);
-        return picks.some((pick) => {
-            if (replaced.has(pick)) return false;
-            return Boolean(clashingUses(copyUseOfPick.get(pick), entry.copyUse, copyUsesConflict));
-        });
+        const standing = picks.filter((pick) => !replaced.has(pick)).flatMap((pick) => copyUseOfPick.get(pick) || []);
+        return Boolean(copyLedgerClash([...standing, ...entry.copyUse]));
     };
     const remaining = [...eligible];
     let forced = seedId ? eligible.find((entry) => candidateKey(entry.result) === seedId) || null : null;
@@ -9731,11 +9799,10 @@ function planWithinBudgetOnce(
             const clashing = overlapping(entry);
             if (clashing.some((pick) => pick.pinned)) continue;
             const displacedNow = displacedBy(entry);
-            let cost = costWithReplacements(entry, displacedNow);
+            const cost = addedSpend(entry, new Set([...displacedNow.map((i) => picks[i]), ...clashing]));
             let marginal;
             if (clashing.length) {
                 const gone = new Set([...displacedNow.map((i) => picks[i]), ...clashing]);
-                cost = entry.result.cost - [...gone].reduce((sum, pick) => sum + pick.cost, 0);
                 const kept = picks.filter((pick) => !gone.has(pick)).map(itemOf);
                 marginal =
                     planSavings([...kept, { key: entry.key, savings: entry.savings, pinned: false }]) -
@@ -9785,7 +9852,6 @@ function planWithinBudgetOnce(
         );
         for (const i of removeAt) {
             const older = picks[i];
-            spent -= older.cost;
             picks.splice(i, 1);
             skipped.push({
                 result: older,
@@ -9794,7 +9860,6 @@ function planWithinBudgetOnce(
                     : 'a later pick that cannot be worn with it earns more',
             });
         }
-        spent += entry.result.cost;
         const credited = entry.savings;
         const pick = {
             ...entry.result,
@@ -9802,6 +9867,7 @@ function planWithinBudgetOnce(
             rooms: credited.filter((saving) => saving > 0).length,
         };
         picks.push(pick);
+        spent = planSpend(picks);
         creditedOf.set(pick, credited);
         if (entry.copyUse) copyUseOfPick.set(pick, entry.copyUse);
 
@@ -11659,6 +11725,12 @@ export function candidateAppliesToDTO(candidate, dto, gameData = null) {
         // the same problem generates its own, so nothing is lost by being strict.
         const weapon = candidate.labArmorWeapon;
         if (weapon && (equipment[weapon.slot]?.hrid || null) !== weapon.hrid) return false;
+        // Never trades a better copy this loadout wears (its ★, or the item at a higher level) for a worse one
+        if (
+            Object.entries(candidate.addedSlots || {}).some(([slot, piece]) => wornBeatsOffered(equipment[slot], piece))
+        ) {
+            return false;
+        }
         return !Object.entries(candidate.addedSlots || {}).every(
             ([slot, piece]) =>
                 equipment[slot]?.hrid === piece.hrid &&
