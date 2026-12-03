@@ -70,6 +70,26 @@ function partyMemberName(dto, playerInfo) {
 }
 
 /**
+ * The skilling pieces one player wears in combat slots, by name.
+ * @param {Object} dto - Player DTO (`equipment` keyed by slot)
+ * @param {Object} [itemDetailMap] - Game data
+ * @returns {Array<string>} Item names; empty when every combat slot holds combat gear
+ */
+export function skillingGearPieces(dto, itemDetailMap = {}) {
+    const pieces = [];
+    for (const [slot, worn] of Object.entries(dto?.equipment || {})) {
+        // Tool slots have no combat equivalent — a Holy Alembic is always
+        // equipped and never displacing combat gear, so it is not a mistake
+        if (String(slot).endsWith('_tool')) continue;
+        if (!worn?.hrid) continue;
+        const detail = itemDetailMap[worn.hrid];
+        if (!isSkillingGearItem(detail)) continue;
+        pieces.push(detail.name || worn.hrid.split('/').pop());
+    }
+    return pieces;
+}
+
+/**
  * Party members wearing gear that does nothing in combat.
  *
  * One warning per offending member, naming every piece at once — five separate
@@ -83,16 +103,7 @@ function partyMemberName(dto, playerInfo) {
 export function skillingGearWarnings(playerDTOs, playerInfo, itemDetailMap = {}) {
     const warnings = [];
     for (const dto of playerDTOs || []) {
-        const pieces = [];
-        for (const [slot, worn] of Object.entries(dto?.equipment || {})) {
-            // Tool slots have no combat equivalent — a Holy Alembic is always
-            // equipped and never displacing combat gear, so it is not a mistake
-            if (String(slot).endsWith('_tool')) continue;
-            if (!worn?.hrid) continue;
-            const detail = itemDetailMap[worn.hrid];
-            if (!isSkillingGearItem(detail)) continue;
-            pieces.push(detail.name || worn.hrid.split('/').pop());
-        }
+        const pieces = skillingGearPieces(dto, itemDetailMap);
         if (pieces.length > 0) {
             warnings.push(`${partyMemberName(dto, playerInfo)} has skilling gear equipped: ${pieces.join(', ')}`);
         }
