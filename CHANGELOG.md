@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Weekly idle tally for guild members
+
+Under Idle members on the guild Overview, a "This week" list shows how often each member was idle when a guild page loaded, as in "idle in 5 of 12 checks", with when they were last seen idle. The game only reports members' activity at load, so it counts snapshots, not hours.
+
 ### Expired reservations and listing deletions stop asking for a reload
 
 Inventory reservations and market listing deletions that had expired on this device no longer come back from your own sync backup, so a sync pull with one device stops combining them and asking you to reload every cycle.
