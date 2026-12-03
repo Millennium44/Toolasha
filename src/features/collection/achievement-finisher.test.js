@@ -855,12 +855,12 @@ describe('hints on the game achievement cards', () => {
         expect(lineOf('Collector')).toBeNull();
     });
 
-    test('the Toolasha hints checkbox sits beside Show Incomplete Only and flips the setting', () => {
+    test('the Toollennium hints checkbox sits beside Show Incomplete Only and flips the setting', () => {
         const { controls } = achievementsTab();
         finisher.initialize();
         const box = toggle();
         expect(box.previousElementSibling).toBe(controls.firstElementChild);
-        expect(box.textContent).toBe('Toolasha hints');
+        expect(box.textContent).toBe('Toollennium hints');
         expect(box.querySelector('.Mui-checked')).not.toBeNull();
 
         box.querySelector('label').click();

@@ -1838,7 +1838,7 @@ describe('two devices writing at the same moment', () => {
         // format's says what to do about it
         const held = warn.mock.calls.filter(([line]) => String(line).includes('Automatic pushes are held'));
         expect(held).toHaveLength(1);
-        if (JSON.parse(theirs).formatVersion !== 1) expect(held[0][1].message).toContain('Update Toolasha');
+        if (JSON.parse(theirs).formatVersion !== 1) expect(held[0][1].message).toContain('Update Toollennium');
         // A's interval pull stands down on its unsent sample rather than applying it
         a.latches = 0;
         expect((await as(a, auto.pull)).reason).toBe('conflict');

@@ -1019,7 +1019,7 @@ class PFormancePanel {
                 `received — ${hourly.pageRequestCalls}/h`,
             ...snap.pageRequestsByHost.map((row) => hostLine(row)),
             `Since this page loaded (${formatSpan(snap.uptimeMs)}); /h extrapolates the last ` +
-                `${formatSpan(snap.rateWindowMs)}. Counts Toolasha's own calls only.`,
+                `${formatSpan(snap.rateWindowMs)}. Counts Toollennium's own calls only.`,
         ];
         return this._createTextSection('Tampermonkey traffic', lines, 'trafficSectionCollapsed');
     }
@@ -1217,7 +1217,7 @@ class PFormancePanel {
             `in the last ${(now.windowMs / 1000).toFixed(1)}s — ` +
             `session ${session.unattributedStalls}/${session.stalls} stalls, ${session.unattributedMs}ms ` +
             `(${session.partlyOursStalls} partly ours). ` +
-            'Means only that no measured Toolasha span overlapped: the game, other extensions, ' +
+            'Means only that no measured Toollennium span overlapped: the game, other extensions, ' +
             'GC and our own un-instrumented code are indistinguishable here.';
         Object.assign(line.style, {
             padding: '2px 6px 6px',

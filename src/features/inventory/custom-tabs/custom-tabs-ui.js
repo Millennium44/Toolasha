@@ -127,7 +127,7 @@ export const PANEL_CSS = `
    TabsComponent (flattened by the direct-child rule above) whose panels hold
    the category wrappers. Flatten the panel chain down to the grids; hidden
    panels keep the game's display:none, and the tab row is hidden because the
-   Toolasha view always shows the whole inventory. None of these selectors
+   Toollennium view always shows the whole inventory. None of these selectors
    match inside the pre-patch DOM. */
 .toolasha-ct-active [class*="TabsComponent_tabPanelsContainer"],
 .toolasha-ct-active [class*="TabPanel_tabPanel"]:not([class*="TabPanel_hidden"]),
@@ -138,7 +138,7 @@ export const PANEL_CSS = `
 .toolasha-ct-active [class*="TabsComponent_tabsContainer"]:not([data-mwi-toolasha-inv-strip]) {
     display: none !important;
 }
-/* ...unless the Toolasha tab lives in it: then it is how the player leaves the view,
+/* ...unless the Toollennium tab lives in it: then it is how the player leaves the view,
    so it stays, as a full-width row above the layout. The selection indicator would sit
    under the game's (visually cleared) tab, not ours. */
 .toolasha-ct-active [data-mwi-toolasha-inv-strip] {
@@ -173,7 +173,7 @@ export const PANEL_CSS = `
     display: flex !important;
 }
 
-/* ---------- Top bar (injected into Inventory_items, Toolasha tab only) ---------- */
+/* ---------- Top bar (injected into Inventory_items, Toollennium tab only) ---------- */
 .toolasha-ct-topbar {
     display: flex;
     align-items: center;
@@ -678,7 +678,7 @@ export function tabValueTooltip(valueKey, tileCount) {
     const priceWord = valueKey.replace(/Value$/, '');
     return (
         `Total ${priceWord} value of the ${tileCount} item${tileCount === 1 ? '' : 's'} shown in this tab, ` +
-        `from Toolasha's inventory badges.`
+        `from Toollennium's inventory badges.`
     );
 }
 
@@ -1176,7 +1176,7 @@ export default class CustomTabsUI {
                 'toolasha-inv-tab ' + (existingTab ? existingTab.className.replace(/Mui-selected/g, '') : '');
             btn.setAttribute('role', 'tab');
             btn.setAttribute('type', 'button');
-            btn.textContent = 'Toolasha';
+            btn.textContent = 'Toollennium';
             btn.style.minWidth = 'auto';
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -1740,7 +1740,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             this._removeStripTab();
             this._tryInjectTabButton();
         } catch (error) {
-            console.error('[CustomTabs] Moving the Toolasha tab failed:', error);
+            console.error('[CustomTabs] Moving the Toollennium tab failed:', error);
         }
     }
 
@@ -1771,8 +1771,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         btn.setAttribute(STRIP_TAB_ATTR, 'true');
         btn.setAttribute('role', 'tab');
         btn.setAttribute('type', 'button');
-        btn.setAttribute('title', 'Toolasha');
-        btn.setAttribute('aria-label', 'Toolasha');
+        btn.setAttribute('title', 'Toollennium');
+        btn.setAttribute('aria-label', 'Toollennium');
 
         // A count or label copied from the model would be the model's
         const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT);

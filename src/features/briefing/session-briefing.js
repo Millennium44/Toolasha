@@ -798,7 +798,7 @@ function buildSection(lines, diff) {
         const age = formatRelativeTime(Math.max(0, Date.now() - diff.at));
         drawBlock(
             section,
-            `Toolasha · Since you were away (${age})`,
+            `Toollennium · Since you were away (${age})`,
             ROW_COLORS.gold,
             diff.lines,
             // Two instants cannot see a round trip, and the section must not be
@@ -808,7 +808,7 @@ function buildSection(lines, diff) {
     }
 
     if (lines.length) {
-        drawBlock(section, hasDiff ? 'Needs you now' : 'Toolasha · Needs you now', ROW_COLORS.accent, lines);
+        drawBlock(section, hasDiff ? 'Needs you now' : 'Toollennium · Needs you now', ROW_COLORS.accent, lines);
     }
 
     return section;

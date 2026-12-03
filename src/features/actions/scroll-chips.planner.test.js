@@ -221,7 +221,7 @@ describe('scroll chips: wording', () => {
     test('the hover says the figures are simulated and the scroll is not activated', () => {
         const title = chip(build().element, GOURMET).title;
 
-        expect(title).toMatch(/only changes Toolasha's figures/);
+        expect(title).toMatch(/only changes Toollennium's figures/);
         expect(title).toMatch(/not activated/);
         expect(title).toMatch(/Duration and Outputs do not change/);
     });

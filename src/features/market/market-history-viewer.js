@@ -1467,7 +1467,7 @@ class MarketHistoryViewer {
                     dateCell.title =
                         dateValue == null
                             ? 'No fill recorded in your Trade Ledger for this listing'
-                            : 'When Toolasha last observed a fill for this listing';
+                            : 'When Toollennium last observed a fill for this listing';
                 }
                 dateCell.style.padding = '4px 10px';
                 row.appendChild(dateCell);
@@ -2487,7 +2487,7 @@ class MarketHistoryViewer {
             const help = document.createElement('p');
             help.style.cssText = `color: ${GAME_COLORS.textDim}; font-size: 12px; max-width: 250px;`;
             help.textContent =
-                'Dates come from your Trade Ledger. A date is when Toolasha saw the last fill, including a partial fill. ' +
+                'Dates come from your Trade Ledger. A date is when Toollennium saw the last fill, including a partial fill. ' +
                 'Older or unrecorded fills may have no date.';
             popup.appendChild(help);
         }

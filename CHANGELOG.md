@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### The script is now called Toollennium
+
+The fork's name in your script manager, on GreasyFork and across its panels and notices is now Toollennium (Toolasha fork). Your settings, saved data and sync carry over untouched, and the script keeps updating in place.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills

@@ -3393,7 +3393,7 @@ class LabyrinthRoomLogs {
         const actions = Math.max(0, Math.floor(Number(session.actionCount) || 0));
         const forecast = session.forecast || {};
         if (Number.isFinite(forecast.successChance)) {
-            lines.push(`Toolasha's formula predicted a ${pct(forecast.successChance)} success rate`);
+            lines.push(`Toollennium's formula predicted a ${pct(forecast.successChance)} success rate`);
         }
         if (Number.isFinite(session.successRate)) {
             lines.push(`The server says the rate is ${pct(session.successRate)}`);
@@ -4196,7 +4196,7 @@ class LabyrinthRoomLogs {
             const { predicted, server, observed, pooled, rooms, low, high, formulaOff } = row.rates.success;
             const band = low === null ? '' : ` (${pct(low, 0)}–${pct(high, 0)})`;
             lines.push(
-                `Success rate — Toolasha's formula says ${pct(predicted, 1)}, the server says ${pct(server, 1)}, ` +
+                `Success rate — Toollennium's formula says ${pct(predicted, 1)}, the server says ${pct(server, 1)}, ` +
                     (rooms
                         ? `and the mean across ${rooms} room(s) was ${pct(observed, 1)}${band}`
                         : `and ${pct(observed, 1)} of ${row.measured.actions} actions succeeded${band}`)

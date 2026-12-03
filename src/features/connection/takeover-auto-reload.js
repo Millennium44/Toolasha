@@ -317,14 +317,14 @@ class TakeoverAutoReload {
         const record = this._readRecord(this.episode.disconnectedAt);
         if (!record) {
             this._endWithOffer(
-                'This character was opened from another device or window. Toolasha cannot keep count of its ' +
+                'This character was opened from another device or window. Toollennium cannot keep count of its ' +
                     'reloads in this tab, so it will not reload by itself. Reload when you are ready.'
             );
             return;
         }
         if (record.count >= MAX_AUTO_RELOADS) {
             this._endWithOffer(
-                `This character was opened from another device or window again. Toolasha has already reloaded ` +
+                `This character was opened from another device or window again. Toollennium has already reloaded ` +
                     `this tab ${MAX_AUTO_RELOADS} times in a row and it was taken back each time — another tab may ` +
                     `be doing the same — so it has stopped reloading by itself here.`
             );
@@ -364,7 +364,7 @@ class TakeoverAutoReload {
         // oldest past four, which removes the countdown without a Cancel
         if (!this.toast?.element?.isConnected) {
             this._endWithOffer(
-                'This character was opened from another device or window. Toolasha did not reload by itself ' +
+                'This character was opened from another device or window. Toollennium did not reload by itself ' +
                     'because its notice was no longer showing. Reload when you are ready.'
             );
             return;
@@ -372,7 +372,7 @@ class TakeoverAutoReload {
 
         if (this.episode.lastInteractionAt > 0) {
             this._endWithOffer(
-                'This character was opened from another device or window. Toolasha did not reload by itself ' +
+                'This character was opened from another device or window. Toollennium did not reload by itself ' +
                     'because you were using the page. Reload when you are ready.'
             );
             return;
@@ -381,7 +381,7 @@ class TakeoverAutoReload {
         const record = this._readRecord(this.episode.disconnectedAt);
         if (!record || record.count >= MAX_AUTO_RELOADS || !this._writeRecord(record.count + 1)) {
             this._endWithOffer(
-                'This character was opened from another device or window. Toolasha could not safely reload by ' +
+                'This character was opened from another device or window. Toollennium could not safely reload by ' +
                     'itself. Reload when you are ready.'
             );
             return;
@@ -417,7 +417,7 @@ class TakeoverAutoReload {
         const wording = () => {
             const minutesLeft = Math.max(1, Math.round((fireAt - Date.now()) / 60000));
             return (
-                `This character was opened from another device or window. Toolasha will reload this tab at ` +
+                `This character was opened from another device or window. Toollennium will reload this tab at ` +
                 `${formatClock(fireAt)} (in about ${minutesLeft} min) to take it back, unless you use the page first.`
             );
         };

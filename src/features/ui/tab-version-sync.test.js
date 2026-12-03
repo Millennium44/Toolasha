@@ -196,7 +196,7 @@ describe('endings', () => {
         await settle();
         expect(reload).not.toHaveBeenCalled();
         expect(state.toasts).toHaveLength(1);
-        expect(state.toasts[0].message).toBe('A newer Toolasha version loaded in another tab');
+        expect(state.toasts[0].message).toBe('A newer Toollennium version loaded in another tab');
         expect(state.toasts[0].options.action.label).toBe('Reload');
         setVisibility('hidden');
         await vi.advanceTimersByTimeAsync(HIDDEN_RELOAD_DELAY_MS - 1000);

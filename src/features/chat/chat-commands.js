@@ -79,7 +79,7 @@ export function collectShrineDebug() {
  * @returns {string} Printable report
  */
 export function formatShrineReport(report) {
-    const lines = ['Toolasha /shrines'];
+    const lines = ['Toollennium /shrines'];
 
     if (!report?.hasData) {
         lines.push('no data yet — open the guild page');

@@ -561,7 +561,7 @@ class TalismanRerollAdvisor {
         panel.style.cssText =
             'margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,0.2);border-radius:6px;font-size:13px';
         const title = document.createElement('div');
-        title.textContent = 'Reroll advisor (Toolasha, test server)';
+        title.textContent = 'Reroll advisor (Toollennium, test server)';
         title.style.fontWeight = 'bold';
         panel.appendChild(title);
 

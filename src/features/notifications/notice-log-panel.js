@@ -284,7 +284,7 @@ noticePanel.show = (options) => {
 registerCommand({
     name: 'Notices',
     row: 'noticeLog',
-    hint: 'Everything Toolasha has told you, and what is unread',
+    hint: 'Everything Toollennium has told you, and what is unread',
     run: () => noticePanel.toggle(),
 });
 

@@ -135,6 +135,6 @@ export function describeIronCowCopy(count, unknown = []) {
     const names = unknown.map(characterLabel).join(', ');
     return (
         `${copied}\n\n${unknown.length} character${unknown.length === 1 ? "'s" : "s'"} game mode is unknown ` +
-        `(${names}) — log in on each one once and Toolasha will record it.`
+        `(${names}) — log in on each one once and Toollennium will record it.`
     );
 }

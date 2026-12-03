@@ -55,10 +55,10 @@ const INSTANCE_ID = `${Date.now().toString(36)}-${Math.random().toString(36).sli
 
 /** What the user is told, once, when either signal fires */
 export const DUAL_INSTALL_MESSAGE =
-    'Two copies of Toolasha are running on this page. They share the same database, ' +
+    'Two copies of Toollennium are running on this page. They share the same database, ' +
     'so each one overwrites the other’s settings and custom tabs — this is how settings ' +
     'get reset and tabs disappear. Open your userscript manager and keep exactly one ' +
-    'Toolasha enabled, then reload.';
+    'Toollennium enabled, then reload.';
 
 /** The namespace object both the bundles and any other copy would use */
 function namespace() {
@@ -80,7 +80,7 @@ export function claimPage() {
     const taken = Boolean(existing && existing.id && existing.id !== INSTANCE_ID);
     ns[INSTANCE_KEY] = { id: INSTANCE_ID, at: Date.now() };
     if (taken) {
-        console.warn('[DualInstall] Another Toolasha instance had already claimed this page:', existing);
+        console.warn('[DualInstall] Another Toollennium instance had already claimed this page:', existing);
     }
     return taken;
 }
@@ -139,7 +139,7 @@ export async function checkSettingsFingerprint(characterKey, storedIds, version,
     if (missing.length > 0) {
         console.warn(
             `[DualInstall] ${missing.length} setting(s) vanished from the stored map between loads of the same ` +
-                'build — another Toolasha shares this storage and rewrote it:',
+                'build — another Toollennium shares this storage and rewrote it:',
             missing
         );
     }
@@ -170,7 +170,7 @@ const MWI_TOOLS_DOM_FALLBACK_ID = 'mwitools-mobile-viewport-style';
 /** What the user is told when MWITools is detected sharing the page */
 export const MWI_TOOLS_MESSAGE =
     'MWITools is also running on this page. Its task sorting, market filters, DPS panel, net worth ' +
-    'tracking, and item tooltips overlap with Toolasha’s own — expect duplicate panels, duplicate ' +
+    'tracking, and item tooltips overlap with Toollennium’s own — expect duplicate panels, duplicate ' +
     'listeners, and numbers computed twice. Keep only one of the two enabled in your userscript manager.';
 
 /**

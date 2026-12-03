@@ -219,7 +219,7 @@ const QUEUE_EDIT_MENU_CSS = `
     box-sizing: border-box;
 }
 /* A native queue row combines its drag handle, text column and delete button in one flex line.
-   Toolasha's extra time/profit text can make that line wider than the popup unless the row may
+   Toollennium's extra time/profit text can make that line wider than the popup unless the row may
    wrap and the text column may shrink. Keep the trailing delete control inside the visible menu. */
 .${QUEUE_EDIT_MENU_MARKER_CLASS} [class*="QueuedActions_action__"] {
     flex-wrap: wrap;

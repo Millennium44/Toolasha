@@ -101,7 +101,7 @@ export function injectLoadoutSimButtons(root = document) {
         button.type = 'button';
         button.className = LOADOUT_SIM_BUTTON_CLASS;
         button.textContent = 'Open in sim';
-        button.title = "Load this loadout into Toolasha's combat sim";
+        button.title = "Load this loadout into Toollennium's combat sim";
         button.style.cssText =
             'margin-left:8px; padding:2px 8px; border-radius:4px; border:none; cursor:pointer; font-size:12px; ' +
             'color:#fff; background:linear-gradient(135deg, #3a7bd5, #5f3dc4); font-family:inherit;';

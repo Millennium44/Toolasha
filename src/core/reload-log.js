@@ -371,9 +371,9 @@ function isoTime(ms) {
  */
 export function formatReloadLog(entries) {
     const list = Array.isArray(entries) ? entries : [];
-    if (list.length === 0) return 'Toolasha reload log: no reload prompts recorded.';
+    if (list.length === 0) return 'Toollennium reload log: no reload prompts recorded.';
 
-    const lines = [`Toolasha reload log: ${list.length} prompt${list.length === 1 ? '' : 's'}`];
+    const lines = [`Toollennium reload log: ${list.length} prompt${list.length === 1 ? '' : 's'}`];
     lines.push('Contains record labels, counts and times only, no saved values.');
 
     lines.push('', 'By source:');

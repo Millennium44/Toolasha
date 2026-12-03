@@ -110,7 +110,7 @@ class UpdateCheck {
         const introduced = await storage.getJSON(INTRO_KEY, STORE_NAME, false);
         if (introduced) return;
         await storage.setJSON(INTRO_KEY, true, STORE_NAME);
-        showToast('Toolasha can tell you when a new release is out (off by default). Click to see the setting.', {
+        showToast('Toollennium can tell you when a new release is out (off by default). Click to see the setting.', {
             kind: 'info',
             duration: 15 * 1000,
             action: {
@@ -160,7 +160,7 @@ class UpdateCheck {
     _notify(latest, current) {
         if (this.notifiedVersion === latest) return;
         this.notifiedVersion = latest;
-        showToast(`Toolasha v${latest} is out (you have v${current}). Click to open GreasyFork.`, {
+        showToast(`Toollennium v${latest} is out (you have v${current}). Click to open GreasyFork.`, {
             kind: 'info',
             duration: 15 * 1000,
             action: {

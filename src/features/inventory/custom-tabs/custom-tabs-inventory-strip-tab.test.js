@@ -381,7 +381,7 @@ afterEach(() => {
 });
 
 describe('inventory with its own tab strip', () => {
-    test('the Toolasha tab goes first, before All Items, modelled on a native tab', async () => {
+    test('the Toollennium tab goes first, before All Items, modelled on a native tab', async () => {
         const { characterTabList, characterScroller, contentContainer, inventoryPanel } = buildCharacterPanel();
         const fixture = buildNewInventory(inventoryPanel, CATEGORY_ICONS, 'item_category_food');
         ui = await startUI();
@@ -389,7 +389,7 @@ describe('inventory with its own tab strip', () => {
         expect(fixture.order()).toEqual(['toolasha', ...CATEGORY_ICONS]);
         const tab = fixture.tabList.querySelector(STRIP_TAB);
         expect(tab.getAttribute('role')).toBe('tab');
-        expect(tab.getAttribute('title')).toBe('Toolasha');
+        expect(tab.getAttribute('title')).toBe('Toollennium');
         expect(tab.classList.contains('MuiTab-root')).toBe(true);
         expect(tab.classList.contains('TabsComponent_tab__t')).toBe(true);
         expect(tab.classList.contains('Mui-selected')).toBe(false);
@@ -601,7 +601,7 @@ describe('inventory with its own tab strip', () => {
         expect(ui._isActive).toBe(true);
     });
 
-    test('"Toolasha tab by default" opens the inventory on our tab and hides nothing', async () => {
+    test('"Toollennium tab by default" opens the inventory on our tab and hides nothing', async () => {
         game.settings.inventoryTabs_defaultTab = true;
         const { characterTabList, contentContainer, inventoryPanel } = buildCharacterPanel();
         const fixture = buildNewInventory(inventoryPanel, CATEGORY_ICONS, 'item_category_currency');
@@ -925,7 +925,7 @@ describe('inventory behind another character panel tab', () => {
     }
     const DETACHED = 'CustomTabs_detachedRestore:TabsComponent_tabsContainer';
 
-    test('the default setting leaves the character panel alone and the inventory opens on Toolasha', async () => {
+    test('the default setting leaves the character panel alone and the inventory opens on Toollennium', async () => {
         // The setting means: whenever the inventory is shown, it shows the Toolasha view. It
         // never switches the character panel away from what the player has open.
         game.settings.inventoryTabs_defaultTab = true;
@@ -1154,7 +1154,7 @@ describe('inventory behind another character panel tab', () => {
         expect(byLabel('Equipment').classList.contains('Mui-selected')).toBe(true);
         // The default still replaces Inventory with our tab, which opens the view when clicked
         expect(byLabel('Inventory').style.display).toBe('none');
-        byLabel('Toolasha').click();
+        byLabel('Toollennium').click();
         await flush();
         expect(ui._isActive).toBe(true);
     });
@@ -1187,7 +1187,7 @@ describe('inventory behind another character panel tab', () => {
     });
 });
 
-describe('"Toolasha tab in the inventory\'s icon row" setting', () => {
+describe('"Toollennium tab in the inventory\'s icon row" setting', () => {
     test('off: the character-panel button on the new layout, and the view still forces All', async () => {
         game.settings.inventoryTabs_iconRowTab = false;
         const { characterTabList, inventoryPanel } = buildCharacterPanel();
@@ -1196,7 +1196,7 @@ describe('"Toolasha tab in the inventory\'s icon row" setting', () => {
 
         expect(document.querySelector(STRIP_TAB)).toBeNull();
         const tabs = [...characterTabList.querySelectorAll('[role="tab"]')];
-        expect(tabs.map((t) => t.textContent)).toEqual(['Inventory', 'Toolasha', 'Equipment']);
+        expect(tabs.map((t) => t.textContent)).toEqual(['Inventory', 'Toollennium', 'Equipment']);
 
         tabs[1].click();
         await flush();
@@ -1280,7 +1280,7 @@ describe('pre-patch layout (no native strip)', () => {
         ui = await startUI();
 
         const tabs = [...characterTabList.querySelectorAll('[role="tab"]')];
-        expect(tabs.map((t) => t.textContent)).toEqual(['Inventory', 'Toolasha', 'Equipment']);
+        expect(tabs.map((t) => t.textContent)).toEqual(['Inventory', 'Toollennium', 'Equipment']);
         expect(tabs[1].classList.contains('toolasha-inv-tab')).toBe(true);
         expect(tabs[1].hasAttribute('data-mwi-toolasha-inv-tab')).toBe(false);
         expect(characterScroller.style.overflow).toBe('auto');
@@ -1299,7 +1299,7 @@ describe('pre-patch layout (no native strip)', () => {
         expect(tabs[2].classList.contains('Mui-selected')).toBe(true);
     });
 
-    test('"Toolasha tab by default" still hides the Inventory tab and opens the view', async () => {
+    test('"Toollennium tab by default" still hides the Inventory tab and opens the view', async () => {
         game.settings.inventoryTabs_defaultTab = true;
         const { characterTabList, inventoryPanel } = buildCharacterPanel();
         const { inv } = buildOldInventory(inventoryPanel);

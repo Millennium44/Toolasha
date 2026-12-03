@@ -78,7 +78,7 @@ const status = () => ({
 
 /** Checks that all pass */
 const cleanChecks = () => ({
-    health: async () => 'Toolasha health report\nnone',
+    health: async () => 'Toollennium health report\nnone',
     canary: () => [],
     schema: () => [],
     selectorAudit: () => ({ classes: 900, checked: 60, broken: [], unchecked: ['EXTRA_TAB'] }),
@@ -86,7 +86,7 @@ const cleanChecks = () => ({
 
 /** Checks that find trouble */
 const brokenChecks = () => ({
-    health: async () => 'Toolasha health report\n- Net Worth [networth]: Health check returned false',
+    health: async () => 'Toollennium health report\n- Net Worth [networth]: Health check returned false',
     canary: () => [{ key: 'canaryHeaderTotalLevel', name: 'Header (total level)', reason: 'selector missing' }],
     schema: () => [{ key: 'schemaItemDetailMap', name: 'itemDetailMap', reason: 'data shape changed' }],
     selectorAudit: () => ({
@@ -142,7 +142,7 @@ describe('opening the section', () => {
         expect(element.querySelector('.toolasha-diagnostics-status')).toBeNull();
         element.querySelector('.toolasha-settings-group-header').click();
         expect(element.classList.contains('collapsed')).toBe(false);
-        expect(text()).toContain('Toolasha 3.19.0 (build 2026-08-22 11:00:00)');
+        expect(text()).toContain('Toollennium 3.19.0 (build 2026-08-22 11:00:00)');
         expect(text()).toContain('live server');
         expect(text()).toContain('Tester');
         expect(text()).toContain('features 40/52 enabled');
@@ -177,7 +177,9 @@ describe('running the checks', () => {
         element.querySelector('.toolasha-diagnostics-run').click();
         await settle();
         expect(text()).toContain('All clear');
-        expect(element.querySelector('.toolasha-diagnostics-health').textContent).toContain('Toolasha health report');
+        expect(element.querySelector('.toolasha-diagnostics-health').textContent).toContain(
+            'Toollennium health report'
+        );
         expect(text()).toContain('60 selectors checked against 900 game classes');
         expect(text()).toContain('Unchecked');
         expect(text()).toContain('EXTRA_TAB');
@@ -210,7 +212,7 @@ describe('running the checks', () => {
         expect(text()).toContain('Problems found');
         expect(text()).toContain('Checks that could not run');
         expect(text()).toContain('selectorAudit: no stylesheets');
-        expect(text()).toContain('Toolasha health report');
+        expect(text()).toContain('Toollennium health report');
     });
 });
 
@@ -281,12 +283,12 @@ describe('the report', () => {
         await settle();
         element.querySelector('.toolasha-diagnostics-copy').click();
         await settle();
-        expect(copied).toContain('Toolasha diagnostics');
+        expect(copied).toContain('Toollennium diagnostics');
         expect(copied).toContain(statusLine(status(), 1));
         expect(copied).toContain('Checks: problems found');
         expect(copied).toContain('Header (total level)');
         expect(copied).toContain('TOTAL_LEVEL');
-        expect(copied).toContain('Toolasha health report');
+        expect(copied).toContain('Toollennium health report');
         expect(copied).toContain('Captured errors (1 of 1, newest first)');
         expect(copied).toContain('console ×2: [Tasks] oops');
         expect(copied).toContain('(1m ago)');

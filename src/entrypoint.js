@@ -87,7 +87,7 @@ function githubOutageLine(indicator, description) {
         return (
             '<b>GitHub is reporting an incident right now</b>' +
             (description ? ` (${description})` : '') +
-            ' — it may be preventing Toolasha’s code bundles from loading. Refresh once services recover.'
+            ' — it may be preventing Toollennium’s code bundles from loading. Refresh once services recover.'
         );
     }
     return (
@@ -102,7 +102,7 @@ function githubOutageLine(indicator, description) {
  * @param {string[]} missing - The library globals that did not load
  */
 function reportLibraryLoadFailure(missing) {
-    const heading = '<div style="font-weight:600; margin-bottom:4px;">Toolasha didn’t load</div>';
+    const heading = '<div style="font-weight:600; margin-bottom:4px;">Toollennium didn’t load</div>';
     const link = '<a href="https://www.githubstatus.com" target="_blank" style="color:#ffb3b3;">githubstatus.com</a>';
     showLoadErrorBanner(
         heading +
@@ -144,7 +144,7 @@ const missingLibs = missingLibraries(toolashaNamespace);
 if (missingLibs.length) {
     reportLibraryLoadFailure(missingLibs);
     throw new Error(
-        `Toolasha libraries failed to load (${missingLibs.join(', ')}). See the on-page notice and refresh shortly.`
+        `Toollennium libraries failed to load (${missingLibs.join(', ')}). See the on-page notice and refresh shortly.`
     );
 }
 
@@ -3709,7 +3709,7 @@ if (combatSimulatorSite === 'metz') {
                 // that said so — and a script that silently did not start is
                 // indistinguishable from one that was never installed
                 console.error('[Toolasha] Feature initialization failed:', error);
-                showToast(`Toolasha failed to start: ${error.message}`, {
+                showToast(`Toollennium failed to start: ${error.message}`, {
                     kind: 'error',
                     duration: 0,
                     action: {
@@ -3718,7 +3718,7 @@ if (combatSimulatorSite === 'metz') {
                             UI.healthStatus.showHealthStatus([
                                 {
                                     key: 'startup',
-                                    name: 'Toolasha startup',
+                                    name: 'Toollennium startup',
                                     reason: error.message || String(error),
                                 },
                             ]),

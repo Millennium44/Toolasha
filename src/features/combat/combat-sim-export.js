@@ -113,7 +113,7 @@ export function checkBridgeStamp(key, label, { enforceOwner, expectedCharacterId
     }
 
     if (!meta || typeof meta !== 'object' || !meta.characterId) {
-        const issue = `${label} has a corrupt ownership stamp — re-focus the game tab so Toolasha can refresh it.`;
+        const issue = `${label} has a corrupt ownership stamp — re-focus the game tab so Toollennium can refresh it.`;
         console.warn(`[Combat Sim Export] ${issue}`);
         if (!enforceOwner) return true;
         lastBridgeIssue = issue;

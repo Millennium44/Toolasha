@@ -362,12 +362,12 @@ class TabVersionSync {
         if (!this.initialized || getMode() === 'off' || this.noticed.has(id)) return;
         if (document.visibilityState === 'hidden') return; // shown when the tab is next seen
         this.noticed.add(id); // dismissed or not, this version does not nag again
-        const message = 'A newer Toolasha version loaded in another tab';
+        const message = 'A newer Toollennium version loaded in another tab';
         const logEntry = recordReloadPrompt({
             source: 'tab-version',
             kind: 'newer-build',
             message,
-            records: [`Toolasha version ${id}`],
+            records: [`Toollennium version ${id}`],
             characterId: dataManager.getCurrentCharacterId?.() ?? null,
         });
         this.toast = showToast(message, {

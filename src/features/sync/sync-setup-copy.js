@@ -80,7 +80,7 @@ export async function copySyncSetupToOtherCharacters() {
         if (copied.length === 0) {
             const message = skipped.length
                 ? `No other character has settings saved yet (${skipped.map((c) => c.name).join(', ')}). ` +
-                  'Open Toolasha on it once, then copy again.'
+                  'Open Toollennium on it once, then copy again.'
                 : 'No other characters found on this device.';
             showToast(message, { kind: 'warn' });
             return { ok: false, copied: 0, skipped: skipped.map((c) => c.name), message };

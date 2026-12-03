@@ -487,7 +487,7 @@ export const CARD_SELECTOR = '[class*="Achievement_achievement__"]';
 const CHECKBOX_CONTROL_SELECTOR = '[class*="AchievementsPanel_checkboxControl"]';
 const LINE_CLASS = `${PANEL_CLASS}-line`;
 const TOGGLE_CLASS = `${PANEL_CLASS}-toggle`;
-const TOGGLE_LABEL = 'Toolasha hints';
+const TOGGLE_LABEL = 'Toollennium hints';
 const INCOMPLETE_LABEL = /incomplete/i;
 
 const CHECKED_SVG =

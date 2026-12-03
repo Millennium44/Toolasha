@@ -160,7 +160,7 @@ describe('openMoversPanel', () => {
         const handle = openMoversPanel({ snapshot: { t: 1000, total: 5, marker }, at: { x: 0, y: 0 } });
         await handle.done;
         expect(handle.element.querySelector('[data-marker]').textContent).toBe(
-            'Setting change at this reading: Include labyrinth tokens now also covers seal scrolls (Toolasha update)'
+            'Setting change at this reading: Include labyrinth tokens now also covers seal scrolls (Toollennium update)'
         );
         handle.close();
 

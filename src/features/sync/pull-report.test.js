@@ -66,7 +66,7 @@ describe('the pull report', () => {
             host: 'www.milkywayidle.com',
         });
         expect(text.split('\n')[0]).toBe(REPORT_PRIVACY_LINE);
-        expect(text).toContain('Toolasha: 3.70.0 (dev build X)');
+        expect(text).toContain('Toollennium: 3.70.0 (dev build X)');
         expect(text).toContain('Host: www.milkywayidle.com (live)');
         expect(text).toContain('Pull time: 2026-10-14T12:00:00.000Z');
         expect(text).toContain('Reload advice shown: yes (latched keys: 2)');

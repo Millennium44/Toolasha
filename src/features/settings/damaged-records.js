@@ -107,15 +107,15 @@ function describeContents(record) {
         else if (rest) which = 'party, whisper and other chat history';
         return {
             what: `saved ${which} on this device`,
-            loses: 'the older chat lines Toolasha kept for those tabs on this device. New lines are saved again from now on.',
+            loses: 'the older chat lines Toollennium kept for those tabs on this device. New lines are saved again from now on.',
         };
     }
     if (store === 'settings' && key.startsWith('script_settingsMap')) {
         return {
             what:
                 key === 'script_settingsMap_shared'
-                    ? 'Toolasha settings shared by every character'
-                    : 'Toolasha settings',
+                    ? 'Toollennium settings shared by every character'
+                    : 'Toollennium settings',
             loses: 'those settings, which go back to their defaults.',
         };
     }
@@ -159,7 +159,7 @@ export function watchDamagedRecords(options = {}) {
             let next = 'Settings \u2192 Diagnostics names it.';
             if (pausesSync) next = 'Sync pauses while it is damaged; Settings \u2192 Diagnostics has the details.';
             else if (clearable) next = 'Settings → Diagnostics can clear it.';
-            toast(`Toolasha could not read the ${what}: the browser lost part of it. ${next}`, {
+            toast(`Toollennium could not read the ${what}: the browser lost part of it. ${next}`, {
                 kind: 'warn',
                 duration: 0,
             });

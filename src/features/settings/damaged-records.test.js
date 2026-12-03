@@ -114,7 +114,7 @@ describe('the notice', () => {
         expect(toasts).toHaveLength(2);
         expect(toasts[0].message).toMatch(/saved public chat history on this device/);
         expect(toasts[0].message).toMatch(/Diagnostics can clear it/);
-        expect(toasts[1].message).toMatch(/Toolasha settings/);
+        expect(toasts[1].message).toMatch(/Toollennium settings/);
         expect(toasts[1].message).toMatch(/Sync pauses/);
     });
 });
@@ -180,7 +180,7 @@ describe('Settings → Diagnostics', () => {
         fake.damaged = [SETTINGS];
         section = openSection();
         const row = document.querySelector('.toolasha-diagnostics-damaged');
-        expect(row.textContent).toMatch(/Toolasha settings/);
+        expect(row.textContent).toMatch(/Toollennium settings/);
         expect(row.textContent).toMatch(/gist keeps its copy/);
         // Sync is off here: no button, and the wording says what turning it on offers
         expect(row.textContent).toMatch(/Turning sync on .* lets Diagnostics fetch the gist's copy/);

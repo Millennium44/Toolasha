@@ -571,7 +571,7 @@ class SettingsUI {
 
         const span = document.createElement('span');
         span.className = 'MuiTab-wrapper';
-        span.textContent = 'Toolasha';
+        span.textContent = 'Toollennium';
 
         button.appendChild(span);
 
@@ -2050,7 +2050,7 @@ class SettingsUI {
                 const payload = JSON.parse(await file.text());
                 const stores = Object.keys(payload?.stores || {});
                 if (!stores.length) {
-                    alert('That file does not look like a Toolasha backup.');
+                    alert('That file does not look like a Toollennium backup.');
                     return;
                 }
                 const when = payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : 'unknown date';
@@ -2423,7 +2423,8 @@ class SettingsUI {
         const syncIronCowBtn = document.createElement('button');
         syncIronCowBtn.textContent = 'Copy Settings to IC Characters';
         syncIronCowBtn.className = 'toolasha-utility-button toolasha-sync-button toolasha-sync-ironcow-button';
-        syncIronCowBtn.title = 'Copy these settings to the characters Toolasha has seen running an iron cow game mode';
+        syncIronCowBtn.title =
+            'Copy these settings to the characters Toollennium has seen running an iron cow game mode';
         syncIronCowBtn.addEventListener('click', () => this.handleSyncIronCow());
 
         // Re-open the first-run setup — the one-shot welcome is easily dismissed
@@ -2710,7 +2711,7 @@ class SettingsUI {
 
                 const text = document.createElement('p');
                 text.textContent =
-                    'On 2026-09-17, a browser crash that had nothing to do with Toolasha made Chrome discard this ' +
+                    'On 2026-09-17, a browser crash that had nothing to do with Toollennium made Chrome discard this ' +
                     "site's entire saved data and recreate it empty — every character's settings and history, " +
                     "gone in the same moment. Persistent storage can't stop a crash or corruption, but it does " +
                     "exempt this site from the browser's least-recently-used cleanup, which is the more likely " +
@@ -2739,7 +2740,7 @@ class SettingsUI {
                 const dismissBtn = document.createElement('button');
                 dismissBtn.textContent = 'Not now';
                 dismissBtn.className = 'toolasha-utility-button';
-                dismissBtn.title = "Dismisses this notice on this device. Toolasha won't ask again on its own.";
+                dismissBtn.title = "Dismisses this notice on this device. Toollennium won't ask again on its own.";
                 dismissBtn.addEventListener('click', async () => {
                     try {
                         await storagePersistence.dismissNotice();
@@ -2825,7 +2826,7 @@ class SettingsUI {
             if (titleEl) {
                 if (targetButton.id === 'toolasha-settings-tab') {
                     const ver = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).Toolasha?.version || '';
-                    titleEl.textContent = `⚙️ Toolasha ${ver ? `v${ver} ` : ''}Settings (refresh to apply)`;
+                    titleEl.textContent = `⚙️ Toollennium ${ver ? `v${ver} ` : ''}Settings (refresh to apply)`;
                 } else {
                     titleEl.textContent = 'Settings';
                 }
@@ -3177,7 +3178,7 @@ class SettingsUI {
             alert(
                 unknown.length
                     ? 'No character is known to be an iron cow yet.\n\n' +
-                          `Toolasha records a character's game mode when you play it, and has not seen ${names}. ` +
+                          `Toollennium records a character's game mode when you play it, and has not seen ${names}. ` +
                           'Log in on each one once and try again.'
                     : 'No iron cow characters on this account.'
             );

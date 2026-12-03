@@ -5827,7 +5827,7 @@ class GuildTrials {
                 `<div style="color:${WARN}; margin-top:4px;">` +
                     'No Builder’s Hall level seen, so the Guild Points figures leave that bonus out — ' +
                     `each level adds ${formatPercent(bonuses.buildersHall.rules?.bonusPerLevel)}. ` +
-                    'Open the guild Buildings tab once and it will be picked up, or set it in Toolasha settings. ' +
+                    'Open the guild Buildings tab once and it will be picked up, or set it in Toollennium settings. ' +
                     'The Guild Points row is still exact: it is what the cards themselves state.' +
                     '</div>'
             );

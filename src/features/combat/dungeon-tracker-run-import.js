@@ -338,7 +338,7 @@ export function validateDungeonRunsEnvelope(envelope) {
     if (envelope.format !== DUNGEON_RUNS_BACKUP_FORMAT) {
         return {
             ok: false,
-            error: `Not a Toolasha dungeon run history backup (unrecognized format "${envelope.format}").`,
+            error: `Not a Toollennium dungeon run history backup (unrecognized format "${envelope.format}").`,
         };
     }
     if (!Number.isInteger(envelope.version) || envelope.version < 1) {
@@ -348,8 +348,8 @@ export function validateDungeonRunsEnvelope(envelope) {
         return {
             ok: false,
             error:
-                `This backup is version ${envelope.version}; this copy of Toolasha reads up to ` +
-                `version ${DUNGEON_RUNS_BACKUP_VERSION}. Update Toolasha and try again.`,
+                `This backup is version ${envelope.version}; this copy of Toollennium reads up to ` +
+                `version ${DUNGEON_RUNS_BACKUP_VERSION}. Update Toollennium and try again.`,
         };
     }
     if (!Array.isArray(envelope.runs)) {

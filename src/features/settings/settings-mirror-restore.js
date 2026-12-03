@@ -69,7 +69,7 @@ async function maybeOffer(characterId, characterName) {
         askChoice({
             title: 'Restore your settings?',
             message:
-                `${characterName || 'This character'} has no saved Toolasha settings on this browser, but a ` +
+                `${characterName || 'This character'} has no saved Toollennium settings on this browser, but a ` +
                 'backup copy from an earlier session is available (kept outside the page, so it survives things ' +
                 'like a browser crash wiping local data). Restore it, or start fresh with defaults?',
             choices: [

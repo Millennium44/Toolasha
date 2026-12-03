@@ -1919,7 +1919,7 @@ function assertApplicable(payload) {
         throw new GistError(
             'parse',
             `The sync gist holds data in format ${payload?.formatVersion ?? 'none'}; this build reads ` +
-                `${FORMAT_VERSION}. Update Toolasha on this device, or push from one whose data is good.`
+                `${FORMAT_VERSION}. Update Toollennium on this device, or push from one whose data is good.`
         );
     }
     const isRecordMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

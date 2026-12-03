@@ -2679,7 +2679,7 @@ class OverlayPanel {
 
         const importBtn = this._textButton(
             'Import layout',
-            'Read a layout from an OPanel or Toolasha overlay file',
+            'Read a layout from an OPanel or Toollennium overlay file',
             () => this._importLayout()
         );
         const exportBtn = this._textButton('Export layout', 'Write this layout to a file OPanel can also read', () =>
@@ -2962,7 +2962,7 @@ class OverlayPanel {
             try {
                 const read = fromOPanelConfig(JSON.parse(await file.text()));
                 if (!read) {
-                    window.alert('That file is not an OPanel or Toolasha overlay layout.');
+                    window.alert('That file is not an OPanel or Toollennium overlay layout.');
                     return;
                 }
 

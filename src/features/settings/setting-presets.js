@@ -472,7 +472,7 @@ export const SETTING_PRESETS = [
     {
         id: DEFAULT_PRESET_ID,
         label: 'Defaults',
-        description: 'Every feature reset to its shipped default — how Toolasha behaves out of the box.',
+        description: 'Every feature reset to its shipped default — how Toollennium behaves out of the box.',
         useDefaults: true,
     },
 ];

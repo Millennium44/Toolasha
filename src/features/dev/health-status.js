@@ -321,7 +321,7 @@ export function buildDiagnosticReport(failures = []) {
     const monitor = getPerformanceMonitor();
 
     const lines = [];
-    lines.push('Toolasha health report');
+    lines.push('Toollennium health report');
     lines.push('='.repeat(60));
     lines.push(`script: ${scriptBuildLabel() || 'unknown'}`);
     lines.push(`fork: ${root?.fork || 'unknown'}`);
@@ -536,8 +536,8 @@ class HealthStatusPanel {
         // Opened by hand with nothing failed, the alarm wording and color would contradict the body
         const failed = this.failures.length > 0;
         title.textContent = failed
-            ? `Toolasha — ${this.failures.length} feature${this.failures.length === 1 ? '' : 's'} did not start`
-            : 'Toolasha health';
+            ? `Toollennium — ${this.failures.length} feature${this.failures.length === 1 ? '' : 's'} did not start`
+            : 'Toollennium health';
         Object.assign(title.style, { fontWeight: 'bold', color: failed ? COLORS.accent : COLORS.text });
 
         const close = document.createElement('button');
@@ -725,7 +725,7 @@ function quotaFailure(detail) {
  * the same panel as every other failure, is the whole remedy.
  */
 storage.onQuotaExceeded?.((detail) => {
-    showToast('Toolasha ran out of storage — history recording has stopped', {
+    showToast('Toollennium ran out of storage — history recording has stopped', {
         kind: 'error',
         // Stays up: a loss of recording that fades in six seconds is a loss
         // nobody saw, which is the state this exists to end
@@ -747,7 +747,7 @@ storage.onQuotaExceeded?.((detail) => {
 export function reportFailures(failures = []) {
     if (!failures.length) return null;
     const plural = failures.length === 1 ? '' : 's';
-    return showToast(`${failures.length} Toolasha feature${plural} failed to start — click for details`, {
+    return showToast(`${failures.length} Toollennium feature${plural} failed to start — click for details`, {
         kind: 'warn',
         // Stays up: a startup failure that fades after six seconds is a failure
         // nobody saw, which is the state this whole thing exists to end

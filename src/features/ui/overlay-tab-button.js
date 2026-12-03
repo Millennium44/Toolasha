@@ -265,8 +265,8 @@ class OverlayTabButton {
         const item = document.createElement('div');
         item.id = NAV_ITEM_ID;
         item.setAttribute('role', 'button');
-        item.title = 'Show or hide the Toolasha overlay.';
-        item.setAttribute('aria-label', 'Toolasha overlay');
+        item.title = 'Show or hide the Toollennium overlay.';
+        item.setAttribute('aria-label', 'Toollennium overlay');
         item.style.cssText = `
             padding: 4px 8px;
             cursor: pointer;

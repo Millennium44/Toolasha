@@ -167,11 +167,11 @@ export const settingsGroups = {
             },
             startupRecovery_autoReload: {
                 id: 'startupRecovery_autoReload',
-                label: 'Recover by itself when Toolasha misses the login data',
+                label: 'Recover by itself when Toollennium misses the login data',
                 type: 'checkbox',
                 default: false,
                 help:
-                    'The game sometimes sends your character data before Toolasha is listening, leaving panels empty. ' +
+                    'The game sometimes sends your character data before Toollennium is listening, leaving panels empty. ' +
                     'Off, you get a Reload notice. On, the connection is dropped about five seconds in and the game ' +
                     'reopens it, keeping what you typed. The page reloads only if that fails, and a broken page still ' +
                     'asks.',
@@ -201,7 +201,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Logs one line on this device each time Toolasha asks you to reload: when, what asked, and how it ' +
+                    'Logs one line on this device each time Toollennium asks you to reload: when, what asked, and how it ' +
                     'ended. Nothing is sent anywhere or synced. Settings > Diagnostics has Copy reload log and Clear ' +
                     'reload log. The last 200 prompts are kept.',
             },
@@ -1981,7 +1981,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'For Buy Now dialogs Toolasha auto-fills (missing materials, ability books, house costs, ' +
+                    'For Buy Now dialogs Toollennium auto-fills (missing materials, ability books, house costs, ' +
                     'consumables, shopping list and others), raises the price until listings cover the whole ' +
                     'quantity. Never exceeds the modal range, never lowers a price, never presses buy.',
             },
@@ -2163,7 +2163,7 @@ export const settingsGroups = {
                 label: 'Market: Bulk Sell Assistant',
                 type: 'checkbox',
                 default: false,
-                help: 'Adds a Bulk Sell button to the marketplace tab bar (next to Market History) that opens a floating panel for selling tradable inventory, most valuable stack first, optionally one Toolasha inventory tab. One confirm click per item. Insta-sells per the rules below, otherwise posts a sell listing.',
+                help: 'Adds a Bulk Sell button to the marketplace tab bar (next to Market History) that opens a floating panel for selling tradable inventory, most valuable stack first, optionally one Toollennium inventory tab. One confirm click per item. Insta-sells per the rules below, otherwise posts a sell listing.',
             },
             market_bulkSellQueueDays: {
                 id: 'market_bulkSellQueueDays',
@@ -2445,7 +2445,7 @@ export const settingsGroups = {
                     { value: '24hour', label: '24-hour (14:30)' },
                     { value: '12hour', label: '12-hour (2:30 PM)' },
                 ],
-                help: "Time format used for every date and time Toolasha shows, including chat timestamps when that setting is on. Automatic follows each device's own clock and is resolved separately per device.",
+                help: "Time format used for every date and time Toollennium shows, including chat timestamps when that setting is on. Automatic follows each device's own clock and is resolved separately per device.",
             },
             market_listingDateFormat: {
                 id: 'market_listingDateFormat',
@@ -2993,7 +2993,7 @@ export const settingsGroups = {
                 label: 'Custom Inventory Tabs: Enable',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a Toolasha tab to the character panel where you can organize inventory items into personal tabs.',
+                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs.',
                 requiresRefresh: true,
             },
             inventoryTabs_showUnorganized: {
@@ -3015,18 +3015,18 @@ export const settingsGroups = {
             },
             inventoryTabs_defaultTab: {
                 id: 'inventoryTabs_defaultTab',
-                label: 'Custom Inventory Tabs: Show Toolasha tab by default',
+                label: 'Custom Inventory Tabs: Show Toollennium tab by default',
                 type: 'checkbox',
                 default: false,
-                help: 'Opens the inventory on the Toolasha tab. Where the inventory has its own tab row, the Toolasha tab sits first in it and nothing is hidden; otherwise this also hides the native Inventory tab in the character panel.',
+                help: 'Opens the inventory on the Toollennium tab. Where the inventory has its own tab row, the Toollennium tab sits first in it and nothing is hidden; otherwise this also hides the native Inventory tab in the character panel.',
                 requires: 'inventoryTabs',
             },
             inventoryTabs_iconRowTab: {
                 id: 'inventoryTabs_iconRowTab',
-                label: "Custom Inventory Tabs: Toolasha tab in the inventory's icon row",
+                label: "Custom Inventory Tabs: Toollennium tab in the inventory's icon row",
                 type: 'checkbox',
                 default: true,
-                help: 'Off keeps Toolasha as its own tab in the character panel (next to Inventory), which takes less space on small screens.',
+                help: 'Off keeps Toollennium as its own tab in the character panel (next to Inventory), which takes less space on small screens.',
                 requires: 'inventoryTabs',
             },
             inventoryTabs_tileGap: {
@@ -3037,7 +3037,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 20,
                 step: 1,
-                help: "Pixel gap between item tiles, on the Toolasha tab and in the game's own Inventory view. 4 matches the game.",
+                help: "Pixel gap between item tiles, on the Toollennium tab and in the game's own Inventory view. 4 matches the game.",
                 requires: 'inventoryTabs',
             },
             inventoryTabs_loadoutIncludeConsumables: {
@@ -4567,7 +4567,7 @@ export const settingsGroups = {
                 help:
                     'One panel for the whole account: combined net worth with each character’s share, plus per-character ' +
                     'status (current action, time left, whether anything is idle). A character shows up once it has been ' +
-                    'played with Toolasha running.',
+                    'played with Toollennium running.',
             },
             sessionBriefing: {
                 id: 'sessionBriefing',
@@ -4718,7 +4718,7 @@ export const settingsGroups = {
             },
             ui_textScale: {
                 id: 'ui_textScale',
-                label: 'Toolasha text size',
+                label: 'Toollennium text size',
                 type: 'select',
                 default: '100',
                 options: [
@@ -4730,14 +4730,14 @@ export const settingsGroups = {
                     { value: '150', label: '150%' },
                 ],
                 help:
-                    "Scales the text inside Toolasha's own windows: floating panels, dialogs, menus, tooltips, " +
+                    "Scales the text inside Toollennium's own windows: floating panels, dialogs, menus, tooltips, " +
                     'toasts, the command palette and this settings page. Windows keep their size, so larger text ' +
-                    "scrolls. Lines Toolasha adds inside the game's pages are not scaled. Shared by every character " +
+                    "scrolls. Lines Toollennium adds inside the game's pages are not scaled. Shared by every character " +
                     'on this device.',
             },
             ui_fontFamily: {
                 id: 'ui_fontFamily',
-                label: 'Toolasha font',
+                label: 'Toollennium font',
                 type: 'select',
                 default: 'default',
                 options: [
@@ -4750,7 +4750,7 @@ export const settingsGroups = {
                     { value: 'mono', label: 'Monospace' },
                 ],
                 help:
-                    'The typeface for the same Toolasha surfaces as the text size. Only fonts already installed with ' +
+                    'The typeface for the same Toollennium surfaces as the text size. Only fonts already installed with ' +
                     'your operating system are offered, so nothing is downloaded; a machine missing one falls back to ' +
                     'a similar face. Text that is monospace on purpose keeps its face',
             },
@@ -4817,7 +4817,7 @@ export const settingsGroups = {
                 label: 'Character panel: Drag-and-drop tab reordering',
                 type: 'checkbox',
                 default: true,
-                help: 'Drag tabs to rearrange the order of Inventory, Toolasha, Equipment, Houses, Abilities, and Loadout. Order persists through refresh.',
+                help: 'Drag tabs to rearrange the order of Inventory, Toollennium, Equipment, Houses, Abilities, and Loadout. Order persists through refresh.',
             },
             expPercentage: {
                 id: 'expPercentage',
@@ -4862,7 +4862,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'When you queue an action, Toolasha predicts its XP, time and profit from the saved loadout for that ' +
+                    'When you queue an action, Toollennium predicts its XP, time and profit from the saved loadout for that ' +
                     'skill (skill default → all-skills default → any saved loadout → currently equipped). Save loadouts ' +
                     'in-game so they are captured. Off predicts with currently equipped gear.',
                 requiresRefresh: true,
@@ -4959,7 +4959,7 @@ export const settingsGroups = {
             },
             updateCheck: {
                 id: 'updateCheck',
-                label: 'Check for a newer Toolasha release',
+                label: 'Check for a newer Toollennium release',
                 type: 'checkbox',
                 default: false,
                 requiresRefresh: true,
@@ -4970,7 +4970,7 @@ export const settingsGroups = {
             },
             tabVersionSync: {
                 id: 'tabVersionSync',
-                label: 'Follow a newer Toolasha version loaded in another tab',
+                label: 'Follow a newer Toollennium version loaded in another tab',
                 type: 'select',
                 default: 'ask',
                 options: [
@@ -4980,7 +4980,7 @@ export const settingsGroups = {
                     { value: 'off', label: 'Off' },
                 ],
                 help:
-                    'When another tab loads a newer Toolasha, this tab shows a Reload notice. With "Background tabs ' +
+                    'When another tab loads a newer Toollennium, this tab shows a Reload notice. With "Background tabs ' +
                     'reload", a tab hidden for 2 minutes reloads itself once pending saves are written, if connected; ' +
                     'the tab in use still asks. "Always reload" reloads that one too. Off opens no channel between ' +
                     'tabs.',
@@ -5184,7 +5184,7 @@ export const settingsGroups = {
                 label: 'Guild Members: Show Last XP/h column',
                 type: 'checkbox',
                 default: true,
-                help: 'Shows recent XP/hr tracked by Toolasha (Contributions tab).',
+                help: 'Shows recent XP/hr tracked by Toollennium (Contributions tab).',
                 requires: 'guildXPDisplay',
             },
             guildMembersShowLastDayXPH: {
@@ -5192,7 +5192,7 @@ export const settingsGroups = {
                 label: 'Guild Members: Show Last day XP/h column',
                 type: 'checkbox',
                 default: true,
-                help: 'Shows 24-hour average XP/hr tracked by Toolasha (Contributions tab).',
+                help: 'Shows 24-hour average XP/hr tracked by Toollennium (Contributions tab).',
                 requires: 'guildXPDisplay',
             },
             guildTokenCreditRate: {
@@ -5323,7 +5323,7 @@ export const settingsGroups = {
                     'Shows a pill with a skill icon and rank beside players in the top 100 of a leaderboard (chat, guild, ' +
                     'friends, profiles): gold, silver and bronze bands, rainbow border for the top 20. Local only uses ' +
                     'just the rows the game sends when you open a leaderboard. The MWITools data server option fetches ' +
-                    'from a third-party host (mwi-guild.43.167.210.211.sslip.io, not run by Toolasha) every 15 minutes ' +
+                    'from a third-party host (mwi-guild.43.167.210.211.sslip.io, not run by Toollennium) every 15 minutes ' +
                     'while the game is open; each request is a plain GET carrying only the board type, but the host sees ' +
                     'your IP address. Off contacts nobody.',
             },
@@ -5920,7 +5920,7 @@ export const settingsGroups = {
                 help:
                     'Adds a line under each unfinished card on your Achievements tab: whether your level is met and ' +
                     'what the inputs cost, plus Go (opens the screen) and Missing Mats (opens the marketplace) ' +
-                    'buttons. Neither starts, queues or buys. Also toggled by the Toolasha hints box beside Show ' +
+                    'buttons. Neither starts, queues or buys. Also toggled by the Toollennium hints box beside Show ' +
                     'Incomplete Only.',
             },
             collectionOptimizer: {
@@ -5946,7 +5946,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Syncs your Toolasha data between browsers through a private GitHub gist you own (one for the live ' +
+                    'Syncs your Toollennium data between browsers through a private GitHub gist you own (one for the live ' +
                     'game, a separate one for the test server). Nothing goes to any server of ours, and nothing is sent ' +
                     'until you press Push, turn on automatic sync below, or the game is taken over elsewhere (push on ' +
                     'switch). Shared by every character on this device.',

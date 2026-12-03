@@ -69,8 +69,8 @@ async function maybeShow() {
             title: 'Back up before switching to the fork?',
             message:
                 "You're now running the Millennium44 fork of Toolasha. It adds a lot of settings and shares your " +
-                'existing Toolasha data. Back up everything now so you can restore your current setup if you ever ' +
-                'switch back to upstream Toolasha — or need to undo a settings change. You can always back up later ' +
+                'existing Toollennium data. Back up everything now so you can restore your current setup if you ever ' +
+                'switch back to upstream Toollennium — or need to undo a settings change. You can always back up later ' +
                 'from Settings → Back Up Everything.',
             choices: [
                 { value: 'backup', label: '💾 Back up everything', tone: 'primary' },

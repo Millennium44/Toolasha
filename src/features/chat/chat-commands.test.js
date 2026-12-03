@@ -389,7 +389,7 @@ describe('/shrines', () => {
         expect(event.preventDefault).toHaveBeenCalled();
         expect(event.stopPropagation).toHaveBeenCalled();
         expect(input.value).toBe('');
-        expect(echoed()).toContain('Toolasha /shrines');
+        expect(echoed()).toContain('Toollennium /shrines');
     });
 
     test('the same report is available on the page global for the console', () => {
@@ -510,7 +510,7 @@ describe('Toolasha.debug.tokenExchange', () => {
 
         window.Toolasha.debug.tokenExchange();
 
-        expect(logged.mock.calls[0][0]).toContain('Toolasha token exchange');
+        expect(logged.mock.calls[0][0]).toContain('Toollennium token exchange');
         expect(logged.mock.calls[0][0]).toContain('Picked Green Guild Credit');
 
         logged.mockRestore();

@@ -1,4 +1,4 @@
-# Toolasha
+# Toollennium (Toolasha fork)
 
 ![Version](https://img.shields.io/badge/version-3.97.0-orange?style=flat-square) ![Status](https://img.shields.io/badge/status-pre--release-yellow?style=flat-square) ![License](https://img.shields.io/badge/license-CC--BY--NC--SA--4.0-blue?style=flat-square)
 

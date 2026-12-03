@@ -123,7 +123,7 @@ describe('the settings fingerprint', () => {
 
 describe('what the user is told', () => {
     test('the message names the cause and the fix', () => {
-        expect(DUAL_INSTALL_MESSAGE).toContain('Two copies of Toolasha');
+        expect(DUAL_INSTALL_MESSAGE).toContain('Two copies of Toollennium');
         expect(DUAL_INSTALL_MESSAGE).toContain('keep exactly one');
     });
 

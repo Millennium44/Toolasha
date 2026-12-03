@@ -486,7 +486,7 @@ export function renderLabTriggerResultsHtml(run, gameData, verify = null) {
         `A change is kept only when it clears a 95% test on seeds that did not pick it and saves at least ` +
         `${esc(run?.minGain)} attempts. ${esc(run?.simCount)} fight sims. ` +
         `<b style="color:#ff9800;">Simulated only: set these values in the game by hand.</b> ` +
-        `Toolasha never changes a trigger in the game.</div>`;
+        `Toollennium never changes a trigger in the game.</div>`;
     return (
         `<div style="border:1px solid ${GAME_COLORS.border}; border-radius:6px; padding:8px 10px;">` +
         `<div style="color:${ACCENT}; font-weight:700; font-size:13px;">Trigger tuning</div>${body}${footer}</div>`

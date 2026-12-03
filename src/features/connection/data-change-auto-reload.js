@@ -52,7 +52,7 @@ export const RECHECK_MS = 5 * 1000;
 const FLUSH_TIMEOUT_MS = 5 * 1000;
 
 const USING_PAGE =
-    'Stored data changed and needs a reload. Toolasha did not reload by itself because you were using the page. ' +
+    'Stored data changed and needs a reload. Toollennium did not reload by itself because you were using the page. ' +
     'Reload when you are ready.';
 
 /**
@@ -198,14 +198,14 @@ class DataChangeAutoReload {
         const recent = this._readRecord();
         if (!recent) {
             this._endWithOffer(
-                'Stored data changed and needs a reload. Toolasha cannot keep count of its automatic reloads ' +
+                'Stored data changed and needs a reload. Toollennium cannot keep count of its automatic reloads ' +
                     'in this tab, so it will not reload by itself. Reload when you are ready.'
             );
             return;
         }
         if (recent.length >= MAX_AUTO_RELOADS) {
             this._endWithOffer(
-                `Stored data changed and needs a reload. Toolasha has already reloaded this tab ${MAX_AUTO_RELOADS} ` +
+                `Stored data changed and needs a reload. Toollennium has already reloaded this tab ${MAX_AUTO_RELOADS} ` +
                     'times in the last 10 minutes, so it has stopped reloading by itself. Reload when you are ready.'
             );
             return;
@@ -245,7 +245,7 @@ class DataChangeAutoReload {
         }
         if (!this.toast?.element?.isConnected) {
             this._endWithOffer(
-                'Stored data changed and needs a reload. Toolasha did not reload by itself because its notice ' +
+                'Stored data changed and needs a reload. Toollennium did not reload by itself because its notice ' +
                     'was no longer showing. Reload when you are ready.'
             );
             return;
@@ -267,7 +267,7 @@ class DataChangeAutoReload {
                         : 'a restore is still writing';
             setNoticeText(
                 this.toast,
-                `Stored data changed. Toolasha will reload this tab once ${reason} is over, unless you use the page first.`
+                `Stored data changed. Toollennium will reload this tab once ${reason} is over, unless you use the page first.`
             );
             this.reloadTimer = setTimeout(() => this._fire(), RECHECK_MS);
             return;
@@ -302,7 +302,7 @@ class DataChangeAutoReload {
         }
         if (!flushed || (storage.pendingWriteCount?.() ?? 0) > 0) {
             this._endWithOffer(
-                'Stored data changed and needs a reload. Toolasha did not reload by itself because some saves ' +
+                'Stored data changed and needs a reload. Toollennium did not reload by itself because some saves ' +
                     'had not finished writing. Reload when you are ready.'
             );
             return;
@@ -311,7 +311,7 @@ class DataChangeAutoReload {
         const recent = this._readRecord();
         if (!recent || recent.length >= MAX_AUTO_RELOADS || !this._writeRecord(recent)) {
             this._endWithOffer(
-                'Stored data changed and needs a reload. Toolasha could not safely reload by itself. Reload when ' +
+                'Stored data changed and needs a reload. Toollennium could not safely reload by itself. Reload when ' +
                     'you are ready.'
             );
             return;
@@ -342,7 +342,7 @@ class DataChangeAutoReload {
         const wording = () => {
             const left = Math.max(1, Math.round((fireAt - Date.now()) / 1000));
             return (
-                `Stored data changed and this tab needs a reload. Toolasha will reload it at ${formatClock(fireAt)} ` +
+                `Stored data changed and this tab needs a reload. Toollennium will reload it at ${formatClock(fireAt)} ` +
                 `(in about ${left} s), unless you use the page first.`
             );
         };

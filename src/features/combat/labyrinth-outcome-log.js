@@ -1195,10 +1195,10 @@ export function accuracyReport({ rows = [], summary = {}, bySubject = [] } = {},
     const raw = (value) => (Number.isFinite(value) ? String(value) : '—');
     const out = [];
 
-    out.push('Toolasha — labyrinth sim accuracy');
+    out.push('Toollennium — labyrinth sim accuracy');
     if (meta) {
         out.push(
-            `Toolasha ${meta.toolashaVersion || 'unknown version'} · ${meta.host || 'unknown host'}` +
+            `Toollennium ${meta.toolashaVersion || 'unknown version'} · ${meta.host || 'unknown host'}` +
                 (meta.isTestServer ? ' (test server)' : '') +
                 (meta.fullKit ? ' · full-kit sim model' : '')
         );

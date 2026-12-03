@@ -820,7 +820,7 @@ export async function findSyncGist(token, server = serverKind()) {
     if (untagged.length > 1) {
         throw new GistError(
             'ambiguous',
-            `This token has ${untagged.length} Toolasha sync gists that do not say which game server they are ` +
+            `This token has ${untagged.length} Toollennium sync gists that do not say which game server they are ` +
                 'for, so none was picked.'
         );
     }
@@ -985,7 +985,7 @@ async function parseSyncGist(token, gistId, exchange, { current = false } = {}) 
 
     const manifestFile = files[MANIFEST_FILE];
     if (!manifestFile) {
-        throw new GistError('parse', 'That gist is not a Toolasha sync gist — it has no manifest file.');
+        throw new GistError('parse', 'That gist is not a Toollennium sync gist — it has no manifest file.');
     }
 
     // Fetched outside the parse try/catch: a transport failure here (offline,

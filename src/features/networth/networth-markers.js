@@ -549,7 +549,7 @@ function describeChange(c) {
         if (RULE_VERSIONS[rule].notes?.[v]) notes.push(RULE_VERSIONS[rule].notes[v]);
     }
     const what = notes.length > 0 ? notes.join(', ') : `now values a different set of items`;
-    return `${LABELS[rule] || rule} ${what} (Toolasha update)`;
+    return `${LABELS[rule] || rule} ${what} (Toollennium update)`;
 }
 
 /** How long two markers for the same change are taken to be one change seen by two devices or tabs */

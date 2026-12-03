@@ -353,7 +353,7 @@ function noteFailure(what, error) {
     if (warned) return;
     warned = true;
     const message =
-        'Toolasha could not read your characters from storage — the Account panel will be empty or out of date. ' +
+        'Toollennium could not read your characters from storage — the Account panel will be empty or out of date. ' +
         'Reload the page; if it keeps happening, run Toolasha.debug.storage() in the console.';
     const logEntry = recordReloadPrompt({
         source: 'account-read-failure',

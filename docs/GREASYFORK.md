@@ -8,7 +8,7 @@ get their visible recognition, per their licences and plain courtesy.
 
 ## What this fork adds
 
-This is the **Millennium44 fork of Toolasha** (itself a rewrite of MWITools).
+This is **Toollennium**, the **Millennium44 fork of Toolasha** (itself a rewrite of MWITools).
 
 **At its core it folds MWI Combat Suite into Toolasha, so one script gives you
 both.** That brings Combat Suite's combat tooling — live DPS tracking, loot and

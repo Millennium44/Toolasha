@@ -425,7 +425,7 @@ class WhatsNew {
         const stored = await storage.getJSON(this._snapshotKey(), 'settings', null);
         if (!stored) return null;
         return {
-            headline: stored.headline || "Toolasha — what's new",
+            headline: stored.headline || "Toollennium — what's new",
             forkChanged: Boolean(stored.forkChanged),
             newIds: Array.isArray(stored.newIds) ? stored.newIds : [],
             reoffered: Array.isArray(stored.reoffered) ? stored.reoffered : [],
@@ -448,7 +448,7 @@ class WhatsNew {
             const data = this._shownData || (await this._loadShownSnapshot());
             this._buildPanel(
                 data || {
-                    headline: "Toolasha — what's new",
+                    headline: "Toollennium — what's new",
                     forkChanged: false,
                     newIds: [],
                     reoffered: [],
@@ -641,7 +641,7 @@ class WhatsNew {
                 `in the version your settings came from. ${conservative.length} of them switch new behaviour on by ` +
                 'default.\n\n' +
                 'Keeping your settings changes nothing. A preset replaces your current settings — you can undo it ' +
-                'later with Restore in the Toolasha tab.',
+                'later with Restore in the Toollennium tab.',
             choices: [
                 {
                     value: 'keepCurrent',
@@ -747,8 +747,8 @@ class WhatsNew {
                 checked,
                 title: `Welcome to ${current.fork}`,
                 message:
-                    'Toolasha ships several hundred features. Pick a starting point (tick several to combine them) and the rest stay out of your ' +
-                    'way — you can change any of it, or apply a different preset, from the Toolasha tab in ' +
+                    'Toollennium ships several hundred features. Pick a starting point (tick several to combine them) and the rest stay out of your ' +
+                    'way — you can change any of it, or apply a different preset, from the Toollennium tab in ' +
                     'Settings.',
                 choices: [
                     { value: DEFAULT_PRESET_ID, label: defaults.label, hint: defaults.description, tone: 'primary' },
@@ -1071,7 +1071,7 @@ class WhatsNew {
         });
         const title = document.createElement('div');
         title.innerHTML =
-            `<span style="font-weight:700; font-size:14px; color:${COLORS.accent};">Toolasha — what's new</span>` +
+            `<span style="font-weight:700; font-size:14px; color:${COLORS.accent};">Toollennium — what's new</span>` +
             `<div style="font-size:11px; color:${forkChanged ? '#ffa500' : COLORS.dim}; margin-top:2px;">${headline}</div>`;
         const close = document.createElement('button');
         close.textContent = '×';
@@ -1155,7 +1155,7 @@ class WhatsNew {
                 margin: '4px 0 6px',
                 fontSize: '14px',
             });
-            heading.textContent = 'Toolasha — at a glance';
+            heading.textContent = 'Toollennium — at a glance';
             overview.appendChild(heading);
             const box = document.createElement('div');
             Object.assign(box.style, {

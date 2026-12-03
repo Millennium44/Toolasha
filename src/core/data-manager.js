@@ -508,7 +508,7 @@ class DataManager {
         if (!this._missedCharacterDataReported) {
             this._missedCharacterDataReported = true;
             console.error(
-                `[DataManager] Character data never arrived, and the hook attached to a game socket that was already open — ${messagesSeen} later messages have come through it fine. init_character_data is sent once, just after the socket opens, so this connection's copy went to the game before Toolasha was listening, and nothing replays it.`
+                `[DataManager] Character data never arrived, and the hook attached to a game socket that was already open — ${messagesSeen} later messages have come through it fine. init_character_data is sent once, just after the socket opens, so this connection's copy went to the game before Toollennium was listening, and nothing replays it.`
             );
         }
 
@@ -1012,8 +1012,8 @@ class DataManager {
             if (typeof showToast !== 'function') return;
 
             const message = options.afterFailedReconnect
-                ? "Toolasha missed this login's character data, so its panels are empty, and reconnecting did not bring it back. Reload the page when convenient to restore Toolasha and the game connection."
-                : "Toolasha missed this login's character data, so its panels are empty. The game itself is unaffected — reload the page when convenient to bring Toolasha back.";
+                ? "Toollennium missed this login's character data, so its panels are empty, and reconnecting did not bring it back. Reload the page when convenient to restore Toollennium and the game connection."
+                : "Toollennium missed this login's character data, so its panels are empty. The game itself is unaffected — reload the page when convenient to bring Toollennium back.";
 
             const logEntry = recordReloadPrompt({
                 source: 'recovery',

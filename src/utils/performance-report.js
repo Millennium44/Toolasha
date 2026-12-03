@@ -626,7 +626,7 @@ function extraLines(extras) {
     }
     lines.push('');
 
-    lines.push(...titled('Tampermonkey traffic (Toolasha calls only; names masked)'));
+    lines.push(...titled('Tampermonkey traffic (Toollennium calls only; names masked)'));
     const snap = extras.traffic.snapshot;
     if (snap) {
         const rowLine = (row) =>
@@ -715,7 +715,7 @@ export function formatReport({
     // The extras are the performance panel's; a caller that passes none of them (the health report)
     // gets the startup trace it always got, without four empty sections
     const wantsExtras = Boolean(timerCounters || leak || traffic || tabs);
-    lines.push(wantsExtras ? 'Toolasha performance report' : 'Toolasha startup trace');
+    lines.push(wantsExtras ? 'Toollennium performance report' : 'Toollennium startup trace');
     lines.push('='.repeat(60));
     for (const [key, value] of Object.entries(environment)) {
         lines.push(`${key}: ${value}`);

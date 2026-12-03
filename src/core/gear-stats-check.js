@@ -136,7 +136,9 @@ export function runGearStatsCheck() {
         checkedCharacters.add(characterId);
 
         if (mismatches.length > 0) {
-            const lines = mismatches.map((m) => `${m.stat}: Toolasha ${m.ours.toFixed(4)}, game ${m.game.toFixed(4)}`);
+            const lines = mismatches.map(
+                (m) => `${m.stat}: Toollennium ${m.ours.toFixed(4)}, game ${m.game.toFixed(4)}`
+            );
             console.warn(
                 '[GearStatsCheck] Worn-gear figures are higher than the game reports — a scale or table bug?\n' +
                     lines.join('\n')

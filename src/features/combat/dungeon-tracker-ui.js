@@ -901,8 +901,8 @@ class DungeonTrackerUI {
             if (run.elapsedIsSinceNoticed) {
                 timeLabel.textContent = 'Watched: ';
                 timeLabel.title = run.joinedAtWave
-                    ? `Time since Toolasha picked this run up at wave ${run.joinedAtWave} — not the run's duration`
-                    : "Time since Toolasha picked this run up — not the run's duration";
+                    ? `Time since Toollennium picked this run up at wave ${run.joinedAtWave} — not the run's duration`
+                    : "Time since Toollennium picked this run up — not the run's duration";
             } else if (run.startRecovered) {
                 // A whole run again, timed from the server's own timestamp for its
                 // start. The tooltip says where that start came from; the label

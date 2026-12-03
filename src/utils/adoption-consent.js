@@ -119,7 +119,7 @@ function showDialog(characters, recommendedId, currentId) {
         card.style.cssText = 'padding:16px 20px; max-width:420px; font-size:13px; line-height:1.5;';
         Object.assign(card.style, { ...GAME_FRAME, color: GAME_COLORS.text });
         card.innerHTML =
-            `<div style="font-weight:700; font-size:14px; margin-bottom:8px;">Toolasha — who owns the saved data?</div>` +
+            `<div style="font-weight:700; font-size:14px; margin-bottom:8px;">Toollennium — who owns the saved data?</div>` +
             `<div style="color:rgba(231, 231, 231, 0.6); margin-bottom:10px;">Saved data from before per-character scoping was found ` +
             `(watchlist, savings targets, trackers, panel state…). Choose which character should inherit it — ` +
             `nothing moves until you confirm.</div>` +

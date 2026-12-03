@@ -23,9 +23,9 @@ export const MODE_FLAG_KEY = 'toolasha_startup_mode';
 export const MODES = Object.freeze({ SAFE: 'safe', DEBUG: 'debug' });
 
 export const MENU_LABELS = Object.freeze({
-    safe: 'Toolasha: Safe start',
-    debug: 'Toolasha: Reload with startup log',
-    download: 'Toolasha: Download startup log',
+    safe: 'Toollennium: Safe start',
+    debug: 'Toollennium: Reload with startup log',
+    download: 'Toollennium: Download startup log',
 });
 
 const NOTICE_ID = 'toolasha-startup-mode-notice';
@@ -217,7 +217,7 @@ export function buildStartupLog({ mode, performanceMonitor, errorLog, version })
 
     return {
         schema: 1,
-        tool: 'Toolasha startup log',
+        tool: 'Toollennium startup log',
         mode: mode || 'normal',
         scriptVersion: version || null,
         generatedAt: new Date().toISOString(),
@@ -303,8 +303,8 @@ export function showModeNotice({ mode, onDownload, env }) {
     const text = doc.createElement('div');
     text.textContent =
         mode === MODES.SAFE
-            ? 'Toolasha is in safe mode: all features are off. Your settings and data are untouched.'
-            : 'Toolasha is recording a startup log (phases, timings, errors with their details removed). No game data is recorded.';
+            ? 'Toollennium is in safe mode: all features are off. Your settings and data are untouched.'
+            : 'Toollennium is recording a startup log (phases, timings, errors with their details removed). No game data is recorded.';
     el.appendChild(text);
 
     const button = (label, handler) => {

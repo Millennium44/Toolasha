@@ -10,7 +10,7 @@ import {
 
 const RELEASE = [
     '// ==UserScript==',
-    '// @name         Toolasha (Millennium44)',
+    '// @name         Toollennium (Toolasha fork)',
     '// @version      3.84.0',
     '// @grant        GM_getValue',
     '// @require      https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.js',

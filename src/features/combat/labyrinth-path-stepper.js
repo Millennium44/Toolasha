@@ -44,7 +44,7 @@ const SUPPLY_HOLDER_SELECTOR = 'div[class*="LabyrinthPanel_supplyWithButton"]';
 const NEXT_FLOOR_TILE_SELECTOR = '[class*="LabyrinthPanel_nextFloorLabel__"]';
 const DIALOG_BUTTONS_SELECTOR = '[class*="DialogModal_buttonContainer"]';
 /** The status line shown while the game's descent dialog, opened by our press, is up */
-const DESCENT_ASKING_TEXT = 'The game is asking whether to descend: answer its dialog (Toolasha never answers it)';
+const DESCENT_ASKING_TEXT = 'The game is asking whether to descend: answer its dialog (Toollennium never answers it)';
 const RENDER_WAIT_MS = 1500;
 const RESULT_WAIT_MS = 4000;
 const POLL_MS = 50;

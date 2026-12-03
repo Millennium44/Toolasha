@@ -133,7 +133,7 @@ function chipTitle(buffTypeHrid, isOn, selection, owned) {
     const target = selection.scope === 'loadout' ? `this loadout (${selection.loadoutName})` : 'the default selection';
     const ownedText = owned === null ? 'Owned: not loaded yet.' : `Owned: ${formatWithSeparator(owned)}.`;
     return (
-        `${label}. ${ownedText} ${isOn ? 'Simulated' : 'Not simulated'}: this only changes Toolasha's ` +
+        `${label}. ${ownedText} ${isOn ? 'Simulated' : 'Not simulated'}: this only changes Toollennium's ` +
         `figures (speed, XP, profit). The scroll is not activated, and the game's own Duration and Outputs do not ` +
         `change. Click to ${isOn ? 'remove it from' : 'add it to'} ${target}.`
     );

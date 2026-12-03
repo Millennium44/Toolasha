@@ -736,7 +736,7 @@ class Storage {
                 if (request.error?.name === 'VersionError') {
                     console.warn(
                         '[Storage] ToolashaDB is at a newer version than this script expects — ' +
-                            'another Toolasha install has upgraded it. Reopening at the current version.'
+                            'another Toollennium install has upgraded it. Reopening at the current version.'
                     );
                     const reopen = indexedDB.open(this.dbName);
                     reopen.onerror = () => {

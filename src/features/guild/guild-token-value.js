@@ -632,7 +632,7 @@ export function collectTokenExchangeDebug(pricingMode = 'ask', options = {}) {
  * @returns {string} Printable report
  */
 export function formatTokenExchangeReport(report) {
-    const lines = ['Toolasha token exchange'];
+    const lines = ['Toollennium token exchange'];
     lines.push(`Rates from: ${report?.sourceText || describeSource('unknown')}`);
     lines.push(`Credit prices: ${report?.pricingMode || 'ask'} side`);
 

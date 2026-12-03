@@ -167,7 +167,7 @@ const { default: whatsNew, renderForkMarkdown, COPY_FROM_CHARACTER, NO_CHANGE } 
 const { DEFAULT_PRESET_ID } = await import('./setting-presets.js');
 const { conservativeOverrides } = await import('./whats-new-core.js');
 
-const CURRENT = { fork: 'Toolasha', version: '2.90.0' };
+const CURRENT = { fork: 'Toollennium', version: '2.90.0' };
 
 /**
  * A schema where `onById` are checkboxes shipping on (the conservative policy's
@@ -358,14 +358,14 @@ describe('the popup shows the overview only to newcomers', () => {
     test('a newcomer popup includes the overview', () => {
         whatsNew._buildPanel({ ...base, isNewcomer: true });
         expect(whatsNew.panel.textContent).toContain('overview-marker-text');
-        expect(whatsNew.panel.textContent).toContain('Toolasha — at a glance');
+        expect(whatsNew.panel.textContent).toContain('Toollennium — at a glance');
         whatsNew.close();
     });
 
     test('a plain version update does not include the overview', () => {
         whatsNew._buildPanel({ ...base, isNewcomer: false });
         expect(whatsNew.panel.textContent).not.toContain('overview-marker-text');
-        expect(whatsNew.panel.textContent).not.toContain('Toolasha — at a glance');
+        expect(whatsNew.panel.textContent).not.toContain('Toollennium — at a glance');
         whatsNew.close();
     });
 });
@@ -444,7 +444,7 @@ describe('reopening the update popup', () => {
         whatsNew._shownData = { ...base, isNewcomer: true };
         await whatsNew.reopen();
         expect(whatsNew.panel).toBeTruthy();
-        expect(whatsNew.panel.textContent).toContain('Toolasha — at a glance'); // the newcomer overview
+        expect(whatsNew.panel.textContent).toContain('Toollennium — at a glance'); // the newcomer overview
         whatsNew.close();
         whatsNew._shownData = null;
     });
@@ -845,7 +845,7 @@ describe('applyPolicy when storage does not answer', () => {
 
     test('a successful read of existing state reconciles as before', async () => {
         defineSchema(['newFeatureA']);
-        mocks.stateRead = { found: true, value: { fork: 'Toolasha', version: '0.0.1', knownIds: [] } };
+        mocks.stateRead = { found: true, value: { fork: 'Toollennium', version: '0.0.1', knownIds: [] } };
         await whatsNew.applyPolicy();
         expect(mocks.lastChoiceOptions).toBeNull();
         expect(whatsNew._pending.newIds).toEqual(['newFeatureA']);
@@ -854,7 +854,7 @@ describe('applyPolicy when storage does not answer', () => {
 
     test('a load whose settings fell back to defaults reconciles nothing and saves no state', async () => {
         defineSchema(['newFeatureA']);
-        mocks.stateRead = { found: true, value: { fork: 'Toolasha', version: '0.0.1', knownIds: [] } };
+        mocks.stateRead = { found: true, value: { fork: 'Toollennium', version: '0.0.1', knownIds: [] } };
         mocks.settingsLoaded = false;
         await whatsNew.applyPolicy();
         expect(mocks.lastChoiceOptions).toBeNull();
@@ -1130,8 +1130,8 @@ describe('a re-offered setting: not new, off for this player, shown once, never 
 });
 
 describe('new defaults off, and an older build that runs in between', () => {
-    const OLD = { fork: 'Toolasha', version: '3.48.0' };
-    const NEW = { fork: 'Toolasha', version: '3.96.0' };
+    const OLD = { fork: 'Toollennium', version: '3.48.0' };
+    const NEW = { fork: 'Toollennium', version: '3.96.0' };
     // The re-offered settings, already shown: they would speak on any build otherwise
     const OFFERED = [
         'simulateScrollEffects',

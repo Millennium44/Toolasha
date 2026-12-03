@@ -1050,7 +1050,7 @@ class RiskOfRuinUI {
             </div>
             <div style="color:#888; font-size:11px; margin-bottom:6px;">
                 Variance-based cap only — ignores the downward price pressure from selling your own output.
-                Toolasha shows an automatic "Sell depth" estimate on each tracked output's marketplace
+                Toollennium shows an automatic "Sell depth" estimate on each tracked output's marketplace
                 order-book page, but only once you've opened that item's page in-game this session — see
                 which outputs are tracked below.
             </div>`

@@ -669,7 +669,7 @@ class BulkSellAssistant {
             'game\u2019s own confirm button, or the panel\u2019s Confirm, which presses it for you. The ' +
             'panel\u2019s refuses unless the open modal is selling exactly what the current step queued, ' +
             'and works once per item \u2014 one click of yours is still one sale.\n\n' +
-            'Works best pointed at a Toolasha inventory tab rather than the whole inventory: put the things ' +
+            'Works best pointed at a Toollennium inventory tab rather than the whole inventory: put the things ' +
             'you actually want gone in one tab and pick it in the panel, and nothing outside it can be sold ' +
             'by a mis-click. Items you also filed in a tab above the selected one are kept, not sold.\n\n' +
             'Click to show or hide the panel. Hiding it never stops a run.';
@@ -770,7 +770,7 @@ class BulkSellAssistant {
         tabSel.classList.add('toolasha-select');
         tabSel.title =
             'What to sell. "Watchlist" is whatever the Watchlist is tracking, at every enhancement level. ' +
-            'A Toolasha inventory tab sells only the items assigned to it (a parent tab includes its child tabs), ' +
+            'A Toollennium inventory tab sells only the items assigned to it (a parent tab includes its child tabs), ' +
             'and items also assigned to a tab above the selected one are kept rather than sold.';
         tabSel.style.cssText =
             // `display` says whether this character has tabs at all; once it
@@ -1268,7 +1268,7 @@ class BulkSellAssistant {
             setMain('▶ Bulk Sell');
             setMainEnabled(
                 true,
-                'Queue every tradable inventory item (or only the selected Toolasha tab), most valuable stack first. Each item opens a prefilled sell modal — oversupplied or slow-queue items insta-sell to the best bid, others list at the ask. Confirming the modal — in the game or with this panel’s Confirm button — advances to the next item.'
+                'Queue every tradable inventory item (or only the selected Toollennium tab), most valuable stack first. Each item opens a prefilled sell modal — oversupplied or slow-queue items insta-sell to the best bid, others list at the ask. Confirming the modal — in the game or with this panel’s Confirm button — advances to the next item.'
             );
             show(stopBtn, false);
             return;

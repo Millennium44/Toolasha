@@ -4582,7 +4582,7 @@ class LabyrinthClearRate {
             ...base,
             action: 'descend',
             reason: (
-                "Press to open the game's own Next Floor confirmation; you answer it, Toolasha never descends for you. " +
+                "Press to open the game's own Next Floor confirmation; you answer it, Toollennium never descends for you. " +
                 this.treasureLeftLine(lab)
             ).trim(),
         };

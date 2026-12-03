@@ -185,7 +185,7 @@ describe('the report itself', () => {
 
     test('an empty monitor still produces a report rather than throwing', () => {
         expect(() => formatReport()).not.toThrow();
-        expect(formatReport()).toContain('Toolasha startup trace');
+        expect(formatReport()).toContain('Toollennium startup trace');
     });
 });
 
@@ -473,9 +473,9 @@ describe('the diagnostic extras in the report', () => {
     });
 
     test('a caller that passes none of the extras gets the plain startup trace', () => {
-        expect(formatReport({ marks: MARKS })).toContain('Toolasha startup trace');
+        expect(formatReport({ marks: MARKS })).toContain('Toollennium startup trace');
         expect(reportData({ marks: MARKS })).not.toHaveProperty('leak');
-        expect(formatReport(full)).toContain('Toolasha performance report');
+        expect(formatReport(full)).toContain('Toollennium performance report');
     });
 
     test('rolling stats beyond the text limit say how many were left out', () => {

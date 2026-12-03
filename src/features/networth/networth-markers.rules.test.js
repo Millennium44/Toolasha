@@ -247,7 +247,7 @@ describe('the step of a widening', () => {
 
     test('says what changed', () => {
         expect(describeChanges({ changes: [{ id: LAB_RULE, from: 0, to: 1 }] })).toBe(
-            'Include labyrinth tokens now also covers seal scrolls (Toolasha update)'
+            'Include labyrinth tokens now also covers seal scrolls (Toollennium update)'
         );
     });
 });

@@ -7,7 +7,7 @@ import { constructMetzTeamExport } from './combat-sim-export-metz.js';
 const timerRegistry = createTimerRegistry();
 const BUTTON_ID = 'toolasha-metz-import-button';
 const WARNINGS_ID = 'toolasha-metz-import-warnings';
-const DEFAULT_LABEL = 'Import from Toolasha';
+const DEFAULT_LABEL = 'Import from Toollennium';
 let mutationObserver = null;
 let mountTimeout = null;
 let domReadyHandler = null;
@@ -150,7 +150,7 @@ async function importIntoMetz(button) {
         const expectedCharacterId = new URL(window.location.href).searchParams.get('toolashaCharacterId');
         if (!expectedCharacterId) {
             setButtonStatus(button, 'Open from game tab', '#dc3545');
-            alert('Open Metz from the game page so Toolasha knows which character to import.');
+            alert('Open Metz from the game page so Toollennium knows which character to import.');
             return;
         }
         const warnings = [];

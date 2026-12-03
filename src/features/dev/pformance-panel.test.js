@@ -173,7 +173,7 @@ describe('attribution extras', () => {
 
         expect(body()).toContain('Not ours: 1/2 stalls, 400ms');
         // The claim is bounded in the UI text itself, not only in the JSDoc
-        expect(body()).toContain('no measured Toolasha span overlapped');
+        expect(body()).toContain('no measured Toollennium span overlapped');
         expect(body()).toContain('other extensions');
     });
 

@@ -38,7 +38,7 @@ describe('tabItemCountTooltip', () => {
 describe('tabValueTooltip', () => {
     test('names the price side taken from the dataset key', () => {
         expect(tabValueTooltip('askValue', 5)).toBe(
-            "Total ask value of the 5 items shown in this tab, from Toolasha's inventory badges."
+            "Total ask value of the 5 items shown in this tab, from Toollennium's inventory badges."
         );
         expect(tabValueTooltip('bidValue', 5)).toContain('Total bid value');
     });

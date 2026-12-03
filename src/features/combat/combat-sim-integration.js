@@ -120,7 +120,7 @@ function injectImportButton(exportButton) {
     const button = document.createElement('button');
     button.id = 'toolasha-import-button';
     // Include hidden text for JIGS compatibility (JIGS searches for "Import solo/group")
-    button.innerHTML = 'Import from Toolasha<span style="display:none;">Import solo/group</span>';
+    button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
     button.style.backgroundColor = config.COLOR_ACCENT;
     button.style.color = 'white';
     button.style.padding = '10px 20px';
@@ -162,7 +162,7 @@ async function importDataToSimulator(button) {
             button.textContent = 'Error: No character data';
             button.style.backgroundColor = '#dc3545'; // Red
             timerRegistry.scheduleTimeout(() => {
-                button.innerHTML = 'Import from Toolasha<span style="display:none;">Import solo/group</span>';
+                button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
                 button.style.backgroundColor = config.COLOR_ACCENT;
             }, 3000);
             console.error('[Toolasha Combat Sim] No export data available');
@@ -298,7 +298,7 @@ async function importDataToSimulator(button) {
             button.textContent = '✓ Imported';
             button.style.backgroundColor = '#28a745'; // Green
             timerRegistry.scheduleTimeout(() => {
-                button.innerHTML = 'Import from Toolasha<span style="display:none;">Import solo/group</span>';
+                button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
                 button.style.backgroundColor = config.COLOR_ACCENT;
             }, 3000);
         }, 100);
@@ -307,7 +307,7 @@ async function importDataToSimulator(button) {
         button.textContent = 'Import Failed';
         button.style.backgroundColor = '#dc3545'; // Red
         timerRegistry.scheduleTimeout(() => {
-            button.innerHTML = 'Import from Toolasha<span style="display:none;">Import solo/group</span>';
+            button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
             button.style.backgroundColor = config.COLOR_ACCENT;
         }, 3000);
     }

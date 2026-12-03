@@ -136,7 +136,7 @@ export function readEnabledFeatureNames() {
 export function statusLine(status, errorCount) {
     const build = status.build ? ` (build ${status.build})` : '';
     return (
-        `Toolasha ${status.version}${build} · ${status.server} server · ${status.character} · ` +
+        `Toollennium ${status.version}${build} · ${status.server} server · ${status.character} · ` +
         `features ${status.enabled}/${status.total} enabled · errors captured: ${errorCount}`
     );
 }
@@ -341,7 +341,7 @@ function errorLine(entry, now) {
  */
 export function buildReport({ status, results, errors, now = Date.now(), enabledFeatureNames = [] }) {
     const lines = [];
-    lines.push('Toolasha diagnostics');
+    lines.push('Toollennium diagnostics');
     lines.push('='.repeat(60));
     lines.push(statusLine(status, errors.length));
     lines.push(`takenAt: ${new Date(now).toISOString()}`);
@@ -614,7 +614,7 @@ export function createDiagnosticsSection(options = {}) {
             } else if (info.clearable) {
                 advice = `It never travels with sync. Clearing it loses ${info.loses}`;
             } else {
-                advice = "It never travels with sync, so sync goes on without it. It is not Toolasha's to clear.";
+                advice = "It never travels with sync, so sync goes on without it. It is not Toollennium's to clear.";
             }
             const repairLabel = info.repair === 'registry' ? 'Rebuild from the gist' : "Replace with the gist's copy";
             if (info.stampsRecord) {

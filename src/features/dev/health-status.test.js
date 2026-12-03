@@ -115,7 +115,7 @@ describe('the diagnostic report', () => {
 
     test('carries the startup trace, gaps and all', () => {
         const report = buildDiagnosticReport(FAILURES);
-        expect(report).toContain('Toolasha startup trace');
+        expect(report).toContain('Toollennium startup trace');
         expect(report).toContain('character:data');
         expect(report).toContain('script:start → character:data');
     });
@@ -431,7 +431,7 @@ describe('surfacing', () => {
         reportFailures(FAILURES);
         const toasts = document.querySelectorAll('.toolasha-toast');
         expect(toasts).toHaveLength(1);
-        expect(toasts[0].textContent).toContain('2 Toolasha features failed to start');
+        expect(toasts[0].textContent).toContain('2 Toollennium features failed to start');
     });
 
     test('says nothing at all when nothing failed', () => {
@@ -465,7 +465,7 @@ describe('surfacing', () => {
         healthStatusPanel.show([]);
         const panel = document.getElementById('toolasha-health-status');
         const title = panel.querySelector('span');
-        expect(title.textContent).toBe('Toolasha health');
+        expect(title.textContent).toBe('Toollennium health');
         expect(panel.textContent).not.toContain('did not start');
         expect(panel.textContent).toContain('Everything reported healthy.');
         expect(title.style.color).not.toBe('rgb(255, 138, 138)');

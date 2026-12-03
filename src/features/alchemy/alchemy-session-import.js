@@ -183,7 +183,7 @@ export function validateAlchemyBackupEnvelope(envelope, { kind }) {
     if (envelope.format !== ALCHEMY_BACKUP_FORMAT) {
         return {
             ok: false,
-            error: `Not a Toolasha alchemy history backup (unrecognized format "${envelope.format}").`,
+            error: `Not a Toollennium alchemy history backup (unrecognized format "${envelope.format}").`,
         };
     }
     if (!KINDS.has(envelope.kind)) {
@@ -204,8 +204,8 @@ export function validateAlchemyBackupEnvelope(envelope, { kind }) {
         return {
             ok: false,
             error:
-                `This backup is version ${envelope.version}; this copy of Toolasha reads up to ` +
-                `version ${ALCHEMY_BACKUP_VERSION}. Update Toolasha and try again.`,
+                `This backup is version ${envelope.version}; this copy of Toollennium reads up to ` +
+                `version ${ALCHEMY_BACKUP_VERSION}. Update Toollennium and try again.`,
         };
     }
     if (!Array.isArray(envelope.sessions)) {

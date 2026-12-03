@@ -1699,7 +1699,7 @@ class TreasureTracker {
         basis.style.color = COLORS.textDim;
         basis.title =
             'Which side of the market these values are taken from. ' +
-            'Set by the profit pricing mode in Toolasha’s settings.';
+            'Set by the profit pricing mode in Toollennium’s settings.';
         paid.appendChild(basis);
         paid.appendChild(expectedNote(opening));
         const pct = document.createElement('span');
@@ -2385,7 +2385,7 @@ class TreasureTracker {
                 // ours would otherwise be read by the looser reader
                 const read = fromToolashaExport(json) || fromTreasureExport(json);
                 if (!read) {
-                    window.alert('That file is not a Toolasha or TReasure chest export.');
+                    window.alert('That file is not a Toollennium or TReasure chest export.');
                     return;
                 }
 

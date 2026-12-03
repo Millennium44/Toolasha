@@ -20,7 +20,7 @@ export function dockWhenNarrow(
     { host, before = null, measure = host, breakpoint = 640, onChange = () => {}, onHomeLost = null }
 ) {
     if (!host || !measure || !element.parentNode) return () => {};
-    const home = document.createComment('Toolasha toolbar position');
+    const home = document.createComment('Toollennium toolbar position');
     element.before(home);
     const properties = [
         'position',

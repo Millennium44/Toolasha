@@ -282,7 +282,7 @@ export function buildPullReport(summary, { version = null, host = null, lostTime
     }
     const lower = String(host || '').toLowerCase();
     const server = lower.startsWith('test.') ? 'test' : lower ? 'live' : 'unknown';
-    lines.push(`Toolasha: ${version || 'unknown'}`);
+    lines.push(`Toollennium: ${version || 'unknown'}`);
     lines.push(`Host: ${host || 'unknown'} (${server})`);
     lines.push(`Pull time: ${summary.at || 'unknown'}`);
     lines.push(...timingLines(summary, lostTime));

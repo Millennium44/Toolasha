@@ -242,7 +242,7 @@ export function oneLineReason(error) {
  * registers the command below; the panel itself still opens on demand.
  */
 function registerOwnCommands() {
-    registerCommand({ name: 'Settings', hint: "Toolasha's settings tab", run: () => openSettings() });
+    registerCommand({ name: 'Settings', hint: "Toollennium's settings tab", run: () => openSettings() });
     registerCommand({
         name: 'Guild Trials',
         // Not a panel: the figures are drawn into the game's guild page, and
@@ -533,7 +533,7 @@ export async function openHealthReport() {
     try {
         const health = window.Toolasha?.debug?.health;
         if (typeof health !== 'function') {
-            showToast('The health report is not available yet — try again once Toolasha has finished loading.', {
+            showToast('The health report is not available yet — try again once Toollennium has finished loading.', {
                 kind: 'warn',
             });
             return false;
