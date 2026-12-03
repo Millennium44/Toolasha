@@ -163,6 +163,26 @@ describe('inventory reservations: an expired claim is not news', () => {
         expectNoEcho('settings', LEDGER_KEY, local, gist);
     });
 
+    test('the reported shape: an empty ledger against a gist holding one expired claim', () => {
+        expectNoEcho('settings', LEDGER_KEY, {}, { 'goal:stale': claim(NOW - RESERVATION_TTL_MS - HOUR) });
+    });
+
+    test('the baseline helper does turn the upload round: a tie goes to this device only then', () => {
+        const mine = { 'goal:a': claim(NOW - DAY, 1) };
+        const theirs = { 'goal:a': claim(NOW - DAY, 2) };
+        const countUploaded = (baseline) =>
+            JSON.parse(
+                mergeForUpload(
+                    payloadOf('settings', LEDGER_KEY, mine),
+                    payloadOf('settings', LEDGER_KEY, theirs),
+                    baseline
+                ).text
+            ).stores.settings[LEDGER_KEY]['goal:a'].lines[0].count;
+
+        expect(countUploaded(null)).toBe(2);
+        expect(countUploaded(mineMovedBaseline('settings', LEDGER_KEY, theirs))).toBe(1);
+    });
+
     test('a claim that expired this session, not yet swept, makes no echo either', () => {
         const unswept = { ...clone(local), 'goal:expiring': claim(NOW - RESERVATION_TTL_MS - 60_000) };
         expectNoEcho('settings', LEDGER_KEY, unswept, { ...clone(unswept), ...clone(gist) });

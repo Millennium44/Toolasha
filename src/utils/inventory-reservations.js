@@ -314,7 +314,7 @@ function foldLiveReservations(local, incoming, now, ageLocal) {
  * @param {number} [now] - Epoch ms, injectable for tests
  * @returns {Object} The folded ledger
  */
-export function mergeReservationsForUpload(local, incoming, now = Date.now()) {
+function mergeReservationsForUpload(local, incoming, now = Date.now()) {
     return foldLiveReservations(local, incoming, now, true);
 }
 
@@ -330,7 +330,7 @@ export function mergeReservationsForUpload(local, incoming, now = Date.now()) {
  * @param {number} [now] - Epoch ms, injectable for tests
  * @returns {Object} The folded ledger
  */
-export function mergeReservationsForPull(local, incoming, now = Date.now()) {
+function mergeReservationsForPull(local, incoming, now = Date.now()) {
     return foldLiveReservations(local, incoming, now, false);
 }
 
@@ -1161,6 +1161,4 @@ export default {
     reservationNote,
     shortfallNote,
     mergeReservations,
-    mergeReservationsForUpload,
-    mergeReservationsForPull,
 };

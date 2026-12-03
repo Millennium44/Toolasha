@@ -2961,7 +2961,6 @@ export {
     mergeListingLogsForSync,
     mergeListingLogsForPull,
     mergeListingGraves,
-    mergeListingGravesForPull,
     applyListingGraves,
     gravesOf,
     TOMBSTONE_MAX_AGE_MS,
