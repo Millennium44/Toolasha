@@ -89,6 +89,7 @@ vi.mock('../features/market/expected-value-calculator.js', () => ({
 }));
 vi.mock('./profit-helpers.js', () => ({ calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate) }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => engine.bids[hrid] ?? null,
     // The raw book: a custom override (engine.customs) hides nothing, so only engine.rawBids shows through it
     getItemPrices: (hrid) => {

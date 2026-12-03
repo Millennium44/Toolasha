@@ -43,6 +43,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../utils/market-data.js', () => {
     const priceFor = (hrid) => (hrid === SHARD ? state.shardPrice : null);
     return {
+        onProfitPriceInputsChange: () => {},
         getItemPrice: (hrid) => priceFor(hrid),
         getItemPriceInfo: (hrid) => {
             const price = priceFor(hrid);

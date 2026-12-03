@@ -47,6 +47,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // Matches the real getItemPrice: null for "no market data", the same
     // signal `decompose-history-tracker.js` and `transmute-history-tracker.js`
     // now read to mark an output unpriced instead of silently costing it 0.

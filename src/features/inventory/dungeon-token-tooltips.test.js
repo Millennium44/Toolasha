@@ -32,6 +32,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) => (hrid === '/items/bag_of_10_cowbells' ? book.bag : null),
 }));
 vi.mock('../../utils/token-valuation.js', () => ({ tokenPricingSide: () => book.side }));

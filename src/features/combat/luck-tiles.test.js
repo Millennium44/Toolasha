@@ -19,7 +19,10 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../core/data-manager.js', () => ({ default: {} }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 1 }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 1,
+}));
 vi.mock('../../utils/timer-registry.js', () => ({
     createTimerRegistry: () => ({
         registerTimeout: () => {},

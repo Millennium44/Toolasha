@@ -165,6 +165,7 @@ vi.mock('../../utils/item-navigation.js', () => ({
 // The other tenant of the same modal. Its own row must keep working beside the
 // briefing, which is the whole reason the detection lives in one shared place.
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => 100,
 }));
 

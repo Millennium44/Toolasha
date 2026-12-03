@@ -5,6 +5,7 @@ const CAPES = new Set(['/items/gatherer_cape', '/items/gatherer_cape_refined']);
 
 vi.mock('../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: (k, f) => f } }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => null,
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
     getPricingMode: () => 'ask',

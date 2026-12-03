@@ -19,6 +19,7 @@ vi.mock('../enhancement/enhancement-params-source.js', () => ({
     benchNote: () => null,
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => mocks.price(hrid, options),
 }));
 vi.mock('../../core/config.js', () => ({

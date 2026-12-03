@@ -82,6 +82,7 @@ function reconciled(hrid) {
 }
 
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getPricingMode: (context, side) => modeOf(context, side),
     getItemPriceInfo: (hrid, { mode, context, side = 'sell' } = {}) => {
         const book = reconciled(hrid);

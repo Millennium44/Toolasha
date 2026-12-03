@@ -55,6 +55,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
 }));
 // The game's React tree, rebuilt from the window's DOM on every walk: the window component above the window

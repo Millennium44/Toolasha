@@ -47,6 +47,7 @@ vi.mock('../../utils/overlay-rows.js', () => ({
 }));
 vi.mock('../../utils/formatters.js', () => ({ formatLargeNumber: (n) => String(n) }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // ask/bid genuinely differ, so a call site that forwards `side` incorrectly
     // (e.g. through an unrecognised `context` that always resolves to ask) is
     // caught by asserting the two actually differ.

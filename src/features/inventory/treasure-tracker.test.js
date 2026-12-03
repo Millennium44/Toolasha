@@ -158,6 +158,7 @@ const prices = vi.hoisted(() => ({}));
 /** The Bag of 10 Cowbells quote with its source, for the alchemy lines' book-only cowbell worth */
 const bagQuote = vi.hoisted(() => ({ price: 1000, source: 'book' }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in prices ? prices[hrid] : 1),
     getItemPriceInfo: (hrid) =>
         hrid === '/items/bag_of_10_cowbells'

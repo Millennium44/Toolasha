@@ -62,6 +62,7 @@ vi.mock('../../core/data-manager.js', async () => {
     };
 });
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) => game.prices[hrid] || { price: null, source: null, estimated: false },
 }));
 vi.mock('../../utils/react-click.js', () => ({

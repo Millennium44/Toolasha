@@ -72,7 +72,10 @@ vi.mock('../../api/marketplace.js', () => ({
         off: (cb) => marketListeners.delete(cb),
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ formatPrice: vi.fn((n) => String(Math.round(n))) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    formatPrice: vi.fn((n) => String(Math.round(n))),
+}));
 
 // One entry per `createMutationWatcher` call, oldest first, so a test can tell
 // a still-live watch (from the modal currently open) apart from a superseded

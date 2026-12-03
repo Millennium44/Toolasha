@@ -69,6 +69,7 @@ vi.mock('../features/settings/custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => game.customVersion,
 }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid, level = 0) => game.prices[`${hrid}:${level}`] || null,
     getItemPrice: (hrid, { mode = 'ask', side = 'sell' } = {}) =>
         game.customSides[hrid]?.[side] ?? (game.prices[`${hrid}:0`]?.[mode] || 0),

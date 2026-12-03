@@ -6,6 +6,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => game.initClientData },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => game.prices[hrid] ?? null,
 }));
 

@@ -67,6 +67,7 @@ vi.mock('../../utils/tea-parser.js', () => ({
         typeof mocks.teaSkillLevelBonus === 'function' ? mocks.teaSkillLevelBonus(...args) : mocks.teaSkillLevelBonus,
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, options) => {
         const sideKey = `${hrid}|${options?.side}`;
         if (Object.hasOwn(mocks.sidePrices, sideKey)) return mocks.sidePrices[sideKey];

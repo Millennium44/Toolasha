@@ -81,7 +81,11 @@ vi.mock('../market/expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) }));
 // The adapter now reaches profit-helpers for the drop-sale tax, which pulls in
 // these market-touching modules at load; stub them so the import graph is inert.
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 0, getItemPrices: () => ({}) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 0,
+    getItemPrices: () => ({}),
+}));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),

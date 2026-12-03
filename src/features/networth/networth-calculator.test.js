@@ -149,6 +149,7 @@ vi.mock('./networth-cache.js', () => ({
     default: { get: () => null, set: () => {}, isPartial: () => false, checkAndInvalidate: () => {} },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, opts) => {
         const p = mocks.itemPrices[hrid];
         if (!p) return null;

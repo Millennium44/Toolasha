@@ -85,6 +85,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => market.prices[hrid] ?? 0,
     getItemPriceInfo: (hrid, options = {}) => ({
         price: (options.mode === 'ask' ? market.asks?.[hrid] : undefined) ?? market.prices[hrid] ?? null,

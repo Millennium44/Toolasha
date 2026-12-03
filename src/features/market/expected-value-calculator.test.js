@@ -78,6 +78,7 @@ vi.mock('../../utils/token-valuation.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, options) => {
         mocks.priceCalls.push([hrid, options]);
         return hrid in mocks.prices ? mocks.prices[hrid] : null;

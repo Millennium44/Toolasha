@@ -48,6 +48,7 @@ function priceFor(itemHrid, options) {
 }
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, options) => priceFor(itemHrid, options),
     getItemPriceInfo: (itemHrid, options) => {
         const price = priceFor(itemHrid, options);

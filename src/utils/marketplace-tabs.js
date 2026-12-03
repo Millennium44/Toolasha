@@ -118,11 +118,7 @@ function scheduleMaterialTabReprice() {
 function ensurePriceHooks() {
     if (priceHooksRegistered) return;
     priceHooksRegistered = true;
-    try {
-        onProfitPriceInputsChange(scheduleMaterialTabReprice);
-    } catch {
-        // Only a test double of market-data lacks it; the tabs still draw, only not re-priced
-    }
+    onProfitPriceInputsChange(scheduleMaterialTabReprice);
 }
 
 /**

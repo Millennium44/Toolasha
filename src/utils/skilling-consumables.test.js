@@ -47,6 +47,7 @@ vi.mock('./tea-parser.js', () => ({ getDrinkConcentration: () => game.gearConcen
 vi.mock('./action-context.js', () => ({ resolveActionContext: () => ({ equipment: new Map(), drinks: [] }) }));
 vi.mock('./action-calculator.js', () => ({ calculateActionStats: () => null }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) => game.prices[hrid] ?? null,
     // The player's Buy side: the book side the profit mode names, read off the same table
     getItemPrice: (hrid, { context, side } = {}) =>

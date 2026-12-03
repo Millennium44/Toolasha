@@ -186,6 +186,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     })),
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // Every level of everything has an ask; a cape must never use one
     getItemPrices: vi.fn((hrid, level) => {
         if (state.noAsk) return null;

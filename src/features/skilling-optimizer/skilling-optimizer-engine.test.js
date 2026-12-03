@@ -86,6 +86,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, options = {}) => {
         const { side, enhancementLevel = 0 } = options;
         const price = priceBook.entries[`${side}:${itemHrid}@${enhancementLevel}`];

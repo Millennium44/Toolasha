@@ -132,7 +132,10 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     outputTaxRate: () => 0,
     resolveItemPrice: vi.fn(() => ({ price: 2_000_000 })),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: vi.fn(() => ({ ask: 5_000_000, bid: 1_000_000 })) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: vi.fn(() => ({ ask: 5_000_000, bid: 1_000_000 })),
+}));
 vi.mock('./skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));
 // One book per level above the starting one, a thousand coins each
 vi.mock('../../utils/ability-cost-calculator.js', () => ({

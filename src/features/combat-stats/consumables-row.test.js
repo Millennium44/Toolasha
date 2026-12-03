@@ -25,7 +25,10 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: () => ({}) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: () => ({}),
+}));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
 vi.mock('./combat-stats-data-collector.js', () => ({ default: { getLatestData: () => null } }));
 vi.mock('./combat-stats-calculator.js', () => ({

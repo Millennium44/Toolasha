@@ -152,6 +152,7 @@ const pricingModeOf = (context, side) => {
     return mode === 'optimistic' && side === 'buy' ? 'bid' : 'ask';
 };
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getPricingMode: pricingModeOf,
     getItemPriceInfo: (hrid, { mode, context, side = 'sell', enhancementLevel = 0 } = {}) => {
         const quote = enhancementLevel > 0 ? enhancedPrices[`${hrid}::${enhancementLevel}`] : prices[hrid];

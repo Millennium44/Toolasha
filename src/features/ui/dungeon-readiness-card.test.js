@@ -84,7 +84,10 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: () => ({}) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: () => ({}),
+}));
 // The key's buy-versus-craft costing. Mocked because the real one walks the
 // recipe through the crafting planner against the logged-in character; what
 // the card owes the reader is the same either way, and it is the card under test.

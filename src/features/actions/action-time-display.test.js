@@ -86,6 +86,7 @@ vi.mock('../networth/item-flow-recorder.js', () => ({
     default: { getCachedRunGathering: () => game.runGathering },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (itemHrid) => (game.prices[itemHrid] ? { ask: game.prices[itemHrid] } : null),
     getItemPriceInfo: (itemHrid, { context, side } = {}) => {
         const entry = game.prices[itemHrid];

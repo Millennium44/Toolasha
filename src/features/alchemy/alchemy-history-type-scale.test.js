@@ -37,6 +37,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => 100,
     getItemPriceInfo: () => ({ price: 100, source: 'book', estimated: false }),
     getItemPrices: () => ({ ask: 100, bid: 100, average: 100 }),

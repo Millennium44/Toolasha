@@ -96,6 +96,7 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => {
         const entry = world.prices[hrid];
         // The calculator's own read (profit context, buy side) is the ask

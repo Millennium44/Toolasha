@@ -125,6 +125,7 @@ vi.mock('../../utils/market-data.js', () => {
         return state.sides?.[side] ?? (side === 'sell' ? 'bid' : 'ask');
     };
     return {
+        onProfitPriceInputsChange: () => {},
         getPricingMode: modeOf,
         getItemPriceInfo: (hrid, { mode, context, side = 'sell', enhancementLevel = 0 } = {}) => {
             const book = reconciled(hrid, enhancementLevel);

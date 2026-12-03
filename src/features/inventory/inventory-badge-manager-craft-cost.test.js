@@ -73,6 +73,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, opts) => {
         mocks.lastCalls.push({ hrid, opts });
         return mocks.prices[hrid] ?? 0;

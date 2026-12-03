@@ -146,7 +146,10 @@ vi.mock('../../utils/item-navigation.js', () => ({
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: nav.navigateToMarketplace }));
 vi.mock('../../utils/combat-zone-open.js', () => ({ openCombatZoneAtTier: nav.openCombatZoneAtTier }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPriceInfo: nav.getItemPriceInfo }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPriceInfo: nav.getItemPriceInfo,
+}));
 vi.mock('../../utils/liquidity-cap.js', () => ({
     cachedItemVolume: (hrid) => game.volumes[hrid] ?? null,
     hasMeasuredVolume: (hrid) => game.volumes[hrid]?.known === true,

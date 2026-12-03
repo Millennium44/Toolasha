@@ -73,7 +73,10 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     wasOpen: async () => false,
     reopenIfLeftOpen: async () => {},
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: (hrid) => game.prices[hrid] || null }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: (hrid) => game.prices[hrid] || null,
+}));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
 vi.mock('./ability-checkpoints.js', () => ({ rateFor: () => null, rateWindowLabel: () => '' }));
 

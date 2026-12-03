@@ -147,6 +147,7 @@ vi.mock('../../core/storage.js', () => ({
 // Token payouts are valued through the credit exchange, which prices items —
 // mocked here so the real marketplace client is never pulled into this file
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, { mode } = {}) => game.prices[itemHrid]?.[mode] ?? 0,
     getItemPriceInfo: (itemHrid, { mode } = {}) => {
         const price = game.prices[itemHrid]?.[mode] ?? 0;

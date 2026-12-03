@@ -83,7 +83,10 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateExpectedValue: (hrid) => (mocks.ev?.[hrid] ? { expectedValue: mocks.ev[hrid] } : null),
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: (hrid) => mocks.prices[hrid] ?? null }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: (hrid) => mocks.prices[hrid] ?? null,
+}));
 vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => 0.1 }));
 vi.mock('../../utils/number-parser.js', () => ({
     parseItemCount: (text) => parseInt(text, 10) || 0,

@@ -46,6 +46,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../utils/market-data.js', () => {
     const prices = { '/items/gem': 1000, '/items/dust': 300 };
     return {
+        onProfitPriceInputsChange: () => {},
         getItemPrice: (hrid) => prices[hrid] ?? null,
         getItemPriceInfo: (hrid) => ({ price: prices[hrid] ?? null, source: 'book', estimated: false }),
         getItemPrices: () => null,

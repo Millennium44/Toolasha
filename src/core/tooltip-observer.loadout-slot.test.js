@@ -20,7 +20,10 @@ vi.mock('./data-manager.js', () => ({
         getInitClientData: () => null,
     },
 }));
-vi.mock('../utils/market-data.js', () => ({ getItemPrices: () => null }));
+vi.mock('../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: () => null,
+}));
 
 const { default: tooltipObserver, classifyTooltip } = await import('./tooltip-observer.js');
 const { applyLoadoutLevelToGameLines } = await import('../utils/loadout-tooltip-rewrite.js');

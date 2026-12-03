@@ -48,7 +48,11 @@ vi.mock('../../core/websocket.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: { getItemDetails: () => null, getCurrentCharacterId: () => 'char-1', on: () => {}, off: () => {} },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 0, getItemPrices: () => null }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 0,
+    getItemPrices: () => null,
+}));
 
 const { coinifyHistoryTracker } = await import('./coinify-history-tracker.js');
 const { transmuteHistoryTracker } = await import('./transmute-history-tracker.js');

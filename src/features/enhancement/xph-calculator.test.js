@@ -101,6 +101,7 @@ vi.mock('../../utils/command-registry.js', () => ({
 const profitMode = vi.hoisted(() => ({ value: 'conservative' }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // Same side mapping as the real getPricingMode(profit, sell): conservative/patientBuy sell at the bid,
     // hybrid/optimistic at the ask. A zero or missing side on the book is the value map's estimate.
     getItemPriceInfo: vi.fn((hrid, { enhancementLevel = 0, context, side } = {}) => {

@@ -44,6 +44,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) => game.prices[hrid] || { price: null, source: null, estimated: false },
 }));
 // The window's React component carries the talisman as a prop, a few fibers above the window element

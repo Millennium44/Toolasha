@@ -21,6 +21,7 @@ vi.mock('../core/config.js', () => ({
     default: { getSettingValue: (key, fallback) => fallback },
 }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
     getPricingMode: () => 'ask',
 }));

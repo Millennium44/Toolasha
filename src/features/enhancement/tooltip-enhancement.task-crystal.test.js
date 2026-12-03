@@ -87,6 +87,7 @@ vi.mock('../../api/marketplace.js', () => ({
     default: { on: () => {}, getPrice: (hrid) => prices[hrid] || null },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getPricingMode: () => 'ask',
     getItemPriceInfo: (hrid, { mode } = {}) => {
         const quote = prices[hrid];

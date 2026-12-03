@@ -61,6 +61,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
 }));
 

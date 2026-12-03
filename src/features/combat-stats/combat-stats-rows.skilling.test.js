@@ -73,7 +73,10 @@ vi.mock('../../utils/bundle-bridge.js', () => ({
     gatheringProfit: () => (game.bridgeUp ? { calculateGatheringProfit: (...args) => game.gather(...args) } : null),
     productionProfit: () => (game.bridgeUp ? { calculateProductionProfit: (...args) => game.produce(...args) } : null),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: () => null }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: () => null,
+}));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
 vi.mock('../../utils/consumable-forecast.js', () => ({
     forecastAll: () => [],

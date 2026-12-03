@@ -114,6 +114,7 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => {
         const side = options?.mode ?? (options?.side === 'buy' ? 'ask' : 'bid');
         const price = world.prices[hrid]?.[side];

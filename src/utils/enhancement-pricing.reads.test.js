@@ -58,6 +58,7 @@ vi.mock('./action-context.js', () => {
 vi.mock('../api/marketplace.js', () => ({ default: market.api }));
 vi.mock('../features/settings/custom-price-overrides.js', () => ({ getCustomPriceVersion: () => 0 }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid, level = 0) => {
         market.read(`${hrid}:${level}`);
         return market.prices[`${hrid}:${level}`] || null;

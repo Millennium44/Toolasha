@@ -38,6 +38,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../utils/market-data.js', () => {
     const priceOf = (itemHrid) => (itemHrid in game.prices ? game.prices[itemHrid] : null);
     return {
+        onProfitPriceInputsChange: () => {},
         getItemPrice: (itemHrid) => priceOf(itemHrid),
         getItemPriceInfo: (itemHrid) => {
             const price = priceOf(itemHrid);

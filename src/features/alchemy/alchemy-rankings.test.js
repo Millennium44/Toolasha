@@ -76,6 +76,7 @@ vi.mock('../../utils/tea-parser.js', () => ({
     parseTeaSkillLevelBonus: () => 0,
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in mocks.itemPrices ? mocks.itemPrices[hrid] : mocks.itemPrice),
     isPriceEstimated: () => false,
 }));

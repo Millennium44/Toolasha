@@ -59,6 +59,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // A number is the one price both sides answer; `{ ask, bid }` is read by the profit Sell side of `market.mode`
     getItemPrice: (hrid, { context, side } = {}) => {
         const entry = market.prices[hrid];
