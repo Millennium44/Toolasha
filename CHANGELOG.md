@@ -20,7 +20,7 @@ Under Idle members on the guild Overview, a "This week" list shows how often eac
 
 ### Fetched party loadouts survive a reload
 
-Party loadouts you fetch in the Combat Sim (or open with View Loadout) are now kept on this device for a day, so a page reload no longer drops your party back to old profile gear. Each still shows its age, and Fetch refreshes it.
+Party loadouts you fetch in the Combat Sim (or open with View Loadout) are now kept on this device for a day, so a page reload no longer drops your party back to old profile gear. Each still shows its age, and Fetch refreshes it. A loadout the member has cleared stays gone, even with two tabs open.
 
 ### Scroll Planner plans by time and tops up running scrolls
 
