@@ -237,6 +237,20 @@ function foldStamped(held, incoming, field, stampField, legacy) {
 }
 
 /**
+ * Whether the held copy of one saved session is the later save, by the `savedAt` each save stamps. A stamped
+ * copy beats an unstamped one (the stamp is only written by a build that has it, after any save without);
+ * two unstamped copies, or a tie, have no order and the incoming copy wins, as the fold always did.
+ * @param {{savedAt?: number}} held - This side's copy (a summary or a body)
+ * @param {{savedAt?: number}} incoming - The other side's
+ * @returns {boolean} True when `held` is kept
+ */
+export function keepsHeldSave(held, incoming) {
+    const heldSaved = Number(held?.savedAt) || 0;
+    const incomingSaved = Number(incoming?.savedAt) || 0;
+    return heldSaved > incomingSaved;
+}
+
+/**
  * Fold two devices' indexes of one character and type.
  *
  * The index is the list sync keeps bodies by (see the retention rule above),
@@ -279,16 +293,13 @@ export function mergeHistoryIndex(local, incoming, now = Date.now(), context = n
             continue;
         }
         // A game-totals reading beats a stream one; else the later save wins, whichever side holds it (a pull
-        // folds the gist as the incoming side even when only this device moved). Without stamps on both
-        // sides (an older build) the incoming side wins, as it always did.
-        const heldSaved = Number(held.savedAt) || 0;
-        const incomingSaved = Number(summary.savedAt) || 0;
+        // folds the gist as the incoming side even when only this device moved)
         const winner =
             (held.basis === 'game') !== (summary.basis === 'game')
                 ? held.basis === 'game'
                     ? held
                     : summary
-                : heldSaved && incomingSaved && heldSaved > incomingSaved
+                : keepsHeldSave(held, summary)
                   ? held
                   : summary;
         const star = foldStamped(held, summary, 'favourite', 'favouriteAt', (a, b) => Boolean(a || b));
@@ -322,6 +333,29 @@ registerSyncMerge({
     // only taken by a registration whose pull fold is its merge
     pull: (local, incoming) => mergeHistoryIndex(local, incoming),
     label: 'Saved meter sessions',
+});
+
+/**
+ * Fold two copies of one saved session's body: the later save, by the `savedAt` it carries, whichever side holds
+ * it, so the body stays the one the index summary was written with ({@link keepsHeldSave}).
+ * @param {*} local - This side's body
+ * @param {*} incoming - The other side's
+ * @returns {*} The body kept
+ */
+export function mergeHistoryBody(local, incoming) {
+    const isBody = (value) => value && typeof value === 'object' && !Array.isArray(value);
+    if (!isBody(local)) return incoming;
+    if (!isBody(incoming)) return local;
+    return keepsHeldSave(local, incoming) ? local : incoming;
+}
+
+// Not live-safe, like the index: the body cache would keep serving the copy it read before a pull
+registerSyncMerge({
+    store: HISTORY_STORE,
+    prefix: 'meterHistory_',
+    merge: mergeHistoryBody,
+    pull: (local, incoming) => mergeHistoryBody(local, incoming),
+    label: 'Saved meter session bodies',
 });
 
 /**
@@ -434,7 +468,7 @@ function summaryOf(entry) {
         startedAt: Number(entry.startedAt) || null,
         endedAt: Number(entry.endedAt) || Date.now(),
         // When this reading was saved: the later save of one session wins a fold, whichever device holds it
-        savedAt: Date.now(),
+        savedAt: Number(entry.savedAt) || Date.now(),
         seconds: Number(entry.seconds) || 0,
         basis: entry.basis || 'stream',
         finished: entry.finished !== false,
@@ -666,6 +700,8 @@ export async function saveHistoryEntry(entry, characterId) {
             const existing = index.find((summary) => summary.id === fitted.id);
             if (existing?.basis === 'game' && fitted.basis !== 'game') return null;
 
+            // One stamp for the summary and the body, so a fold keeps the pair from the same save
+            fitted.savedAt = Date.now();
             const summary = {
                 ...summaryOf(fitted),
                 favourite: Boolean(existing?.favourite),

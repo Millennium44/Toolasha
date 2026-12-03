@@ -356,6 +356,12 @@ const FIXTURES = {
         a: [{ id: 'm1', savedAt: EARLIER, name: 'Fly' }, { deleted: { m0: EARLIER } }],
         b: [{ id: 'm2', savedAt: LATER, name: 'Rat' }],
     },
+    'Saved meter session bodies': {
+        store: 'combatExport',
+        key: `meterHistory_${CHAR}_combat_m1`,
+        a: { id: 'm1', type: 'combat', savedAt: EARLIER, summary: { total: 1 } },
+        b: { id: 'm1', type: 'combat', savedAt: LATER, summary: { total: 2 } },
+    },
     'Lab Sim comparison runs': {
         store: 'settings',
         key: `labSimComparisonRuns_${CHAR}`,

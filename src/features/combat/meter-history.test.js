@@ -470,14 +470,26 @@ describe('two devices’ indexes fold together', () => {
             const b = summary('x', 100, { total: 2 });
             expect(mergeHistoryIndex([a], [b], NOW)[0].total).toBe(2);
             expect(mergeHistoryIndex([b], [a], NOW)[0].total).toBe(1);
-            // One side stamped, one not: no basis to compare
-            expect(mergeHistoryIndex([{ ...a, savedAt: 5 }], [b], NOW)[0].total).toBe(2);
+        });
+
+        test('a stamped summary beats an unstamped one from an older build, whichever side holds it', () => {
+            const legacy = summary('x', 100, { total: 1 });
+            const stamped = summary('x', 160, { total: 9, savedAt: 5 });
+            for (const folded of [
+                mergeHistoryIndex([stamped], [legacy], NOW),
+                mergeHistoryIndex([legacy], [stamped], NOW),
+                registered.foldPull([stamped], [legacy], {}),
+            ]) {
+                expect(folded[0]).toMatchObject({ total: 9, endedAt: 160, savedAt: 5 });
+            }
         });
 
         test('a saved session carries the stamp', async () => {
             await saveHistoryEntry(entry('s1', Date.now()), 'A');
             const stored = [...opts.stored.entries()].find(([key]) => key.includes('Index'))?.[1];
             expect(stored.find((held) => held.id === 's1').savedAt).toBeGreaterThan(0);
+            const body = opts.stored.get(historyEntryKey('A', 'combat', 's1'));
+            expect(body.savedAt).toBe(stored.find((held) => held.id === 's1').savedAt);
         });
     });
 
