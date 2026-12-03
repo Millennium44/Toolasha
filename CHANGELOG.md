@@ -30,6 +30,10 @@ A sync pull that combined your guild trial record (another tab or device sampled
 
 The guild trials clear command used to be undone by the next sync pull, and other devices never learned of it. A clear now travels with sync and stays cleared everywhere; trial data recorded after the clear is kept.
 
+### Settings synced from another device apply without a reload
+
+A sync pull that changed a setting used to ask you to reload. Pulled settings now take effect at once, and a reload is asked for only when a changed setting needs one, naming it. A setting you change while a pull is landing keeps your value.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills
