@@ -13,6 +13,7 @@ vi.mock('../../api/marketplace.js', () => ({ default: { lastFetchTimestamp: 1 } 
 vi.mock('./alchemy-profit-calculator.js', () => ({ default: {} }));
 vi.mock('./expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
     withProfitPricingMode: (_mode, fn) => fn(),
 }));

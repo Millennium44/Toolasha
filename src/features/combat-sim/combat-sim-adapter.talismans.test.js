@@ -52,7 +52,11 @@ vi.mock('../combat/loadout-snapshot.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({ default: {} }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 0, getItemPrices: () => ({}) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 0,
+    getItemPrices: () => ({}),
+}));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),

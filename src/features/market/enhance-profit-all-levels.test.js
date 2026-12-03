@@ -59,6 +59,7 @@ vi.mock('../../utils/production-index.js', () => ({
     findProducingAction: (hrid) => world.producers[hrid] || null,
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => world.prices[hrid] ?? null,
     getPricingMode: () => 'ask',
 }));

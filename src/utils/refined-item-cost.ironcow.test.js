@@ -37,6 +37,7 @@ vi.mock('./market-data.js', () => {
     const infoOf = (itemHrid) =>
         itemHrid in mocks.prices ? mocks.prices[itemHrid] : { price: null, source: null, estimated: false };
     return {
+        onProfitPriceInputsChange: () => {},
         getItemPrice: (itemHrid) => infoOf(itemHrid).price,
         getItemPriceInfo: (itemHrid) => infoOf(itemHrid),
         getPricingMode: () => 'ask',

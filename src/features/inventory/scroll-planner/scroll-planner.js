@@ -193,10 +193,16 @@ class ScrollPlanner {
 
         this.onItemsUpdated = () => this.handleInventoryChange();
         dataManager.on('items_updated', this.onItemsUpdated);
-        // A scroll opened (or a buff ended): the "running" labels follow
+        // A scroll opened (or a buff ended): the "running" labels follow, and in top-up mode so do
+        // the counts of rows still following N (a row set by hand keeps its number)
         this.onBuffsUpdated = () => {
             for (const controls of this.rowControls.values()) {
                 controls.showRunning();
+            }
+            if (this.quickUnit === 'topup' && this.quickFill > 0) {
+                for (const itemHrid of this.quickSelected) {
+                    this.applyQuickFill(itemHrid);
+                }
             }
         };
         dataManager.on('personal_buffs_updated', this.onBuffsUpdated);

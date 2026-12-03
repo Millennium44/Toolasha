@@ -22,6 +22,7 @@ vi.mock('../combat-stats/combat-stats-data-collector.js', () => ({
     default: { getLatestData: () => ({ players: game.players }) },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => ({ '/items/a': 100 })[hrid] ?? null,
 }));
 

@@ -40,6 +40,7 @@ vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 // The bill's coin total prices through market-data, whose real module wants a socket at load
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
 }));
 vi.mock('../../utils/action-panel-helper.js', () => ({

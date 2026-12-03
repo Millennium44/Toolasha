@@ -55,6 +55,7 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
     default: { calculateCandidateResults: () => [setup()] },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, { side = 'sell' }) => ({
         price: book[hrid]?.[side === 'buy' ? 'ask' : 'bid'] ?? null,
         source: book[hrid] ? 'book' : null,

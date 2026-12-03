@@ -25,6 +25,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, { mode } = {}) => (hrid === '/items/essence' ? (mode === 'bid' ? 800 : 1000) : null),
     getItemPriceInfo: (hrid, { mode } = {}) => ({ price: mode === 'bid' ? 800 : 1000, source: 'book' }),
     getItemPrices: () => ({ ask: 1000, bid: 800 }),

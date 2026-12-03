@@ -74,6 +74,7 @@ vi.mock('../../utils/timer-registry.js', () => ({
 // The token valuation the /shrines report now carries a line of. Mocked at its
 // two data sources rather than wholesale, so the line is the real arithmetic.
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, { mode } = {}) => game.prices[itemHrid]?.[mode] ?? 0,
     getItemPriceInfo: (itemHrid, { mode } = {}) => {
         const price = game.prices[itemHrid]?.[mode] ?? 0;

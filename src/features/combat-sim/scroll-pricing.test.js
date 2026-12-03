@@ -18,6 +18,7 @@ vi.mock('../../core/config.js', () => ({
     default: { getSettingValue: (key, fallback) => game.settings[key] ?? fallback },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, { mode = 'ask' } = {}) => game.prices[hrid]?.[mode] ?? null,
     getItemPriceInfo: (hrid, { mode = 'ask' } = {}) => ({
         price: game.prices[hrid]?.[mode] ?? null,

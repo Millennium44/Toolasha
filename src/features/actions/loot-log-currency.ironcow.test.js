@@ -26,7 +26,10 @@ vi.mock('../tasks/task-profit-calculator.js', () => ({
             ? null
             : tokens * data.tokenValue + tokens * (Number.isFinite(data.giftPerTaskPoint) ? data.giftPerTaskPoint : 0),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: mocks.getItemPrice }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: mocks.getItemPrice,
+}));
 
 import { resolveCurrencyValue } from './loot-log-currency.js';
 

@@ -12,7 +12,10 @@ vi.mock('../enhancement/enhancement-params-source.js', () => ({
     enhancementParamsFor: () => ({ paramsSource: 'auto' }),
     benchNote: () => null,
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPriceInfo: () => ({ price: null, source: null }) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPriceInfo: () => ({ price: null, source: null }),
+}));
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => false, getSettingValue: (key, fallback) => fallback },
 }));

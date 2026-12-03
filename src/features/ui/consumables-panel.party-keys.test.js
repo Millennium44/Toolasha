@@ -76,7 +76,10 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: (hrid) => game.prices[hrid] || {} }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: (hrid) => game.prices[hrid] || {},
+}));
 vi.mock('../../utils/key-cost.js', () => ({
     KEY_PRICING_MODES: ['ask', 'bid', 'synced', 'craft'],
     KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',

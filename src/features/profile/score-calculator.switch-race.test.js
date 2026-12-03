@@ -37,6 +37,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => 0,
     getItemPrices: () => null,
 }));

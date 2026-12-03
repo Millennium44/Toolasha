@@ -11,6 +11,7 @@ import { describe, test, expect, vi } from 'vitest';
 const prices = vi.hoisted(() => ({ byHrid: {} }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, options = {}) => {
         const key = options.enhancementLevel > 0 ? `${hrid}@${options.enhancementLevel}` : hrid;
         return key in prices.byHrid ? prices.byHrid[key] : null;

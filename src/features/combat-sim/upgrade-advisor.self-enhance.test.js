@@ -126,6 +126,7 @@ vi.mock('../../core/config.js', async (importOriginal) => {
     };
 });
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // Every level of everything has an ask; a cape must never use one
     getItemPrices: vi.fn(() => ({ ask: 999_000_000, bid: 1 })),
     // The mode-aware reading: a bid is what Conservative / Patient Buy would sell into

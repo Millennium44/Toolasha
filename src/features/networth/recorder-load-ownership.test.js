@@ -32,7 +32,10 @@ vi.mock('./gold-sources.js', () => ({
 }));
 vi.mock('../inventory/treasure-tracker.js', () => ({ isScrollItem: () => false }));
 vi.mock('../../utils/offline-economics-calculator.js', () => ({ calculateOfflineEconomics: () => null }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 0 }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 0,
+}));
 vi.mock('../../utils/dungeon-key-forecast.js', () => ({ dungeonEntryKey: () => null }));
 
 beforeEach(() => {

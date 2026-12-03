@@ -64,6 +64,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) => state.prices[hrid] || null,
     // The real mapping of a profit pricing mode to a book side, for a sale
 }));

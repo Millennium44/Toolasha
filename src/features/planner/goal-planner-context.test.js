@@ -166,7 +166,10 @@ vi.mock('../../utils/experience-calculator.js', () => ({
     // A flat climb: 100 completions of 10 s each, whatever the levels
     calculateMultiLevelProgress: () => ({ actionsNeeded: 360, timeNeeded: 3600 }),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getPriceAgeString: () => 'a moment ago' }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getPriceAgeString: () => 'a moment ago',
+}));
 
 /**
  * The reservation ledger, doubled at the seam the context uses it through.

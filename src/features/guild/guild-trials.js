@@ -197,6 +197,7 @@ import {
     WEEK_ROLLOVER_REASON,
     trialHourStartedAt,
     emptyRecord,
+    guildTrialsStorageKey,
     loadTrialRecord,
     loadWorkBases,
     mergeTrialRecords,
@@ -237,6 +238,7 @@ import {
     trialResultsOf,
 } from './guild-trial-results.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 
 /** Class every injected element carries, so cleanup is one query */
 const CSS_CLASS = 'mwi-trial-info';
@@ -2988,6 +2990,7 @@ function snapshotNamesGuild(held, guild) {
 class GuildTrials {
     constructor() {
         this.initialized = false;
+        this._lifetime = 0;
         /** Unregisters the `guildTrialsInfo` listener that outlives cleanup — see _watchInfoSetting() */
         this.unwatchInfoSetting = null;
         this.unregister = [];
@@ -3242,6 +3245,8 @@ class GuildTrials {
         // The Capture inputs button follows the Trial Simulator setting at once,
         // not on the next sample
         this.unregister.push(config.onSettingChange('guildTrialSim', () => this._render(findTrialsRoot())));
+        // The record is live-safe: a pull that wrote it is folded into memory here rather than latched
+        this.unregister.push(onSyncPullApplied((written) => this._adoptPulledRecord(written)));
         guildTrialBossDebuffsUI.initialize();
         guildTrialUnitGrid.initialize();
         guildTrialSkilling.initialize();
@@ -3530,6 +3535,41 @@ class GuildTrials {
             this._adoptArrivingCharacter(newId).catch(() => {});
         } catch (error) {
             console.error('[GuildTrials] Clearing the outgoing character failed:', error);
+        }
+    }
+
+    /**
+     * Fold a record a sync pull just wrote into the one in memory, the way a load does, so the panel shows the
+     * other device's tiles and the next save carries this tab's on top. A pull for another guild's or another
+     * character's key, or one that lands after the tab moved on, changes nothing.
+     * @param {Record<string, Array<string>>} written - The keys the pull wrote, by store
+     * @returns {Promise<void>}
+     */
+    async _adoptPulledRecord(written) {
+        const guildName = this.guildName;
+        const characterId = this.characterId;
+        const lifetime = this._lifetime;
+        if (!this.record) return;
+        const key = guildTrialsStorageKey(guildName, characterId);
+        if (!(written?.guildHistory || []).includes(key)) return;
+        try {
+            const stored = await loadTrialRecord(guildName, Date.now(), characterId, { guildId: this._guildId() });
+            // Cleanup (the feature turned off) while the read was in flight: nothing to take in or redraw
+            if (
+                this._lifetime !== lifetime ||
+                this.guildName !== guildName ||
+                this.characterId !== characterId ||
+                !this.record
+            ) {
+                return;
+            }
+            // An unreadable copy keeps what is held; the next save re-reads it anyway
+            if (stored === null) return;
+            this._adoptStored(stored);
+            const root = findTrialsRoot();
+            if (root?.isConnected) this._render(root);
+        } catch (error) {
+            console.error('[GuildTrials] Taking in a pulled trial record failed:', error);
         }
     }
 
@@ -7254,6 +7294,8 @@ class GuildTrials {
         this.lastSession = null;
         this.lastSessionChecked = false;
         this.initialized = false;
+        // A pull read still in flight from before the cleanup sees this move and takes nothing in
+        this._lifetime = (this._lifetime || 0) + 1;
     }
 }
 

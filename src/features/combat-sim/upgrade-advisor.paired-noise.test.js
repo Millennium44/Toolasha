@@ -27,7 +27,11 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     default: { getCachedValue: () => null, calculateSingleContainer: () => null },
 }));
 vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => null, getItemPrices: () => ({}) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => null,
+    getItemPrices: () => ({}),
+}));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
 
 const {

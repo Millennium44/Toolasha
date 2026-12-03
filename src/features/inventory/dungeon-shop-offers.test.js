@@ -38,6 +38,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) =>
         ({ '/items/pirate_essence': { ask: 5, bid: 4 }, '/items/kraken_fang': { ask: 9000, bid: 8000 } })[hrid] ?? null,
 }));

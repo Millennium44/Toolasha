@@ -5,6 +5,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => null, getItemDetails: () => null },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => null,
     getItemPriceInfo: () => null,
     getItemPrices: () => new Map(),

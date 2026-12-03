@@ -65,6 +65,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) =>
         hrid in mocks.overrides
             ? { price: mocks.overrides[hrid], source: 'custom', estimated: false }

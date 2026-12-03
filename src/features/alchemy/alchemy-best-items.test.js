@@ -177,6 +177,7 @@ const modeSellPrice = (hrid) =>
     modeBasis('sell') === 'ask' ? (market.asks[hrid] ?? market.bids[hrid]) : market.bids[hrid];
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => market.prices[hrid] ?? null,
     getItemPrices: (hrid) => (market.bids[hrid] != null ? { ask: null, bid: market.bids[hrid] } : null),
     getItemPriceInfo: (hrid) => ({

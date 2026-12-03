@@ -142,7 +142,10 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     outputTaxRate: () => 0,
     resolveItemPrice: vi.fn((_hrid, options) => ({ price: options?.side === 'sell' ? 1_000_000 : 2_000_000 })),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: vi.fn(() => ({ ask: 5_000_000, bid: 1_000_000 })) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: vi.fn(() => ({ ask: 5_000_000, bid: 1_000_000 })),
+}));
 vi.mock('./skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));
 
 const advisor = await import('./upgrade-advisor.js');

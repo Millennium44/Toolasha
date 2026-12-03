@@ -91,7 +91,10 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     wasOpen: async () => false,
     reopenIfLeftOpen: async () => {},
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: () => ({ ask: 400000, bid: 380000 }) }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: () => ({ ask: 400000, bid: 380000 }),
+}));
 vi.mock('../../features/combat/combat-dps.js', () => ({
     default: {
         get dps() {

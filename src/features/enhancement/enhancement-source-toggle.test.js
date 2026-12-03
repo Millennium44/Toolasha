@@ -107,6 +107,7 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => prices[hrid]?.ask ?? 0,
     getItemPrices: (hrid, level) => (level === 0 ? (prices[hrid] ?? null) : null),
 }));

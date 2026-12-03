@@ -76,6 +76,7 @@ vi.mock('./expected-value-calculator.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, { mode, side = 'sell' }) =>
         side === 'buy' && buyOverride[hrid] !== undefined
             ? { price: buyOverride[hrid], source: 'custom' }

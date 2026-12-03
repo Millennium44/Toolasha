@@ -9,7 +9,10 @@ import { describe, test, expect, vi } from 'vitest';
 vi.mock('../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => 'char1', getItemDetails: () => null },
 }));
-vi.mock('./market-data.js', () => ({ getItemPrices: () => ({}) }));
+vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: () => ({}),
+}));
 vi.mock('./key-cost.js', () => ({
     describeKeyCost: () => null,
     resolveKeyPricing: () => ({ setting: 'ask', priceSide: 'ask', basis: 'market' }),

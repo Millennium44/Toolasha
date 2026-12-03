@@ -131,6 +131,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 // Keyed `hrid` at +0 and `hrid:level` above it, as the real one is: a row that
 // carries an enhancement level has to be able to be priced at it
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid, level = 0) => game.prices[level > 0 ? `${hrid}:${level}` : hrid] || null,
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));

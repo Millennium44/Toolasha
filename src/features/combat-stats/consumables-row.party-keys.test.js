@@ -38,7 +38,10 @@ vi.mock('../../core/data-manager.js', () => ({
         },
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: (hrid) => game.prices[hrid] || {} }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: (hrid) => game.prices[hrid] || {},
+}));
 vi.mock('../../utils/key-cost.js', () => ({
     describeKeyCost: () => null,
     resolveKeyPricing: () => ({ setting: 'ask', priceSide: 'ask', basis: 'market' }),

@@ -2285,6 +2285,11 @@ registerSyncMerge({
     prefix: `${KEY_PREFIX}_`,
     merge: mergeTrialRecords,
     label: 'Guild trial records',
+    // Every save re-reads storage and folds it under memory (`probeMergeWrite`, again inside the write's own
+    // transaction), and the panel folds a pulled copy into memory (`GuildTrials._adoptPulledRecord`). Latching
+    // the key instead refused every trial save in the tab until a reload, losing its samples meanwhile. The
+    // `overwrite` saves (heal, cycle archive) are the deliberate losses that already ignore a stored copy.
+    liveSafe: true,
 });
 
 /*

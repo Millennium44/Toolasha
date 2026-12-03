@@ -21,6 +21,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in game.prices ? game.prices[hrid] : null),
     getItemPrices: () => null,
     getItemPriceInfo: (hrid) => {

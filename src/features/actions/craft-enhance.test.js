@@ -96,6 +96,7 @@ vi.mock('../../utils/experience-calculator.js', () => ({
     calculateExpPerHour: (actionHrid) => (actionHrid in game.xp ? game.xp[actionHrid] : { modifiedXP: 100 }),
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, { enhancementLevel = 0, side } = {}) =>
         game.quotes[`${hrid}:${enhancementLevel}`] ??
         (side === 'buy' && hrid in game.drinkPrices

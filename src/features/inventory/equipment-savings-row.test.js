@@ -193,6 +193,7 @@ vi.mock('../networth/networth-history.js', () => ({
     default: { recentSeries: (hours) => game.networthSeries(hours) },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getPricingMode: (_context, side = 'sell') => {
         const mode = game.profitMode;
         if (mode === 'hybrid') return 'ask';

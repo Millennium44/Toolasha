@@ -14,6 +14,22 @@ The fork's name in your script manager, on GreasyFork and across its panels and 
 
 Deletions and Clear History now carry the game server's time rather than the device clock. A device running ahead can no longer delete a watchlist row, layout or custom-tab item you re-add elsewhere, or wipe dungeon runs recorded after its Clear History.
 
+### Scroll Planner top-up counts follow a scroll you open by hand
+
+In "top up to (hours)" mode, rows still following N recount when a buff starts or ends while the planner is open; a row you typed a number into keeps it.
+
+### Missing-materials tab cost follows prices and pricing mode
+
+The `Missing: N · cost` figure on marketplace material tabs now updates when you change pricing mode or prices arrive, and a Lab plan's tabs keep their cost and +N after a purchase.
+
+### Party tab notice count is easier to read on a phone
+
+The `·N` notice count under Party is larger and brighter on touch screens.
+
+### Guild trial sync no longer asks for a reload
+
+A sync pull that combined your guild trial record (another tab or device sampled a different tile) asked you to reload and stopped saving trial samples in that tab until you did. The record is now taken in live and keeps saving.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills

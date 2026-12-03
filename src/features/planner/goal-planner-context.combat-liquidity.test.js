@@ -89,7 +89,10 @@ vi.mock('../../utils/enhancement-calculator.js', () => ({
 vi.mock('../../utils/experience-calculator.js', () => ({
     calculateExpPerHour: () => ({ expPerHour: 0, modifiedXP: 0, actionTime: 1, totalEfficiency: 0 }),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getPriceAgeString: () => 'a moment ago' }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getPriceAgeString: () => 'a moment ago',
+}));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
     effectiveInventory: (_itemHrid, _level, { held } = {}) => held || 0,

@@ -73,6 +73,7 @@ vi.mock('../api/marketplace.js', () => ({
 }));
 
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // The real rule, kept to the two modes these tests use: hybrid buys at the
     // ask, patientBuy at the bid.
     getPricingMode: (context, side) =>

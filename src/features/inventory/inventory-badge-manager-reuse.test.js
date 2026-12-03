@@ -91,7 +91,10 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateExpectedValue: () => ({ expectedValue: 500 }),
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 10 }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 10,
+}));
 vi.mock('../../utils/number-parser.js', () => ({ parseItemCount: (text) => parseInt(text, 10) || 0 }));
 vi.mock('../../utils/dungeon-keys.js', () => ({ DUNGEON_CHEST_CHEST_KEYS: {} }));
 vi.mock('../../utils/token-valuation.js', () => ({

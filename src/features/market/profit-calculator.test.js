@@ -69,6 +69,7 @@ vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, options) =>
         (options?.enhancementLevel > 0
             ? mocks.marketPrices[`${hrid}:${options.enhancementLevel}`]

@@ -69,6 +69,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) =>
         ({
             '/items/pirate_essence': { ask: 100, bid: 90 },

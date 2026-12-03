@@ -28,6 +28,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => game.clientData },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, { mode } = {}) => game.prices[itemHrid]?.[mode] ?? 0,
     getItemPriceInfo: (itemHrid, { mode, context } = {}) => {
         // A context stands for the player's own Buy side, which these tests fix at the bid

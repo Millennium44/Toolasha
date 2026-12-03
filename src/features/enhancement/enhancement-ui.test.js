@@ -61,6 +61,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 
 /** What the mocked profit-Sell lookup answers, per `hrid::level`: `{ sell: {price, estimated}, ... }` by pricing mode */
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, { enhancementLevel, context, side }) => {
         const entry = prices[`${hrid}::${enhancementLevel}`];
         const hit = context === 'profit' && side === 'sell' ? entry : null;

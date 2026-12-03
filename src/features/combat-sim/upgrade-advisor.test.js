@@ -152,7 +152,10 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     outputTaxRate: (rate = 0.04) => (saleTax.ironCow ? 0 : rate),
     resolveItemPrice: vi.fn(),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: vi.fn() }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrices: vi.fn(),
+}));
 // Partial: the chain solve is stubbed so a test can say how many attempts a run
 // takes, but the cost statistics the shared sweep reads off that solve are the
 // real ones — stubbing them would test nothing

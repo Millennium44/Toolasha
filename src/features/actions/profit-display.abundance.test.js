@@ -118,6 +118,7 @@ vi.mock('../../utils/bundle-bridge.js', () => ({
     scrollSimulator: () => null,
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     isPriceOverridden: () => false,
     isPriceEstimated: () => false,
     getPriceAgeString: () => '',

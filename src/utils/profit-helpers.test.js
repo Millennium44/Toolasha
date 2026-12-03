@@ -16,6 +16,7 @@ const chain = vi.hoisted(() => ({
 }));
 
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => chain.market ?? { price: null, source: null, estimated: false },
     // Mirrors the real getPricingMode's no-context default so callers that never
     // pass a context (combat-sim, food-optimizer) see the same 'ask' as before.

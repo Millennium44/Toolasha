@@ -47,6 +47,7 @@ const state = vi.hoisted(() => ({
 // The bill's coin total prices through market-data, whose real module wants a socket at load
 const buyPrices = vi.hoisted(() => ({}));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) => buyPrices[hrid] || { price: null, source: null, estimated: false },
 }));
 vi.mock('../../core/data-manager.js', () => ({

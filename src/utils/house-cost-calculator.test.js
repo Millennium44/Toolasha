@@ -25,6 +25,7 @@ vi.mock('../api/marketplace.js', () => ({
 // The pricing chain reads through getItemPrice, mode by mode. `prices` maps
 // itemHrid -> {ask, bid}; a missing side or item answers null, like the real one.
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // `context: 'profit'` is the player's Buy side, which `state.buyBasis` fixes to a book side (default: none,
     // so the chain falls through to the forced ask/bid below, as before)
     getItemPrice: (itemHrid, { mode, side, context } = {}) =>

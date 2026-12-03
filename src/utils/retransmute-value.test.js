@@ -39,6 +39,7 @@ vi.mock('./bundle-bridge.js', async (importOriginal) => ({
     }),
 }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) => ({
         price: engine.sells[hrid] ?? null,
         source: engine.sells[hrid] == null ? null : 'book',

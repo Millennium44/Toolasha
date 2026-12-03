@@ -51,6 +51,7 @@ vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: (hrid) => mark
 // pricing setting under test would resolve to.
 const configured = vi.hoisted(() => ({ price: () => null, estimated: new Set() }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, options) => configured.price(itemHrid, options?.side),
     getItemPriceInfo: (itemHrid, options) => ({
         price: configured.price(itemHrid, options?.side),

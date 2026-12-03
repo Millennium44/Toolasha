@@ -262,6 +262,7 @@ vi.mock('../actions/gathering-profit.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // Book prices by mode, for the instead-of-buying lines: `{hrid: {ask, bid}}`
     getItemPriceInfo: (hrid, options) => {
         // Profit context with no mode: the player's mode picks the book side, a buy-side tick adds 1

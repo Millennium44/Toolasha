@@ -50,6 +50,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, options) => {
         if (itemHrid === TOKEN_HRID) return null; // untradeable — the whole premise
         if (itemHrid === SHARD_HRID && options?.context === 'profit' && options?.side === 'sell') {

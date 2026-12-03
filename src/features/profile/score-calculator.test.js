@@ -34,6 +34,7 @@ vi.mock('../../utils/house-cost-calculator.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => mocks.clientData } }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: () => mocks.enhancingParams }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => mocks.askPrices[hrid] ?? 0,
     getItemPrices: (hrid) => mocks.books[hrid] ?? null,
 }));

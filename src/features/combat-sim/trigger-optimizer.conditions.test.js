@@ -25,7 +25,10 @@ vi.mock('./combat-sim-adapter.js', () => ({
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => false } }));
 const prices = vi.hoisted(() => ({ map: {} }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: (hrid) => prices.map[hrid] ?? null }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: (hrid) => prices.map[hrid] ?? null,
+}));
 
 const { runTriggerOptimization, estimateConditionRun, zoneMonsterHrids, monsterMaxHpReader } =
     await import('./trigger-optimizer.js');

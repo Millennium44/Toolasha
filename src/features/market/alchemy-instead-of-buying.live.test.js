@@ -75,6 +75,7 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
 }));
 vi.mock('./expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => {
         const entry = world.prices[hrid];
         // Profit context, no mode: the buy side is the ask and the sell side the bid

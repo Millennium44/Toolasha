@@ -12,7 +12,10 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => ({ combatMonsterDetailMap: {} }),
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 1 }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 1,
+}));
 vi.mock('./dungeon-tracker.js', () => ({ default: { onUpdate: () => {}, offUpdate: () => {} } }));
 vi.mock('./dungeon-tracker-storage.js', () => ({
     default: {

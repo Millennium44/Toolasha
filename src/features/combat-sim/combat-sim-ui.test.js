@@ -592,6 +592,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 // through this instead of mapping ask/bid themselves — keep working, and the
 // tick tests below can flip `mocks.patientTick` to prove they honour it.
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: () => ({}),
     getItemPrice: (hrid, options = {}) => {
         const price = mocks.prices[hrid] || { bid: 0, ask: 0 };

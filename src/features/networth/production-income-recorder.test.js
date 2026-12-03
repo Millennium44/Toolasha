@@ -70,6 +70,7 @@ vi.mock('../../utils/tea-parser.js', () => ({
     parseGourmetBonus: () => state.gourmet,
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, options) => {
         const level = options?.enhancementLevel || 0;
         if (level > 0 && state.pricesByLevel[`${hrid}::${level}`] !== undefined) {

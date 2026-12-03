@@ -164,6 +164,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     resolveItemPrice: vi.fn(() => ({ price: 2_000_000 })),
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: vi.fn(() => ({ ask: 50_000_000, bid: 10_000_000 })),
 }));
 vi.mock('./skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));

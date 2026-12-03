@@ -72,6 +72,7 @@ vi.mock('../combat/scroll-simulator.js', () => ({
     default: { getScrollSetForActionType: () => [] },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     isPriceOverridden: () => false,
     isPriceEstimated: () => false,
     getPriceAgeString: () => '',

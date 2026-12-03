@@ -61,6 +61,7 @@ vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) 
 // answers with) rather than always answering 0, since `getSellPrice`/
 // `getBuyPrice` now route through it instead of mapping ask/bid themselves.
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, options = {}) => {
         // A player's custom price of 0 is a real price, unlike a missing one
         if (mocks.zeroPriced?.has(hrid)) return 0;

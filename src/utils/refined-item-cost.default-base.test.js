@@ -16,6 +16,7 @@ vi.mock('../core/config.js', () => ({
 }));
 
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => null,
     // An explicit mode names a book side; otherwise the profit pricing mode picks it for the Buy side
     getItemPriceInfo: (hrid, options = {}) => {

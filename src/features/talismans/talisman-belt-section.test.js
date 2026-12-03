@@ -52,6 +52,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => {
         const price = mocks.prices[`${hrid}@${options.enhancementLevel}@${options.side}`];
         return price ? { price, source: 'book', estimated: false } : { price: null, source: null, estimated: false };

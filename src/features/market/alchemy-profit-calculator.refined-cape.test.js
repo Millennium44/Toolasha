@@ -90,6 +90,7 @@ function reconciled(hrid) {
     return ask === null ? null : { ask, bid };
 }
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getPricingMode: () => 'ask',
     isPriceEstimated: () => false,
     getItemPriceInfo: (hrid, { mode, side = 'sell' } = {}) => {

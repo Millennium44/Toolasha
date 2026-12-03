@@ -33,6 +33,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // The token valuation's source: a custom price wins, the side is forced by `mode`
 
     // dungeonShopOffers still reads the raw book for its own `askPrice`, which the badge ignores

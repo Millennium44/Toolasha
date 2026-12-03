@@ -24,6 +24,7 @@ vi.mock('../../core/dom-observer.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: vi.fn((hrid) => mocks.quotes[hrid] ?? { price: null, source: null, estimated: false }),
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: vi.fn() }));

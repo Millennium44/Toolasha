@@ -19,6 +19,7 @@ vi.mock('../core/config.js', () => ({
 // Prices go through getItemPrice, so a user's custom overrides count — reading the raw
 // order book (which the dungeon token valuation used to do) skips them entirely
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid, { mode, context } = {}) =>
         game.prices[hrid]?.[mode ?? (context === 'profit' ? game.profitSellSide : undefined)] ?? null,
     getItemPriceInfo: (hrid, { mode } = {}) => {

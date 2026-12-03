@@ -22,6 +22,7 @@ vi.mock('../core/data-manager.js', () => ({
     default: { getInitClientData: () => mocks.clientData },
 }));
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => mocks.prices[hrid] ?? null,
     getItemPriceInfo: (hrid, opts) => {
         mocks.sides.push(opts?.side);

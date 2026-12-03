@@ -36,6 +36,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
 vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) }));
 // Every price the sim reads comes off `mocks.prices`, at the ask
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => {
         const price = mocks.prices[hrid]?.ask;
         return price > 0 ? price : null;

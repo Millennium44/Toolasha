@@ -60,6 +60,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in market.prices ? market.prices[hrid] : null),
 }));
 

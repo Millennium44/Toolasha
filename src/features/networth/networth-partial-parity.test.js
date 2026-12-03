@@ -97,6 +97,7 @@ vi.mock('../../utils/market-data.js', () => {
         return ask === null ? null : { ask, bid: book.bid > 0 ? book.bid : ask };
     };
     return {
+        onProfitPriceInputsChange: () => {},
         getPricingMode: () => 'ask',
         getItemPriceInfo: (hrid, { enhancementLevel = 0 } = {}) => {
             const book = reconciled(hrid, enhancementLevel);

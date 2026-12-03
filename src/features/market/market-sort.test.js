@@ -148,6 +148,7 @@ vi.mock('../settings/custom-price-overrides.js', () => ({ getCustomPriceVersion:
 vi.mock('../../utils/profit-helpers.js', () => ({ calculatePriceAfterTax: (price) => price * 0.96 }));
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => engine.bids[hrid] ?? null,
     getItemPrices: (hrid) => (engine.bids[hrid] != null ? { ask: null, bid: engine.bids[hrid] } : null),
     getItemPriceInfo: (hrid) => ({

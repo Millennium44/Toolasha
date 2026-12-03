@@ -34,7 +34,10 @@ vi.mock('../guild/guild-token-value.js', () => ({
     explainGuildTokenValue: mocks.guild,
     isGuildTokenHrid: (hrid) => /(?:^|\/)guild_token$/.test(String(hrid || '')),
 }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: mocks.getItemPrice }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: mocks.getItemPrice,
+}));
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
 }));

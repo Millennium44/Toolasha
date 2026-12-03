@@ -8,6 +8,7 @@ vi.mock('../core/data-manager.js', () => ({
 }));
 // Recipe inputs are read like the orbs: a market quote, where only a live listing ('book') or an override counts
 vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) => {
         const price = game.inputPrices[hrid];
         if (price === undefined) return { price: null, source: null };

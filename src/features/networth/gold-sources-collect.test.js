@@ -72,7 +72,10 @@ vi.mock('./combat-loot-recorder.js', () => ({
     mergeCombatLootDays: (a) => a,
 }));
 vi.mock('./item-flow-recorder.js', () => ({ default: { load: async () => [] } }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrice: () => 0 }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPrice: () => 0,
+}));
 vi.mock('./networth-calculator.js', () => ({
     GUILD_RATE_UNKNOWN_NOTE: 'no exchange rate yet — open the Guild Shop exchange to read it',
     calculateCraftingCost: (itemHrid) =>

@@ -370,6 +370,7 @@ const bookSideOf = (mode, side) => {
 const sideOfLookup = (options) => options.mode ?? bookSideOf(game.pricingMode, options.side ?? 'sell');
 
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     // The bid side can be empty while the ask is live: `noBid` is estimated on the bid side only
     isPriceEstimated: (hrid, options = {}) =>
         game.estimated.has(hrid) || (sideOfLookup(options) === 'bid' && game.noBid.has(hrid)),

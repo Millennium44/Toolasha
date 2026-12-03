@@ -97,6 +97,7 @@ vi.mock('../../utils/calibration-badge.js', () => ({
     badgeHtml: () => '',
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrices: () => null,
     getRawMarketAskPrice: (itemHrid) => (itemHrid === '/items/bag_of_10_cowbells' ? game.bagAskPrice : null),
 }));

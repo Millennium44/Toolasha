@@ -75,6 +75,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPrice: () => {
         mocks.craftPriceCalls++;
         return 10;

@@ -76,6 +76,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 // No orb has a market listing on the test server: the orbs are weighed by item value
 vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
 }));
 vi.mock('../../core/data-manager.js', () => ({
