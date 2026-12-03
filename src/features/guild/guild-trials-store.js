@@ -2051,7 +2051,7 @@ function foldArchivedCycle(kept, other) {
  * @param {Object|null} incoming - The record in hand
  * @returns {Object} One record
  */
-export function mergeTrialRecords(base, incoming) {
+function mergeTrialRecordsCore(base, incoming) {
     const baseWeek = Number.isFinite(base?.weekStart) ? base.weekStart : null;
     const incomingWeek = Number.isFinite(incoming?.weekStart) ? incoming.weekStart : null;
 
@@ -2076,7 +2076,7 @@ export function mergeTrialRecords(base, incoming) {
         // a stale tab's or another device's copy of last week is that week's
         // result, and the later side may never have seen it
         const week = Math.max(baseWeek, incomingWeek);
-        return mergeTrialRecords(rollRecordToWeek(base, week), rollRecordToWeek(incoming, week));
+        return mergeTrialRecordsCore(rollRecordToWeek(base, week), rollRecordToWeek(incoming, week));
     }
 
     // Archived cycles unioned, not concatenated: both sides usually hold the
@@ -2271,6 +2271,72 @@ export function mergeTrialRecords(base, incoming) {
     };
 }
 
+/**
+ * When a record was last cleared by the player.
+ * @param {Object|null} record - A trial record
+ * @returns {number} Client ms, 0 for a record no clear has touched
+ */
+export function trialClearedAt(record) {
+    const at = Number(record?.clearedAt);
+    return Number.isFinite(at) && at > 0 ? at : 0;
+}
+
+/**
+ * A record without what a clear at `at` was asking to forget.
+ *
+ * Tiles stamped only at or before it go, and a tile with something newer keeps just its newer samples; archived
+ * cycles and results archived at or before it go. A tile with no stamp at all, or an archive with none, is kept:
+ * nothing says it predates the clear, and losing what was recorded after one is the worse mistake.
+ * @param {Object|null} record - A trial record
+ * @param {number} at - The clear epoch, client ms
+ * @returns {Object|null} The record with the cleared part dropped
+ */
+function dropClearedBy(record, at) {
+    if (!record || !(at > 0)) return record;
+    const after = (stamp) => !Number.isFinite(stamp) || stamp > at;
+    const tiles = {};
+    for (const [key, tile] of Object.entries(record.tiles || {})) {
+        const stamps = tileStamps(tile);
+        if (stamps.length && !stamps.some((stamp) => stamp > at)) continue;
+        tiles[key] = {
+            ...tile,
+            ...(Array.isArray(tile?.samples) ? { samples: tile.samples.filter((sample) => after(sample?.t)) } : {}),
+            ...(Array.isArray(tile?.pointSamples)
+                ? { pointSamples: tile.pointSamples.filter((sample) => after(sample?.t)) }
+                : {}),
+        };
+    }
+    const keepArchived = (entry) => after(entry?.archivedAt);
+    return {
+        ...record,
+        tiles,
+        history: Array.isArray(record.history) ? record.history.filter(keepArchived) : record.history,
+        trialResults: Array.isArray(record.trialResults)
+            ? record.trialResults.filter(keepArchived)
+            : record.trialResults,
+    };
+}
+
+/**
+ * Fold two trial records, honoring a clear either side holds.
+ *
+ * A clear is a `clearedAt` epoch on the record, unioned as a max, and everything stamped at or before it is dropped
+ * from both sides before the union (see {@link dropClearedBy}), so a copy written before the clear cannot bring it
+ * back and a sample recorded after the clear is untouched. The epoch rides on the result. A record no clear has
+ * touched folds exactly as before, with no field added. A build that does not know the epoch keeps the data it
+ * holds and drops the field: the clear is undone there, never widened.
+ *
+ * @param {Object|null} base - The stored record
+ * @param {Object|null} incoming - The record in hand
+ * @returns {Object} One record
+ */
+export function mergeTrialRecords(base, incoming) {
+    const at = Math.max(trialClearedAt(base), trialClearedAt(incoming));
+    if (!at) return mergeTrialRecordsCore(base, incoming);
+    const merged = mergeTrialRecordsCore(dropClearedBy(base, at), dropClearedBy(incoming, at));
+    return { ...merged, clearedAt: at };
+}
+
 /*
  * Registered so a cross-device sync PULL combines this record instead of
  * overwriting it. Registration runs at import time, which is long before the
@@ -2359,6 +2425,7 @@ export async function loadTrialRecord(guildName, now = Date.now(), characterId =
             guildId: record.guildId ?? guildId,
             guildName: record.guildName ?? guildName,
             ...cycleStartField(record.cycleStart, record.cycleStartAt),
+            ...(trialClearedAt(record) ? { clearedAt: trialClearedAt(record) } : {}),
         });
 
         // The other half of the way in: a record written before the personal
@@ -2410,12 +2477,19 @@ const saveChains = new Map();
  * @param {function(*, *): *} merge - `(stored, memory) → merged`, memory winning
  * @param {Object} [options]
  * @param {boolean} [options.overwrite=false] - Write as-is; for intentional losses only
+ * @param {boolean} [options.keepClear=false] - An as-is write still carries the stored clear epoch
  * @returns {Promise<boolean>} Whether the write was queued
  */
-function probeMergeWrite(key, value, merge, { overwrite = false } = {}) {
+function probeMergeWrite(key, value, merge, { overwrite = false, keepClear = false } = {}) {
     const run = async () => {
         try {
             let toWrite = value;
+            if (overwrite && keepClear) {
+                // An as-is write may lose tiles, never a clear: the stored epoch is carried onto it
+                const probe = await storage.tryGet(key, STORE_NAME);
+                const held = probe?.found ? trialClearedAt(probe.value) : 0;
+                if (held > trialClearedAt(value)) toWrite = { ...value, clearedAt: held };
+            }
             if (!overwrite) {
                 const probe = await storage.tryGet(key, STORE_NAME);
                 if (probe === null) {
@@ -2561,13 +2635,35 @@ export function purgeJunkTiles(record) {
  *
  * @returns {Promise<{removed: string[]}>} Which keys went
  */
-export async function clearTrialStorage() {
+export async function clearTrialStorage(clearedAt = Date.now()) {
     const removed = [];
     try {
         const keys = await storage.getAllKeys(STORE_NAME);
         for (const key of keys || []) {
             const name = String(key);
             if (!name.startsWith(KEY_PREFIX) && !name.startsWith('guildTrialSession')) continue;
+            // A guild's record is cleared by a stamp rather than deleted: the records sync as a union, so a bare
+            // deletion is written back by the next pull and never reaches another device. The stub keeps who it
+            // belongs to and nothing else; every reader sees a record with no week as an empty one
+            if (name.startsWith(`${KEY_PREFIX}_`) && name !== `${KEY_PREFIX}_default`) {
+                const held = await storage.get(name, STORE_NAME, null);
+                await storage.set(
+                    name,
+                    {
+                        weekStart: null,
+                        tiles: {},
+                        guildId: held?.guildId ?? null,
+                        guildName: held?.guildName ?? null,
+                        history: [],
+                        trialResults: [],
+                        clearedAt: Math.max(clearedAt, trialClearedAt(held)),
+                    },
+                    STORE_NAME,
+                    true
+                );
+                removed.push(name);
+                continue;
+            }
             await storage.delete(name, STORE_NAME);
             removed.push(name);
         }
@@ -2622,7 +2718,10 @@ export async function saveTrialRecord(
             guildName: merged.guildName ?? stamped.guildName,
         };
     };
-    return probeMergeWrite(guildTrialsStorageKey(guildName, characterId), stamped, fold, { overwrite });
+    return probeMergeWrite(guildTrialsStorageKey(guildName, characterId), stamped, fold, {
+        overwrite,
+        keepClear: true,
+    });
 }
 
 // Defined beside the history's percent, which skips the same readings; kept exported from here for its callers
