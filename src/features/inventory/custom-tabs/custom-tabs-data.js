@@ -324,16 +324,24 @@ function foldItemList(winner, loser, graves, cleared) {
     if (!graves || Object.keys(graves).length === 0) return unioned;
 
     const revived = [];
+    // Deletions a copy in this fold made itself: see the cap below
+    const proven = new Set();
     const kept = union.filter((hrid) => {
         const at = graves[hrid];
         if (at === undefined || hrid === LINEBREAK_HRID) return true;
-        const stamps = [];
-        if (mine.includes(hrid)) stamps.push(stampOf(winner));
-        if (theirs.includes(hrid)) stamps.push(stampOf(loser));
-        if (!stamps.some((stamp) => stamp === 0 || at <= stamp)) return false;
+        const holding = [];
+        const lacking = [];
+        (mine.includes(hrid) ? holding : lacking).push(stampOf(winner));
+        (theirs.includes(hrid) ? holding : lacking).push(stampOf(loser));
+        if (!holding.some((stamp) => stamp === 0 || at <= stamp)) {
+            if (lacking.some((stamp) => stamp !== 0 && stamp >= at)) proven.add(hrid);
+            return false;
+        }
         revived.push(hrid);
         return true;
     });
+    const sameAsMine = (list) =>
+        list.length === mine.length && list.every((hrid, i) => hrid === mine[i]) ? mine : list;
 
     // The mass-delete cap, per tab: a tab's item list is a curated list of its
     // own, and "most of this tab emptied itself on a load" is the same accident
@@ -343,18 +351,30 @@ function foldItemList(winner, loser, graves, cleared) {
     // still wins once the surviving copy carries a stamp that proves it came
     // after. The threshold is the tab one: more than two items AND more than
     // half, since a two-item list has no majority worth protecting.
-    const dropped = union.length - kept.length;
-    const real = union.filter((hrid) => hrid !== LINEBREAK_HRID).length;
+    //
+    // A PROVEN deletion is outside it: one where a copy in this fold that lacks
+    // the item was stamped at or after its tombstone. Every helper that takes an
+    // item out of a tab writes the tombstone and the tab's stamp at the same
+    // instant, so that copy is the one that made the removal, not a record
+    // asserting one for a copy it never held. Capping those undid every bulk move
+    // out of a tab (three items moved out of six came back on the next sync, and
+    // sat in both tabs). The cap judges only the rest - tombstones no lacking
+    // copy backs - against what is left once the proven ones are gone, as the
+    // Clear All records are kept out of the tab cap. An unstamped lacking copy
+    // proves nothing.
+    const provenEntries = proven.size > 0 ? union.filter((hrid) => proven.has(hrid)).length : 0;
+    const dropped = union.length - kept.length - provenEntries;
+    const real = union.filter((hrid) => hrid !== LINEBREAK_HRID).length - provenEntries;
     if (dropped > 2 && dropped * 2 > real) {
         console.warn(
             `[CustomTabs] Refusing a fold that would delete ${dropped} of ${real} items from tab ` +
                 `"${winner.name ?? winner.id}" at once; keeping every item and holding the item ` +
                 'tombstones back un-applied.'
         );
-        return unioned;
+        return proven.size > 0 ? sameAsMine(union.filter((hrid) => !proven.has(hrid))) : unioned;
     }
     for (const hrid of revived) cleared.push([winner.id, hrid]);
-    return kept.length === mine.length && kept.every((hrid, i) => hrid === mine[i]) ? mine : kept;
+    return sameAsMine(kept);
 }
 
 /**
@@ -779,8 +799,8 @@ registerSyncMerge({
     // whole, as before; one that moved (a pull, another tab) is folded under the panel's copy, after the panel's
     // own deletions since that copy are taken out of it, so neither the pulled tabs nor a deletion made here is
     // lost. Folding every save through `mergeConfigs` alone would not do: it never lets a tombstone delete an
-    // UNSTAMPED (pre-3.22.0) tab or item, and its mass-delete caps refuse a large deletion. The panel takes the
-    // pulled copy in through `CustomTabsUI._adoptPulledConfig`. A backup restore still latches the key.
+    // UNSTAMPED (pre-3.22.0) tab or item, and its mass-delete caps refuse a large deletion no stamp proves. The
+    // panel takes the pulled copy in through `CustomTabsUI._adoptPulledConfig`. A backup restore still latches the key.
     liveSafe: true,
 });
 
@@ -817,7 +837,8 @@ const tabText = (tab) => stableStringify(normalizeTabs([tab]));
  *
  * Each is dropped from the stored copy. What the stored copy changed or added after the deletion (a pull, another
  * tab) is left for `mergeConfigs` to judge. This is what lets a deletion of an unstamped tab or item, or a large
- * one the mass-delete caps would refuse, survive a fold that a pull made necessary.
+ * one the mass-delete caps would refuse (of tabs, or of items no stamp proves removed), survive a fold that a pull
+ * made necessary.
  * @param {Object} stored - As stored now
  * @param {Object} baseline - What the panel's copy was read from or last wrote
  * @param {Object} held - The panel's copy
