@@ -49,6 +49,9 @@ import {
     readIdleWeek,
     summarizeWeek,
     resetIdleWeekState,
+    noteServerTime,
+    nowMs,
+    MAX_BUCKET,
     BUCKET_MS,
     WEEK_MS,
 } from './guild-idle-week.js';
@@ -164,7 +167,6 @@ describe('recording', () => {
     });
 
     test('a device clock far off the server’s is corrected from the login timestamp', async () => {
-        const { noteServerTime } = await import('./guild-idle-week.js');
         noteServerTime(new Date(Date.now() + 3 * 24 * 60 * MIN).toISOString());
         await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '' }) });
         expect(Object.keys(stored('g1').buckets)).toEqual([String(bucketOf(Date.now() + 3 * 24 * 60 * MIN))]);
@@ -209,6 +211,26 @@ describe('through the tracker', () => {
         const pending = guildXPTracker._onCharacterInit(login('g1', { 1: '' }));
         guildXPTracker.disable(); // the switch lands during the leaderboard read
         await pending;
+        await Promise.resolve();
+        expect(stored('g1')).toBeUndefined();
+    });
+
+    test('a replayed login payload is recorded at its own time and teaches no clock error', async () => {
+        const stale = login('g1', { 1: '' });
+        stale.currentTimestamp = new Date(Date.now() - 3 * 60 * 60 * MIN).toISOString();
+        await guildXPTracker._onCharacterInit(stale);
+        await vi.waitFor(() => expect(stored('g1')).toBeTruthy());
+        expect(Object.keys(stored('g1').buckets)).toEqual([String(bucketOf(Date.parse(stale.currentTimestamp)))]);
+        expect(Math.abs(nowMs() - Date.now())).toBeLessThan(1000);
+    });
+
+    test('a delta is not a check when nothing is held to compare it against', async () => {
+        guildXPTracker.memberMeta = {};
+        const one = maps('g1', { 1: '' });
+        await guildXPTracker._onMembersUpdated({
+            guildCharacterMap: one.guildCharacterMap,
+            guildSharableCharacterMap: one.sharableMap,
+        });
         await Promise.resolve();
         expect(stored('g1')).toBeUndefined();
     });
@@ -276,6 +298,11 @@ describe('the week summary', () => {
         expect(summarizeWeek(record, MONDAY - 1).members.map((m) => m.id)).toEqual(['1']);
     });
 
+    test('an empty roster means not loaded: it filters nobody out', async () => {
+        await seed([0], () => ({ 1: '' }));
+        expect(summarizeWeek(await readIdleWeek('g1'), Date.now(), []).members.map((m) => m.id)).toEqual(['1']);
+    });
+
     test('no checks this week reads as zero checks', () => {
         expect(summarizeWeek({ v: 1, buckets: {} }, Date.now())).toEqual({ checks: 0, members: [] });
     });
@@ -316,6 +343,40 @@ describe('merge and retention', () => {
         // Years later on this clock, nothing changes: a merge never reads it
         vi.setSystemTime(MONDAY + 900 * 24 * 60 * MIN);
         expect(mergeIdleWeeks(merged, merged)).toEqual(merged);
+    });
+
+    test('one far-future key cannot age out the real weeks or block the next check', async () => {
+        const real = rec([[b0, ['1'], ['1']]]);
+        const ms = rec([[Date.now(), ['9'], ['9']]]); // milliseconds where a bucket index belongs
+        const unsafe = rec([[String(2 ** 60), ['9'], ['9']]]);
+        const yearAhead = rec([[b0 + 52 * (WEEK_MS / BUCKET_MS), ['9'], ['9']]]);
+        for (const bad of [ms, unsafe]) {
+            expect(Object.keys(mergeIdleWeeks(real, bad).buckets)).toEqual([String(b0)]);
+        }
+        expect(Number.isSafeInteger(Date.now()) && Date.now() > MAX_BUCKET).toBe(true);
+        const kept = mergeIdleWeeks(real, yearAhead);
+        expect(Object.keys(kept.buckets)).toHaveLength(2); // kept, but it sets no cutoff
+        // The poisoned record syncs in, and this device's next check still lands
+        db.store.set(idleWeekKey('g1'), kept);
+        await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '' }) });
+        expect(stored('g1').buckets[bucketOf(Date.now())]).toBeTruthy();
+        expect(stored('g1').buckets[b0]).toBeTruthy();
+    });
+
+    test('no echo: a horizon bucket survives merge(L, L), the pull fold and the swapped baseline branch', () => {
+        const registration = mergeForKey('guildHistory', idleWeekKey('g1'));
+        const gist = rec([[b0, ['1'], ['1']]]);
+        const local = mergeIdleWeeks(
+            gist,
+            rec([
+                [b0 + 40 * (WEEK_MS / BUCKET_MS), ['1'], []],
+                [b0 + 2, ['1'], []],
+            ])
+        );
+        expect(registration.merge(clone(local), clone(local))).toEqual(local);
+        expect(registration.foldPull(clone(local), registration.merge(clone(local), clone(gist)), {})).toEqual(local);
+        // Only this device moved: the pull applies merge(pulled, local) and must give local back
+        expect(registration.merge(clone(gist), clone(local))).toEqual(local);
     });
 
     test('junk in a record is dropped, not thrown on', () => {

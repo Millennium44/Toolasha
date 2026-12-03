@@ -62,7 +62,8 @@ vi.mock('./guild-xp-tracker.js', () => ({
 const MIN = 60 * 1000;
 const MONDAY = Date.UTC(2026, 10, 30);
 const { default: displayModule } = await import('./guild-xp-display.js');
-const { idleWeekKey, bucketOf, mergeIdleWeeks } = await import('./guild-idle-week.js');
+const { idleWeekKey, bucketOf, mergeIdleWeeks, noteServerTime, resetIdleWeekState } =
+    await import('./guild-idle-week.js');
 
 const grid = () => {
     document.body.innerHTML = '<div class="GuildPanel_dataGrid__x"></div>';
@@ -80,6 +81,7 @@ const draw = async (el) => {
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(MONDAY + 3 * 24 * 60 * MIN);
+    resetIdleWeekState();
     game.settings = {};
     game.db.clear();
     game.guildId = 'g1';
@@ -108,6 +110,21 @@ describe('the This week line', () => {
         expect(line.textContent).toContain('Bo: idle in 1 of 3 checks');
         expect(line.title).toContain('Monday 00:00 UTC');
         expect(line.title).toContain('not continuously');
+    });
+
+    test('the list is height-capped like the idle list above it', async () => {
+        const line = await draw(grid());
+        expect(line.getAttribute('style')).toContain('max-height: 120px');
+        expect(line.getAttribute('style')).toContain('overflow-y: auto');
+    });
+
+    test('the week is picked on the server-corrected clock', async () => {
+        // This device says Sunday 23:00 UTC; the server says Monday 00:30, so a Monday check belongs to this week
+        vi.setSystemTime(MONDAY - 60 * MIN);
+        noteServerTime(new Date(MONDAY + 30 * MIN).toISOString());
+        seed({ [bucketOf(MONDAY + 10 * MIN)]: { s: ['1'], i: ['1'] } });
+        const line = await draw(grid());
+        expect(line.textContent).toContain('This week (1 check)');
     });
 
     test('no checks this week says so in one line', async () => {

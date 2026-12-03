@@ -946,7 +946,15 @@ class GuildXPTracker {
         // One idle check for the guild this very snapshot names. It is not part of the XP history, so it runs
         // whatever `guildXPTracker` says, and needs no panel open: this handler runs at login
         noteServerTime(data.currentTimestamp);
-        void recordIdleCheck({ guildId: snapshotID, guildCharacterMap, sharableMap });
+        // At the snapshot's own server time: initialize() replays a stored login payload, which then lands in the
+        // bucket it was taken in rather than in the bucket of the replay
+        const snapshotAt = Date.parse(data.currentTimestamp ?? '');
+        void recordIdleCheck({
+            guildId: snapshotID,
+            guildCharacterMap,
+            sharableMap,
+            at: Number.isFinite(snapshotAt) ? snapshotAt : undefined,
+        });
 
         // Metadata is all the trials features need; history is the setting's own business
         if (!this._recordsHistory()) {
@@ -1252,8 +1260,10 @@ class GuildXPTracker {
 
         // A check for the guild this message names (maps and guild id come from the same frame, so a character
         // switch during the awaits above cannot mix another guild's members in; `epoch` was re-checked above)
-        // A delta (one member of a hundred) is not a roster check, by the same majority rule as the prune above
-        if (!held || carries > held / 2) {
+        // A delta (one member of a hundred) is not a roster check, by the same majority rule as the prune above.
+        // With nothing held (right after a guild switch cleared the roster) there is nothing to compare against, and
+        // a message cannot vouch for its own completeness, so it is skipped: a missed check, not a thin one.
+        if (held && carries > held / 2) {
             void recordIdleCheck({ guildId: newGuildID, guildCharacterMap, sharableMap });
         }
 

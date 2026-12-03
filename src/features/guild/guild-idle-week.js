@@ -19,6 +19,7 @@
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { INIT_PAYLOAD_FRESH_MS } from './guild-trial-tier-timing.js';
 
 const STORE_NAME = 'guildHistory';
 export const KEY_PREFIX = 'guildIdleWeek_';
@@ -29,6 +30,10 @@ export const WEEK_MS = 7 * DAY_MS;
 export const RETAIN_WEEKS = 8;
 /** The Unix epoch fell on a Thursday: this many ms after a Monday 00:00 UTC */
 const EPOCH_AFTER_MONDAY_MS = 3 * DAY_MS;
+/** No real bucket lies past this one (2100-01-01); a key beyond it is corrupt, whatever the clock says */
+export const MAX_BUCKET = Math.floor(Date.UTC(2100, 0, 1) / BUCKET_MS);
+/** A bucket further ahead of the corrected clock than this never sets the retention cutoff */
+const HORIZON_MS = 2 * DAY_MS;
 /** A device clock further from the server's than this is corrected by the login timestamp */
 const SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 
@@ -70,7 +75,7 @@ function normalizeBuckets(record) {
     const buckets = record && typeof record === 'object' ? record.buckets : null;
     if (!buckets || typeof buckets !== 'object') return out;
     for (const [key, entry] of Object.entries(buckets)) {
-        if (!/^\d+$/.test(key)) continue;
+        if (!/^\d+$/.test(key) || !Number.isSafeInteger(Number(key)) || Number(key) > MAX_BUCKET) continue;
         const clean = normalizeEntry(entry);
         if (clean) out[key] = clean;
     }
@@ -103,12 +108,18 @@ export function mergeIdleWeeks(local, incoming) {
     }
     const keys = Object.keys(merged);
     const buckets = {};
-    if (keys.length > 0) {
-        const newest = Math.max(...keys.map(Number));
-        const cutoff = bucketOf(weekStartOf(newest * BUCKET_MS) - (RETAIN_WEEKS - 1) * WEEK_MS);
-        for (const key of keys.sort((x, y) => Number(x) - Number(y))) {
-            if (Number(key) >= cutoff) buckets[key] = merged[key];
-        }
+    // The cutoff counts back from the newest bucket that is not implausibly far ahead of this device's corrected
+    // clock. A bucket past that horizon (a fast clock elsewhere) is kept but never anchors the cutoff, so one
+    // far-future key cannot age out every real week; it is not dropped either, or a slow-clock device would strip
+    // another device's newest buckets and the sync would echo them back.
+    const horizon = bucketOf(nowMs() + HORIZON_MS);
+    const anchors = keys.map(Number).filter((n) => n <= horizon);
+    const cutoff =
+        anchors.length > 0
+            ? bucketOf(weekStartOf(Math.max(...anchors) * BUCKET_MS) - (RETAIN_WEEKS - 1) * WEEK_MS)
+            : -Infinity;
+    for (const key of keys.sort((x, y) => Number(x) - Number(y))) {
+        if (Number(key) >= cutoff) buckets[key] = merged[key];
     }
     return { v: 1, buckets };
 }
@@ -141,6 +152,11 @@ const lastWritten = new Map();
 /** One save chain per key, so read-fold-writes never interleave */
 const saveChains = new Map();
 
+/** @returns {number} Epoch ms on the server's clock as far as this device knows it */
+export function nowMs() {
+    return Date.now() + skewMs;
+}
+
 /** Forget everything held in memory (a character switch or the feature turning off) */
 export function resetIdleWeekState() {
     skewMs = 0;
@@ -154,13 +170,17 @@ export function idleWeekEnabled() {
 }
 
 /**
- * Learn this device's clock error from the server's login timestamp.
+ * Learn this device's clock error from the server's login timestamp, only from a payload sent just now: the
+ * game's replay of a stored login payload (a late start) dates from login, and its age is not a clock error.
+ * A payload from the future is always a clock error (this device is behind). A device AHEAD by more than the
+ * freshness window cannot be told from a stale replay, so it is left uncorrected.
  * @param {string|number|undefined} serverTimestamp - `init_character_data.currentTimestamp`
  */
 export function noteServerTime(serverTimestamp) {
     const server = serverTimestamp ? +new Date(serverTimestamp) : NaN;
     if (!Number.isFinite(server)) return;
     const off = server - Date.now();
+    if (-off > INIT_PAYLOAD_FRESH_MS) return;
     skewMs = Math.abs(off) > SKEW_TOLERANCE_MS ? off : 0;
 }
 
@@ -178,7 +198,7 @@ export async function recordIdleCheck({ guildId, guildCharacterMap, sharableMap,
         if (!idleWeekEnabled()) return false;
         const sample = sampleFromRoster(guildId, guildCharacterMap, sharableMap);
         if (!sample) return false;
-        const bucket = bucketOf(at ?? Date.now() + skewMs);
+        const bucket = bucketOf(Number.isFinite(at) ? at : nowMs());
         const id = String(guildId);
         const last = lastWritten.get(id);
         if (last && last.bucket === bucket && last.seen >= sample.s.length) return false;
@@ -232,9 +252,10 @@ export async function readIdleWeek(guildId) {
  *   Members idle at least once, most idle first
  */
 export function summarizeWeek(record, now, roster) {
+    // An empty roster is "not loaded", not "nobody": it filters nothing
     const start = bucketOf(weekStartOf(now));
     const end = start + WEEK_MS / BUCKET_MS;
-    const allowed = roster ? new Set(roster.map(String)) : null;
+    const allowed = roster && roster.length > 0 ? new Set(roster.map(String)) : null;
     const tally = new Map();
     let checks = 0;
     for (const [key, entry] of Object.entries(normalizeBuckets(record))) {

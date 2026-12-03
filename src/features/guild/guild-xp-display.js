@@ -10,7 +10,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { markAsProfileLink } from '../chat/chat-profile-link.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
-import { idleWeekEnabled, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
+import { idleWeekEnabled, nowMs, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
 import { findTrialsRoot, isTrialsSetupTab } from './guild-trials-scrape.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
@@ -527,7 +527,7 @@ class GuildXPDisplay {
                 <div class="GuildPanel_dataBlock__3qVhK" style="padding: 8px 12px; height: auto; min-height: 0;">
                     <div class="GuildPanel_label__-A63g">Idle members (${idleMembers.length})</div>
                     <div style="font-size: 13px; line-height: 1.6; max-height: 120px; overflow-y: auto;">${namesStr}</div>
-                    ${idleWeekEnabled() ? '<div data-idle-week style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--color-space-300); overflow-wrap: anywhere;"></div>' : ''}
+                    ${idleWeekEnabled() ? '<div data-idle-week style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--color-space-300); overflow-wrap: anywhere; max-height: 120px; overflow-y: auto;"></div>' : ''}
                 </div>
             </div>`;
     }
@@ -556,9 +556,10 @@ class GuildXPDisplay {
         const record = await readIdleWeek(guildId); // never throws; null when unreadable
         if (!host.isConnected || !idleWeekEnabled() || String(guildXPTracker.getOwnGuildID()) !== String(guildId))
             return;
-        if (record === null) return;
+        // Roster not loaded yet: names are unknown, so no block rather than ids
+        if (record === null || roster.length === 0) return;
 
-        const now = Date.now();
+        const now = nowMs();
         const { checks, members } = summarizeWeek(
             record,
             now,
