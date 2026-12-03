@@ -602,7 +602,12 @@ class GuildXPDisplay {
                 hour12: false,
             });
             const line = document.createElement('div');
-            line.textContent = `${names.get(row.id) || row.id}: idle in ${row.idle} of ${row.seen} checks, last idle ${last}`;
+            const name = names.get(row.id);
+            const who = document.createElement('span');
+            who.textContent = name || row.id;
+            // Same profile link as the idle names above (a member no longer in the roster has no name to open)
+            if (name) markAsProfileLink(who, name);
+            line.append(who, `: idle in ${row.idle} of ${row.seen} checks, last idle ${last}`);
             host.appendChild(line);
         }
     }

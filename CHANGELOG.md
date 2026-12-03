@@ -16,7 +16,7 @@ Upgrade rows now also try other weapons of your weapon's damage style at your ti
 
 ### Weekly idle tally for guild members
 
-Under Idle members on the guild Overview, a "This week" list shows how often each member was idle when a guild page loaded, as in "idle in 5 of 12 checks", with when they were last seen idle. The game only reports members' activity at load, so it counts snapshots, not hours.
+Under Idle members on the guild Overview, a "This week" list shows how often each member was idle when a guild page loaded, as in "idle in 5 of 12 checks", with when they were last seen idle. The game only reports members' activity at load, so it counts snapshots, not hours. Click a name to open that member's profile.
 
 ### Fetched party loadouts survive a reload
 

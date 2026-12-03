@@ -44,7 +44,12 @@ vi.mock('../../core/storage.js', () => ({
         },
     },
 }));
-vi.mock('../chat/chat-profile-link.js', () => ({ markAsProfileLink: () => {} }));
+vi.mock('../chat/chat-profile-link.js', () => ({
+    markAsProfileLink: (el, name) => {
+        el.dataset.profileLink = name;
+        return true;
+    },
+}));
 vi.mock('../../utils/timer-registry.js', () => ({
     createTimerRegistry: () => ({ registerInterval: () => {}, registerTimeout: () => {}, clearAll: () => {} }),
 }));
@@ -110,6 +115,20 @@ describe('the This week line', () => {
         expect(line.textContent).toContain('Bo: idle in 1 of 3 checks');
         expect(line.title).toContain('Monday 00:00 UTC');
         expect(line.title).toContain('not continuously');
+    });
+
+    test('each listed name opens the member profile', async () => {
+        const b = bucketOf(MONDAY + 24 * 60 * MIN);
+        seed({ [b]: { s: ['1', '2'], i: ['1', '2'] } });
+        const line = await draw(grid());
+        const links = [...line.querySelectorAll('[data-profile-link]')].map((el) => [
+            el.textContent,
+            el.dataset.profileLink,
+        ]);
+        expect(links).toEqual([
+            ['Ada', 'Ada'],
+            ['Bo', 'Bo'],
+        ]);
     });
 
     test('the list is height-capped like the idle list above it', async () => {
