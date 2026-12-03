@@ -365,6 +365,7 @@ const { computeBestCraftingPlan } = await import('../crafting-plan/crafting-plan
 const { explainUpgradeCost, calculateUpgradeCost, explainLabCandidateCost, priceMergedAcquisition } =
     await import('../combat-sim/upgrade-advisor.js');
 const { actionStartEligibility } = await import('../../utils/craft-start-eligibility.js');
+const { calculateMaterialRequirements } = await vi.importActual('../../utils/material-calculator.js');
 const M = 1_000_000;
 const TARGET = '/items/refined_spear';
 const BASE = '/items/plain_spear';
@@ -951,7 +952,11 @@ describe('the advisor ranks a supported row on the shared route', () => {
     });
 
     test.each([
-        ['an owned base is prepared', () => (game.prices[BASE + ':12'].bid = 10 * M), 'prepares a base'],
+        [
+            'an owned base needs enhancing first',
+            () => (game.prices[BASE + ':12'].bid = 10 * M),
+            'enhances your held base first',
+        ],
         ['the craft may not start', () => (game.skills = []), 'not known to be startable'],
         ['an input is crafted', () => (game.skills[1].level = 95), 'crafts an input'],
         [
@@ -976,6 +981,113 @@ describe('the advisor ranks a supported row on the shared route', () => {
         expect(detail.net).toBe(own().cost);
         expect(detail.sharedRoute.applied).toBe(false);
         expect(detail.sharedRoute.reason).toContain(reason);
+    });
+
+    describe('a held base already at the recipe level', () => {
+        const holdAtLevel = () => {
+            // A spare bag copy at the level a retaining recipe asks for, cheap to give up
+            game.prices[BASE + ':13'].bid = 10 * M;
+            game.inventory.push({
+                itemHrid: BASE,
+                enhancementLevel: 13,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            });
+        };
+
+        test('Craft on the held copy is followed: the level, no base to buy, the materials only', () => {
+            holdAtLevel();
+            const { cost, detail } = priced();
+            expect(detail.acquisitionComparison.routes.find((r) => r.id === 'craft').baseAcquisition).toBe('owned');
+            expect(detail.acquisitionComparison.route).toBe('craft');
+            expect(detail.sharedRoute.applied).toBe(true);
+            expect(detail.sharedRoute.shop).toEqual({
+                kind: 'craft',
+                actionHrid: '/actions/refine',
+                upgradeItemLevel: 13,
+                upgradeBaseAcquisition: {
+                    kind: 'owned',
+                    itemHrid: BASE,
+                    startLevel: 13,
+                    targetLevel: 13,
+                    sourceLocation: '/item_locations/inventory',
+                },
+                bill: [{ itemHrid: SHARD, enhancementLevel: 0, count: 20 }],
+                target: { itemHrid: TARGET, level: 13 },
+            });
+            // The cost is the shards plus the sale the held copy gives up, as the route priced it
+            expect(cost).toBe(20 * M + 10 * M * 0.96);
+        });
+
+        test('a spare copy gone since the advice reads as the route out of date, never a base to buy', () => {
+            holdAtLevel();
+            const { detail } = priced();
+            const shop = detail.sharedRoute.shop;
+            // Sold (or used, or reserved) after the analysis
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== BASE);
+            const base = calculateMaterialRequirements('/actions/refine', 1, false, {
+                upgradeItemLevel: shop.upgradeItemLevel,
+                upgradeBaseAcquisition: shop.upgradeBaseAcquisition,
+            }).find((line) => line.itemHrid === BASE);
+            expect(base.acquisitionUnavailable).toBe(true);
+        });
+
+        test('the spare copy is not spent twice: the bill never buys the base', () => {
+            holdAtLevel();
+            const { detail } = priced();
+            expect(detail.sharedRoute.shop.bill.map((line) => line.itemHrid)).not.toContain(BASE);
+        });
+
+        const wearAt = (level) => {
+            game.prices[BASE + ':' + level] = { ask: 150 * M, bid: 10 * M };
+            const worn = { itemHrid: BASE, enhancementLevel: level };
+            game.equipment.set('/item_locations/main_hand', worn);
+            // No bag copy: the worn one is the only base
+            game.inventory = [{ ...worn, count: 1, itemLocationHrid: '/item_locations/main_hand' }];
+            return { ...candidate(), removedItems: [{ hrid: BASE, enhancementLevel: level }] };
+        };
+
+        test('the worn copy the row replaces, already at the level, is followed and counted where it is', () => {
+            const { detail } = priced(wearAt(13));
+            expect(detail.acquisitionComparison.routes.find((r) => r.id === 'craft').baseAcquisition).toBe('owned');
+            expect(detail.sharedRoute.applied).toBe(true);
+            expect(detail.sharedRoute.shop).toMatchObject({
+                kind: 'craft',
+                upgradeItemLevel: 13,
+                upgradeBaseAcquisition: {
+                    kind: 'owned',
+                    itemHrid: BASE,
+                    startLevel: 13,
+                    targetLevel: 13,
+                    sourceLocation: '/item_locations/main_hand',
+                },
+                bill: [{ itemHrid: SHARD, enhancementLevel: 0, count: 20 }],
+            });
+            // The count the shopping opens takes the worn copy as the base: nothing to buy but shards
+            const lines = calculateMaterialRequirements('/actions/refine', 1, false, {
+                upgradeItemLevel: 13,
+                upgradeBaseAcquisition: detail.sharedRoute.shop.upgradeBaseAcquisition,
+            });
+            const base = lines.find((line) => line.itemHrid === BASE);
+            expect(base).toMatchObject({ missing: 0, have: 1 });
+            expect(base.acquisitionUnavailable).toBe(false);
+        });
+
+        test('an ordinary count never takes a worn copy as spare', () => {
+            wearAt(13);
+            const base = calculateMaterialRequirements('/actions/refine', 1, false, { upgradeItemLevel: 13 }).find(
+                (line) => line.itemHrid === BASE
+            );
+            expect(base.missing).toBe(1);
+        });
+
+        test('a worn copy below the level is still refused', () => {
+            const { detail } = priced(wearAt(12));
+            expect(detail.acquisitionComparison.follow.craft).toBeUndefined();
+            if (detail.acquisitionComparison.routes.find((r) => r.id === 'craft').baseAcquisition === 'owned')
+                expect(detail.acquisitionComparison.followReason.craft).toContain('enhances your held base first');
+            expect(detail.sharedRoute.shop?.upgradeBaseAcquisition?.kind).not.toBe('owned');
+        });
     });
 
     test('a refined target compares Buy and Craft only, and Craft sets its Cost', () => {
