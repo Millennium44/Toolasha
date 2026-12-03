@@ -6,7 +6,9 @@
 
 import dataManager from '../core/data-manager.js';
 import webSocketHook from '../core/websocket.js';
-import { formatWithSeparator } from './formatters.js';
+import { formatWithSeparator, formatKMB } from './formatters.js';
+import { getItemPriceInfo } from './market-data.js';
+import { isIronCowCharacter } from './ironcow-valuation.js';
 import { GAME } from './selectors.js';
 import { addStyles } from './dom.js';
 
@@ -148,6 +150,36 @@ function reservedBadgeLine(material) {
 }
 
 /**
+ * What buying the missing amount of a material costs, as a short tail for its
+ * Missing line (` · 1.2M`), or '' when there is no honest figure: an unpriced
+ * item (never shown as 0), an Iron Cow character (no market to buy from), or a
+ * line with nothing missing. The unit price is the buy side of the player's
+ * pricing mode off the order book, at the line's own enhancement level; a figure
+ * built on the official value map rather than a live book is marked `~`.
+ *
+ * @param {Object} material - A material line
+ * @returns {string} HTML-safe text, empty when nothing should be shown
+ */
+export function missingCostSuffix(material) {
+    try {
+        if (!material?.itemHrid || !(material.missing > 0) || material.isTradeable === false) return '';
+        if (isIronCowCharacter()) return '';
+        const level = Math.max(0, Math.floor(Number(material.enhancementLevel) || 0));
+        const info = getItemPriceInfo(material.itemHrid, {
+            enhancementLevel: level,
+            context: 'profit',
+            side: 'buy',
+            marketQuote: true,
+        });
+        if (!(info?.price > 0)) return '';
+        return ` · ${info.estimated ? '~' : ''}${formatKMB(info.price * material.missing)}`;
+    } catch (error) {
+        console.error('[MarketplaceTabs] Could not price a missing line:', error);
+        return '';
+    }
+}
+
+/**
  * What to call a material line on its tab.
  *
  * A line may name an enhancement level — the piece a refinement is made FROM,
@@ -191,7 +223,7 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
         statusColor = '#ef4444'; // Red - missing materials
         // Show queued amount if any materials are reserved by queue
         const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-        statusText = `Missing: ${formatWithSeparator(material.missing)}${queuedText}`;
+        statusText = `Missing: ${formatWithSeparator(material.missing)}${queuedText}${missingCostSuffix(material)}`;
     } else {
         statusColor = '#4ade80'; // Green - sufficient materials
         statusText = `Sufficient (${formatWithSeparator(material.required)})`;
@@ -782,7 +814,7 @@ export function updateTabBadge(tab, material) {
     } else if (material.missing > 0) {
         statusColor = '#ef4444';
         const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-        statusText = `Missing: ${formatWithSeparator(material.missing)}${queuedText}`;
+        statusText = `Missing: ${formatWithSeparator(material.missing)}${queuedText}${missingCostSuffix(material)}`;
     } else {
         statusColor = '#4ade80';
         statusText = `Sufficient (${formatWithSeparator(material.required)})`;
