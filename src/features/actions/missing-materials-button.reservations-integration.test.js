@@ -62,8 +62,6 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
-// marketplace-tabs re-prices its tabs on the market feed; the real API module pulls in connection-state
-vi.mock('../../api/marketplace.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../core/websocket.js', () => ({
     default: { on: (...args) => state.wsOn(...args), off: (...args) => state.wsOff(...args) },
 }));

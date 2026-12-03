@@ -9,7 +9,7 @@ import { getCustomPrice } from '../features/settings/custom-price-overrides.js';
 import { formatRelativeTime } from './formatters.js';
 import { getIronCowValue } from './ironcow-valuation.js';
 import { refreshMarketValues, reconcileBook } from './market-values.js';
-import { patientTickPrice } from './patient-tick.js';
+import { patientTickPrice, PATIENT_TICK_SETTING_KEYS } from './patient-tick.js';
 
 // Track logged warnings to prevent console spam
 const loggedWarnings = new Set();
@@ -456,6 +456,19 @@ export function getItemPricesBatch(items, options = {}) {
     }
 
     return result;
+}
+
+/**
+ * Call back whenever a buy-side 'profit' price may have moved: the pricing mode or a
+ * patient-tick setting changed, or the market feed updated. For a display that shows such
+ * a price and has no owner redrawing it (a marketplace material tab's cost).
+ * @param {Function} callback - Called with no arguments; may fire in bursts
+ */
+export function onProfitPriceInputsChange(callback) {
+    for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
+        config.onSettingChange?.(key, callback);
+    }
+    marketAPI.on?.(() => callback());
 }
 
 export default {

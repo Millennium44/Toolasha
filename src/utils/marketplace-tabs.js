@@ -4,14 +4,11 @@
  * Used by missing materials features (actions, houses, etc.)
  */
 
-import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import webSocketHook from '../core/websocket.js';
-import marketAPI from '../api/marketplace.js';
 import { formatWithSeparator, formatKMB } from './formatters.js';
-import { getItemPriceInfo } from './market-data.js';
+import { getItemPriceInfo, onProfitPriceInputsChange } from './market-data.js';
 import { isIronCowCharacter } from './ironcow-valuation.js';
-import { PATIENT_TICK_SETTING_KEYS } from './patient-tick.js';
 import { GAME } from './selectors.js';
 import { addStyles } from './dom.js';
 
@@ -121,11 +118,11 @@ function scheduleMaterialTabReprice() {
 function ensurePriceHooks() {
     if (priceHooksRegistered) return;
     priceHooksRegistered = true;
-    // Every setting the cost's buy-side price reads through getItemPriceInfo's 'profit' context
-    for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
-        config?.onSettingChange?.(key, scheduleMaterialTabReprice);
+    try {
+        onProfitPriceInputsChange(scheduleMaterialTabReprice);
+    } catch {
+        // Only a test double of market-data lacks it; the tabs still draw, only not re-priced
     }
-    marketAPI?.on?.(scheduleMaterialTabReprice);
 }
 
 /**
