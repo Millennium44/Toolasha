@@ -192,4 +192,30 @@ describe('missing tab cost follows prices and the pricing mode', () => {
         expect(line(tab)).toContain('Missing: 1 · 5.0M');
         vi.useRealTimers();
     });
+
+    test('a tab whose owner drew its own badge is left alone (house "Complete", sell-queue count)', () => {
+        const house = onScreen(mat({ missing: 100 }));
+        house.querySelector('[class*="TabsComponent_badge"]').innerHTML = '<div>Pirate Refinement Shard Complete</div>';
+        const queue = onScreen(mat({ missing: 0 }));
+        queue.querySelector('[class*="TabsComponent_badge"]').innerHTML = '<div>queued x3</div>';
+
+        world.mode = 'patientBuy';
+        world.settingListeners.profitCalc_pricingMode();
+        for (const fn of world.feedListeners) fn();
+        vi.advanceTimersByTime(300);
+
+        expect(line(house)).toBe('Pirate Refinement Shard Complete');
+        expect(line(queue)).toBe('queued x3');
+        vi.useRealTimers();
+    });
+
+    test('a tab whose count an owner changed without redrawing is left alone', () => {
+        const tab = onScreen(mat({ missing: 100 }));
+        tab.setAttribute('data-missing-quantity', '0');
+        world.mode = 'patientBuy';
+        world.settingListeners.profitCalc_pricingMode();
+        vi.advanceTimersByTime(300);
+        expect(line(tab)).toContain('Missing: 100 · 1.5M');
+        vi.useRealTimers();
+    });
 });

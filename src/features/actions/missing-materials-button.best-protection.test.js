@@ -37,6 +37,8 @@ vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key) => state.settings[key] ?? false },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
+// marketplace-tabs re-prices its tabs on the market feed; the real API module pulls in connection-state
+vi.mock('../../api/marketplace.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 // The bill's coin total prices through market-data, whose real module wants a socket at load
 vi.mock('../../utils/market-data.js', () => ({

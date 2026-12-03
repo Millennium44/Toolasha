@@ -69,11 +69,23 @@ const ACQUIRED_BADGE_DELAY_MS = 900;
 let characterSwitchHookRegistered = false;
 
 /**
- * The material line each tab last drew, so its `Missing: N · cost` tail can be
- * re-priced without its owner: the cost follows the pricing mode and the
- * market feed, neither of which redraws a tab on its own.
+ * The material line each tab last drew and the badge HTML it drew, so its
+ * `Missing: N · cost` tail can be re-priced without its owner: the cost follows
+ * the pricing mode and the market feed, neither of which redraws a tab on its
+ * own. The HTML is how a tab whose owner later drew its own badge (the house
+ * panel's "Complete", the sell queue's count) is told apart and left alone.
  */
 const tabMaterials = new WeakMap();
+
+/** The badge span of a material tab. */
+function badgeOf(tab) {
+    return tab.querySelector('[class*="TabsComponent_badge"]');
+}
+
+/** Record what this module just drew on a tab. */
+function rememberDrawn(tab, material) {
+    tabMaterials.set(tab, { material, html: badgeOf(tab)?.innerHTML ?? null });
+}
 
 /** Whether the re-price hooks below have been hooked up yet. */
 let priceHooksRegistered = false;
@@ -84,14 +96,17 @@ let repriceTimer = null;
 /**
  * Re-draw every material tab on screen from the line it last drew, so its
  * cost tail matches the current pricing mode and prices. Tabs showing their
- * brief ✓ before removal are left alone.
+ * brief ✓ before removal, and tabs whose badge or count no longer match what
+ * this module drew (their owner redrew them), are left alone.
  */
 function refreshMaterialTabCosts() {
     if (typeof document === 'undefined') return;
     for (const tab of document.querySelectorAll('[data-mwi-custom-tab="true"]')) {
-        const material = tabMaterials.get(tab);
-        if (!material || pendingRetireTimeouts.has(tab)) continue;
-        updateTabBadge(tab, material);
+        const drawn = tabMaterials.get(tab);
+        if (!drawn || pendingRetireTimeouts.has(tab)) continue;
+        if (badgeOf(tab)?.innerHTML !== drawn.html) continue;
+        if (tab.getAttribute('data-missing-quantity') !== String(drawn.material.missing)) continue;
+        updateTabBadge(tab, drawn.material);
     }
 }
 
@@ -138,6 +153,10 @@ function ensurePriceHooks() {
  * `createMaterialTab`'s own dismiss (×) button and is not reachable from here.
  */
 function retireAllWatchesForCharacterSwitch() {
+    if (repriceTimer !== null) {
+        clearTimeout(repriceTimer);
+        repriceTimer = null;
+    }
     const tabs = new Set([...acquisitionWatchers.keys(), ...pendingRetireTimeouts.keys()]);
     for (const tab of tabs) {
         const onRetire = acquisitionWatchers.get(tab)?.onRetire ?? pendingRetireTimeouts.get(tab)?.onRetire;
@@ -256,7 +275,6 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
     tab.setAttribute('data-item-hrid', material.itemHrid);
     tab.setAttribute('data-missing-quantity', material.missing.toString());
     if (options.owner) tab.setAttribute('data-mwi-tab-owner', options.owner);
-    tabMaterials.set(tab, { ...material });
     ensurePriceHooks();
 
     // Color coding:
@@ -323,6 +341,7 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
     });
 
     attachDismissButton(tab, material, options.onDismiss);
+    rememberDrawn(tab, { ...material });
 
     return tab;
 }
@@ -844,12 +863,12 @@ export function removeShrineMarketTabs() {
 /**
  * Update the badge content and quantity attribute on an existing material tab
  * @param {HTMLElement} tab - Tab element created by createMaterialTab
- * @param {Object} material - Updated material data
- * @param {string} material.itemName - Display name
- * @param {number} material.missing - Current missing quantity
- * @param {number} [material.required] - Total required quantity
- * @param {boolean} material.isTradeable - Whether tradeable
- * @param {number} [material.queued] - Queued quantity
+ * @param {Object} update - Updated material data; without an itemHrid it is merged over the tab's last line
+ * @param {string} update.itemName - Display name
+ * @param {number} update.missing - Current missing quantity
+ * @param {number} [update.required] - Total required quantity
+ * @param {boolean} update.isTradeable - Whether tradeable
+ * @param {number} [update.queued] - Queued quantity
  */
 export function updateTabBadge(tab, update) {
     const badgeSpan = tab.querySelector('[class*="TabsComponent_badge"]');
@@ -858,8 +877,7 @@ export function updateTabBadge(tab, update) {
     // A full line (with its itemHrid) replaces the last one. A partial update
     // (the acquisition watch passes only counts and a name) keeps the item,
     // level and owner note the tab was built with, so its cost tail and +N stay.
-    const material = update?.itemHrid ? { ...update } : { ...tabMaterials.get(tab), ...update };
-    tabMaterials.set(tab, material);
+    const material = update?.itemHrid ? { ...update } : { ...tabMaterials.get(tab)?.material, ...update };
 
     let statusColor;
     let statusText;
@@ -889,6 +907,7 @@ export function updateTabBadge(tab, update) {
     `;
 
     tab.setAttribute('data-missing-quantity', material.missing.toString());
+    rememberDrawn(tab, material);
 
     if (!material.isTradeable) {
         tab.style.opacity = '0.5';
