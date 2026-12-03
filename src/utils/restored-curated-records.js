@@ -75,11 +75,21 @@ function restampGoals(list, now) {
         list.filter(isTombstone).map((element) => element.removedAt),
         now
     );
-    return list.map((element) =>
-        element && typeof element === 'object' && !isTombstone(element)
-            ? { ...element, createdAt: atLeast(element.createdAt, floor) }
-            : element
-    );
+    // Stamped in the backup's own order, (createdAt, id) as the goal list sorts, each one past the last: one
+    // shared stamp would leave the order to the ids, which group the goals by type, and the planner spends gold
+    // and time down the list in that order
+    const isGoal = (element) => element && typeof element === 'object' && !isTombstone(element);
+    const own = (goal) => (Number.isFinite(Number(goal.createdAt)) ? Number(goal.createdAt) : 0);
+    const ordered = list
+        .filter(isGoal)
+        .sort((a, b) => own(a) - own(b) || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
+    const stamps = new Map();
+    let last = floor - 1;
+    for (const goal of ordered) {
+        last = Math.max(atLeast(goal.createdAt, floor), last + 1);
+        stamps.set(goal, last);
+    }
+    return list.map((element) => (isGoal(element) ? { ...element, createdAt: stamps.get(element) } : element));
 }
 
 /**

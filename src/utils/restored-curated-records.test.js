@@ -45,9 +45,38 @@ describe('a restored goal list', () => {
         expect(restored[1]).toEqual({ id: 'x', removedAt: NOW + 50 });
     });
 
+    test('keeps the backup’s own order, which the planner spends gold and time down, not an order by id', () => {
+        // Ids are `goal-<type>-<time>-<n>`, so goals sharing one stamp sort grouped by type
+        const made = [
+            { id: 'goal-skill-100-1', type: 'skill', skillHrid: '/skills/milking', targetLevel: 50, createdAt: 100 },
+            { id: 'goal-gold-300-2', type: 'gold', amount: 5, createdAt: 300 },
+            {
+                id: 'goal-house-200-3',
+                type: 'house',
+                roomHrid: '/house_rooms/dairy_barn',
+                targetLevel: 2,
+                createdAt: 200,
+            },
+        ];
+        const restored = restampRestoredRecord(key, made, NOW);
+        const order = (list) => list.map((element) => element.id);
+
+        expect(order(fold(key)(restored, restored))).toEqual([
+            'goal-skill-100-1',
+            'goal-house-200-3',
+            'goal-gold-300-2',
+        ]);
+        expect(order(fold(key)(gist, restored).filter((element) => element.id.startsWith('goal-')))).toEqual([
+            'goal-skill-100-1',
+            'goal-house-200-3',
+            'goal-gold-300-2',
+        ]);
+        expect(Math.min(...restored.map((goal) => goal.createdAt))).toBeGreaterThanOrEqual(NOW);
+    });
+
     test('a removal made after the restore still takes it', () => {
         const restored = restampRestoredRecord(key, backup, NOW);
-        const removedLater = [goal('a', 1000), goal('c', 1200), { id: 'b', removedAt: NOW + 1 }];
+        const removedLater = [goal('a', 1000), goal('c', 1200), { id: 'b', removedAt: NOW + 1_000 }];
         expect(live(fold(key)(restored, removedLater))).toEqual(['a', 'c']);
     });
 });
