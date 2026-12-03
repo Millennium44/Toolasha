@@ -11,11 +11,13 @@
  *     Party ·5          notices only
  *     Party [2]         chat only (the game's own badge, untouched)
  *
- * No counter of its own: the game's badge N is the number of unread party lines,
- * so the lines behind it are the last N of the party lines this tab has seen
- * (login backlog + live). chat = the non-system ones among them, notices = the
- * rest. Whenever the split cannot be trusted (the badge is capped, the buffer
- * is shorter than N, no tab) the game's badge is left exactly as it is.
+ * No buffer of its own: the game's badge N is the number of unread party lines,
+ * and the game's chat component holds every party line it has shown this
+ * session (`chatHistoryByChannelDict`), so the lines behind the badge are the
+ * last N of those. Reading the game's list rather than keeping a copy means a
+ * setting switched on mid-session sees the lines that came while it was off.
+ * Whenever the split cannot be trusted (the badge is capped, the list is shorter
+ * than N or cannot be found, no tab) the game's badge is left exactly as it is.
  *
  * Drawing is CSS only, driven by attributes and a custom property on the tab
  * button, so the tab's text and React's tree gain no node (the mention tracker
@@ -23,13 +25,10 @@
  */
 
 import config from '../../core/config.js';
-import dataManager from '../../core/data-manager.js';
-import webSocketHook from '../../core/websocket.js';
 import domObserver from '../../core/dom-observer.js';
 
 const PARTY_CHANNEL = '/chat_channel_types/party';
 const CHANNEL_KEY_PREFIX = '.$/chat_channel_types/';
-const BUFFER_LIMIT = 200;
 const STYLE_ID = 'mwi-party-badge-split-style';
 const ATTR = 'data-mwi-pbs';
 const VAR_CHAT = '--mwi-pbs-chat';
@@ -60,15 +59,16 @@ button[${ATTR}]::after {
 
 /**
  * Split the game's unread count N into chat and notices.
- * @param {boolean[]} flags - One entry per party line, oldest first; true = game notice
+ * @param {Array<{isSystemMessage?: boolean}>} lines - The game's party lines, oldest first
  * @param {number} unread - The game's unread count
- * @returns {{chat: number, notices: number}|null} Null when the buffer cannot back the count
+ * @returns {{chat: number, notices: number}|null} Null when the lines cannot back the count
  */
-export function splitUnread(flags, unread) {
-    if (!Number.isInteger(unread) || unread < 0 || unread > flags.length) return null;
+export function splitUnread(lines, unread) {
+    if (!Array.isArray(lines)) return null;
+    if (!Number.isInteger(unread) || unread < 0 || unread > lines.length) return null;
     let notices = 0;
-    for (let i = flags.length - unread; i < flags.length; i++) {
-        if (flags[i]) notices++;
+    for (let i = lines.length - unread; i < lines.length; i++) {
+        if (lines[i]?.isSystemMessage) notices++;
     }
     return { chat: unread - notices, notices };
 }
@@ -87,12 +87,32 @@ export function readGameBadge(button) {
     return /^\d+$/.test(text) ? parseInt(text, 10) : null;
 }
 
+/**
+ * The root fiber of the game's React tree.
+ * @returns {Object|null}
+ */
+function getRootFiber() {
+    const rootEl = document.getElementById('root');
+    return rootEl?._reactRootContainer?.current || rootEl?._reactRootContainer?._internalRoot?.current || null;
+}
+
+/**
+ * Whether a cached class component still belongs to the live tree.
+ * @param {Object|null} instance - The game's chat component
+ * @returns {boolean}
+ */
+function isLiveChatComponent(instance) {
+    if (!instance?.state?.chatHistoryByChannelDict) return false;
+    try {
+        return instance.updater?.isMounted?.(instance) !== false;
+    } catch {
+        return true;
+    }
+}
+
 class PartyBadgeSplit {
     constructor() {
         this.initialized = false;
-        /** @type {boolean[]} party lines, oldest first; true = system notice */
-        this.flags = [];
-        this.handlers = {};
         this.unregisterObserver = null;
         this.unregisterReady = null;
         this.tablist = null;
@@ -100,7 +120,8 @@ class PartyBadgeSplit {
         this.button = null;
         this.buttonObserver = null;
         this.styleEl = null;
-        this.applyTimer = null;
+        /** @type {Object|null} the game's chat component, which holds every channel's lines */
+        this.chatComponent = null;
         /** @type {WeakMap<HTMLElement, string|null>} tab button -> channel hrid found by fiber (null = none) */
         this.fiberChannels = new WeakMap();
     }
@@ -109,25 +130,6 @@ class PartyBadgeSplit {
         if (this.initialized) return;
         if (!config.getSetting('chat_partyBadgeSplit')) return;
         this.initialized = true;
-
-        this.seed(dataManager.characterData);
-
-        this.handlers.message = (data) => this.onChatMessage(data);
-        webSocketHook.on('chat_message_received', this.handlers.message);
-
-        // A login or reconnect sends a fresh backlog: it replaces what was held
-        this.handlers.init = (data, context) => {
-            if (dataManager.isFromActiveSocket?.(context) === false) return;
-            this.seed(data);
-            this.scheduleApply();
-        };
-        webSocketHook.on('init_character_data', this.handlers.init);
-
-        this.handlers.switched = () => {
-            this.seed(dataManager.characterData);
-            this.scheduleApply();
-        };
-        dataManager.on('character_switched', this.handlers.switched);
 
         this.unregisterObserver = domObserver.onClass('PartyBadgeSplit', 'Chat_tabsComponentContainer', (container) =>
             this.attach(container)
@@ -140,33 +142,6 @@ class PartyBadgeSplit {
     }
 
     /**
-     * Replace the buffer from a character payload's party backlog.
-     * @param {Object|null} data - init_character_data payload
-     */
-    seed(data) {
-        const history = Array.isArray(data?.partyChatHistory) ? data.partyChatHistory : [];
-        this.flags = history.filter((line) => line && !line.isDeleted).map((line) => Boolean(line.isSystemMessage));
-        if (this.flags.length > BUFFER_LIMIT) this.flags = this.flags.slice(-BUFFER_LIMIT);
-    }
-
-    onChatMessage(data) {
-        const message = data?.message;
-        if (!message || message.chan !== PARTY_CHANNEL) return;
-        this.flags.push(Boolean(message.isSystemMessage));
-        if (this.flags.length > BUFFER_LIMIT) this.flags.shift();
-        this.scheduleApply();
-    }
-
-    /** Re-split after the game has had its turn to count the line. */
-    scheduleApply() {
-        if (this.applyTimer !== null) return;
-        this.applyTimer = setTimeout(() => {
-            this.applyTimer = null;
-            this.apply();
-        }, 0);
-    }
-
-    /**
      * Find the Party tab and start watching it and its tab list.
      * @param {HTMLElement} container - The chat tabs container
      */
@@ -176,7 +151,8 @@ class PartyBadgeSplit {
         if (this.tablist !== tablist) {
             this.tablistObserver?.disconnect();
             this.tablist = tablist;
-            // Tabs come and go with the party; only the direct children matter
+            // A new tab strip is a new chat (character switch): find its component again
+            this.chatComponent = null;
             this.tablistObserver = new MutationObserver(() => this.refreshButton());
             this.tablistObserver.observe(tablist, { childList: true, subtree: true });
         }
@@ -228,9 +204,7 @@ class PartyBadgeSplit {
         const pending = new Set(buttons);
         for (const button of buttons) this.fiberChannels.set(button, null);
         try {
-            const rootEl = document.getElementById('root');
-            const rootFiber =
-                rootEl?._reactRootContainer?.current || rootEl?._reactRootContainer?._internalRoot?.current;
+            const rootFiber = getRootFiber();
             if (!rootFiber) {
                 for (const button of buttons) this.fiberChannels.delete(button);
                 return;
@@ -256,12 +230,41 @@ class PartyBadgeSplit {
         }
     }
 
+    /**
+     * The game's party lines, oldest first, read from its chat component.
+     * The component is found once by walking the tree and kept while it stays mounted.
+     * @returns {Array|null} Null when the game's list cannot be found
+     */
+    getPartyLines() {
+        if (!isLiveChatComponent(this.chatComponent)) {
+            this.chatComponent = null;
+            try {
+                const rootFiber = getRootFiber();
+                const stack = rootFiber ? [rootFiber] : [];
+                while (stack.length) {
+                    const fiber = stack.pop();
+                    if (fiber.sibling) stack.push(fiber.sibling);
+                    if (fiber.child) stack.push(fiber.child);
+                    if (isLiveChatComponent(fiber.stateNode)) {
+                        this.chatComponent = fiber.stateNode;
+                        break;
+                    }
+                }
+            } catch (error) {
+                console.error('[PartyBadgeSplit] Chat lookup failed:', error);
+            }
+        }
+        const lines = this.chatComponent?.state?.chatHistoryByChannelDict?.[PARTY_CHANNEL];
+        return Array.isArray(lines) ? lines : null;
+    }
+
     /** Draw (or clear) the split for the current badge. */
     apply() {
         const button = this.button;
         if (!button || !button.isConnected) return;
         const unread = readGameBadge(button);
-        const split = unread === null ? null : splitUnread(this.flags, unread);
+        // Nothing unread needs no lines: skip the lookup while the badge is hidden
+        const split = !unread ? null : splitUnread(this.getPartyLines(), unread);
         if (!split || split.notices === 0) {
             this.clearButton(button);
             return;
@@ -289,16 +292,10 @@ class PartyBadgeSplit {
 
     disable() {
         try {
-            if (this.handlers.message) webSocketHook.off('chat_message_received', this.handlers.message);
-            if (this.handlers.init) webSocketHook.off('init_character_data', this.handlers.init);
-            if (this.handlers.switched) dataManager.off('character_switched', this.handlers.switched);
-            this.handlers = {};
             this.unregisterObserver?.();
             this.unregisterObserver = null;
             this.unregisterReady?.();
             this.unregisterReady = null;
-            if (this.applyTimer !== null) clearTimeout(this.applyTimer);
-            this.applyTimer = null;
             this.tablistObserver?.disconnect();
             this.tablistObserver = null;
             this.buttonObserver?.disconnect();
@@ -309,7 +306,7 @@ class PartyBadgeSplit {
             this.styleEl = null;
             this.button = null;
             this.tablist = null;
-            this.flags = [];
+            this.chatComponent = null;
             this.fiberChannels = new WeakMap();
         } catch (error) {
             console.error('[PartyBadgeSplit] Disable failed part-way:', error);

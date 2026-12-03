@@ -5,37 +5,11 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     setting: true,
-    characterData: null,
-    wsHandlers: {},
-    dmHandlers: {},
     observers: {},
 }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => game.setting },
-}));
-vi.mock('../../core/data-manager.js', () => ({
-    default: {
-        get characterData() {
-            return game.characterData;
-        },
-        on: (event, handler) => {
-            game.dmHandlers[event] = handler;
-        },
-        off: (event, handler) => {
-            if (game.dmHandlers[event] === handler) delete game.dmHandlers[event];
-        },
-    },
-}));
-vi.mock('../../core/websocket.js', () => ({
-    default: {
-        on: (event, handler) => {
-            game.wsHandlers[event] = handler;
-        },
-        off: (event, handler) => {
-            if (game.wsHandlers[event] === handler) delete game.wsHandlers[event];
-        },
-    },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
@@ -53,16 +27,41 @@ vi.mock('../../core/dom-observer.js', () => ({
 const partyBadgeSplit = (await import('./party-badge-split.js')).default;
 const { splitUnread } = await import('./party-badge-split.js');
 
+const PARTY = '/chat_channel_types/party';
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+let nextId = 1;
+/** A party line in the shape the game keeps it: id, chan, t, cId, isSystemMessage, m (systemMetadata on notices). */
 const line = (system, over = {}) => ({
-    id: Math.random(),
-    chan: '/chat_channel_types/party',
-    t: '2026-12-03T01:00:00Z',
-    cId: 1,
+    id: nextId++,
+    chan: PARTY,
+    t: '2026-12-03T14:07:20.988153784Z',
+    cId: 30404,
     isSystemMessage: system,
     m: system ? 'systemChatMessage.partyKeyCount' : 'hi',
+    ...(system ? { systemMetadata: '{}' } : {}),
     ...over,
 });
+
+/**
+ * The game's chat component: a class instance whose state holds every channel's lines,
+ * mounted under the root fiber the way the game's tree reaches it.
+ */
+function mountChat(partyLines, { mounted = true } = {}) {
+    const instance = {
+        state: {
+            chatHistoryByChannelDict: { [PARTY]: partyLines, '/chat_channel_types/guild': [line(false)] },
+            channelNewMessageCountDict: { [PARTY]: 0 },
+        },
+        updater: { isMounted: () => instance.mounted },
+        mounted,
+    };
+    const root = document.getElementById('root') || document.body.appendChild(document.createElement('div'));
+    root.id = 'root';
+    const existing = root._reactRootContainer?.current;
+    const chatFiber = { stateNode: instance, child: null, sibling: existing?.child || null };
+    root._reactRootContainer = { current: { child: { stateNode: null, child: chatFiber } } };
+    return instance;
+}
 
 /** The tab strip the way the game draws it: a tablist of buttons, each with a badge span. */
 function drawTabs() {
@@ -88,25 +87,29 @@ function gameBadge(button, count, visible = count > 0) {
 const attach = () =>
     game.observers.Chat_tabsComponentContainer(document.querySelector('.Chat_tabsComponentContainer__3ZoKe'));
 
-async function start(history = []) {
-    game.characterData = { partyChatHistory: history };
+async function start(partyLines = []) {
+    const chat = mountChat(partyLines);
     await partyBadgeSplit.initialize();
     attach();
+    return chat;
 }
 
 describe('splitUnread', () => {
+    const of = (...flags) => flags.map((f) => ({ isSystemMessage: f }));
+
     test('the last N lines decide the split', () => {
-        const flags = [false, true, true, false, true];
-        expect(splitUnread(flags, 3)).toEqual({ chat: 1, notices: 2 });
-        expect(splitUnread(flags, 0)).toEqual({ chat: 0, notices: 0 });
-        expect(splitUnread(flags, 5)).toEqual({ chat: 2, notices: 3 });
+        const lines = of(false, true, true, false, true);
+        expect(splitUnread(lines, 3)).toEqual({ chat: 1, notices: 2 });
+        expect(splitUnread(lines, 0)).toEqual({ chat: 0, notices: 0 });
+        expect(splitUnread(lines, 5)).toEqual({ chat: 2, notices: 3 });
     });
 
-    test('a count the buffer cannot back is refused', () => {
-        expect(splitUnread([true], 2)).toBeNull();
+    test('a count the lines cannot back, or no lines at all, is refused', () => {
+        expect(splitUnread(of(true), 2)).toBeNull();
         expect(splitUnread([], 1)).toBeNull();
-        expect(splitUnread([true], -1)).toBeNull();
-        expect(splitUnread([true], Number.NaN)).toBeNull();
+        expect(splitUnread(of(true), -1)).toBeNull();
+        expect(splitUnread(of(true), Number.NaN)).toBeNull();
+        expect(splitUnread(null, 1)).toBeNull();
     });
 });
 
@@ -115,8 +118,6 @@ describe('party badge split', () => {
     beforeEach(() => {
         partyBadgeSplit.disable();
         game.setting = true;
-        game.wsHandlers = {};
-        game.dmHandlers = {};
         game.observers = {};
         document.head.innerHTML = '';
         party = drawTabs();
@@ -151,19 +152,33 @@ describe('party badge split', () => {
         expect(party.style.getPropertyValue('--mwi-pbs-chat')).toBe('');
     });
 
-    test('a live notice, then the game raising its badge, moves the count through a real mutation', async () => {
-        await start([line(false)]);
+    test('a live line the game adds, then its badge rising, re-splits through a real mutation', async () => {
+        const chat = await start([line(false)]);
         gameBadge(party, 1);
         await flush();
         expect(party.hasAttribute('data-mwi-pbs')).toBe(false);
 
-        game.wsHandlers.chat_message_received({ message: line(true) });
+        // The game replaces its list with a new array and re-renders the badge in the same commit
+        chat.state = {
+            ...chat.state,
+            chatHistoryByChannelDict: { [PARTY]: [...chat.state.chatHistoryByChannelDict[PARTY], line(true)] },
+        };
         gameBadge(party, 2);
         await flush();
 
         expect(party.getAttribute('data-mwi-pbs')).toBe('both');
         expect(party.style.getPropertyValue('--mwi-pbs-chat')).toBe('"1"');
         expect(party.style.getPropertyValue('--mwi-pbs-notes')).toBe('"1"');
+    });
+
+    test('switched on mid-session, the lines that came while it was off decide the split', async () => {
+        // The login backlog ended in notices; a player then wrote while the setting was off.
+        // The game's own list has that line, so the badge's newest line is chat, not a notice.
+        await start([line(true), line(true), line(true), line(false)]);
+        gameBadge(party, 1);
+        await flush();
+
+        expect(party.hasAttribute('data-mwi-pbs')).toBe(false);
     });
 
     test('opening the tab (badge hidden, stale number left in it) clears both', async () => {
@@ -180,7 +195,7 @@ describe('party badge split', () => {
         expect(party.style.getPropertyValue('--mwi-pbs-notes')).toBe('');
     });
 
-    test('a capped badge or a count beyond the buffer is not split', async () => {
+    test('a capped badge or a count beyond the game list is not split', async () => {
         await start([line(true)]);
         gameBadge(party, '99+');
         await flush();
@@ -191,26 +206,37 @@ describe('party badge split', () => {
         expect(party.hasAttribute('data-mwi-pbs')).toBe(false);
     });
 
-    test('a non-party line never enters the buffer, and a system line with any key counts', async () => {
-        await start([]);
-        game.wsHandlers.chat_message_received({ message: line(true, { chan: '/chat_channel_types/guild' }) });
-        game.wsHandlers.chat_message_received({
-            message: line(true, { m: 'systemChatMessage.partyBattleStarted' }),
-        });
-        expect(partyBadgeSplit.flags).toEqual([true]);
-    });
-
-    test('a new backlog replaces the buffer (reconnect, character switch)', async () => {
-        await start([line(true), line(true)]);
-        game.wsHandlers.init_character_data({ partyChatHistory: [line(false), line(false)] });
+    test("no game chat component to read: the game's badge is left alone", async () => {
+        await partyBadgeSplit.initialize();
+        attach();
         gameBadge(party, 2);
         await flush();
         expect(party.hasAttribute('data-mwi-pbs')).toBe(false);
+    });
 
-        game.characterData = { partyChatHistory: [line(true), line(true)] };
-        game.dmHandlers.character_switched();
+    test('a notice with any key counts, and another channel never enters the split', async () => {
+        const chat = await start([line(false), line(true, { m: 'systemChatMessage.partyBattleStarted' })]);
+        chat.state.chatHistoryByChannelDict['/chat_channel_types/guild'] = [line(true), line(true), line(true)];
+        gameBadge(party, 2);
+        await flush();
+
+        expect(party.getAttribute('data-mwi-pbs')).toBe('both');
+        expect(party.style.getPropertyValue('--mwi-pbs-chat')).toBe('"1"');
+        expect(party.style.getPropertyValue('--mwi-pbs-notes')).toBe('"1"');
+    });
+
+    test('a remounted chat (character switch) is found again, never read from the unmounted one', async () => {
+        const old = await start([line(true), line(true)]);
+        gameBadge(party, 2);
         await flush();
         expect(party.getAttribute('data-mwi-pbs')).toBe('notes');
+
+        old.mounted = false;
+        mountChat([line(false), line(false)]);
+        gameBadge(party, 1);
+        gameBadge(party, 2);
+        await flush();
+        expect(party.hasAttribute('data-mwi-pbs')).toBe(false);
     });
 
     test('no party: no Party tab means nothing is touched; the tab appearing later is picked up', async () => {
@@ -231,14 +257,15 @@ describe('party badge split', () => {
         const button = document.getElementById('party');
         button.removeAttribute('data-mention-channel');
         button.querySelector('.MuiBadge-root').firstChild.textContent = '队伍';
+        const guildButton = document.querySelector('[role="tab"]');
+        guildButton.removeAttribute('data-mention-channel');
         const buttonFiber = { stateNode: button, return: { key: '.$/chat_channel_types/party', return: null } };
         const guildFiber = {
-            stateNode: document.querySelector('[role="tab"]'),
+            stateNode: guildButton,
             return: { key: '.$/chat_channel_types/guild', return: null },
             sibling: buttonFiber,
         };
-        document.querySelector('[role="tab"]').removeAttribute('data-mention-channel');
-        document.getElementById('root') || document.body.insertAdjacentHTML('beforeend', '<div id="root"></div>');
+        document.body.insertAdjacentHTML('beforeend', '<div id="root"></div>');
         document.getElementById('root')._reactRootContainer = { current: { child: guildFiber } };
 
         await start([line(true), line(true)]);
@@ -246,10 +273,10 @@ describe('party badge split', () => {
         await flush();
 
         expect(party.getAttribute('data-mwi-pbs')).toBe('notes');
-        expect(document.querySelector('[role="tab"]').hasAttribute('data-mwi-pbs')).toBe(false);
+        expect(guildButton.hasAttribute('data-mwi-pbs')).toBe(false);
     });
 
-    test('disable removes the attributes, the style and every listener', async () => {
+    test('disable removes the attributes, the style and every observer', async () => {
         await start([line(true), line(true)]);
         gameBadge(party, 2);
         await flush();
@@ -260,10 +287,8 @@ describe('party badge split', () => {
         expect(party.hasAttribute('data-mwi-pbs')).toBe(false);
         expect(party.style.getPropertyValue('--mwi-pbs-notes')).toBe('');
         expect(document.getElementById('mwi-party-badge-split-style')).toBeNull();
-        expect(game.wsHandlers.chat_message_received).toBeUndefined();
-        expect(game.wsHandlers.init_character_data).toBeUndefined();
-        expect(game.dmHandlers.character_switched).toBeUndefined();
         expect(game.observers.Chat_tabsComponentContainer).toBeUndefined();
+        expect(partyBadgeSplit.chatComponent).toBeNull();
 
         // The game's own badge keeps working with nothing of ours left behind
         gameBadge(party, 3);
@@ -273,9 +298,9 @@ describe('party badge split', () => {
 
     test('with the setting off, initialize does nothing; switching on later starts it', async () => {
         game.setting = false;
-        game.characterData = { partyChatHistory: [line(true)] };
+        mountChat([line(true)]);
         await partyBadgeSplit.initialize();
-        expect(game.wsHandlers.chat_message_received).toBeUndefined();
+        expect(game.observers.Chat_tabsComponentContainer).toBeUndefined();
 
         game.setting = true;
         await partyBadgeSplit.initialize();
