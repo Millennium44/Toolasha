@@ -26,6 +26,10 @@ Saved meter sessions, deleted history rows, saved parties and the party roster n
 
 After Clear History in the dungeon tracker, the cleared runs no longer come back from your sync backup on every sync and ask you to reload.
 
+### Removed goals, watchlist rows and layouts stay removed after a sync
+
+A goal, watchlist row, unticked zone or chest, or overlay layout you removed no longer comes back on the next sync, even with one device. Trade history also stops growing past its 4,000-entry limit in your sync backup.
+
 ### Fewer reload prompts after a sync pull
 
 Alchemy sessions, combat loot, chest openings, production income, character status and the notice log now take a pulled copy in place, so a routine sync pull no longer asks you to reload for them. The consumables tracker stays on each device, since it only describes that device's current fight.
