@@ -197,6 +197,7 @@ import {
     WEEK_ROLLOVER_REASON,
     trialHourStartedAt,
     emptyRecord,
+    guildTrialsStorageKey,
     loadTrialRecord,
     loadWorkBases,
     mergeTrialRecords,
@@ -237,6 +238,7 @@ import {
     trialResultsOf,
 } from './guild-trial-results.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 
 /** Class every injected element carries, so cleanup is one query */
 const CSS_CLASS = 'mwi-trial-info';
@@ -3242,6 +3244,8 @@ class GuildTrials {
         // The Capture inputs button follows the Trial Simulator setting at once,
         // not on the next sample
         this.unregister.push(config.onSettingChange('guildTrialSim', () => this._render(findTrialsRoot())));
+        // The record is live-safe: a pull that wrote it is folded into memory here rather than latched
+        this.unregister.push(onSyncPullApplied((written) => this._adoptPulledRecord(written)));
         guildTrialBossDebuffsUI.initialize();
         guildTrialUnitGrid.initialize();
         guildTrialSkilling.initialize();
@@ -3540,6 +3544,32 @@ class GuildTrials {
      * record stands and is flagged so the next save re-reads before writing.
      * @param {Object|null} stored - What `loadTrialRecord` answered
      */
+    /**
+     * Fold a record a sync pull just wrote into the one in memory, the way a load does, so the panel shows the
+     * other device's tiles and the next save carries this tab's on top. A pull for another guild's or another
+     * character's key, or one that lands after the tab moved on, changes nothing.
+     * @param {Record<string, Array<string>>} written - The keys the pull wrote, by store
+     * @returns {Promise<void>}
+     */
+    async _adoptPulledRecord(written) {
+        const guildName = this.guildName;
+        const characterId = this.characterId;
+        if (!this.record) return;
+        const key = guildTrialsStorageKey(guildName, characterId);
+        if (!(written?.guildHistory || []).includes(key)) return;
+        try {
+            const stored = await loadTrialRecord(guildName, Date.now(), characterId, { guildId: this._guildId() });
+            if (this.guildName !== guildName || this.characterId !== characterId || !this.record) return;
+            // An unreadable copy keeps what is held; the next save re-reads it anyway
+            if (stored === null) return;
+            this._adoptStored(stored);
+            const root = findTrialsRoot();
+            if (root?.isConnected) this._render(root);
+        } catch (error) {
+            console.error('[GuildTrials] Taking in a pulled trial record failed:', error);
+        }
+    }
+
     _adoptStored(stored) {
         if (stored === null) {
             this.recordUnread = true;

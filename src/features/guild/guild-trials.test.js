@@ -17,6 +17,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { openTrialInputCapture } from './guild-trial-input-capture.js';
+import { announceSyncPullApplied, isLiveSafeKey } from '../../utils/sync-merge-registry.js';
 
 const game = vi.hoisted(() => ({
     settings: { guildTrialsInfo: true },
@@ -3330,6 +3331,51 @@ describe('the panel, end to end', () => {
             await vi.advanceTimersByTimeAsync(10);
 
             expect(storedTimes()).toEqual([now - 20_000, now - 10_000, now]);
+        });
+
+        test('trial records are live-safe, so a pull that combines one does not latch it', () => {
+            expect(isLiveSafeKey('guildHistory', KEY)).toBe(true);
+            expect(isLiveSafeKey('guildHistory', 'guildTrials_char_7')).toBe(true);
+        });
+
+        test('a sync pull that wrote the record folds it into the one in hand, and the next save keeps both', async () => {
+            guildTrials.record = storedRecord([now - 10_000]);
+            // What the pull wrote: another device's sample this tab never saw
+            game.store[KEY] = storedRecord([now - 20_000]);
+            announceSyncPullApplied({ guildHistory: [KEY] });
+            await vi.advanceTimersByTimeAsync(10);
+            expect(memoryTimes()).toEqual([now - 20_000, now - 10_000]);
+
+            guildTrials.lastRecordSaveAt = 0;
+            buildTab([{ name: 'Milking', level: 110, bar: '1,000 / 4,000' }]);
+            const sampledAt = Date.now();
+            fire();
+            await vi.advanceTimersByTimeAsync(10);
+            expect(storedTimes()).toEqual([now - 20_000, now - 10_000, sampledAt]);
+        });
+
+        test("a pull of another guild's record, or one that cannot be read, leaves the record in hand alone", async () => {
+            guildTrials.record = storedRecord([now - 10_000]);
+            game.store[KEY] = storedRecord([now - 20_000]);
+            announceSyncPullApplied({ guildHistory: ['guildTrials_Other Guild'] });
+            await vi.advanceTimersByTimeAsync(10);
+            expect(memoryTimes()).toEqual([now - 10_000]);
+
+            game.unavailable = true;
+            announceSyncPullApplied({ guildHistory: [KEY] });
+            await vi.advanceTimersByTimeAsync(10);
+            expect(memoryTimes()).toEqual([now - 10_000]);
+            expect(guildTrials.recordUnread).toBe(false);
+            game.unavailable = false;
+        });
+
+        test('a pull that lands after cleanup is not taken in', async () => {
+            guildTrials.record = storedRecord([now - 10_000]);
+            trialsFeature.cleanup();
+            game.store[KEY] = storedRecord([now - 20_000]);
+            announceSyncPullApplied({ guildHistory: [KEY] });
+            await vi.advanceTimersByTimeAsync(10);
+            expect(memoryTimes()).not.toContain(now - 20_000);
         });
 
         test('once storage is back, the next save folds the stored record in and lands everything', async () => {

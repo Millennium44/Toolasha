@@ -22,6 +22,10 @@ The `Missing: N · cost` figure on marketplace material tabs now updates when yo
 
 The `·N` notice count under Party is larger and brighter on touch screens.
 
+### Guild trial sync no longer asks for a reload
+
+A sync pull that combined your guild trial record (another tab or device sampled a different tile) asked you to reload and stopped saving trial samples in that tab until you did. The record is now taken in live and keeps saving.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills
