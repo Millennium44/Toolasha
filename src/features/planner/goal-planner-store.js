@@ -17,7 +17,7 @@
 import dataManager from '../../core/data-manager.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { pruneTombstones, stampAfter, tombstoneStamp, unionTombstones } from '../../utils/deletion-tombstones.js';
-import { createCuratedRecord, mergeById } from '../../utils/persisted-record.js';
+import { createCuratedRecord } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeGoal } from './goal-planner.js';
 
@@ -62,7 +62,7 @@ export function isGoalTombstone(element) {
  * data-loss case: a goal added on the phone this morning and one added on the
  * desktop this afternoon are two goals, and writing the key whole leaves
  * whichever list the payload happened to carry. So the union by goal id, which
- * is the same identity {@link goalsRecord}'s own `mergeById` merge uses for two
+ * is the same identity {@link goalsRecord}'s own fold (`unionKeepingGoals`) uses for two
  * tabs on one machine.
  *
  * A goal is written once and never edited — `addGoal` and `removeGoal` are the
@@ -158,6 +158,30 @@ registerSyncMerge({
 });
 
 /**
+ * The record's own fold, for a save before the list has been read back or after a write failed: the union by
+ * goal id, memory's copy winning, as `mergeById` was, except that a tombstone in memory never replaces a goal
+ * that is stored. That fold is the one that must not delete (its view may be behind what is stored), and before
+ * tombstones a removal it carried simply waited for the next load; it still does. A goal beside its own
+ * tombstone stands, so the tombstone is dropped with it.
+ * @param {Array<Object>|*} stored - The list as stored
+ * @param {Array<Object>|*} memory - The list as held
+ * @returns {Array<Object>} The union
+ */
+function unionKeepingGoals(stored, memory) {
+    const byId = new Map();
+    for (const entry of Array.isArray(stored) ? stored : []) {
+        if (entry?.id) byId.set(entry.id, entry);
+    }
+    for (const entry of Array.isArray(memory) ? memory : []) {
+        if (!entry?.id) continue;
+        const held = byId.get(entry.id);
+        if (isGoalTombstone(entry) && held && !isGoalTombstone(held)) continue;
+        byId.set(entry.id, entry);
+    }
+    return [...byId.values()];
+}
+
+/**
  * The goal list as stored, per character.
  *
  * Goals are authored, so this is a curated record: a read that cannot be made
@@ -175,7 +199,7 @@ const goalsRecord = createCuratedRecord({
     base: GOALS_KEY,
     store: 'settings',
     empty: () => [],
-    merge: mergeById((goal) => goal?.id),
+    merge: unionKeepingGoals,
     // A stored goal with no id gets a fresh one every time it is read (see normalizeGoal), so its held copy
     // never equals it: drop it from the fold, as mergeById did, rather than write it beside that copy
     threeWay: { idOf: (goal) => goal?.id, keepUnidentified: false },
