@@ -22,6 +22,10 @@ Under Idle members on the guild Overview, a "This week" list shows how often eac
 
 Party loadouts you fetch in the Combat Sim (or open with View Loadout) are now kept on this device for a day, so a page reload no longer drops your party back to old profile gear. Each still shows its age, and Fetch refreshes it.
 
+### Scroll Planner plans by time and tops up running scrolls
+
+Beside "Open N of each", pick scrolls, hours, or top up to hours: the planner works out how many scrolls cover that time, minus what a running scroll already has left. Each row shows how long its count lasts and any time still running.
+
 ### Combat Sim says when a party member sims in skilling gear
 
 A party member whose gear comes from an old profile that shows skilling gear (no fetched party loadout) now gets a line on Configure and above the results naming them and saying to press Fetch, instead of a party that clears the zone reading as a wipe.
