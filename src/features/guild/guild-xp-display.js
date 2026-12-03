@@ -10,6 +10,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { markAsProfileLink } from '../chat/chat-profile-link.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
+import { idleWeekEnabled, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
 import { findTrialsRoot, isTrialsSetupTab } from './guild-trials-scrape.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
@@ -375,6 +376,8 @@ class GuildXPDisplay {
         const idleHTML = this._buildIdleHTML();
         dataGridEl.insertAdjacentHTML('beforeend', statsHTML + archivesHTML + idleHTML + chartHTML);
 
+        void this._fillIdleWeek(dataGridEl);
+
         // Idle names fill "/profile Name" on click, same as chat names do
         dataGridEl.querySelectorAll('[data-idle-member]').forEach((el) => {
             markAsProfileLink(el, el.dataset.idleMember);
@@ -524,8 +527,73 @@ class GuildXPDisplay {
                 <div class="GuildPanel_dataBlock__3qVhK" style="padding: 8px 12px; height: auto; min-height: 0;">
                     <div class="GuildPanel_label__-A63g">Idle members (${idleMembers.length})</div>
                     <div style="font-size: 13px; line-height: 1.6; max-height: 120px; overflow-y: auto;">${namesStr}</div>
+                    ${idleWeekEnabled() ? '<div data-idle-week style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--color-space-300); overflow-wrap: anywhere;"></div>' : ''}
                 </div>
             </div>`;
+    }
+
+    /**
+     * Fill the "This week" line under the idle list from the stored tally. The record is read fresh on every draw
+     * (a sync pull may have changed it), and the line is dropped if the panel was redrawn, closed or switched to
+     * another guild while the read was in flight.
+     * @param {HTMLElement} dataGridEl - The Overview grid the placeholder sits in
+     */
+    async _fillIdleWeek(dataGridEl) {
+        try {
+            await this._drawIdleWeek(dataGridEl);
+        } catch (error) {
+            console.error('[GuildXPDisplay] Drawing the idle week failed:', error);
+        }
+    }
+
+    /** @param {HTMLElement} dataGridEl - See {@link _fillIdleWeek} */
+    async _drawIdleWeek(dataGridEl) {
+        const host = dataGridEl.querySelector('[data-idle-week]');
+        if (!host) return;
+        const guildId = guildXPTracker.getOwnGuildID();
+        const roster = guildXPTracker.getMemberList();
+        if (guildId == null) return;
+        const record = await readIdleWeek(guildId); // never throws; null when unreadable
+        if (!host.isConnected || !idleWeekEnabled() || String(guildXPTracker.getOwnGuildID()) !== String(guildId))
+            return;
+        if (record === null) return;
+
+        const now = Date.now();
+        const { checks, members } = summarizeWeek(
+            record,
+            now,
+            roster.map((m) => m.characterID)
+        );
+        const names = new Map(roster.map((m) => [String(m.characterID), m.name]));
+        host.title =
+            'Checks are taken when a guild roster arrives (your page load or a synced device), at most one per ' +
+            '10 minutes, not continuously, so this counts snapshots, not hours. The week runs from Monday 00:00 UTC ' +
+            'to the next Monday.';
+        host.textContent = '';
+        if (checks === 0) {
+            host.textContent = 'This week: no idle checks yet.';
+            return;
+        }
+        const head = document.createElement('div');
+        head.textContent = `This week (${checks} check${checks === 1 ? '' : 's'}):`;
+        host.appendChild(head);
+        if (members.length === 0) {
+            const none = document.createElement('div');
+            none.textContent = 'Nobody was idle.';
+            host.appendChild(none);
+            return;
+        }
+        for (const row of members) {
+            const last = new Date(row.lastIdleAt).toLocaleString(undefined, {
+                weekday: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+            });
+            const line = document.createElement('div');
+            line.textContent = `${names.get(row.id) || row.id}: idle in ${row.idle} of ${row.seen} checks, last idle ${last}`;
+            host.appendChild(line);
+        }
     }
 
     _refreshOverviewIfVisible() {

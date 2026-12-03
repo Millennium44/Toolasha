@@ -1,0 +1,148 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * The "This week" line under the Overview's idle list: counts, the no-checks line, the hover, and the setting.
+ * Fixtures are the roster shape the tracker reads (not captured wire).
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    settings: {},
+    observers: {},
+    members: [],
+    db: new Map(),
+    guildId: 'g1',
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback),
+        getSettingValue: (key, fallback) => fallback,
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: (id, classNames, callback) => {
+            for (const name of [].concat(classNames)) game.observers[name] = callback;
+            return () => {};
+        },
+    },
+}));
+vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterName: () => null } }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (key, _s, fallback) => fallback,
+        tryGet: async (key) =>
+            game.db.has(key)
+                ? { found: true, value: structuredClone(game.db.get(key)) }
+                : { found: false, value: null },
+        set: async (key, value) => {
+            game.db.set(key, structuredClone(value));
+            return true;
+        },
+    },
+}));
+vi.mock('../chat/chat-profile-link.js', () => ({ markAsProfileLink: () => {} }));
+vi.mock('../../utils/timer-registry.js', () => ({
+    createTimerRegistry: () => ({ registerInterval: () => {}, registerTimeout: () => {}, clearAll: () => {} }),
+}));
+vi.mock('./guild-xp-tracker.js', () => ({
+    guildXPTracker: {
+        getMemberList: () => game.members,
+        getOwnGuildName: () => 'Milky Way',
+        getOwnGuildID: () => game.guildId,
+        getGuildStats: () => ({ lastHourXPH: 0, lastXPH: 0, lastDayXPH: 0, chart: [] }),
+        getTimeToLevel: () => null,
+        getNextMemberSlotETA: () => null,
+    },
+}));
+
+const MIN = 60 * 1000;
+const MONDAY = Date.UTC(2026, 10, 30);
+const { default: displayModule } = await import('./guild-xp-display.js');
+const { idleWeekKey, bucketOf, mergeIdleWeeks } = await import('./guild-idle-week.js');
+
+const grid = () => {
+    document.body.innerHTML = '<div class="GuildPanel_dataGrid__x"></div>';
+    return document.body.firstElementChild;
+};
+const seed = (entries) => {
+    game.db.set(idleWeekKey('g1'), mergeIdleWeeks({ buckets: entries }, null));
+};
+const draw = async (el) => {
+    game.observers['GuildPanel_dataGrid'](el);
+    await vi.waitFor(() => expect(el.querySelector('[data-idle-week]')?.textContent).not.toBe(''));
+    return el.querySelector('[data-idle-week]');
+};
+
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(MONDAY + 3 * 24 * 60 * MIN);
+    game.settings = {};
+    game.db.clear();
+    game.guildId = 'g1';
+    game.members = [
+        { characterID: '1', name: 'Ada', actionType: '' },
+        { characterID: '2', name: 'Bo', actionType: 'combat' },
+    ];
+    displayModule.initialize();
+});
+afterEach(() => {
+    displayModule.cleanup();
+    vi.useRealTimers();
+});
+
+describe('the This week line', () => {
+    test('lists members idle at least once with their counts, and explains itself on hover', async () => {
+        const b = bucketOf(MONDAY + 24 * 60 * MIN);
+        seed({
+            [b]: { s: ['1', '2'], i: ['1'] },
+            [b + 1]: { s: ['1', '2'], i: ['1', '2'] },
+            [b + 2]: { s: ['1', '2'], i: [] },
+        });
+        const line = await draw(grid());
+        expect(line.textContent).toContain('This week (3 checks)');
+        expect(line.textContent).toContain('Ada: idle in 2 of 3 checks, last idle');
+        expect(line.textContent).toContain('Bo: idle in 1 of 3 checks');
+        expect(line.title).toContain('Monday 00:00 UTC');
+        expect(line.title).toContain('not continuously');
+    });
+
+    test('no checks this week says so in one line', async () => {
+        const line = await draw(grid());
+        expect(line.textContent).toBe('This week: no idle checks yet.');
+    });
+
+    test('checks with nobody idle say so, and never-idle members are not listed', async () => {
+        seed({ [bucketOf(MONDAY + 60 * MIN)]: { s: ['1', '2'], i: [] } });
+        const line = await draw(grid());
+        expect(line.textContent).toContain('Nobody was idle.');
+        expect(line.textContent).not.toContain('Ada:');
+    });
+
+    test('the setting off: no line, and nothing is read', async () => {
+        game.settings = { guildIdleWeek: false };
+        const el = grid();
+        game.observers['GuildPanel_dataGrid'](el);
+        await Promise.resolve();
+        expect(el.textContent).toContain('Idle members');
+        expect(el.querySelector('[data-idle-week]')).toBeNull();
+    });
+
+    test('a redraw during the read leaves one line, and a guild switch during it leaves none', async () => {
+        seed({ [bucketOf(MONDAY + 60 * MIN)]: { s: ['1'], i: ['1'] } });
+        const el = grid();
+        game.observers['GuildPanel_dataGrid'](el);
+        game.observers['GuildPanel_dataGrid'](el);
+        await vi.waitFor(() => expect(el.querySelector('[data-idle-week]').textContent).not.toBe(''));
+        expect(el.querySelectorAll('[data-idle-week]')).toHaveLength(1);
+
+        const other = grid();
+        game.observers['GuildPanel_dataGrid'](other);
+        game.guildId = 'g2';
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(other.querySelector('[data-idle-week]').textContent).toBe('');
+    });
+});
