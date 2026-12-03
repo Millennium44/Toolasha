@@ -13400,3 +13400,17 @@ describe('two rows that buy the same piece for different loadouts', () => {
         expect(plan.totalCost).toBe(14_000_000);
     });
 });
+
+describe('three rows that buy the same piece at different quotes', () => {
+    const row = (price) => ({
+        cost: price,
+        costDetail: { buys: [{ hrid: '/items/spiked_bulwark', enhancementLevel: 10, price, source: 'market' }] },
+    });
+
+    test('pay the dearest quote once, whatever the row order', async () => {
+        const { planSpend } = await import('./upgrade-advisor.js');
+        expect(planSpend([row(100), row(200), row(200)])).toBe(200);
+        expect(planSpend([row(200), row(200), row(100)])).toBe(200);
+        expect(planSpend([row(200), row(100), row(200)])).toBe(200);
+    });
+});

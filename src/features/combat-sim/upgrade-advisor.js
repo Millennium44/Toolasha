@@ -9323,7 +9323,7 @@ export function rowPurchases(result) {
 
 /**
  * What a set of plan rows costs together: each row's Cost, less every repeat purchase of a piece another row in
- * the set already buys (at the cheaper of the two quotes), so a piece that serves two loadouts is paid once.
+ * the set already buys, so a piece that serves several loadouts is paid once, at its dearest quote, in any row order.
  * @param {Array<Object>} rows - Priced result rows
  * @returns {number}
  */
@@ -9333,8 +9333,9 @@ export function planSpend(rows) {
     for (const row of rows || []) {
         total += row.cost;
         for (const [key, price] of rowPurchases(row)) {
+            // Keep the largest quote seen, so N rows pay the dearest quote once whatever their order
             if (bought.has(key)) total -= Math.min(price, bought.get(key));
-            else bought.set(key, price);
+            bought.set(key, Math.max(price, bought.get(key) || 0));
         }
     }
     return total;
