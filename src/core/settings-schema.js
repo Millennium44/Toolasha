@@ -5026,6 +5026,14 @@ export const settingsGroups = {
                 default: true,
                 help: 'Shows a list of guild members with no action running on the Guild Overview tab; offline members without one count too (shown dimmed). Members hiding their online status are included, but only their action state is shown, never their presence.',
             },
+            guildIdleWeek: {
+                id: 'guildIdleWeek',
+                label: 'Guild Overview: Count idle members per week',
+                type: 'checkbox',
+                default: true,
+                requires: 'guildIdleDisplay',
+                help: 'Each time the guild roster loads, notes who had no action running, then shows who was idle most this week under the idle list. It counts snapshots at most every 10 minutes, not hours. Syncs between your devices like other guild records.',
+            },
             guildTrialSignupDisplay: {
                 id: 'guildTrialSignupDisplay',
                 label: 'Guild Trials: Show unsigned members list',

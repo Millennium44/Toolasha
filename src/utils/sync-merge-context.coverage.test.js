@@ -476,6 +476,12 @@ const FIXTURES = {
         a: { One: { at: EARLIER, skills: { milking: 100 } } },
         b: { Two: { at: LATER, skills: { foraging: 110 } } },
     },
+    'Guild idle week': {
+        store: 'guildHistory',
+        key: 'guildIdleWeek_123',
+        a: { v: 1, buckets: { 4000000: { s: ['1', '2'], i: ['1'] } } },
+        b: { v: 1, buckets: { 4000001: { s: ['1', '2'], i: [] } } },
+    },
     'Guild trial ability plan': {
         store: 'guildHistory',
         key: 'guildTrialAbilityPlan_Some Guild',

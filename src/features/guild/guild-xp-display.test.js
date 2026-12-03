@@ -60,6 +60,7 @@ vi.mock('../../core/storage.js', () => ({
             await Promise.resolve();
             return game.stored?.[key] ?? fallback;
         },
+        tryGet: async () => ({ found: false, value: null }),
         set: async (key, value) => {
             (game.stored ??= {})[key] = value;
             return true;

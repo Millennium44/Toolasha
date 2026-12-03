@@ -378,6 +378,7 @@ const GUILD_EXTRAS = [
     'guildXPTracker',
     'guildXPDisplay',
     'guildIdleDisplay',
+    'guildIdleWeek',
     'guildTrialSignupDisplay',
     'guildTrialsInfo',
     'guildTrialTracking',
