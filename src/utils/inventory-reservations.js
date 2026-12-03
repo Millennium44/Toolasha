@@ -232,6 +232,109 @@ function mergeTombstones(local, incoming) {
 }
 
 /**
+ * Whether a claim is past {@link RESERVATION_TTL_MS}, by the rule {@link sweepExpired} applies.
+ * @param {*} reservation - The claim
+ * @param {number} now - Epoch ms
+ * @returns {boolean} Whether the sweep would drop it
+ */
+function isExpired(reservation, now) {
+    const stamp = Number(reservation?.updatedAt);
+    return !Number.isFinite(stamp) || now - stamp > RESERVATION_TTL_MS;
+}
+
+/**
+ * A ledger's claims without the expired ones; the tombstones are passed through untouched.
+ * @param {*} ledger - One side of a fold
+ * @param {number} now - Epoch ms
+ * @returns {Object} The live claims, plus the side's {@link RELEASED_KEY} entry when it has one
+ */
+function liveClaims(ledger, now) {
+    const out = {};
+    if (!ledger || typeof ledger !== 'object') return out;
+    for (const [ownerId, reservation] of Object.entries(ledger)) {
+        if (ownerId === RELEASED_KEY || !isExpired(reservation, now)) out[ownerId] = reservation;
+    }
+    return out;
+}
+
+/**
+ * A side's tombstones without those past {@link RESERVATION_TTL_MS}, by the rule {@link sweepTombstones} applies.
+ * @param {*} released - One side's tombstones
+ * @param {number} now - Epoch ms
+ * @returns {Object<string, *>} The ones still able to decide something
+ */
+function liveTombstones(released, now) {
+    const out = {};
+    if (!released || typeof released !== 'object') return out;
+    for (const [ownerId, at] of Object.entries(released)) {
+        const stamp = Number(at);
+        if (Number.isFinite(stamp) && !(now - stamp > RESERVATION_TTL_MS)) out[ownerId] = at;
+    }
+    return out;
+}
+
+/**
+ * {@link mergeReservations} for sync, with what has expired left out of the sides that are aged.
+ *
+ * An expired claim or tombstone is not news. The load sweep deletes them from this device's ledger and
+ * leaves nothing behind, so a fold that brought back the gist's copy of one handed every pull a claim
+ * this device had already let go of. Its next load swept it again, the next merged push carried it up
+ * again, and with one device that was a reload prompt every cycle.
+ *
+ * Every tombstone, expired or not, still suppresses: a local claim the sweep has not reached yet stays
+ * covered by a peer's release. Only the tombstones written out are aged. A claim stamped at or before
+ * a release expires no later than the release does, so an expired tombstone never decides a claim that
+ * is still live.
+ *
+ * @param {*} local - This device's ledger
+ * @param {*} incoming - The other side's ledger
+ * @param {number} now - Epoch ms
+ * @param {boolean} ageLocal - Also age this device's side
+ * @returns {Object} The folded ledger
+ */
+function foldLiveReservations(local, incoming, now, ageLocal) {
+    const base = local && typeof local === 'object' ? local : {};
+    const fresh = incoming && typeof incoming === 'object' ? incoming : {};
+    const out = mergeReservations(ageLocal ? liveClaims(base, now) : base, liveClaims(fresh, now));
+    const released = mergeTombstones(
+        ageLocal ? liveTombstones(base[RELEASED_KEY], now) : base[RELEASED_KEY],
+        liveTombstones(fresh[RELEASED_KEY], now)
+    );
+    if (Object.keys(released).length) out[RELEASED_KEY] = released;
+    else delete out[RELEASED_KEY];
+    return out;
+}
+
+/**
+ * The fold an upload builds the gist's copy with: both sides aged, so the gist sheds what every
+ * device has swept. It leaves this device's stored ledger alone, so aging this side here drops
+ * nothing this device holds.
+ * @param {*} local - One side
+ * @param {*} incoming - The other side; ties go here
+ * @param {number} [now] - Epoch ms, injectable for tests
+ * @returns {Object} The folded ledger
+ */
+export function mergeReservationsForUpload(local, incoming, now = Date.now()) {
+    return foldLiveReservations(local, incoming, now, true);
+}
+
+/**
+ * The fold a pull applies: only the incoming side is aged.
+ *
+ * This device's side is aged by its own load sweep, not here. Aged here as well, a pull of this
+ * device's own uploaded copy differed from the local ledger whenever a claim had expired since the
+ * last load, which read as news from the gist. Folded this way, a pull of this device's own copy
+ * changes nothing.
+ * @param {*} local - This device's ledger
+ * @param {*} incoming - The ledger coming down
+ * @param {number} [now] - Epoch ms, injectable for tests
+ * @returns {Object} The folded ledger
+ */
+export function mergeReservationsForPull(local, incoming, now = Date.now()) {
+    return foldLiveReservations(local, incoming, now, false);
+}
+
+/**
  * Whether a tombstone covers this copy of an owner's claim.
  *
  * Covered means the claim was made no later than the release: it is the copy
@@ -296,7 +399,11 @@ function tombstone(ledger, ownerId, now) {
 registerSyncMerge({
     store: STORE,
     base: RESERVATIONS_KEY,
-    merge: mergeReservations,
+    // Two parameters each, so the registry's third argument can never reach the clock
+    merge: (local, incoming) => mergeReservationsForUpload(local, incoming),
+    // Its own pull fold, which ages only the incoming side (see mergeReservationsForPull). Without one, a
+    // pull where only this device moved folds through `merge` with the sides turned round
+    pull: (local, incoming) => mergeReservationsForPull(local, incoming),
     label: 'Inventory reservations',
 });
 
@@ -1054,4 +1161,6 @@ export default {
     reservationNote,
     shortfallNote,
     mergeReservations,
+    mergeReservationsForUpload,
+    mergeReservationsForPull,
 };
