@@ -16,7 +16,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
-import { pruneTombstones, tombstoneStamp, unionTombstones } from '../../utils/deletion-tombstones.js';
+import { pruneTombstones, stampAfter, tombstoneStamp, unionTombstones } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeGoal } from './goal-planner.js';
@@ -75,10 +75,12 @@ export function isGoalTombstone(element) {
  * **A removal is a tombstone.** {@link removeGoal} leaves `{id, removedAt}` in
  * the list. Without it the union put a removed goal back, with one device: every
  * push folds this device's list with its own earlier upload, which still has the
- * goal. A tombstone takes its id out of the union whatever the goal's stamp, since
- * an id is made once and a goal added again gets a new one, so no clock between
- * devices decides it. A list holding a goal and that goal's own tombstone was
- * written by an older build that put it back: the goal stands. Tombstones are held
+ * goal. A tombstone takes out a goal of its id whose `createdAt` is earlier (or
+ * missing); a tie goes to the goal. A goal added again is a new id, so the only
+ * goal a tombstone meets later than itself is one a backup restore re-stamped
+ * (`utils/restored-curated-records.js`): the restore is newer than the removal.
+ * A list holding a goal and that goal's own tombstone was written by an older
+ * build that put it back: the goal stands. Tombstones are held
  * to {@link MAX_GOAL_TOMBSTONES} and an age window by their own stamps, so the
  * fold reads no clock and `merge(L, L)` is `L`. An older build drops tombstones it
  * reads and unions a removed goal back, as it always did.
@@ -104,10 +106,6 @@ export function mergeGoalLists(local, incoming) {
         for (const element of listOf(side)) if (!isGoalTombstone(element) && element?.id) delete own[element.id];
         return own;
     };
-    const tombstones = pruneTombstones(unionTombstones(ownTombstones(local), ownTombstones(incoming)), {
-        cap: MAX_GOAL_TOMBSTONES,
-    });
-
     const byId = new Map();
     for (const goal of listOf(local)) {
         if (goal?.id && !isGoalTombstone(goal)) byId.set(goal.id, goal);
@@ -120,6 +118,14 @@ export function mergeGoalLists(local, incoming) {
         const keepMine = held && Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
         byId.set(goal.id, keepMine ? held : goal);
     }
+
+    // A tombstone a later goal outdates is dropped before the bound, so it cannot push out one that stands
+    const stamp = (goal) => (Number.isFinite(Number(goal?.createdAt)) ? Number(goal.createdAt) : 0);
+    const standing = unionTombstones(ownTombstones(local), ownTombstones(incoming));
+    for (const [id, at] of Object.entries(standing)) {
+        if (byId.has(id) && !(at > stamp(byId.get(id)))) delete standing[id];
+    }
+    const tombstones = pruneTombstones(standing, { cap: MAX_GOAL_TOMBSTONES });
     for (const id of Object.keys(tombstones)) byId.delete(id);
 
     // Sorted by the stamp rather than by which side the goal arrived on, so the
@@ -128,7 +134,6 @@ export function mergeGoalLists(local, incoming) {
     //
     // A goal written before `createdAt` existed sorts as the oldest there is,
     // which is what it is.
-    const stamp = (goal) => (Number.isFinite(Number(goal?.createdAt)) ? Number(goal.createdAt) : 0);
     const byIdOrder = (a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
     const goals = [...byId.values()].sort((a, b) => stamp(a) - stamp(b) || byIdOrder(a, b));
     const graves = Object.entries(tombstones)
@@ -382,7 +387,8 @@ export async function removeGoal(goalId) {
     if (currentOwner() !== owner) return goals;
 
     // A tombstone, so a sync fold with a copy that still has the goal does not put it back
-    const removals = goals.some((goal) => goal.id === goalId) ? [{ id: goalId, removedAt: Date.now() }] : [];
+    const removed = goals.find((goal) => goal.id === goalId);
+    const removals = removed ? [{ id: goalId, removedAt: stampAfter([removed.createdAt]) }] : [];
     return (
         await writeGoalsChecked(
             goals.filter((goal) => goal.id !== goalId),

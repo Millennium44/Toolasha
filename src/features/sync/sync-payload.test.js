@@ -195,6 +195,7 @@ const {
     exchangeBaseline,
     SETTING_STAMPS_PREFIX,
     RESTORED_BASELINE,
+    restampRestoredSettings,
 } = await import('./sync-payload.js');
 
 beforeEach(() => {
@@ -3774,5 +3775,29 @@ describe('a pressed pull that cannot weigh a store still writes a record with it
         await applyPayload(payloadOf({ settings: { [RECORD]: { s1: 1, s2: 1 } } }));
 
         expect(importedPayloads[0].stores.settings[RECORD]).toEqual({ s1: 1, s2: 1 });
+    });
+});
+
+describe('a full-backup restore of curated lists that keep deletion tombstones', () => {
+    test('stamps restored goals, watchlist rows and layouts past the gist’s tombstones, and leaves other keys', () => {
+        const other = { entries: [{ hrid: '/items/a' }] };
+        const payload = {
+            stores: {
+                settings: {
+                    goalPlannerGoals_c1: [{ id: 'g', type: 'gold', amount: 1, createdAt: 5 }],
+                    watchlist_c1: { entries: [{ hrid: '/items/cheese', name: 'Cheese', source: null }], zones: {} },
+                    overlayLayouts: { Combat: { savedAt: 5, file: { tag: 'c' } } },
+                    watchlistPanel: other,
+                },
+            },
+        };
+
+        restampRestoredSettings(payload, 9_000);
+
+        const settings = payload.stores.settings;
+        expect(settings.goalPlannerGoals_c1[0].createdAt).toBe(9_000);
+        expect(settings.watchlist_c1.entries[0].addedAt).toBe(9_000);
+        expect(settings.overlayLayouts.Combat.savedAt).toBe(9_000);
+        expect(settings.watchlistPanel).toBe(other);
     });
 });

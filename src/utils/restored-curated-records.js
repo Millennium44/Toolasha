@@ -1,0 +1,153 @@
+/**
+ * Restored curated lists, stamped as put on now.
+ *
+ * The goal list, the watchlist and the overlay layouts keep deletion tombstones (see
+ * `utils/deletion-tombstones.js`): a removal beats any goal, row, tick or layout stamped before it. A backup or
+ * settings file restored after such a removal brings the entry back with its old stamp (or none), and the next
+ * fold with the gist, which still carries the tombstone, removed it again: the restore the player just chose was
+ * undone without a word. A restore IS the newest thing that happened to those entries, so every restored one is
+ * stamped at least `now`, and past every tombstone the restored copy itself holds (the restoring device's clock
+ * can be behind the one that wrote the backup). The same reasoning as `restored-tab-config.js`.
+ *
+ * Pure, and knows the three shapes itself rather than importing their owners, which register sync merges at
+ * import time and live in other bundles.
+ */
+
+import { stampAfter } from './deletion-tombstones.js';
+
+const GOALS_BASE = 'goalPlannerGoals';
+const WATCHLIST_BASE = 'watchlist';
+const LAYOUTS_KEY = 'overlayLayouts';
+
+/**
+ * Whether a key is the base or one of its per-character keys (`base_<id>`).
+ * @param {string} key
+ * @param {string} base
+ * @returns {boolean}
+ */
+function isScoped(key, base) {
+    return key === base || key.startsWith(`${base}_`);
+}
+
+/**
+ * Which restored record a settings key holds, if any.
+ * @param {string} key - A settings-store key
+ * @returns {'goals'|'watchlist'|'layouts'|null} The record
+ */
+function recordOf(key) {
+    if (typeof key !== 'string') return null;
+    if (isScoped(key, GOALS_BASE)) return 'goals';
+    if (isScoped(key, WATCHLIST_BASE)) return 'watchlist';
+    if (key === LAYOUTS_KEY) return 'layouts';
+    return null;
+}
+
+/**
+ * Whether a settings key holds a curated list a restore must re-stamp.
+ * @param {string} key - A settings-store key
+ * @returns {boolean}
+ */
+export function isRestampedRecordKey(key) {
+    return recordOf(key) !== null;
+}
+
+/**
+ * A stamp no lower than `floor`, keeping a higher one of its own.
+ * @param {*} own - The entry's stamp
+ * @param {number} floor
+ * @returns {number}
+ */
+function atLeast(own, floor) {
+    const value = Number(own);
+    return typeof own !== 'boolean' && Number.isFinite(value) && value > floor ? value : floor;
+}
+
+/**
+ * @param {Array} list - A stored goal list
+ * @param {number} now
+ * @returns {Array}
+ */
+function restampGoals(list, now) {
+    if (!Array.isArray(list)) return list;
+    // A tombstone is `{id, removedAt}` with no `type`
+    const isTombstone = (element) => element && typeof element === 'object' && element.type === undefined;
+    const floor = stampAfter(
+        list.filter(isTombstone).map((element) => element.removedAt),
+        now
+    );
+    return list.map((element) =>
+        element && typeof element === 'object' && !isTombstone(element)
+            ? { ...element, createdAt: atLeast(element.createdAt, floor) }
+            : element
+    );
+}
+
+/**
+ * @param {Object} list - A stored watchlist
+ * @param {number} now
+ * @returns {Object}
+ */
+function restampWatchlist(list, now) {
+    if (!list || typeof list !== 'object' || Array.isArray(list)) return list;
+    const removed = list.removed && typeof list.removed === 'object' ? Object.values(list.removed) : [];
+    const floor = stampAfter(removed, now);
+    const out = { ...list };
+    if (Array.isArray(list.entries)) {
+        out.entries = list.entries.map((entry) =>
+            entry && typeof entry === 'object' ? { ...entry, addedAt: atLeast(entry.addedAt, floor) } : entry
+        );
+    }
+    for (const kind of ['zones', 'chests']) {
+        const ticks = list[kind];
+        if (!ticks || typeof ticks !== 'object') continue;
+        out[kind] = Object.fromEntries(Object.entries(ticks).map(([id, at]) => [id, atLeast(at, floor)]));
+    }
+    return out;
+}
+
+/**
+ * @param {Object} map - A stored layout map
+ * @param {number} now
+ * @returns {Object}
+ */
+function restampLayouts(map, now) {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return map;
+    const floor = stampAfter(
+        Object.values(map).map((layout) => (layout && !layout.file ? layout.removedAt : null)),
+        now
+    );
+    return Object.fromEntries(
+        Object.entries(map).map(([name, layout]) => [
+            name,
+            layout?.file ? { ...layout, savedAt: atLeast(layout.savedAt, floor) } : layout,
+        ])
+    );
+}
+
+/**
+ * A restored goal list, watchlist or layout map with every entry stamped at least `now`. Any other key, or a
+ * value that is not the record's shape, comes back as it was; a JSON string comes back as a string.
+ * @param {string} key - The settings-store key
+ * @param {*} value - The value as the backup holds it
+ * @param {number} [now]
+ * @returns {*} The value to write
+ */
+export function restampRestoredRecord(key, value, now = Date.now()) {
+    const record = recordOf(key);
+    if (!record) return value;
+    let parsed = value;
+    if (typeof value === 'string') {
+        try {
+            parsed = JSON.parse(value);
+        } catch {
+            return value;
+        }
+    }
+    let out = parsed;
+    if (record === 'goals') out = restampGoals(parsed, now);
+    else if (record === 'watchlist') out = restampWatchlist(parsed, now);
+    else out = restampLayouts(parsed, now);
+    return typeof value === 'string' ? JSON.stringify(out) : out;
+}
+
+export default { isRestampedRecordKey, restampRestoredRecord };
