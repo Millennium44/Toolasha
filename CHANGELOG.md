@@ -18,6 +18,10 @@ Upgrade rows now also try other weapons of your weapon's damage style at your ti
 
 Under Idle members on the guild Overview, a "This week" list shows how often each member was idle when a guild page loaded, as in "idle in 5 of 12 checks", with when they were last seen idle. The game only reports members' activity at load, so it counts snapshots, not hours.
 
+### Fetched party loadouts survive a reload
+
+Party loadouts you fetch in the Combat Sim (or open with View Loadout) are now kept on this device for a day, so a page reload no longer drops your party back to old profile gear. Each still shows its age, and Fetch refreshes it.
+
 ### Combat Sim says when a party member sims in skilling gear
 
 A party member whose gear comes from an old profile that shows skilling gear (no fetched party loadout) now gets a line on Configure and above the results naming them and saying to press Fetch, instead of a party that clears the zone reading as a wipe.
