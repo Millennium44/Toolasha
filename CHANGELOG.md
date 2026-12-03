@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Expired reservations and listing deletions stop asking for a reload
+
+Inventory reservations and market listing deletions that had expired on this device no longer come back from your own sync backup, so a sync pull with one device stops combining them and asking you to reload every cycle.
+
 ### Fewer reload prompts after a sync pull
 
 Alchemy sessions, combat loot, chest openings, production income, character status and the notice log now take a pulled copy in place, so a routine sync pull no longer asks you to reload for them. The consumables tracker stays on each device, since it only describes that device's current fight.
