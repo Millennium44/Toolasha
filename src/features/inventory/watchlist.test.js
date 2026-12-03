@@ -1244,6 +1244,33 @@ describe('a removal and a sync fold with an earlier copy of the list', () => {
         expect(fold().merge(before, after).zones).toEqual({});
     });
 
+    test('ticking a set that holds a row already on the list protects it from an earlier removal elsewhere', async () => {
+        // Another device took the cheese off after it was put on here; this device then ticks a zone that drops it
+        watchItem('/items/cheese');
+        await flushWatchlistWrites();
+        const removedElsewhere = { ...stored(), entries: [], removed: { '/items/cheese': (clock += 1000) } };
+
+        tickZone();
+        await flushWatchlistWrites();
+        const now = stored();
+
+        expect(hrids(fold().merge(now, removedElsewhere))).toContain('/items/cheese');
+        expect(hrids(fold().merge(removedElsewhere, now))).toContain('/items/cheese');
+    });
+
+    test('watching a row already on the list again protects it from an earlier removal elsewhere', async () => {
+        watchItem('/items/cheese');
+        await flushWatchlistWrites();
+        const removedElsewhere = { ...stored(), entries: [], removed: { '/items/cheese': (clock += 1000) } };
+
+        watchItem('/items/cheese');
+        await flushWatchlistWrites();
+        const now = stored();
+
+        expect(hrids(fold().merge(now, removedElsewhere))).toContain('/items/cheese');
+        expect(hrids(fold().merge(removedElsewhere, now))).toContain('/items/cheese');
+    });
+
     test('a removal in the same millisecond as the add still sticks', async () => {
         nowSpy.mockImplementation(() => clock);
         watchItem('/items/cheese');

@@ -238,6 +238,24 @@ export function watchlistEntries() {
 }
 
 /**
+ * Rows the player has just asked for again, stamped `at` even when already on the list.
+ *
+ * `addToWatchlist` leaves a row already present as it was, old `addedAt` and all. A removal another device made
+ * since that stamp would then take the row out at the next sync, although the player has just ticked a set that
+ * holds it, or watched it again. Asking for it now is newer than that removal.
+ * @param {Array<Object>} entries - The list
+ * @param {Iterable<string>} keys - The row keys asked for
+ * @param {number} at - The stamp
+ * @returns {Array<Object>} A new list
+ */
+function restampCovered(entries, keys, at) {
+    const covered = new Set(keys);
+    return entries.map((entry) =>
+        covered.has(entryKey(entry)) && !(Number(entry.addedAt) >= at) ? { ...entry, addedAt: at } : entry
+    );
+}
+
+/**
  * Put one item on the list by hand.
  *
  * By hand means no set owns it, so un-ticking every zone and chest leaves it
@@ -260,9 +278,11 @@ export function watchItem(itemHrid, name, enhancementLevel = 0) {
     const key = watchlistKey(itemHrid, level);
     // Stamped after any removal of it, so a sync fold with a copy holding that removal keeps the row
     const addedAt = stampAfter([state.removed?.[key]]);
-    state.entries = addToWatchlist(state.entries, [{ hrid: itemHrid, name: label, enhancementLevel: level }], null, {
-        addedAt,
-    });
+    state.entries = restampCovered(
+        addToWatchlist(state.entries, [{ hrid: itemHrid, name: label, enhancementLevel: level }], null, { addedAt }),
+        [key],
+        addedAt
+    );
     state.removed = withoutRemovals(state.removed, [key]);
     persist();
 }
@@ -426,7 +446,11 @@ function toggleSet(kind, id, on) {
         const items = contentsOf(kind, id);
         const at = stampAfter([state.removed?.[setKey], ...items.map((item) => state.removed?.[entryKey(item)])]);
         state[kind][id] = at;
-        state.entries = addToWatchlist(state.entries, items, source, { addedAt: at });
+        state.entries = restampCovered(
+            addToWatchlist(state.entries, items, source, { addedAt: at }),
+            items.map(entryKey),
+            at
+        );
         const added = state.entries.map(entryKey).filter((key) => !before.has(key));
         state.removed = withoutRemovals(state.removed, [setKey, ...added]);
     } else {
