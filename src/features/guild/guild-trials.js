@@ -2990,6 +2990,7 @@ function snapshotNamesGuild(held, guild) {
 class GuildTrials {
     constructor() {
         this.initialized = false;
+        this._lifetime = 0;
         /** Unregisters the `guildTrialsInfo` listener that outlives cleanup — see _watchInfoSetting() */
         this.unwatchInfoSetting = null;
         this.unregister = [];
@@ -3538,13 +3539,6 @@ class GuildTrials {
     }
 
     /**
-     * Fold a record read from storage into the one in hand.
-     *
-     * `null` is a read that could not be made, not an empty week: the in-memory
-     * record stands and is flagged so the next save re-reads before writing.
-     * @param {Object|null} stored - What `loadTrialRecord` answered
-     */
-    /**
      * Fold a record a sync pull just wrote into the one in memory, the way a load does, so the panel shows the
      * other device's tiles and the next save carries this tab's on top. A pull for another guild's or another
      * character's key, or one that lands after the tab moved on, changes nothing.
@@ -3554,12 +3548,21 @@ class GuildTrials {
     async _adoptPulledRecord(written) {
         const guildName = this.guildName;
         const characterId = this.characterId;
+        const lifetime = this._lifetime;
         if (!this.record) return;
         const key = guildTrialsStorageKey(guildName, characterId);
         if (!(written?.guildHistory || []).includes(key)) return;
         try {
             const stored = await loadTrialRecord(guildName, Date.now(), characterId, { guildId: this._guildId() });
-            if (this.guildName !== guildName || this.characterId !== characterId || !this.record) return;
+            // Cleanup (the feature turned off) while the read was in flight: nothing to take in or redraw
+            if (
+                this._lifetime !== lifetime ||
+                this.guildName !== guildName ||
+                this.characterId !== characterId ||
+                !this.record
+            ) {
+                return;
+            }
             // An unreadable copy keeps what is held; the next save re-reads it anyway
             if (stored === null) return;
             this._adoptStored(stored);
@@ -3570,6 +3573,13 @@ class GuildTrials {
         }
     }
 
+    /**
+     * Fold a record read from storage into the one in hand.
+     *
+     * `null` is a read that could not be made, not an empty week: the in-memory
+     * record stands and is flagged so the next save re-reads before writing.
+     * @param {Object|null} stored - What `loadTrialRecord` answered
+     */
     _adoptStored(stored) {
         if (stored === null) {
             this.recordUnread = true;
@@ -7284,6 +7294,8 @@ class GuildTrials {
         this.lastSession = null;
         this.lastSessionChecked = false;
         this.initialized = false;
+        // A pull read still in flight from before the cleanup sees this move and takes nothing in
+        this._lifetime = (this._lifetime || 0) + 1;
     }
 }
 

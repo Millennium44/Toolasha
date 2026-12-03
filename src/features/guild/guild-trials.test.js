@@ -3369,6 +3369,20 @@ describe('the panel, end to end', () => {
             game.unavailable = false;
         });
 
+        test('a pull read still in flight when the feature is cleaned up is not taken in', async () => {
+            guildTrials.record = storedRecord([now - 10_000]);
+            game.store[KEY] = storedRecord([now - 20_000]);
+            let release;
+            game.holds = { [KEY]: new Promise((resolve) => (release = resolve)) };
+            announceSyncPullApplied({ guildHistory: [KEY] });
+            await vi.advanceTimersByTimeAsync(1);
+            trialsFeature.cleanup();
+            release();
+            game.holds = {};
+            await vi.advanceTimersByTimeAsync(10);
+            expect(memoryTimes()).toEqual([now - 10_000]);
+        });
+
         test('a pull that lands after cleanup is not taken in', async () => {
             guildTrials.record = storedRecord([now - 10_000]);
             trialsFeature.cleanup();
