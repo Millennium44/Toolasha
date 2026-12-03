@@ -44,6 +44,7 @@ import {
     sharedProfileWarning,
 } from '../../utils/shared-profile-status.js';
 import { fetchLoadout, getLoadout, isViewLoadoutAvailable, VIEW_LOADOUT_CONTEXT } from '../../utils/view-loadout.js';
+import { skillingGearPieces } from '../../utils/party-lint.js';
 import { addStyles } from '../../utils/dom.js';
 import {
     describeScaledValue,
@@ -2654,7 +2655,46 @@ export class SimEditor {
         for (const warning of warnings) {
             html += `<div style="color:#e0703a; font-size:11px; margin:-4px 0 8px;">${escapeHtml(warning.text)}</div>`;
         }
+        const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+        for (const hint of this.profileSkillingGearHints(itemDetailMap, now)) {
+            html += `<div data-skilling-profile-hint style="color:#c9a227; font-size:11px; margin:-4px 0 8px;">${escapeHtml(hint.text)}</div>`;
+        }
         return html;
+    }
+
+    /**
+     * Members built from a cached profile that shows skilling gear in combat slots.
+     *
+     * A profile is whatever the member wore when it was last opened, so a gatherer's
+     * outfit from this morning sims as their combat build and a party that clears a zone
+     * reads as a wipe. The fix is one press of Fetch (their party loadout), or opening
+     * their profile again where this game build has no View Loadout. Reads the edited
+     * DTOs, so a member whose gear was changed by hand is not flagged.
+     * @param {Object} [itemDetailMap] - Game data
+     * @param {number} [now=Date.now()] - Reference time for the age
+     * @returns {Array<{hrid: string, name: string, text: string}>} Plain text, one per member
+     */
+    profileSkillingGearHints(itemDetailMap, now = Date.now()) {
+        if (this.labMode || this.skillingMode || !itemDetailMap) return [];
+        const dtos = this.getEditedDTOs() || {};
+        const canFetch =
+            this.hasPartyData() && (!this._rosterFromPaste || this._pasteMatchesParty()) && isViewLoadoutAvailable();
+        const hints = [];
+        for (const status of this.getProfileStatus()) {
+            if (!status?.found || !status.hrid || status.gearSource !== 'profile') continue;
+            if (!skillingGearPieces(dtos[status.hrid], itemDetailMap).length) continue;
+            const name = status.name || status.hrid;
+            const age = formatProfileAge(profileAgeMs(status.capturedAt, now));
+            const fix = canFetch
+                ? 'Press Fetch for their party loadout.'
+                : 'Open their profile in game while they wear combat gear.';
+            hints.push({
+                hrid: status.hrid,
+                name,
+                text: `${name}'s gear is from their profile (${age}), which shows skilling gear. ${fix}`,
+            });
+        }
+        return hints;
     }
 
     /**

@@ -2164,6 +2164,79 @@ describe('Fetch a party loadout', () => {
         ];
     });
 
+    describe('a member built from a profile that shows skilling gear', () => {
+        const SKILLING = '/items/chance_cape';
+        const COMBAT = '/items/royal_water_robe_top';
+        const hint = (el) => [...el.querySelectorAll('[data-skilling-profile-hint]')].map((n) => n.textContent);
+        const profile = (over = {}) => ({
+            hrid: 'player2',
+            name: 'Partner',
+            found: true,
+            capturedAt: Date.now() - 12 * 3600_000,
+            gearless: false,
+            gearSource: 'profile',
+            ...over,
+        });
+
+        beforeEach(() => {
+            game.itemDetailMap = {
+                [SKILLING]: { name: 'Chance Cape', equipmentDetail: { noncombatStats: { gatheringQuantity: 0.1 } } },
+                [COMBAT]: { name: 'Royal Water Robe Top', equipmentDetail: { combatStats: { magicAccuracy: 0.1 } } },
+            };
+            game.allPlayers.players[1].equipment = { '/equipment_types/back': { hrid: SKILLING, enhancementLevel: 0 } };
+        });
+
+        test('says which member and points at Fetch', async () => {
+            viewLoadout.available = true;
+            game.allPlayers.profileStatus = [profile()];
+            const el = document.createElement('div');
+            const editor = new SimEditor({ editorEl: el });
+            await editor.initEditor();
+
+            expect(hint(el)).toEqual([
+                "Partner's gear is from their profile (12 h old), which shows skilling gear. Press Fetch for their party loadout.",
+            ]);
+        });
+
+        test('a build without View Loadout says to reopen the profile instead', async () => {
+            viewLoadout.available = false;
+            game.allPlayers.profileStatus = [profile()];
+            const el = document.createElement('div');
+            const editor = new SimEditor({ editorEl: el });
+            await editor.initEditor();
+
+            expect(hint(el)[0]).toContain('Open their profile in game while they wear combat gear.');
+        });
+
+        test('nothing to say for combat gear, for a fetched loadout, or for a self player', async () => {
+            viewLoadout.available = true;
+            game.allPlayers.profileStatus = [profile({ gearSource: 'loadout', loadoutCapturedAt: Date.now() })];
+            const el = document.createElement('div');
+            const editor = new SimEditor({ editorEl: el });
+            await editor.initEditor();
+            expect(hint(el)).toEqual([]);
+
+            game.allPlayers.profileStatus = [profile()];
+            game.allPlayers.players[1].equipment = { '/equipment_types/body': { hrid: COMBAT, enhancementLevel: 0 } };
+            const el2 = document.createElement('div');
+            const editor2 = new SimEditor({ editorEl: el2 });
+            await editor2.initEditor();
+            expect(hint(el2)).toEqual([]);
+        });
+
+        test('a skilling tool slot alone is not flagged', async () => {
+            viewLoadout.available = true;
+            game.allPlayers.profileStatus = [profile()];
+            game.allPlayers.players[1].equipment = {
+                '/equipment_types/alchemy_tool': { hrid: SKILLING, enhancementLevel: 0 },
+            };
+            const el = document.createElement('div');
+            const editor = new SimEditor({ editorEl: el });
+            await editor.initEditor();
+            expect(hint(el)).toEqual([]);
+        });
+    });
+
     test('Fetch (the Fetch button, a reply that reloads the party)', async () => {
         viewLoadout.available = true;
         viewLoadout.captured = { a: { capturedAt: 1 } };

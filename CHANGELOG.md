@@ -14,6 +14,10 @@ The Lab sim's upgrade rows now offer a refined ★ piece you hold (at its own le
 
 Upgrade rows now also try other weapons of your weapon's damage style at your tier or higher that you can equip, such as Cursed Bow for a Sundering Crossbow, marked "sidegrade" when the tier is the same. A worn Griffin Bulwark is offered the Spiked Bulwark as a saving.
 
+### Combat Sim says when a party member sims in skilling gear
+
+A party member whose gear comes from an old profile that shows skilling gear (no fetched party loadout) now gets a line on Configure and above the results naming them and saying to press Fetch, instead of a party that clears the zone reading as a wipe.
+
 ### Combat Sim warns when Solo leaves your party out
 
 Solo is a saved setting, so a box ticked once kept every later run solo, and a party zone read as a wipe. While it narrows a loaded party, Configure and the results now say who ran alone and how many players were left out.

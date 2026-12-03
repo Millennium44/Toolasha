@@ -762,6 +762,9 @@ vi.mock('./sim-editor.js', () => ({
         getMissingMembers() {
             return mocks.missingMembers || [];
         }
+        profileSkillingGearHints() {
+            return mocks.editorProfileHints || [];
+        }
         applyTriggerValueChanges(changes) {
             mocks.triggerApplied.push(changes);
             mocks.onApply?.(changes);
@@ -8750,6 +8753,36 @@ describe('the Solo checkbox end to end: Simulate and All Zones', () => {
         const results = ui.panel.querySelector('#mwi-csim-results').textContent;
         expect(results).toContain('Solo is on: only player2 was simulated, not the 2 loaded players.');
         expect(ui._simHistory.at(-1).partyWarnings[0]).toContain('Solo is on');
+    });
+
+    test('a member built from a skilling-gear profile gets the fix above the results, escaped', async () => {
+        mocks.editorSoloMode = false;
+        mocks.editorProfileHints = [
+            { hrid: 'player2', name: 'P<2>', text: "P<2>'s gear is from their profile. Press Fetch." },
+        ];
+        selectZone();
+
+        await ui._onSimulate();
+
+        const results = ui.panel.querySelector('#mwi-csim-results');
+        expect(results.textContent).toContain("P<2>'s gear is from their profile. Press Fetch.");
+        expect(results.innerHTML).not.toContain('P<2>');
+        mocks.editorProfileHints = null;
+    });
+
+    test('a Solo run keeps only the simulated member’s profile hint', async () => {
+        mocks.editorProfileHints = [
+            { hrid: 'player1', name: 'One', text: 'One needs a fetch.' },
+            { hrid: 'player2', name: 'Two', text: 'Two needs a fetch.' },
+        ];
+        selectZone();
+
+        await ui._onSimulate();
+
+        const text = ui.panel.querySelector('#mwi-csim-results').textContent;
+        expect(text).toContain('Two needs a fetch.');
+        expect(text).not.toContain('One needs a fetch.');
+        mocks.editorProfileHints = null;
     });
 
     test('a full-party run carries no Solo warning', async () => {

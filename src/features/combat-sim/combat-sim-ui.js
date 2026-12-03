@@ -8459,8 +8459,14 @@ class CombatSimUI {
 
         // Loadout lint: mistakes a party would want called out before reading
         // any of the numbers they distort
+        // Members built from a profile that shows skilling gear: what to press, not only what is worn
+        const simulated = new Set(playerDTOs.map((dto) => dto?.hrid));
+        const profileGearHints = (this._editor?.profileSkillingGearHints?.(gameData.itemDetailMap) || [])
+            .filter((hint) => simulated.has(hint.hrid))
+            .map((hint) => escapeAttribute(hint.text));
         this._lastPartyWarnings = [
             ...(soloNote ? [soloNote] : []),
+            ...profileGearHints,
             ...partyLintWarnings(playerDTOs, playerInfo, gameData),
             ...neverFiringWarnings(playerDTOs, playerInfo, gameData),
         ];
