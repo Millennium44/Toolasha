@@ -27,6 +27,8 @@ const disk = vi.hoisted(() => ({
     getHold: null,
     /** false | 'refuse' (set resolves false) | 'throw' */
     setFails: false,
+    /** A promise every write waits on before it lands, so a test can let another tab write first */
+    setHold: null,
 }));
 
 vi.mock('../core/data-manager.js', () => ({
@@ -51,10 +53,14 @@ vi.mock('../core/storage.js', () => ({
             if (disk.getHold) await disk.getHold;
             return disk.values.has(key) ? structuredClone(disk.values.get(key)) : fallback;
         },
-        set: async (key, value) => {
+        // As storage.js does: a fold runs against what is stored when the write lands
+        set: async (key, value, _store, _immediate, options = {}) => {
+            if (disk.setHold) await disk.setHold;
             if (disk.setFails === 'throw') throw new Error('QuotaExceededError');
             if (disk.setFails === 'refuse') return false;
-            disk.values.set(key, structuredClone(value));
+            const current = disk.values.has(key) ? structuredClone(disk.values.get(key)) : undefined;
+            const next = typeof options?.fold === 'function' ? (options.fold(current, value) ?? value) : value;
+            disk.values.set(key, structuredClone(next));
             return true;
         },
     },
@@ -157,6 +163,7 @@ beforeEach(async () => {
     disk.values.clear();
     disk.getHold = null;
     disk.setFails = false;
+    disk.setHold = null;
     game.charId = 100;
     game.nextReply = null;
     game.core = { handleViewProfile: () => {}, handleViewLoadout: () => deliver(game.nextReply) };
@@ -351,6 +358,39 @@ describe('logged-in characters are kept apart', () => {
     });
 });
 
+describe('other tabs and other characters (Codex, #1222)', () => {
+    test('a save landing after another tab wrote keeps both tabs’ captures', async () => {
+        let release;
+        disk.setHold = new Promise((resolve) => (release = resolve));
+        game.nextReply = reply(7, 'Ally');
+        await mod.fetchLoadout({ characterId: 7, name: 'Ally' }, 'party', '', { closeGameModal: false });
+        // Another tab, another character, writes while this tab's save is still on its way
+        disk.values.set(KEY, { version: 1, owners: { 200: [savedEntry(200, 9, 'Other', NOW)] } });
+        release();
+        await mod._partyLoadoutsSaved();
+
+        expect(Object.keys(stored().owners).sort()).toEqual(['100', '200']);
+        expect(stored().owners['100'][0].characterId).toBe('7');
+        expect(stored().owners['200'][0].characterId).toBe('9');
+    });
+
+    test('a newer fetch, a switch away and back: the newer loadout, not the copy restored at startup', async () => {
+        disk.values.set(KEY, {
+            version: 1,
+            owners: { 100: [savedEntry(100, 7, 'Ally', NOW - HOUR, { weapon: '/items/griffin_bulwark' })] },
+        });
+        await mod.restorePartyLoadouts();
+        await capture(mod, 7, 'Ally', { reply: reply(7, 'Ally', { weapon: '/items/rippling_trident' }) });
+
+        // Another character captures: this page's live captures for 100 are dropped from memory
+        game.charId = 200;
+        await capture(mod, 9, 'Other');
+        game.charId = 100;
+
+        expect(weaponOf(mod.getLoadout(7, 'party'))).toBe('/items/rippling_trident');
+    });
+});
+
 describe('restore against a live capture', () => {
     test('a reply captured while the restore is still reading wins over its older saved copy', async () => {
         disk.values.set(KEY, {
@@ -388,7 +428,12 @@ describe('a storage failure', () => {
         disk.setFails = false;
         await capture(mod, 8, 'Buddy');
         expect(mod.getLoadout(8, 'party')).not.toBeNull();
-        expect(stored().owners['100'].map((entry) => entry.characterId)).toEqual(['8']);
+        // The capture whose save failed is still held, so the next save writes it too
+        expect(
+            stored()
+                .owners['100'].map((entry) => entry.characterId)
+                .sort()
+        ).toEqual(['7', '8']);
     });
 
     test('a failed restore read leaves the live store working', async () => {

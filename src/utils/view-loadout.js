@@ -135,7 +135,7 @@ const listeners = new Set();
 const restoreListeners = new Set();
 /** The one restore this page runs, once started */
 let restorePromise = null;
-/** Saves run one at a time, each re-reading what is stored (another tab may have written since) */
+/** Saves run one at a time, each folded into what is stored when it lands (another tab may have written since) */
 let writeChain = Promise.resolve();
 /** Bumped by {@link _resetViewLoadout}, so a restore or save begun before it changes nothing after */
 let generation = 0;
@@ -542,10 +542,10 @@ function restoredFor(owner) {
 }
 
 /**
- * Change one character's saved captures. Runs after every save queued before it, re-reads
- * the stored record first (another tab may have written), and also folds in what this page
- * restored, so a read that came back empty cannot wipe them. A failure is logged and leaves
- * memory as it was.
+ * Change one character's saved captures. Runs after every save queued before it, as a fold
+ * into the record stored when the write lands (another tab may have written), and also folds
+ * in what this page restored or captured, so an empty or unreadable record cannot wipe them.
+ * A failure is logged and leaves memory as it was.
  * @param {string} owner
  * @param {(list: CapturedLoadout[]) => CapturedLoadout[]} change
  */
@@ -554,13 +554,17 @@ function queueSave(owner, change) {
     writeChain = writeChain
         .then(async () => {
             if (at !== generation) return;
-            const stored = await storage.get(PARTY_LOADOUTS_STORAGE_KEY, 'settings', null);
-            if (at !== generation) return;
-            const now = Date.now();
-            const owners = readSaved(stored, now);
-            owners[owner] = change([...(owners[owner] || []), ...restoredFor(owner)]);
-            // Immediate: the next save re-reads, and a debounced value is not there to be read yet
-            const saved = await storage.set(PARTY_LOADOUTS_STORAGE_KEY, packSaved(owners, now), 'settings', true);
+            // Applied to the record present when the write lands, inside its own transaction, which
+            // IndexedDB serializes across tabs: two tabs saving at once both keep their captures
+            const fold = (stored) => {
+                const now = Date.now();
+                const owners = readSaved(stored, now);
+                owners[owner] = change([...(owners[owner] || []), ...restoredFor(owner)]);
+                return packSaved(owners, now);
+            };
+            // Written as given only if the fold itself fails: this character's captures alone
+            const fallback = fold(null);
+            const saved = await storage.set(PARTY_LOADOUTS_STORAGE_KEY, fallback, 'settings', true, { fold });
             if (saved === false) console.warn('[ViewLoadout] Party loadouts could not be saved');
         })
         .catch((error) => console.error('[ViewLoadout] Saving party loadouts failed:', error));
@@ -576,6 +580,11 @@ function persistCapture(entry) {
     if (!owner) return;
     const saved = toSaved(entry);
     if (isSavable(saved, entry.capturedAt)) {
+        // The restored copy follows too: a character switch drops this page's live captures from
+        // memory, and coming back must find this one, not the older copy read at startup
+        const key = `${owner}|${entryKey(saved)}`;
+        const held = restored.get(key);
+        if (!held || held.capturedAt <= saved.capturedAt) restored.set(key, { ...saved, restored: true });
         queueSave(owner, (list) => [...list, saved]);
         return;
     }
