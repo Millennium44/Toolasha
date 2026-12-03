@@ -34,6 +34,10 @@ The guild trials clear command used to be undone by the next sync pull, and othe
 
 A sync pull that changed a setting used to ask you to reload. Pulled settings now take effect at once, and a reload is asked for only when a changed setting needs one, naming it. A setting you change while a pull is landing keeps your value.
 
+### The game keeps updating during a sync pull
+
+Long background work (sync pulls, net worth, rankings) gave way to the page in a way that still held up the game's own messages and timers, so combat and actions could pause for seconds during a pull and then catch up in a burst. It now lets them through every few dozen milliseconds. The pull report calls these windows "delay to page tasks".
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills
