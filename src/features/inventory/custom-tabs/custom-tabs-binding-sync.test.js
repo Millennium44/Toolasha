@@ -166,6 +166,20 @@ describe('binding enhancement sync vs equipped copies', () => {
         expect(ui._config.tabs[0].loadoutBindings.Boss).toContain(`${SWORD}+20`);
     });
 
+    test('the swap in the tab dates its item list alone, not the tab', () => {
+        dm.characterItems = [{ itemHrid: SWORD, enhancementLevel: 20, count: 1 }];
+        const before = ui._config.tabs[0].updatedAt;
+
+        ui._checkBindingEnhancements({ endCharacterItems: [{ itemHrid: SWORD, enhancementLevel: 20 }] });
+
+        const tab = ui._config.tabs[0];
+        expect(tab.items).toEqual([`${SWORD}+20`]);
+        // The removal is dated by the items stamp, so a fold reads it as made by this copy; the name and color
+        // stay with whichever copy was last edited by hand
+        expect(tab.itemsUpdatedAt).toBe(ui._config.removedItems.gear[`${SWORD}+5`]);
+        expect(tab.updatedAt).toBe(before);
+    });
+
     test('an explicit zero count is still a consumed stack, not an owner', () => {
         dm.characterItems = [
             { itemHrid: SWORD, enhancementLevel: 20, count: 0 },

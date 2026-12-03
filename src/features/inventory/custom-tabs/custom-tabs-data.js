@@ -92,6 +92,31 @@ function stampOf(tab) {
 }
 
 /**
+ * When a tab's ITEM LIST last changed: the later of `updatedAt` and `itemsUpdatedAt`.
+ *
+ * `itemsUpdatedAt` dates item-list changes alone. The loadout paths (a binding sync, an orphaned binding cleanup, an
+ * enhancement-level swap) set only it, since they run on their own on every device and an `updatedAt` from them
+ * would let that automatic sync win the tab's name and color over a rename made elsewhere. Without any stamp, their
+ * re-adds were invisible to `foldItemList` and lost to a peer's older tombstones. A record from before the field
+ * reads 0 here and falls back to `updatedAt`. Unstamped on both is 0, as `stampOf`.
+ * @param {Object} tab
+ * @returns {number}
+ */
+function itemsStampOf(tab) {
+    const at = Number(tab?.itemsUpdatedAt);
+    return Math.max(stampOf(tab), Number.isFinite(at) ? at : 0);
+}
+
+/**
+ * Date a tab's item list (mutates the tab).
+ * @param {Object} tab
+ * @param {number} at
+ */
+export function stampItems(tab, at) {
+    if (tab && typeof tab === 'object' && !(Number(tab.itemsUpdatedAt) >= at)) tab.itemsUpdatedAt = at;
+}
+
+/**
  * A config's deletion tombstones (`tabId → when`), absent map included.
  * @param {Object} config
  * @returns {Object<string, number>}
@@ -301,6 +326,9 @@ function capItemGraves(graves, max = MAX_ITEM_TOMBSTONES) {
  * the item comes back. Reviving one item costs a click; a fold that loses one
  * costs the user something they cannot see is gone.
  *
+ * Every stamp here is the copy's ITEMS stamp (`itemsStampOf`), so an item-list
+ * change the loadout paths made without touching `updatedAt` still counts.
+ *
  * Line breaks are exempt from all of it: they are positional decoration, may
  * repeat, and so have no identity to key a tombstone or a de-duplication by.
  * The winner's line-break layout is the one that survives.
@@ -331,8 +359,8 @@ function foldItemList(winner, loser, graves, cleared) {
         if (at === undefined || hrid === LINEBREAK_HRID) return true;
         const holding = [];
         const lacking = [];
-        (mine.includes(hrid) ? holding : lacking).push(stampOf(winner));
-        (theirs.includes(hrid) ? holding : lacking).push(stampOf(loser));
+        (mine.includes(hrid) ? holding : lacking).push(itemsStampOf(winner));
+        (theirs.includes(hrid) ? holding : lacking).push(itemsStampOf(loser));
         if (!holding.some((stamp) => stamp === 0 || at <= stamp)) {
             if (lacking.some((stamp) => stamp !== 0 && stamp >= at)) proven.add(hrid);
             return false;
@@ -408,10 +436,14 @@ function mergeSubtreeItems(winner, loser, graves, cleared) {
         const items = rival && rival !== tab ? foldItemList(tab, rival, graves[tab.id], cleared) : tab.items;
         const children = Array.isArray(tab.children) ? tab.children.map(rewrite) : tab.children;
         const childrenChanged = Array.isArray(children) && children.some((child, i) => child !== tab.children[i]);
-        if (items === tab.items && !childrenChanged) return tab;
+        // The item list is folded from both copies, so its date is the later of the two (the loser's included)
+        const rivalItemsAt = rival && rival !== tab ? Number(rival.itemsUpdatedAt) : NaN;
+        const itemsAtChanged = Number.isFinite(rivalItemsAt) && !(Number(tab.itemsUpdatedAt) >= rivalItemsAt);
+        if (items === tab.items && !childrenChanged && !itemsAtChanged) return tab;
         const next = { ...tab };
         if (items !== tab.items) next.items = items;
         if (childrenChanged) next.children = children;
+        if (itemsAtChanged) next.itemsUpdatedAt = rivalItemsAt;
         return next;
     };
     return rewrite(winner);
@@ -850,7 +882,8 @@ function withoutLocalDeletions(stored, baseline, held) {
     const removed = tombstonesOf(held);
     const graves = itemGravesOf(held);
     /** Whether a deletion at `at` came after everything this copy records (an unstamped copy records nothing) */
-    const outlives = (at, copy) => Number.isFinite(Number(at)) && (stampOf(copy) === 0 || Number(at) > stampOf(copy));
+    const outlives = (at, copy, stamp = stampOf) =>
+        Number.isFinite(Number(at)) && (stamp(copy) === 0 || Number(at) > stamp(copy));
     const prune = (tabs) => {
         const out = [];
         for (const tab of Array.isArray(tabs) ? tabs : []) {
@@ -870,8 +903,8 @@ function withoutLocalDeletions(stored, baseline, held) {
                 // deletion (re-added on another device) keeps it; else by the baseline, when the stored copy has not
                 // been touched since the baseline's
                 const takenOut = (hrid) => {
-                    if (buried[hrid] !== undefined) return outlives(buried[hrid], tab);
-                    return had.has(hrid) && stampOf(tab) <= stampOf(base);
+                    if (buried[hrid] !== undefined) return outlives(buried[hrid], tab, itemsStampOf);
+                    return had.has(hrid) && itemsStampOf(tab) <= itemsStampOf(base);
                 };
                 next.items = tab.items.filter((hrid) => hrid === LINEBREAK_HRID || has.has(hrid) || !takenOut(hrid));
             }
@@ -1129,8 +1162,10 @@ export function sanitizeImportedConfig(parsed, now = Date.now()) {
                 // `items` is normalized for the same reason the ids are replaced:
                 // the file came from outside and the read helpers iterate it
                 // unguarded (see `normalizeTabs`)
+                // Another config's item date: the import's own `updatedAt` dates the list here
+                const { itemsUpdatedAt: _itemsAt, ...fields } = tab;
                 return {
-                    ...tab,
+                    ...fields,
                     id,
                     updatedAt: now,
                     items: Array.isArray(tab.items) ? tab.items.filter((hrid) => typeof hrid === 'string') : [],
@@ -1532,9 +1567,11 @@ export function addItem(config, tabId, itemHrid) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (result && !result.tab.items.includes(itemHrid)) {
+        const now = Date.now();
         result.tab.items.push(itemHrid);
         clearItemTombstone(c, tabId, itemHrid);
-        stampTab(c, tabId);
+        stampItems(result.tab, now);
+        stampTab(c, tabId, now);
     }
     return c;
 }
@@ -1554,7 +1591,9 @@ export function insertItem(config, tabId, itemHrid, index) {
         const clamped = Math.max(0, Math.min(index, result.tab.items.length));
         result.tab.items.splice(clamped, 0, itemHrid);
         clearItemTombstone(c, tabId, itemHrid);
-        stampTab(c, tabId);
+        const now = Date.now();
+        stampItems(result.tab, now);
+        stampTab(c, tabId, now);
     }
     return c;
 }
@@ -1577,6 +1616,7 @@ export function moveItem(config, sourceTabId, targetTabId, itemHrid, insertIndex
     if (source) {
         source.tab.items = source.tab.items.filter((h) => h !== itemHrid);
         tombstoneItem(c, sourceTabId, itemHrid, now);
+        stampItems(source.tab, now);
         stampTab(c, sourceTabId, now);
     }
     // Insert into target
@@ -1589,6 +1629,7 @@ export function moveItem(config, sourceTabId, targetTabId, itemHrid, insertIndex
             target.tab.items.push(itemHrid);
         }
         clearItemTombstone(c, targetTabId, itemHrid);
+        stampItems(target.tab, now);
         stampTab(c, targetTabId, now);
     }
     return c;
@@ -1606,7 +1647,9 @@ export function addLineBreak(config, tabId) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.items.push(LINEBREAK_HRID);
-        stampTab(c, tabId);
+        const now = Date.now();
+        stampItems(result.tab, now);
+        stampTab(c, tabId, now);
     }
     return c;
 }
@@ -1628,7 +1671,9 @@ export function reorderItem(config, tabId, fromIndex, toIndex) {
     const clamped = Math.max(0, Math.min(toIndex, items.length - 1));
     const [moved] = items.splice(fromIndex, 1);
     items.splice(clamped, 0, moved);
-    stampTab(c, tabId);
+    const now = Date.now();
+    stampItems(result.tab, now);
+    stampTab(c, tabId, now);
     return c;
 }
 
@@ -1646,6 +1691,7 @@ export function removeItem(config, tabId, itemHrid) {
         const now = Date.now();
         result.tab.items = result.tab.items.filter((h) => h !== itemHrid);
         tombstoneItem(c, tabId, itemHrid, now);
+        stampItems(result.tab, now);
         stampTab(c, tabId, now);
     }
     return c;
@@ -1666,6 +1712,7 @@ export function removeItemAtIndex(config, tabId, index) {
         const now = Date.now();
         const [gone] = result.tab.items.splice(index, 1);
         tombstoneItem(c, tabId, gone, now);
+        stampItems(result.tab, now);
         stampTab(c, tabId, now);
     }
     return c;
@@ -1857,6 +1904,8 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
     const oldByBase = new Map(oldBound.map((h) => [getBaseHrid(h), h]));
     const newByBase = new Map(newSnapshotItems.map((h) => [getBaseHrid(h), h]));
     let changed = false;
+    // One time for every tombstone and the items stamp, so the removals read as made by this copy
+    const now = Date.now();
 
     // Enhancement level changed → swap in items[]
     for (const [base, newHrid] of newByBase) {
@@ -1874,11 +1923,11 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
                 }
             } else if (tab.items.includes(newHrid)) {
                 tab.items.splice(idx, 1);
-                tombstoneItem(c, tabId, oldHrid);
+                tombstoneItem(c, tabId, oldHrid, now);
                 changed = true;
             } else {
                 tab.items[idx] = newHrid;
-                tombstoneItem(c, tabId, oldHrid);
+                tombstoneItem(c, tabId, oldHrid, now);
                 clearItemTombstone(c, tabId, newHrid);
                 changed = true;
             }
@@ -1893,7 +1942,7 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
         const filtered = tab.items.filter((h) => h !== oldHrid);
         if (filtered.length !== tab.items.length) {
             tab.items = filtered;
-            tombstoneItem(c, tabId, oldHrid);
+            tombstoneItem(c, tabId, oldHrid, now);
             changed = true;
         }
     }
@@ -1906,6 +1955,9 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
             changed = true;
         }
     }
+
+    // Items only, never `updatedAt`: an automatic sync must not win the tab's name and color (`itemsStampOf`)
+    if (changed) stampItems(tab, now);
 
     // Update binding to reflect new state
     const bindingChanged =
@@ -1940,12 +1992,17 @@ export function cleanOrphanedBindings(config, tabId, currentSnapshotNames) {
     }
 
     // Remove orphaned bindings and their exclusive items
+    const now = Date.now();
     for (const orphanName of orphanedNames) {
         const orphanItems = tab.loadoutBindings[orphanName] || [];
         for (const hrid of orphanItems) {
             if (!stillBound.has(hrid)) {
                 const shorter = tab.items.filter((h) => h !== hrid);
-                if (shorter.length !== tab.items.length) tombstoneItem(c, tabId, hrid);
+                if (shorter.length !== tab.items.length) {
+                    tombstoneItem(c, tabId, hrid, now);
+                    // Items only, as `syncLoadoutBinding`
+                    stampItems(tab, now);
+                }
                 tab.items = shorter;
             }
         }

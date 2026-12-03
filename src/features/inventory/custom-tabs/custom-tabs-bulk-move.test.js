@@ -68,6 +68,10 @@ const {
     removeItem,
     removeTab,
     renameTab,
+    setTabColor,
+    addLoadoutBinding,
+    syncLoadoutBinding,
+    cleanOrphanedBindings,
     saveConfig,
     flushConfigWrites,
     _resetConfigRecords,
@@ -344,6 +348,7 @@ describe('the cap still refuses deletions no copy proves', () => {
         const copy = find(incoming, source);
         copy.items = [];
         delete copy.updatedAt;
+        delete copy.itemsUpdatedAt;
         incoming.removedItems = { [source]: Object.fromEntries(items.map((h) => [h, clock])) };
 
         for (const merged of [merge(local, incoming), merge(incoming, local)]) {
@@ -355,7 +360,10 @@ describe('the cap still refuses deletions no copy proves', () => {
         const items = hrids(6);
         const { config: built, source, target } = layout(items);
         const legacy = structuredClone(built);
-        for (const tab of legacy.tabs) delete tab.updatedAt;
+        for (const tab of legacy.tabs) {
+            delete tab.updatedAt;
+            delete tab.itemsUpdatedAt;
+        }
         const local = moveAll(built, source, target, items.slice(0, 4));
 
         // The existing rule for an unstamped holder: the ordering is unknowable, so the item is kept
@@ -399,5 +407,118 @@ describe('the save read-back fold', () => {
         const stored = storageMock.storeFor('settings').get(KEY);
         expect(itemsOf(stored, source)).toEqual(items.slice(4));
         expect(itemsOf(stored, target)).toEqual(items.slice(0, 4));
+    });
+});
+
+describe('item changes the loadout paths make', () => {
+    const four = hrids(4, 'gear');
+
+    /** One tab holding four items, all bound to loadout L */
+    function bound() {
+        const { config: built, source } = layout(four);
+        return { config: addLoadoutBinding(built, source, 'L', four), tab: source };
+    }
+    const sync = (config, tab, items) => syncLoadoutBinding(config, tab, 'L', items).config;
+
+    test('a loadout re-adding items beats a peer whose later rename never saw it', () => {
+        const { config, tab } = bound();
+        tick();
+        let a = sync(config, tab, four.slice(0, 1));
+        let b = sync(config, tab, four.slice(0, 1));
+        tick();
+        b = renameTab(b, tab, 'Renamed');
+        tick();
+        a = sync(a, tab, four);
+
+        for (const merged of [merge(a, b), merge(b, a)]) {
+            expect(itemsOf(merged, tab)).toEqual(four);
+            // The rename is the later hand edit, and still wins the tab's own fields
+            expect(find(merged, tab).name).toBe('Renamed');
+        }
+    });
+
+    test('a loadout sync after a rename elsewhere does not win the name or color', () => {
+        const { config, tab } = bound();
+        tick();
+        const b = setTabColor(renameTab(config, tab, 'Renamed'), tab, '#ff0000');
+        tick();
+        // The loadout swapped its first item for a +5
+        const a = sync(config, tab, [`${four[0]}+5`, ...four.slice(1)]);
+        expect(find(a, tab).updatedAt).toBe(find(config, tab).updatedAt);
+
+        for (const merged of [merge(a, b), merge(b, a)]) {
+            const out = find(merged, tab);
+            expect(out.name).toBe('Renamed');
+            expect(out.color).toBe('#ff0000');
+            // The winner's order, the swapped-in item appended; the old level is gone
+            expect(out.items).toEqual([...four.slice(1), `${four[0]}+5`]);
+        }
+    });
+
+    test('a loadout dropping most of a tab applies past the cap (its items stamp proves it)', () => {
+        const { config, tab } = bound();
+        tick();
+        const a = sync(config, tab, four.slice(0, 1));
+        for (const merged of [merge(a, config), merge(config, a)]) {
+            expect(itemsOf(merged, tab)).toEqual(four.slice(0, 1));
+        }
+    });
+
+    test('an orphaned binding cleanup dates the item list it shortens', () => {
+        const { config, tab } = bound();
+        tick();
+        const { config: a } = cleanOrphanedBindings(config, tab, new Set());
+        expect(itemsOf(a, tab)).toEqual([]);
+        expect(find(a, tab).itemsUpdatedAt).toBe(clock);
+        expect(find(a, tab).updatedAt).toBe(find(config, tab).updatedAt);
+        for (const merged of [merge(a, config), merge(config, a)]) expect(itemsOf(merged, tab)).toEqual([]);
+    });
+});
+
+describe('the items stamp across builds', () => {
+    /** As an older build writes it: no `itemsUpdatedAt` anywhere */
+    const oldShape = (config) => {
+        const out = structuredClone(config);
+        const walk = (tabs) => {
+            for (const tab of tabs) {
+                delete tab.itemsUpdatedAt;
+                walk(tab.children || []);
+            }
+        };
+        walk(out.tabs);
+        return out;
+    };
+
+    test('records without it fall back to updatedAt: a bulk move between two of them still applies', () => {
+        const items = hrids(6);
+        const { config: built, source, target } = layout(items);
+        const older = oldShape(built);
+        const local = oldShape(moveAll(built, source, target, items.slice(0, 4)));
+
+        for (const merged of [merge(local, older), merge(older, local)]) {
+            expect(itemsOf(merged, source)).toEqual(items.slice(4));
+            // Neither side had the field, so the merge adds none
+            expect(find(merged, source).itemsUpdatedAt).toBeUndefined();
+        }
+    });
+
+    test('the merged tab carries the later items stamp of the two copies', () => {
+        const { config: built, source } = layout(hrids(4));
+        const older = oldShape(built);
+        tick();
+        const local = addItem(built, source, '/items/new');
+        const at = find(local, source).itemsUpdatedAt;
+        expect(at).toBe(clock);
+
+        for (const merged of [merge(local, older), merge(older, local)]) {
+            expect(find(merged, source).itemsUpdatedAt).toBe(at);
+        }
+        // Even where the copy without it wins the tab's own fields
+        tick();
+        const renamed = renameTab(older, source, 'Renamed');
+        for (const merged of [merge(local, renamed), merge(renamed, local)]) {
+            expect(find(merged, source).name).toBe('Renamed');
+            expect(find(merged, source).itemsUpdatedAt).toBe(at);
+        }
     });
 });
