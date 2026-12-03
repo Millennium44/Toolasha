@@ -90,10 +90,18 @@ vi.mock('../../core/storage.js', () => {
                     ? { found: true, value: structuredClone(store(name)[key]) }
                     : { found: false, value: null };
             },
-            putAll: async (name, entries) => {
+            putAll: async (name, entries, options = {}) => {
                 // The other script's registry record failing to save, and only that
                 if (world.failRegistryWrites && Object.hasOwn(entries, 'toolasha_sync_externalKeys')) return 0;
-                Object.assign(store(name), structuredClone(entries));
+                // Something that lands between the pull's reads and its write, such as a setting saved
+                world.beforePutAll?.(name);
+                // A key's fold is redone against what is stored now, in the same transaction, as the real store does
+                const next = {};
+                for (const [key, value] of Object.entries(entries)) {
+                    const fold = options?.folds?.[key];
+                    next[key] = typeof fold === 'function' ? fold(structuredClone(store(name)[key]), value) : value;
+                }
+                Object.assign(store(name), structuredClone(next));
                 return Object.keys(entries).length;
             },
         },
@@ -2183,6 +2191,46 @@ describe('a store that stays unreadable is said once, not every interval', () =>
         a.db.xpHistory.testHistory_c1 = ['s1', 'later'];
         await as(a, auto.push);
         expect(toasts.filter((toast) => /could not be read in full/.test(toast.message))).toHaveLength(3);
+    });
+});
+
+describe('a pull that changes only settings', () => {
+    test('latches nothing and asks for no reload', async () => {
+        const { a, b } = await syncedPair();
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        a.latches = 0;
+        toasts.length = 0;
+
+        const result = await as(a, () => syncManager.pull({}));
+
+        expect(result.ok).toBe(true);
+        expect(a.db.settings[MAP].X.isTrue).toBe(true);
+        expect(a.latches).toBe(0);
+        expect(toasts.some((toast) => /Reload now/.test(toast.message))).toBe(false);
+    });
+
+    test('a setting saved after the pull read the maps but before it wrote them keeps its value and stamp', async () => {
+        const { a, b } = await syncedPair();
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        world.beforePutAll = (name) => {
+            if (name !== 'settings') return;
+            world.beforePutAll = null;
+            // Saved here: its value and stamp land together, as a settings save does
+            changeSetting(a, 'Y', true);
+        };
+
+        await as(a, () => syncManager.pull({ silent: true }));
+        world.beforePutAll = null;
+
+        expect(a.db.settings[MAP].X.isTrue).toBe(true);
+        expect(a.db.settings[MAP].Y.isTrue).toBe(true);
+        expect(a.db.settings[STAMPS].Y).toBeTruthy();
     });
 });
 

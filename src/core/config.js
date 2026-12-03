@@ -164,6 +164,8 @@ class Config {
         this._adoptQueue = Promise.resolve();
         /** While an adoption runs: the ids a setter changed meanwhile, which the reload must not overwrite */
         this._adoptEdits = null;
+        /** The dirty-id sets of saves that are in flight, for an adoption that starts while one is out */
+        this._inflightSaves = new Set();
 
         /** Timer that reloads a map left empty by a clear nobody followed — see _armReloadWatchdog() */
         this._reloadWatchdog = null;
@@ -622,9 +624,12 @@ class Config {
 
     /**
      * Load settings from storage (async)
+     * @param {{keep?: Set<string>}} [options] - `keep`: ids whose value in hand is the player's newer edit, laid
+     *   over the loaded map before any listener runs, so none sees them reverted. Read when the map lands, so
+     *   ids added while the read was out count.
      * @returns {Promise<void>}
      */
-    async loadSettings() {
+    async loadSettings({ keep } = {}) {
         const generation = ++this._loadGeneration;
 
         // Set character ID in settings storage for per-character settings
@@ -701,6 +706,13 @@ class Config {
                 this.characterSettingsLoaded = false;
             }
         } else {
+            if (keep) {
+                for (const id of keep) {
+                    if (previousMap[id] && loadedMap[id]) {
+                        this._writeSettingField(loadedMap[id], this._valueOf(previousMap[id]));
+                    }
+                }
+            }
             this.settingsMap = loadedMap;
             this.settingsOwner = characterId;
             this.characterSettingsLoaded = true;
@@ -889,6 +901,7 @@ class Config {
         // should carry them.
         const dirty = this._dirtyKeys;
         this._dirtyKeys = new Set();
+        this._inflightSaves.add(dirty);
         // Only into the same character's set: a switch while the write was out emptied it for the next one
         const generation = this._loadGeneration;
         const restoreDirty = () => {
@@ -909,6 +922,8 @@ class Config {
         } catch (error) {
             restoreDirty();
             throw error;
+        } finally {
+            this._inflightSaves.delete(dirty);
         }
     }
 
@@ -979,22 +994,20 @@ class Config {
     async _adoptPulledSettings() {
         const characterId = dataManager.getCurrentCharacterId();
         if (!characterId || !this.characterSettingsLoaded || this.settingsOwner !== characterId) return [];
-        const edits = new Set();
+        // Every id this client changed and has not seen stored yet is the player's newer value: the ones not yet
+        // saved, and the ones in a save that is out now. Edits made from here on join the set as they happen
+        const edits = new Set(this._dirtyKeys);
+        for (const inflight of this._inflightSaves) for (const id of inflight) edits.add(id);
         this._adoptEdits = edits;
         try {
             const before = this.settingsMap;
-            // Lands what this client changed and has not written yet, so the re-read below shows it
+            // Lands what is unsaved so the re-read shows it. A refused save is no reason to stop or to take the
+            // stored copy: the ids stay dirty and are saved again by the retry, and `keep` lays them over the load
             if (this._dirtyKeys.size > 0) await this.saveSettings();
+            await settingsStorage.whenSaved?.();
             if (dataManager.getCurrentCharacterId() !== characterId) return [];
-            await this.loadSettings();
+            await this.loadSettings({ keep: edits });
             if (dataManager.getCurrentCharacterId() !== characterId || this.settingsMap === before) return [];
-            // An edit made while the read was out wrote its value to the old map and saved it; the new map
-            // was read before or after that save, so it is put back rather than left to the race
-            for (const id of edits) {
-                if (before[id] && this.settingsMap[id]) {
-                    this._writeSettingField(this.settingsMap[id], this._valueOf(before[id]));
-                }
-            }
             const changed = [];
             for (const [id, entry] of Object.entries(this.settingsMap)) {
                 if (edits.has(id) || !before[id]) continue;

@@ -9,6 +9,8 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 const stored = new Map();
 const toasts = [];
+/** Storage misbehaving: `refuse` fails map saves, `hold` is a promise a map save waits on before landing */
+const gate = { refuse: false, hold: null };
 
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -18,11 +20,13 @@ vi.mock('../../core/storage.js', () => ({
             stored.set(`json:${key}`, JSON.parse(JSON.stringify(value)));
             return Promise.resolve(true);
         }),
-        setMany: vi.fn((entries) => {
+        setMany: vi.fn(async (entries) => {
+            if (gate.refuse) return false;
+            if (gate.hold) await gate.hold;
             for (const [key, value] of Object.entries(entries)) {
                 stored.set(`json:${key}`, JSON.parse(JSON.stringify(value)));
             }
-            return Promise.resolve(true);
+            return true;
         }),
         get: vi.fn((key, _area, defaultValue) => Promise.resolve(stored.get(key) ?? defaultValue)),
         tryGet: vi.fn((key) => {
@@ -85,6 +89,8 @@ beforeEach(async () => {
     stop?.();
     stored.clear();
     toasts.length = 0;
+    gate.refuse = false;
+    gate.hold = null;
     dataManagerMock.id = 'alice';
     dataManagerMock.name = 'Alice';
     config.settingChangeCallbacks = {};
@@ -125,6 +131,8 @@ describe('a pull applies settings live', () => {
         const before = config.getSetting(LIVE_ID);
         const other = 'chat_profileLink';
         const otherBefore = config.getSetting(other);
+        const seen = [];
+        config.onSettingChange(LIVE_ID, (value) => seen.push(value));
         // The pull brings a new value for one setting, and the stored read it triggers is when the player edits another
         pullInto('script_settingsMap_alice', { [other]: !otherBefore });
         const realTryGet = storage.tryGet.getMockImplementation();
@@ -143,9 +151,52 @@ describe('a pull applies settings live', () => {
 
         expect(edited).toBe(true);
         expect(config.getSetting(LIVE_ID)).toBe(!before);
+        // No listener ever saw the player's setting put back to the old value
+        expect(seen).not.toContain(before);
+        expect(seen.at(-1)).toBe(!before);
         expect(config.getSetting(other)).toBe(!otherBefore);
         expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(!before);
         expect(stored.get('json:script_settingsMap_alice')[other].isTrue).toBe(!otherBefore);
+    });
+
+    test('an edit whose save the store refused at adoption is kept, not read back as the old value', async () => {
+        const before = config.getSetting(LIVE_ID);
+        const seen = [];
+        config.onSettingChange(LIVE_ID, (value) => seen.push(value));
+        gate.refuse = true;
+        config.setSetting(LIVE_ID, !before);
+        await settle();
+        pullInto('script_settingsMap_alice', { chat_profileLink: !config.getSetting('chat_profileLink') });
+
+        announceSyncPullApplied({ settings: ['script_settingsMap_alice'] });
+        await settle();
+
+        expect(config.getSetting(LIVE_ID)).toBe(!before);
+        expect(seen).toEqual([!before]);
+        // Still owed to storage, for the retry
+        expect(config._dirtyKeys.has(LIVE_ID)).toBe(true);
+        config._saveRetryTimer && clearTimeout(config._saveRetryTimer);
+        config._saveRetryTimer = null;
+    });
+
+    test('an edit whose save is still in flight when the pull is announced is kept and lands', async () => {
+        const before = config.getSetting(LIVE_ID);
+        const seen = [];
+        config.onSettingChange(LIVE_ID, (value) => seen.push(value));
+        let release;
+        gate.hold = new Promise((resolve) => (release = resolve));
+        config.setSetting(LIVE_ID, !before);
+        await settle();
+        pullInto('script_settingsMap_alice', { chat_profileLink: !config.getSetting('chat_profileLink') });
+
+        announceSyncPullApplied({ settings: ['script_settingsMap_alice'] });
+        await settle();
+        release();
+        await settle();
+
+        expect(config.getSetting(LIVE_ID)).toBe(!before);
+        expect(seen).toEqual([!before]);
+        expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(!before);
     });
 
     test('another character’s map written by the pull is not applied', async () => {

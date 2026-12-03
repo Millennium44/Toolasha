@@ -1528,6 +1528,8 @@ export async function applyPayload(
     /** What the pull wrote and deleted, told to the pull listeners once the restore hold has ended */
     let announcement = null;
     let result;
+    /** The write-time folds of the settings maps and their stamps, by key (see `settingsMapWriteFold`) */
+    const settingsFolds = {};
     /** Whether `importEverything` was reached: from there its own failure path owns the migration records */
     let importStarted = false;
     try {
@@ -1550,6 +1552,8 @@ export async function applyPayload(
                 settingsStore[key] = folded.value;
                 if (folded.stamps) settingsStore[stampKey] = folded.stamps;
                 else delete settingsStore[stampKey];
+                settingsFolds[key] = settingsMapWriteFold(local[key]);
+                settingsFolds[stampKey] = settingsStampsWriteFold(readStamps(local[stampKey]));
             }
             // Stamps describe the map they sit beside. A payload carrying stamps
             // for a map it does not carry has nothing to say about this one's
@@ -1682,7 +1686,11 @@ export async function applyPayload(
         importStarted = true;
         try {
             imported = await phase('write', () =>
-                importEverything(payload, { liveSafeMerge: true, folds: histories.refolds, strictFolds: true })
+                importEverything(payload, {
+                    liveSafeMerge: true,
+                    folds: withSettingsFolds(histories.refolds, settingsFolds),
+                    strictFolds: true,
+                })
             );
         } catch (error) {
             await restoreMigrationRecords(migrationRecords);
@@ -2050,6 +2058,85 @@ function foldSettingsMap(localValue, incomingValue, localStamps, incomingStamps,
 
     const hadStamps = Boolean(localStamps || incomingStamps);
     return { value: wasString ? JSON.stringify(merged) : merged, stamps: hadStamps ? stamps : null };
+}
+
+/**
+ * A settings map as an object, whether stored as one or as JSON text.
+ * @param {*} value - A stored or folded map
+ * @returns {Object|null} The map, or null when it is not one
+ */
+function settingsMapObject(value) {
+    let parsed = value;
+    if (typeof value === 'string') {
+        try {
+            parsed = JSON.parse(value);
+        } catch {
+            return null;
+        }
+    }
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+}
+
+/**
+ * Ids of `stored` whose entry is not what the pull read, so changed after that read.
+ * @param {Object} stored - The map or stamps in storage at write time
+ * @param {Object|null} read - The same, as the pull read it
+ * @returns {string[]} Ids written meanwhile
+ */
+function idsChangedSince(stored, read) {
+    return Object.keys(stored).filter(
+        (id) => !read || !Object.hasOwn(read, id) || stableStringify(stored[id]) !== stableStringify(read[id])
+    );
+}
+
+/**
+ * The fold the pull's write of a settings map redoes inside its own transaction.
+ *
+ * The map is folded from a read made long before the import writes. A setting the player saves in that gap
+ * (this tab's, or another's) is then in storage but not in the fold, and the plain write would put the pulled
+ * value over it. A save is a read-modify-write of the whole map, so an id whose stored entry is not the one the
+ * pull read was changed in the gap and keeps its stored value, which is newer than the download.
+ * @param {*} readValue - The map as the pull read it
+ * @returns {(stored: *, value: *) => *} A storage fold: `(stored, value)`, `value` being the pull's fold
+ */
+function settingsMapWriteFold(readValue) {
+    const read = settingsMapObject(readValue);
+    return (stored, value) => {
+        const current = settingsMapObject(stored);
+        const folded = settingsMapObject(value);
+        if (!current || !folded) return value;
+        const next = { ...folded };
+        for (const id of idsChangedSince(current, read)) next[id] = current[id];
+        return typeof value === 'string' ? JSON.stringify(next) : next;
+    };
+}
+
+/**
+ * The write-time fold of a settings map's stamps: the same rule as {@link settingsMapWriteFold}, so a setting
+ * saved in the gap keeps the stamp it was saved with, in the same transaction as its value.
+ * @param {Object|null} readStampsValue - The stamps as the pull read them
+ * @returns {(stored: *, value: *) => *} A storage fold
+ */
+function settingsStampsWriteFold(readStampsValue) {
+    return (stored, value) => {
+        const current = settingsMapObject(stored);
+        const folded = settingsMapObject(value);
+        if (!current || !folded) return value;
+        const next = { ...folded };
+        for (const id of idsChangedSince(current, readStampsValue)) next[id] = current[id];
+        return typeof value === 'string' ? JSON.stringify(next) : next;
+    };
+}
+
+/**
+ * The import's folds with the settings store's write-time folds added.
+ * @param {Record<string, Record<string, Function>>} folds - The registered records' folds, by store
+ * @param {Record<string, Function>} settingsFolds - The settings maps' folds, by key
+ * @returns {Record<string, Record<string, Function>>} Both
+ */
+function withSettingsFolds(folds, settingsFolds) {
+    if (Object.keys(settingsFolds).length === 0) return folds;
+    return { ...folds, [SETTINGS_STORE]: { ...(folds?.[SETTINGS_STORE] || {}), ...settingsFolds } };
 }
 
 /**

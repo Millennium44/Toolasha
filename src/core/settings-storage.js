@@ -1489,6 +1489,18 @@ class SettingsStorage {
     }
 
     /**
+     * Resolves once every settings save asked for so far has settled, those queued while it waits included.
+     * @returns {Promise<void>}
+     */
+    async whenSaved() {
+        let last;
+        do {
+            last = this._writeQueue;
+            await last;
+        } while (last !== this._writeQueue);
+    }
+
+    /**
      * Run a read-modify-write of the settings store after every one queued
      * before it.
      *
