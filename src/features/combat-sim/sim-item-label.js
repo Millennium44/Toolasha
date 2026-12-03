@@ -60,6 +60,8 @@ export function simCandidateLabelHtml(candidate, itemDetailMap) {
         ...rooms.map((room) => room.roomHrid),
         ...(candidate?.removedItems || []).map((item) => item.hrid),
         ...(candidate?.keptItems || []).map((item) => item.hrid),
+        // A forced gear row widened to name what it replaces in every fight's loadout
+        ...(candidate?.replacedHrids || []),
     ];
     const to = [candidate?.upgradeHrid, ...Object.values(candidate?.addedSlots || {}).map((item) => item?.hrid)];
     const decorate = (text, ids) => {

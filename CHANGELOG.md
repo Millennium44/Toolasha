@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Lab sim icons for every piece a gear row replaces
+
+A forced gear row that replaces different pieces in different loadouts now shows an icon beside every piece it names, not only the first loadout's.
+
 ### Missing-materials tabs show what the shortfall costs
 
 Each missing-materials tab now adds what the missing amount costs to buy, as in `Missing: 89 · 1.3M`, at your pricing mode's buy price and the line's enhancement level. Unpriced items, Iron Cow characters and lines you already have enough of show no cost; `~` marks an estimate.

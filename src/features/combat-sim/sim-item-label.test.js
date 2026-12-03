@@ -85,6 +85,56 @@ describe('upgrade descriptions', () => {
         expect(candidate).toEqual(original);
     });
 
+    test('a row widened across loadouts draws an icon beside every piece it replaces', () => {
+        // The shape widenReplacedDescription leaves: the first loadout's pieces in removedItems, every
+        // loadout's in replacedHrids, and a description naming each loadout's set joined by " / "
+        const host = render(
+            simCandidateLabelHtml(
+                {
+                    type: 'cross_slot',
+                    labArmor: true,
+                    currentHrid: '/items/robe_top',
+                    upgradeHrid: '/items/plate_body',
+                    removedItems: [
+                        { hrid: '/items/robe_top', enhancementLevel: 7 },
+                        { hrid: '/items/robe_bottoms', enhancementLevel: 7 },
+                    ],
+                    replacedHrids: [
+                        '/items/tunic',
+                        '/items/plate_legs_refined',
+                        '/items/robe_top',
+                        '/items/robe_bottoms',
+                    ],
+                    addedSlots: {
+                        '/equipment_types/body': { hrid: '/items/plate_body', enhancementLevel: 7 },
+                        '/equipment_types/legs': { hrid: '/items/plate_legs', enhancementLevel: 7 },
+                    },
+                    description:
+                        'Tunic +7 + Plate Legs ★ +10 / Robe Top +7 + Plate Legs ★ +10 / Robe Top +7 + Robe Bottoms +7' +
+                        ' → Plate Body +7 + Plate Legs +7',
+                },
+                {
+                    '/items/tunic': { name: 'Tunic' },
+                    '/items/plate_legs_refined': { name: 'Plate Legs ★' },
+                    '/items/plate_legs': { name: 'Plate Legs' },
+                    '/items/plate_body': { name: 'Plate Body' },
+                    '/items/robe_top': { name: 'Robe Top' },
+                    '/items/robe_bottoms': { name: 'Robe Bottoms' },
+                }
+            )
+        );
+        expect(ids(host)).toEqual([
+            '/items/tunic',
+            '/items/plate_legs_refined',
+            '/items/robe_top',
+            '/items/plate_legs_refined',
+            '/items/robe_top',
+            '/items/robe_bottoms',
+            '/items/plate_body',
+            '/items/plate_legs',
+        ]);
+    });
+
     test('same-named items on opposite sides retain their identities', () => {
         const host = render(
             simCandidateLabelHtml(

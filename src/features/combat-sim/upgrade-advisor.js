@@ -8761,18 +8761,31 @@ export function attemptsNoise(appliedFights, baselineFights = []) {
  * @returns {string} Display name, or '' where it displaces nothing
  */
 export function replacedIn(candidate, dto, gameData) {
-    const slots = candidate.addedSlots
-        ? [...new Set([...Object.keys(candidate.addedSlots), ...(candidate.clearedSlots || [])])]
-        : [candidate.slot];
     const names = [];
-    for (const slot of slots) {
-        const worn = dto?.equipment?.[slot];
-        if (!worn?.hrid || worn.hrid === candidate.upgradeHrid) continue;
+    for (const worn of replacedPieces(candidate, dto)) {
         const detail = gameData?.itemDetailMap?.[worn.hrid];
         const name = detail?.name || worn.hrid.split('/').pop().replace(/_/g, ' ');
         names.push(worn.enhancementLevel ? `${name} +${worn.enhancementLevel}` : name);
     }
     return names.join(' + ');
+}
+
+/**
+ * The worn pieces a candidate would take off in one fight's loadout, in slot order.
+ * @param {Object} candidate - An upgrade candidate
+ * @param {Object} dto - That fight's player DTO
+ * @returns {Array<{hrid: string, enhancementLevel?: number}>} Worn pieces
+ */
+function replacedPieces(candidate, dto) {
+    const slots = candidate.addedSlots
+        ? [...new Set([...Object.keys(candidate.addedSlots), ...(candidate.clearedSlots || [])])]
+        : [candidate.slot];
+    const pieces = [];
+    for (const slot of slots) {
+        const worn = dto?.equipment?.[slot];
+        if (worn?.hrid && worn.hrid !== candidate.upgradeHrid) pieces.push(worn);
+    }
+    return pieces;
 }
 
 /**
@@ -10037,28 +10050,36 @@ function pooledSwapCandidate(candidate, gameData) {
  * One purchase serves every loadout, so "what it replaces" is per room (a quiver in the ranged loadouts, a
  * cloak in the magic ones) and the generated description names only the first loadout's piece. Where the
  * fights the row reaches replace more than one distinct piece, the description names each, joined by " / ".
- * The identity the row was keyed by is kept as `keyDescription` so the widened text never changes its key.
+ * The identity the row was keyed by is kept as `keyDescription` so the widened text never changes its key, and
+ * the replaced pieces' ids come back as `replacedHrids` so the label can draw an icon beside each name.
  *
  * @param {Object} candidate - A pooled candidate
  * @param {Array<boolean>} appliesTo - Per fight, whether the row is about it
  * @param {Array<Object>} fights - The run's fights, each with a `dto`
  * @param {Object} gameData - For item names
- * @returns {{description: string, keyDescription: string}|{}} Fields to merge into the row, or none
+ * @returns {{description: string, keyDescription: string, replacedHrids: Array<string>}|{}} Fields to merge
+ *   into the row, or none
  */
 export function widenReplacedDescription(candidate, appliesTo, fights, gameData) {
     if (!candidate?.labArmor || typeof candidate.description !== 'string') return {};
     const arrow = candidate.description.indexOf(' → ');
     if (arrow < 0) return {};
     const names = [];
+    const hrids = [];
     fights.forEach((fight, i) => {
         if (!appliesTo[i]) return;
         const name = replacedIn(candidate, fight.dto, gameData);
         if (name && !names.includes(name)) names.push(name);
+        for (const worn of replacedPieces(candidate, fight.dto)) {
+            if (!hrids.includes(worn.hrid)) hrids.push(worn.hrid);
+        }
     });
     if (names.length < 2) return {};
     return {
         description: `${names.join(' / ')}${candidate.description.slice(arrow)}`,
         keyDescription: candidate.keyDescription ?? candidate.description,
+        // Display only: the icons for the pieces other fights' loadouts would take off
+        replacedHrids: hrids,
     };
 }
 
