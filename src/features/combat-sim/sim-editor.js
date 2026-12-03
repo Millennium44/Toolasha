@@ -2485,6 +2485,25 @@ export class SimEditor {
     }
 
     /**
+     * Solo is a saved setting, so it stays on across sessions and characters: say so
+     * plainly while it is narrowing a loaded party, or a party-only zone reads as a wipe.
+     * @private
+     * @param {Array<{hrid: string, name: string}>} playerInfo - Loaded players
+     * @param {string|null} activePlayer - The selected player, who is the one Solo runs
+     * @returns {string} HTML, or '' when Solo is off or there is no party to narrow
+     */
+    _renderSoloNote(playerInfo, activePlayer) {
+        if (this.labMode || !this._soloMode || playerInfo.length < 2) return '';
+        // The same pick as resolveSimParty: the selected player, else self
+        const soloHrid = activePlayer || this.getSelfHrid();
+        const name = playerInfo.find((p) => p.hrid === soloHrid)?.name || playerInfo[0].name;
+        return `<div data-solo-note style="color:#c9a227; font-size:11px; margin:-4px 0 8px;">
+            Solo is on: only ${escapeHtml(name)} is simulated, not the ${playerInfo.length} loaded players.
+            Untick Solo to simulate the party.
+        </div>`;
+    }
+
+    /**
      * The external-DTO note and the last loadout fetch's outcome.
      * @private
      * @returns {string} HTML, or '' when there is nothing to say
@@ -3009,6 +3028,7 @@ export class SimEditor {
             </label>`;
         }
         html += '</div>';
+        html += this._renderSoloNote(playerInfo, activePlayer);
         html += this._renderPartyNote();
         html += this._renderLoadoutNotes();
         html += this._renderMissingMembersNote();
@@ -5211,6 +5231,8 @@ export class SimEditor {
             soloToggle.addEventListener('change', () => {
                 this._soloMode = soloToggle.checked;
                 this._onSoloModeChange?.(this._soloMode);
+                // Show or drop the Solo note; the setting echo skips an unchanged value
+                this.renderEditor();
             });
         }
 
