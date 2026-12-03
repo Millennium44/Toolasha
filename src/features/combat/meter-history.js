@@ -294,14 +294,7 @@ export function mergeHistoryIndex(local, incoming, now = Date.now(), context = n
         }
         // A game-totals reading beats a stream one; else the later save wins, whichever side holds it (a pull
         // folds the gist as the incoming side even when only this device moved)
-        const winner =
-            (held.basis === 'game') !== (summary.basis === 'game')
-                ? held.basis === 'game'
-                    ? held
-                    : summary
-                : keepsHeldSave(held, summary)
-                  ? held
-                  : summary;
+        const winner = keepsHeldReading(held, summary) ? held : summary;
         const star = foldStamped(held, summary, 'favourite', 'favouriteAt', (a, b) => Boolean(a || b));
         const label = foldStamped(held, summary, 'name', 'nameAt', (a, b) => b ?? a ?? null);
         byId.set(summary.id, {
@@ -336,8 +329,21 @@ registerSyncMerge({
 });
 
 /**
- * Fold two copies of one saved session's body: the later save, by the `savedAt` it carries, whichever side holds
- * it, so the body stays the one the index summary was written with ({@link keepsHeldSave}).
+ * Which of two readings of one session to keep, for the index summary and the body alike, so the two always come
+ * from the same save: a game-totals reading beats a stream one, else the later save ({@link keepsHeldSave}).
+ * @param {Object} held - This side's summary or body
+ * @param {Object} incoming - The other side's
+ * @returns {boolean} True to keep `held`
+ */
+export function keepsHeldReading(held, incoming) {
+    const heldGame = held?.basis === 'game';
+    if (heldGame !== (incoming?.basis === 'game')) return heldGame;
+    return keepsHeldSave(held, incoming);
+}
+
+/**
+ * Fold two copies of one saved session's body by the rule its index summary follows ({@link keepsHeldReading}),
+ * whichever side holds it, so the body stays the one the index summary was written with.
  * @param {*} local - This side's body
  * @param {*} incoming - The other side's
  * @returns {*} The body kept
@@ -346,7 +352,7 @@ export function mergeHistoryBody(local, incoming) {
     const isBody = (value) => value && typeof value === 'object' && !Array.isArray(value);
     if (!isBody(local)) return incoming;
     if (!isBody(incoming)) return local;
-    return keepsHeldSave(local, incoming) ? local : incoming;
+    return keepsHeldReading(local, incoming) ? local : incoming;
 }
 
 // Not live-safe, like the index: the body cache would keep serving the copy it read before a pull

@@ -108,6 +108,28 @@ describe('the index summary and the body of one session come from the same save'
         }
     });
 
+    test('a game-totals save beats a later stream save in the index and the body alike, either way', () => {
+        const index = mergeForKey(STORE, INDEX);
+        const entry = mergeForKey(STORE, BODY);
+        const game = [[{ ...summary(1000, 50), basis: 'game' }], { ...body(1000, 50), basis: 'game' }];
+        const stream = [[summary(2000, 40)], { ...body(2000, 40), basis: 'stream' }];
+        for (const [mine, theirs] of [
+            [game, stream],
+            [stream, game],
+        ]) {
+            const foldedIndex = index.foldPull(structuredClone(mine[0]), structuredClone(theirs[0]), {});
+            const foldedBody = entry.foldPull(structuredClone(mine[1]), structuredClone(theirs[1]), {});
+            expect(foldedIndex[0]).toMatchObject({ basis: 'game', total: 50 });
+            expect(foldedBody).toMatchObject({ basis: 'game', summary: { total: 50 } });
+
+            const stores = JSON.parse(
+                mergeForUpload(payloadOf(...mine), payloadOf(...theirs), bothChangedBaseline(...theirs)).text
+            ).stores[STORE];
+            expect(stores[INDEX][0]).toMatchObject({ basis: 'game', total: 50 });
+            expect(stores[BODY]).toMatchObject({ basis: 'game', summary: { total: 50 } });
+        }
+    });
+
     test('bodies without a stamp on either side fold as the whole key did: the incoming one', () => {
         const entry = mergeForKey(STORE, BODY);
         expect(entry.foldPull(body(0, 1), body(0, 2), {}).summary.total).toBe(2);
