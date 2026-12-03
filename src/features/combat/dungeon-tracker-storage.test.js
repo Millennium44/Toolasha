@@ -4,7 +4,7 @@
  * armed save; everything else here is arithmetic over a stored list.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     saved: {},
@@ -2228,5 +2228,41 @@ describe('failed and canceled attempts', () => {
 
         expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(0);
         expect(await dungeonTrackerStorage.getAllRuns({ includeAttempts: true })).toHaveLength(8);
+    });
+});
+
+describe('a Clear History stamped by a device whose clock runs ahead (#1210)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a pulled epoch far ahead of the server is clamped to the server clock', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers();
+        vi.setSystemTime(T);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+
+        expect(mergeClearEpochs(0, T + 2 * HOUR)).toBe(T);
+        expect(mergeClearEpochs(T + 2 * HOUR, 0)).toBe(T);
+        // Within the tolerance it is skew between devices and is believed as stamped
+        expect(mergeClearEpochs(0, T + 60 * 1000)).toBe(T + 60 * 1000);
+    });
+
+    test('clearAllRuns stamps the server clock, not the fast local one', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+
+        await dungeonTrackerStorage.clearAllRuns();
+
+        expect(Math.abs(dungeonTrackerStorage.clearedAt() - T)).toBeLessThan(1000);
     });
 });

@@ -46,6 +46,7 @@
  * Toolasha's own.
  */
 
+import { serverNow } from '../core/server-clock.js';
 import { pruneTombstones, tombstoneStamp, unionTombstones } from './deletion-tombstones.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
 
@@ -261,7 +262,7 @@ export function settleWatchlist(list) {
  * @param {number} [now] - When
  * @returns {Object<string, number>} A new tombstone map
  */
-export function withRemovals(removed, keys, now = Date.now()) {
+export function withRemovals(removed, keys, now = serverNow()) {
     const out = { ...(removed && typeof removed === 'object' ? removed : {}) };
     for (const key of keys) out[key] = now;
     return out;

@@ -19,6 +19,8 @@
  * **Stamps that are not times are ignored**, so a mangled record removes nothing.
  */
 
+import { serverNow } from '../core/server-clock.js';
+
 /** How long before the newest removal a tombstone is still kept */
 export const TOMBSTONE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
@@ -40,10 +42,10 @@ export function tombstoneStamp(at) {
  * stamp the two alike, or the fold would read the later act as the earlier one. A clock behind a stamp
  * another device wrote is stepped past it the same way.
  * @param {Iterable<*>} stamps - The stamps this act follows; any that are not times are ignored
- * @param {number} [now] - The clock
+ * @param {number} [now] - The clock; the server's, so a device with a wrong clock still stamps in step with the others
  * @returns {number} The stamp
  */
-export function stampAfter(stamps, now = Date.now()) {
+export function stampAfter(stamps, now = serverNow()) {
     let at = now;
     for (const stamp of stamps) {
         const value = tombstoneStamp(stamp);

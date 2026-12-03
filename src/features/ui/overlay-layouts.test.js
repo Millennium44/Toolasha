@@ -7,7 +7,7 @@
  * tested against a map held in memory rather than against IndexedDB.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spanFor, MAX_SPAN } from '../../utils/overlay-flow.js';
 
 const store = vi.hoisted(() => ({ data: new Map(), fail: false, unavailable: false }));
@@ -1066,5 +1066,31 @@ describe('a deleted layout and a sync fold with an earlier copy of the map', () 
         for (const removedAt of [0, -1, 'soon', null, true]) {
             expect(names(mergeLayoutMaps(kept, { Alpha: { removedAt } }))).toEqual(['Alpha']);
         }
+    });
+});
+
+describe('a device whose clock runs ahead (#1227)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a layout deleted on it is stamped on the server clock, so a later save elsewhere wins', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        await saveLayout('Beta', file(['luck']));
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T + 1000, Date.now());
+
+        await deleteLayout('Beta');
+
+        const removedAt = JSON.parse(JSON.stringify(store.data.get(LAYOUTS_KEY))).Beta.removedAt;
+        expect(removedAt).toBeLessThan(T + 60 * 1000);
     });
 });

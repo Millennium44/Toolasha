@@ -5,6 +5,7 @@
 
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
+import { serverNow } from '../../core/server-clock.js';
 import { RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { isClearRun, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
@@ -592,10 +593,25 @@ export function mergeDeletedRunsForSync(local, incoming, clearedAt = 0) {
  *
  * @param {*} local - This device's epoch
  * @param {*} incoming - The downloaded epoch
- * @returns {number} The later of the two, 0 when neither is usable
+ * @returns {number} The later of the two, an epoch further ahead of the server's clock than the tolerance
+ *   standing as that clock, 0 when neither is usable
  */
 export function mergeClearEpochs(local, incoming) {
-    return Math.max(Number(local) || 0, Number(incoming) || 0);
+    const now = serverNow();
+    return Math.max(clampEpoch(local, now), clampEpoch(incoming, now));
+}
+
+/**
+ * An epoch no further ahead of the server's clock than {@link BASELINE_FUTURE_TOLERANCE_MS}, else the
+ * clock itself. A Clear History stamped by a device whose clock ran fast would otherwise drop every run
+ * recorded on a correct clock until that time arrived; the later-wins fold could never lower it.
+ * @param {*} value - A stored or downloaded epoch
+ * @param {number} now - The server's clock
+ * @returns {number} The epoch, 0 when unusable
+ */
+function clampEpoch(value, now) {
+    const epoch = Number(value) || 0;
+    return epoch > now + BASELINE_FUTURE_TOLERANCE_MS ? now : epoch;
 }
 
 /**
@@ -1700,7 +1716,7 @@ class DungeonTrackerStorage {
         // The epoch is what survives the round trip: a peer that never saw this
         // clear will push its whole history back, and the union that folds it in
         // has nothing else to tell those runs from ones recorded since.
-        this._clearedAt = Date.now();
+        this._clearedAt = serverNow();
         // The clear supersedes every tombstone it covers, which is why the set
         // is pruned here rather than emptied: a tombstone for a run the epoch
         // cannot place is still the only thing keeping that run away.
@@ -1773,7 +1789,7 @@ class DungeonTrackerStorage {
      * @param {number} [at] - Epoch milliseconds; defaults to now
      * @returns {Promise<boolean>} Whether the write landed
      */
-    async setAverageBaseline(statsKey, at = Date.now()) {
+    async setAverageBaseline(statsKey, at = serverNow()) {
         if (!statsKey) return false;
         const stamp = Number(at) || 0;
         if (!(stamp > 0)) return false;

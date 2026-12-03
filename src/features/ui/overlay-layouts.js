@@ -43,6 +43,7 @@
  * them is a rule you can only test by lying about the clock.
  */
 
+import { serverNow } from '../../core/server-clock.js';
 import { pruneTombstones, stampAfter, tombstoneStamp } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { toOPanelConfig } from '../../utils/opanel-config.js';
@@ -340,7 +341,7 @@ export async function saveLayout(name, file) {
  */
 export async function deleteLayout(name) {
     const current = await loadStoredLayouts();
-    const next = removeLayout(current, name, { removedAt: Date.now() });
+    const next = removeLayout(current, name, { removedAt: serverNow() });
     return liveLayouts((await writeLayouts(next)) ? record.get() : current);
 }
 

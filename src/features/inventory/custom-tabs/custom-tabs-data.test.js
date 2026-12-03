@@ -1803,3 +1803,40 @@ describe('importCategoryTabs', () => {
         expect(importCategoryTabs(config, [{ name: 'Equipment', items: ['/items/x'] }]).added).toBe(0);
     });
 });
+
+describe('a device whose clock runs ahead (#1209)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('its move-out tombstone loses to a later re-add on a correct clock', async () => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
+        const base = (items) => ({
+            version: 1,
+            selectedTabId: null,
+            tabs: [{ id: 't', name: 't', updatedAt: 100, itemsUpdatedAt: 100, items, children: [] }],
+        });
+
+        // Device A runs 2 h fast; its last action_completed said the server's now was T
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const removedOnA = removeItem(base(['/items/x']), 't', '/items/x');
+
+        // Device B, on a correct clock, puts the item back 30 minutes later
+        vi.setSystemTime(T + 30 * 60 * 1000);
+        resetServerClock();
+        const readdedOnB = addItem(base([]), 't', '/items/x');
+
+        expect(merge(readdedOnB, removedOnA).tabs[0].items).toEqual(['/items/x']);
+        expect(merge(removedOnA, readdedOnB).tabs[0].items).toEqual(['/items/x']);
+    });
+});

@@ -15,6 +15,7 @@ import config from '../../../core/config.js';
 import domObserver from '../../../core/dom-observer.js';
 import dataManager from '../../../core/data-manager.js';
 import storage from '../../../core/storage.js';
+import { serverNow } from '../../../core/server-clock.js';
 import inventorySort from '../inventory-sort.js';
 import { totalValueKey } from '../inventory-badge-mode.js';
 import { summarizeTileValues, unpricedTitle, UNPRICED_MARK } from '../inventory-unpriced.js';
@@ -4412,7 +4413,7 @@ ${unpricedTitle(unpriced)}`;
                             // tombstone the item union folds it straight back
                             // in from the stored copy on the next save. Dated by the
                             // items stamp alone, as syncLoadoutBinding
-                            const now = Date.now();
+                            const now = serverNow();
                             tombstoneItem(this._config, tab.id, oldHrid, now);
                             stampItems(tab, now);
                         }

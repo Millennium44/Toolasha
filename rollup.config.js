@@ -41,6 +41,8 @@ const coreExternalGlobals = new Map([
     // Diagnostics section reads what they caught
     [normalize(join(__dirname, 'src/core/error-log.js')), 'Toolasha.Core.errorLog'],
     [normalize(join(__dirname, 'src/core/reload-log.js')), 'Toolasha.Core.reloadLog'],
+    // One clock estimate per page: the core bundle subscribes, every bundle that stamps a deletion reads it
+    [normalize(join(__dirname, 'src/core/server-clock.js')), 'Toolasha.Core.serverClock'],
     [normalize(join(__dirname, 'src/core/settings-storage.js')), 'Toolasha.Core.settingsStorage'],
     // One mirror, one cadence throttle, one pair of timers: the core bundle
     // starts the periodic write, and the ui bundle's restore offer
