@@ -16,6 +16,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
+import { pruneTombstones, tombstoneStamp, unionTombstones } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeGoal } from './goal-planner.js';
@@ -36,6 +37,24 @@ export const COMBAT_GEAR_KEY = 'goalPlannerCombatGear';
  */
 export const MAX_GOALS = 100;
 
+/** Most goal removals the list remembers (see `utils/deletion-tombstones.js`) */
+export const MAX_GOAL_TOMBSTONES = 200;
+
+/**
+ * Whether a list element is a removed goal's tombstone, `{id, removedAt}`, rather than a goal. It has no
+ * `type`, so `normalizeGoal` (in this build and every older one) drops it from what is shown.
+ * @param {*} element - A stored list element
+ * @returns {boolean} True for a tombstone
+ */
+export function isGoalTombstone(element) {
+    return (
+        Boolean(element) &&
+        typeof element === 'object' &&
+        element.type === undefined &&
+        tombstoneStamp(element.removedAt) !== null
+    );
+}
+
 /**
  * Two devices' goal lists as one.
  *
@@ -53,10 +72,16 @@ export const MAX_GOALS = 100;
  * the later `createdAt` wins, and a tie or a missing stamp resolves to the
  * incoming copy on the registry's `(local, incoming)` convention.
  *
- * **A removal can come back.** The list keeps no tombstones, so a goal deleted
- * on one device is indistinguishable from one the other device has not seen
- * yet, and the union keeps it — re-deleting costs one click, while losing an
- * afternoon of goals to a pull does not.
+ * **A removal is a tombstone.** {@link removeGoal} leaves `{id, removedAt}` in
+ * the list. Without it the union put a removed goal back, with one device: every
+ * push folds this device's list with its own earlier upload, which still has the
+ * goal. A tombstone takes its id out of the union whatever the goal's stamp, since
+ * an id is made once and a goal added again gets a new one, so no clock between
+ * devices decides it. A list holding a goal and that goal's own tombstone was
+ * written by an older build that put it back: the goal stands. Tombstones are held
+ * to {@link MAX_GOAL_TOMBSTONES} and an age window by their own stamps, so the
+ * fold reads no clock and `merge(L, L)` is `L`. An older build drops tombstones it
+ * reads and unions a removed goal back, as it always did.
  *
  * **The union is not cut to {@link MAX_GOALS}.** Each device's list is bounded
  * by `addGoal`, but two full lists are two hundred goals somebody asked for,
@@ -67,28 +92,49 @@ export const MAX_GOALS = 100;
  *
  * @param {Array<Object>|*} local - This device's goals
  * @param {Array<Object>|*} incoming - The downloaded goals
- * @returns {Array<Object>} The union, oldest first
+ * @returns {Array<Object>} The union, oldest first, then the tombstones, oldest first
  */
 export function mergeGoalLists(local, incoming) {
+    const listOf = (side) => (Array.isArray(side) ? side : []);
+    // A side's own tombstones, less any for a goal it still holds (an older build put that back)
+    const ownTombstones = (side) => {
+        const own = {};
+        for (const element of listOf(side))
+            if (isGoalTombstone(element) && element.id) own[element.id] = element.removedAt;
+        for (const element of listOf(side)) if (!isGoalTombstone(element) && element?.id) delete own[element.id];
+        return own;
+    };
+    const tombstones = pruneTombstones(unionTombstones(ownTombstones(local), ownTombstones(incoming)), {
+        cap: MAX_GOAL_TOMBSTONES,
+    });
+
     const byId = new Map();
-    for (const goal of Array.isArray(local) ? local : []) {
-        if (goal?.id) byId.set(goal.id, goal);
+    for (const goal of listOf(local)) {
+        if (goal?.id && !isGoalTombstone(goal)) byId.set(goal.id, goal);
     }
-    for (const goal of Array.isArray(incoming) ? incoming : []) {
-        if (!goal?.id) continue;
+    for (const goal of listOf(incoming)) {
+        if (!goal?.id || isGoalTombstone(goal)) continue;
         const held = byId.get(goal.id);
         const mine = Number(held?.createdAt);
         const theirs = Number(goal?.createdAt);
         const keepMine = held && Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
         byId.set(goal.id, keepMine ? held : goal);
     }
+    for (const id of Object.keys(tombstones)) byId.delete(id);
+
     // Sorted by the stamp rather than by which side the goal arrived on, so the
-    // two merge directions give the same list in the same order.
+    // two merge directions give the same list in the same order; a tie by id,
+    // for the same reason.
     //
     // A goal written before `createdAt` existed sorts as the oldest there is,
     // which is what it is.
     const stamp = (goal) => (Number.isFinite(Number(goal?.createdAt)) ? Number(goal.createdAt) : 0);
-    return [...byId.values()].sort((a, b) => stamp(a) - stamp(b));
+    const byIdOrder = (a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+    const goals = [...byId.values()].sort((a, b) => stamp(a) - stamp(b) || byIdOrder(a, b));
+    const graves = Object.entries(tombstones)
+        .map(([id, removedAt]) => ({ id, removedAt }))
+        .sort((a, b) => a.removedAt - b.removedAt || byIdOrder(a, b));
+    return [...goals, ...graves];
 }
 
 /*
@@ -236,14 +282,23 @@ async function writeGoals(clean) {
 /**
  * {@link writeGoals}, saying whether the write landed. A failed save keeps the list in memory for the
  * record's next save to retry, but nothing is on disk until one lands.
+ *
+ * The record holds the removed goals' tombstones beside the goals (see {@link mergeGoalLists}), which
+ * `cleanGoals` leaves out of every list a caller sees: they are carried over from the record here, so a
+ * save never drops them, and the list is stored as a fold of itself, the form a sync of it with its own
+ * earlier upload hands back.
  * @param {Array<Object>} clean - Normalized goals
+ * @param {Array<{id: string, removedAt: number}>} [removals] - Tombstones this write adds
  * @returns {Promise<{goals: Array<Object>, saved: boolean}>} What was written, and whether it was saved
  */
-async function writeGoalsChecked(clean) {
+async function writeGoalsChecked(clean, removals = []) {
     let saved = false;
     try {
         claimGoals();
-        goalsRecord.set(clean);
+        const held = goalsRecord.get();
+        const graves = [...(Array.isArray(held) ? held : []).filter(isGoalTombstone), ...removals];
+        const stored = [...clean, ...graves];
+        goalsRecord.set(mergeGoalLists(stored, stored));
         saved = (await goalsRecord.save()) === true;
     } catch (error) {
         console.error('[GoalPlanner] Saving goals failed:', error);
@@ -326,7 +381,14 @@ export async function removeGoal(goalId) {
     const goals = await loadGoals();
     if (currentOwner() !== owner) return goals;
 
-    return writeGoals(goals.filter((goal) => goal.id !== goalId));
+    // A tombstone, so a sync fold with a copy that still has the goal does not put it back
+    const removals = goals.some((goal) => goal.id === goalId) ? [{ id: goalId, removedAt: Date.now() }] : [];
+    return (
+        await writeGoalsChecked(
+            goals.filter((goal) => goal.id !== goalId),
+            removals
+        )
+    ).goals;
 }
 
 /**

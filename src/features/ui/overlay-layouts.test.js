@@ -66,6 +66,7 @@ const {
     pauseForManualChoice,
     SWITCH_STABILITY_MS,
 } = await import('./overlay-layouts.js');
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 
 /**
  * A stand-in for what `toOPanelConfig` produces.
@@ -967,13 +968,103 @@ describe('merging two devices saved layouts', () => {
         expect(mergeLayoutMaps(null, null)).toEqual({});
     });
 
-    test('a name deleted on one device comes back — no tombstones, documented', () => {
-        // The union cannot tell "deleted here" from "never seen there", and
-        // keeping the layout is the cheaper mistake of the two
+    test('absence alone is not a deletion: a layout with no tombstone on either side is kept', () => {
+        // Without a tombstone the union cannot tell "deleted here" from "never
+        // seen there", and keeping the layout is the cheaper mistake of the two
         const deleted = {};
         const stillHas = { Combat: layout(1000, 'a') };
 
         expect(Object.keys(mergeLayoutMaps(deleted, stillHas))).toEqual(['Combat']);
         expect(Object.keys(mergeLayoutMaps(stillHas, deleted))).toEqual(['Combat']);
+    });
+});
+
+describe('a deleted layout and a sync fold with an earlier copy of the map', () => {
+    // With one device, every automatic push folds this device's map with the gist's, which is this device's
+    // own earlier upload: before tombstones the union put a deleted layout back, and the next pull wrote it here
+    const stored = () => JSON.parse(JSON.stringify(store.data.get(LAYOUTS_KEY)));
+    const fold = () => mergeForKey('settings', LAYOUTS_KEY);
+    const names = (map) => layoutNames(map);
+    let clock;
+
+    beforeEach(() => {
+        clock = 1_700_000_000_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
+    });
+
+    /** Three layouts, the middle one deleted: the copies before and after */
+    async function threeLessOne() {
+        await saveLayout('Alpha', file(['dps']));
+        await saveLayout('Beta', file(['luck']));
+        await saveLayout('Gamma', file(['coins']));
+        const before = stored();
+        await deleteLayout('Beta');
+        return { before, after: stored() };
+    }
+
+    test('a deleted layout stays deleted, and the fold hands back this device’s map', async () => {
+        const { before, after } = await threeLessOne();
+        const { merge, foldPull } = fold();
+
+        expect(merge(after, before)).toEqual(after);
+        expect(foldPull(after, merge(after, before))).toEqual(after);
+        expect(names(merge(before, after))).toEqual(['Alpha', 'Gamma']);
+        // Readers never see the tombstone
+        expect(Object.keys(await loadLayouts())).toEqual(['Alpha', 'Gamma']);
+        expect(await getLayout('Beta')).toBeNull();
+    });
+
+    test('an older build’s copy, with no tombstone, does not bring it back, stamped or not', async () => {
+        const { before, after } = await threeLessOne();
+        const stampless = { ...before, Beta: { file: before.Beta.file } };
+
+        for (const older of [before, stampless]) {
+            expect(names(fold().merge(after, older))).toEqual(['Alpha', 'Gamma']);
+            expect(names(fold().merge(older, after))).toEqual(['Alpha', 'Gamma']);
+        }
+    });
+
+    test('a layout saved again under the name after the delete is kept', async () => {
+        const { before, after } = await threeLessOne();
+        await saveLayout('Beta', file(['luck', 'xp']));
+        const now = stored();
+
+        for (const earlier of [before, after]) {
+            expect(fold().merge(now, earlier)).toEqual(now);
+            expect(fold().merge(earlier, now).Beta.file.config.order).toEqual(['luck', 'xp']);
+        }
+    });
+
+    test('a delete in the same millisecond as the save still sticks, and a save in the same one as the delete', async () => {
+        Date.now.mockImplementation(() => clock);
+        await saveLayout('Beta', file(['luck']));
+        const saved = stored();
+        await deleteLayout('Beta');
+        const deleted = stored();
+        expect(names(fold().merge(saved, deleted))).toEqual([]);
+
+        await saveLayout('Beta', file(['xp']));
+        expect(names(fold().merge(deleted, stored()))).toEqual(['Beta']);
+    });
+
+    test('deleting a name that is not saved, or a preset, writes no tombstone', async () => {
+        await saveLayout('Alpha', file(['dps']));
+        await deleteLayout('Nowhere');
+        await deleteLayout('Combat');
+        expect(Object.keys(stored())).toEqual(['Alpha']);
+    });
+
+    test('tombstones are bounded, and a stamp that is not a time removes nothing', () => {
+        const many = {};
+        for (let index = 0; index < 250; index++) many[`gone ${index}`] = { removedAt: 1_700_000_000_000 + index };
+        const merged = mergeLayoutMaps(many, many);
+        expect(Object.keys(merged)).toHaveLength(200);
+        expect(merged['gone 249']).toBeDefined();
+        expect(merged['gone 0']).toBeUndefined();
+
+        const kept = { Alpha: { savedAt: 5, file: file(['dps']) } };
+        for (const removedAt of [0, -1, 'soon', null, true]) {
+            expect(names(mergeLayoutMaps(kept, { Alpha: { removedAt } }))).toEqual(['Alpha']);
+        }
     });
 });

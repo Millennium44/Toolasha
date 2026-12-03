@@ -90,6 +90,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 
 const { default: tradeHistory, mergeHistory, pruneHistory } = await import('./trade-history.js');
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 
 const KEY = 'tradeHistory_market123';
 const NOW = 1_800_000_000_000;
@@ -162,15 +163,31 @@ describe('pruneHistory', () => {
 
     test('drops the longest-ago entries once the map is over the cap', () => {
         const big = {};
-        for (let i = 0; i < 4100; i++) big[`/items/i${i}:0`] = { buy: i };
+        for (let i = 0; i < 4100; i++) big[`/items/i${i}:0`] = { buy: i, buyAt: i + 1 };
 
         const pruned = pruneHistory(big);
 
         expect(Object.keys(pruned)).toHaveLength(4000);
         expect(pruned['/items/i0:0']).toBeUndefined();
         expect(pruned['/items/i99:0']).toBeUndefined();
-        expect(pruned['/items/i100:0']).toEqual({ buy: 100 });
-        expect(pruned['/items/i4099:0']).toEqual({ buy: 4099 });
+        expect(pruned['/items/i100:0']).toEqual({ buy: 100, buyAt: 101 });
+        expect(pruned['/items/i4099:0']).toEqual({ buy: 4099, buyAt: 4100 });
+    });
+
+    test('entries of one age (legacy ones, with no stamp) are cut by key, whatever order they were folded in', () => {
+        // Insertion order made the cut depend on which copy a merge folded into which: two devices at the cap
+        // kept different sets and traded the difference back and forth on every sync
+        const keys = Array.from({ length: 4100 }, (_, i) => `/items/i${String(i).padStart(4, '0')}:0`);
+        const forwards = Object.fromEntries(keys.map((key) => [key, { buy: 1 }]));
+        const backwards = Object.fromEntries([...keys].reverse().map((key) => [key, { buy: 1 }]));
+
+        const a = pruneHistory(forwards);
+        const b = pruneHistory(backwards);
+
+        expect(Object.keys(a)).toHaveLength(4000);
+        expect(Object.keys(a).sort()).toEqual(Object.keys(b).sort());
+        expect(a['/items/i0099:0']).toBeUndefined();
+        expect(a['/items/i0100:0']).toBeDefined();
     });
 
     test('keeps recently updated old keys instead of relying on insertion order', () => {
@@ -182,6 +199,54 @@ describe('pruneHistory', () => {
 
         expect(pruned['item-0']).toBeDefined();
         expect(pruned['item-1']).toBeUndefined();
+    });
+});
+
+describe('a sync fold of a capped history with an earlier copy of it', () => {
+    // With one device, every automatic push folds this device's map with the gist's, which is this device's
+    // own earlier upload. That copy holds what the save has since pruned, and the uncapped union put it all
+    // back: the gist grew without bound and every exchange at the cap brought "news" the next save pruned
+    const fold = () => mergeForKey('settings', KEY);
+
+    /** A history at the cap, then one more fill saved: the copies before and after that save */
+    async function atTheCap({ legacy = 0 } = {}) {
+        const full = {};
+        for (let i = 0; i < legacy; i++) full[`/items/old${String(i).padStart(4, '0')}:0`] = { buy: 1 };
+        for (let i = legacy; i < 4000; i++) full[`/items/i${i}:0`] = { buy: i, buyAt: NOW - 100_000 + i };
+        storageMock.storeFor('settings').set(KEY, full);
+        await tradeHistory.loadHistory();
+        const before = structuredClone(stored());
+
+        tradeHistory.handleMarketUpdate({ endMarketListings: [order('/items/fresh', true, 9)] });
+        await tradeHistory.flushSave();
+        return { before, after: structuredClone(stored()) };
+    }
+
+    test('the fold hands back this device’s map, in either order the sync asks it', async () => {
+        for (const legacy of [0, 50]) {
+            storageMock.reset();
+            tradeHistory.history = {};
+            const { before, after } = await atTheCap({ legacy });
+            const { merge, foldPull } = fold();
+
+            expect(Object.keys(after)).toHaveLength(4000);
+            expect(merge(after, before)).toEqual(after);
+            expect(foldPull(after, merge(after, before))).toEqual(after);
+            expect(Object.keys(merge(before, after)).sort()).toEqual(Object.keys(after).sort());
+        }
+    });
+
+    test('two devices’ different histories still fold to one map, held to the cap', () => {
+        const mine = {};
+        const theirs = {};
+        for (let i = 0; i < 3000; i++) mine[`/items/m${i}:0`] = { buy: i, buyAt: 1000 + i };
+        for (let i = 0; i < 3000; i++) theirs[`/items/t${i}:0`] = { sell: i, sellAt: 1500 + i };
+
+        const forwards = fold().merge(mine, theirs);
+        const backwards = fold().merge(theirs, mine);
+
+        expect(Object.keys(forwards)).toHaveLength(4000);
+        expect(forwards).toEqual(backwards);
     });
 });
 

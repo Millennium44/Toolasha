@@ -38,6 +38,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
+import { stampAfter } from '../../utils/deletion-tombstones.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
 import { getItemPrices } from '../../utils/market-data.js';
@@ -64,6 +65,10 @@ import {
     watchlistKey,
     entryKey,
     mergeWatchlists,
+    settleWatchlist,
+    setTombstoneKey,
+    withRemovals,
+    withoutRemovals,
     WATCHLIST_KEY,
 } from '../../utils/watchlist.js';
 import { combatZones, zoneDrops, openableItems, openableDrops } from '../../utils/drop-sources.js';
@@ -161,11 +166,17 @@ async function reload() {
         const who = dataManager.getCurrentCharacterId() || null;
         record.reset();
         if (who !== stateOwner) {
+            delete state.removed;
             Object.assign(state, emptyState());
             stateOwner = who;
         }
         const readable = await record.load();
-        if (readable) Object.assign(state, emptyState(), record.get());
+        if (readable) {
+            // `removed` only when the stored list has one: it is not in `emptyState()`, so assigning over it
+            // would keep the previous read's tombstones
+            delete state.removed;
+            Object.assign(state, emptyState(), record.get());
+        }
         // The dot has by now drawn the previous character's list on every item
         inventoryBadgeManager.invalidateCache?.();
     } catch (error) {
@@ -180,9 +191,17 @@ reload();
 dataManager.on('character_initialized', reload);
 dataManager.on('character_switched', reload);
 
-/** Write the list back, without making anybody wait for it */
+/**
+ * Write the list back, without making anybody wait for it.
+ *
+ * Settled first (tombstones bounded, none for a row it holds), which is the form a sync fold of the list with
+ * its own earlier upload hands back, so that fold finds nothing new to bring here.
+ */
 function persist() {
-    record.set({ ...state });
+    const settled = settleWatchlist({ ...state });
+    delete state.removed;
+    Object.assign(state, settled);
+    record.set({ ...settled });
     record.save().catch((error) => console.error('[Watchlist] Saving the list failed:', error));
 }
 
@@ -238,7 +257,13 @@ export function watchItem(itemHrid, name, enhancementLevel = 0) {
     // The level is in the name because the name is the whole of what a row says
     // it is about; two rows reading "Cheese Sword" would be unreadable
     const label = name || (level > 0 ? `${nameOf(itemHrid)} +${level}` : nameOf(itemHrid));
-    state.entries = addToWatchlist(state.entries, [{ hrid: itemHrid, name: label, enhancementLevel: level }], null);
+    const key = watchlistKey(itemHrid, level);
+    // Stamped after any removal of it, so a sync fold with a copy holding that removal keeps the row
+    const addedAt = stampAfter([state.removed?.[key]]);
+    state.entries = addToWatchlist(state.entries, [{ hrid: itemHrid, name: label, enhancementLevel: level }], null, {
+        addedAt,
+    });
+    state.removed = withoutRemovals(state.removed, [key]);
     persist();
 }
 
@@ -248,7 +273,14 @@ export function watchItem(itemHrid, name, enhancementLevel = 0) {
  * @param {number} [enhancementLevel] - Which enhancement of it
  */
 export function unwatchItem(itemHrid, enhancementLevel = 0) {
+    const key = watchlistKey(itemHrid, enhancementLevel);
+    const gone = state.entries.filter((entry) => entryKey(entry) === key);
     state.entries = removeFromWatchlist(state.entries, itemHrid, enhancementLevel);
+    // A tombstone, so a sync fold with a copy that still has the row does not put it back
+    if (gone.length > 0) {
+        const removedAt = stampAfter(gone.map((entry) => entry.addedAt));
+        state.removed = withRemovals(state.removed, [key], removedAt);
+    }
     persist();
 }
 
@@ -262,6 +294,16 @@ export function unwatchItem(itemHrid, enhancementLevel = 0) {
  * One tick can add thirty rows, so undoing a mess has to be one gesture too.
  */
 export function clearWatchlist() {
+    // Every row and tick a tombstone, so a sync fold with an earlier copy does not refill the list
+    const ticks = ['zones', 'chests'].flatMap((kind) =>
+        Object.entries(state[kind] || {}).map(([id, at]) => [kind, id, at])
+    );
+    const removedAt = stampAfter([...state.entries.map((entry) => entry.addedAt), ...ticks.map(([, , at]) => at)]);
+    state.removed = withRemovals(
+        state.removed,
+        [...state.entries.map(entryKey), ...ticks.map(([kind, id]) => setTombstoneKey(kind, id))],
+        removedAt
+    );
     state.entries = [];
     state.zones = {};
     state.chests = {};
@@ -376,10 +418,19 @@ export function watchlistRows() {
 function toggleSet(kind, id, on) {
     const source = `${kind}:${id}`;
 
+    // A tick's value is when it was ticked (an older build's is `true`), and the rows it adds are stamped the
+    // same, after any removal of them: a sync fold with a copy holding that removal keeps them
+    const setKey = setTombstoneKey(kind, id);
     if (on) {
-        state[kind][id] = true;
-        state.entries = addToWatchlist(state.entries, contentsOf(kind, id), source);
+        const before = new Set(state.entries.map(entryKey));
+        const items = contentsOf(kind, id);
+        const at = stampAfter([state.removed?.[setKey], ...items.map((item) => state.removed?.[entryKey(item)])]);
+        state[kind][id] = at;
+        state.entries = addToWatchlist(state.entries, items, source, { addedAt: at });
+        const added = state.entries.map(entryKey).filter((key) => !before.has(key));
+        state.removed = withoutRemovals(state.removed, [setKey, ...added]);
     } else {
+        const tickedAt = state[kind][id];
         delete state[kind][id];
         // Everything still ticked, so an item two sets share is re-homed rather
         // than lost — the reason this is not a filter
@@ -389,7 +440,12 @@ function toggleSet(kind, id, on) {
                 stillOn.push({ id: `${other}:${otherId}`, hrids: contentsOf(other, otherId).map((item) => item.hrid) });
             }
         }
+        const before = state.entries;
         state.entries = removeSource(state.entries, source, stillOn);
+        const left = new Set(state.entries.map(entryKey));
+        const gone = before.filter((entry) => !left.has(entryKey(entry)));
+        const removedAt = stampAfter([tickedAt, ...gone.map((entry) => entry.addedAt)]);
+        state.removed = withRemovals(state.removed, [setKey, ...gone.map(entryKey)], removedAt);
     }
     persist();
     inventoryBadgeManager.invalidateCache?.();

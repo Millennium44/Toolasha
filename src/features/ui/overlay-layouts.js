@@ -43,6 +43,7 @@
  * them is a rule you can only test by lying about the clock.
  */
 
+import { pruneTombstones, stampAfter, tombstoneStamp } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { toOPanelConfig } from '../../utils/opanel-config.js';
 import { registeredRows } from '../../utils/overlay-rows.js';
@@ -84,7 +85,9 @@ export function normalizeName(name) {
  */
 export function layoutNames(map) {
     if (!map || typeof map !== 'object') return [];
-    return Object.keys(map).sort((a, b) => a.localeCompare(b));
+    return Object.keys(map)
+        .filter((name) => !isLayoutTombstone(map[name]))
+        .sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -102,7 +105,36 @@ export function layoutNames(map) {
 export function putLayout(map, name, file) {
     const key = normalizeName(name);
     if (!key || !file) return { ...(map || {}) };
-    return { ...(map || {}), [key]: { savedAt: Date.now(), file } };
+    // After the deletion this may follow, so a sync fold with a copy holding that tombstone keeps the save
+    const held = map?.[key];
+    return { ...(map || {}), [key]: { savedAt: stampAfter([held?.savedAt, held?.removedAt]), file } };
+}
+
+/** Most layout deletions the map remembers (see `utils/deletion-tombstones.js`) */
+export const MAX_LAYOUT_TOMBSTONES = 200;
+
+/**
+ * Whether a map value is a deleted layout's tombstone, `{removedAt}`, rather than a layout. It has no `file`,
+ * which every reader of a layout asks for, so an older build offers its name but finds nothing to apply (a
+ * preset's name falls back to the preset).
+ * @param {*} value - A map value
+ * @returns {boolean} True for a tombstone
+ */
+export function isLayoutTombstone(value) {
+    return Boolean(value) && typeof value === 'object' && !value.file && tombstoneStamp(value.removedAt) !== null;
+}
+
+/**
+ * The map without the tombstones it also holds: what every reader of the saved layouts is handed.
+ * @param {Object|*} map - The stored map
+ * @returns {Object} `{ [name]: {savedAt, file} }`
+ */
+export function liveLayouts(map) {
+    const out = {};
+    for (const [name, layout] of Object.entries(map && typeof map === 'object' ? map : {})) {
+        if (!isLayoutTombstone(layout)) out[name] = layout;
+    }
+    return out;
 }
 
 /**
@@ -120,32 +152,52 @@ export function putLayout(map, name, file) {
  * stamped one, and two stamp-less entries fall back to last-write-wins (the
  * incoming copy), which is exactly what a whole-key write already did.
  *
- * **A deletion can come back.** The map keeps no tombstones, so "the other
- * device has never seen this layout" and "this device deleted it" are the same
- * shape on disk, and the union has to keep it. Tombstones are what would settle
- * that (`inventory/custom-tabs/custom-tabs-data.js` carries the pattern), and
- * they are not worth it here: deleting a saved layout is rare, reviving one
- * costs a second Delete, and losing the laptop's whole set of layouts to a pull
- * is the failure that actually happens.
+ * **A deletion is a tombstone.** {@link deleteLayout} leaves `{removedAt}` under
+ * the name. Without it the union put a deleted layout back, with one device:
+ * every push folds this device's map with its own earlier upload, which still has
+ * the layout. A tombstone beats a layout saved before it (one with no `savedAt`
+ * included); a layout saved under the name after it beats the tombstone, a tie
+ * going to the layout. Tombstones are held to {@link MAX_LAYOUT_TOMBSTONES} and an
+ * age window by their own stamps, so the fold reads no clock and `merge(L, L)` is
+ * `L`. An older build reads a tombstone as a layout with no file, and its union
+ * puts a deleted layout back, as it always did.
  *
  * @param {Object|null} local - This device's map
  * @param {Object|null} incoming - The downloaded map
  * @returns {Object} The union
  */
 export function mergeLayoutMaps(local, incoming) {
-    const merged = { ...(local && typeof local === 'object' ? local : {}) };
-
-    for (const [name, layout] of Object.entries(incoming && typeof incoming === 'object' ? incoming : {})) {
-        const held = merged[name];
-        if (!held) {
-            merged[name] = layout;
-            continue;
+    const live = {};
+    const tombstones = {};
+    for (const side of [local, incoming]) {
+        for (const [name, layout] of Object.entries(side && typeof side === 'object' ? side : {})) {
+            if (isLayoutTombstone(layout)) {
+                if (!(tombstones[name] >= layout.removedAt)) tombstones[name] = Number(layout.removedAt);
+                continue;
+            }
+            const held = live[name];
+            if (!held) {
+                live[name] = layout;
+                continue;
+            }
+            const mine = Number(held?.savedAt);
+            const theirs = Number(layout?.savedAt);
+            const keepMine = Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
+            live[name] = keepMine ? held : layout;
         }
-        const mine = Number(held?.savedAt);
-        const theirs = Number(layout?.savedAt);
-        const keepMine = Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
-        merged[name] = keepMine ? held : layout;
     }
+
+    // A tombstone a layout saved since outdates is dropped before the bound, so it cannot push out one that
+    // stands
+    const savedAt = (layout) => tombstoneStamp(layout?.savedAt) ?? 0;
+    for (const [name, at] of Object.entries(tombstones)) {
+        if (Object.hasOwn(live, name) && !(at > savedAt(live[name]))) delete tombstones[name];
+    }
+    const kept = pruneTombstones(tombstones, { cap: MAX_LAYOUT_TOMBSTONES });
+
+    const merged = {};
+    for (const [name, layout] of Object.entries(live)) if (!Object.hasOwn(kept, name)) merged[name] = layout;
+    for (const [name, removedAt] of Object.entries(kept)) merged[name] = { removedAt };
     return merged;
 }
 
@@ -164,14 +216,20 @@ registerSyncMerge({
 /**
  * The map with one layout gone.
  *
+ * Given `removedAt`, a saved layout leaves a tombstone under its name (see {@link mergeLayoutMaps}), so a
+ * sync fold with a copy that still has it does not put it back; without, the name is simply dropped.
+ *
  * @param {Object} map - The stored map
  * @param {string} name - Layout name
+ * @param {{removedAt?: number}} [options] - When it was deleted
  * @returns {Object} A new map, unchanged when the name is not in it
  */
-export function removeLayout(map, name) {
+export function removeLayout(map, name, { removedAt } = {}) {
     const key = normalizeName(name);
     const next = { ...(map || {}) };
-    delete next[key];
+    if (!Object.hasOwn(next, key) || isLayoutTombstone(next[key])) return next;
+    if (tombstoneStamp(removedAt) !== null) next[key] = { removedAt: stampAfter([next[key]?.savedAt], removedAt) };
+    else delete next[key];
     return next;
 }
 
@@ -202,11 +260,19 @@ const record = createCuratedRecord({
  * An absent map reads as no layouts rather than as an error: the overlay still
  * has to draw its settings popover, and a control that throws takes the
  * popover with it. An unreadable one reads as the map last held, which before
- * any read is also empty.
+ * any read is also empty. The deleted layouts' tombstones are left out.
  *
  * @returns {Promise<Object>} `{ [name]: {savedAt, file} }`
  */
 export async function loadLayouts() {
+    return liveLayouts(await loadStoredLayouts());
+}
+
+/**
+ * The map as stored, tombstones and all: what a write starts from, so it keeps them.
+ * @returns {Promise<Object>} The stored map
+ */
+async function loadStoredLayouts() {
     try {
         const previous = record.get();
         record.set({});
@@ -234,7 +300,8 @@ export async function loadLayouts() {
 async function writeLayouts(map) {
     const before = record.get();
     try {
-        record.set(map);
+        // As a fold of itself (tombstones bounded), the form a sync of it with its own earlier upload hands back
+        record.set(mergeLayoutMaps(map, map));
         const written = await record.save();
         if (!written) record.set(before);
         return written;
@@ -258,11 +325,11 @@ export function flushLayoutWrites() {
  * @returns {Promise<Object>} The map as it now stands
  */
 export async function saveLayout(name, file) {
-    const current = await loadLayouts();
+    const current = await loadStoredLayouts();
     const next = putLayout(current, name, file);
     // The map that is actually stored, so a failed write leaves the dropdown
     // showing what exists rather than a name that only ever lived in memory
-    return (await writeLayouts(next)) ? record.get() : current;
+    return liveLayouts((await writeLayouts(next)) ? record.get() : current);
 }
 
 /**
@@ -272,9 +339,9 @@ export async function saveLayout(name, file) {
  * @returns {Promise<Object>} The map as it now stands
  */
 export async function deleteLayout(name) {
-    const current = await loadLayouts();
-    const next = removeLayout(current, name);
-    return (await writeLayouts(next)) ? record.get() : current;
+    const current = await loadStoredLayouts();
+    const next = removeLayout(current, name, { removedAt: Date.now() });
+    return liveLayouts((await writeLayouts(next)) ? record.get() : current);
 }
 
 /**

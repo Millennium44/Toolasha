@@ -191,6 +191,8 @@ const {
     default: watchlist,
 } = await import('./watchlist.js');
 const { toCsv } = await import('../../utils/csv-export.js');
+const { entryKey } = await import('../../utils/watchlist.js');
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { _resetAdoptionCache } = await import('../../utils/character-key.js');
 // The real registry, so the overlay tile registered by the module above can be
 // asked for its `version()`
@@ -1108,5 +1110,151 @@ describe('the Watchlist tile summarises its own inputs', () => {
 
         game.dmHandlers.market_listings_updated({});
         expect(version()).not.toBe(before);
+    });
+});
+
+describe('a removal and a sync fold with an earlier copy of the list', () => {
+    // With one device, every automatic push folds this device's list with the gist's, which is this device's
+    // own earlier upload: before tombstones the union put a removed row (or an un-ticked zone) back, and the
+    // next pull wrote it here
+    const key = 'watchlist_market123';
+    const stored = () => structuredClone(storageMock.storeFor('settings').get(key));
+    const hrids = (list) => list.entries.map((entry) => entryKey(entry));
+    const fold = () => mergeForKey('settings', key);
+    let clock;
+    let nowSpy;
+
+    beforeEach(async () => {
+        clock = 1_700_000_000_000;
+        nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
+        // A list of this test's own: the module's state outlives the previous test's clear
+        await game.dmHandlers.character_switched();
+    });
+    afterEach(() => nowSpy.mockRestore());
+
+    /** Three rows (two of them the +0 and +5 of one item), one taken off by hand */
+    async function threeLessOne() {
+        watchItem('/items/cheese');
+        watchItem('/items/rare_hat');
+        watchItem('/items/rare_hat', 'Rare Hat +5', 5);
+        await flushWatchlistWrites();
+        const before = stored();
+        unwatchItem('/items/rare_hat');
+        await flushWatchlistWrites();
+        return { before, after: stored() };
+    }
+
+    const tickZone = () => {
+        watchlistPanel.show();
+        watchlistPanel.collapsed.zones = false;
+        watchlistPanel._render();
+        const box = checkboxes()[0];
+        box.checked = !box.checked;
+        box.dispatchEvent(new Event('change'));
+    };
+
+    test('a row taken off stays off, and the fold hands back this device’s list', async () => {
+        const { before, after } = await threeLessOne();
+        const { merge, foldPull } = fold();
+
+        expect(merge(after, before)).toEqual(after);
+        expect(foldPull(after, merge(after, before))).toEqual(after);
+        expect(hrids(merge(before, after))).toEqual(['/items/cheese', '/items/rare_hat::5']);
+    });
+
+    test('an older build’s copy, with no tombstones and no stamps, does not bring it back', async () => {
+        const { before, after } = await threeLessOne();
+        const older = {
+            ...before,
+            entries: before.entries.map(({ addedAt: _stamp, ...row }) => row),
+            zones: {},
+            chests: {},
+        };
+        delete older.removed;
+
+        expect(hrids(fold().merge(after, older))).toEqual(['/items/cheese', '/items/rare_hat::5']);
+        expect(hrids(fold().merge(older, after))).toEqual(['/items/cheese', '/items/rare_hat::5']);
+    });
+
+    test('a row put back after its removal is kept against the copy holding the removal', async () => {
+        const { before, after } = await threeLessOne();
+        watchItem('/items/rare_hat');
+        await flushWatchlistWrites();
+        const now = stored();
+
+        expect(now.removed).toBeUndefined();
+        for (const earlier of [before, after]) {
+            expect(fold().merge(now, earlier)).toEqual(now);
+            expect(hrids(fold().merge(earlier, now))).toContain('/items/rare_hat');
+        }
+    });
+
+    test('a row an older build put back, keeping the tombstone beside it, stands against that tombstone', async () => {
+        const { after } = await threeLessOne();
+        const olderReAdd = {
+            ...after,
+            entries: [...after.entries, { hrid: '/items/rare_hat', name: 'Rare Hat', source: null }],
+        };
+
+        expect(hrids(fold().merge(olderReAdd, after))).toContain('/items/rare_hat');
+        expect(hrids(fold().merge(after, olderReAdd))).toContain('/items/rare_hat');
+    });
+
+    test('an un-ticked zone stays un-ticked, and its rows stay off', async () => {
+        tickZone();
+        await flushWatchlistWrites();
+        const before = stored();
+        expect(Object.keys(before.zones)).toHaveLength(1);
+
+        tickZone();
+        await flushWatchlistWrites();
+        const after = stored();
+
+        expect(fold().merge(after, before)).toEqual(after);
+        const merged = fold().merge(before, after);
+        expect(merged.zones).toEqual({});
+        expect(merged.entries).toEqual([]);
+    });
+
+    test('a zone ticked again after its un-tick stays ticked', async () => {
+        tickZone();
+        tickZone();
+        await flushWatchlistWrites();
+        const unticked = stored();
+        tickZone();
+        await flushWatchlistWrites();
+        const now = stored();
+
+        expect(fold().merge(now, unticked)).toEqual(now);
+        expect(Object.keys(fold().merge(unticked, now).zones)).toHaveLength(1);
+        expect(fold().merge(unticked, now).entries.length).toBeGreaterThan(0);
+    });
+
+    test('clearing the list is not undone by the copy from before it', async () => {
+        tickZone();
+        watchItem('/items/trainee_charm');
+        await flushWatchlistWrites();
+        const before = stored();
+        clearWatchlist();
+        await flushWatchlistWrites();
+        const after = stored();
+
+        expect(fold().merge(after, before)).toEqual(after);
+        expect(fold().merge(before, after).entries).toEqual([]);
+        expect(fold().merge(before, after).zones).toEqual({});
+    });
+
+    test('a removal in the same millisecond as the add still sticks', async () => {
+        nowSpy.mockImplementation(() => clock);
+        watchItem('/items/cheese');
+        await flushWatchlistWrites();
+        const before = stored();
+        unwatchItem('/items/cheese');
+        await flushWatchlistWrites();
+        const after = stored();
+
+        expect(after.entries).toEqual([]);
+        expect(fold().merge(before, after).entries).toEqual([]);
+        expect(fold().merge(after, before)).toEqual(after);
     });
 });
