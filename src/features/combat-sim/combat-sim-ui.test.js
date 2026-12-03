@@ -880,6 +880,7 @@ const {
     partyLintWarnings,
     runMatchesSimParty,
     resolveSimParty,
+    soloRunWarning,
     historyEntryPlayer,
     SOLO_VS_PARTY_MODE,
     soloVsPartySets,
@@ -8456,6 +8457,24 @@ function fakeEditor({
     };
 }
 
+describe('soloRunWarning', () => {
+    test('names the simulated player and how many were loaded', () => {
+        expect(soloRunWarning('Bob', 3)).toBe(
+            'Solo is on: only Bob was simulated, not the 3 loaded players. Untick Solo on Configure to simulate the party.'
+        );
+    });
+
+    test('nothing to warn about with one player loaded', () => {
+        expect(soloRunWarning('Bob', 1)).toBe('');
+        expect(soloRunWarning('Bob', 0)).toBe('');
+    });
+
+    test('escapes the name, which is drawn as HTML, and copes without one', () => {
+        expect(soloRunWarning('<b>x</b>', 2)).not.toContain('<b>');
+        expect(soloRunWarning('', 2)).toContain('only one player was simulated');
+    });
+});
+
 describe('resolveSimParty: what a run simulates once Solo enters the picture', () => {
     const editedDTOs = {
         player1: { hrid: 'player1' },
@@ -8649,6 +8668,25 @@ describe('the Solo checkbox end to end: Simulate and All Zones', () => {
 
         expect(mocks.simRunArgs.playerDTOs.map((p) => p.hrid).sort()).toEqual(['player1', 'player2']);
         expect(ui._simHistory.at(-1).partySize).toBe(2);
+    });
+
+    test('a Solo run out of a loaded party says so above the results, and the history entry keeps it', async () => {
+        selectZone();
+
+        await ui._onSimulate();
+
+        const results = ui.panel.querySelector('#mwi-csim-results').textContent;
+        expect(results).toContain('Solo is on: only player2 was simulated, not the 2 loaded players.');
+        expect(ui._simHistory.at(-1).partyWarnings[0]).toContain('Solo is on');
+    });
+
+    test('a full-party run carries no Solo warning', async () => {
+        mocks.editorSoloMode = false;
+        selectZone();
+
+        await ui._onSimulate();
+
+        expect(ui.panel.querySelector('#mwi-csim-results').textContent).not.toContain('Solo is on');
     });
 
     test('All Zones also narrows to the selected player', async () => {

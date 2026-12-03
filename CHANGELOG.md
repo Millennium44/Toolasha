@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Under Idle members on the guild Overview, a "This week" list shows how often each member was idle when a guild page loaded, as in "idle in 5 of 12 checks", with when they were last seen idle. The game only reports members' activity at load, so it counts snapshots, not hours.
 
+### Combat Sim warns when Solo leaves your party out
+
+Solo is a saved setting, so a box ticked once kept every later run solo, and a party zone read as a wipe. While it narrows a loaded party, Configure and the results now say who ran alone and how many players were left out.
+
 ### Lab sim Combat levels table drops its empty hours columns
 
 Level Time, Hours / attempt saved and the weapon-skill note are gone: a Labyrinth fight earns no combat experience in the sim, so they only ever showed dashes. Rows now score on attempts saved and win rate.

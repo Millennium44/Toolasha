@@ -1660,6 +1660,21 @@ export function gearFingerprint(playerDTOs) {
 }
 
 /**
+ * The results warning for a run Solo narrowed out of a loaded party.
+ * @param {string} [soloName] - The player who was simulated
+ * @param {number} loadedCount - Players loaded in the editor
+ * @returns {string} HTML for the warning line, or '' when nobody was left out
+ */
+export function soloRunWarning(soloName, loadedCount) {
+    if (!(loadedCount > 1)) return '';
+    const who = soloName ? escapeAttribute(soloName) : 'one player';
+    return (
+        `Solo is on: only ${who} was simulated, not the ${loadedCount} loaded players. ` +
+        'Untick Solo on Configure to simulate the party.'
+    );
+}
+
+/**
  * What a run should simulate, given the editor's loaded roster and its Solo
  * checkbox.
  *
@@ -8337,16 +8352,21 @@ class CombatSimUI {
         let missingMembers;
         let profileStatus;
         let editedDTOs;
+        // Solo narrowed a loaded party to one player: the results say so, or a
+        // party-only zone reads as a wipe the real party never has
+        let soloNote = '';
 
         this._runStarting = true;
         const startToken = ++this._runStartToken;
         try {
             editedDTOs = this._editor?.getEditedDTOs();
             if (editedDTOs) {
-                ({ playerDTOs, playerInfo, trueSelfHrid, selfHrid, missingMembers, profileStatus } = resolveSimParty(
-                    this._editor,
-                    editedDTOs
-                ));
+                let soloApplied;
+                ({ playerDTOs, playerInfo, trueSelfHrid, selfHrid, missingMembers, profileStatus, soloApplied } =
+                    resolveSimParty(this._editor, editedDTOs));
+                if (soloApplied) {
+                    soloNote = soloRunWarning(playerInfo[0]?.name, Object.keys(editedDTOs).length);
+                }
             } else {
                 const result = await buildAllPlayerDTOs();
                 playerDTOs = result.players;
@@ -8396,6 +8416,7 @@ class CombatSimUI {
         // Loadout lint: mistakes a party would want called out before reading
         // any of the numbers they distort
         this._lastPartyWarnings = [
+            ...(soloNote ? [soloNote] : []),
             ...partyLintWarnings(playerDTOs, playerInfo, gameData),
             ...neverFiringWarnings(playerDTOs, playerInfo, gameData),
         ];

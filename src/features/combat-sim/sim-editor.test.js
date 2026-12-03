@@ -444,6 +444,42 @@ describe('reset to party', () => {
     });
 });
 
+describe('the Solo note', () => {
+    const note = (el) => el.querySelector('[data-solo-note]');
+
+    test('saved on and a party loaded: names the selected player, whom Solo runs, and the count', () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el, soloMode: true });
+        editor.importPlayers([emptyDTO('x'), emptyDTO('y'), emptyDTO('z')], ['Ann', 'Ben', 'Cy']);
+        const selected = editor.getPlayerInfo().find((p) => p.hrid === editor.getActiveEditPlayer());
+
+        expect(note(el).textContent).toContain(`only ${selected.name} is simulated, not the 3 loaded players`);
+    });
+
+    test('ticking and unticking the real checkbox shows and drops it', () => {
+        const { el } = editorWithStrangers();
+        expect(note(el)).toBeNull();
+
+        const toggle = el.querySelector('#mwi-csim-solo-toggle');
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change'));
+        expect(note(el).textContent).toContain('not the 2 loaded players');
+
+        const toggleAgain = el.querySelector('#mwi-csim-solo-toggle');
+        toggleAgain.checked = false;
+        toggleAgain.dispatchEvent(new Event('change'));
+        expect(note(el)).toBeNull();
+    });
+
+    test('one player loaded: Solo has nothing to narrow, so no note', () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el, soloMode: true });
+        editor.importPlayers([emptyDTO('x')], ['Ann']);
+
+        expect(note(el)).toBeNull();
+    });
+});
+
 describe('a missing member whose profile opens', () => {
     const SELF = { characterID: 'me', characterName: 'Milkman' };
     const GHOST = { characterID: 'g1', characterName: 'Ghost' };
