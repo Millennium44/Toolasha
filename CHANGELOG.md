@@ -18,6 +18,10 @@ Moving more than two items out of a custom inventory tab, most of what it held, 
 
 The old shared guild trial record and the old single-record trade ledger, which Toolasha removes on load, no longer come back from your sync backup and ask for a reload every cycle. A device that no longer has the old ledger gets its fills as daily records instead.
 
+### Fewer reload prompts as old deletions expire
+
+Saved meter sessions, deleted history rows, saved parties and the party roster no longer ask you to reload after a sync when an old deletion on this device passes its age limit.
+
 ### Fewer reload prompts after a sync pull
 
 Alchemy sessions, combat loot, chest openings, production income, character status and the notice log now take a pulled copy in place, so a routine sync pull no longer asks you to reload for them. The consumables tracker stays on each device, since it only describes that device's current fight.
