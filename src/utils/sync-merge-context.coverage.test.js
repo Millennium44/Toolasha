@@ -799,13 +799,17 @@ describe('who asks for the context', () => {
         expect(own.every((options) => options.wantsContext !== true)).toBe(true);
     });
 
-    test("only the ledger's own pull takes a third parameter, and it reads that as the context", () => {
+    test('only the pulls that read the download take a third parameter, and it reads that as the context', () => {
         const pulls = registered().filter((options) => typeof options.pull === 'function');
 
         expect(pulls.length).toBeGreaterThan(5);
-        expect(pulls.filter((options) => paramsOf(options.pull).length > 2).map((options) => options.label)).toEqual([
+        const third = pulls.filter((options) => paramsOf(options.pull).length > 2);
+        expect(third.map((options) => options.label).sort()).toEqual([
+            'Dungeon run history',
+            'Dungeon runs removed',
             'Trade ledger fills (daily)',
         ]);
+        expect(third.every((options) => paramsOf(options.pull)[2].startsWith('context'))).toBe(true);
     });
 });
 

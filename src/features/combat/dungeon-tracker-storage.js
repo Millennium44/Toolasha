@@ -543,15 +543,44 @@ export function applyTombstones(runs, deleted) {
  * one because it may be carrying a run we deleted, the local one because it
  * may be carrying a run the peer deleted and we have not dropped yet.
  *
+ * The clear epoch is applied the same way, as every write already applies it:
+ * without it a copy uploaded before "delete all history" handed every cleared
+ * run back on each exchange, the load dropped them again, and a single device
+ * read its own earlier upload as news every cycle. The epoch is a fixed stamp,
+ * not this device's clock, so a copy already folded by it folds to itself.
+ *
  * @param {Array<Object>} local - This device's runs
  * @param {Array<Object>} incoming - The downloaded runs
  * @param {*} [deleted] - The tombstones, as this device knows them
+ * @param {number} [clearedAt] - The clear epoch, 0 for "never cleared"
  * @returns {Array<Object>} The union, newest first
  */
-export function mergeRunHistories(local, incoming, deleted) {
+export function mergeRunHistories(local, incoming, deleted, clearedAt = 0) {
     const tombstones = toTombstoneMap(deleted);
     const merged = mergeRuns(Array.isArray(local) ? local : [], Array.isArray(incoming) ? incoming : [], tombstones);
-    return applyTombstones(merged, tombstones);
+    return applyTombstones(applyClearEpoch(merged, clearedAt), tombstones);
+}
+
+/**
+ * Fold two tombstone sets for a sync exchange, by the rules every write applies.
+ *
+ * {@link mergeDeletedRuns} is the bare union; a write also drops the
+ * tombstones a clear has superseded ({@link pruneTombstones}). Without that,
+ * the copy this device uploaded before "delete all history" handed every
+ * pre-clear tombstone back on each exchange and the next write pruned it again.
+ *
+ * Tombstones for runs recorded again since their removal are deliberately not
+ * dropped here: the fold cannot tell this device's own earlier upload from a
+ * peer that saw the removal, and a tombstone someone still holds beats a
+ * re-observation of the same run (see the `_revived` note in the constructor).
+ *
+ * @param {*} local - This device's tombstones
+ * @param {*} incoming - The downloaded tombstones
+ * @param {number} [clearedAt] - The clear epoch, 0 for "never cleared"
+ * @returns {Array<{id: string, at: number|null}>} The folded set, sorted by identity
+ */
+export function mergeDeletedRunsForSync(local, incoming, clearedAt = 0) {
+    return pruneTombstones(mergeDeletedRuns(local, incoming), clearedAt);
 }
 
 /**
@@ -2100,6 +2129,20 @@ class DungeonTrackerStorage {
 
 const dungeonTrackerStorage = new DungeonTrackerStorage();
 
+/**
+ * The clear epoch a sync fold applies: this session's, or the download's when
+ * it is later. An upload has only the session's; a pull, and the "does the
+ * gist hold news" check that folds the same way, also see the epoch arriving
+ * beside the runs, so a page whose history was never loaded still drops the
+ * runs a clear forgot rather than reading them as news. A record from an
+ * older build with no epoch key reads as "never cleared".
+ * @param {{download?: Object<string, *>}} [context] - The pull's fold context
+ * @returns {number} Epoch milliseconds, 0 for "never cleared"
+ */
+function syncClearEpoch(context) {
+    return mergeClearEpochs(dungeonTrackerStorage.clearedAt(), context?.download?.[RUNS_CLEARED_KEY]);
+}
+
 /*
  * The run history is a growth-only record in a store the `everything` sync
  * scope carries, and until now it claimed no fold at all — so every pull wrote
@@ -2112,7 +2155,15 @@ const dungeonTrackerStorage = new DungeonTrackerStorage();
 registerSyncMerge({
     store: RUNS_STORE,
     key: RUNS_KEY,
-    merge: (local, incoming) => mergeRunHistories(local, incoming, dungeonTrackerStorage.deletedIdentities()),
+    merge: (local, incoming) =>
+        mergeRunHistories(
+            local,
+            incoming,
+            dungeonTrackerStorage.deletedIdentities(),
+            dungeonTrackerStorage.clearedAt()
+        ),
+    pull: (local, incoming, context) =>
+        mergeRunHistories(local, incoming, dungeonTrackerStorage.deletedIdentities(), syncClearEpoch(context)),
     label: 'Dungeon run history',
 });
 
@@ -2128,7 +2179,8 @@ registerSyncMerge({
 registerSyncMerge({
     store: RUNS_STORE,
     key: RUNS_DELETED_KEY,
-    merge: mergeDeletedRuns,
+    merge: (local, incoming) => mergeDeletedRunsForSync(local, incoming, dungeonTrackerStorage.clearedAt()),
+    pull: (local, incoming, context) => mergeDeletedRunsForSync(local, incoming, syncClearEpoch(context)),
     label: 'Dungeon runs removed',
 });
 
