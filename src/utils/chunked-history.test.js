@@ -1303,6 +1303,41 @@ describe('the deletion record is bounded', () => {
         expect(capped[`id-${MAX_TOMBSTONES}`]).toBeDefined();
     });
 
+    test('a fold of this device’s own earlier upload changes nothing, expired stones included', () => {
+        const now = Date.now();
+        const stone = (age, extra = {}) => ({ at: now - age, fp: 'f', bulk: false, ...extra });
+        const stored = {
+            a: stone(TOMBSTONE_MAX_AGE_MS + 5000),
+            b: stone(TOMBSTONE_MAX_AGE_MS + 9000, { bulk: true }),
+            c: stone(1000),
+            d: stone(2000, { rev: 3 }),
+        };
+        // A pull keeps this device's own as stored, whichever way the registered fold is handed them
+        expect(mergeTombstones(stored, structuredClone(stored))).toEqual(stored);
+        // Only the other side's expired stone is not news
+        expect(Object.keys(mergeTombstones({ c: stored.c }, stored)).sort()).toEqual(['c', 'd']);
+        // An upload ages both sides, so the gist's map sheds them
+        expect(Object.keys(mergeTombstones(stored, {}, now, { forUpload: true })).sort()).toEqual(['c', 'd']);
+    });
+
+    test('the registered deletions fold takes the upload context', async () => {
+        const { clearSyncMerges } = await import('./sync-merge-registry.js');
+        const now = Date.now();
+        const old = { at: now - TOMBSTONE_MAX_AGE_MS - 1, fp: 'f', bulk: false };
+        clearSyncMerges();
+        createChunkedHistory({
+            storeName: 'testStore',
+            prefix: 'ageRec',
+            legacyKey: (charId) => `legacy_${charId}`,
+            groupOf: (point) => timeChunkId(point?.t, 'month'),
+            compare: (a, b) => a.t - b.t,
+            label: 'AgeTest',
+        });
+        const registration = mergeForKey('testStore', 'ageRecTomb_c1');
+        expect(registration.merge({ a: old }, {})).toEqual({ a: old });
+        expect(registration.merge({ a: old }, {}, { forUpload: true })).toEqual({});
+    });
+
     test('the later deletion wins when both devices tombstoned the same entry', () => {
         const merged = mergeTombstones({ a: { at: 5, fp: 'x' } }, { a: { at: 9, fp: 'y' } }, 9);
         expect(merged.a).toEqual({ at: 9, fp: 'y', bulk: false });

@@ -40,6 +40,7 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const {
     MAX_FAVOURITES,
     MAX_RECENT,
@@ -414,7 +415,47 @@ describe('two devices’ indexes fold together', () => {
         expect(merged.at(-1)).toEqual({ deleted: { b: NOW - 1000 } });
 
         const later = NOW + DELETION_TTL_MS + 1;
-        expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later))).toEqual(['a', 'b']);
+        // A pull keeps this device's own marker as stored (its next index write ages it out)
+        expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later))).toEqual(['a']);
+        // The other side's expired marker is not news; an upload ages both sides
+        const theirs = [summary('b', 2), { deleted: { b: NOW - 1000 } }];
+        expect(ids(mergeHistoryIndex([summary('a', 3)], theirs, later))).toEqual(['a', 'b']);
+        expect(mergeHistoryIndex([summary('a', 3)], theirs, later).at(-1)).not.toHaveProperty('deleted');
+        expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later, { forUpload: true }))).toEqual(['a', 'b']);
+    });
+
+    describe('folding this device’s own earlier upload changes nothing', () => {
+        const registered = mergeForKey('combatExport', 'meterHistoryIndex_A_combat');
+        const day = 24 * 60 * 60 * 1000;
+        const own = (index) => registered.foldPull(index, structuredClone(index), {});
+
+        test('a marker past its age, still in the stored index until the next write', () => {
+            const stored = [
+                summary('a', 3),
+                summary('b', 2),
+                summary('c', 1),
+                { deleted: { old1: Date.now() - 100 * day, old2: Date.now() - 95 * day, fresh: Date.now() - day } },
+            ];
+            expect(own(stored)).toEqual(stored);
+            expect(registered.merge(stored, structuredClone(stored))).toEqual(stored);
+        });
+
+        test('more than the cap of recent sessions after an unstar, which does not trim', () => {
+            const stored = Array.from({ length: MAX_RECENT + 3 }, (_, i) => summary(`s${i}`, 100 - i));
+            expect(own(stored)).toEqual(stored);
+        });
+
+        test('a session only the other side has still folds in, and the cap then holds', () => {
+            const stored = Array.from({ length: MAX_RECENT + 3 }, (_, i) => summary(`s${i}`, 100 - i));
+            const merged = registered.foldPull(stored, [summary('new', 500)], {});
+            expect(ids(merged)).toHaveLength(MAX_RECENT);
+            expect(ids(merged)[0]).toBe('new');
+        });
+
+        test('a deletion the other side holds is still honored', () => {
+            const stored = [summary('a', 3), { deleted: { b: Date.now() - day } }];
+            expect(ids(registered.foldPull(stored, [summary('b', 2), summary('a', 3)], {}))).toEqual(['a']);
+        });
     });
 
     test('an older build’s bare index folds, and anything else is taken whole', () => {

@@ -754,8 +754,14 @@ describe('the enumeration is whole', () => {
 });
 
 describe('who asks for the context', () => {
-    /** Set apart so nobody widens it by accident: every fold that reads `forUpload` */
-    const ASKING = /^(.+ (records|legacy key)|Labyrinth room logs|Market listing log)$/;
+    /**
+     * Set apart so nobody widens it by accident: every fold that reads `forUpload`. The last group reads it for the
+     * clock rather than a device setting: a pull ages only the incoming side's expiring markers (ageing this
+     * device's own by the clock made a fold of its own upload read as a change), an upload ages both, so the gist's
+     * markers still expire.
+     */
+    const ASKING =
+        /^(.+ (records|legacy key|deletions)|Labyrinth room logs|Market listing log|Saved meter sessions|Combat Sim (saved parties|saved rosters|party finder roster))$/;
 
     test('a merge reads the context exactly when it asked for it', () => {
         const wrong = registered()

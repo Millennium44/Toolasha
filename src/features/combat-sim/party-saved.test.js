@@ -260,7 +260,30 @@ describe('sync fold', () => {
 
     test('old tombstones are forgotten', () => {
         const old = Date.now() - TOMBSTONE_MAX_AGE_MS - 1000;
-        expect(mergeSavedParties(record([], { 'sp-a': old }), record([])).removed).toEqual({});
+        // The incoming side's expired stone is not news; an upload ages this device's side too
+        expect(mergeSavedParties(record([]), record([], { 'sp-a': old })).removed).toEqual({});
+        expect(mergeSavedParties(record([], { 'sp-a': old }), record([]), { forUpload: true }).removed).toEqual({});
+    });
+
+    test('a pull of this device’s own earlier upload changes nothing, expired stones and notes included', () => {
+        const old = Date.now() - TOMBSTONE_MAX_AGE_MS - 1000;
+        // As a write leaves it (normalized), plus the stones that expired since
+        const stored = {
+            ...normalizeSavedParties(
+                record([party('sp-a', 'A', 30), party('sp-b', 'B', 20), party('sp-c', 'C', 10)], {}, 50)
+            ),
+            removed: { 'sp-x': old, 'sp-y': old - 9000, 'sp-z': Date.now() - 1000 },
+            capped: { 'sp-q': { name: 'Q', at: old }, 'sp-r': { name: 'R', at: Date.now() - 1000 } },
+        };
+        const registration = mergeForKey('settings', SAVED_PARTIES_KEY);
+        expect(registration.foldPull(stored, structuredClone(stored), {})).toEqual(stored);
+        expect(registration.merge(stored, structuredClone(stored))).toEqual(stored);
+    });
+
+    test('a party deleted on the other side is still dropped while its stone is fresh', () => {
+        const local = record([party('sp-a', 'A', 10), party('sp-b', 'B', 10)]);
+        const theirs = record([], { 'sp-a': Date.now() - 1000 });
+        expect(mergeSavedParties(local, theirs).parties.map((p) => p.id)).toEqual(['sp-b']);
     });
 
     test('two full devices keep the same most recent ones, and the evicted are named', () => {

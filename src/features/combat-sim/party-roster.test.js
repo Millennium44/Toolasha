@@ -276,8 +276,36 @@ describe('sync: merged per teammate, deletions remembered', () => {
 
     test(`tombstones older than ${TOMBSTONE_MAX_AGE_MS / 86400000} days are forgotten`, () => {
         const old = NOW - TOMBSTONE_MAX_AGE_MS - 1000;
-        const merged = merge({ savedAt: 1, entries: [], removed: { a: old, b: NOW } }, { savedAt: 1, entries: [] });
+        // The incoming side's expired stone is not news; an upload ages this device's side too
+        const merged = merge({ savedAt: 1, entries: [] }, { savedAt: 1, entries: [], removed: { a: old, b: NOW } });
         expect(Object.keys(merged.removed)).toEqual(['b']);
+        const stored = { savedAt: 1, entries: [], removed: { a: old, b: NOW } };
+        const upload = mergeForKey('settings', PARTY_ROSTER_KEY).merge(
+            stored,
+            { savedAt: 1, entries: [] },
+            { forUpload: true }
+        );
+        expect(Object.keys(upload.removed)).toEqual(['b']);
+    });
+
+    test('a pull of this device’s own earlier upload changes nothing, expired stones included', () => {
+        const old = NOW - TOMBSTONE_MAX_AGE_MS - 1000;
+        const stored = {
+            ...normalizeRoster({
+                savedAt: NOW,
+                entries: [e('a', 'Ann', NOW), e('b', 'Bob', NOW - 5), e('c', 'Cy', NOW - 9)],
+            }),
+            removed: { x: old, y: old - 5000, z: NOW - 1000 },
+        };
+        const registration = mergeForKey('settings', PARTY_ROSTER_KEY);
+        expect(registration.foldPull(stored, structuredClone(stored), {})).toEqual(stored);
+        expect(registration.merge(stored, structuredClone(stored))).toEqual(stored);
+    });
+
+    test('a teammate deleted on the other side is still dropped while its stone is fresh', () => {
+        const local = { savedAt: NOW, entries: [e('a', 'Ann', NOW - 100), e('b', 'Bob', NOW - 100)], removed: {} };
+        const incoming = { savedAt: NOW, entries: [], removed: { a: NOW - 50 } };
+        expect(merge(local, incoming).entries.map((x) => x.id)).toEqual(['b']);
     });
 
     test('the cap applies to the teammates left, not to the deleted ones', () => {

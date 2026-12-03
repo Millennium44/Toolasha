@@ -332,7 +332,29 @@ describe('sync', () => {
         const renamed = { parties: [{ id: 'sr-a', name: 'New', members: five(), updatedAt: 20 }] };
         expect(mergeSavedRosters(renamed, old).parties[0].name).toBe('New');
         const ancient = { parties: [], removed: { 'sr-z': Date.now() - TOMBSTONE_MAX_AGE_MS - 1000 } };
-        expect(mergeSavedRosters(ancient, { parties: [] }).removed).toEqual({});
+        // The incoming side's expired stone is not news; an upload ages this device's side too
+        expect(mergeSavedRosters({ parties: [] }, ancient).removed).toEqual({});
+        expect(mergeSavedRosters(ancient, { parties: [] }, { forUpload: true }).removed).toEqual({});
+    });
+
+    test('a pull of this device’s own earlier upload changes nothing, expired stones included', () => {
+        const old = Date.now() - TOMBSTONE_MAX_AGE_MS - 1000;
+        const stored = {
+            ...normalizeSavedRosters({
+                savedAt: 5,
+                parties: ['a', 'b', 'c'].map((id, i) => ({
+                    id: `sr-${id}`,
+                    name: id,
+                    members: five(),
+                    addedAt: 1,
+                    updatedAt: 30 - i,
+                })),
+            }),
+            removed: { 'sr-x': old, 'sr-y': old - 9000, 'sr-z': Date.now() - 1000 },
+            capped: { 'sr-q': { name: 'Q', at: old }, 'sr-r': { name: 'R', at: Date.now() - 1000 } },
+        };
+        const registration = mergeForKey('settings', SAVED_ROSTERS_KEY);
+        expect(registration.foldPull(stored, structuredClone(stored), {})).toEqual(stored);
     });
 });
 

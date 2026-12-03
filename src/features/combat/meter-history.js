@@ -248,17 +248,24 @@ function foldStamped(held, incoming, field, stampField, legacy) {
  * @param {*} local - One side's index
  * @param {*} incoming - The other's; it wins what the fold cannot combine
  * @param {number} [now] - Epoch ms, for ageing markers
+ * @param {{forUpload?: boolean}} [context] - `forUpload`: the fold builds the gist's copy, so both sides' markers age
  * @returns {*} The folded index
  */
-export function mergeHistoryIndex(local, incoming, now = Date.now()) {
+export function mergeHistoryIndex(local, incoming, now = Date.now(), { forUpload = false } = {}) {
     const mine = splitIndex(local);
     const theirs = splitIndex(incoming);
     if (!mine) return incoming;
     if (!theirs) return local;
 
-    const deleted = { ...mine.deleted };
-    for (const [id, at] of Object.entries(theirs.deleted)) deleted[id] = Math.max(deleted[id] ?? 0, at);
-    const markers = freshDeletions(deleted, now);
+    // A pull keeps this device's own markers as stored: they age out when its own index is written
+    // ({@link writeIndex}), and ageing them here by the clock made a fold of its own earlier upload read as
+    // a change. Only the other side's are judged by the clock; an expired one is not news. An upload ages
+    // both sides, so the gist's markers still expire and the shared record cannot grow without bound.
+    const deleted = { ...(forUpload ? freshDeletions(mine.deleted, now) : mine.deleted) };
+    for (const [id, at] of Object.entries(freshDeletions(theirs.deleted, now))) {
+        deleted[id] = Math.max(deleted[id] ?? 0, at);
+    }
+    const markers = deleted;
 
     const byId = new Map();
     for (const summary of mine.summaries) byId.set(summary.id, summary);
@@ -284,13 +291,18 @@ export function mergeHistoryIndex(local, incoming, now = Date.now()) {
         .sort(
             (a, b) => (Number(b.endedAt) || 0) - (Number(a.endedAt) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
         );
-    return joinIndex(trimIndex(listed).kept, markers);
+    // The cap is the owner's own ({@link saveHistoryEntry}); a fold that took nothing from the other side leaves
+    // this device's list as it is, since a star removed since the last save leaves more than the cap held
+    // until the next save trims (see {@link setFavourite})
+    const tookNew = theirs.summaries.some((summary) => !mine.summaries.some((held) => held.id === summary.id));
+    return joinIndex(tookNew ? trimIndex(listed).kept : listed, markers);
 }
 
 registerSyncMerge({
     store: HISTORY_STORE,
     prefix: 'meterHistoryIndex_',
-    merge: (local, incoming) => mergeHistoryIndex(local, incoming),
+    merge: (local, incoming, context) => mergeHistoryIndex(local, incoming, Date.now(), context),
+    wantsContext: true,
     label: 'Saved meter sessions',
 });
 
