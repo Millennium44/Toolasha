@@ -55,6 +55,13 @@ button[${ATTR}]::after {
     opacity: 0.6;
     pointer-events: none;
 }
+@media (pointer: coarse) {
+    button[${ATTR}]::after {
+        font-size: 0.75rem;
+        font-weight: 600;
+        opacity: 0.9;
+    }
+}
 `;
 
 /**
