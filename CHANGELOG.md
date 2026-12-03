@@ -10,6 +10,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The fork's name in your script manager, on GreasyFork and across its panels and notices is now Toollennium (Toolasha fork). Your settings, saved data and sync carry over untouched, and the script keeps updating in place.
 
+### Scroll Planner top-up counts follow a scroll you open by hand
+
+In "top up to (hours)" mode, rows still following N recount when a buff starts or ends while the planner is open; a row you typed a number into keeps it.
+
+### Missing-materials tab cost follows prices and pricing mode
+
+The `Missing: N · cost` figure on marketplace material tabs now updates when you change pricing mode or prices arrive, and a Lab plan's tabs keep their cost and +N after a purchase.
+
+### Party tab notice count is easier to read on a phone
+
+The `·N` notice count under Party is larger and brighter on touch screens.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills

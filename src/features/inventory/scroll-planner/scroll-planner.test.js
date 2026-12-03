@@ -1232,6 +1232,36 @@ describe('ScrollPlanner', () => {
             expect(mocks.listeners.personal_buffs_updated).toBeUndefined();
         });
 
+        test('top up: a scroll opened by hand recounts rows following N, not rows set by hand', () => {
+            setUnit('topup');
+            setN('2');
+            nameOf(DAMAGE).click();
+            nameOf(GATHERING).click();
+            expect(qtyOf(DAMAGE)).toBe('4');
+            expect(qtyOf(GATHERING)).toBe('2');
+            typeQty(GATHERING, '3'); // set by hand: stops following N
+
+            mocks.characterData = {
+                characterBuffs: [
+                    buff('/personal_buff_types/damage', '2026-12-03T17:30:00.000Z'),
+                    buff('/personal_buff_types/gathering', '2026-12-03T18:00:00.000Z'),
+                ],
+            };
+            mocks.listeners.personal_buffs_updated();
+
+            expect(qtyOf(DAMAGE)).toBe('3'); // 90 min left to cover, 30 min each
+            expect(qtyOf(GATHERING)).toBe('3');
+        });
+
+        test('scrolls and hours modes keep their counts when a buff changes', () => {
+            setUnit('hours');
+            setN('2');
+            nameOf(DAMAGE).click();
+            mocks.characterData = { characterBuffs: [buff('/personal_buff_types/damage', '2026-12-03T17:30:00.000Z')] };
+            mocks.listeners.personal_buffs_updated();
+            expect(qtyOf(DAMAGE)).toBe('4');
+        });
+
         test('the unit is remembered; an older build or plan without it means scrolls', async () => {
             setUnit('topup');
             await Promise.resolve();
