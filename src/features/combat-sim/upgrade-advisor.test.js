@@ -9080,6 +9080,8 @@ describe('naming every piece a forced gear row replaces across fights', () => {
         expect(widened.description).toBe('Chimerical Quiver +5 / Enchanted Cloak +5 → Sinister Cape ★ +7');
         // Each named piece once, so the label can draw its icon
         expect(widened.replacedHrids).toEqual(['/items/chimerical_quiver', '/items/enchanted_cloak']);
+        // And each loadout's set once, for the label's one-per-line list
+        expect(widened.replacedSets).toEqual(['Chimerical Quiver +5', 'Enchanted Cloak +5']);
     });
 
     test('the key does not change, so pins and exclusions filed under it still match', () => {

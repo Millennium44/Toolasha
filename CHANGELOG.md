@@ -6,9 +6,9 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Lab sim icons for every piece a gear row replaces
+### Lab sim gear rows list each loadout's pieces on their own line
 
-A forced gear row that replaces different pieces in different loadouts now shows an icon beside every piece it names, not only the first loadout's.
+A forced gear row that replaces different pieces in different loadouts now names the upgrade first and lists what it replaces one loadout per line, with an icon beside every piece, instead of one long line joined by slashes.
 
 ### Missing-materials tabs show what the shortfall costs
 

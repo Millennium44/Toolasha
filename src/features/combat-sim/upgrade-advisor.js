@@ -10051,14 +10051,15 @@ function pooledSwapCandidate(candidate, gameData) {
  * cloak in the magic ones) and the generated description names only the first loadout's piece. Where the
  * fights the row reaches replace more than one distinct piece, the description names each, joined by " / ".
  * The identity the row was keyed by is kept as `keyDescription` so the widened text never changes its key, and
- * the replaced pieces' ids come back as `replacedHrids` so the label can draw an icon beside each name.
+ * each loadout's set and the replaced pieces' ids come back as `replacedSets` and `replacedHrids`, so the label
+ * can list one set per line with an icon beside each name.
  *
  * @param {Object} candidate - A pooled candidate
  * @param {Array<boolean>} appliesTo - Per fight, whether the row is about it
  * @param {Array<Object>} fights - The run's fights, each with a `dto`
  * @param {Object} gameData - For item names
- * @returns {{description: string, keyDescription: string, replacedHrids: Array<string>}|{}} Fields to merge
- *   into the row, or none
+ * @returns {{description: string, keyDescription: string, replacedSets: Array<string>,
+ *   replacedHrids: Array<string>}|{}} Fields to merge into the row, or none
  */
 export function widenReplacedDescription(candidate, appliesTo, fights, gameData) {
     if (!candidate?.labArmor || typeof candidate.description !== 'string') return {};
@@ -10078,7 +10079,8 @@ export function widenReplacedDescription(candidate, appliesTo, fights, gameData)
     return {
         description: `${names.join(' / ')}${candidate.description.slice(arrow)}`,
         keyDescription: candidate.keyDescription ?? candidate.description,
-        // Display only: the icons for the pieces other fights' loadouts would take off
+        // Display only: each loadout's replaced set, drawn one per line, and the icons for their pieces
+        replacedSets: names,
         replacedHrids: hrids,
     };
 }

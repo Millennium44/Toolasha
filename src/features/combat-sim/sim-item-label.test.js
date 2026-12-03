@@ -85,12 +85,17 @@ describe('upgrade descriptions', () => {
         expect(candidate).toEqual(original);
     });
 
-    test('a row widened across loadouts draws an icon beside every piece it replaces', () => {
+    test('a row widened across loadouts lists one set per line with an icon beside every piece', () => {
         // The shape widenReplacedDescription leaves: the first loadout's pieces in removedItems, every
-        // loadout's in replacedHrids, and a description naming each loadout's set joined by " / "
+        // loadout's in replacedHrids and replacedSets, and a description joining the sets by " / "
         const host = render(
             simCandidateLabelHtml(
                 {
+                    replacedSets: [
+                        'Tunic +7 + Plate Legs ★ +10',
+                        'Robe Top +7 + Plate Legs ★ +10',
+                        'Robe Top +7 + Robe Bottoms +7',
+                    ],
                     type: 'cross_slot',
                     labArmor: true,
                     currentHrid: '/items/robe_top',
@@ -124,15 +129,35 @@ describe('upgrade descriptions', () => {
             )
         );
         expect(ids(host)).toEqual([
+            '/items/plate_body',
+            '/items/plate_legs',
             '/items/tunic',
             '/items/plate_legs_refined',
             '/items/robe_top',
             '/items/plate_legs_refined',
             '/items/robe_top',
             '/items/robe_bottoms',
-            '/items/plate_body',
-            '/items/plate_legs',
         ]);
+        const block = host.querySelector('[data-sim-replaced-sets]');
+        expect(host.textContent.startsWith('Plate Body +7 + Plate Legs +7')).toBe(true);
+        expect([...block.children].map((line) => line.textContent)).toEqual([
+            '· Tunic +7 + Plate Legs ★ +10',
+            '· Robe Top +7 + Plate Legs ★ +10',
+            '· Robe Top +7 + Robe Bottoms +7',
+        ]);
+        expect(host.textContent).not.toContain(' / ');
+    });
+
+    test('a set name never becomes markup', () => {
+        const host = render(
+            simCandidateLabelHtml({
+                upgradeHrid: '/items/sword',
+                replacedSets: ['<img src=x onerror=alert(1)>', 'Shield'],
+                description: '<img src=x onerror=alert(1)> / Shield → Sword',
+            })
+        );
+        expect(host.querySelector('img')).toBeNull();
+        expect(host.querySelector('[data-sim-replaced-sets]').textContent).toContain('<img src=x');
     });
 
     test('same-named items on opposite sides retain their identities', () => {

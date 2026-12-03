@@ -1,5 +1,6 @@
 /** Item and upgrade labels shared by the Lab and Combat simulators. Rendering only: stored names stay plain text. */
 import dataManager from '../../core/data-manager.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
 import { simEntityIconHtml, simSkillHrid, simScrollItemHrid } from './sim-entity-label.js';
 
 const ITEM_HRID = /^\/items\/[a-zA-Z0-9_]+$/;
@@ -102,5 +103,18 @@ export function simCandidateLabelHtml(candidate, itemDetailMap) {
     if (candidate?.abilityOrder) return decorate(description, candidate.order || []);
     const arrow = description.indexOf('→');
     if (arrow < 0) return decorate(description, [...from, ...to]);
+    // A row that replaces a different set in each loadout: the upgrade first, then one set per line,
+    // which reads far better than one long line of sets joined by " / "
+    const sets = Array.isArray(candidate?.replacedSets) ? candidate.replacedSets.filter(Boolean) : [];
+    if (sets.length > 1) {
+        const lines = sets
+            .map((set) => `<span style="display:block; padding-left:8px;">· ${decorate(String(set), from)}</span>`)
+            .join('');
+        return (
+            decorate(description.slice(arrow + 1).trim(), to) +
+            `<span data-sim-replaced-sets style="display:block; font-size:11px; color:${GAME_COLORS.textDim};">` +
+            `replaces, by loadout:${lines}</span>`
+        );
+    }
     return decorate(description.slice(0, arrow), from) + '→' + decorate(description.slice(arrow + 1), to);
 }
