@@ -45,7 +45,18 @@ vi.mock('../../../core/config.js', () => ({ default: { getSetting: (key) => mock
 vi.mock('../../../core/dom-observer.js', () => ({ default: { onClass: mocks.onClass } }));
 vi.mock('../../../core/storage.js', () => ({
     default: {
-        getJSON: vi.fn(async (key, _store, fallback) => (mocks.store.has(key) ? mocks.store.get(key) : fallback)),
+        get: vi.fn(async (key, _store, fallback) => (mocks.store.has(key) ? mocks.store.get(key) : fallback)),
+        // As the real getJSON: a stored string is parsed as JSON, and one that is not JSON gives the fallback
+        getJSON: vi.fn(async (key, _store, fallback) => {
+            if (!mocks.store.has(key)) return fallback;
+            const raw = mocks.store.get(key);
+            if (typeof raw !== 'string') return raw;
+            try {
+                return JSON.parse(raw);
+            } catch {
+                return fallback;
+            }
+        }),
         setJSON: vi.fn(async (key, value) => {
             if (mocks.saveGate) await mocks.saveGate;
             mocks.writes.push(['set', key, mocks.characterId]);

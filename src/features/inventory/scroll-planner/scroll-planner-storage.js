@@ -55,7 +55,16 @@ export const QUICK_UNIT_KEY = 'scrollPlanner_quickUnit';
  * @returns {Promise<string>} The saved quick-fill unit; 'scrolls' when none or unknown
  */
 export async function loadQuickUnit() {
-    const raw = await storage.getJSON(QUICK_UNIT_KEY, STORE_NAME, null);
+    // Stored as a bare string (setJSON keeps a string as is), which getJSON would try to parse and reject;
+    // a JSON-quoted copy is accepted too
+    let raw = await storage.get(QUICK_UNIT_KEY, STORE_NAME, null);
+    if (typeof raw === 'string' && raw.startsWith('"')) {
+        try {
+            raw = JSON.parse(raw);
+        } catch {
+            raw = null;
+        }
+    }
     return QUICK_UNITS.includes(raw) ? raw : 'scrolls';
 }
 
