@@ -199,6 +199,8 @@ import {
     emptyRecord,
     guildTrialsStorageKey,
     loadTrialRecord,
+    loadTrialClearedAt,
+    applyTrialClear,
     loadWorkBases,
     mergeTrialRecords,
     purgeLegacyTrialRecord,
@@ -3565,6 +3567,18 @@ class GuildTrials {
             }
             // An unreadable copy keeps what is held; the next save re-reads it anyway
             if (stored === null) return;
+            // Another device's clear arrives as a stamp on the stored key: what memory holds from before it goes
+            // too, or the union below would bring it back. The stamp itself is never put on memory
+            const clearedAt = await loadTrialClearedAt(guildName, characterId);
+            if (
+                this._lifetime !== lifetime ||
+                this.guildName !== guildName ||
+                this.characterId !== characterId ||
+                !this.record
+            ) {
+                return;
+            }
+            if (clearedAt > 0) this.record = applyTrialClear(this.record, clearedAt);
             this._adoptStored(stored);
             const root = findTrialsRoot();
             if (root?.isConnected) this._render(root);

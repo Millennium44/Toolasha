@@ -2301,18 +2301,21 @@ export function trialClearedAt(record) {
 function dropClearedBy(record, at) {
     if (!record || !(at > 0)) return record;
     const tiles = dropClearedTiles(record.tiles, at);
+    // An archive is judged by its newest observation, not by when it was filed: a later payload folds newer
+    // statements into an earlier archive, and one filed after the clear can hold only cleared tiles
     const keepCycle = (cycle) => {
-        if (Number.isFinite(cycle?.archivedAt) && cycle.archivedAt <= at) return null;
-        // Archived after the clear is not recorded after it: a tab holding pre-clear tiles archives them late
+        const early = Number.isFinite(cycle?.archivedAt) && cycle.archivedAt <= at;
         const held = cycle?.tiles && typeof cycle.tiles === 'object' ? cycle.tiles : null;
-        if (!held) return cycle;
+        if (!held) return early ? null : cycle;
         const kept = dropClearedTiles(held, at);
-        return Object.keys(held).length && !Object.keys(kept).length ? null : { ...cycle, tiles: kept };
+        if (Object.keys(held).length && !Object.keys(kept).length) return null;
+        const newer = Object.values(kept).some((tile) => tileStamps(tile).some((stamp) => stamp > at));
+        return early && !newer ? null : { ...cycle, tiles: kept };
     };
     const keepResult = (result) => {
-        if (Number.isFinite(result?.archivedAt) && result.archivedAt <= at) return false;
         const stamps = [result?.serverTierAt, result?.endProgressAt].filter(Number.isFinite);
-        return !stamps.length || stamps.some((stamp) => stamp > at);
+        if (stamps.length) return stamps.some((stamp) => stamp > at);
+        return !(Number.isFinite(result?.archivedAt) && result.archivedAt <= at);
     };
     return {
         ...record,
@@ -2320,6 +2323,32 @@ function dropClearedBy(record, at) {
         history: Array.isArray(record.history) ? record.history.map(keepCycle).filter(Boolean) : record.history,
         trialResults: Array.isArray(record.trialResults) ? record.trialResults.filter(keepResult) : record.trialResults,
     };
+}
+
+/**
+ * A record without what a clear at `at` removed, for a record held in memory.
+ * @param {Object|null} record - A trial record
+ * @param {number} at - The clear epoch, client ms; 0 returns the record as it is
+ * @returns {Object|null} The record, filtered
+ */
+export function applyTrialClear(record, at) {
+    return dropClearedBy(record, at);
+}
+
+/**
+ * The clear epoch stored on a key, for a caller that holds a record in memory and must filter it.
+ * @param {string|null} guildName - Guild name
+ * @param {string|number|null} [characterId] - The viewing character, for the fallback key
+ * @returns {Promise<number>} Client ms, 0 for none or an unreadable key
+ */
+export async function loadTrialClearedAt(guildName, characterId = null) {
+    try {
+        const probe = await storage.tryGet(guildTrialsStorageKey(guildName, characterId), STORE_NAME);
+        return probe?.found ? trialClearedAt(probe.value) : 0;
+    } catch (error) {
+        console.error('[GuildTrialsStore] Failed to read the clear epoch:', error);
+        return 0;
+    }
 }
 
 /**

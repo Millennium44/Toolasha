@@ -994,6 +994,42 @@ describe('a clear survives a sync pull', () => {
         expect(kept).toEqual(['brewing']);
     });
 
+    test('an archive filed before the clear that gained a later statement survives, with its result', () => {
+        const stub = { ...record([]), tiles: {}, weekStart: null, clearedAt: CLEAR_AT };
+        const laterAt = CLEAR_AT + 30_000;
+        const cycle = {
+            archivedAt: CLEAR_AT - 60_000,
+            reason: 'x',
+            weekStart: thisWeek,
+            tiles: {
+                'skilling::a': {
+                    name: 'A',
+                    kind: 'skilling',
+                    tier: 1,
+                    samples: [sample(thisWeek + 1)],
+                    serverTierAt: laterAt,
+                },
+            },
+        };
+        const result = {
+            weekStart: thisWeek,
+            cycleFrom: null,
+            archivedAt: CLEAR_AT - 60_000,
+            trial: 'alchemy',
+            kind: 'skilling',
+            name: 'Alchemy',
+            cardTier: 3,
+            serverTier: 3,
+            serverTierAt: laterAt,
+        };
+        const folded = mergeTrialRecords(stub, record([], 'Milky Way', { history: [cycle], trialResults: [result] }));
+
+        expect(folded.history).toHaveLength(1);
+        expect(folded.history[0].tiles['skilling::a'].samples).toEqual([]);
+        expect(folded.history[0].tiles['skilling::a'].serverTierAt).toBe(laterAt);
+        expect(folded.trialResults.map((r) => r.trial)).toContain('alchemy');
+    });
+
     test('a stub stays cleared across a week roll', async () => {
         game.store[KEY] = record([thisWeek + 1]);
         await clearTrialStorage(CLEAR_NOW);
