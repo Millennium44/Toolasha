@@ -13414,3 +13414,38 @@ describe('three rows that buy the same piece at different quotes', () => {
         expect(planSpend([row(200), row(100), row(200)])).toBe(200);
     });
 });
+
+describe('a refine of the only plain copy another row wears for free', () => {
+    const LEGS = '/items/anchorbound_plate_legs';
+    const wear = {
+        costDetail: {
+            ladder: { itemHrid: LEGS, fromLevel: 7, toLevel: 7, alreadyHeld: true, copiesAtLevel: 1, isSelf: true },
+        },
+    };
+    const refine = {
+        costDetail: {
+            ladder: {
+                fromLevel: 7,
+                toLevel: 7,
+                fresh: false,
+                alreadyHeld: false,
+                fromEquipped: false,
+                isSelf: true,
+                refine: { baseHrid: LEGS, materialCost: 100 },
+            },
+        },
+    };
+
+    test('cannot both be taken: the refine uses the copy up', async () => {
+        const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+        expect(heldCopyUses(refine)).toEqual([{ key: `${LEGS}@7`, mode: 'consumes', fromEquipped: false }]);
+        expect(copyLedgerClash([...heldCopyUses(wear), ...heldCopyUses(refine)])).not.toBeNull();
+    });
+
+    test('a mirror refine builds its own copies and files no held use', async () => {
+        const { heldCopyUses } = await import('./upgrade-advisor.js');
+        const mirror = structuredClone(refine);
+        mirror.costDetail.ladder.refine.mirror = { mirrorCount: 1 };
+        expect(heldCopyUses(mirror)).toBeNull();
+    });
+});

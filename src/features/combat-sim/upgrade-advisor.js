@@ -9347,6 +9347,12 @@ export function planSpend(rows) {
  * @returns {Object|null}
  */
 function copyUseOfLadder(ladder) {
+    // A refine of a held plain copy uses that copy up (the mirror route builds its own copies, filed elsewhere)
+    const refine = ladder?.refine;
+    if (refine?.baseHrid && !refine.mirror && !ladder.itemHrid && ladder.isSelf !== false && !ladder.fresh) {
+        const level = Math.max(0, Math.floor(Number(ladder.fromLevel) || 0));
+        return { key: `${refine.baseHrid}@${level}`, mode: 'consumes', fromEquipped: Boolean(ladder.fromEquipped) };
+    }
     if (!ladder?.itemHrid || ladder.isSelf === false || ladder.fresh) return null;
     const key = `${ladder.itemHrid}@${Math.max(0, Math.floor(Number(ladder.fromLevel) || 0))}`;
     if (!ladder.alreadyHeld) return { key, mode: 'consumes', fromEquipped: Boolean(ladder.fromEquipped) };
