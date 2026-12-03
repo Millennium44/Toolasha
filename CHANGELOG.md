@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Missing-materials tabs show what the shortfall costs
+
+Each missing-materials tab now adds what the missing amount costs to buy, as in `Missing: 89 · 1.3M`, at your pricing mode's buy price and the line's enhancement level. Unpriced items, Iron Cow characters and lines you already have enough of show no cost; `~` marks an estimate.
+
+### Upgrade advisor shops a craft from a base you hold
+
+A craft that uses a copy you already hold at the recipe's level (a spare +10 to refine, say) now hooks up to the advisor's Missing Mats shopping instead of reading "cannot follow yet". A held copy that still needs enhancing says so plainly.
+
 ### Fewer reload prompts after a sync pull
 
 Alchemy sessions, combat loot, chest openings, production income, character status and the notice log now take a pulled copy in place, so a routine sync pull no longer asks you to reload for them. The consumables tracker stays on each device, since it only describes that device's current fight.
