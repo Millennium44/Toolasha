@@ -69,6 +69,7 @@ import {
     untaxedContainerValue,
 } from '../../utils/self-use-alchemy.js';
 import { maximizeChainRatio } from '../../utils/decompose-chain-value.js';
+import { getScrollBuffSeconds } from '../../utils/scroll-buff.js';
 import selfUseWanted, {
     KEEP_SECTION_CLASS,
     MARK_MEANING_SETTING,
@@ -2087,12 +2088,7 @@ class TooltipPrices {
      * @returns {number|null} Seconds, or null when the table has no duration for it
      */
     getScrollBuffSeconds(itemHrid) {
-        const buffTypeHrid = dataManager.getItemDetails(itemHrid)?.scrollDetail?.personalBuffTypeHrid;
-        if (!buffTypeHrid) return null;
-        const map = dataManager.getInitClientData()?.personalBuffTypeDetailMap;
-        const detail = map?.[buffTypeHrid] ?? Object.values(map || {}).find((d) => d?.buff?.typeHrid === buffTypeHrid);
-        const ns = Number(detail?.buff?.duration);
-        return Number.isFinite(ns) && ns > 0 ? ns / 1e9 : null;
+        return getScrollBuffSeconds(itemHrid);
     }
 
     /**

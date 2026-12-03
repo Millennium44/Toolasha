@@ -20,7 +20,8 @@ import { MARKET_MOBILE_QUERY } from '../../market/market-mobile-layout.js';
 import { createCleanupRegistry } from '../../../utils/cleanup-registry.js';
 import { getIconHref, getItemHridFromIconHref, getItemHridFromName } from '../../../utils/game-lookups.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
-import { skillIcon, spriteIcon } from '../../../utils/overlay-format.js';
+import { shortDuration, skillIcon, spriteIcon } from '../../../utils/overlay-format.js';
+import { getScrollBuffRemainingSeconds, getScrollBuffSeconds } from '../../../utils/scroll-buff.js';
 import { setReactInputValue } from '../../../utils/react-input.js';
 import { setScrollRunActive } from './scroll-planner-state.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../../utils/game-look.js';
@@ -37,7 +38,16 @@ import {
     normalizeSteps,
     observeInventory,
 } from './scroll-planner-logic.js';
-import { clearRun, loadLastPlan, loadRun, saveLastPlan, saveRun } from './scroll-planner-storage.js';
+import {
+    clearRun,
+    loadLastPlan,
+    loadQuickUnit,
+    loadRun,
+    QUICK_UNITS,
+    saveLastPlan,
+    saveQuickUnit,
+    saveRun,
+} from './scroll-planner-storage.js';
 
 const OBSERVER_NAME = 'ScrollPlanner_menu';
 const BUTTON_CLASS = 'toolasha-scroll-planner-btn';
@@ -68,7 +78,7 @@ const CSS_FONT = 'font-family: inherit; font-size: 13px;';
 const NAME_COLUMN = '172px';
 const SKILLS_COLUMN = '150px';
 function rowColumns(withSkills) {
-    return [NAME_COLUMN, withSkills ? SKILLS_COLUMN : null, '84px', '64px', 'auto'].filter(Boolean).join(' ');
+    return [NAME_COLUMN, withSkills ? SKILLS_COLUMN : null, '84px', '64px', '72px', 'auto'].filter(Boolean).join(' ');
 }
 
 /**
@@ -84,7 +94,7 @@ const NARROW_CSS = `
     .${MODAL_CONTENT_CLASS} { padding: 12px !important; box-sizing: border-box; }
     .${MODAL_CONTENT_CLASS} .toolasha-scroll-planner-quickfill { flex-wrap: wrap; }
     .${MODAL_CONTENT_CLASS} .toolasha-scroll-planner-row {
-        grid-template-columns: minmax(0, 1fr) auto auto auto !important;
+        grid-template-columns: minmax(0, 1fr) auto auto auto auto !important;
         row-gap: 2px;
     }
     .${MODAL_CONTENT_CLASS} .toolasha-scroll-planner-row-skills {
@@ -136,13 +146,18 @@ class ScrollPlanner {
         this.registry = createCleanupRegistry();
         this.unregisterMenu = null;
         this.onItemsUpdated = null;
+        this.onBuffsUpdated = null;
         this.modal = null;
         this.bar = null;
         this.draft = {};
         // Quick fill: the N a clicked row name sets, and the rows set that way (they follow N)
         this.quickFill = null;
+        // What N counts: 'scrolls'; 'hours' (a duration each row gets enough scrolls to cover); or
+        // 'topup' (hours to reach, counting what is already running)
+        this.quickUnit = 'scrolls';
         this.quickSelected = new Set();
         this.rowControls = new Map();
+        this.rowOwned = new Map();
         this.skillButtons = new Map();
         this.scrollSkills = new Map();
         this.run = null; // { startedAt, steps, shortfalls }
@@ -165,6 +180,12 @@ class ScrollPlanner {
 
         this.characterId = dataManager.getCurrentCharacterId() || null;
         this.registry = createCleanupRegistry();
+        const generation = this.generation;
+        const unit = await loadQuickUnit();
+        if (generation !== this.generation) {
+            return;
+        }
+        this.quickUnit = unit;
 
         this.unregisterMenu = domObserver.onClass(OBSERVER_NAME, 'Item_actionMenu', (menu) => {
             this.handleActionMenu(menu);
@@ -172,6 +193,13 @@ class ScrollPlanner {
 
         this.onItemsUpdated = () => this.handleInventoryChange();
         dataManager.on('items_updated', this.onItemsUpdated);
+        // A scroll opened (or a buff ended): the "running" labels follow
+        this.onBuffsUpdated = () => {
+            for (const controls of this.rowControls.values()) {
+                controls.showRunning();
+            }
+        };
+        dataManager.on('personal_buffs_updated', this.onBuffsUpdated);
 
         await this.resumeSavedRun();
     }
@@ -215,7 +243,7 @@ class ScrollPlanner {
         this.renderModal(TEXT.selectedHint, '#aaa');
         if (this.quickFill > 0) {
             for (const hrid of wanted) {
-                this.rowControls.get(hrid)?.setQuantity(this.quickFill);
+                this.applyQuickFill(hrid);
             }
         }
         this.revealRow(wanted[0]);
@@ -246,6 +274,10 @@ class ScrollPlanner {
             dataManager.off('items_updated', this.onItemsUpdated);
             this.onItemsUpdated = null;
         }
+        if (this.onBuffsUpdated) {
+            dataManager.off('personal_buffs_updated', this.onBuffsUpdated);
+            this.onBuffsUpdated = null;
+        }
         this.registry.cleanupAll();
         this.modal?.remove();
         this.bar?.remove();
@@ -259,6 +291,7 @@ class ScrollPlanner {
         this.prefillFailedHrid = null;
         this.filledMenu = null;
         this.draft = {};
+        this.quickUnit = 'scrolls';
         this.resetQuickFill();
         setScrollRunActive(false);
     }
@@ -845,10 +878,49 @@ class ScrollPlanner {
         this.rowControls.clear();
     }
 
+    /**
+     * What the quick-fill N gives one scroll. Scrolls: N. Hours: enough scrolls to cover N hours
+     * (each opened scroll adds its full buff length), at most what is owned.
+     * @param {string} itemHrid
+     * @returns {number|null} Null when there is no N, or in a time mode when the scroll's length is unknown
+     */
+    quickQuantity(itemHrid) {
+        if (!(this.quickFill > 0)) {
+            return null;
+        }
+        if (this.quickUnit === 'scrolls') {
+            return this.quickFill;
+        }
+        const seconds = getScrollBuffSeconds(itemHrid);
+        if (!seconds) {
+            return null;
+        }
+        // The epsilon keeps 0.1 h of a 6-minute scroll at 1, not 2
+        const running = this.quickUnit === 'topup' ? getScrollBuffRemainingSeconds(itemHrid) : 0;
+        const needed = Math.max(0, Math.ceil((this.quickFill * 3600 - running) / seconds - 1e-9));
+        return Math.min(needed, this.rowOwned.get(itemHrid) ?? needed);
+    }
+
+    /**
+     * Set a row to its quick-fill quantity; a row with no quantity for it (unknown length in
+     * hours) is left as it is.
+     * @param {string} itemHrid
+     * @returns {boolean} Whether the row was set
+     */
+    applyQuickFill(itemHrid) {
+        const quantity = this.quickQuantity(itemHrid);
+        if (quantity === null) {
+            return false;
+        }
+        this.rowControls.get(itemHrid)?.setQuantity(quantity);
+        return true;
+    }
+
     resetQuickFill() {
         this.quickFill = null;
         this.quickSelected = new Set();
         this.rowControls = new Map();
+        this.rowOwned = new Map();
         this.skillButtons = new Map();
     }
 
@@ -964,9 +1036,8 @@ class ScrollPlanner {
             if (allSelected) {
                 this.quickSelected.delete(itemHrid);
                 controls.setQuantity(0);
-            } else if (!this.quickSelected.has(itemHrid)) {
+            } else if (!this.quickSelected.has(itemHrid) && this.applyQuickFill(itemHrid)) {
                 this.quickSelected.add(itemHrid);
-                controls.setQuantity(this.quickFill);
             }
             controls.showSelected();
         }
@@ -1024,22 +1095,49 @@ class ScrollPlanner {
         before.textContent = 'Open';
         const input = document.createElement('input');
         input.type = 'number';
-        input.min = '1';
+        input.min = '0';
+        input.step = this.quickUnit !== 'scrolls' ? '0.5' : '1';
         input.value = this.quickFill > 0 ? String(this.quickFill) : '';
         input.style.cssText = `width: 64px; padding: 2px 4px; background: #1f1f1f; color: #fff; border: 1px solid ${GAME_COLORS.border}; border-radius: 4px;`;
+        const unit = document.createElement('select');
+        unit.className = 'toolasha-scroll-planner-unit';
+        unit.title = 'Count scrolls, hours of buff, or hours to top up to (counts what is already running)';
+        unit.style.cssText = `padding: 2px 4px; background: #1f1f1f; color: #fff; border: 1px solid ${GAME_COLORS.border}; border-radius: 4px;`;
+        const UNIT_LABELS = { scrolls: 'scrolls', hours: 'hours', topup: 'top up to (hours)' };
+        for (const value of QUICK_UNITS) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = UNIT_LABELS[value];
+            unit.appendChild(option);
+        }
+        unit.value = this.quickUnit;
         const after = document.createElement('span');
         after.textContent = 'of each scroll you click';
-        input.addEventListener('input', () => {
-            const value = Math.floor(Number(input.value));
+        // Scrolls are whole; hours may be fractional (1.5)
+        const parse = () => {
+            const value = this.quickUnit !== 'scrolls' ? Number(input.value) : Math.floor(Number(input.value));
             this.quickFill = Number.isFinite(value) && value > 0 ? value : null;
+        };
+        const refill = () => {
             if (!this.quickFill) {
                 return;
             }
             for (const itemHrid of this.quickSelected) {
-                this.rowControls.get(itemHrid)?.setQuantity(this.quickFill);
+                this.applyQuickFill(itemHrid);
             }
+        };
+        input.addEventListener('input', () => {
+            parse();
+            refill();
         });
-        wrap.append(before, input, after);
+        unit.addEventListener('change', () => {
+            this.quickUnit = QUICK_UNITS.includes(unit.value) ? unit.value : 'scrolls';
+            input.step = this.quickUnit !== 'scrolls' ? '0.5' : '1';
+            saveQuickUnit(this.quickUnit);
+            parse();
+            refill();
+        });
+        wrap.append(before, input, unit, after);
         return wrap;
     }
 
@@ -1056,9 +1154,8 @@ class ScrollPlanner {
         if (this.quickSelected.has(itemHrid)) {
             this.quickSelected.delete(itemHrid);
             controls.setQuantity(0);
-        } else {
+        } else if (this.applyQuickFill(itemHrid)) {
             this.quickSelected.add(itemHrid);
-            controls.setQuantity(this.quickFill);
         }
         controls.showSelected();
     }
@@ -1101,6 +1198,7 @@ class ScrollPlanner {
         help.style.cssText += 'margin: 8px 0 12px;';
         content.appendChild(help);
         this.rowControls = new Map();
+        this.rowOwned = new Map();
 
         const scrollHrids = this.getScrollHrids();
         const items = this.getItems();
@@ -1116,7 +1214,20 @@ class ScrollPlanner {
         const totalLine = this.makeLine('', '#ddd');
         const updateTotal = () => {
             const total = Object.values(this.draft).reduce((sum, value) => sum + value, 0);
-            totalLine.textContent = `Total: ${total}`;
+            // How long each planned scroll's buff lasts, where known: one figure, or the range
+            const lengths = Object.entries(this.draft)
+                .map(([hrid, count]) => (count > 0 ? getScrollBuffSeconds(hrid) : null))
+                .filter((seconds) => seconds > 0);
+            let text = `Total: ${total}`;
+            if (total > 0) {
+                text += total === 1 ? ' scroll' : ' scrolls';
+            }
+            if (lengths.length > 0) {
+                const low = shortDuration(Math.min(...lengths));
+                const high = shortDuration(Math.max(...lengths));
+                text += ` · ${low === high ? low : `${low}–${high}`} each`;
+            }
+            totalLine.textContent = text;
         };
 
         content.appendChild(this.buildQuickFill());
@@ -1218,6 +1329,19 @@ class ScrollPlanner {
         input.value = this.draft[itemHrid] > 0 ? String(this.draft[itemHrid]) : '';
         input.style.cssText =
             'width: 64px; padding: 2px 4px; background: #1f1f1f; color: #fff; border: 1px solid #555; border-radius: 4px;';
+        const lasts = document.createElement('span');
+        lasts.className = 'toolasha-scroll-planner-lasts';
+        lasts.style.cssText = 'color: #9ca3af; font-size: 11px; white-space: nowrap; min-width: 40px;';
+        const running = document.createElement('span');
+        running.className = 'toolasha-scroll-planner-running';
+        running.style.cssText = 'color: #4ade80; font-size: 11px; white-space: nowrap;';
+        const buffSeconds = getScrollBuffSeconds(itemHrid);
+        const showRunning = () => {
+            const left = getScrollBuffRemainingSeconds(itemHrid);
+            running.textContent = left > 0 ? `running ${shortDuration(left)}` : '';
+        };
+        showRunning();
+        this.rowOwned.set(itemHrid, owned);
         const showSelected = () => {
             const selected = this.quickSelected.has(itemHrid);
             name.setAttribute('aria-pressed', String(selected));
@@ -1233,6 +1357,8 @@ class ScrollPlanner {
             }
             input.style.borderColor = value > owned ? '#f87171' : '#555';
             input.title = value > owned ? `Only ${owned} owned` : '';
+            const planned = this.draft[itemHrid] || 0;
+            lasts.textContent = planned > 0 && buffSeconds ? shortDuration(planned * buffSeconds) : '';
             updateTotal();
         };
         /** Set by hand (typing, All): the row stops following the quick-fill N */
@@ -1248,6 +1374,12 @@ class ScrollPlanner {
         applyValue();
         showSelected();
         row.appendChild(input);
+
+        // How long this many scrolls last; always present so the columns line up
+        const timeCell = document.createElement('span');
+        timeCell.style.cssText = 'display: flex; flex-direction: column; min-width: 0;';
+        timeCell.append(lasts, running);
+        row.appendChild(timeCell);
 
         row.appendChild(
             this.makeButton(TEXT.allButton, () => {
@@ -1265,6 +1397,7 @@ class ScrollPlanner {
                 applyValue();
             },
             showSelected,
+            showRunning,
         });
 
         return row;

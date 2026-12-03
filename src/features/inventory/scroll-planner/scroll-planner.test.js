@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
     characterItems: [],
     saveGate: null,
     clientData: null,
+    characterData: null,
 }));
 
 vi.mock('../../../core/config.js', () => ({ default: { getSetting: (key) => mocks.settings[key] } }));
@@ -68,6 +69,9 @@ vi.mock('../../../core/data-manager.js', () => ({
         },
         get characterItems() {
             return mocks.characterItems;
+        },
+        get characterData() {
+            return mocks.characterData;
         },
         getCurrentCharacterId: () => mocks.characterId,
         getInitClientData: () => mocks.clientData || { itemDetailMap: ITEM_DETAIL_MAP },
@@ -154,6 +158,7 @@ describe('ScrollPlanner', () => {
         mocks.writes = [];
         mocks.saveGate = null;
         mocks.clientData = null;
+        mocks.characterData = null;
         mocks.characterId = 'char-1';
         mocks.characterItems = [inv(DAMAGE, 5), inv(GATHERING, 8)];
         planner = new ScrollPlanner();
@@ -827,8 +832,8 @@ describe('ScrollPlanner', () => {
             expect([...templates][0]).toMatch(/^172px 150px /);
             for (const r of rows) {
                 expect(r.style.display).toBe('grid');
-                // name, skills, Owned, quantity, All — one cell per column, even with no icons
-                expect(r.children).toHaveLength(5);
+                // name, skills, Owned, quantity, time, All — one cell per column, even with no icons
+                expect(r.children).toHaveLength(6);
                 const name = r.querySelector('.toolasha-scroll-planner-name');
                 expect(name.style.width).toBe('100%');
                 expect(name.style.textOverflow).toBe('ellipsis');
@@ -839,12 +844,12 @@ describe('ScrollPlanner', () => {
             const sheet = modal().querySelector('style');
             expect(sheet.textContent).toContain('@media (max-width: 768px)');
             expect(sheet.textContent).toMatch(
-                /\.toolasha-scroll-planner-row \{\s*grid-template-columns: minmax\(0, 1fr\) auto auto auto !important/
+                /\.toolasha-scroll-planner-row \{\s*grid-template-columns: minmax\(0, 1fr\) auto auto auto auto !important/
             );
             expect(sheet.textContent).toMatch(/row-skills \{\s*grid-row: 2; grid-column: 1 \/ -1;\s*flex-wrap: wrap/);
-            // Every row still has the five cells the sheet and the desktop columns expect
+            // Every row still has the six cells the sheet and the desktop columns expect
             for (const r of modal().querySelectorAll('.toolasha-scroll-planner-row')) {
-                expect(r.children).toHaveLength(5);
+                expect(r.children).toHaveLength(6);
                 expect(
                     r.children[1].matches(
                         '.toolasha-scroll-planner-row-skills, .toolasha-scroll-planner-row-skills-empty'
@@ -1040,5 +1045,218 @@ describe('ScrollPlanner', () => {
         expect(document.querySelector('.toolasha-scroll-planner-modal').textContent).toContain(
             'No previous plan saved yet.'
         );
+    });
+
+    describe('time: hours, top up, and how long each count lasts', () => {
+        const modal = () => document.querySelector('.toolasha-scroll-planner-modal');
+        const row = (hrid) => modal().querySelector(`.toolasha-scroll-planner-row[data-item-hrid="${hrid}"]`);
+        const nameOf = (hrid) => row(hrid).querySelector('.toolasha-scroll-planner-name');
+        const qtyOf = (hrid) => row(hrid).querySelector('input').value;
+        const lasts = (hrid) => row(hrid).querySelector('.toolasha-scroll-planner-lasts').textContent;
+        const runningOf = (hrid) => row(hrid).querySelector('.toolasha-scroll-planner-running').textContent;
+        const setN = (value) => {
+            const input = modal().querySelector('.toolasha-scroll-planner-quickfill input');
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+        };
+        const setUnit = (unit) => {
+            const select = modal().querySelector('.toolasha-scroll-planner-unit');
+            select.value = unit;
+            select.dispatchEvent(new Event('change'));
+        };
+        const typeQty = (hrid, value) => {
+            const input = row(hrid).querySelector('input');
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+        };
+        const NOW = Date.parse('2026-12-03T17:00:00.000Z');
+        // Live shape: personal_buffs_updated's characterBuffs; buff duration in nanoseconds
+        const buff = (hrid, expiresAt, characterID = 'char-1') => ({ characterID, hrid, expiresAt });
+
+        beforeEach(async () => {
+            vi.setSystemTime(NOW);
+            mocks.clientData = {
+                itemDetailMap: {
+                    ...ITEM_DETAIL_MAP,
+                    [DAMAGE]: {
+                        ...ITEM_DETAIL_MAP[DAMAGE],
+                        scrollDetail: { personalBuffTypeHrid: '/personal_buff_types/damage' },
+                    },
+                    [GATHERING]: {
+                        ...ITEM_DETAIL_MAP[GATHERING],
+                        scrollDetail: { personalBuffTypeHrid: '/personal_buff_types/gathering' },
+                    },
+                },
+                personalBuffTypeDetailMap: {
+                    '/personal_buff_types/damage': { buff: { duration: 1800000000000 } },
+                    '/personal_buff_types/gathering': { buff: { duration: 3600000000000 } },
+                },
+            };
+            mocks.characterItems = [inv(DAMAGE, 415), inv(GATHERING, 3), inv(WISDOM, 50)];
+            await planner.initialize();
+            planner.openModal();
+        });
+
+        test('hours mode: ceil of N hours over each scroll length, capped at owned', () => {
+            setUnit('hours');
+            setN('2');
+            nameOf(DAMAGE).click();
+            nameOf(GATHERING).click();
+            expect(qtyOf(DAMAGE)).toBe('4');
+            expect(qtyOf(GATHERING)).toBe('2');
+            setN('10');
+            expect(qtyOf(GATHERING)).toBe('3'); // 10 needed, 3 owned
+            expect(qtyOf(DAMAGE)).toBe('20');
+        });
+
+        test('hours mode takes fractions and rounds up', () => {
+            setUnit('hours');
+            setN('1.25');
+            nameOf(DAMAGE).click();
+            expect(qtyOf(DAMAGE)).toBe('3'); // 2.5 -> 3
+            setN('0.1');
+            expect(qtyOf(DAMAGE)).toBe('1');
+        });
+
+        test('empty or zero N changes nothing; unknown length leaves the row alone', () => {
+            setUnit('hours');
+            nameOf(DAMAGE).click();
+            expect(qtyOf(DAMAGE)).toBe('');
+            setN('0');
+            nameOf(DAMAGE).click();
+            expect(qtyOf(DAMAGE)).toBe('');
+            setN('2');
+            nameOf(WISDOM).click(); // no scrollDetail: unknown length
+            expect(qtyOf(WISDOM)).toBe('');
+            expect(nameOf(WISDOM).getAttribute('aria-pressed')).toBe('false');
+            expect(lasts(WISDOM)).toBe('');
+        });
+
+        test('switching units back re-reads N for the selected rows', () => {
+            setN('2');
+            nameOf(DAMAGE).click();
+            expect(qtyOf(DAMAGE)).toBe('2');
+            setUnit('hours');
+            expect(qtyOf(DAMAGE)).toBe('4');
+            setUnit('scrolls');
+            expect(qtyOf(DAMAGE)).toBe('2');
+        });
+
+        test('every row says how long its count lasts, live, in both modes', () => {
+            expect(lasts(DAMAGE)).toBe('');
+            typeQty(DAMAGE, '3');
+            expect(lasts(DAMAGE)).toBe('1h 30m');
+            typeQty(DAMAGE, '1');
+            expect(lasts(DAMAGE)).toBe('30m');
+            row(GATHERING).querySelector('button:last-child').click(); // All: 3 x 1h
+            expect(lasts(GATHERING)).toBe('3h');
+            typeQty(DAMAGE, '0');
+            expect(lasts(DAMAGE)).toBe('');
+            setUnit('hours');
+            setN('2');
+            nameOf(DAMAGE).click();
+            expect(lasts(DAMAGE)).toBe('2h');
+        });
+
+        test('the total line shows one length, or the range when rows differ', () => {
+            typeQty(DAMAGE, '4');
+            expect(modal().textContent).toContain('Total: 4 scrolls · 30m each');
+            row(GATHERING).querySelector('button:last-child').click();
+            expect(modal().textContent).toContain('Total: 7 scrolls · 30m–1h each');
+        });
+
+        test('top up: none running asks for the whole target', () => {
+            setUnit('topup');
+            setN('2');
+            nameOf(DAMAGE).click();
+            expect(qtyOf(DAMAGE)).toBe('4');
+            expect(runningOf(DAMAGE)).toBe('');
+        });
+
+        test('top up: a running buff covers part of the target', () => {
+            mocks.characterData = { characterBuffs: [buff('/personal_buff_types/damage', '2026-12-03T17:45:00.000Z')] };
+            planner.openModal();
+            expect(runningOf(DAMAGE)).toBe('running 45m');
+            setUnit('topup');
+            setN('2');
+            nameOf(DAMAGE).click();
+            expect(qtyOf(DAMAGE)).toBe('3'); // 75 min still to cover, 30 min each
+        });
+
+        test('top up: already past the target gives 0; an expired buff counts as none', () => {
+            mocks.characterData = {
+                characterBuffs: [
+                    buff('/personal_buff_types/damage', '2026-12-03T19:00:00.000Z'),
+                    buff('/personal_buff_types/gathering', '2026-12-03T16:00:00.000Z'),
+                ],
+            };
+            planner.openModal();
+            setUnit('topup');
+            setN('2');
+            nameOf(DAMAGE).click();
+            nameOf(GATHERING).click();
+            expect(qtyOf(DAMAGE)).toBe('');
+            expect(qtyOf(GATHERING)).toBe('2'); // expired: the full 2 h of 1 h scrolls
+            expect(runningOf(GATHERING)).toBe('');
+        });
+
+        test("top up ignores another character's buff and an unparseable expiry", () => {
+            mocks.characterData = {
+                characterBuffs: [
+                    buff('/personal_buff_types/damage', '2026-12-03T19:00:00.000Z', 'char-2'),
+                    buff('/personal_buff_types/gathering', 'garbage'),
+                ],
+            };
+            planner.openModal();
+            setUnit('topup');
+            setN('1');
+            nameOf(DAMAGE).click();
+            nameOf(GATHERING).click();
+            expect(qtyOf(DAMAGE)).toBe('2');
+            expect(qtyOf(GATHERING)).toBe('1');
+        });
+
+        test('top up is capped at owned', () => {
+            setUnit('topup');
+            setN('24');
+            nameOf(GATHERING).click();
+            expect(qtyOf(GATHERING)).toBe('3');
+        });
+
+        test('running labels follow personal_buffs_updated and the listener goes on cleanup', () => {
+            expect(runningOf(DAMAGE)).toBe('');
+            mocks.characterData = { characterBuffs: [buff('/personal_buff_types/damage', '2026-12-03T17:30:00.000Z')] };
+            mocks.listeners.personal_buffs_updated();
+            expect(runningOf(DAMAGE)).toBe('running 30m');
+            planner.cleanup();
+            expect(mocks.listeners.personal_buffs_updated).toBeUndefined();
+        });
+
+        test('the unit is remembered; an older build or plan without it means scrolls', async () => {
+            setUnit('topup');
+            await Promise.resolve();
+            expect(mocks.store.get('scrollPlanner_quickUnit')).toBe('topup');
+            expect(mocks.store.has('scrollPlanner_lastPlan')).toBe(false); // the plan's shape is untouched
+            planner.cleanup();
+            planner = new ScrollPlanner();
+            await planner.initialize();
+            planner.openModal();
+            expect(modal().querySelector('.toolasha-scroll-planner-unit').value).toBe('topup');
+
+            planner.cleanup();
+            mocks.store.set('scrollPlanner_quickUnit', 'hours');
+            planner = new ScrollPlanner();
+            await planner.initialize();
+            planner.openModal();
+            expect(modal().querySelector('.toolasha-scroll-planner-unit').value).toBe('hours');
+
+            planner.cleanup();
+            mocks.store.delete('scrollPlanner_quickUnit');
+            mocks.store.set('scrollPlanner_lastPlan', { [DAMAGE]: 2 });
+            planner = new ScrollPlanner();
+            await planner.initialize();
+            planner.openModal();
+            expect(modal().querySelector('.toolasha-scroll-planner-unit').value).toBe('scrolls');
+        });
     });
 });

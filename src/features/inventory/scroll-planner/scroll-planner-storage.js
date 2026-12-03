@@ -45,6 +45,28 @@ export async function saveLastPlan(plan) {
     return storage.setJSON(LAST_PLAN_KEY, plan, STORE_NAME, true);
 }
 
+/** Quick-fill units; the first is the default */
+export const QUICK_UNITS = ['scrolls', 'hours', 'topup'];
+
+/** Quick-fill unit; its own key so the plan's shape never changes */
+export const QUICK_UNIT_KEY = 'scrollPlanner_quickUnit';
+
+/**
+ * @returns {Promise<string>} The saved quick-fill unit; 'scrolls' when none or unknown
+ */
+export async function loadQuickUnit() {
+    const raw = await storage.getJSON(QUICK_UNIT_KEY, STORE_NAME, null);
+    return QUICK_UNITS.includes(raw) ? raw : 'scrolls';
+}
+
+/**
+ * @param {string} unit
+ * @returns {Promise<boolean>}
+ */
+export async function saveQuickUnit(unit) {
+    return storage.setJSON(QUICK_UNIT_KEY, QUICK_UNITS.includes(unit) ? unit : 'scrolls', STORE_NAME, true);
+}
+
 /**
  * @param {string} characterId
  * @returns {Promise<Object|null>} Saved in-progress run for this character, or null
