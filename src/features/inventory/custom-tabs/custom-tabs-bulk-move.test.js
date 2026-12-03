@@ -73,6 +73,8 @@ const {
     syncLoadoutBinding,
     cleanOrphanedBindings,
     saveConfig,
+    loadConfig,
+    adoptConfigBaseline,
     flushConfigWrites,
     _resetConfigRecords,
     LINEBREAK_HRID,
@@ -80,7 +82,7 @@ const {
 const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
 
 const KEY = 'char1_inventoryTabs_config';
-const { merge } = mergeForKey('settings', KEY);
+const { merge, sameAs } = mergeForKey('settings', KEY);
 const T0 = Date.UTC(2026, 10, 1);
 let clock = T0;
 /** Move the clock on, so every edit lands at its own millisecond */
@@ -520,5 +522,40 @@ describe('the items stamp across builds', () => {
             expect(find(merged, source).name).toBe('Renamed');
             expect(find(merged, source).itemsUpdatedAt).toBe(at);
         }
+    });
+});
+
+describe('the items stamp in the save fold and the pull comparison', () => {
+    test('a hand removal here does not prune an item a loadout re-added later in the stored copy', async () => {
+        const three = hrids(3, 'kit');
+        const built = layout(three);
+        const tab = built.source;
+        const base = addLoadoutBinding(built.config, tab, 'L', three);
+        storageMock.storeFor('settings').set(KEY, structuredClone(base));
+        const loaded = await loadConfig('char1');
+        adoptConfigBaseline('char1', loaded);
+
+        tick();
+        const held = removeItem(loaded, tab, three[0]);
+        // Another device: its loadout dropped the item and then put it back, after the removal here
+        tick();
+        let other = syncLoadoutBinding(base, tab, 'L', three.slice(1)).config;
+        tick();
+        other = syncLoadoutBinding(other, tab, 'L', three).config;
+        storageMock.storeFor('settings').set(KEY, structuredClone(other));
+
+        await saveConfig('char1', held);
+        await flushConfigWrites();
+
+        const stored = storageMock.storeFor('settings').get(KEY);
+        expect([...itemsOf(stored, tab)].sort()).toEqual([...three].sort());
+    });
+
+    test('a fold that changes only the items stamp is news to the pull', () => {
+        const { config: local, source } = layout(hrids(2));
+        const folded = structuredClone(local);
+        find(folded, source).itemsUpdatedAt = clock + 5000;
+        expect(sameAs(local, folded)).toBe(false);
+        expect(sameAs(local, structuredClone(local))).toBe(true);
     });
 });
