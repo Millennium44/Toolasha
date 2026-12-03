@@ -8927,18 +8927,39 @@ export function attemptsNoise(appliedFights, baselineFights = []) {
  * @returns {string} Display name, or '' where it displaces nothing
  */
 export function replacedIn(candidate, dto, gameData) {
-    const slots = candidate.addedSlots
-        ? [...new Set([...Object.keys(candidate.addedSlots), ...(candidate.clearedSlots || [])])]
-        : [candidate.slot];
     const names = [];
-    for (const slot of slots) {
-        const worn = dto?.equipment?.[slot];
-        if (!worn?.hrid || worn.hrid === candidate.upgradeHrid) continue;
+    for (const worn of replacedPieces(candidate, dto)) {
         const detail = gameData?.itemDetailMap?.[worn.hrid];
         const name = detail?.name || worn.hrid.split('/').pop().replace(/_/g, ' ');
         names.push(worn.enhancementLevel ? `${name} +${worn.enhancementLevel}` : name);
     }
     return names.join(' + ');
+}
+
+/**
+ * The worn pieces a candidate would take off in one fight's loadout, in slot order.
+ * @param {Object} candidate - An upgrade candidate
+ * @param {Object} dto - That fight's player DTO
+ * @returns {Array<{hrid: string, enhancementLevel?: number, slot: string}>} Worn pieces
+ */
+function replacedPieces(candidate, dto) {
+    const pieces = [];
+    for (const slot of replacedSlotsOf(candidate)) {
+        const worn = dto?.equipment?.[slot];
+        if (worn?.hrid && worn.hrid !== candidate.upgradeHrid) pieces.push({ ...worn, slot });
+    }
+    return pieces;
+}
+
+/**
+ * The slots a candidate fills or clears, in order.
+ * @param {Object} candidate - An upgrade candidate
+ * @returns {Array<string>} Equipment slot hrids
+ */
+function replacedSlotsOf(candidate) {
+    return candidate.addedSlots
+        ? [...new Set([...Object.keys(candidate.addedSlots), ...(candidate.clearedSlots || [])])]
+        : [candidate.slot];
 }
 
 /**
@@ -10338,28 +10359,57 @@ function pooledSwapCandidate(candidate, gameData) {
  * One purchase serves every loadout, so "what it replaces" is per room (a quiver in the ranged loadouts, a
  * cloak in the magic ones) and the generated description names only the first loadout's piece. Where the
  * fights the row reaches replace more than one distinct piece, the description names each, joined by " / ".
- * The identity the row was keyed by is kept as `keyDescription` so the widened text never changes its key.
+ * The identity the row was keyed by is kept as `keyDescription` so the widened text never changes its key, and
+ * `replacedSlots` lists, per slot, the piece the row puts there and every distinct piece it takes off there
+ * across those fights, so the label can draw one line per slot.
  *
  * @param {Object} candidate - A pooled candidate
  * @param {Array<boolean>} appliesTo - Per fight, whether the row is about it
  * @param {Array<Object>} fights - The run's fights, each with a `dto`
  * @param {Object} gameData - For item names
- * @returns {{description: string, keyDescription: string}|{}} Fields to merge into the row, or none
+ * @returns {{description: string, keyDescription: string, replacedSlots: Array<{slot: string,
+ *   to: ({hrid: string, label: string}|null), from: Array<{hrid: string, label: string}>}>}|{}} Fields to merge
+ *   into the row, or none
  */
 export function widenReplacedDescription(candidate, appliesTo, fights, gameData) {
     if (!candidate?.labArmor || typeof candidate.description !== 'string') return {};
     const arrow = candidate.description.indexOf(' → ');
     if (arrow < 0) return {};
     const names = [];
+    const label = (hrid, level) => {
+        const name = gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
+        return level ? `${name} +${level}` : name;
+    };
+    const slots = new Map(
+        replacedSlotsOf(candidate).map((slot) => {
+            const added = candidate.addedSlots ? candidate.addedSlots[slot] : { hrid: candidate.upgradeHrid };
+            const level = candidate.addedSlots ? added?.enhancementLevel : candidate.upgradeLevel;
+            return [
+                slot,
+                { slot, to: added?.hrid ? { hrid: added.hrid, label: label(added.hrid, level) } : null, from: [] },
+            ];
+        })
+    );
     fights.forEach((fight, i) => {
         if (!appliesTo[i]) return;
         const name = replacedIn(candidate, fight.dto, gameData);
         if (name && !names.includes(name)) names.push(name);
+        for (const { slot, from } of slots.values()) {
+            const worn = fight.dto?.equipment?.[slot];
+            // A loadout already wearing the new piece takes nothing off there; an empty slot says so
+            if (worn?.hrid === candidate.upgradeHrid) continue;
+            const piece = worn?.hrid
+                ? { hrid: worn.hrid, label: label(worn.hrid, worn.enhancementLevel) }
+                : { hrid: null, label: 'nothing' };
+            if (!from.some((seen) => seen.label === piece.label)) from.push(piece);
+        }
     });
     if (names.length < 2) return {};
     return {
         description: `${names.join(' / ')}${candidate.description.slice(arrow)}`,
         keyDescription: candidate.keyDescription ?? candidate.description,
+        // Display only: one line per slot, the new piece beside each piece it takes off there
+        replacedSlots: [...slots.values()],
     };
 }
 

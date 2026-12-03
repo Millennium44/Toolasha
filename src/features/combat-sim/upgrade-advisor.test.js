@@ -9109,6 +9109,33 @@ describe('naming every piece a forced gear row replaces across fights', () => {
     test('different pieces in different fights are all named, joined by a slash', () => {
         const widened = widenReplacedDescription(row(), [true, true, true], [quiver, cloak, quiver], gameData);
         expect(widened.description).toBe('Chimerical Quiver +5 / Enchanted Cloak +5 → Sinister Cape ★ +7');
+        // One line per slot: the new piece beside each distinct piece it takes off there
+        expect(widened.replacedSlots).toEqual([
+            {
+                slot: BACK,
+                to: { hrid: '/items/sinister_cape_refined', label: 'Sinister Cape (R) +7' },
+                from: [
+                    { hrid: '/items/chimerical_quiver', label: 'Chimerical Quiver +5' },
+                    { hrid: '/items/enchanted_cloak', label: 'Enchanted Cloak +5' },
+                ],
+            },
+        ]);
+    });
+
+    test('a loadout with the slot empty adds "nothing", and one already wearing the new piece adds none', () => {
+        const empty = { dto: { equipment: {} } };
+        const wearingIt = wearing('/items/sinister_cape_refined', 7);
+        const widened = widenReplacedDescription(
+            row(),
+            [true, true, true, true],
+            [quiver, cloak, empty, wearingIt],
+            gameData
+        );
+        expect(widened.replacedSlots[0].from.map((piece) => piece.label)).toEqual([
+            'Chimerical Quiver +5',
+            'Enchanted Cloak +5',
+            'nothing',
+        ]);
     });
 
     test('the key does not change, so pins and exclusions filed under it still match', () => {

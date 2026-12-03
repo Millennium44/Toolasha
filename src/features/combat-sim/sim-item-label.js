@@ -1,5 +1,6 @@
 /** Item and upgrade labels shared by the Lab and Combat simulators. Rendering only: stored names stay plain text. */
 import dataManager from '../../core/data-manager.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
 import { simEntityIconHtml, simSkillHrid, simScrollItemHrid } from './sim-entity-label.js';
 
 const ITEM_HRID = /^\/items\/[a-zA-Z0-9_]+$/;
@@ -30,6 +31,37 @@ export function simItemIconHtml(hrid) {
  */
 export function simItemLabelHtml(hrid, name) {
     return simItemIconHtml(hrid) + escapeText(name);
+}
+
+/**
+ * A widened gear row as a two-column grid: each slot's new piece, then every piece it replaces there,
+ * the alternatives one under another ("or" before each after the first).
+ * @param {Array<{to: ({hrid: string, label: string}|null), from: Array<{hrid: ?string, label: string}>}>} slots
+ * @returns {string} HTML
+ */
+function replacedSlotsHtml(slots) {
+    const piece = (item) => (item?.hrid ? simItemIconHtml(item.hrid) : '') + escapeText(item?.label ?? '');
+    const dim = `color:${GAME_COLORS.textDim};`;
+    const cells = slots
+        .map((slot) => {
+            const to = slot.to ? piece(slot.to) : `<span style="${dim}">emptied</span>`;
+            const from = (slot.from || [])
+                .map(
+                    (item, index) =>
+                        `<span style="display:block;">${index ? `<span style="${dim}">or </span>` : ''}${piece(item)}</span>`
+                )
+                .join('');
+            return (
+                `<span>${to}</span>` +
+                `<span style="${dim}">←</span>` +
+                `<span style="${dim}">${from || 'nothing'}</span>`
+            );
+        })
+        .join('');
+    return (
+        `<span data-sim-replaced-slots style="display:grid; grid-template-columns:minmax(0,max-content) auto ` +
+        `minmax(0,1fr); column-gap:6px; row-gap:2px; align-items:start;">${cells}</span>`
+    );
 }
 
 /**
@@ -100,5 +132,9 @@ export function simCandidateLabelHtml(candidate, itemDetailMap) {
     if (candidate?.abilityOrder) return decorate(description, candidate.order || []);
     const arrow = description.indexOf('→');
     if (arrow < 0) return decorate(description, [...from, ...to]);
+    // A row that replaces different pieces in different loadouts: one line per slot, the new piece beside
+    // everything it takes off there, which reads far better than one long line of sets joined by " / "
+    const slots = Array.isArray(candidate?.replacedSlots) ? candidate.replacedSlots : [];
+    if (slots.length) return replacedSlotsHtml(slots);
     return decorate(description.slice(0, arrow), from) + '→' + decorate(description.slice(arrow + 1), to);
 }
