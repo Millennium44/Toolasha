@@ -365,6 +365,7 @@ const { computeBestCraftingPlan } = await import('../crafting-plan/crafting-plan
 const { explainUpgradeCost, calculateUpgradeCost, explainLabCandidateCost, priceMergedAcquisition } =
     await import('../combat-sim/upgrade-advisor.js');
 const { actionStartEligibility } = await import('../../utils/craft-start-eligibility.js');
+const { calculateMaterialRequirements } = await vi.importActual('../../utils/material-calculator.js');
 const M = 1_000_000;
 const TARGET = '/items/refined_spear';
 const BASE = '/items/plain_spear';
@@ -1018,17 +1019,55 @@ describe('the advisor ranks a supported row on the shared route', () => {
             expect(detail.sharedRoute.shop.bill.map((line) => line.itemHrid)).not.toContain(BASE);
         });
 
-        test('a worn copy the row replaces is not a bag spare, so the shopping stays out', () => {
-            game.prices[BASE + ':13'].bid = 10 * M;
-            const worn = { itemHrid: BASE, enhancementLevel: 13 };
+        const wearAt = (level) => {
+            game.prices[BASE + ':' + level] = { ask: 150 * M, bid: 10 * M };
+            const worn = { itemHrid: BASE, enhancementLevel: level };
             game.equipment.set('/item_locations/main_hand', worn);
-            game.inventory.push({ ...worn, count: 1, itemLocationHrid: '/item_locations/main_hand' });
-            const row = { ...candidate(), removedItems: [{ hrid: BASE, enhancementLevel: 13 }] };
-            const { detail } = priced(row);
-            const craftRoute = detail.acquisitionComparison.routes.find((r) => r.id === 'craft');
-            expect(craftRoute.baseAcquisition).toBe('owned');
+            // No bag copy: the worn one is the only base
+            game.inventory = [{ ...worn, count: 1, itemLocationHrid: '/item_locations/main_hand' }];
+            return { ...candidate(), removedItems: [{ hrid: BASE, enhancementLevel: level }] };
+        };
+
+        test('the worn copy the row replaces, already at the level, is followed and counted where it is', () => {
+            const { detail } = priced(wearAt(13));
+            expect(detail.acquisitionComparison.routes.find((r) => r.id === 'craft').baseAcquisition).toBe('owned');
+            expect(detail.sharedRoute.applied).toBe(true);
+            expect(detail.sharedRoute.shop).toMatchObject({
+                kind: 'craft',
+                upgradeItemLevel: 13,
+                upgradeBaseAcquisition: {
+                    kind: 'owned',
+                    itemHrid: BASE,
+                    startLevel: 13,
+                    targetLevel: 13,
+                    sourceLocation: '/item_locations/main_hand',
+                },
+                bill: [{ itemHrid: SHARD, enhancementLevel: 0, count: 20 }],
+            });
+            // The count the shopping opens takes the worn copy as the base: nothing to buy but shards
+            const lines = calculateMaterialRequirements('/actions/refine', 1, false, {
+                upgradeItemLevel: 13,
+                upgradeBaseAcquisition: detail.sharedRoute.shop.upgradeBaseAcquisition,
+            });
+            const base = lines.find((line) => line.itemHrid === BASE);
+            expect(base).toMatchObject({ missing: 0, have: 1 });
+            expect(base.acquisitionUnavailable).toBe(false);
+        });
+
+        test('an ordinary count never takes a worn copy as spare', () => {
+            wearAt(13);
+            const base = calculateMaterialRequirements('/actions/refine', 1, false, { upgradeItemLevel: 13 }).find(
+                (line) => line.itemHrid === BASE
+            );
+            expect(base.missing).toBe(1);
+        });
+
+        test('a worn copy below the level is still refused', () => {
+            const { detail } = priced(wearAt(12));
             expect(detail.acquisitionComparison.follow.craft).toBeUndefined();
-            expect(detail.acquisitionComparison.followReason.craft).toContain('worn piece');
+            if (detail.acquisitionComparison.routes.find((r) => r.id === 'craft').baseAcquisition === 'owned')
+                expect(detail.acquisitionComparison.followReason.craft).toContain('enhances your held base first');
+            expect(detail.sharedRoute.shop?.upgradeBaseAcquisition?.kind).not.toBe('owned');
         });
     });
 

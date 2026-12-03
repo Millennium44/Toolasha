@@ -5085,6 +5085,8 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
                 level: copy.level,
                 sale: sale(hrid, copy.level),
                 taken: copy.taken,
+                // Where the copy sits, so shopping can count a worn base where it is
+                location: copy.location,
                 // An equipped item not replaced by this candidate must stay equipped.
                 usable: !copy.equipped || copy.taken,
             });
@@ -5273,7 +5275,7 @@ function sharedRouteShopping(compared, context) {
         let ownedReason = null;
         if (craft.baseAcquisition === 'owned') {
             if (!ownedCopy) ownedReason = 'It prepares a base the shopping cannot follow yet.';
-            else if (ownedCopy.taken)
+            else if (ownedCopy.taken && !ownedCopy.location)
                 ownedReason = 'It spends the worn piece it replaces, which the shopping cannot count.';
             else if (ownedCopy.level < needsLevel)
                 ownedReason = 'It enhances your held base first, which the shopping cannot do yet.';
@@ -5294,6 +5296,19 @@ function sharedRouteShopping(compared, context) {
                 kind: 'craft',
                 actionHrid: recipe.actionHrid,
                 upgradeItemLevel: ownedCopy ? needsLevel : craft.upgradeBaseLevel || 0,
+                // A worn base the row replaces is not in the bag the count reads: name where it is held, so the
+                // count takes it as the base instead of asking to buy one
+                ...(ownedCopy?.taken
+                    ? {
+                          upgradeBaseAcquisition: {
+                              kind: 'owned',
+                              itemHrid: recipe.upgradeItemHrid,
+                              startLevel: needsLevel,
+                              targetLevel: needsLevel,
+                              sourceLocation: ownedCopy.location,
+                          },
+                      }
+                    : {}),
                 ...(craft.baseAcquisition === 'buy'
                     ? {
                           upgradeBaseAcquisition: {
