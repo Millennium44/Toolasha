@@ -34,6 +34,10 @@ Level Time, Hours / attempt saved and the weapon-skill note are gone: a Labyrint
 
 A forced gear row that replaces different pieces in different loadouts now shows one line per slot: the new piece, then every piece it replaces there, each with its icon, instead of one long line joined by slashes.
 
+### Party tab badge counts chat only
+
+The Party tab's unread badge now counts only what players wrote; the game's own notices (a dungeon party's key counts every run) show as a small dim `·N` under the tab name. Turn it off with "Split the Party tab badge" in the chat settings.
+
 ### Missing-materials tabs show what the shortfall costs
 
 Each missing-materials tab now adds what the missing amount costs to buy, as in `Missing: 89 · 1.3M`, at your pricing mode's buy price and the line's enhancement level. Unpriced items, Iron Cow characters and lines you already have enough of show no cost; `~` marks an estimate.

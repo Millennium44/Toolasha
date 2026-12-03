@@ -85,7 +85,7 @@ export const settingsGroups = {
                 label: 'Split the Party tab badge: chat vs game notices',
                 type: 'checkbox',
                 default: true,
-                help: 'The Party tab badge counts only player messages. Game notices (like the key counts at every dungeon run) show as a small dim number beside the tab name instead.',
+                help: 'The Party tab badge counts only player messages. Game notices (like the key counts at every dungeon run) show as a small dim number under the tab name instead.',
             },
             chat_profileLink: {
                 id: 'chat_profileLink',
