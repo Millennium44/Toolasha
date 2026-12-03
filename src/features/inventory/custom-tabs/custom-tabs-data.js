@@ -1340,7 +1340,8 @@ export function tombstoneItem(config, tabId, itemHrid, at = serverNow()) {
     const bucket = config.removedItems[tabId] || (config.removedItems[tabId] = {});
     // Later than the tab's own item stamp too, so a peer copy holding the item at that stamp loses to this removal
     const held = Array.isArray(config.tabs) ? _findNode(config.tabs, tabId)?.tab : undefined;
-    const ahead = [bucket[itemHrid], held?.itemsUpdatedAt].filter((stamp) => Number(stamp) > at);
+    // `updatedAt` too: foldItemList judges a copy's items by itemsStampOf, the later of the two fields
+    const ahead = [bucket[itemHrid], held?.itemsUpdatedAt, held?.updatedAt].filter((stamp) => Number(stamp) > at);
     const graveAt = stampAfter(ahead, at);
     bucket[itemHrid] = graveAt;
     if (held && !(Number(held.itemsUpdatedAt) >= graveAt)) held.itemsUpdatedAt = graveAt;
@@ -1493,7 +1494,7 @@ export function clearAllTabs(config, now = serverNow()) {
     c.clearedAll = { ...clearRecordsOf(c), [makeId()]: { at, ids: [...ids], prior: [...prior] } };
     c.tabs = [];
     c.selectedTabId = null;
-    c.orderUpdatedAt = Math.max(Number(c.orderUpdatedAt) || 0, now);
+    c.orderUpdatedAt = Number(c.orderUpdatedAt) >= now ? stampAfter([c.orderUpdatedAt], now) : now;
     return c;
 }
 
@@ -1577,7 +1578,8 @@ export function moveTab(config, tabId, newIndex) {
     // Order belongs to the list, not the tab: the config carries the stamp, and
     // a nested reorder also touches the parent that owns that child list
     const now = serverNow();
-    c.orderUpdatedAt = now;
+    // Past an order stamp still held from before the clock was corrected, or the stored order wins the fold
+    c.orderUpdatedAt = Number(c.orderUpdatedAt) >= now ? stampAfter([c.orderUpdatedAt], now) : now;
     if (result.parent) stampTab(c, result.parent.id, now);
     return c;
 }

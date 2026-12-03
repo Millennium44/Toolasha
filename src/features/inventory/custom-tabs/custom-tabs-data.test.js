@@ -1886,4 +1886,40 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
         expect(merge(readded, removed).tabs[0].items).toEqual(['/items/x']);
         expect(merge(removed, readded).tabs[0].items).toEqual(['/items/x']);
     });
+
+    test('a removal after a rename stamped on the fast clock stays removed against the pre-removal copy', async () => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
+        resetServerClock();
+        noteServerStamp(T + 60 * 1000, Date.now());
+        // Renamed before the offset was known: its updatedAt is 2 h ahead of the corrected clock
+        const before = config({ updatedAt: T + 2 * HOUR, itemsUpdatedAt: 100, items: ['/items/x'] });
+        const removed = removeItem(before, 't', '/items/x');
+
+        expect(removed.removedItems.t['/items/x']).toBeGreaterThan(T + 2 * HOUR);
+        expect(merge(removed, before).tabs[0].items).toEqual([]);
+        expect(merge(before, removed).tabs[0].items).toEqual([]);
+    });
+
+    test('a reorder after one stamped on the fast clock is dated after it', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
+        resetServerClock();
+        noteServerStamp(T + 60 * 1000, Date.now());
+        const held = T + 2 * HOUR;
+        const two = {
+            version: 1,
+            selectedTabId: null,
+            orderUpdatedAt: held,
+            tabs: [
+                { id: 'a', name: 'a', items: [], children: [] },
+                { id: 'b', name: 'b', items: [], children: [] },
+            ],
+        };
+        expect(moveTab(two, 'b', 0).orderUpdatedAt).toBeGreaterThan(held);
+    });
 });
