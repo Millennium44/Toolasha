@@ -60,8 +60,10 @@
  * answer the newer of the two per player and request, so a reply captured while the
  * restore was still reading wins over its older saved copy, and an entry saved
  * under another logged-in character only ever shows for that character. A party
- * reply with no loadout removes the member's saved one. A failed read or write
- * leaves the in-memory store working exactly as it did before anything was saved.
+ * reply with no loadout removes the member's saved one, and leaves a removal marker
+ * (`removed: {<owner>: {<member>: <ms>}}`, kept as long as an entry) so another tab's
+ * older copy of it is not written back or restored. A failed read or write leaves the
+ * in-memory store working exactly as it did before anything was saved.
  *
  * Shared across bundles as `Toolasha.Utils.viewLoadout` (see rollup.config.js), so
  * the capture the entrypoint starts is the store every feature reads.
@@ -101,6 +103,9 @@ export const MAX_PERSISTED_PER_OWNER = 15;
 
 /** Logged-in characters whose saved captures are kept, most recently captured first. A loadout is ~10 KB. */
 export const MAX_PERSISTED_OWNERS = 4;
+
+/** Removal markers kept per logged-in character, newest kept; a marker is one number */
+const MAX_REMOVED_PER_OWNER = 50;
 
 /** A saved capture stamped further ahead of this clock than this is not believed: it would never expire */
 const FUTURE_SLACK_MS = 60 * 1000;
@@ -497,31 +502,107 @@ function toSaved(entry) {
  * @param {number} now
  * @returns {Object<string, CapturedLoadout[]>}
  */
-function readSaved(raw, now) {
+function readSaved(raw, now, removed = readRemoved(raw, now)) {
     const owners = {};
     const buckets = raw && typeof raw === 'object' && raw.owners && typeof raw.owners === 'object' ? raw.owners : {};
     for (const [owner, list] of Object.entries(buckets)) {
         if (!idKey(owner) || !Array.isArray(list)) continue;
-        const kept = list.map(toSaved).filter((entry) => entry?.ownerCharacterId === owner && isSavable(entry, now));
+        const kept = list
+            .map(toSaved)
+            .filter(
+                (entry) => entry?.ownerCharacterId === owner && isSavable(entry, now) && !isRemovedBy(removed, entry)
+            );
         if (kept.length) owners[owner] = kept;
     }
     return owners;
 }
 
 /**
+ * Whether a removal time is one to believe: a finite epoch ms, not ahead of this clock and
+ * no older than {@link PERSISTED_MAX_AGE_MS}. Anything else is no marker at all, never
+ * "remove everything".
+ * @param {*} at
+ * @param {number} now
+ * @returns {boolean}
+ */
+function isLiveRemoval(at, now) {
+    return (
+        typeof at === 'number' && Number.isFinite(at) && at <= now + FUTURE_SLACK_MS && now - at <= PERSISTED_MAX_AGE_MS
+    );
+}
+
+/**
+ * The removal markers in a stored record: per logged-in character, per member, when a party
+ * reply said the member has no loadout. Unreadable or expired ones are left out.
+ * @param {*} raw - The stored record
+ * @param {number} now
+ * @returns {Object<string, Object<string, number>>}
+ */
+function readRemoved(raw, now) {
+    const removed = {};
+    const owners = raw && typeof raw === 'object' && raw.removed && typeof raw.removed === 'object' ? raw.removed : {};
+    if (Array.isArray(owners)) return removed;
+    for (const [owner, members] of Object.entries(owners)) {
+        if (!idKey(owner) || !members || typeof members !== 'object' || Array.isArray(members)) continue;
+        for (const [member, at] of Object.entries(members)) {
+            if (!idKey(member) || !isLiveRemoval(at, now)) continue;
+            removed[owner] = removed[owner] || {};
+            removed[owner][member] = at;
+        }
+    }
+    return removed;
+}
+
+/**
+ * Whether a removal marker strictly newer than the capture covers it: a capture made at or
+ * after the "no loadout" reply always stands.
+ * @param {Object<string, Object<string, number>>} removed
+ * @param {CapturedLoadout} entry
+ * @returns {boolean}
+ */
+function isRemovedBy(removed, entry) {
+    const at = removed[idKey(entry?.ownerCharacterId)]?.[idKey(entry?.characterId)];
+    return typeof at === 'number' && entry.capturedAt < at;
+}
+
+/**
+ * The markers to store: per character the newest {@link MAX_REMOVED_PER_OWNER}, for the
+ * {@link MAX_PERSISTED_OWNERS} characters that removed most recently. Bounded on their own,
+ * so a marker never pushes another character's saved captures out.
+ * @param {Object<string, Object<string, number>>} removed
+ * @param {number} now
+ * @returns {Object<string, Object<string, number>>}
+ */
+function packRemoved(removed, now) {
+    const buckets = [];
+    for (const [owner, members] of Object.entries(removed)) {
+        const kept = Object.entries(members)
+            .filter(([member, at]) => idKey(member) && isLiveRemoval(at, now))
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, MAX_REMOVED_PER_OWNER);
+        if (kept.length) buckets.push([owner, kept]);
+    }
+    buckets.sort((a, b) => b[1][0][1] - a[1][0][1]);
+    return Object.fromEntries(
+        buckets.slice(0, MAX_PERSISTED_OWNERS).map(([owner, kept]) => [owner, Object.fromEntries(kept)])
+    );
+}
+
+/**
  * The record to store: per character the newest capture per player and request, the newest
  * {@link MAX_PERSISTED_PER_OWNER} of those, for the {@link MAX_PERSISTED_OWNERS} characters
- * that captured most recently.
+ * that captured most recently, less any capture a removal marker covers; and the markers.
  * @param {Object<string, CapturedLoadout[]>} owners
+ * @param {Object<string, Object<string, number>>} removed
  * @param {number} now
- * @returns {{version: number, owners: Object<string, CapturedLoadout[]>}}
+ * @returns {{version: number, owners: Object<string, CapturedLoadout[]>, removed: Object}}
  */
-function packSaved(owners, now) {
+function packSaved(owners, removed, now) {
     const buckets = [];
     for (const [owner, list] of Object.entries(owners)) {
         const newest = new Map();
         for (const entry of list) {
-            if (entry?.ownerCharacterId !== owner || !isSavable(entry, now)) continue;
+            if (entry?.ownerCharacterId !== owner || !isSavable(entry, now) || isRemovedBy(removed, entry)) continue;
             const key = entryKey(entry);
             if (!newest.has(key) || entry.capturedAt > newest.get(key).capturedAt) newest.set(key, toSaved(entry));
         }
@@ -529,7 +610,12 @@ function packSaved(owners, now) {
         if (kept.length) buckets.push([owner, kept]);
     }
     buckets.sort((a, b) => b[1][0].capturedAt - a[1][0].capturedAt);
-    return { version: 1, owners: Object.fromEntries(buckets.slice(0, MAX_PERSISTED_OWNERS)) };
+    // Still version 1: a build without markers reads `owners` alone and ignores `removed`
+    return {
+        version: 1,
+        owners: Object.fromEntries(buckets.slice(0, MAX_PERSISTED_OWNERS)),
+        removed: packRemoved(removed, now),
+    };
 }
 
 /**
@@ -545,11 +631,14 @@ function restoredFor(owner) {
  * Change one character's saved captures. Runs after every save queued before it, as a fold
  * into the record stored when the write lands (another tab may have written), and also folds
  * in what this page restored or captured, so an empty or unreadable record cannot wipe them.
- * A failure is logged and leaves memory as it was.
+ * Removal markers in the record (another tab's included) cover this page's restored copies
+ * too: a covered one is neither written back nor kept here. A failure is logged and leaves
+ * memory as it was.
  * @param {string} owner
  * @param {(list: CapturedLoadout[]) => CapturedLoadout[]} change
+ * @param {{member: string, at: number}|null} [removal] - A marker to record for this owner
  */
-function queueSave(owner, change) {
+function queueSave(owner, change, removal = null) {
     const at = generation;
     writeChain = writeChain
         .then(async () => {
@@ -558,9 +647,18 @@ function queueSave(owner, change) {
             // IndexedDB serializes across tabs: two tabs saving at once both keep their captures
             const fold = (stored) => {
                 const now = Date.now();
-                const owners = readSaved(stored, now);
+                const removed = readRemoved(stored, now);
+                if (removal && isLiveRemoval(removal.at, now)) {
+                    const mine = (removed[owner] = removed[owner] || {});
+                    mine[removal.member] = Math.max(mine[removal.member] ?? -Infinity, removal.at);
+                }
+                // Delete-only, so running the fold more than once (the fallback below) changes nothing more
+                for (const [key, entry] of restored) {
+                    if (isRemovedBy(removed, entry)) restored.delete(key);
+                }
+                const owners = readSaved(stored, now, removed);
                 owners[owner] = change([...(owners[owner] || []), ...restoredFor(owner)]);
-                return packSaved(owners, now);
+                return packSaved(owners, removed, now);
             };
             // Written as given only if the fold itself fails: this character's captures alone
             const fallback = fold(null);
@@ -595,7 +693,7 @@ function persistCapture(entry) {
     for (const [key, other] of restored) {
         if (other.ownerCharacterId === owner && older(other)) restored.delete(key);
     }
-    queueSave(owner, (list) => list.filter((other) => !older(other)));
+    queueSave(owner, (list) => list.filter((other) => !older(other)), { member, at: entry.capturedAt });
 }
 
 /**
@@ -617,7 +715,13 @@ export function restorePartyLoadouts() {
         }
         if (at !== generation) return 0;
         let count = 0;
-        for (const [owner, list] of Object.entries(readSaved(stored, Date.now()))) {
+        const now = Date.now();
+        const removed = readRemoved(stored, now);
+        // A capture this page made before another tab's newer "no loadout" reply is not offered either
+        for (const [key, entry] of restored) {
+            if (isRemovedBy(removed, entry)) restored.delete(key);
+        }
+        for (const [owner, list] of Object.entries(readSaved(stored, now, removed))) {
             for (const entry of list) {
                 const key = `${owner}|${entryKey(entry)}`;
                 const held = restored.get(key);

@@ -462,3 +462,199 @@ describe('two members with the same name', () => {
         reloaded._resetViewLoadout();
     });
 });
+
+describe('a cleared loadout stays cleared across tabs (#1223)', () => {
+    /** Every tab opened in a test, reset after it */
+    let tabs = [];
+
+    /**
+     * Another page on the same character: its own copy of the module, listening on its own
+     * socket. Its handlers are swapped in by {@link useTab}, since each tab hears only its replies.
+     */
+    async function openTab() {
+        const others = new Map(game.handlers);
+        vi.resetModules();
+        game.handlers.clear();
+        const m = await import('./view-loadout.js');
+        m.startLoadoutCapture();
+        const tab = { m, handlers: new Map([...game.handlers].map(([type, list]) => [type, [...list]])) };
+        game.handlers.clear();
+        for (const [type, list] of others) game.handlers.set(type, list);
+        tabs.push(tab);
+        return tab;
+    }
+
+    function useTab(tab) {
+        game.handlers.clear();
+        for (const [type, list] of tab.handlers) game.handlers.set(type, [...list]);
+        return tab.m;
+    }
+
+    const memberIds = (owner) => (stored().owners[owner] || []).map((entry) => entry.characterId).sort();
+
+    beforeEach(() => {
+        tabs = [];
+    });
+
+    afterEach(() => {
+        for (const tab of tabs) tab.m._resetViewLoadout();
+    });
+
+    /** Two tabs on character 100 that both restored members 7 and 8 */
+    async function twoTabsRestored() {
+        disk.values.set(KEY, {
+            version: 1,
+            owners: {
+                100: [savedEntry(100, 7, 'Ally', NOW - 2 * HOUR), savedEntry(100, 8, 'Buddy', NOW - 2 * HOUR)],
+            },
+        });
+        const a = await openTab();
+        const b = await openTab();
+        expect(await a.m.restorePartyLoadouts()).toBe(2);
+        expect(await b.m.restorePartyLoadouts()).toBe(2);
+        return { a, b };
+    }
+
+    test('another tab’s next capture does not write the cleared loadout back, and a reload restores none', async () => {
+        const { a, b } = await twoTabsRestored();
+
+        // Tab A hears the member cleared their loadout
+        await capture(useTab(a), 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
+        expect(memberIds('100')).toEqual(['8']);
+
+        // Tab B, still holding its restored copy of 7, captures someone else
+        vi.setSystemTime(NOW + 1000);
+        await capture(useTab(b), 9, 'Other');
+        expect(memberIds('100')).toEqual(['8', '9']);
+        // The marker outlives that write, so a third stale tab is stopped too
+        expect(stored().removed).toEqual({ 100: { 7: NOW } });
+        // Tab B stops offering its copy once its save has seen the marker
+        expect(b.m.getLoadout(7, 'party')).toBeNull();
+
+        const reloaded = (await openTab()).m;
+        expect(await reloaded.restorePartyLoadouts()).toBe(2);
+        expect(reloaded.getLoadout(7, 'party')).toBeNull();
+        expect(reloaded.getLoadout(8, 'party')).not.toBeNull();
+        expect(reloaded.getLoadout(9, 'party')).not.toBeNull();
+    });
+
+    test('a capture made after the cleared reply survives the marker, in another tab and on reload', async () => {
+        const { a, b } = await twoTabsRestored();
+        await capture(useTab(a), 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
+
+        vi.setSystemTime(NOW + 1000);
+        await capture(useTab(b), 7, 'Ally', { reply: reply(7, 'Ally', { weapon: '/items/griffin_bulwark' }) });
+        expect(memberIds('100')).toEqual(['7', '8']);
+        expect(weaponOf(stored().owners['100'].find((entry) => entry.characterId === '7'))).toBe(
+            '/items/griffin_bulwark'
+        );
+
+        // Tab A writing again keeps it too
+        vi.setSystemTime(NOW + 2000);
+        await capture(useTab(a), 9, 'Other');
+        expect(memberIds('100')).toEqual(['7', '8', '9']);
+
+        const reloaded = (await openTab()).m;
+        await reloaded.restorePartyLoadouts();
+        const entry = reloaded.getLoadout(7, 'party');
+        expect(entry?.capturedAt).toBe(NOW + 1000);
+        expect(weaponOf(entry)).toBe('/items/griffin_bulwark');
+    });
+
+    test('a removal that lands after another tab saved a newer capture keeps that capture', async () => {
+        disk.values.set(KEY, { version: 1, owners: { 100: [savedEntry(100, 7, 'Ally', NOW - HOUR)] } });
+        await mod.restorePartyLoadouts();
+        let release;
+        disk.setHold = new Promise((resolve) => (release = resolve));
+        game.nextReply = reply(7, 'Ally', { hasLoadout: false });
+        await mod.fetchLoadout({ characterId: 7, name: 'Ally' }, 'party', '', { closeGameModal: false });
+        // Another tab saves a capture newer than the "no loadout" reply while this write is on its way
+        disk.values.set(KEY, { version: 1, owners: { 100: [savedEntry(100, 7, 'Ally', NOW + 1000)] } });
+        release();
+        disk.setHold = null;
+        await mod._partyLoadoutsSaved();
+
+        expect(stored().owners['100'].map((entry) => entry.capturedAt)).toEqual([NOW + 1000]);
+        expect(stored().removed).toEqual({ 100: { 7: NOW } });
+    });
+
+    test('a removal with nothing saved records only the marker', async () => {
+        await capture(mod, 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
+        expect(stored()).toEqual({ version: 1, owners: {}, removed: { 100: { 7: NOW } } });
+    });
+
+    test('another member and another character keep their saved loadouts', async () => {
+        disk.values.set(KEY, {
+            version: 1,
+            owners: {
+                100: [savedEntry(100, 7, 'Ally', NOW - HOUR), savedEntry(100, 8, 'Buddy', NOW - HOUR)],
+                200: [savedEntry(200, 7, 'Ally', NOW - HOUR)],
+            },
+        });
+        const b = await openTab();
+        await b.m.restorePartyLoadouts();
+        await capture(mod, 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
+
+        // Tab B, logged in as 200, saves: its copy of 7 is 200's, which no marker covers
+        game.charId = 200;
+        vi.setSystemTime(NOW + 1000);
+        await capture(useTab(b), 9, 'Other');
+        expect(memberIds('100')).toEqual(['8']);
+        expect(memberIds('200')).toEqual(['7', '9']);
+        expect(b.m.getLoadout(7, 'party')?.ownerCharacterId).toBe('200');
+    });
+
+    test('a marker expires after a day and is dropped by the next save', async () => {
+        await capture(mod, 8, 'Buddy');
+        await capture(mod, 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
+        expect(stored().removed).toEqual({ 100: { 7: NOW } });
+
+        vi.setSystemTime(NOW + 25 * HOUR);
+        await capture(mod, 9, 'Other');
+        expect(stored().removed).toEqual({});
+        expect(memberIds('100')).toEqual(['9']);
+    });
+
+    test.each([
+        ['a string', { 100: { 7: String(NOW) } }],
+        ['NaN', { 100: { 7: Number.NaN } }],
+        ['a time in the future', { 100: { 7: NOW + 6 * HOUR } }],
+        ['a list', [{ 7: NOW }]],
+        ['a member list', { 100: [NOW] }],
+        ['null members', { 100: null }],
+        ['a number', 5],
+    ])('a marker that is %s is ignored, never read as "remove everything"', async (_label, removed) => {
+        disk.values.set(KEY, {
+            version: 1,
+            owners: {
+                100: [savedEntry(100, 7, 'Ally', NOW - HOUR), savedEntry(100, 8, 'Buddy', NOW - HOUR)],
+            },
+            removed,
+        });
+        expect(await mod.restorePartyLoadouts()).toBe(2);
+        await capture(mod, 9, 'Other');
+        expect(memberIds('100')).toEqual(['7', '8', '9']);
+        expect(stored().removed).toEqual({});
+    });
+
+    test('a record saved before markers existed restores and saves as before', async () => {
+        disk.values.set(KEY, { version: 1, owners: { 100: [savedEntry(100, 7, 'Ally', NOW - HOUR)] } });
+        expect(await mod.restorePartyLoadouts()).toBe(1);
+        await capture(mod, 8, 'Buddy');
+        expect(stored()).toMatchObject({ version: 1, removed: {} });
+        expect(memberIds('100')).toEqual(['7', '8']);
+    });
+
+    test('markers are bounded in characters without pushing out another character’s loadouts', async () => {
+        const removed = {};
+        for (let owner = 1; owner <= mod.MAX_PERSISTED_OWNERS + 2; owner++) {
+            removed[owner] = { 50: NOW - owner * 60_000 };
+        }
+        disk.values.set(KEY, { version: 1, owners: { 200: [savedEntry(200, 8, 'Buddy', NOW - HOUR)] }, removed });
+        await capture(mod, 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
+
+        expect(Object.keys(stored().removed)).toHaveLength(mod.MAX_PERSISTED_OWNERS);
+        expect(stored().removed['100']).toEqual({ 7: NOW });
+        expect(memberIds('200')).toEqual(['8']);
+    });
+});
