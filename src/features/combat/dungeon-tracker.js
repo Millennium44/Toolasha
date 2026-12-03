@@ -7,6 +7,7 @@ import webSocketHook from '../../core/websocket.js';
 import dungeonTrackerStorage from './dungeon-tracker-storage.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import { serverNow } from '../../core/server-clock.js';
 import {
     DUNGEON_BATTLE_STARTED,
     DUNGEON_BATTLE_ENDED,
@@ -2574,7 +2575,11 @@ class DungeonTracker {
                 const runToSave = {
                     // Party: the server's own start timestamp. Solo: when tracking
                     // saw wave 1 begin, which for a whole-run sighting is the start.
-                    timestamp: new Date(canBankParty ? firstTimestamp : completedRunData.startTime).toISOString(),
+                    // A solo start is this device's clock; it is moved onto the server-corrected clock the Clear
+                    // History epoch uses, or a slow device files new runs before a clear and the fold drops them
+                    timestamp: new Date(
+                        canBankParty ? firstTimestamp : completedRunData.startTime + (serverNow() - Date.now())
+                    ).toISOString(),
                     duration: canBankParty ? partyMessageDuration : trackedTotalTime,
                     dungeonName: dungeonName,
                     dungeonHrid: completedRunData.dungeonHrid,

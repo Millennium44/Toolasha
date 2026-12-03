@@ -3356,6 +3356,25 @@ describe('banking a solo run', () => {
         expect(run.tier).toBe(1);
     });
 
+    test('on a device whose clock is known to run slow, the saved start is on the server clock', async () => {
+        // Clear History is stamped on the server clock; a solo start left on a 2 h slow clock would file a run
+        // made after a clear as older than it, and the fold would drop it
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const startAt = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers();
+        vi.setSystemTime(startAt);
+        resetServerClock();
+        noteServerStamp(startAt + 2 * 60 * 60 * 1000, startAt);
+        try {
+            await soloRun({ startAt });
+            const { run } = game.savedRuns[0];
+            expect(run.timestamp).toBe('2026-08-04T12:00:00.000Z');
+            expect(run.duration).toBe(300_000);
+        } finally {
+            resetServerClock();
+        }
+    });
+
     test('a party run whose key counts never arrived is not banked as solo', async () => {
         // The failure this closes: chat is the only thing that used to say a run
         // was in a party, so a party run whose "Key counts" messages never reached
