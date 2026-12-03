@@ -110,6 +110,16 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/deletion-tombstones.js',
+        // The sync merges of the goal list (actions), watchlist (market and utils) and overlay layouts (ui) all read it
+        'Pure functions over a tombstone map and a constant; no module state to share.',
+    ],
+    [
+        'src/utils/restored-curated-records.js',
+        // The settings import (core) and the full-backup restore (sync, in ui) both stamp restored curated lists
+        'Pure functions over a key name and a stored value; no module state to share.',
+    ],
+    [
         'src/utils/mutation-filter.js',
         // The DOM observer's `touchesSelector` (core), the market and actions watchers and the alchemy and optimizer
         // tab watchers all run a mutation batch through it

@@ -270,7 +270,9 @@ describe('a threeWay record whose save has not landed yet', () => {
     };
     const pinned = (key) => data.get(key)?.act;
     const goal = (id, amount) => ({ id, type: 'gold', amount, createdAt: amount });
-    const goalAmounts = () => data.get(GOALS_A).map((entry) => entry.amount);
+    // The goals as stored, without the removed goals' tombstones ({id, removedAt}) the list also keeps
+    const storedGoals = () => data.get(GOALS_A).filter((entry) => entry.type !== undefined);
+    const goalAmounts = () => storedGoals().map((entry) => entry.amount);
     /** A player's press: it starts, and the debounce it waits on does not hold up the next press */
     const press = async (action) => {
         const pressed = action();
@@ -583,16 +585,16 @@ describe('a threeWay record whose save has not landed yet', () => {
             // Another tab took the last place while this one's was waiting
             data.set(GOALS_A, full);
             await settle();
-            expect(data.get(GOALS_A)).toHaveLength(MAX_GOALS + 1);
+            expect(storedGoals()).toHaveLength(MAX_GOALS + 1);
 
             press(() => addGoal(goal('late', 200)));
             await settle();
-            expect(data.get(GOALS_A)).toHaveLength(MAX_GOALS + 1);
+            expect(storedGoals()).toHaveLength(MAX_GOALS + 1);
             expect(goalAmounts()).not.toContain(200);
 
             press(() => removeGoal('g0'));
             await settle();
-            expect(data.get(GOALS_A)).toHaveLength(MAX_GOALS);
+            expect(storedGoals()).toHaveLength(MAX_GOALS);
             expect(goalAmounts()).toContain(100);
             expect(goalAmounts()).toContain(1000 + MAX_GOALS - 1);
         });

@@ -69,7 +69,10 @@ export function mergeHistory(base, fresh) {
 registerSyncMerge({
     store: 'settings',
     base: 'tradeHistory',
-    merge: mergeHistory,
+    // Held to the same cap the writer holds it to (see `pruneHistory`). An uncapped union handed back every
+    // entry this device had pruned, from its own earlier upload in the gist: the gist grew past the cap for
+    // good, and at the cap every exchange brought "news" that the next save pruned again
+    merge: mergeCappedHistory,
     label: 'Personal trade prices',
     // Not liveSafe: readers use the in-memory `this.history`, which a pull does not refresh, so without a
     // reload a running tab would keep showing old prices. `saveHistory` folds, so writes stay safe either way
@@ -89,8 +92,12 @@ const SAVE_COALESCE_MS = 1500;
  *
  * It only ever grew, and a record written on every fill forever is one that
  * eventually costs more to read and merge than the oldest prices in it are worth.
- * Timestamped entries are ordered by their newest side; legacy entries retain
- * insertion order and are treated as older than timestamped observations.
+ * Timestamped entries are ordered by their newest side; legacy entries are
+ * treated as older than timestamped observations. Entries of the same age (every
+ * legacy entry is one) are ordered by key, not by insertion: a merge appends the
+ * other copy's keys, so insertion order kept a different set depending on which
+ * copy was folded into which, and two devices at the cap would trade the
+ * difference back and forth on every sync.
  */
 const MAX_ENTRIES = 4000;
 
@@ -103,14 +110,26 @@ export function pruneHistory(history) {
     const keys = Object.keys(history || {});
     if (keys.length <= MAX_ENTRIES) return history;
 
-    keys.sort((a, b) => {
-        const newest = (entry) => Math.max(Number(entry?.buyAt) || 0, Number(entry?.sellAt) || 0);
-        return newest(history[a]) - newest(history[b]);
-    });
+    const newest = (entry) => Math.max(Number(entry?.buyAt) || 0, Number(entry?.sellAt) || 0);
+    keys.sort((a, b) => newest(history[a]) - newest(history[b]) || (a < b ? -1 : a > b ? 1 : 0));
 
     const kept = {};
     for (const key of keys.slice(keys.length - MAX_ENTRIES)) kept[key] = history[key];
     return kept;
+}
+
+/**
+ * {@link mergeHistory}, held to `MAX_ENTRIES` the way every save is: the fold a sync applies.
+ *
+ * The same rule as the writer's, so a fold of this device's map with its own earlier upload (which holds
+ * entries this device has since pruned) gives back this device's map. The cap is a constant of the build,
+ * not a device setting, so every device of one build cuts alike.
+ * @param {Object} local - This device's map
+ * @param {Object} incoming - The other copy
+ * @returns {Object} The merged map, capped
+ */
+export function mergeCappedHistory(local, incoming) {
+    return pruneHistory(mergeHistory(local, incoming));
 }
 
 /**

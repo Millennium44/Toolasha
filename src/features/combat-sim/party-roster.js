@@ -75,17 +75,25 @@ function emptyRoster() {
 export const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
+ * How much longer than the age limit a pull's fold keeps this device's own markers, which only a write of the
+ * record ages otherwise. A device that only pulls would grow them without bound; past this a marker goes (at most
+ * one fold reads as a change per expiry, never one per pull).
+ */
+export const LOCAL_PULL_AGE_FACTOR = 2;
+
+/**
  * A roster's tombstones, malformed and expired ones dropped.
  * @param {*} removed
  * @param {number} now
+ * @param {number} [ageFactor] - Multiplies the age limit; a pull's fold allows this device's own twice as long
  * @returns {Object<string, number>} id → deletedAt
  */
-export function normalizeTombstones(removed, now) {
+export function normalizeTombstones(removed, now, ageFactor = 1) {
     const out = {};
     if (!removed || typeof removed !== 'object' || Array.isArray(removed)) return out;
     for (const [id, at] of Object.entries(removed)) {
         const when = Number(at);
-        if (!id || !Number.isFinite(when) || when <= 0 || now - when > TOMBSTONE_MAX_AGE_MS) continue;
+        if (!id || !Number.isFinite(when) || when <= 0 || now - when > TOMBSTONE_MAX_AGE_MS * ageFactor) continue;
         out[id] = when;
     }
     return out;
@@ -253,9 +261,9 @@ export function keepMostRecent(list, max) {
  *   `auras` are the aura options the sweep tries the teammate with; `includeAsBuilt` says whether it also tries
  *   them as built (always true when they have no aura options)
  */
-export function normalizeRoster(value, now = Date.now()) {
+export function normalizeRoster(value, now = Date.now(), ageFactor = 1) {
     if (!value || typeof value !== 'object' || !Array.isArray(value.entries)) return emptyRoster();
-    const removed = normalizeTombstones(value.removed, now);
+    const removed = normalizeTombstones(value.removed, now, ageFactor);
     const seen = new Set();
     const entries = [];
     for (const entry of value.entries) {
@@ -304,14 +312,18 @@ export function normalizeRoster(value, now = Date.now()) {
  * changed ({@link keepMostRecent}), so two full devices end up holding the same ones.
  * @param {*} local - This device's stored roster
  * @param {*} incoming - The other side's
+ * @param {{forUpload?: boolean}} [context] - A pull keeps this device's own tombstones as stored up to twice their age (they leave
+ *   when it next writes) and ages only the incoming side's: ageing both by the clock made a fold of this device's own
+ *   earlier upload read as a change. An upload (`forUpload`) ages both, so the gist's record sheds them.
  * @returns {Object} The merged roster
  */
-export function mergeRoster(local, incoming) {
+export function mergeRoster(local, incoming, context) {
     const now = Date.now();
-    const a = normalizeRoster(local, now);
+    const ageLocal = context?.forUpload === true ? 1 : LOCAL_PULL_AGE_FACTOR;
+    const a = normalizeRoster(local, now, ageLocal);
     const b = normalizeRoster(incoming, now);
     const removed = unionTombstones(
-        normalizeTombstones(local?.removed, now),
+        normalizeTombstones(local?.removed, now, ageLocal),
         normalizeTombstones(incoming?.removed, now)
     );
     const byId = new Map(a.entries.map((entry) => [entry.id, entry]));
@@ -638,6 +650,10 @@ registerSyncMerge({
     store: STORE,
     base: PARTY_ROSTER_KEY,
     merge: mergeRoster,
+    wantsContext: true,
+    // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles branch is
+    // only taken by a registration whose pull fold is its merge
+    pull: (local, incoming) => mergeRoster(local, incoming),
     label: 'Combat Sim party finder roster',
     liveSafe: true,
 });

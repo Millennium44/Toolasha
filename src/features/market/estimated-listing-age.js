@@ -222,19 +222,17 @@ function gravesOf(record) {
 }
 
 /**
- * Two lists of restore stamps as one: stamps of the same moment unioned, those
- * past {@link TOMBSTONE_MAX_AGE_MS} dropped, the newest {@link MAX_RESTORE_STAMPS}
- * kept, and each holding at most {@link LISTING_RETENTION_MAX} ids — the highest,
- * which are the newest listings — since the log keeps no more rows than that.
+ * Two lists of restore stamps as one: stamps of the same moment unioned, the newest
+ * {@link MAX_RESTORE_STAMPS} kept, and each holding at most {@link LISTING_RETENTION_MAX}
+ * ids — the highest, which are the newest listings — since the log keeps no more rows
+ * than that. Aging is the caller's (see {@link agedGraves}).
  * @param {Array<Array<{at: number, ids: Array<number>}>>} sources - Stamp lists
- * @param {number} now - Clock
  * @returns {Array<{at: number, ids: Array<number>}>} Newest first
  */
-function mergeRestoreStamps(sources, now) {
+function mergeRestoreStamps(sources) {
     const byAt = new Map();
     for (const source of sources) {
         for (const { at, ids } of source) {
-            if (now - at >= TOMBSTONE_MAX_AGE_MS) continue;
             if (!byAt.has(at)) byAt.set(at, new Set());
             for (const id of ids) byAt.get(at).add(id);
         }
@@ -249,19 +247,18 @@ function mergeRestoreStamps(sources, now) {
 }
 
 /**
- * Per id, the latest of two stamp maps, aged out, less what `cancelled` takes back, and capped to the newest.
+ * Per id, the latest of two stamp maps, less what `cancelled` takes back, and capped to the newest. Aging is
+ * the caller's (see {@link agedGraves}).
  * @param {Array<Object<string, number>>} sources - Stamp maps
- * @param {number} now - Clock
  * @param {(id: string, at: number) => boolean} [cancelled] - Dropped before the cap, so a cancelled stamp
  *   cannot push a live one out of it
  * @returns {Object<string, number>}
  */
-function newestStamps(sources, now, cancelled = () => false) {
+function newestStamps(sources, cancelled = () => false) {
     const out = {};
     for (const source of sources) {
         for (const [id, at] of Object.entries(source)) {
             const when = Number(at) || 0;
-            if (now - when >= TOMBSTONE_MAX_AGE_MS) continue;
             if (!(id in out) || when > out[id]) out[id] = when;
         }
     }
@@ -300,10 +297,56 @@ function newestStamps(sources, now, cancelled = () => false) {
  * @returns {{removed: Object<string, number>, clearedThrough: number}} The union
  */
 function mergeListingGraves(local, incoming, now = Date.now()) {
-    const ours = gravesOf(local);
-    const theirs = gravesOf(incoming);
+    return foldGraves(agedGraves(gravesOf(local), now), agedGraves(gravesOf(incoming), now));
+}
 
-    const restored = mergeRestoreStamps([ours.restored, theirs.restored], now);
+/**
+ * The fold a sync PULL applies to the tombstones: {@link mergeListingGraves} with only the incoming side aged.
+ *
+ * This device's record is aged by its own writes, which go through {@link mergeListingGraves}. Aged here as
+ * well, a pull of this device's own uploaded copy came out shorter than the stored record whenever a
+ * tombstone had passed {@link TOMBSTONE_MAX_AGE_MS} since the last write. That read as news from the gist
+ * and latched the key (and the listing log beside it) behind a reload prompt on every cycle. A tombstone
+ * kept here past its age until the next write decides nothing: listing ids are never reused, and its
+ * listing has long left every log.
+ *
+ * @param {*} local - This device's record
+ * @param {*} incoming - The record coming down
+ * @param {number} [now] - Clock, injectable for tests
+ * @returns {{removed: Object<string, number>, clearedThrough: number}} The union
+ */
+function mergeListingGravesForPull(local, incoming, now = Date.now()) {
+    return foldGraves(gravesOf(local), agedGraves(gravesOf(incoming), now));
+}
+
+/**
+ * A record's parts without the tombstones and restore stamps past {@link TOMBSTONE_MAX_AGE_MS}.
+ * @param {{removed: Object<string, number>, restored: Array<{at: number, ids: Array<number>}>,
+ *   clearedThrough: number}} parts - As {@link gravesOf} gives them
+ * @param {number} now - Clock
+ * @returns {{removed: Object<string, number>, restored: Array<{at: number, ids: Array<number>}>,
+ *   clearedThrough: number}} The parts still in date
+ */
+function agedGraves(parts, now) {
+    const removed = {};
+    for (const [id, at] of Object.entries(parts.removed)) {
+        if (!(now - (Number(at) || 0) >= TOMBSTONE_MAX_AGE_MS)) removed[id] = at;
+    }
+    return {
+        removed,
+        restored: parts.restored.filter(({ at }) => !(now - at >= TOMBSTONE_MAX_AGE_MS)),
+        clearedThrough: parts.clearedThrough,
+    };
+}
+
+/**
+ * Two records' parts folded with no clock; {@link mergeListingGraves} ages them first.
+ * @param {ReturnType<typeof gravesOf>} ours - This device's parts
+ * @param {ReturnType<typeof gravesOf>} theirs - The other side's parts
+ * @returns {{removed: Object<string, number>, clearedThrough: number}} The union
+ */
+function foldGraves(ours, theirs) {
+    const restored = mergeRestoreStamps([ours.restored, theirs.restored]);
     /** id -> the newest restore stamp naming it */
     const restoredAt = new Map();
     for (const { at, ids } of restored) {
@@ -311,7 +354,7 @@ function mergeListingGraves(local, incoming, now = Date.now()) {
             if (!(restoredAt.get(String(id)) >= at)) restoredAt.set(String(id), at);
         }
     }
-    const removed = newestStamps([ours.removed, theirs.removed], now, (id, at) => restoredAt.get(id) >= at);
+    const removed = newestStamps([ours.removed, theirs.removed], (id, at) => restoredAt.get(id) >= at);
 
     const folded = { removed, clearedThrough: Math.max(ours.clearedThrough, theirs.clearedThrough) };
     if (restored.length > 0) folded.restored = restored;
@@ -2894,6 +2937,9 @@ registerSyncMerge({
     store: LISTINGS_STORE,
     base: GRAVES_BASE,
     merge: (local, incoming) => mergeListingGraves(local, incoming),
+    // Its own pull fold, which ages only the incoming side (see mergeListingGravesForPull). Two parameters, so
+    // the registry's third argument can never reach the clock
+    pull: (local, incoming) => mergeListingGravesForPull(local, incoming),
     label: 'Market listing deletions',
     // Not liveSafe: `_recordGraves` probes then writes in two steps, so a pull landing between them, or
     // its own putAll landing after, could drop a tombstone and let a stale peer bring the listing back

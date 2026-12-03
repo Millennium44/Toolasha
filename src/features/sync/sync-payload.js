@@ -42,6 +42,7 @@ import {
 import { GistError } from './gist-client.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { isTabConfigKey, restampRestoredTabConfig } from '../../utils/restored-tab-config.js';
+import { isRestampedRecordKey, restampRestoredRecord } from '../../utils/restored-curated-records.js';
 import { syncPhase } from './sync-phase.js';
 import { DAMAGED_SYNC_RECORD_NOTICE } from './sync-notices.js';
 
@@ -2412,6 +2413,11 @@ export function restampRestoredSettings(payload, now = Date.now()) {
         // A restored tab is newer than any deletion the gist still carries for it (see restored-tab-config.js)
         if (isTabConfigKey(key)) {
             settings[key] = restampRestoredTabConfig(value, now);
+            continue;
+        }
+        // So are restored goals, watchlist rows and saved layouts (see restored-curated-records.js)
+        if (isRestampedRecordKey(key)) {
+            settings[key] = restampRestoredRecord(key, value, now);
             continue;
         }
         if (!key.startsWith('script_settingsMap')) continue;

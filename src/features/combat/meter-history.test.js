@@ -40,6 +40,7 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const {
     MAX_FAVOURITES,
     MAX_RECENT,
@@ -414,7 +415,117 @@ describe('two devices’ indexes fold together', () => {
         expect(merged.at(-1)).toEqual({ deleted: { b: NOW - 1000 } });
 
         const later = NOW + DELETION_TTL_MS + 1;
-        expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later))).toEqual(['a', 'b']);
+        // A pull keeps this device's own marker as stored (its next index write ages it out)
+        expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later))).toEqual(['a']);
+        // The other side's expired marker is not news; an upload ages both sides
+        const theirs = [summary('b', 2), { deleted: { b: NOW - 1000 } }];
+        expect(ids(mergeHistoryIndex([summary('a', 3)], theirs, later))).toEqual(['a', 'b']);
+        expect(mergeHistoryIndex([summary('a', 3)], theirs, later).at(-1)).not.toHaveProperty('deleted');
+        expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later, { forUpload: true }))).toEqual(['a', 'b']);
+    });
+
+    describe('one session saved twice: the later save wins, whichever side holds it', () => {
+        const older = summary('x', 100, { total: 10, savedAt: 1000 });
+        const fuller = summary('x', 160, { total: 99, savedAt: 2000 });
+        const registered = mergeForKey('combatExport', 'meterHistoryIndex_A_combat');
+
+        test('through the registered pull fold and merge, both argument orders', () => {
+            for (const [local, gist] of [
+                [
+                    [fuller, summary('y', 50)],
+                    [older, summary('y', 50)],
+                ],
+                [
+                    [older, summary('y', 50)],
+                    [fuller, summary('y', 50)],
+                ],
+            ]) {
+                for (const folded of [
+                    registered.foldPull(structuredClone(local), structuredClone(gist), {}),
+                    registered.merge(structuredClone(local), structuredClone(gist)),
+                    registered.merge(structuredClone(gist), structuredClone(local)),
+                ]) {
+                    const x = folded.find((held) => held.id === 'x');
+                    expect(x.total).toBe(99);
+                    expect(x.endedAt).toBe(160);
+                    expect(ids(folded)).toEqual(['x', 'y']);
+                }
+            }
+        });
+
+        test('this device’s fuller re-save is not put back by the gist’s older summary on a pull', () => {
+            const local = [fuller, summary('a', 300), summary('b', 200)];
+            const gist = [older, summary('a', 300), summary('b', 200)];
+            expect(registered.foldPull(local, gist, {}).find((held) => held.id === 'x')).toEqual(fuller);
+        });
+
+        test('a game-totals reading still beats a later stream save', () => {
+            const game = summary('x', 100, { basis: 'game', total: 7, savedAt: 1000 });
+            expect(mergeHistoryIndex([game], [fuller], NOW)[0].basis).toBe('game');
+            expect(mergeHistoryIndex([fuller], [game], NOW)[0].basis).toBe('game');
+        });
+
+        test('summaries without a stamp fold as before: the incoming side wins', () => {
+            const a = summary('x', 100, { total: 1 });
+            const b = summary('x', 100, { total: 2 });
+            expect(mergeHistoryIndex([a], [b], NOW)[0].total).toBe(2);
+            expect(mergeHistoryIndex([b], [a], NOW)[0].total).toBe(1);
+        });
+
+        test('a stamped summary beats an unstamped one from an older build, whichever side holds it', () => {
+            const legacy = summary('x', 100, { total: 1 });
+            const stamped = summary('x', 160, { total: 9, savedAt: 5 });
+            for (const folded of [
+                mergeHistoryIndex([stamped], [legacy], NOW),
+                mergeHistoryIndex([legacy], [stamped], NOW),
+                registered.foldPull([stamped], [legacy], {}),
+            ]) {
+                expect(folded[0]).toMatchObject({ total: 9, endedAt: 160, savedAt: 5 });
+            }
+        });
+
+        test('a saved session carries the stamp', async () => {
+            await saveHistoryEntry(entry('s1', Date.now()), 'A');
+            const stored = [...opts.stored.entries()].find(([key]) => key.includes('Index'))?.[1];
+            expect(stored.find((held) => held.id === 's1').savedAt).toBeGreaterThan(0);
+            const body = opts.stored.get(historyEntryKey('A', 'combat', 's1'));
+            expect(body.savedAt).toBe(stored.find((held) => held.id === 's1').savedAt);
+        });
+    });
+
+    describe('folding this device’s own earlier upload changes nothing', () => {
+        const registered = mergeForKey('combatExport', 'meterHistoryIndex_A_combat');
+        const day = 24 * 60 * 60 * 1000;
+        const own = (index) => registered.foldPull(index, structuredClone(index), {});
+
+        test('a marker past its age, still in the stored index until the next write', () => {
+            const stored = [
+                summary('a', 3),
+                summary('b', 2),
+                summary('c', 1),
+                { deleted: { old1: Date.now() - 100 * day, old2: Date.now() - 95 * day, fresh: Date.now() - day } },
+            ];
+            expect(own(stored)).toEqual(stored);
+            expect(registered.merge(stored, structuredClone(stored))).toEqual(stored);
+        });
+
+        test('more than the cap of recent sessions after an unstar, which does not trim', () => {
+            const stored = Array.from({ length: MAX_RECENT + 3 }, (_, i) => summary(`s${i}`, 100 - i));
+            expect(own(stored)).toEqual(stored);
+        });
+
+        test('a session only the other side has still folds in, and the cap then holds', () => {
+            const stored = Array.from({ length: MAX_RECENT + 3 }, (_, i) => summary(`s${i}`, 100 - i));
+            const merged = registered.foldPull(stored, [summary('new', 500)], {});
+            expect(ids(merged)).toHaveLength(MAX_RECENT);
+            expect(ids(merged)[0]).toBe('new');
+        });
+
+        test('a deletion the other side holds is still honored', () => {
+            const stored = [summary('a', 3), summary('b', 2)];
+            const theirs = [summary('a', 3), { deleted: { b: Date.now() - day } }];
+            expect(ids(registered.foldPull(stored, theirs, {}))).toEqual(['a']);
+        });
     });
 
     test('an older build’s bare index folds, and anything else is taken whole', () => {

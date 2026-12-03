@@ -3033,6 +3033,22 @@ describe('SettingsStorage.importSettings of a custom-tab config', () => {
         expect(tabs[0].updatedAt).toBeGreaterThanOrEqual(before);
         expect(tabs[0].children[0].updatedAt).toBeGreaterThanOrEqual(before);
     });
+
+    test('stamps restored goals, watchlist rows and layouts as put on now, past the gist’s tombstones', async () => {
+        const before = Date.now();
+        await settingsStorage.importSettings(
+            JSON.stringify({
+                goalPlannerGoals_alice: [{ id: 'g', type: 'gold', amount: 1, createdAt: 5 }],
+                watchlist_alice: { entries: [{ hrid: '/items/cheese', name: 'Cheese', source: null }], zones: {} },
+                overlayLayouts: { Combat: { savedAt: 5, file: { tag: 'c' } } },
+            })
+        );
+
+        const read = (key) => stored.get(`json:${key}`) ?? stored.get(key);
+        expect(read('goalPlannerGoals_alice')?.[0]?.createdAt ?? 0).toBeGreaterThanOrEqual(before);
+        expect(read('watchlist_alice')?.entries?.[0]?.addedAt ?? 0).toBeGreaterThanOrEqual(before);
+        expect(read('overlayLayouts')?.Combat?.savedAt ?? 0).toBeGreaterThanOrEqual(before);
+    });
 });
 
 describe('a settings map that cannot be read', () => {

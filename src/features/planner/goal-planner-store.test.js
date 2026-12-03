@@ -73,11 +73,14 @@ const {
     saveCombatGear,
     flushGoalWrites,
     mergeGoalLists,
+    isGoalTombstone,
+    MAX_GOAL_TOMBSTONES,
     _resetGoalsRecord,
     GOALS_KEY,
     SNAPSHOT_KEY,
     COMBAT_GEAR_KEY,
 } = await import('./goal-planner-store.js');
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { _resetAdoptionCache } = await import('../../utils/character-key.js');
 
 const settings = () => mockStorage.storeFor('settings');
@@ -172,7 +175,10 @@ describe('the goal list', () => {
 
         const after = await removeGoal('drop');
         expect(after.map((goal) => goal.id)).toEqual(['keep']);
-        expect(settings().get(`${GOALS_KEY}_market123`)).toHaveLength(1);
+        // The goal, and the removed one's tombstone
+        const stored = settings().get(`${GOALS_KEY}_market123`);
+        expect(stored.filter((element) => !isGoalTombstone(element))).toHaveLength(1);
+        expect(stored.filter(isGoalTombstone).map((element) => element.id)).toEqual(['drop']);
     });
 
     test('a legacy bare list is not inherited by anybody', async () => {
@@ -365,7 +371,13 @@ describe('the goal list and a store that cannot be read', () => {
             { id: 'b', type: 'gold', amount: 900 },
         ]);
         await removeGoal('a');
-        expect(ids(settings().get(goalsKey()))).toEqual(['b']);
+        expect(
+            ids(
+                settings()
+                    .get(goalsKey())
+                    .filter((element) => !isGoalTombstone(element))
+            )
+        ).toEqual(['b']);
     });
 
     test('once storage is back, the next save lands', async () => {
@@ -493,7 +505,7 @@ describe('merging two devices goal lists', () => {
         expect(mergeGoalLists(full, [goal('extra', 5000)])).toHaveLength(MAX_GOALS + 1);
     });
 
-    test('a goal deleted on one device comes back — no tombstones, documented', () => {
+    test('absence alone is not a removal: a goal with no tombstone on either side is kept', () => {
         expect(mergeGoalLists([], [goal('a', 1)]).map((entry) => entry.id)).toEqual(['a']);
         expect(mergeGoalLists([goal('a', 1)], []).map((entry) => entry.id)).toEqual(['a']);
     });
@@ -565,5 +577,98 @@ describe('tryAddGoal says whether the goal was saved', () => {
         await tryAddGoal(gold);
         expect((await tryAddGoal({ ...gold, id: 'other' })).outcome).toBe('duplicate');
         expect((await tryAddGoal({ type: 'nonsense' })).outcome).toBe('invalid');
+    });
+});
+
+describe('a removed goal and a sync fold with an earlier copy of the list', () => {
+    // With one device, every automatic push folds this device's list with the gist's, which is this device's
+    // own earlier upload: before tombstones the union put a removed goal back, and the next pull wrote it here
+    const key = `${GOALS_KEY}_market123`;
+    const stored = () => structuredClone(settings().get(key));
+    const live = (list) => list.filter((element) => !isGoalTombstone(element)).map((goal) => goal.id);
+    const fold = () => mergeForKey('settings', key);
+    let clock;
+    let nowSpy;
+
+    beforeEach(() => {
+        clock = 1_700_000_000_000;
+        nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
+    });
+    afterEach(() => nowSpy.mockRestore());
+
+    /** Three goals, the middle one removed: the copies before and after */
+    async function threeLessOne() {
+        await addGoal({ id: 'a', type: 'gold', amount: 100 });
+        await addGoal({ id: 'b', type: 'gold', amount: 200 });
+        await addGoal({ id: 'c', type: 'gold', amount: 300 });
+        const before = stored();
+        await removeGoal('b');
+        return { before, after: stored() };
+    }
+
+    test('the fold with the earlier copy hands back this device’s list, so a push finds no news', async () => {
+        const { before, after } = await threeLessOne();
+        const { merge, foldPull } = fold();
+
+        expect(merge(after, before)).toEqual(after);
+        expect(foldPull(after, merge(after, before))).toEqual(after);
+        expect(live(merge(before, after))).toEqual(['a', 'c']);
+        expect((await loadGoals()).map((goal) => goal.id)).toEqual(['a', 'c']);
+    });
+
+    test('an older build’s copy, which has no tombstones, does not bring the goal back', async () => {
+        const { before, after } = await threeLessOne();
+        const older = before.filter((element) => !isGoalTombstone(element));
+
+        expect(live(fold().merge(after, older))).toEqual(['a', 'c']);
+        expect(live(fold().merge(older, after))).toEqual(['a', 'c']);
+    });
+
+    test('the same goal added again is a new goal, and the old tombstone does not take it', async () => {
+        const { before, after } = await threeLessOne();
+        const again = await tryAddGoal({ type: 'gold', amount: 200 });
+        expect(again.outcome).toBe('added');
+        const readded = again.goals.find((goal) => goal.amount === 200).id;
+        const now = stored();
+
+        for (const earlier of [before, after]) {
+            expect(fold().merge(now, earlier)).toEqual(now);
+            expect(live(fold().merge(earlier, now))).toEqual(['a', 'c', readded]);
+        }
+    });
+
+    test('removing a second goal keeps the first one’s tombstone', async () => {
+        const { before } = await threeLessOne();
+        await removeGoal('c');
+        const now = stored();
+
+        expect(now.filter(isGoalTombstone).map((element) => element.id)).toEqual(['b', 'c']);
+        expect(fold().merge(now, before)).toEqual(now);
+    });
+
+    test('removing a goal that is not on the list writes no tombstone', async () => {
+        await addGoal({ id: 'a', type: 'gold', amount: 100 });
+        await removeGoal('nowhere');
+        expect(stored().filter(isGoalTombstone)).toEqual([]);
+    });
+
+    test('tombstones are bounded, newest kept, and the bound reads no clock', () => {
+        const graves = Array.from({ length: MAX_GOAL_TOMBSTONES + 50 }, (_, index) => ({
+            id: `gone-${index}`,
+            removedAt: 1_700_000_000_000 + index,
+        }));
+        const merged = mergeGoalLists(graves.slice(0, 120), graves.slice(120));
+
+        expect(merged).toHaveLength(MAX_GOAL_TOMBSTONES);
+        expect(merged.map((element) => element.id)).not.toContain('gone-0');
+        expect(merged.at(-1).id).toBe(`gone-${MAX_GOAL_TOMBSTONES + 49}`);
+        expect(mergeGoalLists(merged, merged)).toEqual(merged);
+    });
+
+    test('a tombstone with no usable stamp removes nothing', () => {
+        const goal = { id: 'a', type: 'gold', amount: 1, createdAt: 5 };
+        for (const removedAt of [0, -1, 'soon', null, true, Infinity]) {
+            expect(live(mergeGoalLists([goal], [{ id: 'a', removedAt }]))).toEqual(['a']);
+        }
     });
 });

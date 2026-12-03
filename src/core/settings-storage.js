@@ -6,6 +6,7 @@
 import storage from './storage.js';
 import { settingsGroups } from './settings-schema.js';
 import { isTabConfigKey, restampRestoredTabConfig } from '../utils/restored-tab-config.js';
+import { restampRestoredRecord } from '../utils/restored-curated-records.js';
 
 /**
  * Whether a schema type stores its state as a boolean (.isTrue)
@@ -2281,8 +2282,9 @@ class SettingsStorage {
                     ? await this._writeMapWithStamps(key, value, before, { absentIsChange: true }, parseMap(value))
                     : (await storage.setJSON(
                           key,
-                          // Restored tabs are newer than any deletion the gist still carries (restored-tab-config.js)
-                          isTabConfigKey(key) ? restampRestoredTabConfig(value) : value,
+                          // Restored tabs, goals, watchlist rows and layouts are newer than any deletion the gist
+                          // still carries (restored-tab-config.js, restored-curated-records.js)
+                          isTabConfigKey(key) ? restampRestoredTabConfig(value) : restampRestoredRecord(key, value),
                           this.storageArea,
                           true
                       )) !== false;

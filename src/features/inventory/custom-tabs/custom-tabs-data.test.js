@@ -1597,11 +1597,14 @@ describe('the item-level mass-delete cap', () => {
         merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
     });
 
+    // The deleting copy is stamped BEFORE its tombstones (150 < 200): no copy in the fold proves it made the
+    // deletions, which is the case the cap exists for. A copy stamped at or after them is the one that made them,
+    // and is outside the cap (`custom-tabs-bulk-move.test.js`)
     const carrier = () => ({ version: 1, selectedTabId: null, tabs: [tab('t', { updatedAt: 100, items: five })] });
     const deleter = (gone) => ({
         version: 1,
         selectedTabId: null,
-        tabs: [tab('t', { updatedAt: 200, items: five.filter((h) => !gone.includes(h)) })],
+        tabs: [tab('t', { updatedAt: 150, items: five.filter((h) => !gone.includes(h)) })],
         removedItems: { t: Object.fromEntries(gone.map((h) => [h, 200])) },
     });
 
@@ -1628,7 +1631,7 @@ describe('the item-level mass-delete cap', () => {
         const incoming = {
             version: 1,
             selectedTabId: null,
-            tabs: [tab('t', { updatedAt: 200, items: [] })],
+            tabs: [tab('t', { updatedAt: 150, items: [] })],
             removedItems: { t: Object.fromEntries(short.map((h) => [h, 200])) },
         };
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1646,8 +1649,8 @@ describe('the item-level mass-delete cap', () => {
             version: 1,
             selectedTabId: null,
             tabs: [
-                tab('big', { updatedAt: 200, items: ['/items/e'] }),
-                tab('small', { updatedAt: 200, items: ['/items/c', '/items/d', '/items/e'] }),
+                tab('big', { updatedAt: 150, items: ['/items/e'] }),
+                tab('small', { updatedAt: 150, items: ['/items/c', '/items/d', '/items/e'] }),
             ],
             removedItems: {
                 big: Object.fromEntries(five.slice(0, 4).map((h) => [h, 200])),

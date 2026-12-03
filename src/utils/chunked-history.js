@@ -156,15 +156,24 @@ function stonesOf(value) {
  * @param {number} [now] - Clock, for tests
  * @returns {boolean} Whether anything was dropped
  */
-function ageTombstones(stones, now = Date.now()) {
+function ageTombstones(stones, now = Date.now(), ageFactor = 1) {
     let changed = false;
     for (const [id, stone] of Object.entries(stones)) {
-        if (now - stone.at < TOMBSTONE_MAX_AGE_MS) continue;
+        if (now - stone.at < TOMBSTONE_MAX_AGE_MS * ageFactor) continue;
         delete stones[id];
         changed = true;
     }
+    return capTombstones(stones) || changed;
+}
+
+/**
+ * Hold a map to `MAX_TOMBSTONES`, newest first.
+ * @param {Object<string, Object>} stones - The map, mutated in place
+ * @returns {boolean} Whether anything was dropped
+ */
+function capTombstones(stones) {
     const ids = Object.keys(stones);
-    if (ids.length <= MAX_TOMBSTONES) return changed;
+    if (ids.length <= MAX_TOMBSTONES) return false;
     ids.sort((one, two) => stones[two].at - stones[one].at);
     for (const id of ids.slice(MAX_TOMBSTONES)) delete stones[id];
     return true;
@@ -181,16 +190,26 @@ function ageTombstones(stones, now = Date.now()) {
  * @param {*} local - This device's map
  * @param {*} incoming - The map coming down
  * @param {number} [now] - Clock, for tests
+ * @param {{forUpload?: boolean}} [context] - `forUpload`: the fold builds the gist's copy, so both sides age
  * @returns {Object<string, Object>} The union, aged and capped
  */
-export function mergeTombstones(local, incoming, now = Date.now()) {
+export function mergeTombstones(local, incoming, now = Date.now(), context = null) {
     const out = stonesOf(local);
-    for (const [id, stone] of Object.entries(stonesOf(incoming))) {
+    // A pull allows this device's own twice the age, so a device that only pulls does not keep them for ever
+    ageTombstones(out, now, context?.forUpload === true ? 1 : 2);
+    const fresh = stonesOf(incoming);
+    // `local` is kept as stored: its own expired stones leave when it loads (`_readTombs`) or writes, and
+    // ageing them here made a fold of its own earlier upload read as a change, which latched a reload prompt
+    // on a history that is not live-safe. Only what comes in is judged by the clock; an expired stone is
+    // not news. An upload ages both sides, so the gist's map still sheds expired stones. The count cap
+    // holds over the union.
+    ageTombstones(fresh, now);
+    for (const [id, stone] of Object.entries(fresh)) {
         const held = out[id];
         if (!held || stone.at > held.at) out[id] = stone;
         else if (stone.at === held.at && stone.bulk) out[id] = stone;
     }
-    ageTombstones(out, now);
+    capTombstones(out);
     return out;
 }
 
@@ -650,7 +669,11 @@ class ChunkedHistory {
             store: this.storeName,
             prefix: `${this.prefix}Tomb_`,
             label: `${this.label} deletions`,
-            merge: (local, incoming) => mergeTombstones(local, incoming),
+            merge: (local, incoming, context) => mergeTombstones(local, incoming, Date.now(), context),
+            wantsContext: true,
+            // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles
+            // branch is only taken by a registration whose pull fold is its merge
+            pull: (local, incoming) => mergeTombstones(local, incoming),
             // Written folded (`_writeTombs`) and read only when the history loads, which applies them
             liveSafe: this.liveSafe,
         });

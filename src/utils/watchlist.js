@@ -46,6 +46,7 @@
  * Toolasha's own.
  */
 
+import { pruneTombstones, tombstoneStamp, unionTombstones } from './deletion-tombstones.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
 
 /**
@@ -83,6 +84,33 @@ export function entryKey(entry) {
     return watchlistKey(entry?.hrid, entry?.enhancementLevel);
 }
 
+/** Most removals the list remembers (see `utils/deletion-tombstones.js`): a cleared list of a few hundred rows fits */
+export const MAX_WATCHLIST_TOMBSTONES = 1000;
+
+/**
+ * The tombstone id of a ticked set: `zones:<id>` or `chests:<id>`. A row's is its {@link entryKey}, an item
+ * hrid, which starts with `/` and so never collides with these.
+ * @param {string} kind - `zones` or `chests`
+ * @param {string} id - Which set
+ * @returns {string} The tombstone id
+ */
+export function setTombstoneKey(kind, id) {
+    return `${kind}:${id}`;
+}
+
+/** The set kinds a list ticks */
+const SET_KINDS = ['zones', 'chests'];
+
+/**
+ * When a row or a tick was put on, or 0 when it does not say: rows and ticks written before tombstones
+ * existed, or by an older build, carry no stamp (a tick is `true`).
+ * @param {*} at - `addedAt`, or a tick's value
+ * @returns {number} The stamp
+ */
+function liveStamp(at) {
+    return tombstoneStamp(at) ?? 0;
+}
+
 /**
  * Two devices' watchlists as one.
  *
@@ -101,46 +129,154 @@ export function entryKey(entry) {
  * one side has to win and the incoming copy does, on the registry's
  * `(local, incoming)` convention.
  *
- * **An un-tick can come back.** The list keeps no tombstones — a row carries a
- * hrid, a name and the set that put it there, and nothing about when it arrived
- * or left — so "removed on this device" and "never seen on that one" are the
- * same absence, and the union keeps the row. Tombstones are what would settle
- * it (`inventory/custom-tabs/custom-tabs-data.js` has the pattern), and they
- * are not cheap here: they would need a stamp on every add and remove path,
- * including `removeSource`'s re-homing, for a mistake that costs one click to
- * undo. Losing a whole afternoon of ticking to a pull does not.
+ * **A removal is a tombstone.** `removed` maps a row's key, or a set's
+ * {@link setTombstoneKey}, to when it was taken off. Without it a removal came
+ * back from the union, with one device: every push folds this device's list with
+ * its own earlier upload, which still has the row. A tombstone removes the same
+ * key from the other side when it is later than that row's `addedAt` (or the
+ * tick's stamp); a row or tick with no stamp loses to any tombstone, since it was
+ * put on before the removal could have been recorded. One put back after the
+ * removal carries a later stamp and stays, and the tombstone goes.
+ *
+ * A record that holds a row and its own tombstone at once was written by an
+ * older build that put the row back: the row stands, against that removal from
+ * either copy (see `readSide`). Tombstones are held to
+ * {@link MAX_WATCHLIST_TOMBSTONES} and an age window by their own stamps, so the
+ * fold reads no clock and `merge(L, L)` is `L`.
+ *
+ * An older build keeps the `removed` field (it spreads both copies) but writes no
+ * tombstones and unions rows back, so a removal made there can still come back.
  *
  * @param {Object|*} local - This device's stored list
  * @param {Object|*} incoming - The downloaded list
- * @returns {Object} The union
+ * @returns {Object} The union, `removed` only when it holds anything
  */
 export function mergeWatchlists(local, incoming) {
     const theirs = local && typeof local === 'object' ? local : {};
     const ours = incoming && typeof incoming === 'object' ? incoming : {};
+    const mine = readSide(theirs);
+    const other = readSide(ours);
 
     const entries = [];
     const seen = new Map();
-    for (const entry of [
-        ...(Array.isArray(theirs.entries) ? theirs.entries : []),
-        ...(Array.isArray(ours.entries) ? ours.entries : []),
-    ]) {
-        if (!entry?.hrid) continue;
+    for (const entry of [...mine.rows, ...other.rows]) {
         const key = entryKey(entry);
         const at = seen.get(key);
-        if (at !== undefined) entries[at] = entry;
-        else {
+        if (at === undefined) {
             seen.set(key, entries.length);
             entries.push(entry);
+            continue;
         }
+        // The incoming row, keeping the later of the two stamps: a row put back here must not lose its stamp
+        // to the gist's older copy, or a stale tombstone could take it out later
+        const stamp = Math.max(liveStamp(entries[at].addedAt), liveStamp(entry.addedAt));
+        entries[at] = stamp > liveStamp(entry.addedAt) ? { ...entry, addedAt: stamp } : entry;
     }
 
-    return {
-        ...theirs,
-        ...ours,
-        entries,
-        zones: { ...(theirs.zones || {}), ...(ours.zones || {}) },
-        chests: { ...(theirs.chests || {}), ...(ours.chests || {}) },
-    };
+    const sets = {};
+    for (const kind of SET_KINDS) {
+        const held = mine.ticks[kind];
+        const arrived = other.ticks[kind];
+        const out = {};
+        for (const id of new Set([...Object.keys(held), ...Object.keys(arrived)])) {
+            // The later stamp; a tie, or two unstamped ticks, to the incoming copy as before
+            if (Object.hasOwn(held, id) && Object.hasOwn(arrived, id)) {
+                out[id] = liveStamp(held[id]) > liveStamp(arrived[id]) ? held[id] : arrived[id];
+            } else out[id] = Object.hasOwn(arrived, id) ? arrived[id] : held[id];
+        }
+        sets[kind] = out;
+    }
+
+    // Every live key's stamp, so a tombstone it outdates is dropped before the bound is applied: one that
+    // will not stand must not push out one that would
+    const live = new Map();
+    for (const entry of entries) live.set(entryKey(entry), liveStamp(entry.addedAt));
+    for (const kind of SET_KINDS) {
+        for (const [id, value] of Object.entries(sets[kind])) live.set(setTombstoneKey(kind, id), liveStamp(value));
+    }
+    const standing = unionTombstones(mine.tombstones, other.tombstones);
+    for (const [key, at] of Object.entries(standing)) {
+        if (live.has(key) && !(at > live.get(key))) delete standing[key];
+    }
+    const tombstones = pruneTombstones(standing, { cap: MAX_WATCHLIST_TOMBSTONES });
+
+    for (const kind of SET_KINDS) {
+        for (const id of Object.keys(sets[kind])) {
+            if (Object.hasOwn(tombstones, setTombstoneKey(kind, id))) delete sets[kind][id];
+        }
+    }
+    const kept = entries.filter((entry) => !Object.hasOwn(tombstones, entryKey(entry)));
+    const merged = { ...theirs, ...ours, entries: kept, ...sets };
+    if (Object.keys(tombstones).length > 0) merged.removed = tombstones;
+    else delete merged.removed;
+    return merged;
+}
+
+/**
+ * One copy's rows, ticks and tombstones, as the fold reads them.
+ *
+ * A copy that holds a row (or a tick) and a tombstone for it at once was written by an older build that put
+ * it back after the removal: it keeps no stamps, but it kept the `removed` field. That row is read as put on
+ * at the removal's stamp, so it stands against that removal from any copy (a tie goes to the row) and falls
+ * only to a later one; the tombstone itself goes.
+ * @param {Object} side - A stored list
+ * @returns {{rows: Array<Object>, ticks: Object<string, Object>, tombstones: Object<string, number>}} The copy
+ */
+function readSide(side) {
+    const own = unionTombstones(side.removed, null);
+    const rows = (Array.isArray(side.entries) ? side.entries : [])
+        .filter((entry) => entry?.hrid)
+        .map((entry) => {
+            const at = own[entryKey(entry)];
+            return at > liveStamp(entry.addedAt) ? { ...entry, addedAt: at } : entry;
+        });
+    const ticks = {};
+    for (const kind of SET_KINDS) {
+        const held = side[kind] && typeof side[kind] === 'object' ? side[kind] : {};
+        ticks[kind] = {};
+        for (const [id, value] of Object.entries(held)) {
+            const at = own[setTombstoneKey(kind, id)];
+            ticks[kind][id] = at > liveStamp(value) ? at : value;
+        }
+    }
+    for (const entry of rows) delete own[entryKey(entry)];
+    for (const kind of SET_KINDS) for (const id of Object.keys(ticks[kind])) delete own[setTombstoneKey(kind, id)];
+    return { rows, ticks, tombstones: own };
+}
+
+/**
+ * A list in the form a fold of it with itself gives: tombstones bounded, none for a key it holds. A writer
+ * stores this, so that a merge with its own earlier upload hands back exactly what it stored.
+ * @param {Object} list - A watchlist record
+ * @returns {Object} The settled record
+ */
+export function settleWatchlist(list) {
+    return mergeWatchlists(list, list);
+}
+
+/**
+ * Record removals: each key's tombstone stamped `now`.
+ * @param {Object<string, number>|undefined} removed - The list's tombstones
+ * @param {Iterable<string>} keys - Row keys or {@link setTombstoneKey}s taken off
+ * @param {number} [now] - When
+ * @returns {Object<string, number>} A new tombstone map
+ */
+export function withRemovals(removed, keys, now = Date.now()) {
+    const out = { ...(removed && typeof removed === 'object' ? removed : {}) };
+    for (const key of keys) out[key] = now;
+    return out;
+}
+
+/**
+ * Forget removals of keys put back on.
+ * @param {Object<string, number>|undefined} removed - The list's tombstones
+ * @param {Iterable<string>} keys - Row keys or {@link setTombstoneKey}s put back
+ * @returns {Object<string, number>} A new tombstone map
+ */
+export function withoutRemovals(removed, keys) {
+    const out = { ...(removed && typeof removed === 'object' ? removed : {}) };
+    for (const key of keys) delete out[key];
+    return out;
 }
 
 /*
@@ -166,9 +302,11 @@ registerSyncMerge({
  * @param {Array<{hrid: string, name: string, source: string|null}>} entries - The list
  * @param {Array<{hrid: string, name: string, enhancementLevel?: number}>} items - What to add
  * @param {string|null} source - The set adding them, or null when added by hand
+ * @param {{addedAt?: number}} [options] - `addedAt` stamps each new row, so a removal recorded before it
+ *   (a tombstone, see {@link mergeWatchlists}) cannot take it out
  * @returns {Array<Object>} A new list
  */
-export function addToWatchlist(entries, items, source = null) {
+export function addToWatchlist(entries, items, source = null, { addedAt } = {}) {
     const known = new Set((entries || []).map(entryKey));
     const added = [];
 
@@ -183,6 +321,7 @@ export function addToWatchlist(entries, items, source = null) {
         // Only when there is one: a `enhancementLevel: 0` on every row would be
         // a stored-shape change for every list that never asked for one
         if (level > 0) row.enhancementLevel = level;
+        if (tombstoneStamp(addedAt) !== null) row.addedAt = addedAt;
         added.push(row);
     }
     return [...(entries || []), ...added];

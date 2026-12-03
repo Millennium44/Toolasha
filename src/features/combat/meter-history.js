@@ -196,11 +196,12 @@ export function splitIndex(value) {
  * Deletion markers younger than {@link DELETION_TTL_MS}.
  * @param {Record<string, number>} deleted - id → when it was deleted
  * @param {number} [now] - Epoch ms
+ * @param {number} [ageFactor] - Multiplies the age limit
  * @returns {Record<string, number>}
  */
-function freshDeletions(deleted, now = Date.now()) {
+function freshDeletions(deleted, now = Date.now(), ageFactor = 1) {
     const out = {};
-    for (const [id, at] of Object.entries(deleted || {})) if (at >= now - DELETION_TTL_MS) out[id] = at;
+    for (const [id, at] of Object.entries(deleted || {})) if (at >= now - DELETION_TTL_MS * ageFactor) out[id] = at;
     return out;
 }
 
@@ -236,6 +237,20 @@ function foldStamped(held, incoming, field, stampField, legacy) {
 }
 
 /**
+ * Whether the held copy of one saved session is the later save, by the `savedAt` each save stamps. A stamped
+ * copy beats an unstamped one (the stamp is only written by a build that has it, after any save without);
+ * two unstamped copies, or a tie, have no order and the incoming copy wins, as the fold always did.
+ * @param {{savedAt?: number}} held - This side's copy (a summary or a body)
+ * @param {{savedAt?: number}} incoming - The other side's
+ * @returns {boolean} True when `held` is kept
+ */
+export function keepsHeldSave(held, incoming) {
+    const heldSaved = Number(held?.savedAt) || 0;
+    const incomingSaved = Number(incoming?.savedAt) || 0;
+    return heldSaved > incomingSaved;
+}
+
+/**
  * Fold two devices' indexes of one character and type.
  *
  * The index is the list sync keeps bodies by (see the retention rule above),
@@ -248,17 +263,26 @@ function foldStamped(held, incoming, field, stampField, legacy) {
  * @param {*} local - One side's index
  * @param {*} incoming - The other's; it wins what the fold cannot combine
  * @param {number} [now] - Epoch ms, for ageing markers
+ * @param {{forUpload?: boolean}} [context] - `forUpload`: the fold builds the gist's copy, so both sides' markers age
  * @returns {*} The folded index
  */
-export function mergeHistoryIndex(local, incoming, now = Date.now()) {
+export function mergeHistoryIndex(local, incoming, now = Date.now(), context = null) {
+    const forUpload = context?.forUpload === true;
     const mine = splitIndex(local);
     const theirs = splitIndex(incoming);
     if (!mine) return incoming;
     if (!theirs) return local;
 
-    const deleted = { ...mine.deleted };
-    for (const [id, at] of Object.entries(theirs.deleted)) deleted[id] = Math.max(deleted[id] ?? 0, at);
-    const markers = freshDeletions(deleted, now);
+    // A pull keeps this device's own markers as stored: they age out when its own index is written
+    // ({@link writeIndex}), and ageing them here by the clock made a fold of its own earlier upload read as
+    // a change. Only the other side's are judged by the clock; an expired one is not news. An upload ages
+    // both sides, so the gist's markers still expire and the shared record cannot grow without bound.
+    // (a pull allows its own twice the age, so a device that only pulls does not keep them for ever)
+    const deleted = { ...freshDeletions(mine.deleted, now, forUpload ? 1 : 2) };
+    for (const [id, at] of Object.entries(freshDeletions(theirs.deleted, now))) {
+        deleted[id] = Math.max(deleted[id] ?? 0, at);
+    }
+    const markers = deleted;
 
     const byId = new Map();
     for (const summary of mine.summaries) byId.set(summary.id, summary);
@@ -268,7 +292,9 @@ export function mergeHistoryIndex(local, incoming, now = Date.now()) {
             byId.set(summary.id, summary);
             continue;
         }
-        const winner = held.basis === 'game' && summary.basis !== 'game' ? held : summary;
+        // A game-totals reading beats a stream one; else the later save wins, whichever side holds it (a pull
+        // folds the gist as the incoming side even when only this device moved)
+        const winner = keepsHeldReading(held, summary) ? held : summary;
         const star = foldStamped(held, summary, 'favourite', 'favouriteAt', (a, b) => Boolean(a || b));
         const label = foldStamped(held, summary, 'name', 'nameAt', (a, b) => b ?? a ?? null);
         byId.set(summary.id, {
@@ -284,14 +310,58 @@ export function mergeHistoryIndex(local, incoming, now = Date.now()) {
         .sort(
             (a, b) => (Number(b.endedAt) || 0) - (Number(a.endedAt) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
         );
-    return joinIndex(trimIndex(listed).kept, markers);
+    // The cap is the owner's own ({@link saveHistoryEntry}); a fold that took nothing from the other side leaves
+    // this device's list as it is, since a star removed since the last save leaves more than the cap held
+    // until the next save trims (see {@link setFavourite})
+    const tookNew = theirs.summaries.some((summary) => !mine.summaries.some((held) => held.id === summary.id));
+    return joinIndex(tookNew ? trimIndex(listed).kept : listed, markers);
 }
 
 registerSyncMerge({
     store: HISTORY_STORE,
     prefix: 'meterHistoryIndex_',
-    merge: (local, incoming) => mergeHistoryIndex(local, incoming),
+    merge: (local, incoming, context) => mergeHistoryIndex(local, incoming, Date.now(), context),
+    wantsContext: true,
+    // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles branch is
+    // only taken by a registration whose pull fold is its merge
+    pull: (local, incoming) => mergeHistoryIndex(local, incoming),
     label: 'Saved meter sessions',
+});
+
+/**
+ * Which of two readings of one session to keep, for the index summary and the body alike, so the two always come
+ * from the same save: a game-totals reading beats a stream one, else the later save ({@link keepsHeldSave}).
+ * @param {Object} held - This side's summary or body
+ * @param {Object} incoming - The other side's
+ * @returns {boolean} True to keep `held`
+ */
+export function keepsHeldReading(held, incoming) {
+    const heldGame = held?.basis === 'game';
+    if (heldGame !== (incoming?.basis === 'game')) return heldGame;
+    return keepsHeldSave(held, incoming);
+}
+
+/**
+ * Fold two copies of one saved session's body by the rule its index summary follows ({@link keepsHeldReading}),
+ * whichever side holds it, so the body stays the one the index summary was written with.
+ * @param {*} local - This side's body
+ * @param {*} incoming - The other side's
+ * @returns {*} The body kept
+ */
+export function mergeHistoryBody(local, incoming) {
+    const isBody = (value) => value && typeof value === 'object' && !Array.isArray(value);
+    if (!isBody(local)) return incoming;
+    if (!isBody(incoming)) return local;
+    return keepsHeldReading(local, incoming) ? local : incoming;
+}
+
+// Not live-safe, like the index: the body cache would keep serving the copy it read before a pull
+registerSyncMerge({
+    store: HISTORY_STORE,
+    prefix: 'meterHistory_',
+    merge: mergeHistoryBody,
+    pull: (local, incoming) => mergeHistoryBody(local, incoming),
+    label: 'Saved meter session bodies',
 });
 
 /**
@@ -403,6 +473,8 @@ function summaryOf(entry) {
         type: entry.type,
         startedAt: Number(entry.startedAt) || null,
         endedAt: Number(entry.endedAt) || Date.now(),
+        // When this reading was saved: the later save of one session wins a fold, whichever device holds it
+        savedAt: Number(entry.savedAt) || Date.now(),
         seconds: Number(entry.seconds) || 0,
         basis: entry.basis || 'stream',
         finished: entry.finished !== false,
@@ -634,6 +706,8 @@ export async function saveHistoryEntry(entry, characterId) {
             const existing = index.find((summary) => summary.id === fitted.id);
             if (existing?.basis === 'game' && fitted.basis !== 'game') return null;
 
+            // One stamp for the summary and the body, so a fold keeps the pair from the same save
+            fitted.savedAt = Date.now();
             const summary = {
                 ...summaryOf(fitted),
                 favourite: Boolean(existing?.favourite),

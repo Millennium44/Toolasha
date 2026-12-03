@@ -32,6 +32,8 @@ const TILE_SELECTOR = '[class*="Item_itemContainer"]';
 const ITEM_SELECTOR = '[class*="Item_item"]';
 /** Another tooltip: an anchor inside one is never an item tile. A picker drawn as a menu popper is fine */
 const POPPER_SELECTOR = '[class*="MuiTooltip-popper"]';
+/** The game draws its item picker (the Loadouts slot list) as an interactive MuiTooltip popper around this menu */
+const PICKER_SELECTOR = '[class*="ItemSelector_menu"]';
 /** Gap between the tooltip and the hovered item: none, as the game's own above/below placement leaves none */
 const PANEL_GAP = 0;
 /** The least margin kept from the viewport edge */
@@ -192,7 +194,9 @@ export function placePhone(gameRect, tile, viewport) {
  */
 function itemTileOf(el, popper) {
     if (!el?.isConnected || typeof el.closest !== 'function') return null;
-    if (popper.contains(el) || el.closest(POPPER_SELECTOR)) return null;
+    if (popper.contains(el)) return null;
+    const host = el.closest(POPPER_SELECTOR);
+    if (host && !host.querySelector(PICKER_SELECTOR)) return null;
     return el.closest(TILE_SELECTOR) || el.closest(ITEM_SELECTOR);
 }
 

@@ -62,6 +62,7 @@ import {
     importLayout,
     tombstoneItem,
     clearItemTombstone,
+    stampItems,
     LINEBREAK_HRID,
 } from './custom-tabs-data.js';
 import { markToolashaSurface } from '../../../utils/surface-marker.js';
@@ -4409,8 +4410,11 @@ ${unpricedTitle(unpriced)}`;
                             }
                             // The old hrid is gone from this tab: without a
                             // tombstone the item union folds it straight back
-                            // in from the stored copy on the next save
-                            tombstoneItem(this._config, tab.id, oldHrid);
+                            // in from the stored copy on the next save. Dated by the
+                            // items stamp alone, as syncLoadoutBinding
+                            const now = Date.now();
+                            tombstoneItem(this._config, tab.id, oldHrid, now);
+                            stampItems(tab, now);
                         }
                     }
                 }

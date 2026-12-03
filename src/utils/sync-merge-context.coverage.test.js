@@ -356,6 +356,12 @@ const FIXTURES = {
         a: [{ id: 'm1', savedAt: EARLIER, name: 'Fly' }, { deleted: { m0: EARLIER } }],
         b: [{ id: 'm2', savedAt: LATER, name: 'Rat' }],
     },
+    'Saved meter session bodies': {
+        store: 'combatExport',
+        key: `meterHistory_${CHAR}_combat_m1`,
+        a: { id: 'm1', type: 'combat', savedAt: EARLIER, summary: { total: 1 } },
+        b: { id: 'm1', type: 'combat', savedAt: LATER, summary: { total: 2 } },
+    },
     'Lab Sim comparison runs': {
         store: 'settings',
         key: `labSimComparisonRuns_${CHAR}`,
@@ -754,8 +760,14 @@ describe('the enumeration is whole', () => {
 });
 
 describe('who asks for the context', () => {
-    /** Set apart so nobody widens it by accident: every fold that reads `forUpload` */
-    const ASKING = /^(.+ (records|legacy key)|Labyrinth room logs|Market listing log)$/;
+    /**
+     * Set apart so nobody widens it by accident: every fold that reads `forUpload`. The last group reads it for the
+     * clock rather than a device setting: a pull ages only the incoming side's expiring markers (ageing this
+     * device's own by the clock made a fold of its own upload read as a change), an upload ages both, so the gist's
+     * markers still expire.
+     */
+    const ASKING =
+        /^(.+ (records|legacy key)|[A-Za-z0-9]+ deletions|Labyrinth room logs|Market listing log|Saved meter sessions|Combat Sim (saved parties|saved rosters|party finder roster))$/;
 
     test('a merge reads the context exactly when it asked for it', () => {
         const wrong = registered()
@@ -767,7 +779,7 @@ describe('who asks for the context', () => {
         expect(wrong).toEqual([]);
     });
 
-    test('the merges that ask are the ones that trim by a device setting', () => {
+    test('the merges that ask are the ones that trim by a device setting or age by the clock', () => {
         const asking = registered().filter((options) => options.wantsContext === true);
 
         expect(asking.length).toBeGreaterThan(10);
@@ -787,13 +799,17 @@ describe('who asks for the context', () => {
         expect(own.every((options) => options.wantsContext !== true)).toBe(true);
     });
 
-    test("only the ledger's own pull takes a third parameter, and it reads that as the context", () => {
+    test('only the pulls that read the download take a third parameter, and it reads that as the context', () => {
         const pulls = registered().filter((options) => typeof options.pull === 'function');
 
         expect(pulls.length).toBeGreaterThan(5);
-        expect(pulls.filter((options) => paramsOf(options.pull).length > 2).map((options) => options.label)).toEqual([
+        const third = pulls.filter((options) => paramsOf(options.pull).length > 2);
+        expect(third.map((options) => options.label).sort()).toEqual([
+            'Dungeon run history',
+            'Dungeon runs removed',
             'Trade ledger fills (daily)',
         ]);
+        expect(third.every((options) => paramsOf(options.pull)[2].startsWith('context'))).toBe(true);
     });
 });
 

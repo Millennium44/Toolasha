@@ -14,6 +14,34 @@ Each missing-materials tab now adds what the missing amount costs to buy, as in 
 
 A craft that uses a copy you already hold at the recipe's level, spare or worn (a +10 to refine, say), now hooks up to the advisor's Missing Mats shopping instead of reading "cannot follow yet". A held copy that still needs enhancing says so plainly.
 
+### Expired reservations and listing deletions stop asking for a reload
+
+Inventory reservations and market listing deletions that had expired on this device no longer come back from your own sync backup, so a sync pull with one device stops combining them and asking you to reload every cycle.
+
+### Moving several items between custom tabs sticks
+
+Moving more than two items out of a custom inventory tab, most of what it held, no longer snaps back after the next sync or save. The move was mistaken for a mass deletion and refused, leaving the items in both tabs.
+
+### Retired records stop coming back from sync
+
+The old shared guild trial record and the old single-record trade ledger, which Toolasha removes on load, no longer come back from your sync backup and ask for a reload every cycle. A device that no longer has the old ledger gets its fills as daily records instead.
+
+### Fewer reload prompts as old deletions expire
+
+Saved meter sessions, deleted history rows, saved parties and the party roster no longer ask you to reload after a sync when an old deletion on this device passes its age limit.
+
+### Cleared dungeon history stays cleared through sync
+
+After Clear History in the dungeon tracker, the cleared runs no longer come back from your sync backup on every sync and ask you to reload.
+
+### Removed goals, watchlist rows and layouts stay removed after a sync
+
+A goal, watchlist row, unticked zone or chest, or overlay layout you removed no longer comes back on the next sync, even with one device. Trade history also stops growing past its 4,000-entry limit in your sync backup.
+
+### Tooltips move aside in the loadout equipment picker
+
+When choosing equipment for a loadout, an item's tooltip now moves beside the item instead of covering it, as it already did in the inventory and elsewhere.
+
 ### Fewer reload prompts after a sync pull
 
 Alchemy sessions, combat loot, chest openings, production income, character status and the notice log now take a pulled copy in place, so a routine sync pull no longer asks you to reload for them. The consumables tracker stays on each device, since it only describes that device's current fight.

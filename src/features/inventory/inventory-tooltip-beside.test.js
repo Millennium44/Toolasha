@@ -386,6 +386,37 @@ describe('ItemTooltipBeside outside the inventory', () => {
         expect(popper.classList.contains('toolasha-tip-beside')).toBe(true);
     });
 
+    it('moves the tooltip of the Loadouts picker, itself an interactive MuiTooltip popper (live shape)', () => {
+        document.body.innerHTML = `
+            <div id="picker" class="MuiPopper-root MuiTooltip-popper MuiTooltip-popperInteractive">
+                <div class="MuiTooltip-tooltip MuiTooltip-tooltipPlacementBottom"><div class="ItemSelector_menu__12sEM">
+                    <div class="ItemSelector_itemList__Qa5lq"><div class="ItemSelector_itemContainer__3olqe">
+                        <div class="Item_itemContainer__x7kH1"><div><div><div class="Item_item__2De2O Item_clickable__3viV6" aria-describedby="pop1">${sprite(
+                            'pathbreaker_boots'
+                        )}</div></div></div></div>
+                    </div></div>
+                </div></div>
+            </div>${POPPER}`;
+        const tile = document.querySelector('.Item_itemContainer__x7kH1');
+        const popper = document.getElementById('pop1');
+        stub(tile, popper);
+        h.callback(popper, 'opened', BOOTS);
+        expect(popper.classList.contains('toolasha-tip-beside')).toBe(true);
+    });
+
+    it('still ignores an item icon inside another item tooltip', () => {
+        document.body.innerHTML = `
+            <div id="other" class="MuiPopper-root MuiTooltip-popper"><div class="MuiTooltip-tooltip">
+                <div class="Item_itemContainer__c"><div class="Item_item__a" aria-describedby="pop1">${sprite(
+                    'pathbreaker_boots'
+                )}</div></div></div></div>${POPPER}`;
+        const tile = document.querySelector('.Item_itemContainer__c');
+        const popper = document.getElementById('pop1');
+        stub(tile, popper);
+        h.callback(popper, 'opened', BOOTS);
+        expect(popper.classList.contains('toolasha-tip-beside')).toBe(false);
+    });
+
     it('ignores a hover target showing another item than the tooltip, or one outside any item tile', () => {
         document.body.innerHTML = `
             <div class="Item_itemContainer__c"><div class="Item_item__a" id="hovered">${sprite('gummy')}</div></div>
