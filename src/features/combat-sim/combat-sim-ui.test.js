@@ -6550,6 +6550,60 @@ describe('upgrade row handoff', () => {
         expect(buy).toMatchObject({ itemHrid: '/items/fireball', enhancementLevel: 0, savable: false });
     });
 
+    describe('a forced gear row with a copy already owned', () => {
+        const LEGS = '/equipment_types/legs';
+        const BODY = '/equipment_types/body';
+        const STAR = '/items/anchorbound_plate_legs_refined';
+        const PLATE = '/items/anchorbound_plate_body';
+        const ownedLine = (hrid, level) => ({
+            hrid,
+            enhancementLevel: level,
+            price: 0,
+            source: 'enhance',
+            ladder: { alreadyHeld: true, owned: true, fromLevel: level, toLevel: level },
+        });
+        const forced = (addedSlots, buys) => ({
+            candidate: {
+                type: 'cross_slot',
+                labArmor: true,
+                slot: Object.keys(addedSlots)[0],
+                upgradeHrid: Object.values(addedSlots)[0].hrid,
+                upgradeLevel: Object.values(addedSlots)[0].enhancementLevel,
+                addedSlots,
+                clearedSlots: [],
+                removedItems: [],
+            },
+            cost: buys.reduce((sum, line) => sum + line.price, 0),
+            costDetail: { buys, gross: 0, net: 0 },
+        });
+
+        test('owned outright: nothing to buy, save for or watch', () => {
+            const row = forced({ [LEGS]: { hrid: STAR, enhancementLevel: 10 } }, [ownedLine(STAR, 10)]);
+            expect(upgradeRowPurchase(row)).toBeNull();
+            expect(upgradeRowActionsHtml(row)).toBe('');
+        });
+
+        test('a pair with one owned piece buys and names only the other', () => {
+            const row = forced(
+                {
+                    [BODY]: { hrid: STAR, enhancementLevel: 10 },
+                    [LEGS]: { hrid: PLATE, enhancementLevel: 7 },
+                },
+                [ownedLine(STAR, 10), { hrid: PLATE, enhancementLevel: 7, price: 4_000_000, source: 'market' }]
+            );
+            const buy = upgradeRowPurchase(row);
+            expect(buy).toMatchObject({ itemHrid: PLATE, enhancementLevel: 7 });
+            expect(buy.items.map((item) => item.itemHrid)).toEqual([PLATE]);
+        });
+
+        test('a piece priced as a purchase stays one, even at the same level as a held copy elsewhere', () => {
+            const row = forced({ [LEGS]: { hrid: STAR, enhancementLevel: 10 } }, [
+                { hrid: STAR, enhancementLevel: 10, price: 9_000_000, source: 'market' },
+            ]);
+            expect(upgradeRowPurchase(row)).toMatchObject({ itemHrid: STAR, enhancementLevel: 10 });
+        });
+    });
+
     test('combat levels and community buffs buy nothing', () => {
         expect(upgradeRowPurchase(candidate({ type: 'combat_level', slot: 'attack' }))).toBeNull();
         expect(upgradeRowPurchase(candidate({ type: 'community_buff', buffKey: 'comExp' }))).toBeNull();

@@ -4484,6 +4484,42 @@ function resolveUpgradeBuyPrice(itemHrid, enhancementLevel, gameData, options = 
  *   on, and for a self-enhanced item the copy it was laddered from
  */
 function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { isSelf = true, candidate = null } = {}) {
+    // A swap to a copy already held at the level asked for just equips it:
+    // nothing to buy or enhance. The spare-ladder rule is for enhancing above
+    // every held copy, so it must not discard that copy as the "protected best"
+    const heldRoute = () => {
+        const held = heldSwapCopy(itemHrid, enhancementLevel, isSelf, candidate);
+        if (!held) return null;
+        return {
+            // A spare another loadout wears is not free: using it takes the piece out of that loadout, so
+            // it costs its resale, like the refine and mirror routes charge it
+            price: held.claimed ? held.forfeit : 0,
+            ...(held.taken ? { consumed: [{ hrid: itemHrid, level: held.level }] } : {}),
+            source: 'enhance',
+            ladder: {
+                itemHrid,
+                fromLevel: held.level,
+                toLevel: Math.max(0, Math.floor(Number(enhancementLevel) || 0)),
+                fresh: false,
+                alreadyHeld: true,
+                copiesAtLevel: held.atLevel,
+                fromEquipped: false,
+                isSelf: Boolean(isSelf),
+                baseCost: 0,
+                ...(held.owned ? { owned: true } : {}),
+                ...(held.claimed ? { claimed: true, claimedForfeit: held.forfeit } : {}),
+            },
+        };
+    };
+
+    // A forced labyrinth gear row puts a piece into a loadout, and loadouts reference items: a copy the character
+    // holds at the level (worn, in the bag, in another loadout) is owned, tradable or not, and never bought, so
+    // no price source (the tester shop included) is asked first
+    if (candidate?.labArmor === true) {
+        const owned = heldRoute();
+        if (owned) return owned;
+    }
+
     // Tester shop first, when it is a price source: the shop copy at its
     // level, or that copy mirrored up — see tester-shop.js
     if (testerShopEnabled()) {
@@ -4496,33 +4532,7 @@ function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { is
     // Capes, quivers and the like are never on the market at any level, so
     // they are priced as an enhance from a copy you hold — see `resolveSelfEnhancePrice`
     if (isSelfEnhancedItem(itemHrid, gameData?.itemDetailMap)) {
-        // A swap to a copy already held at the level asked for just equips it:
-        // nothing to buy or enhance. The spare-ladder rule is for enhancing above
-        // every held copy, so it must not discard that copy as the "protected best"
-        const held = heldSwapCopy(itemHrid, enhancementLevel, isSelf, candidate);
-        if (held) {
-            return {
-                // A spare another loadout wears is not free: using it takes the piece out of that loadout, so
-                // it costs its resale, like the refine and mirror routes charge it
-                price: held.claimed ? held.forfeit : 0,
-                ...(held.taken ? { consumed: [{ hrid: itemHrid, level: held.level }] } : {}),
-                source: 'enhance',
-                ladder: {
-                    itemHrid,
-                    fromLevel: held.level,
-                    toLevel: Math.max(0, Math.floor(Number(enhancementLevel) || 0)),
-                    fresh: false,
-                    alreadyHeld: true,
-                    copiesAtLevel: held.atLevel,
-                    fromEquipped: false,
-                    isSelf: Boolean(isSelf),
-                    baseCost: 0,
-                    ...(held.owned ? { owned: true } : {}),
-                    ...(held.claimed ? { claimed: true, claimedForfeit: held.forfeit } : {}),
-                },
-            };
-        }
-        return resolveSelfEnhancePrice(itemHrid, enhancementLevel, gameData, { isSelf, candidate });
+        return heldRoute() || resolveSelfEnhancePrice(itemHrid, enhancementLevel, gameData, { isSelf, candidate });
     }
 
     if (enhancementLevel > 0) {
@@ -5617,7 +5627,9 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
     // Whose enhancing stats a sweep behind this figure ran on. A total is as
     // shaky as its shakiest part, so the first sweep found stands for the row
     const enhanceSource = buys.find((buy) => buy.enhanceSource)?.enhanceSource || null;
-    const source = weakestCostSource(buys.map((buy) => buy.source));
+    // A copy already owned buys nothing, so it does not decide the basis of the pieces that are bought
+    const paid = buys.filter((buy) => !(buy.price === 0 && buy.ladder?.alreadyHeld && buy.ladder.owned));
+    const source = weakestCostSource((paid.length ? paid : buys).map((buy) => buy.source));
     const forgone = forgoneSales(mirrorConsumed, nameOf);
 
     return {
