@@ -52,12 +52,18 @@ describe('server clock', () => {
         expect(clockOffsetMs()).toBe(2 * HOUR + 3);
     });
 
-    test('new_battle reads the first monster spawnTime; a message with neither stamp is ignored', () => {
-        observeMessage('new_battle', { monsters: [{ spawnTime: new Date(SERVER + 4).toISOString() }] }, SERVER);
-        expect(clockOffsetMs()).toBe(-4);
-        resetServerClock();
-        observeMessage('new_battle', { monsters: [] }, SERVER);
+    test('a new_battle spawnTime does not move the offset: a replayed wave carries an old one', () => {
+        const stale = { monsters: [{ spawnTime: new Date(SERVER - 5 * 60 * 1000).toISOString() }] };
+        observeMessage('new_battle', stale, SERVER);
+        expect(clockOffsetMs()).toBeNull();
+        observeMessage('action_completed', actionCompleted(SERVER - 40), SERVER);
+        observeMessage('new_battle', stale, SERVER);
+        expect(clockOffsetMs()).toBe(40);
+    });
+
+    test('a message with no usable stamp is ignored', () => {
         observeMessage('action_completed', { endCharacterAction: { updatedAt: 'not a date' } }, SERVER);
+        observeMessage('action_completed', {}, SERVER);
         expect(clockOffsetMs()).toBeNull();
     });
 

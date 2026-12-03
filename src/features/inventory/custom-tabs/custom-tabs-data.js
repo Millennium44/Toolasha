@@ -5,6 +5,7 @@
  */
 
 import { serverNow } from '../../../core/server-clock.js';
+import { stampAfter } from '../../../utils/deletion-tombstones.js';
 import { createCuratedRecord } from '../../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../../utils/sync-merge-registry.js';
 import { stableStringify } from '../../../utils/stable-stringify.js';
@@ -109,12 +110,18 @@ function itemsStampOf(tab) {
 }
 
 /**
- * Date a tab's item list (mutates the tab).
+ * Date a tab's item list (mutates the tab), later than any stamp it already holds.
+ *
+ * A stamp written on a fast clock before the server clock was known can sit ahead of `at`; stamping `at` over
+ * it (or leaving it) would date this edit before an earlier one, so a peer's copy of the old edit would win.
  * @param {Object} tab
  * @param {number} at
  */
 export function stampItems(tab, at) {
-    if (tab && typeof tab === 'object' && !(Number(tab.itemsUpdatedAt) >= at)) tab.itemsUpdatedAt = at;
+    if (!tab || typeof tab !== 'object') return;
+    const held = Number(tab.itemsUpdatedAt);
+    // Level with `at` is the same instant (a removal's tombstone already dated it); only a stamp ahead is stepped past
+    tab.itemsUpdatedAt = held > at ? stampAfter([held], at) : Math.max(held || 0, at);
 }
 
 /**
@@ -1246,6 +1253,19 @@ function clone(obj) {
 // ---------------------------------------------------------------------------
 
 /**
+ * A tab's new date: `at`, or one past any stamp it already holds ahead of that.
+ * @param {Object} tab
+ * @param {number} at
+ * @returns {number}
+ */
+function _stampPast(tab, at) {
+    return stampAfter(
+        [tab.updatedAt, tab.itemsUpdatedAt].filter((stamp) => Number(stamp) > at),
+        at
+    );
+}
+
+/**
  * Stamp a tab and every ancestor of it (mutates), because the merge resolves
  * whole top-level subtrees by id: an edit to a nested tab is an edit to the
  * root copy that carries it, and only the root's stamp is compared.
@@ -1257,11 +1277,11 @@ function clone(obj) {
 function _stampNode(tabs, id, at) {
     for (const tab of tabs) {
         if (tab.id === id) {
-            tab.updatedAt = at;
+            tab.updatedAt = _stampPast(tab, at);
             return true;
         }
         if (tab.children?.length && _stampNode(tab.children, id, at)) {
-            tab.updatedAt = at;
+            tab.updatedAt = _stampPast(tab, at);
             return true;
         }
     }
@@ -1318,7 +1338,12 @@ export function tombstoneItem(config, tabId, itemHrid, at = serverNow()) {
     if (!config || tabId == null || typeof itemHrid !== 'string' || itemHrid === LINEBREAK_HRID) return config;
     if (!config.removedItems || typeof config.removedItems !== 'object') config.removedItems = {};
     const bucket = config.removedItems[tabId] || (config.removedItems[tabId] = {});
-    bucket[itemHrid] = at;
+    // Later than the tab's own item stamp too, so a peer copy holding the item at that stamp loses to this removal
+    const held = Array.isArray(config.tabs) ? _findNode(config.tabs, tabId)?.tab : undefined;
+    const ahead = [bucket[itemHrid], held?.itemsUpdatedAt].filter((stamp) => Number(stamp) > at);
+    const graveAt = stampAfter(ahead, at);
+    bucket[itemHrid] = graveAt;
+    if (held && !(Number(held.itemsUpdatedAt) >= graveAt)) held.itemsUpdatedAt = graveAt;
     config.removedItems = capItemGraves(config.removedItems);
     return config;
 }

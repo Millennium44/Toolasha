@@ -6,8 +6,8 @@
  * loses the comparison. Stamping with {@link serverNow} instead puts every device on the server's clock.
  *
  * - `action_completed` carries `endCharacterAction.updatedAt` and `endCharacterSkills[].updatedAt`, ISO
- *   strings of the server's now; `new_battle.monsters[].spawnTime` is the same instant for a monster
- *   spawned at once. `availableTime` / `startTime` fields are future or past by design and are not used.
+ *   strings of the server's now. Nothing else is read: `availableTime` / `startTime` are future or past by
+ *   design, and a `new_battle` replayed mid-wave carries an old `spawnTime`, which would read as a slow clock.
  * - The offset (client minus server) is the minimum of `receivedAt - stamp` over a recent window: every
  *   sample is the skew plus a non-negative trip, so the minimum converges to the skew plus the shortest trip.
  * - The estimate is per page and never stored. Two windows are kept, so a clock fixed mid-session recovers
@@ -53,12 +53,8 @@ export function noteServerStamp(stampMs, receivedAt = Date.now()) {
  * @returns {number|null} Epoch milliseconds
  */
 function stampOf(type, data) {
-    let raw;
-    if (type === 'action_completed') {
-        raw = data?.endCharacterAction?.updatedAt ?? data?.endCharacterSkills?.[0]?.updatedAt;
-    } else {
-        raw = data?.monsters?.[0]?.spawnTime;
-    }
+    if (type !== 'action_completed') return null;
+    const raw = data?.endCharacterAction?.updatedAt ?? data?.endCharacterSkills?.[0]?.updatedAt;
     if (typeof raw !== 'string') return null;
     const ms = Date.parse(raw);
     return Number.isFinite(ms) ? ms : null;
@@ -66,7 +62,7 @@ function stampOf(type, data) {
 
 /**
  * Feed one game message in.
- * @param {string} type - `action_completed` or `new_battle`
+ * @param {string} type - `action_completed`; any other type is ignored
  * @param {Object} data - The message
  * @param {number} [receivedAt] - The client's clock when it arrived
  */
@@ -103,7 +99,6 @@ export function resetServerClock() {
 
 try {
     webSocketHook.on('action_completed', (data) => observeMessage('action_completed', data));
-    webSocketHook.on('new_battle', (data) => observeMessage('new_battle', data));
 } catch (error) {
     console.warn('[ServerClock] Could not subscribe; using the local clock:', error);
 }

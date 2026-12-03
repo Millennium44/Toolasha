@@ -1840,3 +1840,50 @@ describe('a device whose clock runs ahead (#1209)', () => {
         expect(merge(removedOnA, readdedOnB).tabs[0].items).toEqual(['/items/x']);
     });
 });
+
+describe('a stamp held from before the clock was corrected (#1209)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+    const config = (tab) => ({
+        version: 1,
+        selectedTabId: null,
+        tabs: [{ id: 't', name: 't', items: [], children: [], ...tab }],
+    });
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a later rename is dated after the future stamp it follows', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const held = T + 2 * HOUR;
+        const next = renameTab(config({ updatedAt: held }), 't', 'renamed');
+        expect(next.tabs[0].updatedAt).toBeGreaterThan(held);
+    });
+
+    test('a re-add after a removal stamped on the uncorrected fast clock wins at the peer', async () => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        const before = config({ updatedAt: 100, itemsUpdatedAt: 100, items: ['/items/x'] });
+        const removed = removeItem(before, 't', '/items/x');
+        // The first action_completed arrives; the clock is now known to be 2 h fast
+        vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
+        noteServerStamp(T + 60 * 1000, Date.now());
+        const readded = addItem(removed, 't', '/items/x');
+
+        // Dated after the removal it undoes, not level with it: a tie is settled by whichever copy a fold reads first
+        expect(readded.tabs[0].itemsUpdatedAt).toBeGreaterThan(removed.removedItems.t['/items/x']);
+        expect(merge(readded, removed).tabs[0].items).toEqual(['/items/x']);
+        expect(merge(removed, readded).tabs[0].items).toEqual(['/items/x']);
+    });
+});

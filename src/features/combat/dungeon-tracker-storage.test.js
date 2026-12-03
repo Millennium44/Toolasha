@@ -104,6 +104,7 @@ const {
     mergeRuns,
     mergeRunHistories,
     mergeClearEpochs,
+    resetEpochClamps,
     mergeDeletedRuns,
     pruneTombstones,
     toTombstoneMap,
@@ -2264,5 +2265,45 @@ describe('a Clear History stamped by a device whose clock runs ahead (#1210)', (
         await dungeonTrackerStorage.clearAllRuns();
 
         expect(Math.abs(dungeonTrackerStorage.clearedAt() - T)).toBeLessThan(1000);
+    });
+});
+
+describe('a far-future clear epoch from an older build keeps one clamped value (#1210)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../core/server-clock.js');
+        resetServerClock();
+        resetEpochClamps();
+        vi.useRealTimers();
+    });
+
+    test('folding it again an hour later does not walk the epoch over a run recorded between', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        resetServerClock();
+        resetEpochClamps();
+        noteServerStamp(T, Date.now());
+        const far = T + 2 * HOUR;
+
+        const first = mergeClearEpochs(0, far);
+        const run = { id: 'r', timestamp: new Date(T + 30 * 60 * 1000).toISOString() };
+        vi.setSystemTime(T + HOUR);
+        const second = mergeClearEpochs(first, far);
+
+        expect(second).toBe(first);
+        expect(applyClearEpoch([run], second)).toHaveLength(1);
+        // And once the raw epoch's own time has come it is still the instant it was first clamped to
+        vi.setSystemTime(far + 1000);
+        expect(mergeClearEpochs(first, far)).toBe(first);
+    });
+
+    test('before the server clock is known nothing is lowered, even for a slow local clock', () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T - 2 * HOUR);
+        // A peer's real, recent clear reads 2 h ahead of this slow clock
+        expect(mergeClearEpochs(0, T)).toBe(T);
     });
 });
