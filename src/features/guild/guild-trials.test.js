@@ -10871,3 +10871,25 @@ describe('a finished test-server cycle is archived when the game posts the next 
         expect(guildTrials.record).toBe(held);
     });
 });
+
+describe('a clear of the stored trial records', () => {
+    const tiled = (stamp) => ({
+        ...emptyRecord(trialWeekStart(Date.now()), { guildName: 'Milky Way' }),
+        tiles: { 'skilling::milking': { name: 'Milking', kind: 'skilling', samples: [{ t: 1, readings: [] }] } },
+        ...stamp,
+    });
+
+    test('resetAfterClear empties the record in hand so it cannot be archived back', () => {
+        guildTrials.record = tiled({});
+        guildTrials.resetAfterClear();
+        expect(guildTrials.record.tiles).toEqual({});
+        expect(guildTrials.record.weekStart).toBe(trialWeekStart(Date.now()));
+    });
+
+    test('a stamp on the record in hand does not cut the record adopted from another key', () => {
+        guildTrials.record = tiled({ clearedAt: Date.now() + 1000 });
+        guildTrials._adoptStored(tiled({}));
+        expect(Object.keys(guildTrials.record.tiles)).toEqual(['skilling::milking']);
+        expect(guildTrials.record).not.toHaveProperty('clearedAt');
+    });
+});

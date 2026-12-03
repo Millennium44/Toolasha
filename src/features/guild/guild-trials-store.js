@@ -2272,6 +2272,12 @@ function mergeTrialRecordsCore(base, incoming) {
 }
 
 /**
+ * How far before the moment of a clear its epoch is set. Samples from a device whose clock runs behind this one
+ * by less than this are kept; a few minutes of cleared data may come back instead, which is the mild side.
+ */
+export const CLEAR_MARGIN_MS = 5 * 60_000;
+
+/**
  * When a record was last cleared by the player.
  * @param {Object|null} record - A trial record
  * @returns {number} Client ms, 0 for a record no clear has touched
@@ -2285,7 +2291,8 @@ export function trialClearedAt(record) {
  * A record without what a clear at `at` was asking to forget.
  *
  * Tiles stamped only at or before it go, and a tile with something newer keeps just its newer samples; archived
- * cycles and results archived at or before it go. A tile with no stamp at all, or an archive with none, is kept:
+ * cycles and results archived at or before it go, and so do the cleared tiles of one archived later (a tab that
+ * held them in memory), with the cycle itself once it is left empty. A tile with no stamp at all, or an archive with none, is kept:
  * nothing says it predates the clear, and losing what was recorded after one is the worse mistake.
  * @param {Object|null} record - A trial record
  * @param {number} at - The clear epoch, client ms
@@ -2293,12 +2300,41 @@ export function trialClearedAt(record) {
  */
 function dropClearedBy(record, at) {
     if (!record || !(at > 0)) return record;
+    const tiles = dropClearedTiles(record.tiles, at);
+    const keepCycle = (cycle) => {
+        if (Number.isFinite(cycle?.archivedAt) && cycle.archivedAt <= at) return null;
+        // Archived after the clear is not recorded after it: a tab holding pre-clear tiles archives them late
+        const held = cycle?.tiles && typeof cycle.tiles === 'object' ? cycle.tiles : null;
+        if (!held) return cycle;
+        const kept = dropClearedTiles(held, at);
+        return Object.keys(held).length && !Object.keys(kept).length ? null : { ...cycle, tiles: kept };
+    };
+    const keepResult = (result) => {
+        if (Number.isFinite(result?.archivedAt) && result.archivedAt <= at) return false;
+        const stamps = [result?.serverTierAt, result?.endProgressAt].filter(Number.isFinite);
+        return !stamps.length || stamps.some((stamp) => stamp > at);
+    };
+    return {
+        ...record,
+        tiles,
+        history: Array.isArray(record.history) ? record.history.map(keepCycle).filter(Boolean) : record.history,
+        trialResults: Array.isArray(record.trialResults) ? record.trialResults.filter(keepResult) : record.trialResults,
+    };
+}
+
+/**
+ * The tiles a clear at `at` leaves: those with something stamped after it, holding only their newer samples.
+ * @param {Object|undefined} tiles - Tiles by key
+ * @param {number} at - The clear epoch, client ms
+ * @returns {Object} A new tiles object
+ */
+function dropClearedTiles(tiles, at) {
     const after = (stamp) => !Number.isFinite(stamp) || stamp > at;
-    const tiles = {};
-    for (const [key, tile] of Object.entries(record.tiles || {})) {
+    const kept = {};
+    for (const [key, tile] of Object.entries(tiles || {})) {
         const stamps = tileStamps(tile);
         if (stamps.length && !stamps.some((stamp) => stamp > at)) continue;
-        tiles[key] = {
+        kept[key] = {
             ...tile,
             ...(Array.isArray(tile?.samples) ? { samples: tile.samples.filter((sample) => after(sample?.t)) } : {}),
             ...(Array.isArray(tile?.pointSamples)
@@ -2306,15 +2342,18 @@ function dropClearedBy(record, at) {
                 : {}),
         };
     }
-    const keepArchived = (entry) => after(entry?.archivedAt);
-    return {
-        ...record,
-        tiles,
-        history: Array.isArray(record.history) ? record.history.filter(keepArchived) : record.history,
-        trialResults: Array.isArray(record.trialResults)
-            ? record.trialResults.filter(keepArchived)
-            : record.trialResults,
-    };
+    return kept;
+}
+
+/**
+ * An as-is write folded against what is stored when it lands: only the clear epoch is taken from the stored copy.
+ * @param {*} stored - The stored value
+ * @param {Object} held - The value being written
+ * @returns {Object} The value, carrying and honoring a larger stored epoch
+ */
+function carryStoredClear(stored, held) {
+    const at = trialClearedAt(stored);
+    return at > trialClearedAt(held) ? { ...dropClearedBy(held, at), clearedAt: at } : held;
 }
 
 /**
@@ -2395,8 +2434,11 @@ export async function loadTrialRecord(guildName, now = Date.now(), characterId =
             console.warn('[GuildTrialsStore] The trial record could not be read; keeping the in-memory copy');
             return null;
         }
-        const record = probe.found ? probe.value : null;
-        if (!record || typeof record !== 'object') return fresh();
+        const stored = probe.found ? probe.value : null;
+        if (!stored || typeof stored !== 'object') return fresh();
+        // What a clear removed is not shown, whatever else has been written since. The stamp itself stays on the
+        // stored copy: a record in memory that carried it would impose it on another key it is folded into
+        const record = dropClearedBy(stored, trialClearedAt(stored));
 
         // A record that names another guild cannot be this guild's, whatever key
         // it was filed under — which is exactly how the reported one survived
@@ -2425,7 +2467,6 @@ export async function loadTrialRecord(guildName, now = Date.now(), characterId =
             guildId: record.guildId ?? guildId,
             guildName: record.guildName ?? guildName,
             ...cycleStartField(record.cycleStart, record.cycleStartAt),
-            ...(trialClearedAt(record) ? { clearedAt: trialClearedAt(record) } : {}),
         });
 
         // The other half of the way in: a record written before the personal
@@ -2485,10 +2526,11 @@ function probeMergeWrite(key, value, merge, { overwrite = false, keepClear = fal
         try {
             let toWrite = value;
             if (overwrite && keepClear) {
-                // An as-is write may lose tiles, never a clear: the stored epoch is carried onto it
+                // An as-is write may lose tiles, never a clear: the stored epoch is carried onto it, and what it
+                // clears is left out
                 const probe = await storage.tryGet(key, STORE_NAME);
                 const held = probe?.found ? trialClearedAt(probe.value) : 0;
-                if (held > trialClearedAt(value)) toWrite = { ...value, clearedAt: held };
+                if (held > 0) toWrite = { ...dropClearedBy(value, held), clearedAt: held };
             }
             if (!overwrite) {
                 const probe = await storage.tryGet(key, STORE_NAME);
@@ -2509,7 +2551,9 @@ function probeMergeWrite(key, value, merge, { overwrite = false, keepClear = fal
                 STORE_NAME,
                 false,
                 overwrite
-                    ? {}
+                    ? keepClear
+                        ? { fold: (stored, held) => carryStoredClear(stored, held) }
+                        : {}
                     : {
                           fold: (stored, held) => (stored && typeof stored === 'object' ? merge(stored, held) : held),
                       }
@@ -2633,9 +2677,12 @@ export function purgeJunkTiles(record) {
  * Only the trial keys: `guildHistory` is shared with the guild XP history, which
  * is months of data and nothing to do with trials.
  *
+ * @param {number} [now] - The moment of the clear, client ms
  * @returns {Promise<{removed: string[]}>} Which keys went
  */
-export async function clearTrialStorage(clearedAt = Date.now()) {
+export async function clearTrialStorage(now = Date.now()) {
+    // Back-dated: a clock running ahead of another device's would otherwise drop what that device records next
+    const clearedAt = now - CLEAR_MARGIN_MS;
     const removed = [];
     try {
         const keys = await storage.getAllKeys(STORE_NAME);
@@ -2697,8 +2744,11 @@ export async function saveTrialRecord(
 ) {
     // Stamped on the way out, so the next session can tell whose it is
     // …with its results folded from its archive, so an as-is write carries them too
+    // Memory's own epoch never counts: it can have come from another key, and only the stored copy's applies
+    const withoutClear = { ...withTrialResults(record) };
+    delete withoutClear.clearedAt;
     const stamped = {
-        ...withTrialResults(record),
+        ...withoutClear,
         guildId: record?.guildId ?? guildId ?? null,
         guildName: record?.guildName ?? guildName ?? null,
     };

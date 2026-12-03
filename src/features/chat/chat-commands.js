@@ -202,6 +202,8 @@ export function exposeShrineDebug() {
         // months of data with nothing to do with trials.
         target.Toolasha.debug.clearTrialData = async () => {
             const { removed } = await clearTrialStorage();
+            // The open feature still holds the cleared tiles in memory, and would archive them back
+            (guildTrialsStore() || bundledGuildTrials)?.resetAfterClear?.();
             console.log(
                 removed.length
                     ? `[Toolasha] Cleared ${removed.length} trial record(s): ${removed.join(', ')}. ` +

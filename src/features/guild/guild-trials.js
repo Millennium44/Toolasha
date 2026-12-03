@@ -3586,7 +3586,24 @@ class GuildTrials {
             return;
         }
         this.recordUnread = false;
-        this.record = this._scrubRecord(mergeTrialRecords(stored, this.record));
+        // The record in hand may have been read from another key (the character's, before the guild's name was
+        // known): a clear it carries is that key's, and must not cut this guild's data
+        const held = this.record ? { ...this.record } : this.record;
+        if (held) delete held.clearedAt;
+        this.record = this._scrubRecord(mergeTrialRecords(stored, held));
+    }
+
+    /**
+     * Forget the record in hand after the player cleared the stored ones.
+     *
+     * Without it the next archive or save would put the pre-clear tiles back, stamped after the clear. The stored
+     * stub is left as it is; the next save folds under it.
+     * @returns {void}
+     */
+    resetAfterClear() {
+        if (!this.record) return;
+        this.record = emptyRecord(trialWeekStart(Date.now()), { guildId: this._guildId() });
+        this.recordUnread = false;
     }
 
     /**
