@@ -5241,7 +5241,8 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  * opens the craft's missing materials, which only matches the cost when the recipe is known to start,
  * every input is bought as it stands (no intermediate crafted), and the base is either none or bought at
  * its level with no usable copy of that level held (the missing-materials count would take a held copy as
- * the base the cost bought). A Mirror build buys its listed fresh copies and the mirrors; the held copies
+ * the base the cost bought), or a held bag copy already at the recipe's level (the count takes it as the base,
+ * as the route does; one needing an enhance first is refused). A Mirror build buys its listed fresh copies and the mirrors; the held copies
  * it uses stay owned.
  * @param {Object} compared - From `compareAdvisorAcquisition`
  * @param {Object} context - The comparison context (recipe, copies, target)
@@ -5261,9 +5262,30 @@ function sharedRouteShopping(compared, context) {
                     copy.level === craft.upgradeBaseLevel &&
                     copy.usable !== false
             );
+        // A held copy the craft spends as its base. Shopping can follow it only when that bag copy already
+        // stands at the level the recipe asks for: the missing-materials count then takes the held copy as
+        // the base (so it is not bought) and there is no enhance run to cost
+        const needsLevel = recipe?.retainAllEnhancement ? target.level : 0;
+        const ownedCopy =
+            craft.baseAcquisition === 'owned'
+                ? copies.find((copy) => (craft.consumed || []).some((use) => use.id === copy.id))
+                : null;
+        let ownedReason = null;
+        if (craft.baseAcquisition === 'owned') {
+            if (!ownedCopy) ownedReason = 'It prepares a base the shopping cannot follow yet.';
+            else if (ownedCopy.taken)
+                ownedReason = 'It spends the worn piece it replaces, which the shopping cannot count.';
+            else if (ownedCopy.level < needsLevel)
+                ownedReason = 'It enhances your held base first, which the shopping cannot do yet.';
+            else if (ownedCopy.level > needsLevel)
+                ownedReason = 'It spends a held base above the level the recipe asks for.';
+        }
         if (craft.eligibility?.status !== 'available') followReason.craft = 'The craft is not known to be startable.';
         else if (!craft.inputsBought) followReason.craft = 'It crafts an input, and the shopping only buys inputs.';
-        else if (craft.baseAcquisition !== 'none' && craft.baseAcquisition !== 'buy')
+        else if (craft.baseAcquisition === 'craft')
+            followReason.craft = 'It builds a fresh base first, which the shopping cannot follow yet.';
+        else if (ownedReason) followReason.craft = ownedReason;
+        else if (craft.baseAcquisition !== 'none' && craft.baseAcquisition !== 'buy' && !ownedCopy)
             followReason.craft = 'It prepares a base the shopping cannot follow yet.';
         else if (baseHeld) followReason.craft = 'A held base at that level makes its shopping ambiguous.';
         else if (!recipe?.actionHrid) followReason.craft = 'The recipe is not known.';
@@ -5271,7 +5293,7 @@ function sharedRouteShopping(compared, context) {
             follow.craft = {
                 kind: 'craft',
                 actionHrid: recipe.actionHrid,
-                upgradeItemLevel: craft.upgradeBaseLevel || 0,
+                upgradeItemLevel: ownedCopy ? needsLevel : craft.upgradeBaseLevel || 0,
                 ...(craft.baseAcquisition === 'buy'
                     ? {
                           upgradeBaseAcquisition: {
