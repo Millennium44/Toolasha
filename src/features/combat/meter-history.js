@@ -196,11 +196,12 @@ export function splitIndex(value) {
  * Deletion markers younger than {@link DELETION_TTL_MS}.
  * @param {Record<string, number>} deleted - id → when it was deleted
  * @param {number} [now] - Epoch ms
+ * @param {number} [ageFactor] - Multiplies the age limit
  * @returns {Record<string, number>}
  */
-function freshDeletions(deleted, now = Date.now()) {
+function freshDeletions(deleted, now = Date.now(), ageFactor = 1) {
     const out = {};
-    for (const [id, at] of Object.entries(deleted || {})) if (at >= now - DELETION_TTL_MS) out[id] = at;
+    for (const [id, at] of Object.entries(deleted || {})) if (at >= now - DELETION_TTL_MS * ageFactor) out[id] = at;
     return out;
 }
 
@@ -251,7 +252,8 @@ function foldStamped(held, incoming, field, stampField, legacy) {
  * @param {{forUpload?: boolean}} [context] - `forUpload`: the fold builds the gist's copy, so both sides' markers age
  * @returns {*} The folded index
  */
-export function mergeHistoryIndex(local, incoming, now = Date.now(), { forUpload = false } = {}) {
+export function mergeHistoryIndex(local, incoming, now = Date.now(), context = null) {
+    const forUpload = context?.forUpload === true;
     const mine = splitIndex(local);
     const theirs = splitIndex(incoming);
     if (!mine) return incoming;
@@ -261,7 +263,8 @@ export function mergeHistoryIndex(local, incoming, now = Date.now(), { forUpload
     // ({@link writeIndex}), and ageing them here by the clock made a fold of its own earlier upload read as
     // a change. Only the other side's are judged by the clock; an expired one is not news. An upload ages
     // both sides, so the gist's markers still expire and the shared record cannot grow without bound.
-    const deleted = { ...(forUpload ? freshDeletions(mine.deleted, now) : mine.deleted) };
+    // (a pull allows its own twice the age, so a device that only pulls does not keep them for ever)
+    const deleted = { ...freshDeletions(mine.deleted, now, forUpload ? 1 : 2) };
     for (const [id, at] of Object.entries(freshDeletions(theirs.deleted, now))) {
         deleted[id] = Math.max(deleted[id] ?? 0, at);
     }
@@ -303,6 +306,9 @@ registerSyncMerge({
     prefix: 'meterHistoryIndex_',
     merge: (local, incoming, context) => mergeHistoryIndex(local, incoming, Date.now(), context),
     wantsContext: true,
+    // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles branch is
+    // only taken by a registration whose pull fold is its merge
+    pull: (local, incoming) => mergeHistoryIndex(local, incoming),
     label: 'Saved meter sessions',
 });
 

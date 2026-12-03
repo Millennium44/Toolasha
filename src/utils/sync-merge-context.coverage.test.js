@@ -761,7 +761,7 @@ describe('who asks for the context', () => {
      * markers still expire.
      */
     const ASKING =
-        /^(.+ (records|legacy key|deletions)|Labyrinth room logs|Market listing log|Saved meter sessions|Combat Sim (saved parties|saved rosters|party finder roster))$/;
+        /^(.+ (records|legacy key)|[A-Za-z0-9]+ deletions|Labyrinth room logs|Market listing log|Saved meter sessions|Combat Sim (saved parties|saved rosters|party finder roster))$/;
 
     test('a merge reads the context exactly when it asked for it', () => {
         const wrong = registered()
@@ -773,7 +773,7 @@ describe('who asks for the context', () => {
         expect(wrong).toEqual([]);
     });
 
-    test('the merges that ask are the ones that trim by a device setting', () => {
+    test('the merges that ask are the ones that trim by a device setting or age by the clock', () => {
         const asking = registered().filter((options) => options.wantsContext === true);
 
         expect(asking.length).toBeGreaterThan(10);

@@ -156,10 +156,10 @@ function stonesOf(value) {
  * @param {number} [now] - Clock, for tests
  * @returns {boolean} Whether anything was dropped
  */
-function ageTombstones(stones, now = Date.now()) {
+function ageTombstones(stones, now = Date.now(), ageFactor = 1) {
     let changed = false;
     for (const [id, stone] of Object.entries(stones)) {
-        if (now - stone.at < TOMBSTONE_MAX_AGE_MS) continue;
+        if (now - stone.at < TOMBSTONE_MAX_AGE_MS * ageFactor) continue;
         delete stones[id];
         changed = true;
     }
@@ -193,9 +193,10 @@ function capTombstones(stones) {
  * @param {{forUpload?: boolean}} [context] - `forUpload`: the fold builds the gist's copy, so both sides age
  * @returns {Object<string, Object>} The union, aged and capped
  */
-export function mergeTombstones(local, incoming, now = Date.now(), { forUpload = false } = {}) {
+export function mergeTombstones(local, incoming, now = Date.now(), context = null) {
     const out = stonesOf(local);
-    if (forUpload) ageTombstones(out, now);
+    // A pull allows this device's own twice the age, so a device that only pulls does not keep them for ever
+    ageTombstones(out, now, context?.forUpload === true ? 1 : 2);
     const fresh = stonesOf(incoming);
     // `local` is kept as stored: its own expired stones leave when it loads (`_readTombs`) or writes, and
     // ageing them here made a fold of its own earlier upload read as a change, which latched a reload prompt
@@ -670,6 +671,9 @@ class ChunkedHistory {
             label: `${this.label} deletions`,
             merge: (local, incoming, context) => mergeTombstones(local, incoming, Date.now(), context),
             wantsContext: true,
+            // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles
+            // branch is only taken by a registration whose pull fold is its merge
+            pull: (local, incoming) => mergeTombstones(local, incoming),
             // Written folded (`_writeTombs`) and read only when the history loads, which applies them
             liveSafe: this.liveSafe,
         });

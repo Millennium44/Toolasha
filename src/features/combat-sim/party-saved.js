@@ -26,6 +26,7 @@
 import storage from '../../core/storage.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import {
+    LOCAL_PULL_AGE_FACTOR,
     cleanTeammateName,
     keepMostRecent,
     newEntryId,
@@ -84,15 +85,15 @@ function emptySaved() {
  * dropped, the {@link MAX_CAPPED} most recent kept.
  * @param {*} value
  * @param {number} now
- * @param {boolean} [expire] - False keeps the expired ones (a fold leaves this device's own as stored)
+ * @param {number} [ageFactor] - Multiplies the age limit (a pull's fold allows this device's own twice as long)
  * @returns {Object<string, {name: string, at: number}>}
  */
-function normalizeCapped(value, now, expire = true) {
+function normalizeCapped(value, now, ageFactor = 1) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const entries = [];
     for (const [id, entry] of Object.entries(value)) {
         const at = Number(entry?.at);
-        if (!id || !Number.isFinite(at) || at <= 0 || (expire && now - at > CAPPED_MAX_AGE_MS)) continue;
+        if (!id || !Number.isFinite(at) || at <= 0 || now - at > CAPPED_MAX_AGE_MS * ageFactor) continue;
         entries.push([id, { name: cleanTeammateName(entry.name) || 'Party', at }]);
     }
     entries.sort((x, y) => y[1].at - x[1].at || (x[0] < y[0] ? -1 : 1));
@@ -118,9 +119,9 @@ export function normalizeSavedParties(value, now = Date.now()) {
  * @param {{maxMembers: number, maxEntries: number, fallbackName: string}} kind
  * @returns {ReturnType<typeof normalizeSavedParties>}
  */
-function normalizeRecord(value, now, { maxMembers, maxEntries, fallbackName }, expire = true) {
+function normalizeRecord(value, now, { maxMembers, maxEntries, fallbackName }, ageFactor = 1) {
     if (!value || typeof value !== 'object' || !Array.isArray(value.parties)) return emptySaved();
-    const removed = normalizeTombstones(value.removed, now, expire);
+    const removed = normalizeTombstones(value.removed, now, ageFactor);
     const seen = new Set();
     const parties = [];
     for (const party of value.parties) {
@@ -154,7 +155,7 @@ function normalizeRecord(value, now, { maxMembers, maxEntries, fallbackName }, e
         savedAt: Number(value.savedAt) || 0,
         parties,
         removed,
-        capped: normalizeCapped(value.capped, now, expire),
+        capped: normalizeCapped(value.capped, now, ageFactor),
     };
 }
 
@@ -228,18 +229,18 @@ export function mergeSavedRosters(local, incoming, context) {
  * @param {*} local
  * @param {*} incoming
  * @param {typeof PARTIES} kind
- * @param {{forUpload?: boolean}} [context] - A pull keeps this device's own expired tombstones and eviction notes
+ * @param {{forUpload?: boolean}} [context] - A pull keeps this device's own tombstones and eviction notes up to twice their age
  *   as stored (they leave when it next writes) and ages only the incoming side's: ageing both by the clock made a
  *   fold of this device's own earlier upload read as a change. An upload (`forUpload`) ages both.
  * @returns {Object}
  */
 function mergeRecord(local, incoming, kind, context) {
     const now = Date.now();
-    const expireLocal = context?.forUpload === true;
-    const a = normalizeRecord(local, now, kind, expireLocal);
+    const ageLocal = context?.forUpload === true ? 1 : LOCAL_PULL_AGE_FACTOR;
+    const a = normalizeRecord(local, now, kind, ageLocal);
     const b = normalizeRecord(incoming, now, kind);
     const removed = unionTombstones(
-        normalizeTombstones(local?.removed, now, expireLocal),
+        normalizeTombstones(local?.removed, now, ageLocal),
         normalizeTombstones(incoming?.removed, now)
     );
     const byId = new Map(a.parties.map((party) => [party.id, party]));
@@ -262,7 +263,7 @@ function mergeRecord(local, incoming, kind, context) {
         savedAt: Math.max(a.savedAt, b.savedAt),
         parties,
         removed,
-        capped: normalizeCapped(capped, now, false),
+        capped: normalizeCapped(capped, now, LOCAL_PULL_AGE_FACTOR),
     };
 }
 
@@ -625,6 +626,9 @@ registerSyncMerge({
     base: SAVED_PARTIES_KEY,
     merge: mergeSavedParties,
     wantsContext: true,
+    // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles branch is
+    // only taken by a registration whose pull fold is its merge
+    pull: (local, incoming) => mergeSavedParties(local, incoming),
     label: 'Combat Sim saved parties',
     liveSafe: true,
 });
@@ -636,6 +640,7 @@ registerSyncMerge({
     base: SAVED_ROSTERS_KEY,
     merge: mergeSavedRosters,
     wantsContext: true,
+    pull: (local, incoming) => mergeSavedRosters(local, incoming),
     label: 'Combat Sim saved rosters',
     liveSafe: true,
 });

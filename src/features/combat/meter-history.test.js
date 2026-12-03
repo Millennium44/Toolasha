@@ -453,8 +453,9 @@ describe('two devices’ indexes fold together', () => {
         });
 
         test('a deletion the other side holds is still honored', () => {
-            const stored = [summary('a', 3), { deleted: { b: Date.now() - day } }];
-            expect(ids(registered.foldPull(stored, [summary('b', 2), summary('a', 3)], {}))).toEqual(['a']);
+            const stored = [summary('a', 3), summary('b', 2)];
+            const theirs = [summary('a', 3), { deleted: { b: Date.now() - day } }];
+            expect(ids(registered.foldPull(stored, theirs, {}))).toEqual(['a']);
         });
     });
 
