@@ -34,7 +34,7 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
     };
 });
 
-const state = vi.hoisted(() => ({ items: [], refinedTradable: true, tester: false }));
+const state = vi.hoisted(() => ({ items: [], refinedTradable: true, tester: false, keep: true, winRate: null }));
 
 const MAIN = '/equipment_types/main_hand';
 const BODY = '/equipment_types/body';
@@ -99,10 +99,15 @@ vi.mock('./combat-sim-adapter.js', () => ({
 // The legs decide the fight: the held ★ +10 clears most, a plain piece a little less, the robe bottoms least
 vi.mock('./combat-sim-runner.js', () => ({
     runSimulation: vi.fn(),
-    runLabyrinthSimulation: vi.fn(async ({ playerDTOs }) => {
+    runLabyrinthSimulation: vi.fn(async ({ playerDTOs, monsterHrid }) => {
         const legs = playerDTOs[0].equipment?.[LEGS];
-        const winRate =
-            legs?.hrid === ANCHOR_LEGS_R ? 0.8 : legs?.hrid === ANCHOR_LEGS ? 0.5 + 0.01 * legs.enhancementLevel : 0.5;
+        const winRate = state.winRate
+            ? state.winRate(monsterHrid, legs)
+            : legs?.hrid === ANCHOR_LEGS_R
+              ? 0.8
+              : legs?.hrid === ANCHOR_LEGS
+                ? 0.5 + 0.01 * legs.enhancementLevel
+                : 0.5;
         return { encounters: winRate * 1000, labyAttemptCount: 1000, experienceGained: {}, simulatedTime: 1 };
     }),
     getMaxWorkers: () => 4,
@@ -128,6 +133,7 @@ vi.mock('../../utils/market-data.js', () => ({ getItemPrices: vi.fn(() => ({ ask
 vi.mock('./skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));
 
 const advisor = await import('./upgrade-advisor.js');
+const { compactCostLines } = await import('./cost-basis-text.js');
 const { default: config } = await import('../../core/config.js');
 
 const worn = (hrid, enhancementLevel = 0) => ({ hrid, enhancementLevel });
@@ -177,10 +183,12 @@ beforeEach(() => {
     state.items = [];
     state.refinedTradable = true;
     state.tester = false;
+    state.keep = true;
+    state.winRate = null;
     const real = config.getSettingValue.bind(config);
     keepSpy = vi
         .spyOn(config, 'getSettingValue')
-        .mockImplementation((key, fallback) => (key === 'labSim_keepReplacedGear' ? true : real(key, fallback)));
+        .mockImplementation((key, fallback) => (key === 'labSim_keepReplacedGear' ? state.keep : real(key, fallback)));
 });
 afterEach(() => keepSpy.mockRestore());
 
@@ -310,5 +318,96 @@ describe('a weapon from another line of the same style', () => {
         // Simmed in the crossbow loadout only, not in the trident one
         expect(bow.fights.map((f) => f.applied)).toEqual([true, false]);
         expect(Number.isFinite(bow.attemptsDelta)).toBe(true);
+    });
+});
+
+describe('the breakdown of a forced pair with owned pieces', () => {
+    const pairOf = (raw, bodyHrid, legsHrid) =>
+        raw.results.find(
+            (row) =>
+                Object.keys(row.candidate.addedSlots || {}).length === 2 &&
+                row.candidate.addedSlots[BODY]?.hrid === bodyHrid &&
+                row.candidate.addedSlots[LEGS]?.hrid === legsHrid
+        );
+    const text = (row) => compactCostLines(row.costDetail).map((line) => line.text);
+
+    test('one owned piece: buys the other, and names the owned one as yours', async () => {
+        state.items = [bag(ANCHOR_LEGS_R, 10)];
+        const pair = pairOf(await run(reportedFights()), ANCHOR_BODY, ANCHOR_LEGS_R);
+        const [main] = text(pair);
+        expect(main).toMatch(/^Market: buy /);
+        expect(main).toContain('your Anchorbound Plate Legs ★ +10 (owned)');
+        expect(main).toContain('Anchorbound Plate Body +7 for');
+        expect(main).not.toContain('for 0');
+    });
+
+    test('every piece owned: nothing to buy, and neither built nor a market quote', async () => {
+        state.items = [bag(ANCHOR_LEGS_R, 10), bag(ANCHOR_BODY, 8)];
+        const pair = pairOf(await run(reportedFights()), ANCHOR_BODY, ANCHOR_LEGS_R);
+        expect(pair.cost).toBe(0);
+        expect(pair.costDetail.source).toBe('owned');
+        const [main] = text(pair);
+        expect(main).toBe(
+            'You already own Anchorbound Plate Body +8 and Anchorbound Plate Legs ★ +10: nothing to buy.'
+        );
+    });
+});
+
+describe('a piece one row sells and another row wears for free (Keep gear off)', () => {
+    // Loadout "mimic" wears the plain legs +10 and does better in the robe bottoms; loadout "bat" wears the robe
+    // bottoms and does better in the plain legs. Row A sells the legs out of mimic, row C puts the same copy on bat
+    const fights = () => [
+        fight('mimic', worn(ROBE_TOP, 7), worn(ANCHOR_LEGS, 10)),
+        fight('bat', worn(ROBE_TOP, 7), worn(ROBE_BOTTOMS, 7)),
+    ];
+    const rowsOf = (raw) => ({
+        sells: raw.results.find(
+            (row) =>
+                Object.keys(row.candidate.addedSlots || {}).length === 1 &&
+                row.candidate.addedSlots[LEGS]?.hrid === ROBE_BOTTOMS
+        ),
+        wears: legsOnly(raw, ANCHOR_LEGS, 10),
+    });
+    const prepare = async (mimicGain, batGain) => {
+        state.keep = false;
+        state.items = [bag(ANCHOR_LEGS, 10)];
+        state.winRate = (monster, legs) => {
+            if (monster === '/monsters/mimic') return legs?.hrid === ROBE_BOTTOMS ? 0.5 + mimicGain : 0.5;
+            return legs?.hrid === ANCHOR_LEGS ? 0.5 + batGain : 0.5;
+        };
+        const raw = await run(fights());
+        return { raw, ...rowsOf(raw) };
+    };
+
+    test('the shape: one row is credited the sale, the other prices the same copy as owned', async () => {
+        const { sells, wears } = await prepare(0.2, 0.1);
+        expect(sells.costDetail.credits.some((c) => c.hrid === ANCHOR_LEGS && c.price > 0)).toBe(true);
+        expect(wears.costDetail.buys).toEqual([expect.objectContaining({ hrid: ANCHOR_LEGS, price: 0, owned: true })]);
+    });
+
+    test.each([
+        ['the sale ranks first', 0.3, 0.1],
+        ['the free wear ranks first', 0.1, 0.3],
+    ])('a plan never takes both, whichever %s', async (_label, mimicGain, batGain) => {
+        const { raw, sells, wears } = await prepare(mimicGain, batGain);
+        const plan = advisor.planWithinBudget(raw.results, 1e12, {
+            baselineFights: raw.baseline?.fights,
+            includeUnmeasured: true,
+        });
+        const keys = plan.picks.map((pick) => advisor.candidateKey(pick));
+        const both = keys.includes(advisor.candidateKey(sells)) && keys.includes(advisor.candidateKey(wears));
+        expect(both).toBe(false);
+        expect(keys.length).toBeGreaterThan(0);
+    });
+
+    test('pinning both is refused, saying why', async () => {
+        const { raw, sells, wears } = await prepare(0.2, 0.2);
+        const plan = advisor.planWithinBudget(raw.results, 1e12, {
+            baselineFights: raw.baseline?.fights,
+            includeUnmeasured: true,
+            required: [advisor.candidateKey(sells), advisor.candidateKey(wears)],
+        });
+        expect(plan.picks).toEqual([]);
+        expect(plan.blocked.map((b) => b.reason).join(' ')).toContain('sells a copy you hold that the other uses');
     });
 });

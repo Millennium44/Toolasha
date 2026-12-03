@@ -280,6 +280,9 @@ export function compactCostLines(
                     `${creditClause(detail, false)}.${ratesTail}`
             );
         }
+    } else if (detail.buys?.length && detail.buys.every((buy) => buy.owned)) {
+        const names = detail.buys.map((buy) => `${buy.name} +${buy.enhancementLevel}`).join(' and ');
+        main(`You already own ${names}: nothing to buy${creditClause(detail, false)}.`);
     } else if (detail.buys?.length) {
         let verb = 'buy';
         let label = 'Market';
@@ -294,7 +297,9 @@ export function compactCostLines(
             .map((buy) =>
                 buy.forgone
                     ? `your ${buy.name} +${buy.enhancementLevel} (gives up ${money(buy.price)} of sale)`
-                    : `${buy.name} +${buy.enhancementLevel} for ${buy.price === null ? 'no price' : money(buy.price)}`
+                    : buy.owned
+                      ? `your ${buy.name} +${buy.enhancementLevel} (owned)`
+                      : `${buy.name} +${buy.enhancementLevel} for ${buy.price === null ? 'no price' : money(buy.price)}`
             )
             .join(' and ');
         main(`${label}: ${verb} ${what}${creditClause(detail, verb === 'buy')}.${ratesTail}`);

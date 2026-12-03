@@ -3773,6 +3773,7 @@ function consumedShare(consumed, hrid, level) {
  */
 export const COST_SOURCES = {
     market: { label: 'mkt', title: 'Market listings on both sides — what the order book says today.' },
+    owned: { label: 'owned', title: 'Copies you already own: nothing is bought, built or enhanced.' },
     sim: {
         label: 'sim',
         title:
@@ -3816,7 +3817,18 @@ export const COST_SOURCES = {
 };
 
 /** Cost bases in descending order of how much a reader should trust them */
-const COST_SOURCE_RANK = ['market', 'books', 'guild', 'craft', 'refine', 'mirror', 'sim', 'enhance', 'ongoing'];
+const COST_SOURCE_RANK = [
+    'owned',
+    'market',
+    'books',
+    'guild',
+    'craft',
+    'refine',
+    'mirror',
+    'sim',
+    'enhance',
+    'ongoing',
+];
 
 /**
  * The weakest basis among several, since a total is only as solid as its
@@ -4608,7 +4620,8 @@ function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { is
             // it costs its resale, like the refine and mirror routes charge it
             price: held.claimed ? held.forfeit : 0,
             ...(held.taken ? { consumed: [{ hrid: itemHrid, level: held.level }] } : {}),
-            source: 'enhance',
+            // A copy owned outright is neither bought nor built; a spare is still the enhance ladder's answer
+            source: held.owned && !held.claimed ? 'owned' : 'enhance',
             ladder: {
                 itemHrid,
                 fromLevel: held.level,
@@ -5683,6 +5696,7 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
                 enhanceSource,
                 ...(ladder ? { ladder } : {}),
                 ...(refineQuote ? { refineQuote } : {}),
+                ...(source === 'owned' ? { owned: true } : {}),
             });
         }
     } else if (candidate.upgradeHrid) {
@@ -5741,8 +5755,8 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
     // shaky as its shakiest part, so the first sweep found stands for the row
     const enhanceSource = buys.find((buy) => buy.enhanceSource)?.enhanceSource || null;
     // A copy already owned buys nothing, so it does not decide the basis of the pieces that are bought
-    const paid = buys.filter((buy) => !(buy.price === 0 && buy.ladder?.alreadyHeld && buy.ladder.owned));
-    const source = weakestCostSource((paid.length ? paid : buys).map((buy) => buy.source));
+    // `owned` ranks strongest, so a copy already owned never decides the basis of the pieces that are bought
+    const source = weakestCostSource(buys.map((buy) => buy.source));
     const forgone = forgoneSales(mirrorConsumed, nameOf);
 
     return {
@@ -9107,7 +9121,63 @@ export function goldPerPercent(cost, deltaPct) {
  *   fromEquipped?: boolean}|null} The copy and how the row uses it
  */
 export function heldCopyUse(result) {
-    const ladder = result?.costDetail?.ladder;
+    return copyUseOfLadder(result?.costDetail?.ladder);
+}
+
+/**
+ * Every held copy a row depends on, for the budget plan's copy ledger: the ladder of each piece it equips (a
+ * pair row has no row-level ladder, so its pieces are read one by one) and each piece whose resale the row is
+ * credited with. A sold piece is used up (`consumes`): a row that also counts that copy as owned and free could
+ * not be taken with it, or the plan would count the copy both as sold and as worn. Copies are filed by item and
+ * level, as in {@link heldCopyUse}.
+ *
+ * @param {Object} result - A priced result row
+ * @returns {Array<Object>|null} The uses, null when the row depends on no held copy
+ */
+export function heldCopyUses(result) {
+    const detail = result?.costDetail;
+    const uses = [];
+    const own = heldCopyUse(result);
+    if (own) uses.push(own);
+    else {
+        for (const buy of detail?.buys || []) {
+            const use = copyUseOfLadder(buy?.ladder);
+            if (use) uses.push(use);
+        }
+    }
+    // A sale belongs to the live character's own copies only
+    if (result?.candidate?.isSelf !== false) {
+        for (const credit of detail?.credits || []) {
+            if (!credit?.hrid || !(credit.price > 0)) continue;
+            const level = Math.max(0, Math.floor(Number(credit.enhancementLevel) || 0));
+            uses.push({ key: `${credit.hrid}@${level}`, mode: 'consumes', fromEquipped: true, sold: true });
+        }
+    }
+    return uses.length ? uses : null;
+}
+
+/**
+ * Whether two rows' lists of copy uses clash anywhere, and the first pair that does.
+ * @param {Array<Object>|null} a - From {@link heldCopyUses}
+ * @param {Array<Object>|null} b - From {@link heldCopyUses}
+ * @param {Function} conflict - The pairwise rule
+ * @returns {Array<Object>|null} The clashing pair, or null
+ */
+function clashingUses(a, b, conflict) {
+    for (const x of a || []) {
+        for (const y of b || []) {
+            if (conflict(x, y)) return [x, y];
+        }
+    }
+    return null;
+}
+
+/**
+ * The copy use a ladder describes, see {@link heldCopyUse}.
+ * @param {Object|null|undefined} ladder - A cost ladder
+ * @returns {Object|null}
+ */
+function copyUseOfLadder(ladder) {
     if (!ladder?.itemHrid || ladder.isSelf === false || ladder.fresh) return null;
     const key = `${ladder.itemHrid}@${Math.max(0, Math.floor(Number(ladder.fromLevel) || 0))}`;
     if (!ladder.alreadyHeld) return { key, mode: 'consumes', fromEquipped: Boolean(ladder.fromEquipped) };
@@ -9252,7 +9322,7 @@ function planWithinBudgetOnce(
                     keys,
                     id,
                     pinned: true,
-                    copyUse: heldCopyUse(result),
+                    copyUse: heldCopyUses(result),
                 });
             }
             continue;
@@ -9284,7 +9354,7 @@ function planWithinBudgetOnce(
         // `keys` is every group it conflicts with; `key` is the one it is filed
         // under for marginal-value bookkeeping (see `conflictKeys`)
         const keys = conflictKeys(result.candidate);
-        eligible.push({ result, savings: savingsOf(result), key: keys[0], keys, copyUse: heldCopyUse(result) });
+        eligible.push({ result, savings: savingsOf(result), key: keys[0], keys, copyUse: heldCopyUses(result) });
     }
 
     const picks = [];
@@ -9486,11 +9556,12 @@ function planWithinBudgetOnce(
             for (let j = i + 1; j < pinnedEntries.length; j++) {
                 const a = pinnedEntries[i];
                 const b = pinnedEntries[j];
-                if (!a.copyUse || !b.copyUse || !copyUsesConflict(a.copyUse, b.copyUse)) continue;
-                const how =
-                    a.copyUse.mode === 'consumes' && b.copyUse.mode === 'consumes'
-                        ? 'both enhance the same copy you hold'
-                        : 'one uses the copy you hold and the other enhances it';
+                const clash = clashingUses(a.copyUse, b.copyUse, copyUsesConflict);
+                if (!clash) continue;
+                const sold = clash.some((use) => use.sold);
+                let how = 'one uses the copy you hold and the other enhances it';
+                if (sold) how = 'one sells a copy you hold that the other uses';
+                else if (clash.every((use) => use.mode === 'consumes')) how = 'both enhance the same copy you hold';
                 blocked.push({
                     kind: 'conflict',
                     ids: [a.id, b.id],
@@ -9564,8 +9635,7 @@ function planWithinBudgetOnce(
         ]);
         return picks.some((pick) => {
             if (replaced.has(pick)) return false;
-            const use = copyUseOfPick.get(pick);
-            return Boolean(use) && copyUsesConflict(use, entry.copyUse);
+            return Boolean(clashingUses(copyUseOfPick.get(pick), entry.copyUse, copyUsesConflict));
         });
     };
     const remaining = [...eligible];
