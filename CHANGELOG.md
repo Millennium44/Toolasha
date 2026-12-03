@@ -14,6 +14,10 @@ The Lab sim's upgrade rows now offer a refined ★ piece you hold (at its own le
 
 Upgrade rows now also try other weapons of your weapon's damage style at your tier or higher that you can equip, such as Cursed Bow for a Sundering Crossbow, marked "sidegrade" when the tier is the same. A worn Griffin Bulwark is offered the Spiked Bulwark as a saving.
 
+### Combat Sim warns when Solo leaves your party out
+
+Solo is a saved setting, so a box ticked once kept every later run solo, and a party zone read as a wipe. While it narrows a loaded party, Configure and the results now say who ran alone and how many players were left out.
+
 ### Lab sim Combat levels table drops its empty hours columns
 
 Level Time, Hours / attempt saved and the weapon-skill note are gone: a Labyrinth fight earns no combat experience in the sim, so they only ever showed dashes. Rows now score on attempts saved and win rate.
