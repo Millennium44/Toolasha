@@ -1007,6 +1007,11 @@ class Config {
             await settingsStorage.whenSaved?.();
             if (dataManager.getCurrentCharacterId() !== characterId) return [];
             await this.loadSettings({ keep: edits });
+            // The load starts a new generation, which ends a save retry armed for the old one; the ids a refused
+            // save restored are still owed to storage, and only a retry gets them there
+            if (this._dirtyKeys.size > 0 && this.characterSettingsLoaded) {
+                this._scheduleSaveRetry(this._loadGeneration);
+            }
             if (dataManager.getCurrentCharacterId() !== characterId || this.settingsMap === before) return [];
             const changed = [];
             for (const [id, entry] of Object.entries(this.settingsMap)) {

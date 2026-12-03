@@ -179,6 +179,24 @@ describe('a pull applies settings live', () => {
         config._saveRetryTimer = null;
     });
 
+    test('an edit refused during adoption is saved by the retry once storage recovers', async () => {
+        const before = config.getSetting(LIVE_ID);
+        gate.refuse = true;
+        config.setSetting(LIVE_ID, !before);
+        await settle();
+        pullInto('script_settingsMap_alice', { chat_profileLink: !config.getSetting('chat_profileLink') });
+        announceSyncPullApplied({ settings: ['script_settingsMap_alice'] });
+        await settle();
+        expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(before);
+
+        gate.refuse = false;
+        // The retry backs off from two seconds; nothing else touches the setting meanwhile
+        await new Promise((resolve) => setTimeout(resolve, 2400));
+
+        expect(config.getSetting(LIVE_ID)).toBe(!before);
+        expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(!before);
+    }, 10000);
+
     test('an edit whose save is still in flight when the pull is announced is kept and lands', async () => {
         const before = config.getSetting(LIVE_ID);
         const seen = [];

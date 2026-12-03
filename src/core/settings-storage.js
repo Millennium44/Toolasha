@@ -1585,8 +1585,9 @@ class SettingsStorage {
         }
 
         let toWrite = settings;
+        const scoped = dirtyKeys !== null && dirtyKeys !== undefined && dirtyKeys !== SAVE_ALL_KEYS;
+        const dirtyIds = scoped ? (dirtyKeys instanceof Set ? dirtyKeys : new Set(dirtyKeys)) : null;
         if (stored && typeof stored === 'object') {
-            const scoped = dirtyKeys !== null && dirtyKeys !== undefined && dirtyKeys !== SAVE_ALL_KEYS;
             if (scoped) {
                 // Stored is the base, so every id this client did not touch keeps
                 // whatever another client last wrote for it — including ids this
@@ -1613,8 +1614,15 @@ class SettingsStorage {
         // Without dirty tracking the save says nothing about intent, so only ids already stored whose value
         // moved count.
         const userIds = this._userIds(settings, dirtyKeys);
-        if (!(await this._writeMapWithStamps(characterKey, toWrite, stored, { ids: userIds, fill: true })))
-            return false;
+        const stampOptions = { ids: userIds, fill: true };
+        // A scoped save is rebased onto what is stored when it writes: the base above was read before the stamp
+        // planning and the queue's other awaits, and a sync pull may have landed in between
+        let landed = null;
+        if (scoped && stored && typeof stored === 'object') {
+            landed = await this._writeRebased(characterKey, settings, dirtyIds, stored, toWrite, stampOptions);
+        }
+        if (landed === null) landed = await this._writeMapWithStamps(characterKey, toWrite, stored, stampOptions);
+        if (!landed) return false;
 
         // The account-wide settings go to their own key as well as staying in
         // this character's map. Staying keeps a downgrade working and adds no
@@ -1629,6 +1637,75 @@ class SettingsStorage {
             ? sharedIds.filter((id) => (dirtyKeys instanceof Set ? dirtyKeys : new Set(dirtyKeys)).has(id))
             : sharedIds;
         return this._writeSharedEntries(settings, sharedToWrite, userIds ? sharedToWrite : null);
+    }
+
+    /**
+     * Write a scoped save's ids over what is stored at the moment of the write, with their stamps, in one
+     * transaction. The ids the save did not change keep whatever is stored then (a pulled value included), and
+     * an id whose stored value already equals the save's keeps its stored stamp.
+     * @param {string} mapKey - The settings map's storage key
+     * @param {Object} settings - The map in hand
+     * @param {Set<string>} dirty - The ids the save was asked to change
+     * @param {Object} stored - The map as the save read it
+     * @param {Object} toWrite - `stored` with the dirty ids (and any it lacked) laid over it
+     * @param {Object} stampOptions - As for `_planStamps`
+     * @returns {Promise<boolean|null>} Whether the write landed; null when it could not be rebased, and the
+     *   caller writes the map whole as it did before
+     * @private
+     */
+    async _writeRebased(mapKey, settings, dirty, stored, toWrite, stampOptions) {
+        if (typeof storage.updateMany !== 'function') return null;
+        const stampKey = `${SETTING_STAMPS_PREFIX}${mapKey}`;
+        let planned = null;
+        let base = {};
+        try {
+            const probed = await storage.tryGet(stampKey, this.storageArea);
+            if (probed === null) return null;
+            const existing = probed.found ? storage.parseJSON(probed.value, stampKey, null) : null;
+            if (existing && typeof existing === 'object' && !Array.isArray(existing)) base = existing;
+            planned = await this._planStamps(mapKey, stored, toWrite, stampOptions);
+        } catch (error) {
+            console.error('[SettingsStorage] Could not stamp changed settings:', error);
+            return null;
+        }
+        const delta = planned
+            ? Object.keys(planned).filter((id) => canonical(planned[id]) !== canonical(base[id]))
+            : [];
+        const moved = delta.find((id) => !planned[id]?.fill && !planned[id]?.system);
+        const mine = Object.keys(toWrite).filter((id) => dirty.has(id) || !(id in stored));
+        const parse = (value) => {
+            let parsed = value;
+            if (typeof parsed === 'string') {
+                try {
+                    parsed = JSON.parse(parsed);
+                } catch {
+                    return null;
+                }
+            }
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+        };
+        const result = await storage.updateMany(this.storageArea, [mapKey, stampKey], (values) => {
+            const current = parse(values[mapKey]);
+            if (!current) {
+                return planned ? { [mapKey]: toWrite, [stampKey]: planned } : { [mapKey]: toWrite };
+            }
+            const next = { ...current };
+            const nextStamps = { ...(parse(values[stampKey]) || {}) };
+            let stampsMoved = false;
+            for (const id of mine) {
+                const differs =
+                    !Object.hasOwn(current, id) || canonical(valueOf(current[id])) !== canonical(valueOf(toWrite[id]));
+                next[id] = toWrite[id];
+                if (!differs) continue;
+                const stamp = delta.includes(id) ? planned[id] : moved ? planned[moved] : null;
+                if (stamp) {
+                    nextStamps[id] = { ...stamp };
+                    stampsMoved = true;
+                }
+            }
+            return stampsMoved ? { [mapKey]: next, [stampKey]: nextStamps } : { [mapKey]: next };
+        });
+        return result === null ? null : true;
     }
 
     /**
