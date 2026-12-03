@@ -210,10 +210,16 @@ const viewLoadout = vi.hoisted(() => ({
     // change can be made to land while the fetch is still out
     hang: false,
     pendingResolve: null,
+    // Subscribers to onPartyLoadoutsRestored, so a test can announce a restore
+    restoreListeners: new Set(),
 }));
 vi.mock('../../utils/view-loadout.js', () => ({
     VIEW_LOADOUT_CONTEXT: { Party: 'party', GuildTrial: 'guild_trial' },
     isViewLoadoutAvailable: () => viewLoadout.available,
+    onPartyLoadoutsRestored: (listener) => {
+        viewLoadout.restoreListeners.add(listener);
+        return () => viewLoadout.restoreListeners.delete(listener);
+    },
     getLoadout: (id, context) => (context === 'party' ? (viewLoadout.captured[id] ?? null) : null),
     fetchLoadout: async (member, context, kind) => {
         viewLoadout.fetches.push({ member, context, kind });
@@ -283,6 +289,7 @@ beforeEach(() => {
     viewLoadout.captured = {};
     viewLoadout.hang = false;
     viewLoadout.pendingResolve = null;
+    viewLoadout.restoreListeners.clear();
     bridge.snapshots = [];
     bridge.applied = [];
     bridge.mutate = null;
@@ -2150,6 +2157,85 @@ describe('guild shrines', () => {
 
             expect(el.textContent).not.toContain('saved reading');
         });
+    });
+});
+
+describe('saved party loadouts restored after the party was built', () => {
+    const profileGear = (gearSource) => ({
+        hrid: 'player2',
+        name: 'Partner',
+        found: true,
+        capturedAt: Date.now(),
+        gearless: false,
+        gearSource,
+        loadoutCapturedAt: gearSource === 'loadout' ? Date.now() : null,
+    });
+    const announce = () => Promise.all([...viewLoadout.restoreListeners].map((listener) => listener(1)));
+
+    beforeEach(() => {
+        game.battleParty = [
+            { characterID: 'me', characterName: 'Milkman' },
+            { characterID: 'p2', characterName: 'Partner' },
+        ];
+        game.allPlayers.profileStatus = [profileGear('profile')];
+    });
+
+    test('an untouched party built from profile gear is rebuilt with the restored loadout', async () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        await editor.initEditor({ restoreLoadout: false });
+        expect(viewLoadout.restoreListeners.size).toBe(1);
+
+        viewLoadout.captured = { p2: { characterId: 'p2', hasLoadout: true, capturedAt: Date.now() } };
+        game.allPlayers = { ...game.allPlayers, profileStatus: [profileGear('loadout')] };
+        await announce();
+
+        expect(editor.getProfileStatus()[0].gearSource).toBe('loadout');
+        expect(el.textContent).toContain('(party loadout,');
+        // Nobody wears profile gear any more, so the listener goes
+        expect(viewLoadout.restoreListeners.size).toBe(0);
+    });
+
+    test('an edited party is left alone and says so', async () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        await editor.initEditor({ restoreLoadout: false });
+        editor.getEditedDTOs().player1.attackLevel = 120;
+
+        viewLoadout.captured = { p2: { characterId: 'p2', hasLoadout: true, capturedAt: Date.now() } };
+        game.allPlayers = { ...game.allPlayers, profileStatus: [profileGear('loadout')] };
+        await announce();
+
+        expect(editor.getEditedDTOs().player1.attackLevel).toBe(120);
+        expect(editor.getProfileStatus()[0].gearSource).toBe('profile');
+        expect(el.textContent).toContain('Saved party loadouts loaded — Reset to Party to use them.');
+    });
+
+    test('a restore with nothing for the members wearing profile gear changes nothing', async () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        await editor.initEditor({ restoreLoadout: false });
+        const before = el.innerHTML;
+
+        // Restored for someone else, or a member whose saved reply has no loadout
+        viewLoadout.captured = { other: { hasLoadout: true, capturedAt: 1 }, p2: { hasLoadout: false, capturedAt: 1 } };
+        await announce();
+
+        expect(el.innerHTML).toBe(before);
+        expect(editor.getProfileStatus()[0].gearSource).toBe('profile');
+    });
+
+    test('a party whose members all wear loadout gear does not listen, and reset lets go', async () => {
+        game.allPlayers.profileStatus = [profileGear('loadout')];
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        await editor.initEditor({ restoreLoadout: false });
+        expect(viewLoadout.restoreListeners.size).toBe(0);
+
+        game.allPlayers.profileStatus = [profileGear('profile')];
+        await editor.initEditor({ restoreLoadout: false });
+        expect(viewLoadout.restoreListeners.size).toBe(1);
+        editor.reset();
+        expect(viewLoadout.restoreListeners.size).toBe(0);
     });
 });
 

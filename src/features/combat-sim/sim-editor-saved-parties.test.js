@@ -64,6 +64,7 @@ vi.mock('../../utils/bundle-bridge.js', () => ({
 vi.mock('../../utils/view-loadout.js', () => ({
     VIEW_LOADOUT_CONTEXT: { Party: 'party', GuildTrial: 'guild_trial' },
     isViewLoadoutAvailable: () => true,
+    onPartyLoadoutsRestored: () => () => {},
     getLoadout: () => null,
     fetchLoadout: async () => null,
 }));

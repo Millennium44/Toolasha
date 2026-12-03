@@ -34,20 +34,41 @@
  * - Every `loadout_shared` is remembered, whoever asked for it — the user's own
  *   clicks in game included.
  *
- * ## Why in memory only
+ * ## What survives a reload
  *
- * A loadout is a snapshot of gear the player can change at any moment, and one
- * click fetches it again. Persisting it would hand the sim a build from days ago
- * that nothing refreshes, where a reload falling back to the shared profile says
- * plainly which source it used. Captures are kept per current character: a
- * character switch hides the previous character's captures, and the next capture
- * drops them.
+ * Captures live in memory, kept per current character: a character switch hides
+ * the previous character's captures, and the next capture drops them from memory.
+ *
+ * Party captures are also saved, because fetching them back costs one real click
+ * per member, and the fallback, a member's cached profile, shows whatever they wore
+ * when it was last opened (often skilling gear from hours before), which the sim
+ * then fights in. What is saved, under the device-local settings key
+ * {@link PARTY_LOADOUTS_STORAGE_KEY} (never synced, exported or backed up):
+ * - only `context: 'party'` captures with a loadout, whose own rows name the member
+ *   they are filed under, made while a known character was logged in. A guild
+ *   trial or unknown-context capture stays in memory only;
+ * - per logged-in character, the newest {@link MAX_PERSISTED_PER_OWNER}, for the
+ *   {@link MAX_PERSISTED_OWNERS} most recently active characters, so two tabs on
+ *   two characters do not empty each other's;
+ * - for {@link PERSISTED_MAX_AGE_MS} (a day, the age a cached profile is called
+ *   stale at). Older entries are dropped on every write and never restored, and a
+ *   restored one stops being answered once it passes that age. The sim labels
+ *   every loadout with its age, so a restored one reads as old as it is.
+ *
+ * {@link restorePartyLoadouts} reads them back once storage is open, into a set
+ * kept beside the live store. The readers ({@link getLoadouts}, {@link getLoadout})
+ * answer the newer of the two per player and request, so a reply captured while the
+ * restore was still reading wins over its older saved copy, and an entry saved
+ * under another logged-in character only ever shows for that character. A party
+ * reply with no loadout removes the member's saved one. A failed read or write
+ * leaves the in-memory store working exactly as it did before anything was saved.
  *
  * Shared across bundles as `Toolasha.Utils.viewLoadout` (see rollup.config.js), so
  * the capture the entrypoint starts is the store every feature reads.
  */
 
 import dataManager from '../core/data-manager.js';
+import storage from '../core/storage.js';
 import webSocketHook from '../core/websocket.js';
 import { getGameCore } from './profile-command.js';
 
@@ -68,6 +89,21 @@ const USER_CLICK_WINDOW_MS = 5000;
 
 /** Captures kept; the oldest go first. A guild roster is ~50, several times over. */
 const MAX_ENTRIES = 300;
+
+/** The settings-store key party captures are saved under; `toolasha_local_` keeps it on this device */
+export const PARTY_LOADOUTS_STORAGE_KEY = 'toolasha_local_partyLoadouts';
+
+/** A saved party capture older than this is dropped and never restored (a day, as `PROFILE_STALE_MS`) */
+export const PERSISTED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Saved captures per logged-in character, newest kept. A party is five; this leaves room for a rotating group. */
+export const MAX_PERSISTED_PER_OWNER = 15;
+
+/** Logged-in characters whose saved captures are kept, most recently captured first. A loadout is ~10 KB. */
+export const MAX_PERSISTED_OWNERS = 4;
+
+/** A saved capture stamped further ahead of this clock than this is not believed: it would never expire */
+const FUTURE_SLACK_MS = 60 * 1000;
 
 /** The game's modal title: "<Name>'s Loadout" */
 const LOADOUT_TITLE_RE = /^(.+?)['’]s\s+Loadout$/i;
@@ -91,8 +127,18 @@ const AVAILABILITY_TTL_MS = 5000;
 
 /** key → CapturedLoadout; insertion order is age order */
 const store = new Map();
+/** `<owner>|<entry key>` → a CapturedLoadout read back from storage; see {@link restorePartyLoadouts} */
+const restored = new Map();
 /** Subscribers to {@link onLoadoutCaptured} */
 const listeners = new Set();
+/** Subscribers to {@link onPartyLoadoutsRestored} */
+const restoreListeners = new Set();
+/** The one restore this page runs, once started */
+let restorePromise = null;
+/** Saves run one at a time, each re-reading what is stored (another tab may have written since) */
+let writeChain = Promise.resolve();
+/** Bumped by {@link _resetViewLoadout}, so a restore or save begun before it changes nothing after */
+let generation = 0;
 
 let captureStarted = false;
 /** The request {@link fetchLoadout} is waiting on: `{characterId, name, context, kind, owner, resolve}` */
@@ -213,6 +259,21 @@ function noteUserClick(event) {
 }
 
 /**
+ * Which capture an entry is, within one logged-in character's.
+ *
+ * Context, kind and action type are all part of what was asked for: a player holds a
+ * build per action type and per trial kind, and one reply must not replace another's
+ * (a skilling loadout opened from the roster used to evict the combat one fetched a
+ * moment earlier for the same player and context).
+ * @param {CapturedLoadout} entry
+ * @returns {string}
+ */
+function entryKey(entry) {
+    const who = entry.characterId ? `id:${entry.characterId}` : `name:${nameKey(entry.name)}`;
+    return `${entry.context ?? ''}|${entry.kind ?? ''}|${entry.loadout?.actionTypeHrid ?? ''}|${who}`;
+}
+
+/**
  * Store a capture, dropping the previous character's and the oldest past the cap.
  * @param {CapturedLoadout} entry
  */
@@ -220,12 +281,7 @@ function remember(entry) {
     for (const [key, existing] of store) {
         if (existing.ownerCharacterId !== entry.ownerCharacterId) store.delete(key);
     }
-    const who = entry.characterId ? `id:${entry.characterId}` : `name:${nameKey(entry.name)}`;
-    // Context, kind and action type are all part of what was asked for: a player holds a
-    // build per action type and per trial kind, and one reply must not replace another's
-    // (a skilling loadout opened from the roster used to evict the combat one fetched a
-    // moment earlier for the same player and context)
-    const key = `${entry.context ?? ''}|${entry.kind ?? ''}|${entry.loadout?.actionTypeHrid ?? ''}|${who}`;
+    const key = entryKey(entry);
     store.delete(key);
     store.set(key, entry);
     while (store.size > MAX_ENTRIES) store.delete(store.keys().next().value);
@@ -297,6 +353,7 @@ export function handleLoadoutShared(data) {
     // A reply to a request made before a character switch belongs to nobody logged in now
     if (entry.ownerCharacterId === currentOwner()) {
         remember(entry);
+        persistCapture(entry);
         for (const listener of [...listeners]) {
             try {
                 listener(entry);
@@ -344,12 +401,25 @@ export function onLoadoutCaptured(listener) {
 }
 
 /**
- * Every capture made under the current character, newest last.
+ * Every capture made under the current character, newest last: this page's, and the
+ * party ones restored from storage that no newer capture of this page replaces.
  * @returns {CapturedLoadout[]}
  */
 export function getLoadouts() {
     const owner = currentOwner();
-    return [...store.values()].filter((entry) => entry.ownerCharacterId === owner).map((entry) => ({ ...entry }));
+    const now = Date.now();
+    // Saved copies first, so a live capture of the same player and request replaces an older one
+    const newest = new Map();
+    for (const entry of restored.values()) {
+        if (entry.ownerCharacterId === owner && isSavable(entry, now)) newest.set(entryKey(entry), entry);
+    }
+    for (const entry of store.values()) {
+        if (entry.ownerCharacterId !== owner) continue;
+        const key = entryKey(entry);
+        const saved = newest.get(key);
+        if (!saved || entry.capturedAt >= saved.capturedAt) newest.set(key, entry);
+    }
+    return [...newest.values()].sort((a, b) => a.capturedAt - b.capturedAt).map((entry) => ({ ...entry }));
 }
 
 /**
@@ -376,6 +446,206 @@ export function getLoadout(characterIdOrName, context, kind) {
     const pool = byId.length ? byId : all.filter((entry) => entry.name && nameKey(entry.name) === name);
     if (!pool.length) return null;
     return pool.reduce((newest, entry) => (entry.capturedAt >= newest.capturedAt ? entry : newest));
+}
+
+/**
+ * Whether a capture is one this module saves, and a saved one it may still answer: a party
+ * loadout whose rows name the member it is filed under, from a known logged-in character,
+ * no older than {@link PERSISTED_MAX_AGE_MS}.
+ * @param {CapturedLoadout|null} entry
+ * @param {number} now
+ * @returns {boolean}
+ */
+function isSavable(entry, now) {
+    if (!entry || entry.context !== VIEW_LOADOUT_CONTEXT.Party || entry.hasLoadout !== true) return false;
+    const member = idKey(entry.characterId);
+    if (!idKey(entry.ownerCharacterId) || !member) return false;
+    if (!entry.loadout || typeof entry.loadout !== 'object') return false;
+    // The rows say whose loadout this is. A reply matched to its request by name alone, or filed
+    // under anyone else, is never saved: a reload must not hand one player's gear to another
+    if (characterIdFromLoadout(entry.loadout) !== member) return false;
+    const at = entry.capturedAt;
+    return (
+        typeof at === 'number' && Number.isFinite(at) && at <= now + FUTURE_SLACK_MS && now - at <= PERSISTED_MAX_AGE_MS
+    );
+}
+
+/**
+ * A capture in the shape it is saved and restored in, ids as strings.
+ * @param {*} entry
+ * @returns {CapturedLoadout|null}
+ */
+function toSaved(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    return {
+        characterId: idKey(entry.characterId),
+        name: typeof entry.name === 'string' ? entry.name : null,
+        context: typeof entry.context === 'string' ? entry.context : null,
+        kind: typeof entry.kind === 'string' ? entry.kind : null,
+        hasLoadout: entry.hasLoadout === true,
+        requested: entry.requested === true,
+        capturedAt: entry.capturedAt,
+        ownerCharacterId: idKey(entry.ownerCharacterId),
+        loadout: entry.loadout,
+    };
+}
+
+/**
+ * The saved captures in a stored record, by logged-in character; anything unreadable,
+ * filed under another character than its bucket, or past the age limit is left out.
+ * @param {*} raw - The stored record
+ * @param {number} now
+ * @returns {Object<string, CapturedLoadout[]>}
+ */
+function readSaved(raw, now) {
+    const owners = {};
+    const buckets = raw && typeof raw === 'object' && raw.owners && typeof raw.owners === 'object' ? raw.owners : {};
+    for (const [owner, list] of Object.entries(buckets)) {
+        if (!idKey(owner) || !Array.isArray(list)) continue;
+        const kept = list.map(toSaved).filter((entry) => entry?.ownerCharacterId === owner && isSavable(entry, now));
+        if (kept.length) owners[owner] = kept;
+    }
+    return owners;
+}
+
+/**
+ * The record to store: per character the newest capture per player and request, the newest
+ * {@link MAX_PERSISTED_PER_OWNER} of those, for the {@link MAX_PERSISTED_OWNERS} characters
+ * that captured most recently.
+ * @param {Object<string, CapturedLoadout[]>} owners
+ * @param {number} now
+ * @returns {{version: number, owners: Object<string, CapturedLoadout[]>}}
+ */
+function packSaved(owners, now) {
+    const buckets = [];
+    for (const [owner, list] of Object.entries(owners)) {
+        const newest = new Map();
+        for (const entry of list) {
+            if (entry?.ownerCharacterId !== owner || !isSavable(entry, now)) continue;
+            const key = entryKey(entry);
+            if (!newest.has(key) || entry.capturedAt > newest.get(key).capturedAt) newest.set(key, toSaved(entry));
+        }
+        const kept = [...newest.values()].sort((a, b) => b.capturedAt - a.capturedAt).slice(0, MAX_PERSISTED_PER_OWNER);
+        if (kept.length) buckets.push([owner, kept]);
+    }
+    buckets.sort((a, b) => b[1][0].capturedAt - a[1][0].capturedAt);
+    return { version: 1, owners: Object.fromEntries(buckets.slice(0, MAX_PERSISTED_OWNERS)) };
+}
+
+/**
+ * This page's restored captures for one logged-in character.
+ * @param {string} owner
+ * @returns {CapturedLoadout[]}
+ */
+function restoredFor(owner) {
+    return [...restored.values()].filter((entry) => entry.ownerCharacterId === owner);
+}
+
+/**
+ * Change one character's saved captures. Runs after every save queued before it, re-reads
+ * the stored record first (another tab may have written), and also folds in what this page
+ * restored, so a read that came back empty cannot wipe them. A failure is logged and leaves
+ * memory as it was.
+ * @param {string} owner
+ * @param {(list: CapturedLoadout[]) => CapturedLoadout[]} change
+ */
+function queueSave(owner, change) {
+    const at = generation;
+    writeChain = writeChain
+        .then(async () => {
+            if (at !== generation) return;
+            const stored = await storage.get(PARTY_LOADOUTS_STORAGE_KEY, 'settings', null);
+            if (at !== generation) return;
+            const now = Date.now();
+            const owners = readSaved(stored, now);
+            owners[owner] = change([...(owners[owner] || []), ...restoredFor(owner)]);
+            // Immediate: the next save re-reads, and a debounced value is not there to be read yet
+            const saved = await storage.set(PARTY_LOADOUTS_STORAGE_KEY, packSaved(owners, now), 'settings', true);
+            if (saved === false) console.warn('[ViewLoadout] Party loadouts could not be saved');
+        })
+        .catch((error) => console.error('[ViewLoadout] Saving party loadouts failed:', error));
+}
+
+/**
+ * Save a party capture, or forget a member's saved one when the newer reply has no loadout.
+ * @param {CapturedLoadout} entry
+ */
+function persistCapture(entry) {
+    if (entry.context !== VIEW_LOADOUT_CONTEXT.Party) return;
+    const owner = idKey(entry.ownerCharacterId);
+    if (!owner) return;
+    const saved = toSaved(entry);
+    if (isSavable(saved, entry.capturedAt)) {
+        queueSave(owner, (list) => [...list, saved]);
+        return;
+    }
+    const member = idKey(entry.characterId);
+    if (entry.hasLoadout !== false || !member) return;
+    // Newer news than any saved loadout: the member has none selected now
+    const older = (other) => other.characterId === member && other.capturedAt < entry.capturedAt;
+    for (const [key, other] of restored) {
+        if (other.ownerCharacterId === owner && older(other)) restored.delete(key);
+    }
+    queueSave(owner, (list) => list.filter((other) => !older(other)));
+}
+
+/**
+ * Read the saved party captures back. Call once storage is open (the entrypoint does);
+ * later calls answer the first one's promise. The characters are told apart when read:
+ * an entry shows only while the character that captured it is logged in.
+ * @returns {Promise<number>} How many entries were restored; 0 when none or the read failed
+ */
+export function restorePartyLoadouts() {
+    if (restorePromise) return restorePromise;
+    const at = generation;
+    restorePromise = (async () => {
+        let stored = null;
+        try {
+            stored = await storage.get(PARTY_LOADOUTS_STORAGE_KEY, 'settings', null);
+        } catch (error) {
+            console.error('[ViewLoadout] Restoring party loadouts failed:', error);
+            return 0;
+        }
+        if (at !== generation) return 0;
+        let count = 0;
+        for (const [owner, list] of Object.entries(readSaved(stored, Date.now()))) {
+            for (const entry of list) {
+                const key = `${owner}|${entryKey(entry)}`;
+                const held = restored.get(key);
+                if (held && held.capturedAt >= entry.capturedAt) continue;
+                restored.set(key, { ...entry, restored: true });
+                count++;
+            }
+        }
+        if (count) {
+            for (const listener of [...restoreListeners]) {
+                try {
+                    listener(count);
+                } catch (error) {
+                    console.error('[ViewLoadout] Restore listener failed:', error);
+                }
+            }
+        }
+        return count;
+    })();
+    return restorePromise;
+}
+
+/**
+ * Hear when saved party captures have been restored (once a page, and only when there were
+ * any). Restored entries are not announced through {@link onLoadoutCaptured}: nothing new
+ * arrived from the game.
+ * @param {(count: number) => void} listener
+ * @returns {() => void} Unsubscribe
+ */
+export function onPartyLoadoutsRestored(listener) {
+    restoreListeners.add(listener);
+    return () => restoreListeners.delete(listener);
+}
+
+/** Settles once every queued save has — for tests */
+export function _partyLoadoutsSaved() {
+    return writeChain;
 }
 
 /** Where the game's loadout modal is mounted; the generic modal kept as a fallback */
@@ -558,6 +828,11 @@ export function _resetViewLoadout() {
     stopLoadoutCapture();
     store.clear();
     listeners.clear();
+    restored.clear();
+    restoreListeners.clear();
+    restorePromise = null;
+    writeChain = Promise.resolve();
+    generation += 1;
     inFlight = null;
     running = false;
     lastUserClick = null;

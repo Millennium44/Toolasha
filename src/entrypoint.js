@@ -3418,6 +3418,10 @@ if (combatSimulatorSite === 'metz') {
             await storage.initialize();
             performanceMonitor.mark('storage:open');
 
+            // Party View Loadouts saved before the reload. Not awaited: nothing below needs them,
+            // and the sim redraws when they land (view-loadout.js, onPartyLoadoutsRestored)
+            Utils.viewLoadout?.restorePartyLoadouts?.();
+
             // Initialize config (loads settings from storage)
             await config.initialize();
             performanceMonitor.mark('config:loaded');

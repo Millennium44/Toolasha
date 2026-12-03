@@ -4,13 +4,14 @@
  * The game answers a party member's "View Loadout" with the loadout they have selected for group
  * combat (`loadout_shared`; see `utils/view-loadout.js`), while their cached profile shows whatever
  * they wore when it was opened. The Metz "Import from Toolasha" button runs on the Metz site, which
- * never sees the game's WebSocket and cannot reach `view-loadout.js`'s in-memory captures, so the game
- * page copies party-context captures to GM storage here and the export reads them back.
+ * never sees the game's WebSocket and cannot reach `view-loadout.js`'s store (its party captures are
+ * saved in the game page's IndexedDB, which the Metz site's origin cannot open), so the game page
+ * copies party-context captures to GM storage here and the export reads them back.
  *
- * ## Why this persists what view-loadout.js keeps in memory
+ * ## Keeping a saved loadout honest
  *
- * `view-loadout.js` keeps captures in memory because a persisted loadout goes stale with nothing to
- * say so. This store answers that concern instead of ignoring it:
+ * A saved loadout goes stale with nothing to say so. This store answers that, as `view-loadout.js`'s
+ * own saved party captures do:
  * - every entry carries its capture time, and is dropped once older than {@link PARTY_LOADOUT_TTL_MS};
  * - the export prefers an entry over the member's cached profile only when it is newer than that
  *   profile, and names the source and both ages in its warnings;

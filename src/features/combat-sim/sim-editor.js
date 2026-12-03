@@ -43,7 +43,13 @@ import {
     profileAgeMs,
     sharedProfileWarning,
 } from '../../utils/shared-profile-status.js';
-import { fetchLoadout, getLoadout, isViewLoadoutAvailable, VIEW_LOADOUT_CONTEXT } from '../../utils/view-loadout.js';
+import {
+    fetchLoadout,
+    getLoadout,
+    isViewLoadoutAvailable,
+    onPartyLoadoutsRestored,
+    VIEW_LOADOUT_CONTEXT,
+} from '../../utils/view-loadout.js';
 import { skillingGearPieces } from '../../utils/party-lint.js';
 import { addStyles } from '../../utils/dom.js';
 import {
@@ -251,6 +257,8 @@ export class SimEditor {
         // The `profile_shared` listener that adds a missing member when their profile opens;
         // held only while a loaded party has someone missing (see _syncProfileWatch)
         this._profileListener = null;
+        // Unsubscribe from view-loadout's restore signal; held only while a member wears profile gear
+        this._offLoadoutsRestored = null;
         // One entry per other party member from the last party load: the cached profile's
         // capture time and whether it carried gear (see shared-profile-status.js)
         this._profileStatus = [];
@@ -2235,6 +2243,7 @@ export class SimEditor {
      */
     reset() {
         this._unwatchProfiles();
+        this._unwatchRestore();
         this._editorInitialized = false;
         this._editedDTOs = null;
         this._originalDTOs = null;
@@ -2546,6 +2555,15 @@ export class SimEditor {
         } else if (!wanted && this._profileListener) {
             this._unwatchProfiles();
         }
+        // Saved party loadouts can land after the party was built from profiles alone (a sim opened
+        // straight after a reload); held only while some member is wearing profile gear
+        const wantsRestore =
+            this._editorInitialized && (this._profileStatus || []).some((entry) => entry.gearSource === 'profile');
+        if (wantsRestore && !this._offLoadoutsRestored) {
+            this._offLoadoutsRestored = onPartyLoadoutsRestored(() => this._onPartyLoadoutsRestored());
+        } else if (!wantsRestore && this._offLoadoutsRestored) {
+            this._unwatchRestore();
+        }
     }
 
     /** @private */
@@ -2553,6 +2571,43 @@ export class SimEditor {
         if (!this._profileListener) return;
         webSocketHook.off('profile_shared', this._profileListener);
         this._profileListener = null;
+    }
+
+    /** @private */
+    _unwatchRestore() {
+        this._offLoadoutsRestored?.();
+        this._offLoadoutsRestored = null;
+    }
+
+    /**
+     * Saved party loadouts were restored after this party was built. A member built from profile
+     * gear who now has one is rebuilt with it: straight away when nothing has been edited,
+     * otherwise with a note, never over the user's work.
+     * @private
+     */
+    async _onPartyLoadoutsRestored() {
+        if (!this._editorInitialized) return;
+        const profileGear = new Set(
+            (this._profileStatus || [])
+                .filter((entry) => entry.gearSource === 'profile')
+                .map((entry) => String(entry.name ?? '').toLowerCase())
+        );
+        const gains = this._otherPartyMembers().some(
+            (member) =>
+                profileGear.has(String(member.characterName ?? '').toLowerCase()) &&
+                getLoadout(member.characterID, VIEW_LOADOUT_CONTEXT.Party)?.hasLoadout
+        );
+        if (!gains) return;
+
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        const stillCurrent = () =>
+            (dataManager.getCurrentCharacterId?.() ?? null) === owner && this._isUntouchedParty();
+        if (!stillCurrent()) {
+            this._loadoutFetchNote = 'Saved party loadouts loaded — Reset to Party to use them.';
+            this.renderEditor();
+            return;
+        }
+        await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent() });
     }
 
     /**
