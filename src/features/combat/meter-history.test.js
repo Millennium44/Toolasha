@@ -424,6 +424,63 @@ describe('two devices’ indexes fold together', () => {
         expect(ids(mergeHistoryIndex(local, [summary('b', 2)], later, { forUpload: true }))).toEqual(['a', 'b']);
     });
 
+    describe('one session saved twice: the later save wins, whichever side holds it', () => {
+        const older = summary('x', 100, { total: 10, savedAt: 1000 });
+        const fuller = summary('x', 160, { total: 99, savedAt: 2000 });
+        const registered = mergeForKey('combatExport', 'meterHistoryIndex_A_combat');
+
+        test('through the registered pull fold and merge, both argument orders', () => {
+            for (const [local, gist] of [
+                [
+                    [fuller, summary('y', 50)],
+                    [older, summary('y', 50)],
+                ],
+                [
+                    [older, summary('y', 50)],
+                    [fuller, summary('y', 50)],
+                ],
+            ]) {
+                for (const folded of [
+                    registered.foldPull(structuredClone(local), structuredClone(gist), {}),
+                    registered.merge(structuredClone(local), structuredClone(gist)),
+                    registered.merge(structuredClone(gist), structuredClone(local)),
+                ]) {
+                    const x = folded.find((held) => held.id === 'x');
+                    expect(x.total).toBe(99);
+                    expect(x.endedAt).toBe(160);
+                    expect(ids(folded)).toEqual(['x', 'y']);
+                }
+            }
+        });
+
+        test('this device’s fuller re-save is not put back by the gist’s older summary on a pull', () => {
+            const local = [fuller, summary('a', 300), summary('b', 200)];
+            const gist = [older, summary('a', 300), summary('b', 200)];
+            expect(registered.foldPull(local, gist, {}).find((held) => held.id === 'x')).toEqual(fuller);
+        });
+
+        test('a game-totals reading still beats a later stream save', () => {
+            const game = summary('x', 100, { basis: 'game', total: 7, savedAt: 1000 });
+            expect(mergeHistoryIndex([game], [fuller], NOW)[0].basis).toBe('game');
+            expect(mergeHistoryIndex([fuller], [game], NOW)[0].basis).toBe('game');
+        });
+
+        test('summaries without a stamp fold as before: the incoming side wins', () => {
+            const a = summary('x', 100, { total: 1 });
+            const b = summary('x', 100, { total: 2 });
+            expect(mergeHistoryIndex([a], [b], NOW)[0].total).toBe(2);
+            expect(mergeHistoryIndex([b], [a], NOW)[0].total).toBe(1);
+            // One side stamped, one not: no basis to compare
+            expect(mergeHistoryIndex([{ ...a, savedAt: 5 }], [b], NOW)[0].total).toBe(2);
+        });
+
+        test('a saved session carries the stamp', async () => {
+            await saveHistoryEntry(entry('s1', Date.now()), 'A');
+            const stored = [...opts.stored.entries()].find(([key]) => key.includes('Index'))?.[1];
+            expect(stored.find((held) => held.id === 's1').savedAt).toBeGreaterThan(0);
+        });
+    });
+
     describe('folding this device’s own earlier upload changes nothing', () => {
         const registered = mergeForKey('combatExport', 'meterHistoryIndex_A_combat');
         const day = 24 * 60 * 60 * 1000;

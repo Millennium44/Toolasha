@@ -278,7 +278,19 @@ export function mergeHistoryIndex(local, incoming, now = Date.now(), context = n
             byId.set(summary.id, summary);
             continue;
         }
-        const winner = held.basis === 'game' && summary.basis !== 'game' ? held : summary;
+        // A game-totals reading beats a stream one; else the later save wins, whichever side holds it (a pull
+        // folds the gist as the incoming side even when only this device moved). Without stamps on both
+        // sides (an older build) the incoming side wins, as it always did.
+        const heldSaved = Number(held.savedAt) || 0;
+        const incomingSaved = Number(summary.savedAt) || 0;
+        const winner =
+            (held.basis === 'game') !== (summary.basis === 'game')
+                ? held.basis === 'game'
+                    ? held
+                    : summary
+                : heldSaved && incomingSaved && heldSaved > incomingSaved
+                  ? held
+                  : summary;
         const star = foldStamped(held, summary, 'favourite', 'favouriteAt', (a, b) => Boolean(a || b));
         const label = foldStamped(held, summary, 'name', 'nameAt', (a, b) => b ?? a ?? null);
         byId.set(summary.id, {
@@ -421,6 +433,8 @@ function summaryOf(entry) {
         type: entry.type,
         startedAt: Number(entry.startedAt) || null,
         endedAt: Number(entry.endedAt) || Date.now(),
+        // When this reading was saved: the later save of one session wins a fold, whichever device holds it
+        savedAt: Date.now(),
         seconds: Number(entry.seconds) || 0,
         basis: entry.basis || 'stream',
         finished: entry.finished !== false,
