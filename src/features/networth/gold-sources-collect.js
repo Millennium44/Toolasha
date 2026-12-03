@@ -235,6 +235,8 @@ async function collectAlchemySessions() {
     for (const { kind, baseKey } of ALCHEMY_STORES) {
         const store = createAlchemySessionStore(baseKey, 'GoldSources');
         const rows = await attempt(`${kind} sessions`, () => store.load(charId), []);
+        // A live-safe store stays subscribed to sync pulls until it is let go
+        store.dispose?.();
         for (const session of rows) if (session) sessions.push({ ...session, kind });
     }
 

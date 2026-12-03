@@ -222,7 +222,12 @@ export async function loadMeasuredRates() {
                     // first read forever, and the trackers write through their
                     // own instances, so this one's memory would never move
                     const store = createAlchemySessionStore(STORE_KEYS[kind], 'AlchemyMeasuredRate');
-                    sessionsByKind[kind] = (await store.load(scope)) || [];
+                    try {
+                        sessionsByKind[kind] = (await store.load(scope)) || [];
+                    } finally {
+                        // A live-safe store stays subscribed to sync pulls until it is let go
+                        store.dispose?.();
+                    }
                 } catch (error) {
                     // One unreadable tracker must not blank the other two
                     console.error(`[AlchemyMeasuredRate] Could not read ${kind} sessions:`, error);

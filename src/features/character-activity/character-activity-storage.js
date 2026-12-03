@@ -11,6 +11,7 @@
  */
 
 import storage from '../../core/storage.js';
+import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
 const STORE_NAME = 'characterActivityStatus';
 const ACCOUNT_PREFS_KEY = 'accountPreferences';
@@ -30,6 +31,41 @@ const DEFAULT_ACCOUNT_PREFS = Object.freeze({
     enabled: true,
     dateFormat: 'MM-DD',
     timeFormat: 'auto',
+});
+
+/**
+ * Two copies of one key in this store, as the one to keep.
+ *
+ * A character's record is a projection of the queue as one device last saw it, stamped `observedAt`; the later
+ * observation is the better statement of where the queue stands, and a tie goes to `incoming` (the registry's
+ * contract). The account preferences carry no stamp of their own, so there the incoming copy is returned, as
+ * every pull did before this merge existed.
+ * @param {*} local - This device's copy
+ * @param {*} incoming - The other copy
+ * @returns {*} The copy to keep
+ */
+export function mergeCharacterActivity(local, incoming) {
+    if (!incoming || typeof incoming !== 'object') return local ?? incoming;
+    if (!local || typeof local !== 'object') return incoming;
+    const localAt = Number(local.observedAt);
+    const incomingAt = Number(incoming.observedAt);
+    const hasLocal = Number.isFinite(localAt);
+    const hasIncoming = Number.isFinite(incomingAt);
+    if (hasLocal && hasIncoming) return localAt > incomingAt ? local : incoming;
+    // One side has no stamp (account preferences, or a record that predates one): the stamped copy is the
+    // only one that says when it was true
+    if (hasLocal) return local;
+    return incoming;
+}
+
+// A pull folds a newer observation under the running page: every reader below re-reads storage on each call,
+// and each save writes a fresh record of its own, so nothing holds a stale copy
+registerSyncMerge({
+    store: STORE_NAME,
+    match: (key) => key === ACCOUNT_PREFS_KEY || String(key).startsWith(RECORD_KEY_PREFIX),
+    merge: mergeCharacterActivity,
+    liveSafe: true,
+    label: 'Character activity',
 });
 
 /**

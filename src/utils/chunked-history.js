@@ -534,7 +534,10 @@ class ChunkedHistory {
 
         registerChunkedStore(storeName, prefix);
         this._registerSyncMerge();
-        if (this.liveSafe) onSyncPullApplied((written, deleted) => this._onPulled(written, deleted));
+        /** Stops listening for pulls; see `dispose` */
+        this._unsubscribePull = this.liveSafe
+            ? onSyncPullApplied((written, deleted) => this._onPulled(written, deleted))
+            : null;
     }
 
     /**
@@ -1916,9 +1919,11 @@ class ChunkedHistory {
             // Issued together rather than awaited one at a time: a year of
             // hourly records is hundreds of keys, and each serial await is a
             // full transaction round trip.
-            const deletions = recordKeysFor(keys, this.prefix, charId).map((key) =>
-                storage.delete(key, this.storeName)
-            );
+            const recordKeys = recordKeysFor(keys, this.prefix, charId);
+            // What the chunks hold right now, not what this store read earlier: a pull may have written chunks
+            // since, and a record deleted without a tombstone is brought back by the peer that still has it
+            entries = await this._entriesOnDisk(recordKeys, entries);
+            const deletions = recordKeys.map((key) => storage.delete(key, this.storeName));
             deletions.push(storage.delete(this.legacyKey(charId), this.storeName));
             // `storage.delete` resolves `false` for a delete that did not
             // happen — an aborted transaction, a lost connection, a restore in
@@ -1969,6 +1974,49 @@ class ChunkedHistory {
         if (Object.keys(stones).length > 0) await this._writeTombs(charId, stones);
 
         return true;
+    }
+
+    /**
+     * The entries held by some record keys, folded into those already known (a copy a pull advanced replaces the
+     * older one through `mergeCopies`), so a clear can tombstone what it actually deletes. A read that fails adds nothing: the clear then tells a peer only about what was loaded.
+     * @param {Array<string>} recordKeys - Record keys about to be deleted
+     * @param {Array<Object>} known - Entries already known
+     * @returns {Promise<Array<Object>>} The known entries plus any on disk that were not
+     * @private
+     */
+    async _entriesOnDisk(recordKeys, known) {
+        if (recordKeys.length === 0) return known;
+        try {
+            const buckets = await storage.getMany(recordKeys, this.storeName);
+            const byId = new Map();
+            const order = [];
+            const take = (entry) => {
+                const id = this._identity(entry);
+                if (id === undefined || id === null) return;
+                if (!byId.has(id)) {
+                    byId.set(id, entry);
+                    order.push(id);
+                    return;
+                }
+                // The same entry twice: a copy a pull advanced on disk since this store read it. The tombstone
+                // must cover the copy that is deleted, so the two are folded as any two copies are
+                if (this.mergeCopies) byId.set(id, this.mergeCopies(byId.get(id), entry));
+            };
+            for (const entry of known) take(entry);
+            for (const value of buckets?.values?.() || []) {
+                if (!Array.isArray(value)) continue;
+                for (const entry of value) take(entry);
+            }
+            // Entries with no usable identity stay as they were (the clear skips them)
+            const unnamed = known.filter((entry) => {
+                const id = this._identity(entry);
+                return id === undefined || id === null;
+            });
+            return [...order.map((id) => byId.get(id)), ...unnamed];
+        } catch (error) {
+            console.error(`[${this.label}] Reading the records to clear failed; they are not all named:`, error);
+            return known;
+        }
     }
 
     /**
@@ -2272,6 +2320,17 @@ class ChunkedHistory {
      */
     wasUnreadable(charId) {
         return this._unreadableFor === charId && !(this._loaded && this._charId === charId);
+    }
+
+    /**
+     * Stop listening for sync pulls and drop the in-memory copy, for a store made to read once and thrown away.
+     * A live-safe store otherwise stays subscribed (and re-reads on every pull) for as long as the page runs.
+     */
+    dispose() {
+        this._unsubscribePull?.();
+        this._unsubscribePull = null;
+        this._refreshListeners.clear();
+        this.forget();
     }
 
     /**

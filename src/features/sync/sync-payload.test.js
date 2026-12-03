@@ -423,7 +423,13 @@ describe('buildPayloadJSON', () => {
 
     test('never carries device-only data: action progress, the live combat run, the spawn census, panel positions', async () => {
         storeState.stores.actionProgress = { 603281: { actionId: 1, currentCount: 2, unitStartTime: 5 } };
-        storeState.stores.combatStats = { latestCombatRun_603281: { live: true }, combatHistory_603281: [1] };
+        storeState.stores.combatStats = {
+            latestCombatRun_603281: { live: true },
+            consumableTracker_603281: { actualConsumed: {} },
+            partyConsumableTrackers_603281: { Ann: {} },
+            partyConsumableSnapshots_603281: { Ann: {} },
+            combatHistory_603281: [1],
+        };
         storeState.stores.combatExport = { spawnCensus: { rows: [] }, combatExport_603281: { kept: true } };
         storeState.stores.settings = {
             panelGeometry: { a: 1 },
@@ -681,7 +687,13 @@ describe('applyPayload', () => {
             exportedAt: '2026-01-01T00:00:00.000Z',
             stores: {
                 actionProgress: { 603281: { actionId: 1, currentCount: 2, unitStartTime: 5 } },
-                combatStats: { latestCombatRun_603281: { live: true }, combatHistory_603281: [1] },
+                combatStats: {
+                    latestCombatRun_603281: { live: true },
+                    consumableTracker_603281: { actualConsumed: {} },
+                    partyConsumableTrackers_603281: { Ann: {} },
+                    partyConsumableSnapshots_603281: { Ann: {} },
+                    combatHistory_603281: [1],
+                },
                 combatExport: { spawnCensus: { rows: [] } },
                 settings: {
                     panelGeometry: { a: 1 },

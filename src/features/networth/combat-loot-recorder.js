@@ -62,7 +62,7 @@ import webSocketHook from '../../core/websocket.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { localDayId, dayStart } from './gold-sources.js';
-import { registerDayRowRetention, pruneDayRows } from './day-row-retention.js';
+import { registerDayRowRetention, pruneDayRows, foldPulledDays } from './day-row-retention.js';
 
 const STORE_NAME = 'networthHistory';
 const RECORD_PREFIX = 'combatLootRec';
@@ -316,8 +316,12 @@ class CombatLootRecorder {
             mergeCopies: mergeCombatLootDays,
             // The recorder's own pruning, applied to a folded chunk so a sync cannot hand back a pruned day
             pruneIncoming: pruneDayRows(RETENTION_DAYS),
+            // Rows are folded by the day merge wherever two copies meet, and every write goes through the folding
+            // chunk write, so a pull lands under the running page
+            liveSafe: true,
             label: 'CombatLoot',
         });
+        this._store.onRefreshed?.((charId, rows, removed) => this._adoptPulled(charId, rows, removed));
 
         /** The rows as they stand, which is the truth between debounced writes */
         this._rows = [];
@@ -333,6 +337,20 @@ class CombatLootRecorder {
         this._lastSave = 0;
         this._handlers = null;
         this.isActive = false;
+    }
+
+    /**
+     * Take in the days a sync pull brought for this character, which the store has already adopted. Folded
+     * into the rows as they stand now, so a fall recorded since the pull started is kept.
+     * @param {string} charId - Whose rows
+     * @param {Array<Object>} rows - Days the store did not hold, or held an older copy of
+     * @param {Array<Object>} [removed] - Days a deletion the pull brought took out
+     */
+    _adoptPulled(charId, rows, removed = []) {
+        // A load in flight reads the pulled rows itself
+        if (charId !== this._charId || this._loading) return;
+        const next = foldPulledDays(this._rows, rows, removed, mergeCombatLootDays);
+        if (next) this._rows = next;
     }
 
     /** @returns {string|null} Whose record, or null before login */

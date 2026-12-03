@@ -31,7 +31,7 @@ import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
 import { resolveBulk } from './alchemy-cost-record.js';
 import { runningAlchemyAction } from './alchemy-running-action.js';
-import { mergeReloadSplitSessions, expandKeptSessions } from './alchemy-session-merge.js';
+import { mergeReloadSplitSessions } from './alchemy-session-merge.js';
 import { captureResumePoint, findResumableSession, gapRows } from './alchemy-session-resume.js';
 import { ALCHEMY_TRACKER_VERSION } from './alchemy-tracker-version.js';
 import { ensureSessionsRepaired } from './transmute-session-repair.js';
@@ -823,20 +823,32 @@ class TransmuteHistoryTracker {
     }
 
     /**
-     * Persist a caller-supplied sessions array (used by viewer for single-row delete).
+     * Delete the named sessions (the viewer's single-row delete).
      *
-     * The caller was shown the MERGED view, so what it hands back is mapped onto
-     * the stored records first: deleting a merged row deletes every part behind
-     * it, and keeping one keeps them all. Writing the merged array straight to
-     * disk would collapse the parts into one record as a side effect of an
-     * unrelated delete.
+     * The caller was shown the MERGED view, so it names every stored part behind the row it deleted (its id and
+     * its `mergedFrom`). Only those ids are removed, from the list as it stands in the store right now, and only
+     * those are tombstoned: a session another device's pull brought in since the caller last looked is not in
+     * the caller's list and must not be read as a deletion. Deleting by ids rather than saving "what the caller
+     * wants kept" is what keeps that true.
      *
-     * @param {Array} sessions - The sessions the caller wants kept
+     * @param {Array<string>} ids - Ids of the stored sessions to delete
      */
-    async deleteSessions(sessions) {
+    async deleteSessions(ids) {
         try {
-            const stored = await this.loadStoredSessions();
-            await sessionStore.save(this.getCharacterScope(), expandKeptSessions(sessions, stored));
+            const doomed = new Set(ids || []);
+            if (doomed.size === 0) return;
+            const scope = this.getCharacterScope();
+            // Reads (and, for a first load, repairs) the history; the list to write is taken after it, with
+            // nothing awaited between that read and the save, so a pull landing during the repair is in it
+            await this.loadStoredSessions(scope);
+            const current = await sessionStore.load(scope);
+            const deleted = current.filter((session) => doomed.has(session?.id));
+            if (deleted.length === 0) return;
+            await sessionStore.save(
+                scope,
+                current.filter((session) => !doomed.has(session?.id)),
+                { deleted }
+            );
         } catch (error) {
             console.error('[TransmuteHistoryTracker] Failed to save sessions after delete:', error);
         }
@@ -846,7 +858,7 @@ class TransmuteHistoryTracker {
      * Persist a merged sessions array from a JSON backup import (see
      * `alchemy-session-import.js`). The caller has already computed the merge
      * against `loadStoredSessions()`'s result, so this writes the merged array
-     * whole, the same way `deleteSessions` writes its expanded kept array.
+     * whole, the same way a delete writes its kept list.
      *
      * @param {Array} sessions - The merged sessions to store
      * @returns {Promise<boolean>} Whether the write landed

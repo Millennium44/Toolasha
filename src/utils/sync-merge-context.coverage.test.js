@@ -228,6 +228,19 @@ const FIXTURES = {
         listing(190000000 + n, t)
     ),
 
+    'Character activity': {
+        store: 'characterActivityStatus',
+        key: `character_${CHAR}`,
+        a: { version: 1, characterId: CHAR, observedAt: EARLIER, actions: [] },
+        b: { version: 1, characterId: CHAR, observedAt: LATER, actions: [] },
+    },
+    'Notice log': {
+        store: 'settings',
+        key: `noticeLog_${CHAR}`,
+        a: { entries: [{ at: EARLIER, key: 'buff_ended', text: 'Tea ended' }], seenAt: EARLIER },
+        b: { entries: [{ at: LATER, key: 'task_done', text: 'Task done' }], seenAt: LATER },
+    },
+
     'Queue snapshots': {
         store: 'queueSnapshots',
         key: `queueSnapshot_${CHAR}`,
