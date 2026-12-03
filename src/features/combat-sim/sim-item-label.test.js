@@ -85,79 +85,74 @@ describe('upgrade descriptions', () => {
         expect(candidate).toEqual(original);
     });
 
-    test('a row widened across loadouts lists one set per line with an icon beside every piece', () => {
-        // The shape widenReplacedDescription leaves: the first loadout's pieces in removedItems, every
-        // loadout's in replacedHrids and replacedSets, and a description joining the sets by " / "
+    test('a row widened across loadouts draws one line per slot, each replaced piece with its icon', () => {
+        // The shape widenReplacedDescription leaves: per slot, the new piece and every piece taken off there
         const host = render(
-            simCandidateLabelHtml(
-                {
-                    replacedSets: [
-                        'Tunic +7 + Plate Legs ★ +10',
-                        'Robe Top +7 + Plate Legs ★ +10',
-                        'Robe Top +7 + Robe Bottoms +7',
-                    ],
-                    type: 'cross_slot',
-                    labArmor: true,
-                    currentHrid: '/items/robe_top',
-                    upgradeHrid: '/items/plate_body',
-                    removedItems: [
-                        { hrid: '/items/robe_top', enhancementLevel: 7 },
-                        { hrid: '/items/robe_bottoms', enhancementLevel: 7 },
-                    ],
-                    replacedHrids: [
-                        '/items/tunic',
-                        '/items/plate_legs_refined',
-                        '/items/robe_top',
-                        '/items/robe_bottoms',
-                    ],
-                    addedSlots: {
-                        '/equipment_types/body': { hrid: '/items/plate_body', enhancementLevel: 7 },
-                        '/equipment_types/legs': { hrid: '/items/plate_legs', enhancementLevel: 7 },
+            simCandidateLabelHtml({
+                type: 'cross_slot',
+                labArmor: true,
+                upgradeHrid: '/items/fire_top',
+                description: 'Tunic +7 + Legs ★ +10 / Robe Top +7 + Robe Bottoms +7 → Fire Top +7 + Fire Bottoms +7',
+                replacedSlots: [
+                    {
+                        slot: '/equipment_types/body',
+                        to: { hrid: '/items/fire_top', label: 'Fire Top +7' },
+                        from: [
+                            { hrid: '/items/tunic', label: 'Tunic +7' },
+                            { hrid: '/items/robe_top', label: 'Robe Top +7' },
+                        ],
                     },
-                    description:
-                        'Tunic +7 + Plate Legs ★ +10 / Robe Top +7 + Plate Legs ★ +10 / Robe Top +7 + Robe Bottoms +7' +
-                        ' → Plate Body +7 + Plate Legs +7',
-                },
-                {
-                    '/items/tunic': { name: 'Tunic' },
-                    '/items/plate_legs_refined': { name: 'Plate Legs ★' },
-                    '/items/plate_legs': { name: 'Plate Legs' },
-                    '/items/plate_body': { name: 'Plate Body' },
-                    '/items/robe_top': { name: 'Robe Top' },
-                    '/items/robe_bottoms': { name: 'Robe Bottoms' },
-                }
-            )
+                    {
+                        slot: '/equipment_types/legs',
+                        to: { hrid: '/items/fire_bottoms', label: 'Fire Bottoms +7' },
+                        from: [
+                            { hrid: '/items/legs_refined', label: 'Legs ★ +10' },
+                            { hrid: null, label: 'nothing' },
+                        ],
+                    },
+                    {
+                        slot: '/equipment_types/off_hand',
+                        to: null,
+                        from: [{ hrid: '/items/shield', label: 'Shield +3' }],
+                    },
+                ],
+            })
         );
         expect(ids(host)).toEqual([
-            '/items/plate_body',
-            '/items/plate_legs',
+            '/items/fire_top',
             '/items/tunic',
-            '/items/plate_legs_refined',
             '/items/robe_top',
-            '/items/plate_legs_refined',
-            '/items/robe_top',
-            '/items/robe_bottoms',
+            '/items/fire_bottoms',
+            '/items/legs_refined',
+            '/items/shield',
         ]);
-        const block = host.querySelector('[data-sim-replaced-sets]');
-        expect(host.textContent.startsWith('Plate Body +7 + Plate Legs +7')).toBe(true);
-        expect([...block.children].map((line) => line.textContent)).toEqual([
-            '· Tunic +7 + Plate Legs ★ +10',
-            '· Robe Top +7 + Plate Legs ★ +10',
-            '· Robe Top +7 + Robe Bottoms +7',
+        const cells = [...host.querySelector('[data-sim-replaced-slots]').children].map((cell) => cell.textContent);
+        expect(cells).toEqual([
+            'Fire Top +7',
+            '←',
+            'Tunic +7or Robe Top +7',
+            'Fire Bottoms +7',
+            '←',
+            'Legs ★ +10or nothing',
+            'emptied',
+            '←',
+            'Shield +3',
         ]);
         expect(host.textContent).not.toContain(' / ');
     });
 
-    test('a set name never becomes markup', () => {
+    test('a replaced piece name never becomes markup', () => {
         const host = render(
             simCandidateLabelHtml({
-                upgradeHrid: '/items/sword',
-                replacedSets: ['<img src=x onerror=alert(1)>', 'Shield'],
-                description: '<img src=x onerror=alert(1)> / Shield → Sword',
+                description: 'x / y → z',
+                replacedSlots: [
+                    { slot: 's', to: { hrid: null, label: '<b>z</b>' }, from: [{ hrid: null, label: '<img src=x>' }] },
+                ],
             })
         );
         expect(host.querySelector('img')).toBeNull();
-        expect(host.querySelector('[data-sim-replaced-sets]').textContent).toContain('<img src=x');
+        expect(host.querySelector('b')).toBeNull();
+        expect(host.textContent).toContain('<img src=x>');
     });
 
     test('same-named items on opposite sides retain their identities', () => {
