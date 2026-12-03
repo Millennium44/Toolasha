@@ -149,6 +149,20 @@ export function sampleFromRoster(guildId, guildCharacterMap, sharableMap) {
 let skewMs = 0;
 /** guildId → {bucket, seen}: the last sample this tab wrote, so a message burst does not re-read storage */
 const lastWritten = new Map();
+/** Told a guild id each time a check's write commits, so a drawn tally can re-read the record */
+const writeListeners = new Set();
+
+/**
+ * Subscribe to committed checks. The write is debounced by storage, so a tally drawn when the roster arrived read
+ * the record before it.
+ * @param {(guildId: string) => void} listener - Called after a check's write committed
+ * @returns {() => void} Unsubscribe
+ */
+export function onIdleWeekWritten(listener) {
+    writeListeners.add(listener);
+    return () => writeListeners.delete(listener);
+}
+
 /** One save chain per key, so read-fold-writes never interleave */
 const saveChains = new Map();
 
@@ -202,7 +216,12 @@ export async function recordIdleCheck({ guildId, guildCharacterMap, sharableMap,
         const id = String(guildId);
         const last = lastWritten.get(id);
         if (last && last.bucket === bucket && last.seen >= sample.s.length) return false;
-        lastWritten.set(id, { bucket, seen: sample.s.length });
+        const marker = { bucket, seen: sample.s.length };
+        lastWritten.set(id, marker);
+        // Only this write's own marker is cleared when it fails: a newer sample may have set its own since
+        const forget = () => {
+            if (lastWritten.get(id) === marker) lastWritten.delete(id);
+        };
 
         const key = idleWeekKey(id);
         const incoming = { v: 1, buckets: { [bucket]: sample } };
@@ -210,17 +229,27 @@ export async function recordIdleCheck({ guildId, guildCharacterMap, sharableMap,
             const probe = await storage.tryGet(key, STORE_NAME);
             if (probe === null) {
                 // Not readable: not written blind, and the next message tries again
-                lastWritten.delete(id);
+                forget();
                 return false;
             }
             const stored = probe.found ? probe.value : null;
-            return await storage.set(key, mergeIdleWeeks(stored, incoming), STORE_NAME, false, {
-                fold: (current, held) => mergeIdleWeeks(current, held),
-            });
+            try {
+                const saved = await storage.set(key, mergeIdleWeeks(stored, incoming), STORE_NAME, false, {
+                    fold: (current, held) => mergeIdleWeeks(current, held),
+                });
+                // A write that did not commit (a restore cancelled it) leaves the bucket unrecorded
+                if (saved === false) forget();
+                return saved;
+            } catch (error) {
+                forget();
+                throw error;
+            }
         };
         const chain = (saveChains.get(key) || Promise.resolve()).then(run, run);
         saveChains.set(key, chain);
-        return (await chain) !== false;
+        const committed = (await chain) !== false;
+        if (committed) for (const listener of [...writeListeners]) listener(id);
+        return committed;
     } catch (error) {
         console.error('[GuildIdleWeek] Recording a check failed:', error);
         return false;

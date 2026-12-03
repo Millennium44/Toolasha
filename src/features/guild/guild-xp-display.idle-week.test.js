@@ -62,7 +62,7 @@ vi.mock('./guild-xp-tracker.js', () => ({
 const MIN = 60 * 1000;
 const MONDAY = Date.UTC(2026, 10, 30);
 const { default: displayModule } = await import('./guild-xp-display.js');
-const { idleWeekKey, bucketOf, mergeIdleWeeks, noteServerTime, resetIdleWeekState } =
+const { idleWeekKey, bucketOf, mergeIdleWeeks, noteServerTime, resetIdleWeekState, recordIdleCheck } =
     await import('./guild-idle-week.js');
 
 const grid = () => {
@@ -125,6 +125,21 @@ describe('the This week line', () => {
         seed({ [bucketOf(MONDAY + 10 * MIN)]: { s: ['1'], i: ['1'] } });
         const line = await draw(grid());
         expect(line.textContent).toContain('This week (1 check)');
+    });
+
+    test('a check committed after the draw redraws the block (the write is debounced)', async () => {
+        const el = grid();
+        el.className = 'GuildPanel_dataGrid__x';
+        const line = await draw(el);
+        expect(line.textContent).toBe('This week: no idle checks yet.');
+        await recordIdleCheck({
+            guildId: 'g1',
+            guildCharacterMap: { 1: { guildID: 'g1' }, 2: { guildID: 'g1' } },
+            sharableMap: { 1: { name: 'Ada', actionType: '' }, 2: { name: 'Bo', actionType: 'combat' } },
+        });
+        await vi.waitFor(() =>
+            expect(el.querySelector('[data-idle-week]').textContent).toContain('Ada: idle in 1 of 1')
+        );
     });
 
     test('no checks this week says so in one line', async () => {

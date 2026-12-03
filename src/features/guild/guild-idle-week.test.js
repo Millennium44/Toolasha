@@ -9,7 +9,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ store: new Map(), unreadable: false, settings: {} }));
+const db = vi.hoisted(() => ({ store: new Map(), unreadable: false, settings: {}, failSets: 0 }));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -21,6 +21,10 @@ vi.mock('../../core/storage.js', () => ({
         },
         get: async (key, _s, fallback = null) => (db.store.has(key) ? structuredClone(db.store.get(key)) : fallback),
         set: async (key, value, _s, _i, options) => {
+            if (db.failSets > 0) {
+                db.failSets -= 1;
+                return false;
+            }
             const stored = db.store.has(key) ? structuredClone(db.store.get(key)) : undefined;
             db.store.set(key, structuredClone(options?.fold ? (options.fold(stored, value) ?? value) : value));
             return true;
@@ -75,6 +79,7 @@ const stored = (guildId) => db.store.get(idleWeekKey(guildId));
 beforeEach(() => {
     db.store.clear();
     db.unreadable = false;
+    db.failSets = 0;
     db.settings = {};
     resetIdleWeekState();
     vi.useFakeTimers();
@@ -157,6 +162,24 @@ describe('recording', () => {
         db.settings = { guildIdleDisplay: false };
         expect(await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '' }) })).toBe(false);
         expect(db.store.size).toBe(0);
+    });
+
+    test('a write that does not commit leaves the bucket unrecorded, so the next arrival tries again', async () => {
+        const m = maps('g1', { 1: '', 2: 'combat' });
+        db.failSets = 1;
+        expect(await recordIdleCheck({ guildId: 'g1', ...m })).toBe(false);
+        expect(stored('g1')).toBeUndefined();
+        expect(await recordIdleCheck({ guildId: 'g1', ...m })).toBe(true);
+        expect(stored('g1').buckets[bucketOf(Date.now())].s).toEqual(['1', '2']);
+    });
+
+    test('a failed write does not clear a newer sample’s marker', async () => {
+        db.failSets = 1;
+        const first = recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '' }) });
+        const second = recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '', 2: '', 3: '' }) });
+        expect(await first).toBe(false);
+        expect(await second).toBe(true);
+        expect(await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '', 2: '', 3: '' }) })).toBe(false);
     });
 
     test('an unreadable store is not written blind, and the next message tries again', async () => {

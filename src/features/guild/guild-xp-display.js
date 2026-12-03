@@ -10,7 +10,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { markAsProfileLink } from '../chat/chat-profile-link.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
-import { idleWeekEnabled, nowMs, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
+import { idleWeekEnabled, nowMs, onIdleWeekWritten, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
 import { findTrialsRoot, isTrialsSetupTab } from './guild-trials-scrape.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
@@ -224,6 +224,16 @@ class GuildXPDisplay {
             this._renderOverview(el)
         );
         this.unregisterObservers.push(unregOverview);
+
+        // The tally is saved after the roster arrives (storage debounces the write), so a block drawn on that
+        // message read the record before it; draw it again once the write commits
+        this.unregisterObservers.push(
+            onIdleWeekWritten((guildId) => {
+                if (String(guildXPTracker.getOwnGuildID()) !== String(guildId)) return;
+                const grid = document.querySelector('[class*="GuildPanel_dataGrid"]');
+                if (grid?.querySelector('[data-idle-week]')) void this._fillIdleWeek(grid);
+            })
+        );
 
         const unregMembers = domObserver.onClass('GuildXPDisplay-Members', 'GuildPanel_membersTable', (el) =>
             this._renderMembers(el)
