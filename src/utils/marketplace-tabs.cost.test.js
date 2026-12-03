@@ -1,0 +1,136 @@
+/** @vitest-environment happy-dom */
+/**
+ * The Missing line on a material tab carries what buying the missing amount costs.
+ * Real market-data runs; only the book, settings and character are controlled.
+ */
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const world = vi.hoisted(() => ({
+    gameMode: 'standard',
+    mode: 'hybrid',
+    books: {},
+    estimated: false,
+}));
+
+vi.mock('../api/marketplace.js', () => ({
+    default: {
+        getPrice: (hrid, level = 0) => world.books[`${hrid}@${level}`] ?? null,
+        getDataAge: () => 0,
+    },
+}));
+vi.mock('../core/config.js', () => ({
+    default: { getSettingValue: (key, fallback) => (key === 'profitCalc_pricingMode' ? world.mode : fallback) },
+}));
+vi.mock('../features/settings/custom-price-overrides.js', () => ({
+    getCustomPriceVersion: () => 0,
+    getCustomPrice: () => null,
+}));
+vi.mock('../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterGameMode: () => world.gameMode,
+        getSkills: () => [],
+        getItemDetails: () => ({ name: 'x', isTradable: true }),
+        getInventory: () => [],
+        on: () => {},
+    },
+}));
+vi.mock('./market-values.js', () => ({
+    refreshMarketValues: () => {},
+    nextPriceUp: (p) => p + 1,
+    nextPriceDown: (p) => p - 1,
+    clampToBand: (p) => p,
+    reconcileBook: (ask, bid) => ({
+        ask,
+        bid,
+        askSource: typeof ask === 'number' ? (world.estimated ? 'value' : 'book') : null,
+        bidSource: typeof bid === 'number' ? 'book' : null,
+    }),
+}));
+
+import { createMaterialTab, updateTabBadge, missingCostSuffix } from './marketplace-tabs.js';
+
+const SHARD = '/items/pirate_refinement_shard';
+const LEGS = '/items/anchorbound_plate_legs';
+
+function reference() {
+    const tab = document.createElement('div');
+    const badge = document.createElement('span');
+    badge.className = 'TabsComponent_badge__x';
+    tab.appendChild(badge);
+    return tab;
+}
+const line = (tab) => tab.querySelector('[class*="TabsComponent_badge"]').textContent.replace(/\s+/g, ' ').trim();
+const mat = (over = {}) => ({
+    itemHrid: SHARD,
+    itemName: 'pirate refinement shard',
+    missing: 89,
+    required: 100,
+    isTradeable: true,
+    ...over,
+});
+
+beforeEach(() => {
+    world.gameMode = 'standard';
+    world.mode = 'hybrid';
+    world.estimated = false;
+    world.books = { [`${SHARD}@0`]: { ask: 15000, bid: 12000 } };
+});
+
+describe('missing tab cost', () => {
+    test('a priced Missing line shows count x buy price', () => {
+        const tab = createMaterialTab(mat(), reference(), null);
+        expect(line(tab)).toContain('Missing: 89 · 1.3M');
+    });
+
+    test('updateTabBadge draws the same cost', () => {
+        const tab = createMaterialTab(mat({ missing: 1 }), reference(), null);
+        updateTabBadge(tab, mat());
+        expect(line(tab)).toContain('Missing: 89 · 1.3M');
+    });
+
+    test('an unpriced item shows no cost, never 0', () => {
+        world.books = {};
+        const tab = createMaterialTab(mat(), reference(), null);
+        expect(line(tab)).toContain('Missing: 89');
+        expect(line(tab)).not.toContain('·');
+    });
+
+    test('a zero price is not shown', () => {
+        world.books = { [`${SHARD}@0`]: { ask: 0, bid: 0 } };
+        expect(missingCostSuffix(mat())).toBe('');
+    });
+
+    test('Sufficient and Not Tradeable lines carry no cost', () => {
+        expect(line(createMaterialTab(mat({ missing: 0 }), reference(), null))).not.toContain('·');
+        expect(line(createMaterialTab(mat({ isTradeable: false }), reference(), null))).not.toContain('·');
+    });
+
+    test('Iron Cow shows no cost', () => {
+        world.gameMode = 'ironcow';
+        expect(line(createMaterialTab(mat(), reference(), null))).not.toContain('·');
+        world.gameMode = 'legacy_ironcow';
+        expect(missingCostSuffix(mat())).toBe('');
+    });
+
+    test('an enhanced line is priced at its own level', () => {
+        world.books[`${LEGS}@0`] = { ask: 1000, bid: 900 };
+        world.books[`${LEGS}@10`] = { ask: 5000000, bid: 4000000 };
+        const m = mat({ itemHrid: LEGS, itemName: 'anchorbound plate legs', missing: 2, enhancementLevel: 10 });
+        expect(missingCostSuffix(m)).toBe(' · 10.0M');
+        expect(missingCostSuffix({ ...m, enhancementLevel: 0 })).toBe(' · 2.0K');
+    });
+
+    test('the pricing mode changes the figure', () => {
+        world.mode = 'hybrid';
+        expect(missingCostSuffix(mat({ missing: 100 }))).toBe(' · 1.5M');
+        world.mode = 'patientBuy';
+        const patient = missingCostSuffix(mat({ missing: 100 }));
+        expect(patient).not.toBe(' · 1.5M');
+        expect(patient).toMatch(/^ · 1\.2M$/);
+    });
+
+    test('a value-map estimate is marked', () => {
+        world.estimated = true;
+        expect(missingCostSuffix(mat({ missing: 100 }))).toBe(' · ~1.5M');
+    });
+});
