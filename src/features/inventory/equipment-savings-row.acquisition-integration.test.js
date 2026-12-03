@@ -1005,12 +1005,31 @@ describe('the advisor ranks a supported row on the shared route', () => {
                 kind: 'craft',
                 actionHrid: '/actions/refine',
                 upgradeItemLevel: 13,
+                upgradeBaseAcquisition: {
+                    kind: 'owned',
+                    itemHrid: BASE,
+                    startLevel: 13,
+                    targetLevel: 13,
+                    sourceLocation: '/item_locations/inventory',
+                },
                 bill: [{ itemHrid: SHARD, enhancementLevel: 0, count: 20 }],
                 target: { itemHrid: TARGET, level: 13 },
             });
-            expect(detail.sharedRoute.shop.upgradeBaseAcquisition).toBeUndefined();
             // The cost is the shards plus the sale the held copy gives up, as the route priced it
             expect(cost).toBe(20 * M + 10 * M * 0.96);
+        });
+
+        test('a spare copy gone since the advice reads as the route out of date, never a base to buy', () => {
+            holdAtLevel();
+            const { detail } = priced();
+            const shop = detail.sharedRoute.shop;
+            // Sold (or used, or reserved) after the analysis
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== BASE);
+            const base = calculateMaterialRequirements('/actions/refine', 1, false, {
+                upgradeItemLevel: shop.upgradeItemLevel,
+                upgradeBaseAcquisition: shop.upgradeBaseAcquisition,
+            }).find((line) => line.itemHrid === BASE);
+            expect(base.acquisitionUnavailable).toBe(true);
         });
 
         test('the spare copy is not spent twice: the bill never buys the base', () => {

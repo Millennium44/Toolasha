@@ -5296,16 +5296,17 @@ function sharedRouteShopping(compared, context) {
                 kind: 'craft',
                 actionHrid: recipe.actionHrid,
                 upgradeItemLevel: ownedCopy ? needsLevel : craft.upgradeBaseLevel || 0,
-                // A worn base the row replaces is not in the bag the count reads: name where it is held, so the
-                // count takes it as the base instead of asking to buy one
-                ...(ownedCopy?.taken
+                // The route spends a held copy as its base: say so, and where it is held (a worn base the row
+                // replaces is not in the bag), so the count takes it as the base, and a copy gone since (sold,
+                // used, reserved) reads as the route being out of date instead of a base to buy
+                ...(ownedCopy
                     ? {
                           upgradeBaseAcquisition: {
                               kind: 'owned',
                               itemHrid: recipe.upgradeItemHrid,
                               startLevel: needsLevel,
                               targetLevel: needsLevel,
-                              sourceLocation: ownedCopy.location,
+                              sourceLocation: ownedCopy.location || '/item_locations/inventory',
                           },
                       }
                     : {}),
