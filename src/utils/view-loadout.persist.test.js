@@ -578,6 +578,22 @@ describe('a cleared loadout stays cleared across tabs (#1223)', () => {
         expect(stored().removed).toEqual({ 100: { 7: NOW } });
     });
 
+    test('a reload skips an entry older than its marker, and keeps one captured at the marker’s time', async () => {
+        disk.values.set(KEY, {
+            version: 1,
+            owners: {
+                100: [savedEntry(100, 7, 'Ally', NOW - 2 * HOUR), savedEntry(100, 8, 'Buddy', NOW - 2 * HOUR)],
+            },
+            removed: { 100: { 7: NOW - HOUR, 8: NOW - 2 * HOUR } },
+        });
+        expect(await mod.restorePartyLoadouts()).toBe(1);
+        expect(mod.getLoadout(7, 'party')).toBeNull();
+        expect(mod.getLoadout(8, 'party')).not.toBeNull();
+
+        await capture(mod, 9, 'Other');
+        expect(memberIds('100')).toEqual(['8', '9']);
+    });
+
     test('a removal with nothing saved records only the marker', async () => {
         await capture(mod, 7, 'Ally', { reply: reply(7, 'Ally', { hasLoadout: false }) });
         expect(stored()).toEqual({ version: 1, owners: {}, removed: { 100: { 7: NOW } } });
