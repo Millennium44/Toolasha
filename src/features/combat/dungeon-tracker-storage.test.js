@@ -75,6 +75,11 @@ vi.mock('../../core/storage.js', () => ({
             game.saved[storeName] = { ...stored, ...structuredClone(entries) };
             return { values: game.saved[storeName], written };
         },
+        get: async (key, storeName, defaultValue) => game.saved[storeName]?.[key] ?? defaultValue,
+        set: async (key, value, storeName) => {
+            (game.saved[storeName] ||= {})[key] = value;
+            return true;
+        },
         getJSON: async (key, storeName, defaultValue) => game.saved[storeName]?.[key] ?? defaultValue,
         setJSON: async (key, value, storeName, immediate = false) => {
             game.writes.push([key, immediate]);
@@ -105,6 +110,8 @@ const {
     mergeRunHistories,
     mergeClearEpochs,
     resetEpochClamps,
+    loadEpochClamps,
+    EPOCH_CLAMP_KEY,
     mergeDeletedRuns,
     pruneTombstones,
     toTombstoneMap,
@@ -2298,6 +2305,30 @@ describe('a far-future clear epoch from an older build keeps one clamped value (
         // And once the raw epoch's own time has come it is still the instant it was first clamped to
         vi.setSystemTime(far + 1000);
         expect(mergeClearEpochs(first, far)).toBe(first);
+    });
+
+    test('a fold before the stored clamps are read neither makes nor overwrites one', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const far = T + 2 * HOUR;
+        // A reload: E was clamped to T on an earlier page and that is on disk; this page has read nothing yet
+        game.saved.settings = { [EPOCH_CLAMP_KEY]: { [far]: T } };
+        resetEpochClamps({ loaded: false });
+        const run = { id: 'r', timestamp: new Date(T + 30 * 60 * 1000).toISOString() };
+
+        vi.setSystemTime(T + HOUR);
+        const early = mergeClearEpochs(0, far);
+        expect(early).toBe(0);
+        expect(applyClearEpoch([run], early)).toHaveLength(1);
+        await Promise.resolve();
+        expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+
+        await loadEpochClamps();
+        expect(mergeClearEpochs(0, far)).toBe(T);
+        expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
     });
 
     test('before the server clock is known nothing is lowered, even for a slow local clock', () => {

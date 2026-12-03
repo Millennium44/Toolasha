@@ -615,28 +615,42 @@ export const EPOCH_CLAMP_CAP = 8;
 /** Raw far-future epoch to the instant it was first clamped to */
 const epochClamps = new Map();
 
+/** Whether the remembered clamps have been read (or could not be); until then no clamp is made or kept */
+let clampsLoaded = false;
+let clampsLoading = null;
+
 /**
- * Load the remembered clamps from this device, once per page, before any fold reads them. Best effort: an
- * unreadable store leaves the map to what this page has seen.
+ * Load the remembered clamps from this device, once per page. Started at module load so a sync pull right
+ * after a reload does not fold before it lands; what is stored wins over anything held in memory.
  * @returns {Promise<void>}
  */
-export async function loadEpochClamps() {
-    try {
-        const stored = await storage.get(EPOCH_CLAMP_KEY, 'settings', null);
-        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return;
-        for (const [raw, clamped] of Object.entries(stored)) {
-            if (!epochClamps.has(Number(raw)) && Number(clamped) > 0) epochClamps.set(Number(raw), Number(clamped));
+export function loadEpochClamps() {
+    if (clampsLoading) return clampsLoading;
+    clampsLoading = (async () => {
+        try {
+            const stored = await storage.get(EPOCH_CLAMP_KEY, 'settings', null);
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                for (const [raw, clamped] of Object.entries(stored)) {
+                    if (Number(clamped) > 0) epochClamps.set(Number(raw), Number(clamped));
+                }
+            }
+        } catch (error) {
+            console.warn('[DungeonTrackerStorage] Could not read the remembered epoch clamps:', error);
+        } finally {
+            clampsLoaded = true;
         }
-    } catch (error) {
-        console.warn('[DungeonTrackerStorage] Could not read the remembered epoch clamps:', error);
-    }
+    })();
+    return clampsLoading;
 }
 
 /**
- * Forget the in-memory clamps (tests).
+ * Forget the in-memory clamps (tests); `loaded: false` puts them in the state before the stored ones are read.
+ * @param {{loaded?: boolean}} [options]
  */
-export function resetEpochClamps() {
+export function resetEpochClamps({ loaded = true } = {}) {
     epochClamps.clear();
+    clampsLoaded = loaded;
+    clampsLoading = loaded ? Promise.resolve() : null;
 }
 
 /**
@@ -669,6 +683,9 @@ function clampEpoch(value, now) {
     if (seen !== undefined) return seen;
     // Until the server's time is known the clock cannot be told from the stamp, so nothing is lowered
     if (clockOffsetMs() === null || epoch <= now + BASELINE_FUTURE_TOLERANCE_MS) return epoch;
+    // A clamp made before the stored ones are read could differ from the one already kept (and overwrite it):
+    // this fold leaves the epoch out, and the next one, after the load, takes it
+    if (!clampsLoaded) return 0;
     rememberClamp(epoch, now);
     return now;
 }
@@ -2204,6 +2221,8 @@ class DungeonTrackerStorage {
 }
 
 const dungeonTrackerStorage = new DungeonTrackerStorage();
+// Read the remembered epoch clamps now, not at the first history read: a pull can fold before that
+loadEpochClamps();
 
 /**
  * The clear epoch a sync fold applies: this session's, or the download's when
