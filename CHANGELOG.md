@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Lab sim upgrades use gear you already own
+
+The Lab sim's upgrade rows now offer a refined ★ piece you hold (at its own level) beside the plain one, and price any piece you already own at nothing, "your X (owned)", instead of as a purchase. A plan never counts one copy as both sold and kept.
+
+### Lab sim tries other weapons of the same style
+
+Upgrade rows now also try other weapons of your weapon's damage style at your tier or higher that you can equip, such as Cursed Bow for a Sundering Crossbow, marked "sidegrade" when the tier is the same. A worn Griffin Bulwark is offered the Spiked Bulwark as a saving.
+
 ### Expired reservations and listing deletions stop asking for a reload
 
 Inventory reservations and market listing deletions that had expired on this device no longer come back from your own sync backup, so a sync pull with one device stops combining them and asking you to reload every cycle.
