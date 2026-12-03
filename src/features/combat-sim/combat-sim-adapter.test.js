@@ -1079,6 +1079,35 @@ describe('a gearless player with any raised combat level is not treated as blank
         expect(withInt.players[0].intelligenceUnknown).toBeUndefined();
     });
 
+    test('every combat level an import leaves out is listed as unknown, so no level gate reads its stand-in 1', () => {
+        const partial = parseShykaiImport(
+            JSON.stringify({ player: { attackLevel: 1, meleeLevel: 90, rangedLevel: 95, equipment: [] } })
+        );
+        expect(partial.players[0].rangedLevel).toBe(95);
+        expect(partial.players[0].defenseLevel).toBe(1);
+        expect(partial.players[0].unknownLevels).toEqual([
+            'staminaLevel',
+            'intelligenceLevel',
+            'defenseLevel',
+            'magicLevel',
+        ]);
+        const full = parseShykaiImport(
+            JSON.stringify({
+                player: {
+                    staminaLevel: 90,
+                    intelligenceLevel: 90,
+                    attackLevel: 90,
+                    meleeLevel: 90,
+                    defenseLevel: 90,
+                    rangedLevel: 90,
+                    magicLevel: 90,
+                    equipment: [],
+                },
+            })
+        );
+        expect(full.players[0].unknownLevels).toBeUndefined();
+    });
+
     test('a genuinely blank player (every level at 1, no equipment) is still dropped', () => {
         const payload = JSON.stringify({ player: { attackLevel: 1, staminaLevel: 1, equipment: [] } });
 

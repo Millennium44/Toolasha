@@ -64,6 +64,19 @@ const itemDetailMap = () => ({
     [ANCHOR_LEGS]: gear('Anchorbound Plate Legs', LEGS, { armor: 40 }),
     '/items/sundering_crossbow': gear('Sundering Crossbow', MAIN, { rangedDamage: 0.4 }),
     '/items/cursed_bow': gear('Cursed Bow', '/equipment_types/two_hand', { rangedDamage: 0.6 }),
+    // As the test server's game data has them: a bulwark carries no smash damage, only defensive damage
+    '/items/griffin_bulwark': gear('Griffin Bulwark', '/equipment_types/two_hand', {
+        attackInterval: 3600000000,
+        defensiveDamage: 1.1,
+    }),
+    '/items/spiked_bulwark': {
+        ...gear('Spiked Bulwark', '/equipment_types/two_hand', { attackInterval: 3600000000, defensiveDamage: 0.88 }),
+        itemLevel: 85,
+    },
+    '/items/holy_bulwark': {
+        ...gear('Holy Bulwark', '/equipment_types/two_hand', { attackInterval: 3600000000, defensiveDamage: 0.6 }),
+        itemLevel: 70,
+    },
     // The game leaves `isTradable` off untradable gear; both shapes are covered
     [ANCHOR_LEGS_R]: {
         ...gear('Anchorbound Plate Legs ★', LEGS, { armor: 55 }),
@@ -409,5 +422,24 @@ describe('a piece one row sells and another row wears for free (Keep gear off)',
         });
         expect(plan.picks).toEqual([]);
         expect(plan.blocked.map((b) => b.reason).join(' ')).toContain('sells a copy you hold that the other uses');
+    });
+});
+
+describe('one weapon that is a step up for one loadout and a saving for another', () => {
+    test('pools into two rows, each labeled for and reaching its own loadouts', async () => {
+        const tank = (name, hrid) => {
+            const f = fight(name, worn(ROBE_TOP, 7), worn(ROBE_BOTTOMS, 7));
+            delete f.dto.equipment[MAIN];
+            f.dto.equipment['/equipment_types/two_hand'] = worn(hrid, 10);
+            return f;
+        };
+        const raw = await run([tank('holy', '/items/holy_bulwark'), tank('griffin', '/items/griffin_bulwark')]);
+        const spiked = raw.results.filter((row) => row.candidate.upgradeHrid === '/items/spiked_bulwark');
+        expect(spiked).toHaveLength(2);
+        const saving = spiked.find((row) => row.candidate.saving);
+        const step = spiked.find((row) => !row.candidate.saving);
+        expect(saving.fights.map((f) => f.applied)).toEqual([false, true]);
+        expect(step.fights.map((f) => f.applied)).toEqual([true, false]);
+        expect(step.candidate.sidegrade).toBeUndefined();
     });
 });

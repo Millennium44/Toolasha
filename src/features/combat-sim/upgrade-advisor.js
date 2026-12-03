@@ -115,6 +115,18 @@ const TWO_HAND_SLOT = '/equipment_types/two_hand';
  */
 export const WEAPON_SAVING_SWAPS = new Map([['/items/griffin_bulwark', '/items/spiked_bulwark']]);
 
+const SIDEGRADE_CAVEAT = 'Another weapon line at the same tier, not a step up: the sim decides whether it helps.';
+const SAVING_CAVEAT = 'A lower tier, offered for what it saves: the Cost nets the resale of the piece it replaces.';
+
+/**
+ * The fields that mark a weapon row as a same-tier sidegrade, none when it is a step up.
+ * @param {boolean} sameTier - Whether the new weapon's item level equals the worn one's
+ * @returns {Object}
+ */
+function sidegradeFields(sameTier) {
+    return sameTier ? { sidegrade: true, caveat: SIDEGRADE_CAVEAT } : {};
+}
+
 /**
  * Whether the character meets an item's level requirements, read off the DTO's combat levels
  * (`/skills/ranged` → `rangedLevel`). A level the DTO does not carry is not held against the item.
@@ -128,10 +140,26 @@ export function meetsLevelRequirements(itemDetail, playerDTO) {
             .split('/')
             .pop();
         if (!skill) continue;
+        // A level the adapter filled in for want of a real one (`unknownLevels`) is not held against the item
+        if (playerDTO?.unknownLevels?.includes?.(`${skill}Level`)) continue;
         const level = Number(playerDTO?.[`${skill}Level`]);
         if (Number.isFinite(level) && level < (requirement.level || 0)) return false;
     }
     return true;
+}
+
+/**
+ * The style group a weapon belongs to for weapon-for-weapon swaps: its damage style, except that a bulwark is a
+ * group of its own. A bulwark carries only defensive damage in the game data (no smash), and a bulwark build is
+ * not a mace build, so the two never stand in for each other. Matched on the name, as the build guide
+ * (`detectArchetype`) and the combat engine (`combat-unit.js`) spot one.
+ * @param {string} hrid - Item HRID
+ * @param {Object} item - From `itemDetailMap`
+ * @returns {string} `bulwark`, a damage style from `getItemDamageStyle`, or `unknown`
+ */
+export function weaponStyleGroup(hrid, item) {
+    if (`${hrid || ''} ${item?.name || ''}`.toLowerCase().includes('bulwark')) return 'bulwark';
+    return getItemDamageStyle(item?.equipmentDetail?.combatStats);
 }
 
 /**
@@ -151,7 +179,7 @@ export function crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData) {
     const details = gameData?.itemDetailMap || {};
     const current = details[currentHrid];
     const currentStats = current?.equipmentDetail?.combatStats;
-    const style = getItemDamageStyle(currentStats);
+    const style = weaponStyleGroup(currentHrid, current);
     if (style === 'unknown') return [];
     const currentLevel = current?.itemLevel || 0;
     const baseHrid = currentHrid.replace(/_refined$/, '');
@@ -160,7 +188,7 @@ export function crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData) {
         const eq = item?.equipmentDetail;
         if (eq?.type !== slot || hrid === currentHrid || hrid === baseHrid) continue;
         if (hrid.endsWith('_refined') || !hasCombatStats(item)) continue;
-        if (getItemDamageStyle(eq.combatStats) !== style) continue;
+        if (weaponStyleGroup(hrid, item) !== style) continue;
         const element = eq.combatStats?.damageType;
         if (element && currentStats?.damageType && element !== currentStats.damageType) continue;
         if ((item.itemLevel || 0) < currentLevel) continue;
@@ -1397,18 +1425,8 @@ export function generateCandidates(
                         swapLabel: { from: currentName, to: [option.name] },
                         description: swapDescription(currentName, currentLevel, [option.name], [currentLevel]),
                         type: 'tier',
-                        ...(option.sidegrade
-                            ? {
-                                  sidegrade: true,
-                                  caveat: 'Another weapon line at the same tier, not a step up: the sim decides whether it helps.',
-                              }
-                            : {}),
-                        ...(option.saving
-                            ? {
-                                  saving: true,
-                                  caveat: 'A lower tier, offered for what it saves: the Cost nets the resale of the piece it replaces.',
-                              }
-                            : {}),
+                        ...sidegradeFields(option.sidegrade),
+                        ...(option.saving ? { saving: true, caveat: SAVING_CAVEAT } : {}),
                     });
                 }
             }
@@ -1446,6 +1464,8 @@ export function generateCandidates(
             const twoHandItem = gameData.itemDetailMap[twoHandEquip.hrid];
             const twoHandStats = twoHandItem?.equipmentDetail?.combatStats;
             const damageStyle = getItemDamageStyle(twoHandStats);
+            // A bulwark is its own group: never traded for a mace and shield (see `weaponStyleGroup`)
+            const wornGroup = weaponStyleGroup(twoHandEquip.hrid, twoHandItem);
 
             if (damageStyle !== 'unknown') {
                 const twoHandLevel = twoHandItem?.itemLevel || 0;
@@ -1459,8 +1479,7 @@ export function generateCandidates(
                     if ((item.itemLevel || 0) < twoHandLevel) continue;
                     if (!meetsLevelRequirements(item, playerDTO)) continue;
 
-                    const style = getItemDamageStyle(eq.combatStats);
-                    if (style !== damageStyle) continue;
+                    if (weaponStyleGroup(itemHrid, item) !== wornGroup) continue;
 
                     // Find candidate off-hands at this tier (may return 1 or 2 options:
                     // style-matched and/or highest-itemLevel).
@@ -1486,6 +1505,7 @@ export function generateCandidates(
                             },
                             clearedSlots: ['/equipment_types/two_hand'],
                             removedItems: [{ hrid: twoHandEquip.hrid, enhancementLevel: enhLevel }],
+                            ...sidegradeFields((item.itemLevel || 0) === twoHandLevel),
                             swapLabel: { from: currentName, to: [mainName, ohName] },
                             description: swapDescription(
                                 currentName,
@@ -1503,6 +1523,8 @@ export function generateCandidates(
             const mainHandItem = gameData.itemDetailMap[mainHandEquip.hrid];
             const mainHandStats = mainHandItem?.equipmentDetail?.combatStats;
             const damageStyle = getItemDamageStyle(mainHandStats);
+            // A mace is never traded for a bulwark (see `weaponStyleGroup`)
+            const wornGroup = weaponStyleGroup(mainHandEquip.hrid, mainHandItem);
 
             if (damageStyle !== 'unknown') {
                 const mainHandLevel = mainHandItem?.itemLevel || 0;
@@ -1517,8 +1539,7 @@ export function generateCandidates(
                     if ((item.itemLevel || 0) < mainHandLevel) continue;
                     if (!meetsLevelRequirements(item, playerDTO)) continue;
 
-                    const style = getItemDamageStyle(eq.combatStats);
-                    if (style !== damageStyle) continue;
+                    if (weaponStyleGroup(itemHrid, item) !== wornGroup) continue;
                     if (getItemRole(eq.combatStats) === 'defensive') continue;
 
                     const twoHandName = item.name || itemHrid.split('/').pop();
@@ -1543,6 +1564,7 @@ export function generateCandidates(
                                 ? [{ hrid: offHandEquip.hrid, enhancementLevel: offHandEquip.enhancementLevel || 0 }]
                                 : []),
                         ],
+                        ...sidegradeFields((item.itemLevel || 0) === mainHandLevel),
                         swapLabel: { from: currentName, to: [twoHandName] },
                         description: swapDescription(currentName, enhLevel, [twoHandName], [enhLevel]),
                         type: 'cross_slot',
@@ -9150,7 +9172,17 @@ export function heldCopyUses(result) {
         for (const credit of detail?.credits || []) {
             if (!credit?.hrid || !(credit.price > 0)) continue;
             const level = Math.max(0, Math.floor(Number(credit.enhancementLevel) || 0));
-            uses.push({ key: `${credit.hrid}@${level}`, mode: 'consumes', fromEquipped: true, sold: true });
+            // How many copies at that level the character holds, so two rows can each sell one of two
+            const copies = copiesForPricing(credit.hrid, { isSelf: true })
+                .filter((copy) => copy.level === level)
+                .reduce((sum, copy) => sum + (copy.weight || 1), 0);
+            uses.push({
+                key: `${credit.hrid}@${level}`,
+                mode: 'consumes',
+                fromEquipped: true,
+                sold: true,
+                copies: Math.max(1, copies),
+            });
         }
     }
     return uses.length ? uses : null;
@@ -9441,7 +9473,10 @@ function planWithinBudgetOnce(
     const copyUsesConflict = (a, b) => {
         if (a.key !== b.key) return false;
         if (a.mode === 'relies' && b.mode === 'relies') return false;
-        if (a.mode === 'consumes' && b.mode === 'consumes') return true;
+        // Two sales need a copy each; any other two uses-up take the one copy the ladder picked
+        if (a.mode === 'consumes' && b.mode === 'consumes') {
+            return !(a.sold && b.sold) || Math.min(a.copies || 1, b.copies || 1) < 2;
+        }
         const [enh, eq] = a.mode === 'consumes' ? [a, b] : [b, a];
         const usable = !enh.fromEquipped || eq.withWorn === true;
         return usable && (eq.copies || 1) < 2;
@@ -9560,7 +9595,8 @@ function planWithinBudgetOnce(
                 if (!clash) continue;
                 const sold = clash.some((use) => use.sold);
                 let how = 'one uses the copy you hold and the other enhances it';
-                if (sold) how = 'one sells a copy you hold that the other uses';
+                if (clash.every((use) => use.sold)) how = 'both sell the copy you hold';
+                else if (sold) how = 'one sells a copy you hold that the other uses';
                 else if (clash.every((use) => use.mode === 'consumes')) how = 'both enhance the same copy you hold';
                 blocked.push({
                     kind: 'conflict',
@@ -10103,6 +10139,10 @@ function allFightsPoolKey(candidate) {
     if (candidate.type === 'ability_level' && candidate.upgradeHrid) {
         return `ability_level:${candidate.upgradeHrid}@${candidate.upgradeLevel}`;
     }
+    // The same weapon can be a step up for one loadout, a same-tier sidegrade for another and a saving for a
+    // third: each is its own row, labeled for the loadouts it reaches (`tierAppliesToWorn`)
+    if (candidate.saving) return `${candidateAssignmentKey(candidate)}#saving`;
+    if (candidate.sidegrade) return `${candidateAssignmentKey(candidate)}#sidegrade`;
     return candidateAssignmentKey(candidate);
 }
 
@@ -11899,6 +11939,19 @@ function tierAppliesToWorn(candidate, worn, equipment, gameData) {
     // A lower-tier piece is not an upgrade for this room even though it is for
     // the room the candidate came from
     if ((upgrade.itemLevel || 0) < (current.itemLevel || 0)) return false;
+
+    // A weapon from another line is labeled for the loadouts it reaches: a sidegrade row only where the worn weapon
+    // is the same tier, and a step-up row only where it is not (that loadout has its own sidegrade row). A ★ of the
+    // worn line at the same level is the tier walk's step up and stays one
+    if (candidate.slot === MAIN_HAND_SLOT || candidate.slot === TWO_HAND_SLOT) {
+        const sameTier = (upgrade.itemLevel || 0) === (current.itemLevel || 0);
+        const sameLine =
+            candidate.upgradeHrid.replace(/_refined$/, '') === worn.hrid.replace(/_refined$/, '') ||
+            candidate.upgradeHrid.endsWith('_refined');
+        if (candidate.sidegrade && !sameTier) return false;
+        if (!candidate.sidegrade && sameTier && !sameLine) return false;
+        if (weaponStyleGroup(candidate.upgradeHrid, upgrade) !== weaponStyleGroup(worn.hrid, current)) return false;
+    }
 
     const upgradeStats = upgrade.equipmentDetail?.combatStats;
     const currentStats = current.equipmentDetail?.combatStats;

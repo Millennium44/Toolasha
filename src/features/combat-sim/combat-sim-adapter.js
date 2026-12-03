@@ -618,6 +618,27 @@ export function parseShykaiImport(jsonString) {
     }
 }
 
+/** The combat levels a player DTO carries */
+const COMBAT_LEVEL_KEYS = [
+    'staminaLevel',
+    'intelligenceLevel',
+    'attackLevel',
+    'meleeLevel',
+    'defenseLevel',
+    'rangedLevel',
+    'magicLevel',
+];
+
+/**
+ * The combat levels a pasted build does not state, which the DTO fills with 1 because the simulation needs a number.
+ * @param {Object} p - The raw player
+ * @returns {{unknownLevels: string[]}|{}} The keys left unknown, nothing when every level is known
+ */
+function unknownCombatLevels(p) {
+    const unknown = COMBAT_LEVEL_KEYS.filter((key) => !(Number(p?.[key]) > 0));
+    return unknown.length ? { unknownLevels: unknown } : {};
+}
+
 /**
  * A whole number inside [min, max]; anything that is not a number reads as `min`.
  * @param {*} value - Raw value from a pasted build
@@ -799,6 +820,9 @@ function decodeShykaiImport(jsonString) {
             defenseLevel: clampWhole(p.defenseLevel, 1, levelCap),
             rangedLevel: clampWhole(p.rangedLevel, 1, levelCap),
             magicLevel: clampWhole(p.magicLevel, 1, levelCap),
+            // Which of those 1s stand in for a level never known, so a level requirement is not held against them
+            // (see `meetsLevelRequirements` in upgrade-advisor.js)
+            ...unknownCombatLevels(p),
             hrid: `player${slot}`,
             debuffOnLevelGap: 0,
             equipment: {},
