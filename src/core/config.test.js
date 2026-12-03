@@ -5,13 +5,22 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /** The sync-pull restore latch, which refuses writes to a store until a reload */
-const storageMock = vi.hoisted(() => ({ restorePending: false, unreadable: false, device: new Map() }));
+const storageMock = vi.hoisted(() => ({
+    restorePending: false,
+    /** When set, only this settings-store key is latched (a key asked about by name) */
+    latchedKey: undefined,
+    unreadable: false,
+    device: new Map(),
+}));
 vi.mock('./storage.js', () => ({
     default: {
         tryGet: async (key) =>
             storageMock.unreadable ? null : { found: storageMock.device.has(key), value: storageMock.device.get(key) },
         set: (key, value) => void storageMock.device.set(key, value),
-        isRestorePending: (storeName) => storageMock.restorePending && storeName === 'settings',
+        isRestorePending: (storeName, key) =>
+            storageMock.restorePending &&
+            storeName === 'settings' &&
+            (storageMock.latchedKey === undefined || key === undefined || key === storageMock.latchedKey),
     },
 }));
 
@@ -34,6 +43,8 @@ const settingsStorageMock = vi.hoisted(() => ({
     loadSettings: vi.fn(() => Promise.resolve({})),
     buildDefaults: vi.fn(() => ({})),
     setCharacterId: vi.fn(),
+    getCharacterStorageKey: () => 'script_settingsMap_char-1',
+    SHARED_SETTINGS_KEY: 'script_settingsMap_shared',
 }));
 
 const dataManagerMock = vi.hoisted(() => ({
@@ -86,6 +97,7 @@ beforeEach(() => {
     dataManagerMock.characterId = 'char-1';
     dataManagerMock.mirrored = [];
     storageMock.restorePending = false;
+    storageMock.latchedKey = undefined;
     storageMock.device.clear();
     storageMock.unreadable = false;
     settingsStorageMock.lastLoadReadable = true;
@@ -925,6 +937,36 @@ describe('Config — a held write a restore has latched the store against', () =
             expect(settingsStorageMock.saveSettings).not.toHaveBeenCalled();
             expect(warn.mock.calls.some((call) => String(call[0]).includes('checkbox'))).toBe(true);
             expect(warn.mock.calls.some((call) => String(call[0]).includes('reload'))).toBe(true);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test('a latch on some other settings-store key does not drop it', async () => {
+        // A pull no longer latches the settings maps; a latched notice log alone must not refuse a setting
+        storageMock.restorePending = true;
+        storageMock.latchedKey = 'noticeLog_char-1';
+        config.clearSettingsCache();
+        config.setSetting('checkbox', true);
+
+        settingsStorageMock.loadSettings.mockResolvedValueOnce({ checkbox: { id: 'checkbox', isTrue: false } });
+        await config.loadSettings();
+
+        expect(config.getSetting('checkbox')).toBe(true);
+    });
+
+    test('a latch on this character’s map still drops it', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            storageMock.restorePending = true;
+            storageMock.latchedKey = 'script_settingsMap_char-1';
+            config.clearSettingsCache();
+            config.setSetting('checkbox', true);
+
+            settingsStorageMock.loadSettings.mockResolvedValueOnce({ checkbox: { id: 'checkbox', isTrue: false } });
+            await config.loadSettings();
+
+            expect(config.getSetting('checkbox')).toBe(false);
         } finally {
             warn.mockRestore();
         }

@@ -644,6 +644,8 @@ class SettingsStorage {
         this._loadReadability = new WeakMap();
         /** See SAVE_ALL_KEYS — carried on the instance so it crosses bundles */
         this.SAVE_ALL_KEYS = SAVE_ALL_KEYS;
+        /** The account-wide settings map's storage key */
+        this.SHARED_SETTINGS_KEY = SHARED_SETTINGS_KEY;
     }
 
     /**

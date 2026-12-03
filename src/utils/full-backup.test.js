@@ -756,6 +756,29 @@ describe('importEverything reports what did not land', () => {
         }
     });
 
+    test('a pull leaves the settings maps and their stamps unlatched; a restore and other keys still latch', async () => {
+        const storage = (await import('../core/storage.js')).default;
+        const payload = await exportEverything();
+        const maps = {
+            script_settingsMap_1: { a: { isTrue: true } },
+            script_settingsMap_shared: { b: { value: 2 } },
+            settings_changedAt_script_settingsMap_1: { a: { at: 5 } },
+        };
+        payload.stores = { settings: { ...maps, noticeLog_1: [1] } };
+        db.set('settings', new Map());
+
+        const pulled = await importEverything(payload, { liveSafeMerge: true });
+
+        expect(pulled.latchedKeys).toEqual([{ store: 'settings', key: 'noticeLog_1' }]);
+        expect(db.get('settings').get('script_settingsMap_1')).toEqual(maps.script_settingsMap_1);
+
+        storage.finishRestore.mockClear();
+        const restored = await importEverything(payload);
+        expect(restored.latchedKeys.map((entry) => entry.key).sort()).toEqual(
+            ['noticeLog_1', ...Object.keys(maps)].sort()
+        );
+    });
+
     test("a pull's folds reach the store's write, so they are redone against what is stored then", async () => {
         const storage = (await import('../core/storage.js')).default;
         const payload = await exportEverything();

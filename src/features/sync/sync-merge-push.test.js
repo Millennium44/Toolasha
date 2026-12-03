@@ -2124,6 +2124,8 @@ describe('a store read that aborts part way is never uploaded or recorded (#962)
         const { a, b } = await syncedPair();
         await as(b, async () => {
             changeSetting(b, 'X', true);
+            // A record that still latches on a pull: the settings maps alone no longer do
+            b.db.settings.playerColors = { from: 'v1' };
             expect((await auto.push()).ok).toBe(true);
         });
         const before = {

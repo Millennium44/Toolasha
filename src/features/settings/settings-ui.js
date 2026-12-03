@@ -63,6 +63,7 @@ import {
     writeCheckboxValues,
 } from './setting-presets.js';
 import { isSettingRowChanged, refreshRequiredIds } from './settings-inspection.js';
+import { startSettingsPullAdoption } from './settings-pull-adopt.js';
 import {
     characterLabel,
     describeIronCowCopy,
@@ -235,6 +236,9 @@ class SettingsUI {
         // schedule, and config has loaded this character's settings by now.
         // It no-ops unless sync_enabled and a token are both present. Its
         // initializer does not await anything, so nothing here waits on it.
+        // A pull's settings are applied to this page as the pull is announced, not latched until a reload
+        this._stopPullAdoption?.();
+        this._stopPullAdoption = startSettingsPullAdoption();
         syncManager.initialize().catch((error) => {
             console.error('[SettingsUI] Starting cross-device sync failed:', error);
         });

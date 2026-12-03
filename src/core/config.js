@@ -160,6 +160,11 @@ class Config {
          */
         this._dirtyKeys = new Set();
 
+        /** Pulled-settings adoptions run one at a time, each after the one before it (see adoptPulledSettings) */
+        this._adoptQueue = Promise.resolve();
+        /** While an adoption runs: the ids a setter changed meanwhile, which the reload must not overwrite */
+        this._adoptEdits = null;
+
         /** Timer that reloads a map left empty by a clear nobody followed — see _armReloadWatchdog() */
         this._reloadWatchdog = null;
 
@@ -947,6 +952,68 @@ class Config {
      */
     _markDirty(key) {
         this._dirtyKeys.add(key);
+        this._adoptEdits?.add(key);
+    }
+
+    /**
+     * Take the settings a sync pull wrote into the running page: land this client's own unsaved edits, re-read
+     * the stored maps (which fires each changed setting's `onSettingChange`), and put back any edit made while
+     * that ran. A save always writes onto the stored map with only the ids it changed, so the pulled values
+     * survive every save made meanwhile and a local edit is never undone by the re-read.
+     *
+     * Runs one at a time. Does nothing before this character's settings were read (the first load takes what
+     * is stored) or when the character changed meanwhile.
+     * @returns {Promise<string[]>} The ids whose value differs from before, local edits excepted
+     */
+    adoptPulledSettings() {
+        const run = this._adoptQueue.then(() => this._adoptPulledSettings());
+        this._adoptQueue = run.catch(() => {});
+        return run;
+    }
+
+    /**
+     * The body of {@link adoptPulledSettings}.
+     * @returns {Promise<string[]>} The ids whose value changed
+     * @private
+     */
+    async _adoptPulledSettings() {
+        const characterId = dataManager.getCurrentCharacterId();
+        if (!characterId || !this.characterSettingsLoaded || this.settingsOwner !== characterId) return [];
+        const edits = new Set();
+        this._adoptEdits = edits;
+        try {
+            const before = this.settingsMap;
+            // Lands what this client changed and has not written yet, so the re-read below shows it
+            if (this._dirtyKeys.size > 0) await this.saveSettings();
+            if (dataManager.getCurrentCharacterId() !== characterId) return [];
+            await this.loadSettings();
+            if (dataManager.getCurrentCharacterId() !== characterId || this.settingsMap === before) return [];
+            // An edit made while the read was out wrote its value to the old map and saved it; the new map
+            // was read before or after that save, so it is put back rather than left to the race
+            for (const id of edits) {
+                if (before[id] && this.settingsMap[id]) {
+                    this._writeSettingField(this.settingsMap[id], this._valueOf(before[id]));
+                }
+            }
+            const changed = [];
+            for (const [id, entry] of Object.entries(this.settingsMap)) {
+                if (edits.has(id) || !before[id]) continue;
+                if (this._valueOf(before[id]) !== this._valueOf(entry)) changed.push(id);
+            }
+            return changed;
+        } finally {
+            this._adoptEdits = null;
+        }
+    }
+
+    /**
+     * The value a settings entry holds, whichever field it uses.
+     * @param {Object} entry - A settings map entry
+     * @returns {*} Its value
+     * @private
+     */
+    _valueOf(entry) {
+        return Object.hasOwn(entry, 'value') ? entry.value : entry.isTrue;
     }
 
     /**
@@ -1341,11 +1408,10 @@ class Config {
         this._pendingWrites = [];
         this._pendingValues = Object.create(null);
         const current = dataManager.getCurrentCharacterId() ?? null;
-        const latched = storage.isRestorePending?.('settings') === true;
         const sharedIds = new Set(settingsStorage.sharedSettingIds?.() ?? []);
         for (const { method, key, value, characterId } of pending) {
             try {
-                if (latched) {
+                if (this._isWriteLatched(key, sharedIds)) {
                     console.warn(
                         `[Config] Held write of '${key}' dropped: a restore replaced the settings store and the ` +
                             'page has not reloaded yet. Reload and set it again.'
@@ -1370,6 +1436,23 @@ class Config {
                 console.error(`[Config] Deferred write of '${key}' failed:`, error);
             }
         }
+    }
+
+    /**
+     * Whether a restore has latched the map a write of this setting would land in: the character's own, or the
+     * device-wide one for a shared id. A pull no longer latches either (`isLivePullSafeKey`), so an unrelated
+     * latched settings-store key (a notice log) does not refuse a setting's write.
+     * @param {string} key - Setting key
+     * @param {Set<string>} sharedIds - The device-wide setting ids
+     * @returns {boolean} True when the write would be refused
+     * @private
+     */
+    _isWriteLatched(key, sharedIds) {
+        if (typeof storage.isRestorePending !== 'function') return false;
+        const mapKey = settingsStorage.getCharacterStorageKey?.();
+        if (!mapKey) return storage.isRestorePending('settings') === true;
+        if (storage.isRestorePending('settings', mapKey) === true) return true;
+        return sharedIds.has(key) && storage.isRestorePending('settings', settingsStorage.SHARED_SETTINGS_KEY) === true;
     }
 
     /**

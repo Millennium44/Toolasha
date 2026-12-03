@@ -302,6 +302,36 @@ export function isLiveSafeKey(store, key) {
     return mergeForKey(store, key)?.liveSafe === true;
 }
 
+/**
+ * Whether a settings-store key is one of the settings maps or their change stamps: `script_settingsMap`,
+ * `script_settingsMap_<characterId>`, `script_settingsMap_shared` and `settings_changedAt_<map key>`.
+ * @param {string} store - Object store name
+ * @param {string} key - Storage key
+ * @returns {boolean} True for a settings map or its stamps
+ */
+function isSettingsMapKey(store, key) {
+    return store === 'settings' && (key.startsWith('script_settingsMap') || key.startsWith('settings_changedAt_'));
+}
+
+/**
+ * Whether a sync PULL may replace a key under a running page without latching it: a registered `liveSafe`
+ * record, or a settings map or its stamps.
+ *
+ * The settings maps have no registered merge (a pull folds them per setting before any registry lookup, in
+ * `foldSettingsMap`), so they cannot be `liveSafe` registrations. They are safe for a pull anyway: every save
+ * of one is a read-modify-write that takes the stored map as its base and writes only the ids the caller
+ * changed (`settingsStorage.saveSettings` with a dirty list), and the stamps are re-read in the same
+ * transaction, so nothing written later puts the pre-pull memory back. `config` re-reads the map when the pull
+ * is announced (`settings-pull-adopt.js`). Only a pull asks: a backup restore and a repair are rollbacks, and
+ * keep latching these keys (`isLiveSafeKey`).
+ * @param {string} store - Object store name
+ * @param {string} key - Storage key
+ * @returns {boolean} True when a pull may write the key without latching it
+ */
+export function isLivePullSafeKey(store, key) {
+    return isLiveSafeKey(store, key) || isSettingsMapKey(store, key);
+}
+
 /** @type {Set<(written: Record<string, Array<string>>, deleted?: Record<string, Array<string>>) => (void|Promise<void>)>} */
 const pullListeners = new Set();
 

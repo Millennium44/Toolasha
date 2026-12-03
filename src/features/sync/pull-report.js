@@ -8,7 +8,7 @@
  * and is replaced with a placeholder at print time (see {@link redactSyncKey}).
  */
 
-import { mergeForKey } from '../../utils/sync-merge-registry.js';
+import { mergeForKey, isLivePullSafeKey } from '../../utils/sync-merge-registry.js';
 import { OWNED_KEY_PREFIXES, ownsKey } from './sync-ownership.js';
 import { formatPullSummaryLine, formatPullStoreLine, longestStallDuring } from './pull-summary.js';
 
@@ -114,7 +114,7 @@ export function describeSyncKey(store, key) {
         base: stripCharacterSuffix(key),
         registered: Boolean(registration),
         label: registration?.label || null,
-        liveSafe: registration?.liveSafe === true,
+        liveSafe: registration?.liveSafe === true || isLivePullSafeKey(store, key),
         owned,
         ownerPrefix: OWNED_KEY_PREFIXES.find((prefix) => String(key).startsWith(prefix)) || null,
     };

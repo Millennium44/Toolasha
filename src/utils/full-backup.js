@@ -9,7 +9,7 @@
 
 import storage from '../core/storage.js';
 import { flushPersistedRecords } from './persisted-record.js';
-import { isLiveSafeKey } from './sync-merge-registry.js';
+import { isLiveSafeKey, isLivePullSafeKey } from './sync-merge-registry.js';
 
 const FORMAT_VERSION = 1;
 
@@ -635,7 +635,7 @@ export async function importEverything(payload, options = {}) {
                     // A record whose readers fold storage under memory takes the write and is not latched
                     // Only a sync pull's merge may leave it writable: a backup restore is a rollback,
                     // and an unlatched record would fold the pre-restore memory straight back in
-                    if (options.liveSafeMerge && isLiveSafeKey(storeName, key)) continue;
+                    if (options.liveSafeMerge && isLivePullSafeKey(storeName, key)) continue;
                     latch.add(key);
                     // A record and its tombstones are one unit: latching only one
                     // lets a pre-restore write to the other undo the pairing
