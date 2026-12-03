@@ -4,11 +4,14 @@
  * Used by missing materials features (actions, houses, etc.)
  */
 
+import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import webSocketHook from '../core/websocket.js';
+import marketAPI from '../api/marketplace.js';
 import { formatWithSeparator, formatKMB } from './formatters.js';
 import { getItemPriceInfo } from './market-data.js';
 import { isIronCowCharacter } from './ironcow-valuation.js';
+import { PATIENT_TICK_SETTING_KEYS } from './patient-tick.js';
 import { GAME } from './selectors.js';
 import { addStyles } from './dom.js';
 
@@ -64,6 +67,51 @@ const ACQUIRED_BADGE_DELAY_MS = 900;
 
 /** Whether the character-switch teardown below has been hooked up yet. */
 let characterSwitchHookRegistered = false;
+
+/**
+ * The material line each tab last drew, so its `Missing: N · cost` tail can be
+ * re-priced without its owner: the cost follows the pricing mode and the
+ * market feed, neither of which redraws a tab on its own.
+ */
+const tabMaterials = new WeakMap();
+
+/** Whether the re-price hooks below have been hooked up yet. */
+let priceHooksRegistered = false;
+
+/** A pending re-price, so a burst of feed updates redraws once. */
+let repriceTimer = null;
+
+/**
+ * Re-draw every material tab on screen from the line it last drew, so its
+ * cost tail matches the current pricing mode and prices. Tabs showing their
+ * brief ✓ before removal are left alone.
+ */
+function refreshMaterialTabCosts() {
+    if (typeof document === 'undefined') return;
+    for (const tab of document.querySelectorAll('[data-mwi-custom-tab="true"]')) {
+        const material = tabMaterials.get(tab);
+        if (!material || pendingRetireTimeouts.has(tab)) continue;
+        updateTabBadge(tab, material);
+    }
+}
+
+function scheduleMaterialTabReprice() {
+    if (repriceTimer !== null) return;
+    repriceTimer = setTimeout(() => {
+        repriceTimer = null;
+        refreshMaterialTabCosts();
+    }, 250);
+}
+
+function ensurePriceHooks() {
+    if (priceHooksRegistered) return;
+    priceHooksRegistered = true;
+    // Every setting the cost's buy-side price reads through getItemPriceInfo's 'profit' context
+    for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
+        config?.onSettingChange?.(key, scheduleMaterialTabReprice);
+    }
+    marketAPI?.on?.(scheduleMaterialTabReprice);
+}
 
 /**
  * Drop every acquisition watch — and its tab — when the character switches.
@@ -208,6 +256,8 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
     tab.setAttribute('data-item-hrid', material.itemHrid);
     tab.setAttribute('data-missing-quantity', material.missing.toString());
     if (options.owner) tab.setAttribute('data-mwi-tab-owner', options.owner);
+    tabMaterials.set(tab, { ...material });
+    ensurePriceHooks();
 
     // Color coding:
     // - Red: Missing materials (missing > 0)
@@ -801,9 +851,15 @@ export function removeShrineMarketTabs() {
  * @param {boolean} material.isTradeable - Whether tradeable
  * @param {number} [material.queued] - Queued quantity
  */
-export function updateTabBadge(tab, material) {
+export function updateTabBadge(tab, update) {
     const badgeSpan = tab.querySelector('[class*="TabsComponent_badge"]');
     if (!badgeSpan) return;
+
+    // A full line (with its itemHrid) replaces the last one. A partial update
+    // (the acquisition watch passes only counts and a name) keeps the item,
+    // level and owner note the tab was built with, so its cost tail and +N stay.
+    const material = update?.itemHrid ? { ...update } : { ...tabMaterials.get(tab), ...update };
+    tabMaterials.set(tab, material);
 
     let statusColor;
     let statusText;

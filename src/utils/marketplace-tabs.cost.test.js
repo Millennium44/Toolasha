@@ -10,16 +10,25 @@ const world = vi.hoisted(() => ({
     mode: 'hybrid',
     books: {},
     estimated: false,
+    settingListeners: {},
+    feedListeners: [],
 }));
 
 vi.mock('../api/marketplace.js', () => ({
     default: {
         getPrice: (hrid, level = 0) => world.books[`${hrid}@${level}`] ?? null,
         getDataAge: () => 0,
+        on: (fn) => world.feedListeners.push(fn),
     },
 }));
 vi.mock('../core/config.js', () => ({
-    default: { getSettingValue: (key, fallback) => (key === 'profitCalc_pricingMode' ? world.mode : fallback) },
+    default: {
+        getSettingValue: (key, fallback) => (key === 'profitCalc_pricingMode' ? world.mode : fallback),
+        onSettingChange: (key, fn) => {
+            world.settingListeners[key] = fn;
+            return () => {};
+        },
+    },
 }));
 vi.mock('../features/settings/custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => 0,
@@ -132,5 +141,55 @@ describe('missing tab cost', () => {
     test('a value-map estimate is marked', () => {
         world.estimated = true;
         expect(missingCostSuffix(mat({ missing: 100 }))).toBe(' · ~1.5M');
+    });
+});
+
+describe('missing tab cost follows prices and the pricing mode', () => {
+    const onScreen = (material) => {
+        const tab = createMaterialTab(material, reference(), null);
+        tab.setAttribute('data-mwi-custom-tab', 'true');
+        document.body.appendChild(tab);
+        return tab;
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        document.body.innerHTML = '';
+    });
+
+    test('a pricing-mode change re-prices a tab already on screen', () => {
+        const tab = onScreen(mat({ missing: 100 }));
+        expect(line(tab)).toContain('Missing: 100 · 1.5M');
+
+        world.mode = 'patientBuy';
+        world.settingListeners.profitCalc_pricingMode();
+        vi.advanceTimersByTime(300);
+
+        expect(line(tab)).toContain('Missing: 100 · 1.2M');
+        vi.useRealTimers();
+    });
+
+    test('prices arriving later re-price it, from no figure to one', () => {
+        world.books = {};
+        const tab = onScreen(mat({ missing: 100 }));
+        expect(line(tab)).not.toContain('·');
+
+        world.books = { [`${SHARD}@0`]: { ask: 15000, bid: 12000 } };
+        for (const fn of world.feedListeners) fn();
+        vi.advanceTimersByTime(300);
+
+        expect(line(tab)).toContain('Missing: 100 · 1.5M');
+        vi.useRealTimers();
+    });
+
+    test('a count-only update (the acquisition watch) keeps the cost and the level', () => {
+        world.books[`${LEGS}@10`] = { ask: 5000000, bid: 4000000 };
+        const tab = onScreen(
+            mat({ itemHrid: LEGS, itemName: 'anchorbound plate legs', missing: 2, enhancementLevel: 10 })
+        );
+        updateTabBadge(tab, { itemName: 'Anchorbound Plate Legs', missing: 1, required: 2, isTradeable: true });
+        expect(line(tab)).toContain('Anchorbound Plate Legs +10');
+        expect(line(tab)).toContain('Missing: 1 · 5.0M');
+        vi.useRealTimers();
     });
 });
