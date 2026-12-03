@@ -2152,7 +2152,10 @@ class SyncManager {
                 ...(held && isNewer(lastSyncedAt, held.exportedAt) ? { [KEY_MERGE_HELD]: null } : {}),
             };
             if (Object.keys(settled).length) await rememberLocal(settled);
-            if (!silent) showToast(await this._upToDateMessage(payload, this._scopeFor(opToken)));
+            if (!silent)
+                showToast(
+                    await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))
+                );
             return { ok: true, skipped: true, reason: 'not-newer' };
         }
 
@@ -2171,7 +2174,10 @@ class SyncManager {
                 syncSeq: advanceSeq(lastSeq, remoteSeq),
                 version: seen ? { ...seen, current: true } : null,
             });
-            if (!silent) showToast(await this._upToDateMessage(payload, this._scopeFor(opToken)));
+            if (!silent)
+                showToast(
+                    await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))
+                );
             return { ok: true, skipped: true, reason: 'in-step' };
         }
 
@@ -2531,7 +2537,7 @@ class SyncManager {
                 showToast(
                     pushBack
                         ? 'Already up to date with GitHub.'
-                        : await this._upToDateMessage(payload, this._scopeFor(opToken))
+                        : await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))
                 );
             if (pushBack) {
                 return this._pushBackAfterPull(opToken, appliedHash, 0);

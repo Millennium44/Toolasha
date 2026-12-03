@@ -431,7 +431,7 @@ describe('what the report says about each key the pull did something to', () => 
         };
         const text = buildPullReport(old, {});
         expect(text).toContain('Pull timing: unknown');
-        expect(text).toContain('Longest stall overlapping the pull: unknown');
+        expect(text).toContain('Longest delay to page tasks during the pull: unknown');
         expect(text).toContain('Ledger repair this session: unknown');
         expect(text).toContain('Keys (latched, merge failed, combined or written whole): 0');
 
@@ -456,12 +456,12 @@ describe('what the report says about when the pull ran', () => {
                 ...extra,
             },
         });
-    const stallLine = (text) => text.split('\n').find((l) => l.startsWith('Longest stall'));
+    const stallLine = (text) => text.split('\n').find((l) => l.startsWith('Longest delay'));
 
     test('prints seconds since load, the tab state at the start, and the duration', () => {
         const text = buildPullReport(timed(), {});
         expect(text).toContain('Pull timing: started 100.4 s after page load, tab hidden at the start, took 3.2 s');
-        expect(stallLine(text)).toBe('Longest stall overlapping the pull: none');
+        expect(stallLine(text)).toBe('Longest delay to page tasks during the pull: none');
     });
 
     test('a tab open many hours reads in hours as well', () => {
@@ -471,7 +471,7 @@ describe('what the report says about when the pull ran', () => {
 
     test('a stall noted when the pull ended is printed with its size and the tab state', () => {
         const text = buildPullReport(timed({ stall: { status: 'found', lostMs: 4200, visibility: 'hidden' } }), {});
-        expect(stallLine(text)).toBe('Longest stall overlapping the pull: 4200 ms (tab hidden)');
+        expect(stallLine(text)).toBe('Longest delay to page tasks during the pull: 4200 ms (tab hidden)');
     });
 
     test('a stall the heartbeat recorded after the pull ended is found from the ring, and the larger one wins', () => {
@@ -484,7 +484,7 @@ describe('what the report says about when the pull ran', () => {
         const text = buildPullReport(timed({ stall: { status: 'found', lostMs: 900, visibility: 'visible' } }), {
             lostTime,
         });
-        expect(stallLine(text)).toBe('Longest stall overlapping the pull: 3500 ms (tab hidden)');
+        expect(stallLine(text)).toBe('Longest delay to page tasks during the pull: 3500 ms (tab hidden)');
     });
 
     test('a window entirely before or after the pull is not an overlap', () => {
@@ -496,7 +496,9 @@ describe('what the report says about when the pull ran', () => {
                 { perfAt: 109_000, lostMs: 2000, visibilityState: 'hidden' },
             ],
         };
-        expect(stallLine(buildPullReport(timed(), { lostTime }))).toBe('Longest stall overlapping the pull: none');
+        expect(stallLine(buildPullReport(timed(), { lostTime }))).toBe(
+            'Longest delay to page tasks during the pull: none'
+        );
     });
 
     test('a ring that has rolled past the pull says so rather than claiming none', () => {
@@ -515,7 +517,7 @@ describe('what the report says about when the pull ran', () => {
         const unmeasured = { status: 'unmeasured', lostMs: null, visibility: null };
         for (const lostTime of [undefined, null, {}, { windows: 'x' }, { running: false, windows: [] }]) {
             const text = buildPullReport(timed({ stall: unmeasured }), { lostTime });
-            expect(stallLine(text)).toBe('Longest stall overlapping the pull: not measured');
+            expect(stallLine(text)).toBe('Longest delay to page tasks during the pull: not measured');
             expect(text).toContain('Pull timing: started');
         }
     });

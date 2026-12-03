@@ -210,12 +210,12 @@ describe('the report the panel writes', () => {
             },
         });
         try {
-            expect(currentPullReport()).toContain('Longest stall overlapping the pull: 2500 ms (tab hidden)');
+            expect(currentPullReport()).toContain('Longest delay to page tasks during the pull: 2500 ms (tab hidden)');
             // A diagnostics call that throws leaves the stored answer
             storage.diagnostics = () => {
                 throw new Error('blocked');
             };
-            expect(currentPullReport()).toContain('Longest stall overlapping the pull: none');
+            expect(currentPullReport()).toContain('Longest delay to page tasks during the pull: none');
         } finally {
             storage.diagnostics = real;
         }

@@ -165,7 +165,8 @@ function formatSeconds(ms) {
 }
 
 /**
- * The longest stall for the report: the one noted when the pull ended, or the one the heartbeat's ring shows
+ * The longest delay to page tasks for the report (the heartbeat's lost time: sliced work can starve timers while
+ * frames still paint, so it is not a blocked frame): the one noted when the pull ended, or the one the heartbeat's ring shows
  * now, whichever is larger. A stall that began during the pull is only recorded when the late beat runs, which
  * can be after the pull is over, so the ring is read again here; the pull's own snapshot is kept because the
  * ring is short and may have rolled over by the time the report is made.
@@ -192,7 +193,7 @@ function combineStall(stored, fresh) {
  */
 function timingLines(summary, lostTime) {
     const timing = summary.timing && typeof summary.timing === 'object' ? summary.timing : null;
-    if (!timing) return ['Pull timing: unknown', 'Longest stall overlapping the pull: unknown'];
+    if (!timing) return ['Pull timing: unknown', 'Longest delay to page tasks during the pull: unknown'];
     const since = Number.isFinite(timing.sinceLoadMs)
         ? `${formatSeconds(timing.sinceLoadMs)} after page load`
         : 'unknown';
@@ -210,7 +211,7 @@ function timingLines(summary, lostTime) {
     if (stall.status === 'found') text = `${stall.lostMs} ms (tab ${stall.visibility || 'unknown'})`;
     else if (stall.status === 'none') text = 'none';
     else if (stall.status === 'rolled-off') text = 'none retained (older stalls have rolled off the heartbeat history)';
-    lines.push(`Longest stall overlapping the pull: ${text}`);
+    lines.push(`Longest delay to page tasks during the pull: ${text}`);
     return lines;
 }
 
