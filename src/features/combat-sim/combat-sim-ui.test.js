@@ -6753,6 +6753,24 @@ describe('upgrade row handoff', () => {
         expect(task).toContain('on task');
     });
 
+    test('a weapon from another line is badged a sidegrade or a saving, never "on task"', () => {
+        const row = (extra) =>
+            upgradeRowNotesHtml({
+                cost: 1,
+                candidate: {
+                    description: 'Weapon',
+                    upgradeHrid: '/items/w',
+                    upgradeLevel: 10,
+                    type: 'tier',
+                    caveat: 'Why.',
+                    ...extra,
+                },
+            });
+        expect(row({ sidegrade: true })).toContain('>sidegrade<');
+        expect(row({ saving: true })).toContain('>saving<');
+        expect(row({ saving: true })).not.toContain('on task');
+    });
+
     test('an expanded gear-upgrade row carries no labyrinth cache-invalidation line', () => {
         const html = upgradeRowNotesHtml({
             cost: 1,

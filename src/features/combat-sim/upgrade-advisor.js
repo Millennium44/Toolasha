@@ -109,6 +109,82 @@ const MAIN_HAND_SLOT = '/equipment_types/main_hand';
 const OFF_HAND_SLOT = '/equipment_types/off_hand';
 const TWO_HAND_SLOT = '/equipment_types/two_hand';
 
+/**
+ * The one weapon swap to a lower tier the advisor offers, for what it saves: a worn T95 bulwark (plain or ★) tried
+ * against the T85 one (the build guide's `wark` tiers, build-guide.js). Maintainer's ruling, 2026-12-02.
+ */
+export const WEAPON_SAVING_SWAPS = new Map([['/items/griffin_bulwark', '/items/spiked_bulwark']]);
+
+/**
+ * Whether the character meets an item's level requirements, read off the DTO's combat levels
+ * (`/skills/ranged` → `rangedLevel`). A level the DTO does not carry is not held against the item.
+ * @param {Object} itemDetail - From `itemDetailMap`
+ * @param {Object} playerDTO - The loadout's player
+ * @returns {boolean}
+ */
+export function meetsLevelRequirements(itemDetail, playerDTO) {
+    for (const requirement of itemDetail?.equipmentDetail?.levelRequirements || []) {
+        const skill = String(requirement?.skillHrid || '')
+            .split('/')
+            .pop();
+        if (!skill) continue;
+        const level = Number(playerDTO?.[`${skill}Level`]);
+        if (Number.isFinite(level) && level < (requirement.level || 0)) return false;
+    }
+    return true;
+}
+
+/**
+ * Other weapons a worn weapon could be swapped for, in its own slot: every weapon of the same damage style (and,
+ * where both name one, the same element) at the worn item level or higher, across weapon lines, that the character
+ * can equip. A same-tier one is a sidegrade the sim scores (`sidegrade`), never offered as the "next tier" the tier
+ * walk names; refined items are left to the tier and crafting walks, which reach the worn line's own ★. Plus the
+ * one lower-tier swap offered for its saving ({@link WEAPON_SAVING_SWAPS}).
+ *
+ * @param {string} slot - The worn weapon's slot (main hand or two hand)
+ * @param {string} currentHrid - The worn weapon
+ * @param {Object} playerDTO - The loadout's player, for level requirements
+ * @param {Object} gameData - Game data payload
+ * @returns {Array<{hrid: string, name: string, sidegrade: boolean, saving: boolean}>}
+ */
+export function crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData) {
+    const details = gameData?.itemDetailMap || {};
+    const current = details[currentHrid];
+    const currentStats = current?.equipmentDetail?.combatStats;
+    const style = getItemDamageStyle(currentStats);
+    if (style === 'unknown') return [];
+    const currentLevel = current?.itemLevel || 0;
+    const baseHrid = currentHrid.replace(/_refined$/, '');
+    const options = [];
+    for (const [hrid, item] of Object.entries(details)) {
+        const eq = item?.equipmentDetail;
+        if (eq?.type !== slot || hrid === currentHrid || hrid === baseHrid) continue;
+        if (hrid.endsWith('_refined') || !hasCombatStats(item)) continue;
+        if (getItemDamageStyle(eq.combatStats) !== style) continue;
+        const element = eq.combatStats?.damageType;
+        if (element && currentStats?.damageType && element !== currentStats.damageType) continue;
+        if ((item.itemLevel || 0) < currentLevel) continue;
+        if (!meetsLevelRequirements(item, playerDTO)) continue;
+        options.push({
+            hrid,
+            name: item.name || hrid.split('/').pop(),
+            sidegrade: (item.itemLevel || 0) === currentLevel,
+            saving: false,
+        });
+    }
+    const savingHrid = WEAPON_SAVING_SWAPS.get(baseHrid);
+    const saving = savingHrid && details[savingHrid];
+    if (saving?.equipmentDetail?.type === slot && meetsLevelRequirements(saving, playerDTO)) {
+        options.push({
+            hrid: savingHrid,
+            name: saving.name || savingHrid.split('/').pop(),
+            sidegrade: false,
+            saving: true,
+        });
+    }
+    return options;
+}
+
 /** Highest level a house room can reach, until the room data says otherwise */
 export const MAX_HOUSE_LEVEL = FALLBACK_MAX_HOUSE_ROOM_LEVEL;
 
@@ -1303,6 +1379,40 @@ export function generateCandidates(
                 }
             }
 
+            // Other weapon lines of the same style, at the same tier or above, and the one lower-tier bulwark
+            // offered for its saving. The tier walk above stays strictly upward (80f4bf6a3): these are their own
+            // rows, a same-tier one marked a sidegrade for the sim to score, never named as the next tier
+            if (slot === MAIN_HAND_SLOT || slot === TWO_HAND_SLOT) {
+                const currentName = itemDetails?.name || currentHrid.split('/').pop();
+                for (const option of crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData)) {
+                    if (candidates.some((c) => c.slot === slot && !c.addedSlots && c.upgradeHrid === option.hrid)) {
+                        continue;
+                    }
+                    candidates.push({
+                        slot,
+                        currentHrid,
+                        currentLevel,
+                        upgradeHrid: option.hrid,
+                        upgradeLevel: currentLevel,
+                        swapLabel: { from: currentName, to: [option.name] },
+                        description: swapDescription(currentName, currentLevel, [option.name], [currentLevel]),
+                        type: 'tier',
+                        ...(option.sidegrade
+                            ? {
+                                  sidegrade: true,
+                                  caveat: 'Another weapon line at the same tier, not a step up: the sim decides whether it helps.',
+                              }
+                            : {}),
+                        ...(option.saving
+                            ? {
+                                  saving: true,
+                                  caveat: 'A lower tier, offered for what it saves: the Cost nets the resale of the piece it replaces.',
+                              }
+                            : {}),
+                    });
+                }
+            }
+
             // A charm's tier is not a crafting chain in the data — the families
             // are named ("Basic/Expert … Charm") and separated by item level —
             // so the chain walk above finds nothing to offer. The next charm of
@@ -1347,6 +1457,7 @@ export function generateCandidates(
                     if (!eq || eq.type !== '/equipment_types/main_hand') continue;
                     if (!hasCombatStats(item)) continue;
                     if ((item.itemLevel || 0) < twoHandLevel) continue;
+                    if (!meetsLevelRequirements(item, playerDTO)) continue;
 
                     const style = getItemDamageStyle(eq.combatStats);
                     if (style !== damageStyle) continue;
@@ -1397,12 +1508,14 @@ export function generateCandidates(
                 const mainHandLevel = mainHandItem?.itemLevel || 0;
                 const enhLevel = mainHandEquip.enhancementLevel || 0;
 
-                // Find two_hand weapons with matching style above current main_hand level
+                // Find two_hand weapons with matching style at or above the current main_hand level: a same-tier
+                // two-hander is another weapon line the sim scores, not a paid "next tier"
                 for (const [itemHrid, item] of Object.entries(gameData.itemDetailMap)) {
                     const eq = item.equipmentDetail;
                     if (!eq || eq.type !== '/equipment_types/two_hand') continue;
                     if (!hasCombatStats(item)) continue;
-                    if ((item.itemLevel || 0) <= mainHandLevel) continue;
+                    if ((item.itemLevel || 0) < mainHandLevel) continue;
+                    if (!meetsLevelRequirements(item, playerDTO)) continue;
 
                     const style = getItemDamageStyle(eq.combatStats);
                     if (style !== damageStyle) continue;
@@ -11709,6 +11822,9 @@ function tierAppliesToWorn(candidate, worn, equipment, gameData) {
     const upgrade = details?.[candidate.upgradeHrid];
     const current = details?.[worn.hrid];
     if (!upgrade || !current) return worn.hrid === candidate.currentHrid;
+
+    // The one lower-tier swap offered for its saving reaches only the loadouts wearing a piece it is the saving for
+    if (candidate.saving) return WEAPON_SAVING_SWAPS.get(worn.hrid.replace(/_refined$/, '')) === candidate.upgradeHrid;
 
     // A lower-tier piece is not an upgrade for this room even though it is for
     // the room the candidate came from

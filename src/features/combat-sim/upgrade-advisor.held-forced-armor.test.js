@@ -62,6 +62,8 @@ const itemDetailMap = () => ({
     [ROBE_BOTTOMS]: gear('Royal Nature Robe Bottoms', LEGS, { natureAmplify: 0.1 }),
     [ANCHOR_BODY]: gear('Anchorbound Plate Body', BODY, { armor: 50 }),
     [ANCHOR_LEGS]: gear('Anchorbound Plate Legs', LEGS, { armor: 40 }),
+    '/items/sundering_crossbow': gear('Sundering Crossbow', MAIN, { rangedDamage: 0.4 }),
+    '/items/cursed_bow': gear('Cursed Bow', '/equipment_types/two_hand', { rangedDamage: 0.6 }),
     // The game leaves `isTradable` off untradable gear; both shapes are covered
     [ANCHOR_LEGS_R]: {
         ...gear('Anchorbound Plate Legs ★', LEGS, { armor: 55 }),
@@ -295,5 +297,18 @@ describe('a held plain copy', () => {
         expect(advisor.calculateUpgradeCost(row, gameData, false)).toBeGreaterThan(0);
         // An ordinary swap (not forced gear) to the same held copy keeps its old pricing
         expect(advisor.calculateUpgradeCost({ ...row, labArmor: false }, gameData, true)).toBeGreaterThan(0);
+    });
+});
+
+describe('a weapon from another line of the same style', () => {
+    test('is generated and scored in the loadout it reaches', async () => {
+        const crossbow = fight('fly', worn(ROBE_TOP, 7), worn(ROBE_BOTTOMS, 7));
+        crossbow.dto.equipment[MAIN] = worn('/items/sundering_crossbow', 10);
+        const raw = await run([crossbow, fight('bat', worn(ROBE_TOP, 7), worn(ROBE_BOTTOMS, 7))]);
+        const bow = raw.results.find((row) => row.candidate.upgradeHrid === '/items/cursed_bow');
+        expect(bow).toBeDefined();
+        // Simmed in the crossbow loadout only, not in the trident one
+        expect(bow.fights.map((f) => f.applied)).toEqual([true, false]);
+        expect(Number.isFinite(bow.attemptsDelta)).toBe(true);
     });
 });

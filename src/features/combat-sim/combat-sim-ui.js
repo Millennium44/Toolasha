@@ -1575,8 +1575,10 @@ export function upgradeRowNotesHtml(result) {
     }
 
     if (candidate.caveat) {
+        // A weapon row from another line says what kind of swap it is; every other caveat is the trinket's task note
+        const label = candidate.saving ? 'saving' : candidate.sidegrade ? 'sidegrade' : 'on task';
         notes.push(
-            `<span title="${candidate.caveat}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">on task</span>`
+            `<span title="${candidate.caveat}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`
         );
     }
 
