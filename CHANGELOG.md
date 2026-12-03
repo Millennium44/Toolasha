@@ -12,7 +12,7 @@ Each missing-materials tab now adds what the missing amount costs to buy, as in 
 
 ### Upgrade advisor shops a craft from a base you hold
 
-A craft that uses a copy you already hold at the recipe's level (a spare +10 to refine, say) now hooks up to the advisor's Missing Mats shopping instead of reading "cannot follow yet". A held copy that still needs enhancing says so plainly.
+A craft that uses a copy you already hold at the recipe's level, spare or worn (a +10 to refine, say), now hooks up to the advisor's Missing Mats shopping instead of reading "cannot follow yet". A held copy that still needs enhancing says so plainly.
 
 ### Fewer reload prompts after a sync pull
 
