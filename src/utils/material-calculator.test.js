@@ -713,6 +713,26 @@ describe('calculateEnhancementMaterialRequirements', () => {
         expect(protection.missing).toBe(1);
     });
 
+    test('with several copies the item as its own protection sets aside one bench copy per copy', () => {
+        state.enhancementResult = { attempts: 10, protectionCount: 1 };
+        state.inventory = [
+            {
+                itemLocationHrid: '/item_locations/inventory',
+                itemHrid: '/items/sword',
+                enhancementLevel: 0,
+                count: 3,
+            },
+        ];
+
+        const result = calculateEnhancementMaterialRequirements('/items/sword', 0, 5, '/items/sword', 2, null, null, 3);
+        const protection = result.find((material) => material.itemHrid === '/items/sword');
+
+        // Three swords are held and three copies each need one on the bench: none is left to spend
+        expect(protection.required).toBe(3);
+        expect(protection.have).toBe(0);
+        expect(protection.missing).toBe(3);
+    });
+
     test('keeps protection have as owned stock and applies other claims to available only for an owner', () => {
         state.enhancementResult = { attempts: 10, protectionCount: 1 };
         state.gameData.itemDetailMap['/items/protection_scroll'] = { name: 'Protection Scroll', isTradable: true };

@@ -529,9 +529,13 @@ export function summarizeBestProtectionPlan(plan, holdings, { requirements = nul
             ? 'nothing missing'
             : buys.map((buy) => `${formatCount(buy.count)} ${buy.name}`).join(', ')
         : null;
+    // Nothing priced: a "≥ 0" floor would read as a figure, so say there is no price (as the button's label does)
+    const nothingPriced = Boolean(buys && buys.length > 0 && buys.every((buy) => buy.unpriced));
     const totalText =
         total && buys.length > 0
-            ? `${total.lowerBound ? '≥' : '≈'} ${formatKMB(total.coins, 1)}${total.lowerBound ? ' ⚠' : ''}`
+            ? nothingPriced
+                ? 'no price ⚠'
+                : `${total.lowerBound ? '≥' : '≈'} ${formatKMB(total.coins, 1)}${total.lowerBound ? ' ⚠' : ''}`
             : '';
 
     const outLines = [];

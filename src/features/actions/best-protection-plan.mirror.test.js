@@ -425,6 +425,28 @@ describe('the summary', () => {
         expect(s.lines[1]).toContain('⚠');
     });
 
+    test('a bill with no price on any line says so instead of showing a zero floor', () => {
+        const s = plan.summarizeBestProtectionPlan(
+            {
+                route: 'single',
+                itemHrid: BASE,
+                targetLevel: 5,
+                protectFrom: 3,
+                protectionItemHrid: PROT,
+                unitPrices: {},
+            },
+            undefined,
+            {
+                requirements: [
+                    { itemHrid: PROT, itemName: 'Mirror of Protection', missing: 4, isTradeable: true, unitPrice: 0 },
+                ],
+            }
+        );
+        expect(s.total).toMatchObject({ coins: 0, unpriced: true, lowerBound: true });
+        expect(s.text).toContain('no price');
+        expect(s.text).not.toMatch(/≥ 0/);
+    });
+
     test('a protection price that is only an estimate marks the total', () => {
         state.path = mirrorStrategy({ protPartial: true });
         const s = summarize();

@@ -687,8 +687,9 @@ export function calculateEnhancementMaterialRequirements(
         if (protDetails) {
             const held = unclaimedBoughtCount(protectionItemHrid) + heldInBag(inventory, protectionItemHrid);
             // When this item is the +0 copy on the enhancement bench, that copy cannot also be
-            // consumed as protection. Keep protection inventory separate from its target copy.
-            const benchCopy = protectionItemHrid === itemHrid && startLevel === 0 ? 1 : 0;
+            // consumed as protection, and each copy taken to the target has its own. Keep protection inventory
+            // separate from its target copies.
+            const benchCopy = protectionItemHrid === itemHrid && startLevel === 0 ? copyCount : 0;
             const have = Math.max(0, held - benchCopy);
             const available = ownerId
                 ? effectiveInventory(protectionItemHrid, 0, { excludeOwner: ownerId, held: have })
