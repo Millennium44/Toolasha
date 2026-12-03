@@ -6372,19 +6372,20 @@ describe('the all-fights Combat levels table', () => {
         expect([...levelNames()].sort()).toEqual(['Defense 125 → 130', 'Melee 138 → 143']);
         const headers = [...container.querySelectorAll('th[data-af-level-sort]')].map((th) => th.textContent.trim());
         expect(headers[0]).toBe('Skill');
-        expect(headers).toEqual(expect.arrayContaining(['Level Time', 'Hours / attempt saved']));
+        // No grind-time columns: a Labyrinth fight earns no combat experience to time a level by
+        expect(headers).not.toEqual(expect.arrayContaining(['Level Time']));
+        expect(headers).not.toEqual(expect.arrayContaining(['Hours / attempt saved']));
         expect(headers.some((h) => h.startsWith('Score'))).toBe(true);
         expect(container.textContent).not.toContain('could not be drawn');
     });
 
-    test('hours per attempt saved is level time over the attempts saved, and scores follow it', () => {
+    test('the score is attempts saved and win rate, counted equally', () => {
         ui._renderAllFightsResults(analysis([defense(), melee()]), container);
 
-        expect(levelRowFor('Defense').querySelector('[data-level-hours-per]').textContent).toBe('5.0h');
-        expect(levelRowFor('Melee').querySelector('[data-level-hours-per]').textContent).toBe('12.0h');
+        expect(container.querySelector('[data-level-hours-per]')).toBeNull();
         // % of best across two columns: Defense is best in both (100); Melee
-        // scores 5/12 on hours and 0.2/0.3 on win rate, averaged
-        const expectedMelee = ((100 * 5) / 12 + (100 * 0.2) / 0.3) / 2;
+        // saves 1 of Defense's 2 attempts and adds 0.2 of its 0.3 win rate, averaged
+        const expectedMelee = ((100 * 1) / 2 + (100 * 0.2) / 0.3) / 2;
         expect(levelRowFor('Defense').querySelector('[data-level-score]').textContent).toBe('100');
         expect(levelRowFor('Melee').querySelector('[data-level-score]').textContent).toBe(
             String(Math.round(expectedMelee))
@@ -6407,11 +6408,10 @@ describe('the all-fights Combat levels table', () => {
         expect(levelNames()[0]).toBe('Defense 125 → 130');
     });
 
-    test('a row that saves nothing shows a dash, and a row from before the fields existed still draws', () => {
+    test('a row that saves nothing scores nothing, and a row from before the fields existed still draws', () => {
         const flat = level('rangedLevel', 'Ranged', 90, 95, { attemptsDelta: 0.2, avgWinDelta: -0.01 });
         ui._renderAllFightsResults(analysis([flat, melee()]), container);
 
-        expect(levelRowFor('Ranged').querySelector('[data-level-hours-per]').textContent).toBe('—');
         expect(levelRowFor('Ranged').querySelector('[data-level-score]').textContent).toBe('—');
 
         const old = melee();
@@ -6419,27 +6419,27 @@ describe('the all-fights Combat levels table', () => {
         delete old.primarySkills;
         delete old.alongside;
         ui._renderAllFightsResults(analysis([old]), container);
-        expect(container.querySelector('[data-level-hours-per]').textContent).toBe('—');
+        expect(container.querySelector('[data-level-score]')).not.toBeNull();
         expect(container.textContent).not.toContain('could not be drawn');
     });
 
-    test('names the weapon skill that levels along the way', () => {
+    test('no grind-time note: neither the weapon skill line nor the 30% intro', () => {
         ui._renderAllFightsResults(analysis([defense(), melee()]), container);
 
-        expect(container.textContent).toContain('+ Attack 120 → 123 along the way');
-        expect(container.textContent).toContain('Attack gains no level along the way');
-        expect(container.textContent).toContain('30% of all combat XP');
+        expect(container.textContent).not.toContain('along the way');
+        expect(container.textContent).not.toContain('30% of all combat XP');
+        expect(container.textContent).not.toContain('Level time assumes');
     });
 
     test('a header click sorts the level table on its own state', () => {
         ui._renderAllFightsResults(analysis([defense(), melee()]), container);
 
-        container.querySelector('th[data-af-level-sort="hoursPer"]').click();
-        expect(ui._allFightsLevelSort).toEqual({ key: 'hoursPer', dir: 'asc' });
+        container.querySelector('th[data-af-level-sort="attemptsDelta"]').click();
+        expect(ui._allFightsLevelSort).toEqual({ key: 'attemptsDelta', dir: 'asc' });
         expect(levelNames()).toEqual(['Defense 125 → 130', 'Melee 138 → 143']);
 
-        container.querySelector('th[data-af-level-sort="hoursPer"]').click();
-        expect(ui._allFightsLevelSort).toEqual({ key: 'hoursPer', dir: 'desc' });
+        container.querySelector('th[data-af-level-sort="attemptsDelta"]').click();
+        expect(ui._allFightsLevelSort).toEqual({ key: 'attemptsDelta', dir: 'desc' });
         expect(levelNames()).toEqual(['Melee 138 → 143', 'Defense 125 → 130']);
         // The gear table's sort is untouched
         expect(ui._allFightsSort).toBeNull();
@@ -6483,19 +6483,20 @@ describe('the all-fights Combat levels table', () => {
         inner.remove();
     });
 
-    test('the CSV keeps the level rows, typed, with their hours', () => {
+    test('the CSV keeps the level rows, typed, with their score and no hours', () => {
         ui._renderAllFightsResults(analysis([gear, defense()]), container);
 
         container.previousElementSibling.querySelector('button').click();
         expect(csv.saved).toHaveLength(1);
         const [header, ...lines] = csv.saved[0].split(/\r?\n/).filter(Boolean);
         expect(header).toContain('Type');
-        expect(header).toContain('Hours per attempt saved');
+        expect(header).not.toContain('Hours');
+        expect(header).toContain('Combat levels score');
         const gearLine = lines.find((l) => l.includes('Fancy Helm'));
         const levelLine = lines.find((l) => l.includes('Defense 125'));
         expect(gearLine).toContain('gear');
         expect(levelLine).toContain('combat level');
-        expect(levelLine).toContain('5');
+        expect(levelLine.split(',').at(-1)).toBe('100');
     });
 
     // The CSV's Type column is read off the candidate's own type, with the game's shapes: an ability level is

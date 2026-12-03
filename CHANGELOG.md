@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Lab sim Combat levels table drops its empty hours columns
+
+Level Time, Hours / attempt saved and the weapon-skill note are gone: a Labyrinth fight earns no combat experience in the sim, so they only ever showed dashes. Rows now score on attempts saved and win rate.
+
 ### Lab sim gear rows show what each piece replaces
 
 A forced gear row that replaces different pieces in different loadouts now shows one line per slot: the new piece, then every piece it replaces there, each with its icon, instead of one long line joined by slashes.
