@@ -210,6 +210,8 @@ vi.mock('./skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() })
 
 const {
     generateCandidates,
+    WEAPON_SAVING_SWAPS,
+    meetsLevelRequirements,
     applyPathBootsSimLevel,
     addRefinedPathBootCandidates,
     runUpgradeAnalysis,
@@ -5099,9 +5101,38 @@ describe('tier progression sidegrade guard', () => {
         const candidates = generateCandidates(buildPlayer('/items/sword_a', 5), buildSiblingGameData(), 'equipment');
         const tiers = candidates.filter((c) => c.type === 'tier');
 
-        // Sword B is the immediate neighbour but the same tier — a paid sidegrade
-        expect(tiers.some((c) => c.upgradeHrid === '/items/sword_b')).toBe(false);
-        expect(tiers.some((c) => c.upgradeHrid === '/items/sword_c')).toBe(true);
+        // Sword B is the immediate neighbour but the same tier: never named as the next tier. Weapons are the one
+        // exception to leaving it out (maintainer, 2026-12-02): another weapon line of the same tier is its own
+        // row, marked a sidegrade, for the sim to score
+        const swordB = tiers.filter((c) => c.upgradeHrid === '/items/sword_b');
+        expect(swordB).toHaveLength(1);
+        expect(swordB[0].sidegrade).toBe(true);
+        const swordC = tiers.find((c) => c.upgradeHrid === '/items/sword_c');
+        expect(swordC).toBeDefined();
+        expect(swordC.sidegrade).toBeUndefined();
+    });
+
+    test('a same-item-level sibling outside the weapon slots is still left out', () => {
+        const NECK_SLOT = '/equipment_types/neck';
+        const necklace = (name, itemLevel, damage) => ({
+            name,
+            itemLevel,
+            sortIndex: 1,
+            equipmentDetail: { type: NECK_SLOT, combatStats: { slashDamage: damage } },
+        });
+        const gameData = {
+            actionDetailMap: {},
+            itemDetailMap: {
+                '/items/necklace_a': necklace('Necklace A', 50, 10),
+                '/items/necklace_b': necklace('Necklace B', 50, 10),
+                '/items/necklace_c': necklace('Necklace C', 70, 20),
+            },
+        };
+        const dto = buildPlayer('/items/sword_a', 5);
+        dto.equipment = { [NECK_SLOT]: { hrid: '/items/necklace_a', enhancementLevel: 5 } };
+        const tiers = generateCandidates(dto, gameData, 'equipment').filter((c) => c.type === 'tier');
+        expect(tiers.some((c) => c.upgradeHrid === '/items/necklace_b')).toBe(false);
+        expect(tiers.some((c) => c.upgradeHrid === '/items/necklace_c')).toBe(true);
     });
 
     test('still suggests a refined variant sharing the base item level', () => {
@@ -12983,5 +13014,438 @@ describe('upgrade trims: Score and drink relevance', () => {
             expect(offered(noWeapon, data())).toContain('/items/magic_coffee');
             expect(offered(player(['/abilities/unknown']), data())).toContain('/items/ranged_coffee');
         });
+    });
+});
+
+describe('weapon swaps across lines of the same style', () => {
+    const OFF = '/equipment_types/off_hand';
+    const TWO_HAND_SLOT = '/equipment_types/two_hand';
+    const ranged = (rangedDamage) => ({ rangedDamage, rangedAccuracy: rangedDamage / 2 });
+    // Shapes and levels read off the test server's game data (2026-12-02): Griffin Bulwark T95 two-hand with only
+    // defensiveDamage 1.1 (defense 95, ★ defense 110), Spiked Bulwark T85 defensiveDamage 0.88 (defense 85), Chaotic
+    // Flail T95 main hand smashDamage 2.25, Cursed Bow T95 two-hand rangedDamage 1.3 (ranged 95), Sundering
+    // Crossbow T95 main hand. The other entries are stand-ins
+    const weapon = (name, type, itemLevel, combatStats, requirement = 0, skill = 'ranged') => ({
+        name,
+        itemLevel,
+        isTradable: true,
+        sortIndex: itemLevel,
+        equipmentDetail: {
+            type,
+            combatStats,
+            levelRequirements: requirement ? [{ skillHrid: `/skills/${skill}`, level: requirement }] : [],
+        },
+    });
+    const gameData = () => ({
+        actionDetailMap: {},
+        itemDetailMap: {
+            '/items/sundering_crossbow': weapon('Sundering Crossbow', MAIN_HAND, 95, ranged(40), 95),
+            '/items/manticore_shield': weapon('Manticore Shield', OFF, 95, { rangedAccuracy: 5, armor: 10 }),
+            '/items/cursed_bow': weapon(
+                'Cursed Bow',
+                TWO_HAND_SLOT,
+                95,
+                { attackInterval: 3200000000, rangedDamage: 1.3 },
+                95
+            ),
+            '/items/vampiric_bow': weapon('Vampiric Bow', TWO_HAND_SLOT, 85, ranged(45), 85),
+            '/items/soul_hunter_crossbow': weapon('Soul Hunter Crossbow', MAIN_HAND, 85, ranged(30), 85),
+            // A same-tier ranged main hand the character cannot yet wear, and one it can
+            '/items/locked_crossbow': weapon('Locked Crossbow', MAIN_HAND, 95, ranged(42), 120),
+            '/items/other_crossbow': weapon('Other Crossbow', MAIN_HAND, 95, ranged(41), 90),
+            '/items/blazing_trident': weapon(
+                'Blazing Trident',
+                MAIN_HAND,
+                95,
+                { magicDamage: 50, fireAmplify: 0.3, damageType: '/damage_types/fire' },
+                95,
+                'magic'
+            ),
+            '/items/griffin_bulwark': weapon(
+                'Griffin Bulwark',
+                TWO_HAND_SLOT,
+                95,
+                { attackInterval: 3600000000, defensiveDamage: 1.1 },
+                95,
+                'defense'
+            ),
+            '/items/griffin_bulwark_refined': weapon(
+                'Griffin Bulwark ★',
+                TWO_HAND_SLOT,
+                95,
+                { attackInterval: 3600000000, defensiveDamage: 1.3 },
+                110,
+                'defense'
+            ),
+            '/items/spiked_bulwark': weapon(
+                'Spiked Bulwark',
+                TWO_HAND_SLOT,
+                85,
+                { attackInterval: 3600000000, defensiveDamage: 0.88 },
+                85,
+                'defense'
+            ),
+            '/items/holy_bulwark': weapon(
+                'Holy Bulwark',
+                TWO_HAND_SLOT,
+                70,
+                { attackInterval: 3600000000, defensiveDamage: 0.6 },
+                70,
+                'defense'
+            ),
+            '/items/chaotic_flail': weapon(
+                'Chaotic Flail',
+                MAIN_HAND,
+                95,
+                { attackInterval: 3300000000, smashDamage: 2.25 },
+                95,
+                'attack'
+            ),
+            // A two-handed smash weapon that is not a bulwark
+            '/items/great_hammer': weapon('Great Hammer', TWO_HAND_SLOT, 95, { smashDamage: 2.4 }, 95, 'attack'),
+            '/items/brutal_shield': weapon('Brutal Shield', OFF, 95, { smashAccuracy: 5, armor: 10 }, 0),
+        },
+    });
+    const crossbowLoadout = (rangedLevel = 100) => ({
+        rangedLevel,
+        magicLevel: 100,
+        defenseLevel: 120,
+        attackLevel: 100,
+        equipment: {
+            [MAIN_HAND]: { hrid: '/items/sundering_crossbow', enhancementLevel: 10 },
+            [OFF]: { hrid: '/items/manticore_shield', enhancementLevel: 5 },
+        },
+        abilities: [],
+    });
+    const offered = (candidates) => candidates.map((c) => c.upgradeHrid);
+
+    test('a crossbow loadout tries the same-tier Cursed Bow, which drops the shield', () => {
+        const candidates = generateCandidates(crossbowLoadout(), gameData(), 'equipment');
+        const bow = candidates.find((c) => c.upgradeHrid === '/items/cursed_bow');
+        expect(bow).toBeDefined();
+        expect(bow).toMatchObject({
+            type: 'cross_slot',
+            addedSlots: { [TWO_HAND_SLOT]: { hrid: '/items/cursed_bow', enhancementLevel: 10 } },
+            clearedSlots: [MAIN_HAND, OFF],
+        });
+        expect(bow.removedItems).toEqual([
+            { hrid: '/items/sundering_crossbow', enhancementLevel: 10 },
+            { hrid: '/items/manticore_shield', enhancementLevel: 5 },
+        ]);
+        // Installed, the two-hander leaves no off hand behind
+        const after = applyCandidateToDTO(crossbowLoadout(), bow);
+        expect(after.equipment[OFF]).toBeFalsy();
+        expect(after.equipment[TWO_HAND_SLOT]).toMatchObject({ hrid: '/items/cursed_bow' });
+    });
+
+    test('another same-tier line in the same hand is a sidegrade row, never the next tier', () => {
+        const candidates = generateCandidates(crossbowLoadout(), gameData(), 'equipment');
+        const other = candidates.filter((c) => c.upgradeHrid === '/items/other_crossbow');
+        expect(other).toHaveLength(1);
+        expect(other[0]).toMatchObject({ type: 'tier', sidegrade: true, slot: MAIN_HAND, upgradeLevel: 10 });
+        expect(other[0].caveat).toContain('same tier');
+    });
+
+    test('lower tiers, other styles and weapons above the character level are not offered', () => {
+        const hrids = offered(generateCandidates(crossbowLoadout(), gameData(), 'equipment'));
+        expect(hrids).not.toContain('/items/vampiric_bow');
+        expect(hrids).not.toContain('/items/soul_hunter_crossbow');
+        expect(hrids).not.toContain('/items/blazing_trident');
+        expect(hrids).not.toContain('/items/griffin_bulwark');
+        expect(hrids).not.toContain('/items/locked_crossbow');
+        // Below Cursed Bow's requirement, it is out too
+        expect(offered(generateCandidates(crossbowLoadout(94), gameData(), 'equipment'))).not.toContain(
+            '/items/cursed_bow'
+        );
+    });
+
+    test('a worn T95 bulwark tries the T85 one, as a saving, and only there', () => {
+        expect(WEAPON_SAVING_SWAPS.get('/items/griffin_bulwark')).toBe('/items/spiked_bulwark');
+        const tank = {
+            defenseLevel: 120,
+            equipment: { [TWO_HAND_SLOT]: { hrid: '/items/griffin_bulwark', enhancementLevel: 10 } },
+            abilities: [],
+        };
+        const candidates = generateCandidates(tank, gameData(), 'equipment');
+        const saving = candidates.filter((c) => c.upgradeHrid === '/items/spiked_bulwark');
+        expect(saving).toHaveLength(1);
+        expect(saving[0]).toMatchObject({ type: 'tier', saving: true, upgradeLevel: 10 });
+        expect(saving[0].caveat).toContain('saves');
+        expect(candidateAppliesToDTO(saving[0], tank, gameData())).toBe(true);
+        // Not a "saving" for anyone not wearing the T95 bulwark
+        const otherTank = { equipment: { [TWO_HAND_SLOT]: { hrid: '/items/cursed_bow', enhancementLevel: 10 } } };
+        expect(candidateAppliesToDTO(saving[0], otherTank, gameData())).toBe(false);
+        // Any other lower tier stays out
+        expect(offered(candidates).filter((hrid) => hrid !== '/items/spiked_bulwark')).not.toContain(
+            '/items/vampiric_bow'
+        );
+    });
+
+    test('the saving reads as gold handed back when the T95 sells for more than the T85 costs', () => {
+        getItemPrices.mockImplementation((hrid, level) => {
+            if (level !== 10) return null;
+            if (hrid === '/items/spiked_bulwark') return { ask: 20_000_000, bid: 18_000_000 };
+            if (hrid === '/items/griffin_bulwark') return { ask: 300_000_000, bid: 250_000_000 };
+            return null;
+        });
+        resolveItemPrice.mockImplementation(conservativeBook());
+        const tank = { equipment: { [TWO_HAND_SLOT]: { hrid: '/items/griffin_bulwark', enhancementLevel: 10 } } };
+        const [saving] = generateCandidates(tank, gameData(), 'equipment').filter(
+            (c) => c.upgradeHrid === '/items/spiked_bulwark'
+        );
+        expect(calculateUpgradeCost(saving, gameData())).toBeLessThan(0);
+    });
+
+    const wearing = (hrid, levels = { defenseLevel: 120, attackLevel: 120, rangedLevel: 120 }) => ({
+        ...levels,
+        equipment: { [hrid.includes('flail') ? MAIN_HAND : TWO_HAND_SLOT]: { hrid, enhancementLevel: 10 } },
+        abilities: [],
+    });
+
+    test('a worn ★ Griffin Bulwark gets the saving row too', () => {
+        const candidates = generateCandidates(wearing('/items/griffin_bulwark_refined'), gameData(), 'equipment');
+        expect(candidates.filter((c) => c.upgradeHrid === '/items/spiked_bulwark' && c.saving)).toHaveLength(1);
+    });
+
+    test('bulwark tiers step up among bulwarks, as a step and not a sidegrade', () => {
+        const fromSpiked = generateCandidates(wearing('/items/spiked_bulwark'), gameData(), 'equipment');
+        const griffin = fromSpiked.find((c) => c.upgradeHrid === '/items/griffin_bulwark');
+        expect(griffin).toBeDefined();
+        expect(griffin.sidegrade).toBeUndefined();
+        expect(griffin.saving).toBeUndefined();
+    });
+
+    test('a bulwark and a mace never stand in for each other, in either hand arrangement', () => {
+        for (const worn of ['/items/griffin_bulwark', '/items/spiked_bulwark']) {
+            const hrids = offered(generateCandidates(wearing(worn), gameData(), 'equipment'));
+            expect(hrids).not.toContain('/items/great_hammer');
+            expect(hrids).not.toContain('/items/chaotic_flail');
+        }
+        for (const worn of ['/items/chaotic_flail', '/items/great_hammer']) {
+            const hrids = offered(generateCandidates(wearing(worn), gameData(), 'equipment'));
+            expect(hrids.filter((hrid) => hrid.includes('bulwark'))).toEqual([]);
+        }
+    });
+
+    test('a two-hand swap at the same tier carries the sidegrade badge, a higher one does not', () => {
+        const bow = generateCandidates(crossbowLoadout(), gameData(), 'equipment').find(
+            (c) => c.upgradeHrid === '/items/cursed_bow'
+        );
+        expect(bow).toMatchObject({ type: 'cross_slot', sidegrade: true });
+        expect(bow.caveat).toContain('same tier');
+        const fromSoulHunter = {
+            ...crossbowLoadout(),
+            equipment: { [MAIN_HAND]: { hrid: '/items/soul_hunter_crossbow', enhancementLevel: 10 } },
+        };
+        const step = generateCandidates(fromSoulHunter, gameData(), 'equipment').find(
+            (c) => c.type === 'cross_slot' && c.upgradeHrid === '/items/cursed_bow'
+        );
+        expect(step).toBeDefined();
+        expect(step.sidegrade).toBeUndefined();
+    });
+
+    test('a one-hand swap at the same tier from a two-hander carries the sidegrade badge', () => {
+        const swaps = generateCandidates(wearing('/items/great_hammer'), gameData(), 'equipment').filter(
+            (c) => c.type === 'cross_slot' && c.upgradeHrid === '/items/chaotic_flail'
+        );
+        expect(swaps.length).toBeGreaterThan(0);
+        for (const swap of swaps) expect(swap.sidegrade).toBe(true);
+    });
+
+    test('a level the DTO only filled in is not held against a weapon', () => {
+        const bow = gameData().itemDetailMap['/items/cursed_bow'];
+        expect(meetsLevelRequirements(bow, { rangedLevel: 1 })).toBe(false);
+        expect(meetsLevelRequirements(bow, { rangedLevel: 1, unknownLevels: ['rangedLevel'] })).toBe(true);
+        expect(meetsLevelRequirements(bow, { rangedLevel: 95 })).toBe(true);
+    });
+
+    test('a same-tier weapon row reaches only same-tier wearers, a step-up row only the others', () => {
+        const data = gameData();
+        const bulwarks = generateCandidates(wearing('/items/holy_bulwark'), data, 'equipment');
+        const step = bulwarks.find((c) => c.upgradeHrid === '/items/spiked_bulwark' && !c.saving);
+        expect(step).toBeDefined();
+        const saving = generateCandidates(wearing('/items/griffin_bulwark'), data, 'equipment').find(
+            (c) => c.upgradeHrid === '/items/spiked_bulwark'
+        );
+        // Each reaches only its own group, and they pool apart
+        expect(candidateAppliesToDTO(step, wearing('/items/holy_bulwark'), data)).toBe(true);
+        expect(candidateAppliesToDTO(step, wearing('/items/griffin_bulwark'), data)).toBe(false);
+        expect(candidateAppliesToDTO(saving, wearing('/items/holy_bulwark'), data)).toBe(false);
+        expect(candidateAppliesToDTO(saving, wearing('/items/griffin_bulwark'), data)).toBe(true);
+        // Other Crossbow is a sidegrade for a Sundering wearer and a step up from Soul Hunter
+        const side = generateCandidates(crossbowLoadout(), data, 'equipment').find(
+            (c) => c.upgradeHrid === '/items/other_crossbow'
+        );
+        const soul = { ...crossbowLoadout(), equipment: { [MAIN_HAND]: { hrid: '/items/soul_hunter_crossbow' } } };
+        const up = generateCandidates(soul, data, 'equipment').find((c) => c.upgradeHrid === '/items/other_crossbow');
+        expect(side.sidegrade).toBe(true);
+        expect(up.sidegrade).toBeUndefined();
+        expect(candidateAppliesToDTO(side, soul, data)).toBe(false);
+        expect(candidateAppliesToDTO(up, crossbowLoadout(), data)).toBe(false);
+        expect(candidateAppliesToDTO(up, soul, data)).toBe(true);
+    });
+});
+
+describe('two rows that each sell the same held item', () => {
+    const CAPE = '/items/grand_cape_refined';
+    const NECK = '/equipment_types/neck';
+    const seller = (name, slot) => ({
+        candidate: { type: 'cross_slot', slot, upgradeHrid: `/items/${name}`, description: name },
+        cost: 10,
+        costDetail: { buys: [], credits: [{ hrid: CAPE, enhancementLevel: 7, price: 1000 }], gross: 1010, net: 10 },
+        attemptsDelta: -1,
+        significant: true,
+    });
+    const rows = () => [seller('a', BACK), seller('b', NECK)];
+    const atSeven = (itemLocationHrid) => ({ itemHrid: CAPE, enhancementLevel: 7, count: 1, itemLocationHrid });
+    afterEach(() => {
+        held.items = [];
+    });
+
+    test('with one copy, both cannot be pinned, and the reason says both sell it', () => {
+        held.items = [atSeven('/item_locations/back')];
+        const plan = planWithinBudget(rows(), 1e12, { required: rows().map(candidateKey) });
+        expect(plan.picks).toEqual([]);
+        expect(plan.blocked.map((b) => b.reason).join(' ')).toContain('both sell the copy you hold');
+    });
+
+    test('with two copies, each sells one', () => {
+        held.items = [atSeven('/item_locations/back'), atSeven('/item_locations/inventory')];
+        const plan = planWithinBudget(rows(), 1e12, { required: rows().map(candidateKey) });
+        expect(plan.blocked ?? []).toEqual([]);
+        expect(plan.picks).toHaveLength(2);
+    });
+
+    // Codex on #1220: with two copies, each pair of three rows looked fine, so two rows sold a copy each while a
+    // third forced row wore one for free
+    const wearer = () => ({
+        candidate: { type: 'cross_slot', slot: '/equipment_types/ring', upgradeHrid: CAPE, description: 'wear' },
+        cost: 0,
+        costDetail: {
+            buys: [{ hrid: CAPE, enhancementLevel: 7, price: 0, owned: true }],
+            credits: [],
+            gross: 0,
+            net: 0,
+            ladder: {
+                itemHrid: CAPE,
+                fromLevel: 7,
+                toLevel: 7,
+                alreadyHeld: true,
+                owned: true,
+                copiesAtLevel: 2,
+                isSelf: true,
+            },
+        },
+        attemptsDelta: -1,
+        significant: true,
+    });
+
+    test('two copies cannot be sold twice and also worn: the copies are counted across all the rows', () => {
+        held.items = [atSeven('/item_locations/back'), atSeven('/item_locations/inventory')];
+        const all = [...rows(), wearer()];
+        const greedy = planWithinBudget(all, 1e12, {});
+        expect(greedy.picks).toHaveLength(2);
+        const pinned = planWithinBudget(all, 1e12, { required: all.map(candidateKey) });
+        expect(pinned.picks).toEqual([]);
+        expect(pinned.blocked).toHaveLength(1);
+        expect(pinned.blocked[0].ids).toHaveLength(3);
+        expect(pinned.blocked[0].reason).toContain('one sells a copy you hold that the other uses');
+        // One sale and the wearer fit in two copies
+        const two = [rows()[0], wearer()];
+        expect(planWithinBudget(two, 1e12, { required: two.map(candidateKey) }).picks).toHaveLength(2);
+    });
+});
+
+describe('two rows that buy the same piece for different loadouts', () => {
+    const SPIKED = '/items/spiked_bulwark';
+    // Two loadouts: the step-up row (from a Holy Bulwark) helps the first, the saving row (from a Griffin) the second
+    const row = (name, fightIndex, credit) => ({
+        candidate: {
+            type: 'tier',
+            slot: '/equipment_types/two_hand',
+            upgradeHrid: SPIKED,
+            upgradeLevel: 10,
+            description: name,
+            ...(name === 'saving' ? { saving: true } : {}),
+        },
+        cost: 20_000_000 - credit,
+        costDetail: {
+            buys: [{ hrid: SPIKED, enhancementLevel: 10, price: 20_000_000, source: 'market' }],
+            credits: [],
+            gross: 20_000_000,
+            net: 20_000_000 - credit,
+        },
+        fights: [0, 1].map((i) => ({ applied: i === fightIndex, winRate: i === fightIndex ? 0.8 : 0.5 })),
+        attemptsDelta: -1,
+        significant: true,
+    });
+    const rows = () => [row('step', 0, 1_000_000), row('saving', 1, 5_000_000)];
+    const baselineFights = [{ winRate: 0.5 }, { winRate: 0.5 }];
+
+    test('pay for the piece once, the second row adding only what differs', () => {
+        const plan = planWithinBudget(rows(), 1e12, { baselineFights });
+        expect(plan.picks).toHaveLength(2);
+        // 19M + 15M, less the second 20M purchase
+        expect(plan.totalCost).toBe(19_000_000 + 15_000_000 - 20_000_000);
+    });
+
+    test('a budget that fits the one purchase takes both rows', () => {
+        const plan = planWithinBudget(rows(), 19_000_000, { baselineFights });
+        expect(plan.picks).toHaveLength(2);
+    });
+
+    test('pins of both are priced the same way', () => {
+        const plan = planWithinBudget(rows(), 19_000_000, { baselineFights, required: rows().map(candidateKey) });
+        expect(plan.blocked ?? []).toEqual([]);
+        expect(plan.totalCost).toBe(14_000_000);
+    });
+});
+
+describe('three rows that buy the same piece at different quotes', () => {
+    const row = (price) => ({
+        cost: price,
+        costDetail: { buys: [{ hrid: '/items/spiked_bulwark', enhancementLevel: 10, price, source: 'market' }] },
+    });
+
+    test('pay the dearest quote once, whatever the row order', async () => {
+        const { planSpend } = await import('./upgrade-advisor.js');
+        expect(planSpend([row(100), row(200), row(200)])).toBe(200);
+        expect(planSpend([row(200), row(200), row(100)])).toBe(200);
+        expect(planSpend([row(200), row(100), row(200)])).toBe(200);
+    });
+});
+
+describe('a refine of the only plain copy another row wears for free', () => {
+    const LEGS = '/items/anchorbound_plate_legs';
+    const wear = {
+        costDetail: {
+            ladder: { itemHrid: LEGS, fromLevel: 7, toLevel: 7, alreadyHeld: true, copiesAtLevel: 1, isSelf: true },
+        },
+    };
+    const refine = {
+        costDetail: {
+            ladder: {
+                fromLevel: 7,
+                toLevel: 7,
+                fresh: false,
+                alreadyHeld: false,
+                fromEquipped: false,
+                isSelf: true,
+                refine: { baseHrid: LEGS, materialCost: 100 },
+            },
+        },
+    };
+
+    test('cannot both be taken: the refine uses the copy up', async () => {
+        const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+        expect(heldCopyUses(refine)).toEqual([{ key: `${LEGS}@7`, mode: 'consumes', fromEquipped: false }]);
+        expect(copyLedgerClash([...heldCopyUses(wear), ...heldCopyUses(refine)])).not.toBeNull();
+    });
+
+    test('a mirror refine builds its own copies and files no held use', async () => {
+        const { heldCopyUses } = await import('./upgrade-advisor.js');
+        const mirror = structuredClone(refine);
+        mirror.costDetail.ladder.refine.mirror = { mirrorCount: 1 };
+        expect(heldCopyUses(mirror)).toBeNull();
     });
 });

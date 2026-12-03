@@ -339,6 +339,76 @@ describe('generateLabArmorCandidates', () => {
     test('exports the Anchorbound pieces it forces', () => {
         expect(ANCHORBOUND_HRIDS).toEqual(['/items/anchorbound_plate_body', '/items/anchorbound_plate_legs']);
     });
+
+    describe('a held ★ copy of a forced piece', () => {
+        const LEGS_R = '/items/anchorbound_plate_legs_refined';
+        const withStar = () => {
+            const data = gameData();
+            data.itemDetailMap[LEGS_R] = armor('Anchorbound Plate Legs ★', LEGS, 95, { armor: 55 });
+            return data;
+        };
+        const copy = (itemHrid, enhancementLevel, itemLocationHrid = '/item_locations/inventory') => ({
+            itemHrid,
+            enhancementLevel,
+            count: 1,
+            itemLocationHrid,
+        });
+        const legsOf = (candidates) => candidates.map((c) => c.addedSlots[LEGS]).filter(Boolean);
+
+        test('is offered in place of the plain piece, alone and in every pair, at the level held', () => {
+            const candidates = generateLabArmorCandidates(rangedLoadout(), withStar(), [copy(LEGS_R, 10)]);
+            const stars = legsOf(candidates).filter((piece) => piece.hrid === LEGS_R);
+            // Alone, and with each of the two body options
+            expect(stars).toHaveLength(3);
+            for (const piece of stars) expect(piece.enhancementLevel).toBe(10);
+            const single = candidates.find(
+                (c) => Object.keys(c.addedSlots).length === 1 && c.addedSlots[LEGS]?.hrid === LEGS_R
+            );
+            expect(single.description).toBe('empty → Anchorbound Plate Legs ★ +10');
+            // The plain piece at the assumed +7 is worse than the ★ +10 held, so it is not offered at all
+            expect(legsOf(candidates).some((p) => p.hrid === '/items/anchorbound_plate_legs')).toBe(false);
+        });
+
+        test('a held ★ below a plain copy held higher leaves both offered', () => {
+            const candidates = generateLabArmorCandidates(rangedLoadout(), withStar(), [
+                copy(LEGS_R, 5),
+                copy('/items/anchorbound_plate_legs', 12),
+            ]);
+            const legs = legsOf(candidates).map((p) => `${p.hrid}@${p.enhancementLevel}`);
+            expect(legs).toContain(`${LEGS_R}@5`);
+            expect(legs).toContain('/items/anchorbound_plate_legs@12');
+        });
+
+        test('worn by the character now (another loadout) counts as held', () => {
+            const candidates = generateLabArmorCandidates(rangedLoadout(), withStar(), [
+                copy(LEGS_R, 12, '/item_locations/legs'),
+            ]);
+            expect(legsOf(candidates).filter((p) => p.hrid === LEGS_R && p.enhancementLevel === 12)).toHaveLength(3);
+        });
+
+        test('never offered unowned, or when the copy is escrowed by a market listing', () => {
+            // `kraken_tunic_refined` is in the game data and never held
+            for (const inventory of [[], [copy(LEGS_R, 10, '/item_locations/marketplace')]]) {
+                const candidates = generateLabArmorCandidates(rangedLoadout(), withStar(), inventory);
+                const hrids = candidates.flatMap((c) => Object.values(c.addedSlots).map((p) => p.hrid));
+                expect(hrids).not.toContain(LEGS_R);
+                expect(hrids).not.toContain('/items/kraken_tunic_refined');
+            }
+        });
+
+        test('the loadout already wearing it at that level gets no row for it alone', () => {
+            const dto = player({
+                '/equipment_types/two_hand': { hrid: '/items/bow' },
+                [LEGS]: { hrid: LEGS_R, enhancementLevel: 10 },
+            });
+            const candidates = generateLabArmorCandidates(dto, withStar(), [copy(LEGS_R, 10, '/item_locations/legs')]);
+            expect(
+                candidates.some((c) => Object.keys(c.addedSlots).length === 1 && c.addedSlots[LEGS]?.hrid === LEGS_R)
+            ).toBe(false);
+            // Still paired with a body piece, at the level worn
+            expect(legsOf(candidates).filter((p) => p.hrid === LEGS_R)).toHaveLength(2);
+        });
+    });
 });
 
 describe('elemental magic armor', () => {
@@ -566,6 +636,32 @@ describe('elemental weapon swaps', () => {
         expect(full.description).toBe(
             'Blooming Trident +7 + empty + empty → Blazing Trident +7 + Royal Fire Robe Top +7 + Royal Fire Robe Bottoms +7'
         );
+    });
+
+    test('a held ★ copy of the spells-element weapon is tried the same two ways, at its held level', () => {
+        const data = magicGameData();
+        data.itemDetailMap['/items/blazing_trident_refined'] = armor(
+            'Blazing Trident ★',
+            '/equipment_types/main_hand',
+            95,
+            { magicDamage: 0.6, damageType: FIRE }
+        );
+        const inventory = [
+            {
+                itemHrid: '/items/blazing_trident_refined',
+                enhancementLevel: 10,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            },
+        ];
+        const candidates = generateLabArmorCandidates(natureTridentFireSpells(), data, inventory);
+        const weapons = candidates
+            .map((c) => c.addedSlots['/equipment_types/main_hand'])
+            .filter(Boolean)
+            .map((piece) => `${piece.hrid}@${piece.enhancementLevel}`)
+            .sort();
+        // The held ★ +10 is better than the plain one at +7, which is not offered
+        expect(weapons).toEqual(['/items/blazing_trident_refined@10', '/items/blazing_trident_refined@10']);
     });
 
     test('credits the weapon it replaces', () => {

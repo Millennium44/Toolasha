@@ -35,7 +35,12 @@ import { runSimulation, runLabyrinthSimulation, getMaxWorkers } from './combat-s
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
 import { buildBuffDrinkPools, estimateFoodSimCount, runFoodOptimization } from './food-optimizer.js';
 import { isUnrankedSwap } from './upgrade-fold.js';
-import { generateLabArmorCandidates, getWeaponStyleFamily, labelItemWithLevel } from './lab-armor-candidates.js';
+import {
+    generateLabArmorCandidates,
+    getWeaponStyleFamily,
+    labelItemWithLevel,
+    wornBeatsOffered,
+} from './lab-armor-candidates.js';
 import { buildGuidePlan } from './build-guide.js';
 import {
     ABILITY_ORDER_HRID,
@@ -108,6 +113,110 @@ const TRINKET_SLOT = '/equipment_types/trinket';
 const MAIN_HAND_SLOT = '/equipment_types/main_hand';
 const OFF_HAND_SLOT = '/equipment_types/off_hand';
 const TWO_HAND_SLOT = '/equipment_types/two_hand';
+
+/**
+ * The one weapon swap to a lower tier the advisor offers, for what it saves: a worn T95 bulwark (plain or ★) tried
+ * against the T85 one (the build guide's `wark` tiers, build-guide.js). Maintainer's ruling, 2026-12-02.
+ */
+export const WEAPON_SAVING_SWAPS = new Map([['/items/griffin_bulwark', '/items/spiked_bulwark']]);
+
+const SIDEGRADE_CAVEAT = 'Another weapon line at the same tier, not a step up: the sim decides whether it helps.';
+const SAVING_CAVEAT = 'A lower tier, offered for what it saves: the Cost nets the resale of the piece it replaces.';
+
+/**
+ * The fields that mark a weapon row as a same-tier sidegrade, none when it is a step up.
+ * @param {boolean} sameTier - Whether the new weapon's item level equals the worn one's
+ * @returns {Object}
+ */
+function sidegradeFields(sameTier) {
+    return sameTier ? { sidegrade: true, caveat: SIDEGRADE_CAVEAT } : {};
+}
+
+/**
+ * Whether the character meets an item's level requirements, read off the DTO's combat levels
+ * (`/skills/ranged` → `rangedLevel`). A level the DTO does not carry is not held against the item.
+ * @param {Object} itemDetail - From `itemDetailMap`
+ * @param {Object} playerDTO - The loadout's player
+ * @returns {boolean}
+ */
+export function meetsLevelRequirements(itemDetail, playerDTO) {
+    for (const requirement of itemDetail?.equipmentDetail?.levelRequirements || []) {
+        const skill = String(requirement?.skillHrid || '')
+            .split('/')
+            .pop();
+        if (!skill) continue;
+        // A level the adapter filled in for want of a real one (`unknownLevels`) is not held against the item
+        if (playerDTO?.unknownLevels?.includes?.(`${skill}Level`)) continue;
+        const level = Number(playerDTO?.[`${skill}Level`]);
+        if (Number.isFinite(level) && level < (requirement.level || 0)) return false;
+    }
+    return true;
+}
+
+/**
+ * The style group a weapon belongs to for weapon-for-weapon swaps: its damage style, except that a bulwark is a
+ * group of its own. A bulwark carries only defensive damage in the game data (no smash), and a bulwark build is
+ * not a mace build, so the two never stand in for each other. Matched on the name, as the build guide
+ * (`detectArchetype`) and the combat engine (`combat-unit.js`) spot one.
+ * @param {string} hrid - Item HRID
+ * @param {Object} item - From `itemDetailMap`
+ * @returns {string} `bulwark`, a damage style from `getItemDamageStyle`, or `unknown`
+ */
+export function weaponStyleGroup(hrid, item) {
+    if (`${hrid || ''} ${item?.name || ''}`.toLowerCase().includes('bulwark')) return 'bulwark';
+    return getItemDamageStyle(item?.equipmentDetail?.combatStats);
+}
+
+/**
+ * Other weapons a worn weapon could be swapped for, in its own slot: every weapon of the same damage style (and,
+ * where both name one, the same element) at the worn item level or higher, across weapon lines, that the character
+ * can equip. A same-tier one is a sidegrade the sim scores (`sidegrade`), never offered as the "next tier" the tier
+ * walk names; refined items are left to the tier and crafting walks, which reach the worn line's own ★. Plus the
+ * one lower-tier swap offered for its saving ({@link WEAPON_SAVING_SWAPS}).
+ *
+ * @param {string} slot - The worn weapon's slot (main hand or two hand)
+ * @param {string} currentHrid - The worn weapon
+ * @param {Object} playerDTO - The loadout's player, for level requirements
+ * @param {Object} gameData - Game data payload
+ * @returns {Array<{hrid: string, name: string, sidegrade: boolean, saving: boolean}>}
+ */
+export function crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData) {
+    const details = gameData?.itemDetailMap || {};
+    const current = details[currentHrid];
+    const currentStats = current?.equipmentDetail?.combatStats;
+    const style = weaponStyleGroup(currentHrid, current);
+    if (style === 'unknown') return [];
+    const currentLevel = current?.itemLevel || 0;
+    const baseHrid = currentHrid.replace(/_refined$/, '');
+    const options = [];
+    for (const [hrid, item] of Object.entries(details)) {
+        const eq = item?.equipmentDetail;
+        if (eq?.type !== slot || hrid === currentHrid || hrid === baseHrid) continue;
+        if (hrid.endsWith('_refined') || !hasCombatStats(item)) continue;
+        if (weaponStyleGroup(hrid, item) !== style) continue;
+        const element = eq.combatStats?.damageType;
+        if (element && currentStats?.damageType && element !== currentStats.damageType) continue;
+        if ((item.itemLevel || 0) < currentLevel) continue;
+        if (!meetsLevelRequirements(item, playerDTO)) continue;
+        options.push({
+            hrid,
+            name: item.name || hrid.split('/').pop(),
+            sidegrade: (item.itemLevel || 0) === currentLevel,
+            saving: false,
+        });
+    }
+    const savingHrid = WEAPON_SAVING_SWAPS.get(baseHrid);
+    const saving = savingHrid && details[savingHrid];
+    if (saving?.equipmentDetail?.type === slot && meetsLevelRequirements(saving, playerDTO)) {
+        options.push({
+            hrid: savingHrid,
+            name: saving.name || savingHrid.split('/').pop(),
+            sidegrade: false,
+            saving: true,
+        });
+    }
+    return options;
+}
 
 /** Highest level a house room can reach, until the room data says otherwise */
 export const MAX_HOUSE_LEVEL = FALLBACK_MAX_HOUSE_ROOM_LEVEL;
@@ -1303,6 +1412,30 @@ export function generateCandidates(
                 }
             }
 
+            // Other weapon lines of the same style, at the same tier or above, and the one lower-tier bulwark
+            // offered for its saving. The tier walk above stays strictly upward (80f4bf6a3): these are their own
+            // rows, a same-tier one marked a sidegrade for the sim to score, never named as the next tier
+            if (slot === MAIN_HAND_SLOT || slot === TWO_HAND_SLOT) {
+                const currentName = itemDetails?.name || currentHrid.split('/').pop();
+                for (const option of crossLineWeaponOptions(slot, currentHrid, playerDTO, gameData)) {
+                    if (candidates.some((c) => c.slot === slot && !c.addedSlots && c.upgradeHrid === option.hrid)) {
+                        continue;
+                    }
+                    candidates.push({
+                        slot,
+                        currentHrid,
+                        currentLevel,
+                        upgradeHrid: option.hrid,
+                        upgradeLevel: currentLevel,
+                        swapLabel: { from: currentName, to: [option.name] },
+                        description: swapDescription(currentName, currentLevel, [option.name], [currentLevel]),
+                        type: 'tier',
+                        ...sidegradeFields(option.sidegrade),
+                        ...(option.saving ? { saving: true, caveat: SAVING_CAVEAT } : {}),
+                    });
+                }
+            }
+
             // A charm's tier is not a crafting chain in the data — the families
             // are named ("Basic/Expert … Charm") and separated by item level —
             // so the chain walk above finds nothing to offer. The next charm of
@@ -1336,6 +1469,8 @@ export function generateCandidates(
             const twoHandItem = gameData.itemDetailMap[twoHandEquip.hrid];
             const twoHandStats = twoHandItem?.equipmentDetail?.combatStats;
             const damageStyle = getItemDamageStyle(twoHandStats);
+            // A bulwark is its own group: never traded for a mace and shield (see `weaponStyleGroup`)
+            const wornGroup = weaponStyleGroup(twoHandEquip.hrid, twoHandItem);
 
             if (damageStyle !== 'unknown') {
                 const twoHandLevel = twoHandItem?.itemLevel || 0;
@@ -1347,9 +1482,9 @@ export function generateCandidates(
                     if (!eq || eq.type !== '/equipment_types/main_hand') continue;
                     if (!hasCombatStats(item)) continue;
                     if ((item.itemLevel || 0) < twoHandLevel) continue;
+                    if (!meetsLevelRequirements(item, playerDTO)) continue;
 
-                    const style = getItemDamageStyle(eq.combatStats);
-                    if (style !== damageStyle) continue;
+                    if (weaponStyleGroup(itemHrid, item) !== wornGroup) continue;
 
                     // Find candidate off-hands at this tier (may return 1 or 2 options:
                     // style-matched and/or highest-itemLevel).
@@ -1375,6 +1510,7 @@ export function generateCandidates(
                             },
                             clearedSlots: ['/equipment_types/two_hand'],
                             removedItems: [{ hrid: twoHandEquip.hrid, enhancementLevel: enhLevel }],
+                            ...sidegradeFields((item.itemLevel || 0) === twoHandLevel),
                             swapLabel: { from: currentName, to: [mainName, ohName] },
                             description: swapDescription(
                                 currentName,
@@ -1392,20 +1528,23 @@ export function generateCandidates(
             const mainHandItem = gameData.itemDetailMap[mainHandEquip.hrid];
             const mainHandStats = mainHandItem?.equipmentDetail?.combatStats;
             const damageStyle = getItemDamageStyle(mainHandStats);
+            // A mace is never traded for a bulwark (see `weaponStyleGroup`)
+            const wornGroup = weaponStyleGroup(mainHandEquip.hrid, mainHandItem);
 
             if (damageStyle !== 'unknown') {
                 const mainHandLevel = mainHandItem?.itemLevel || 0;
                 const enhLevel = mainHandEquip.enhancementLevel || 0;
 
-                // Find two_hand weapons with matching style above current main_hand level
+                // Find two_hand weapons with matching style at or above the current main_hand level: a same-tier
+                // two-hander is another weapon line the sim scores, not a paid "next tier"
                 for (const [itemHrid, item] of Object.entries(gameData.itemDetailMap)) {
                     const eq = item.equipmentDetail;
                     if (!eq || eq.type !== '/equipment_types/two_hand') continue;
                     if (!hasCombatStats(item)) continue;
-                    if ((item.itemLevel || 0) <= mainHandLevel) continue;
+                    if ((item.itemLevel || 0) < mainHandLevel) continue;
+                    if (!meetsLevelRequirements(item, playerDTO)) continue;
 
-                    const style = getItemDamageStyle(eq.combatStats);
-                    if (style !== damageStyle) continue;
+                    if (weaponStyleGroup(itemHrid, item) !== wornGroup) continue;
                     if (getItemRole(eq.combatStats) === 'defensive') continue;
 
                     const twoHandName = item.name || itemHrid.split('/').pop();
@@ -1430,6 +1569,7 @@ export function generateCandidates(
                                 ? [{ hrid: offHandEquip.hrid, enhancementLevel: offHandEquip.enhancementLevel || 0 }]
                                 : []),
                         ],
+                        ...sidegradeFields((item.itemLevel || 0) === mainHandLevel),
                         swapLabel: { from: currentName, to: [twoHandName] },
                         description: swapDescription(currentName, enhLevel, [twoHandName], [enhLevel]),
                         type: 'cross_slot',
@@ -3660,6 +3800,7 @@ function consumedShare(consumed, hrid, level) {
  */
 export const COST_SOURCES = {
     market: { label: 'mkt', title: 'Market listings on both sides — what the order book says today.' },
+    owned: { label: 'owned', title: 'Copies you already own: nothing is bought, built or enhanced.' },
     sim: {
         label: 'sim',
         title:
@@ -3703,7 +3844,18 @@ export const COST_SOURCES = {
 };
 
 /** Cost bases in descending order of how much a reader should trust them */
-const COST_SOURCE_RANK = ['market', 'books', 'guild', 'craft', 'refine', 'mirror', 'sim', 'enhance', 'ongoing'];
+const COST_SOURCE_RANK = [
+    'owned',
+    'market',
+    'books',
+    'guild',
+    'craft',
+    'refine',
+    'mirror',
+    'sim',
+    'enhance',
+    'ongoing',
+];
 
 /**
  * The weakest basis among several, since a total is only as solid as its
@@ -4484,6 +4636,43 @@ function resolveUpgradeBuyPrice(itemHrid, enhancementLevel, gameData, options = 
  *   on, and for a self-enhanced item the copy it was laddered from
  */
 function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { isSelf = true, candidate = null } = {}) {
+    // A swap to a copy already held at the level asked for just equips it:
+    // nothing to buy or enhance. The spare-ladder rule is for enhancing above
+    // every held copy, so it must not discard that copy as the "protected best"
+    const heldRoute = () => {
+        const held = heldSwapCopy(itemHrid, enhancementLevel, isSelf, candidate);
+        if (!held) return null;
+        return {
+            // A spare another loadout wears is not free: using it takes the piece out of that loadout, so
+            // it costs its resale, like the refine and mirror routes charge it
+            price: held.claimed ? held.forfeit : 0,
+            ...(held.taken ? { consumed: [{ hrid: itemHrid, level: held.level }] } : {}),
+            // A copy owned outright is neither bought nor built; a spare is still the enhance ladder's answer
+            source: held.owned && !held.claimed ? 'owned' : 'enhance',
+            ladder: {
+                itemHrid,
+                fromLevel: held.level,
+                toLevel: Math.max(0, Math.floor(Number(enhancementLevel) || 0)),
+                fresh: false,
+                alreadyHeld: true,
+                copiesAtLevel: held.atLevel,
+                fromEquipped: false,
+                isSelf: Boolean(isSelf),
+                baseCost: 0,
+                ...(held.owned ? { owned: true } : {}),
+                ...(held.claimed ? { claimed: true, claimedForfeit: held.forfeit } : {}),
+            },
+        };
+    };
+
+    // A forced labyrinth gear row puts a piece into a loadout, and loadouts reference items: a copy the character
+    // holds at the level (worn, in the bag, in another loadout) is owned, tradable or not, and never bought, so
+    // no price source (the tester shop included) is asked first
+    if (candidate?.labArmor === true) {
+        const owned = heldRoute();
+        if (owned) return owned;
+    }
+
     // Tester shop first, when it is a price source: the shop copy at its
     // level, or that copy mirrored up — see tester-shop.js
     if (testerShopEnabled()) {
@@ -4496,33 +4685,7 @@ function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { is
     // Capes, quivers and the like are never on the market at any level, so
     // they are priced as an enhance from a copy you hold — see `resolveSelfEnhancePrice`
     if (isSelfEnhancedItem(itemHrid, gameData?.itemDetailMap)) {
-        // A swap to a copy already held at the level asked for just equips it:
-        // nothing to buy or enhance. The spare-ladder rule is for enhancing above
-        // every held copy, so it must not discard that copy as the "protected best"
-        const held = heldSwapCopy(itemHrid, enhancementLevel, isSelf, candidate);
-        if (held) {
-            return {
-                // A spare another loadout wears is not free: using it takes the piece out of that loadout, so
-                // it costs its resale, like the refine and mirror routes charge it
-                price: held.claimed ? held.forfeit : 0,
-                ...(held.taken ? { consumed: [{ hrid: itemHrid, level: held.level }] } : {}),
-                source: 'enhance',
-                ladder: {
-                    itemHrid,
-                    fromLevel: held.level,
-                    toLevel: Math.max(0, Math.floor(Number(enhancementLevel) || 0)),
-                    fresh: false,
-                    alreadyHeld: true,
-                    copiesAtLevel: held.atLevel,
-                    fromEquipped: false,
-                    isSelf: Boolean(isSelf),
-                    baseCost: 0,
-                    ...(held.owned ? { owned: true } : {}),
-                    ...(held.claimed ? { claimed: true, claimedForfeit: held.forfeit } : {}),
-                },
-            };
-        }
-        return resolveSelfEnhancePrice(itemHrid, enhancementLevel, gameData, { isSelf, candidate });
+        return heldRoute() || resolveSelfEnhancePrice(itemHrid, enhancementLevel, gameData, { isSelf, candidate });
     }
 
     if (enhancementLevel > 0) {
@@ -5598,6 +5761,7 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
                 enhanceSource,
                 ...(ladder ? { ladder } : {}),
                 ...(refineQuote ? { refineQuote } : {}),
+                ...(source === 'owned' ? { owned: true } : {}),
             });
         }
     } else if (candidate.upgradeHrid) {
@@ -5655,6 +5819,8 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
     // Whose enhancing stats a sweep behind this figure ran on. A total is as
     // shaky as its shakiest part, so the first sweep found stands for the row
     const enhanceSource = buys.find((buy) => buy.enhanceSource)?.enhanceSource || null;
+    // A copy already owned buys nothing, so it does not decide the basis of the pieces that are bought
+    // `owned` ranks strongest, so a copy already owned never decides the basis of the pieces that are bought
     const source = weakestCostSource(buys.map((buy) => buy.source));
     const forgone = forgoneSales(mirrorConsumed, nameOf);
 
@@ -9041,7 +9207,152 @@ export function goldPerPercent(cost, deltaPct) {
  *   fromEquipped?: boolean}|null} The copy and how the row uses it
  */
 export function heldCopyUse(result) {
-    const ladder = result?.costDetail?.ladder;
+    return copyUseOfLadder(result?.costDetail?.ladder);
+}
+
+/**
+ * Every held copy a row depends on, for the budget plan's copy ledger: the ladder of each piece it equips (a
+ * pair row has no row-level ladder, so its pieces are read one by one) and each piece whose resale the row is
+ * credited with. A sold piece is used up (`consumes`): a row that also counts that copy as owned and free could
+ * not be taken with it, or the plan would count the copy both as sold and as worn. Copies are filed by item and
+ * level, as in {@link heldCopyUse}.
+ *
+ * @param {Object} result - A priced result row
+ * @returns {Array<Object>|null} The uses, null when the row depends on no held copy
+ */
+export function heldCopyUses(result) {
+    const detail = result?.costDetail;
+    const uses = [];
+    const own = heldCopyUse(result);
+    if (own) uses.push(own);
+    else {
+        for (const buy of detail?.buys || []) {
+            const use = copyUseOfLadder(buy?.ladder);
+            if (use) uses.push(use);
+        }
+    }
+    // A sale belongs to the live character's own copies only
+    if (result?.candidate?.isSelf !== false) {
+        for (const credit of detail?.credits || []) {
+            if (!credit?.hrid || !(credit.price > 0)) continue;
+            const level = Math.max(0, Math.floor(Number(credit.enhancementLevel) || 0));
+            // How many copies at that level the character holds, so two rows can each sell one of two
+            const copies = copiesForPricing(credit.hrid, { isSelf: true })
+                .filter((copy) => copy.level === level)
+                .reduce((sum, copy) => sum + (copy.weight || 1), 0);
+            uses.push({
+                key: `${credit.hrid}@${level}`,
+                mode: 'consumes',
+                fromEquipped: true,
+                sold: true,
+                copies: Math.max(1, copies),
+            });
+        }
+    }
+    return uses.length ? uses : null;
+}
+
+/**
+ * Whether a set of copy uses (from {@link heldCopyUses}, across every row of a plan) cannot all stand, counted per
+ * item and level rather than pair by pair, and the uses on the first key that fails.
+ *
+ * Per key: an enhance takes the one copy its ladder picked, so two enhances, or an enhance and a sale, clash; the
+ * sales together need a copy each out of the copies held; and every row that wears a copy (`relies`) needs one
+ * left after the copies the others sell or enhance that it could have used (an enhance of the worn copy does not
+ * take from a row that may only wear a spare). Two copies let two rows each sell one, but not also a third row
+ * wear one for free.
+ *
+ * @param {Array<Object>} uses - Copy uses, each `{key, mode, sold?, copies?, fromEquipped?, withWorn?}`
+ * @returns {{key: string, uses: Array<Object>}|null} The failing key and its uses, or null when all can stand
+ */
+export function copyLedgerClash(uses) {
+    const byKey = new Map();
+    for (const use of uses || []) {
+        if (!use?.key) continue;
+        if (!byKey.has(use.key)) byKey.set(use.key, []);
+        byKey.get(use.key).push(use);
+    }
+    for (const [key, list] of byKey) {
+        const consumes = list.filter((use) => use.mode === 'consumes');
+        const enhances = consumes.filter((use) => !use.sold);
+        const sold = consumes.filter((use) => use.sold);
+        // The uses that cannot stand together, so a refusal names those rows and no others
+        if (enhances.length > 1) return { key, uses: enhances };
+        if (enhances.length && sold.length) return { key, uses: consumes };
+        if (sold.length > Math.max(1, ...sold.map((use) => use.copies || 1))) return { key, uses: sold };
+        for (const use of list) {
+            if (use.mode !== 'relies') continue;
+            const taking = consumes.filter((other) => !other.fromEquipped || use.withWorn === true);
+            if ((use.copies || 1) - taking.length < 1) return { key, uses: [...taking, use] };
+        }
+    }
+    return null;
+}
+
+/**
+ * How a copy-ledger refusal reads, from the uses on the key that failed.
+ * @param {Array<Object>} uses - From {@link copyLedgerClash}
+ * @returns {string}
+ */
+function copyClashWording(uses) {
+    const consumes = uses.filter((use) => use.mode === 'consumes');
+    if (consumes.length && consumes.length === uses.length && consumes.every((use) => use.sold)) {
+        return 'both sell the copy you hold';
+    }
+    if (uses.some((use) => use.sold)) return 'one sells a copy you hold that the other uses';
+    if (consumes.length === uses.length) return 'both enhance the same copy you hold';
+    return 'one uses the copy you hold and the other enhances it';
+}
+
+/**
+ * The purchases a priced row makes, by item and level: each bought line of its breakdown (not a copy already
+ * owned, not a sale given up). Two rows that buy the same piece at the same level, for different loadouts, buy it
+ * once: one piece serves every loadout that wears it.
+ * @param {Object} result - A priced result row
+ * @returns {Map<string, number>} Item@level → price of that line
+ */
+export function rowPurchases(result) {
+    const out = new Map();
+    for (const buy of result?.costDetail?.buys || []) {
+        if (!buy?.hrid || buy.owned || buy.forgone || !(buy.price > 0)) continue;
+        const key = `${buy.hrid}@${Math.max(0, Math.floor(Number(buy.enhancementLevel) || 0))}`;
+        out.set(key, Math.max(out.get(key) || 0, buy.price));
+    }
+    return out;
+}
+
+/**
+ * What a set of plan rows costs together: each row's Cost, less every repeat purchase of a piece another row in
+ * the set already buys, so a piece that serves several loadouts is paid once, at its dearest quote, in any row order.
+ * @param {Array<Object>} rows - Priced result rows
+ * @returns {number}
+ */
+export function planSpend(rows) {
+    let total = 0;
+    const bought = new Map();
+    for (const row of rows || []) {
+        total += row.cost;
+        for (const [key, price] of rowPurchases(row)) {
+            // Keep the largest quote seen, so N rows pay the dearest quote once whatever their order
+            if (bought.has(key)) total -= Math.min(price, bought.get(key));
+            bought.set(key, Math.max(price, bought.get(key) || 0));
+        }
+    }
+    return total;
+}
+
+/**
+ * The copy use a ladder describes, see {@link heldCopyUse}.
+ * @param {Object|null|undefined} ladder - A cost ladder
+ * @returns {Object|null}
+ */
+function copyUseOfLadder(ladder) {
+    // A refine of a held plain copy uses that copy up (the mirror route builds its own copies, filed elsewhere)
+    const refine = ladder?.refine;
+    if (refine?.baseHrid && !refine.mirror && !ladder.itemHrid && ladder.isSelf !== false && !ladder.fresh) {
+        const level = Math.max(0, Math.floor(Number(ladder.fromLevel) || 0));
+        return { key: `${refine.baseHrid}@${level}`, mode: 'consumes', fromEquipped: Boolean(ladder.fromEquipped) };
+    }
     if (!ladder?.itemHrid || ladder.isSelf === false || ladder.fresh) return null;
     const key = `${ladder.itemHrid}@${Math.max(0, Math.floor(Number(ladder.fromLevel) || 0))}`;
     if (!ladder.alreadyHeld) return { key, mode: 'consumes', fromEquipped: Boolean(ladder.fromEquipped) };
@@ -9186,7 +9497,7 @@ function planWithinBudgetOnce(
                     keys,
                     id,
                     pinned: true,
-                    copyUse: heldCopyUse(result),
+                    copyUse: heldCopyUses(result),
                 });
             }
             continue;
@@ -9218,7 +9529,7 @@ function planWithinBudgetOnce(
         // `keys` is every group it conflicts with; `key` is the one it is filed
         // under for marginal-value bookkeeping (see `conflictKeys`)
         const keys = conflictKeys(result.candidate);
-        eligible.push({ result, savings: savingsOf(result), key: keys[0], keys, copyUse: heldCopyUse(result) });
+        eligible.push({ result, savings: savingsOf(result), key: keys[0], keys, copyUse: heldCopyUses(result) });
     }
 
     const picks = [];
@@ -9280,9 +9591,14 @@ function planWithinBudgetOnce(
         }
         return displaced;
     };
+    /**
+     * What taking `entry` adds to the spend, with the picks in `gone` given back: the plan's spend with it, less the
+     * spend now. A piece another retained pick already buys is not paid again (see `planSpend`)
+     */
+    const addedSpend = (entry, gone = new Set()) =>
+        planSpend([...picks.filter((pick) => !gone.has(pick)), entry.result]) - planSpend(picks);
     /** Spend after buying `entry`, with whatever it displaces given back */
-    const costWithReplacements = (entry, displaced) =>
-        entry.result.cost - displaced.reduce((sum, i) => sum + picks[i].cost, 0);
+    const costWithReplacements = (entry, displaced) => addedSpend(entry, new Set(displaced.map((i) => picks[i])));
 
     // Coffees of different families do not conflict with each other, but they share the free drink slots: no
     // more additions can be picked together than the bar had free (a single empty slot holds one)
@@ -9297,19 +9613,6 @@ function planWithinBudgetOnce(
     // it or as well as it, and neither is a basket the confirm run can simulate
     const pinnedKeys = new Set();
     const copyUseOfPick = new WeakMap();
-    /**
-     * Whether two rows' copy uses cannot both stand (see `heldCopyUse`). Rows that only equip share any copy. Two
-     * enhances of one key take the same copy. An equip and an enhance clash when the enhanced copy is one the equip
-     * row could use and it has no second copy to fall back on.
-     */
-    const copyUsesConflict = (a, b) => {
-        if (a.key !== b.key) return false;
-        if (a.mode === 'relies' && b.mode === 'relies') return false;
-        if (a.mode === 'consumes' && b.mode === 'consumes') return true;
-        const [enh, eq] = a.mode === 'consumes' ? [a, b] : [b, a];
-        const usable = !enh.fromEquipped || eq.withWorn === true;
-        return usable && (eq.copies || 1) < 2;
-    };
     const blockedByPin = (entry) => singleLoadout && entry.keys.some((key) => pinnedKeys.has(key));
 
     // The picks already in the basket that cannot be worn with `entry`: they hold a key it needs under another group
@@ -9375,7 +9678,6 @@ function planWithinBudgetOnce(
             taken.add(key);
             pinnedKeys.add(key);
         }
-        spent += entry.result.cost;
         const credited = entry.savings;
         const pick = {
             ...entry.result,
@@ -9385,6 +9687,7 @@ function planWithinBudgetOnce(
             rooms: credited.filter((saving) => saving !== 0).length,
         };
         picks.push(pick);
+        spent = planSpend(picks);
         creditedOf.set(pick, credited);
         if (entry.copyUse) copyUseOfPick.set(pick, entry.copyUse);
         bestBySlot.set(entry.key, next);
@@ -9416,21 +9719,26 @@ function planWithinBudgetOnce(
                 if (!holder) claimedBy.set(key, entry);
             }
         }
-        for (let i = 0; i < pinnedEntries.length; i++) {
-            for (let j = i + 1; j < pinnedEntries.length; j++) {
-                const a = pinnedEntries[i];
-                const b = pinnedEntries[j];
-                if (!a.copyUse || !b.copyUse || !copyUsesConflict(a.copyUse, b.copyUse)) continue;
-                const how =
-                    a.copyUse.mode === 'consumes' && b.copyUse.mode === 'consumes'
-                        ? 'both enhance the same copy you hold'
-                        : 'one uses the copy you hold and the other enhances it';
-                blocked.push({
-                    kind: 'conflict',
-                    ids: [a.id, b.id],
-                    reason: `Pinned "${a.result.candidate.description}" and "${b.result.candidate.description}" cannot be taken together — ${how}.`,
-                });
+        // The held copies are counted across every pin at once, per item and level: two pins can each sell one of
+        // two copies, but not also leave a third pin wearing one for free. Pins join the ledger in order, and the
+        // one that breaks it is named with the earlier pins on that copy
+        const ledger = [];
+        for (const entry of pinnedEntries) {
+            const uses = (entry.copyUse || []).map((use) => ({ ...use, entry }));
+            const clash = copyLedgerClash([...ledger, ...uses]);
+            if (!clash) {
+                ledger.push(...uses);
+                continue;
             }
+            const involved = [...new Set(clash.uses.map((use) => use.entry))];
+            const names = involved.map((pin) => `"${pin.result.candidate.description}"`);
+            const listed =
+                names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and ');
+            blocked.push({
+                kind: 'conflict',
+                ids: involved.map((pin) => pin.id),
+                reason: `Pinned ${listed} cannot be taken together — ${copyClashWording(clash.uses)}.`,
+            });
         }
         for (const [a, b] of conflicting) {
             const shares = (prefix) => a.keys.some((key) => key.startsWith(prefix) && b.keys.includes(key));
@@ -9461,7 +9769,8 @@ function planWithinBudgetOnce(
                 reason: `${pinnedDrinks.length} pinned drinks but only ${drinkRoom} free drink slot${drinkRoom === 1 ? '' : 's'}.`,
             });
         }
-        const pinCost = pinnedEntries.reduce((sum, entry) => sum + entry.result.cost, 0);
+        // A piece two pins buy for different loadouts is paid once
+        const pinCost = planSpend(pinnedEntries.map((entry) => entry.result));
         if (!blocked.length && pinCost > budget) {
             blocked.push({
                 kind: 'over-budget',
@@ -9496,11 +9805,8 @@ function planWithinBudgetOnce(
             ...displacedBy(entry).map((i) => picks[i]),
             ...overlapping(entry).filter((pick) => !pick.pinned),
         ]);
-        return picks.some((pick) => {
-            if (replaced.has(pick)) return false;
-            const use = copyUseOfPick.get(pick);
-            return Boolean(use) && copyUsesConflict(use, entry.copyUse);
-        });
+        const standing = picks.filter((pick) => !replaced.has(pick)).flatMap((pick) => copyUseOfPick.get(pick) || []);
+        return Boolean(copyLedgerClash([...standing, ...entry.copyUse]));
     };
     const remaining = [...eligible];
     let forced = seedId ? eligible.find((entry) => candidateKey(entry.result) === seedId) || null : null;
@@ -9521,11 +9827,10 @@ function planWithinBudgetOnce(
             const clashing = overlapping(entry);
             if (clashing.some((pick) => pick.pinned)) continue;
             const displacedNow = displacedBy(entry);
-            let cost = costWithReplacements(entry, displacedNow);
+            const cost = addedSpend(entry, new Set([...displacedNow.map((i) => picks[i]), ...clashing]));
             let marginal;
             if (clashing.length) {
                 const gone = new Set([...displacedNow.map((i) => picks[i]), ...clashing]);
-                cost = entry.result.cost - [...gone].reduce((sum, pick) => sum + pick.cost, 0);
                 const kept = picks.filter((pick) => !gone.has(pick)).map(itemOf);
                 marginal =
                     planSavings([...kept, { key: entry.key, savings: entry.savings, pinned: false }]) -
@@ -9575,7 +9880,6 @@ function planWithinBudgetOnce(
         );
         for (const i of removeAt) {
             const older = picks[i];
-            spent -= older.cost;
             picks.splice(i, 1);
             skipped.push({
                 result: older,
@@ -9584,7 +9888,6 @@ function planWithinBudgetOnce(
                     : 'a later pick that cannot be worn with it earns more',
             });
         }
-        spent += entry.result.cost;
         const credited = entry.savings;
         const pick = {
             ...entry.result,
@@ -9592,6 +9895,7 @@ function planWithinBudgetOnce(
             rooms: credited.filter((saving) => saving > 0).length,
         };
         picks.push(pick);
+        spent = planSpend(picks);
         creditedOf.set(pick, credited);
         if (entry.copyUse) copyUseOfPick.set(pick, entry.copyUse);
 
@@ -9967,6 +10271,10 @@ function allFightsPoolKey(candidate) {
     if (candidate.type === 'ability_level' && candidate.upgradeHrid) {
         return `ability_level:${candidate.upgradeHrid}@${candidate.upgradeLevel}`;
     }
+    // The same weapon can be a step up for one loadout, a same-tier sidegrade for another and a saving for a
+    // third: each is its own row, labeled for the loadouts it reaches (`tierAppliesToWorn`)
+    if (candidate.saving) return `${candidateAssignmentKey(candidate)}#saving`;
+    if (candidate.sidegrade) return `${candidateAssignmentKey(candidate)}#sidegrade`;
     return candidateAssignmentKey(candidate);
 }
 
@@ -11474,6 +11782,12 @@ export function candidateAppliesToDTO(candidate, dto, gameData = null) {
         // the same problem generates its own, so nothing is lost by being strict.
         const weapon = candidate.labArmorWeapon;
         if (weapon && (equipment[weapon.slot]?.hrid || null) !== weapon.hrid) return false;
+        // Never trades a better copy this loadout wears (its ★, or the item at a higher level) for a worse one
+        if (
+            Object.entries(candidate.addedSlots || {}).some(([slot, piece]) => wornBeatsOffered(equipment[slot], piece))
+        ) {
+            return false;
+        }
         return !Object.entries(candidate.addedSlots || {}).every(
             ([slot, piece]) =>
                 equipment[slot]?.hrid === piece.hrid &&
@@ -11786,9 +12100,25 @@ function tierAppliesToWorn(candidate, worn, equipment, gameData) {
     const current = details?.[worn.hrid];
     if (!upgrade || !current) return worn.hrid === candidate.currentHrid;
 
+    // The one lower-tier swap offered for its saving reaches only the loadouts wearing a piece it is the saving for
+    if (candidate.saving) return WEAPON_SAVING_SWAPS.get(worn.hrid.replace(/_refined$/, '')) === candidate.upgradeHrid;
+
     // A lower-tier piece is not an upgrade for this room even though it is for
     // the room the candidate came from
     if ((upgrade.itemLevel || 0) < (current.itemLevel || 0)) return false;
+
+    // A weapon from another line is labeled for the loadouts it reaches: a sidegrade row only where the worn weapon
+    // is the same tier, and a step-up row only where it is not (that loadout has its own sidegrade row). A ★ of the
+    // worn line at the same level is the tier walk's step up and stays one
+    if (candidate.slot === MAIN_HAND_SLOT || candidate.slot === TWO_HAND_SLOT) {
+        const sameTier = (upgrade.itemLevel || 0) === (current.itemLevel || 0);
+        const sameLine =
+            candidate.upgradeHrid.replace(/_refined$/, '') === worn.hrid.replace(/_refined$/, '') ||
+            candidate.upgradeHrid.endsWith('_refined');
+        if (candidate.sidegrade && !sameTier) return false;
+        if (!candidate.sidegrade && sameTier && !sameLine) return false;
+        if (weaponStyleGroup(candidate.upgradeHrid, upgrade) !== weaponStyleGroup(worn.hrid, current)) return false;
+    }
 
     const upgradeStats = upgrade.equipmentDetail?.combatStats;
     const currentStats = current.equipmentDetail?.combatStats;

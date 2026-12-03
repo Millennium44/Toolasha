@@ -1575,8 +1575,10 @@ export function upgradeRowNotesHtml(result) {
     }
 
     if (candidate.caveat) {
+        // A weapon row from another line says what kind of swap it is; every other caveat is the trinket's task note
+        const label = candidate.saving ? 'saving' : candidate.sidegrade ? 'sidegrade' : 'on task';
         notes.push(
-            `<span title="${candidate.caveat}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">on task</span>`
+            `<span title="${candidate.caveat}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`
         );
     }
 
@@ -2754,6 +2756,13 @@ export function upgradeRowPurchase(result) {
 
     // A hand-checked swap that reuses a piece already worn: nothing to buy, save for or watch
     if (candidate.noPurchase) return null;
+    // A forced gear row whose every piece is a copy already owned (another loadout's ★, a bag copy) is the same
+    const owned = ownedForcedPieces(result);
+    const added = candidate.addedSlots ? Object.values(candidate.addedSlots) : [];
+    const isOwned = (item) => owned.has(pieceKey(item?.hrid, item?.enhancementLevel));
+    if (added.length && added.every(isOwned)) return null;
+    // The piece the row's single-item targets (Save, Watch) name: the first one it buys, not one already owned
+    const bought = owned.size ? added.find((item) => !isOwned(item)) : null;
 
     const type = candidate.type || 'equipment';
     if (type === 'combat_level' || type === 'community_buff' || type === 'scroll') return null;
@@ -2766,10 +2775,11 @@ export function upgradeRowPurchase(result) {
     // The book for an ability shares its slug: /abilities/fireball → /items/fireball
     const itemHrid = isBook
         ? String(candidate.upgradeHrid || '').replace('/abilities/', '/items/')
-        : candidate.upgradeHrid;
+        : bought?.hrid || candidate.upgradeHrid;
     if (!itemHrid || !String(itemHrid).startsWith('/items/')) return null;
 
-    const enhancementLevel = isBook ? 0 : Number(candidate.upgradeLevel) || 0;
+    const upgradeLevel = bought ? bought.enhancementLevel : candidate.upgradeLevel;
+    const enhancementLevel = isBook ? 0 : Number(upgradeLevel) || 0;
     // Where the row's own figure came from, in one word — `market`, `craft`,
     // `tester shop`. It rides along with the price so the savings list can say
     // whose number it is showing rather than presenting it as its own.
@@ -2780,7 +2790,7 @@ export function upgradeRowPurchase(result) {
     // at again here. Null when the row could not be priced, which the goal
     // stores as unpriced rather than as free.
     const cost = Number.isFinite(result?.cost) ? result.cost : null;
-    const targetLevel = Math.max(0, Math.floor(Number(candidate.upgradeLevel) || 0));
+    const targetLevel = Math.max(0, Math.floor(Number(upgradeLevel) || 0));
 
     // What a price pin on the watched ITEM should be targeted at. `cost` is the
     // row's net — purchase minus the resale credit of what it replaces — and the
@@ -2800,7 +2810,7 @@ export function upgradeRowPurchase(result) {
             ? result.costDetail.gross
             : cost;
 
-    const items = isBook ? null : multiItemPurchase(candidate);
+    const items = isBook ? null : multiItemPurchase(candidate, owned);
     // A cape or quiver is never on the market, at +0 or any other level: the
     // row is an enhance at your own bench from a copy you hold. `fromLevel` is
     // the copy the price was laddered from, when the breakdown says.
@@ -2938,6 +2948,35 @@ function refineMaterialsOf(ladder) {
 }
 
 /**
+ * @param {string} hrid - Item HRID
+ * @param {number} [level] - Enhancement level
+ * @returns {string} Key matching one piece by item and level
+ */
+function pieceKey(hrid, level) {
+    return `${hrid}|${Math.max(0, Math.floor(Number(level) || 0))}`;
+}
+
+/**
+ * The pieces of a forced labyrinth gear row that its breakdown prices as copies already owned.
+ *
+ * Loadouts reference items, so a forced row may put a copy the character holds (worn, in the bag, in another
+ * loadout) into a loadout at no cost (`ladder.owned`). Such a piece is not bought, saved for or watched.
+ *
+ * @param {Object} result - An upgrade result row
+ * @returns {Set<string>} Keys from {@link pieceKey}
+ */
+function ownedForcedPieces(result) {
+    const owned = new Set();
+    if (!result?.candidate?.labArmor) return owned;
+    for (const line of result.costDetail?.buys || []) {
+        if (line?.price === 0 && line.ladder?.alreadyHeld && line.ladder.owned) {
+            owned.add(pieceKey(line.hrid, line.enhancementLevel));
+        }
+    }
+    return owned;
+}
+
+/**
  * Every item a candidate puts on, when that is more than one.
  *
  * `addedSlots` is how the advisor states a swap that fills several slots at
@@ -2953,17 +2992,22 @@ function refineMaterialsOf(ladder) {
  * names those legs in `addedSlots` AND in `removedItems`. The bill counts held
  * copies from the inventory, and a worn piece is not in the inventory, so the
  * tab said "Missing: 1" for trousers the player had on. Matched on hrid and
- * level, which is what makes two pieces the same piece here.
+ * level, which is what makes two pieces the same piece here. A piece the row's
+ * breakdown prices as a copy already owned (`owned`) is not a purchase either.
  *
  * @param {Object} candidate - An equipment candidate
+ * @param {Set<string>} [owned] - Pieces owned already, from {@link ownedForcedPieces}
  * @returns {Array<{itemHrid: string, enhancementLevel: number, count: number, name: string}>|null}
  */
-function multiItemPurchase(candidate) {
+function multiItemPurchase(candidate, owned = new Set()) {
     const all = candidate?.addedSlots ? Object.values(candidate.addedSlots) : [];
     if (all.length < 2) return null;
     const levelOf = (item) => Math.max(0, Math.floor(Number(item?.enhancementLevel) || 0));
-    const kept = new Set((candidate.removedItems || []).map((item) => `${item?.hrid}|${levelOf(item)}`));
-    const added = all.filter((item) => !kept.has(`${item?.hrid}|${levelOf(item)}`));
+    const kept = new Set((candidate.removedItems || []).map((item) => pieceKey(item?.hrid, item?.enhancementLevel)));
+    const added = all.filter((item) => {
+        const key = pieceKey(item?.hrid, item?.enhancementLevel);
+        return !kept.has(key) && !owned.has(key);
+    });
     if (!added.length) return null;
     return added.map((item) => {
         const level = levelOf(item);

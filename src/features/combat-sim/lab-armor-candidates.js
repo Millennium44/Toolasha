@@ -10,7 +10,8 @@
  *
  * Enhancement levels come from what you actually own: the level you have equipped,
  * else the best copy sitting in your inventory, else a +7 assumption so the
- * comparison still runs for gear you haven't bought yet.
+ * comparison still runs for gear you haven't bought yet. A ★ copy of a forced piece is
+ * offered beside it only when one is held, at the level it is held at.
  */
 
 import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
@@ -27,6 +28,9 @@ const BACK_SLOT = '/equipment_types/back';
 const ARMOR_SLOTS = [BODY_SLOT, LEGS_SLOT];
 
 const WEAPON_SLOTS = ['/equipment_types/two_hand', '/equipment_types/main_hand'];
+
+/** The hrid suffix of a ★ (refined) item */
+const REFINED_SUFFIX = '_refined';
 
 /** Slot order used for keys and descriptions: weapon first, then armor */
 const SLOT_ORDER = [...WEAPON_SLOTS, ...ARMOR_SLOTS, BACK_SLOT];
@@ -221,6 +225,59 @@ export function findOwnedEnhancement(itemHrid, playerDTO, inventory) {
         consider(item.enhancementLevel);
     }
     return best;
+}
+
+/**
+ * The held ★ copy of a forced piece, as a piece of its own at the level it is held at.
+ *
+ * The set finders skip refined items, because an unowned ★ costs far more to reach a usable level than the
+ * plain tier and is not the fair comparison. One the character already holds is a different matter: loadouts
+ * reference items rather than consume them, so a ★ worn in another loadout or sitting in the bag can go into
+ * this one too, and it is usually better than the plain piece at an assumed +7. Never offered unowned, and never
+ * at an assumed level: only at the best level it is held at (the analyzed loadout's piece or a copy held).
+ *
+ * @param {Object} piece - The plain piece, from `toPiece`
+ * @param {Object} playerDTO - The loadout being analyzed
+ * @param {Array<Object>} [inventory] - characterItems from dataManager
+ * @param {Function} toPiece - (hrid, levelOverride) => piece
+ * @returns {Object|null} The ★ piece, or null when none is held
+ */
+function heldRefinedPiece(piece, playerDTO, inventory, toPiece) {
+    if (!piece?.hrid || piece.hrid.endsWith(REFINED_SUFFIX)) return null;
+    const refinedHrid = `${piece.hrid}${REFINED_SUFFIX}`;
+    const level = findOwnedEnhancement(refinedHrid, playerDTO, inventory);
+    if (level === null) return null;
+    const refined = toPiece(refinedHrid, level);
+    // A ★ variant always fills the slot its base does; anything else is not the same piece
+    return refined && refined.slot === piece.slot ? refined : null;
+}
+
+/**
+ * The options for one forced piece: the held ★ copy when it is at least the plain piece's level, alone, since
+ * buying the plain piece at a lower level than a ★ already held is never worth simming (the plain piece is
+ * already at its own best held level, or the assumed +7). Otherwise the plain piece, beside a held ★ if any.
+ * @param {Object} plain - The plain piece
+ * @param {Object|null} refined - From {@link heldRefinedPiece}
+ * @returns {Array<Object>} The pieces to offer
+ */
+function withoutWorsePlain(plain, refined) {
+    if (!refined) return [plain];
+    return refined.enhancementLevel >= plain.enhancementLevel ? [refined] : [plain, refined];
+}
+
+/**
+ * Whether a worn piece is strictly better than an offered one of the same item: its ★ at the offered level or
+ * higher, or the same item at a higher level.
+ * @param {{hrid: string, enhancementLevel?: number}|null|undefined} worn - The piece worn in the slot
+ * @param {{hrid: string, enhancementLevel?: number}} offered - The piece a row would put there
+ * @returns {boolean}
+ */
+export function wornBeatsOffered(worn, offered) {
+    if (!worn?.hrid || !offered?.hrid) return false;
+    const wornLevel = worn.enhancementLevel || 0;
+    const offeredLevel = offered.enhancementLevel || 0;
+    if (worn.hrid === offered.hrid) return wornLevel > offeredLevel;
+    return worn.hrid === `${offered.hrid}${REFINED_SUFFIX}` && wornLevel >= offeredLevel;
 }
 
 /**
@@ -508,15 +565,19 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         if (Object.keys(pieces).length > 0) setPieces.push(pieces);
     }
 
-    // Each slot may be filled from any set; build every combination across them
+    // Each slot may be filled from any set; build every combination across them. A held ★ copy of a set's
+    // piece is offered beside it, at the level it is held at
     const optionsFor = (slot) => {
         const options = [];
         const seenHrids = new Set();
         for (const pieces of [anchorPieces, ...setPieces]) {
             const piece = pieces[slot];
-            if (!piece || seenHrids.has(piece.hrid)) continue;
-            seenHrids.add(piece.hrid);
-            options.push(piece);
+            if (!piece) continue;
+            for (const option of withoutWorsePlain(piece, heldRefinedPiece(piece, playerDTO, inventory, toPiece))) {
+                if (!option || seenHrids.has(option.hrid)) continue;
+                seenHrids.add(option.hrid);
+                options.push(option);
+            }
         }
         return options;
     };
@@ -534,18 +595,22 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
     for (const element of elements) {
         if (!weapon || element === weapon.damageType) continue;
         const swap = findElementalWeapon(weapon, element, gameData);
-        const weaponPiece = swap && toPiece(swap.hrid);
-        if (!weaponPiece) continue;
+        const plainWeapon = swap && toPiece(swap.hrid);
+        if (!plainWeapon) continue;
 
-        assignments.push({ [weaponPiece.slot]: weaponPiece });
+        // A held ★ copy of that weapon is tried the same ways
+        const heldWeapon = heldRefinedPiece(plainWeapon, playerDTO, inventory, toPiece);
+        for (const weaponPiece of withoutWorsePlain(plainWeapon, heldWeapon)) {
+            assignments.push({ [weaponPiece.slot]: weaponPiece });
 
-        const robes = elementSets.get(element);
-        if (robes?.[BODY_SLOT] && robes?.[LEGS_SLOT]) {
-            assignments.push({
-                [weaponPiece.slot]: weaponPiece,
-                [BODY_SLOT]: robes[BODY_SLOT],
-                [LEGS_SLOT]: robes[LEGS_SLOT],
-            });
+            const robes = elementSets.get(element);
+            if (robes?.[BODY_SLOT] && robes?.[LEGS_SLOT]) {
+                assignments.push({
+                    [weaponPiece.slot]: weaponPiece,
+                    [BODY_SLOT]: robes[BODY_SLOT],
+                    [LEGS_SLOT]: robes[LEGS_SLOT],
+                });
+            }
         }
     }
 
