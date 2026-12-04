@@ -120,6 +120,9 @@ class Ability {
         this.cooldownDuration = gameAbility.cooldownDuration;
         this.castDuration = gameAbility.castDuration;
         this.isSpecialAbility = gameAbility.isSpecialAbility;
+        // 2026-12-04 patch (Dragonbreath): a charged ability pays its mana when the charge starts, lands when it
+        // ends, and a stun or silence on the caster in between interrupts it. Pre-patch data has no such field.
+        this.isCharged = gameAbility.isCharged === true;
 
         this.abilityEffects = [];
 
@@ -146,6 +149,13 @@ class Ability {
                 spendHpRatio: effect.spendHpRatio,
                 buffs: null,
             };
+            // 2026-12-04 patch (Shield Bash): bonus damage on the caster's Overall Resistance. Absent from
+            // pre-patch data, where it reads as 0 rather than NaN; applied only under dragonPlanetRules().
+            if (effect.overallResistanceDamageRatio !== undefined) {
+                abilityEffect.overallResistanceDamageRatio =
+                    (effect.overallResistanceDamageRatio || 0) +
+                    (this.level - 1) * (effect.overallResistanceDamageRatioLevelBonus || 0);
+            }
             if (effect.buffs) {
                 abilityEffect.buffs = [];
                 for (const buff of effect.buffs) {

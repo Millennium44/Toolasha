@@ -36,6 +36,12 @@ function isFastOpener(hrid) {
     return FAST_OPENER_HRIDS.has(hrid) || String(hrid).endsWith('_aura');
 }
 
+/**
+ * The debuff an attacker of a Provoke caster carries (2026-12-04 patch). Engine-internal: the game shows it as
+ * lowered armor and resistances, not under a buff type of its own, so the name cannot collide with game data.
+ */
+export const EXPOSED_BUFF_TYPE = '/buff_types/toolasha_exposed';
+
 /** The buff types Fortify scales: armor and the three elemental resistances */
 const FORTIFY_BUFF_TYPES = ['armor', 'water_resistance', 'nature_resistance', 'fire_resistance'];
 
@@ -93,6 +99,13 @@ class CombatUnit {
     silenceExpireTime = null;
 
     isOutOfMana = false;
+    /**
+     * The cast-end event of the charged ability (Dragonbreath) this unit is charging, or null. Read only through
+     * `isCharging()`, which also asks the queue whether the event is still there: a stun, a silence, a death or a
+     * wave change removes it without any of those paths knowing about charges.
+     * @type {Object|null}
+     */
+    chargingCast = null;
 
     // Base levels which don't change after initialization
     staminaLevel = 1;
@@ -447,6 +460,19 @@ class CombatUnit {
             this.combatDetails.totalFireResistance += baseFireResistance * boost.ratioBoost;
         }
 
+        // Expose (2026-12-04, Provoke): a unit that attacked a Provoke caster has its armor and every elemental
+        // resistance cut to (1 - fraction) for 6 s. The engine's own debuff type, written only under
+        // dragonPlanetRules() (see CombatSimulator._applyExpose); the caster's own `/buff_types/expose` is the
+        // source of it and changes nothing on the caster.
+        const exposed = buffIndex.get(EXPOSED_BUFF_TYPE);
+        if (exposed && exposed.ratioBoost < 0) {
+            const keep = Math.max(0, 1 + exposed.ratioBoost);
+            this.combatDetails.totalArmor *= keep;
+            this.combatDetails.totalWaterResistance *= keep;
+            this.combatDetails.totalNatureResistance *= keep;
+            this.combatDetails.totalFireResistance *= keep;
+        }
+
         const hpRegenBoosts = boostOf('/buff_types/hp_regen');
         this.combatDetails.combatStats.hpRegenPer10 +=
             this.combatDetails.combatStats.hpRegenPer10 * hpRegenBoosts.ratioBoost;
@@ -787,7 +813,19 @@ class CombatUnit {
         return boost;
     }
 
+    /**
+     * Whether this unit is charging a charged ability right now (the "Charging Status" trigger, 2026-12-04). True
+     * from the charge's start until it lands or is interrupted: the event is in the queue exactly that long (a
+     * landed, cleared or removed event has `_heapIndex` -1, see EventQueue).
+     * @returns {boolean}
+     */
+    isCharging() {
+        const cast = this.chargingCast;
+        return Boolean(cast) && cast._heapIndex >= 0 && this.combatDetails.currentHitpoints > 0;
+    }
+
     reset(currentTime = 0) {
+        this.chargingCast = null;
         this.clearCCs();
         // Overkill store and Fortify stacks; a wipe restart keeps other buffs, but never these
         this.clearTalismanFightState();

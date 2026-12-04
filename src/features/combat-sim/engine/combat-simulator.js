@@ -34,6 +34,30 @@ import AbilityCastEndEvent from './events/ability-cast-end-event.js';
 import AwaitCooldownEvent from './events/await-cooldown-event.js';
 import Monster from './monster.js';
 import Ability from './ability.js';
+import { EXPOSED_BUFF_TYPE } from './combat-unit.js';
+import { dragonPlanetRules } from './patch-rules.js';
+
+/**
+ * How long an attacker of a Provoke caster stays exposed (2026-12-04 patch). In the game's tooltip text
+ * ("decreases enemy's armor and resistances by X for 6s"), not in the data: the caster's own expose buff lasts
+ * as long as Provoke.
+ */
+const EXPOSE_DURATION = 6e9;
+
+/**
+ * A buff that scales with the damage its cast dealt (`isPerDamageDealt`, Shield Bash, 2026-12-04): its boosts are
+ * per point of damage. Fitted 8/8 exactly on the test server: +0.2 x damage to armor and each resistance, 10 s,
+ * and like any buff on a player it runs on into the next battle. A cast that dealt nothing (a miss) adds none, so
+ * an earlier, stronger one keeps running. Flag off, or any other buff, comes back unchanged.
+ * @param {Object} buff - The buff definition
+ * @param {number} castDamage - What the cast's damage effects dealt
+ * @returns {Object|null} The buff to add, or null for none
+ */
+function perDamageBuff(buff, castDamage) {
+    if (!buff.isPerDamageDealt || !dragonPlanetRules()) return buff;
+    if (!(castDamage > 0)) return null;
+    return { ...buff, flatBoost: buff.flatBoost * castDamage, ratioBoost: buff.ratioBoost * castDamage };
+}
 
 // Player-build capture. Off by default and behind a flag so the normal sim path
 // pays nothing; the monster-stat-check "player build" diagnostic turns it on to
@@ -741,7 +765,7 @@ class CombatSimulator {
                 this.processEnrageTickEvent(event);
                 break;
             case AbilityCastEndEvent.type:
-                this.tryUseAbility(event.source, event.ability);
+                this.tryUseAbility(event.source, event.ability, event.prepaid === true);
                 break;
             case AwaitCooldownEvent.type:
                 this.addNextAttackEvent(event.source);
@@ -1580,6 +1604,9 @@ class CombatSimulator {
                             source,
                             ability
                         );
+                        if (ability.isCharged && dragonPlanetRules()) {
+                            this._beginCharge(source, ability, abilityCastEndEvent);
+                        }
                         this.eventQueue.addEvent(abilityCastEndEvent);
                         usedAbility = true;
                     }
@@ -2036,11 +2063,31 @@ class CombatSimulator {
         return true;
     }
 
-    tryUseAbility(source, ability) {
-        if (!this.canUseAbility(source, ability, true)) {
-            return false;
-        }
+    /**
+     * Start charging a charged ability (Dragonbreath, 2026-12-04 patch; new rules only). The mana is paid now
+     * (measured: the wire's cast start carries the spend) and the cast lands when `event` fires, as a prepaid
+     * cast. A stun or silence on the caster before then removes the event the way it cancels any cast: the mana
+     * stays spent and the ability's cooldown is not started, so it is ready again once the caster is free. That is
+     * the engine's existing rule for a cancelled cast; what the game does with the cooldown is not known.
+     *
+     * @private
+     * @param {Object} source - The caster
+     * @param {Object} ability - The charged ability
+     * @param {Object} event - Its AbilityCastEndEvent, about to be queued
+     */
+    _beginCharge(source, ability, event) {
+        this._payAbilityMana(source, ability);
+        event.prepaid = true;
+        source.chargingCast = event;
+    }
 
+    /**
+     * Spend a cast's mana, and count it for a player.
+     * @private
+     * @param {Object} source - The caster
+     * @param {Object} ability - The ability cast
+     */
+    _payAbilityMana(source, ability) {
         if (source.isPlayer) {
             this.simResult.addCastMade(source, ability);
             if (source.abilityManaCosts.has(ability.hrid)) {
@@ -2051,6 +2098,25 @@ class CombatSimulator {
         }
 
         source.combatDetails.currentManapoints -= ability.manaCost;
+    }
+
+    /**
+     * Land a cast.
+     * @param {Object} source - The caster
+     * @param {Object} ability - The ability
+     * @param {boolean} [prepaid] - A charged cast whose mana was paid when the charge began (see _beginCharge)
+     * @returns {boolean} Whether it was cast
+     */
+    tryUseAbility(source, ability, prepaid = false) {
+        if (prepaid) {
+            source.chargingCast = null;
+            if (source.combatDetails.currentHitpoints <= 0) return false;
+        } else {
+            if (!this.canUseAbility(source, ability, true)) {
+                return false;
+            }
+            this._payAbilityMana(source, ability);
+        }
 
         ability.lastUsed = this.simulationTime;
 
@@ -2081,13 +2147,16 @@ class CombatSimulator {
         }
 
         for (const todoAbility of todoAbilities) {
+            // What this cast's damage effects dealt, for a later buff effect of the same cast that scales with it
+            // (Shield Bash's armor and resistance buff, 2026-12-04)
+            let castDamage = 0;
             for (const abilityEffect of todoAbility.abilityEffects) {
                 switch (abilityEffect.effectType) {
                     case '/ability_effect_types/buff':
-                        this.processAbilityBuffEffect(source, todoAbility, abilityEffect);
+                        this.processAbilityBuffEffect(source, todoAbility, abilityEffect, castDamage);
                         break;
                     case '/ability_effect_types/damage':
-                        this.processAbilityDamageEffect(source, todoAbility, abilityEffect);
+                        castDamage += this.processAbilityDamageEffect(source, todoAbility, abilityEffect) || 0;
                         break;
                     case '/ability_effect_types/heal':
                         this.processAbilityHealEffect(source, todoAbility, abilityEffect);
@@ -2197,11 +2266,13 @@ class CombatSimulator {
         return currentBuff;
     }
 
-    processAbilityBuffEffect(source, ability, abilityEffect) {
+    processAbilityBuffEffect(source, ability, abilityEffect, castDamage = 0) {
         if (abilityEffect.targetType === 'allAllies') {
             const targets = source.isPlayer ? this.players : this.enemies;
             for (const target of targets.filter((unit) => unit && unit.combatDetails.currentHitpoints > 0)) {
-                for (const buff of abilityEffect.buffs) {
+                for (const definition of abilityEffect.buffs) {
+                    const buff = perDamageBuff(definition, castDamage);
+                    if (!buff) continue;
                     target.addBuff(this.scaledBuff(source, ability, buff), this.simulationTime);
                     const checkBuffExpirationEvent = new CheckBuffExpirationEvent(
                         this.simulationTime + buff.duration,
@@ -2218,7 +2289,9 @@ class CombatSimulator {
             return;
         }
 
-        for (const buff of abilityEffect.buffs) {
+        for (const definition of abilityEffect.buffs) {
+            const buff = perDamageBuff(definition, castDamage);
+            if (!buff) continue;
             source.addBuff(this.scaledBuff(source, ability, buff), this.simulationTime);
             const checkBuffExpirationEvent = new CheckBuffExpirationEvent(this.simulationTime + buff.duration, source);
             this.eventQueue.addEvent(checkBuffExpirationEvent);
@@ -2243,6 +2316,8 @@ class CombatSimulator {
         }
 
         const overkillPool = this._openOverkillPool(source);
+        // What the cast's own hits dealt (not a parry's counter, not an Echo), returned for a per-damage buff
+        let dealt = 0;
         const avoidTarget = [];
         // Who this cast struck (not parried), for Echo below
         const hitTargets = [];
@@ -2338,6 +2413,7 @@ class CombatSimulator {
 
                 const attackResult = this._processAttack(source, target, abilityEffect);
                 hitTargets.push(target);
+                if (attackResult.didHit) dealt += attackResult.damageDone;
 
                 if (this.zone.isDungeon && target.isPlayer && attackResult.didHit && attackResult.damageDone > 0) {
                     const log = this.generateCombatLog(source, ability.hrid, target, attackResult);
@@ -2507,7 +2583,8 @@ class CombatSimulator {
                     this.addToWipeLogs(log);
                 }
 
-                if (target.combatDetails.combatStats.retaliation > 0) {
+                // A Dragonbreath strikes nothing back (`noReflect`), so it must not log a retaliation miss
+                if (target.combatDetails.combatStats.retaliation > 0 && !attackResult.noReflect) {
                     this.simResult.addAttack(
                         target,
                         source,
@@ -2542,6 +2619,7 @@ class CombatSimulator {
 
         if (!wasParried) this._processEcho(source, ability.hrid, abilityEffect, hitTargets);
         this._closeOverkillPool(source, overkillPool);
+        return dealt;
     }
 
     /**
@@ -2594,7 +2672,44 @@ class CombatSimulator {
         }
         const attackResult = CombatUtilities.processAttack(source, target, abilityEffect, this.taskDamageMode);
         if (attackResult.didHit && target.isPlayer) this._applyFortify(target);
+        if (dragonPlanetRules()) this._applyExpose(source, target);
         return attackResult;
+    }
+
+    /**
+     * Provoke's expose (2026-12-04 patch): an enemy that attacks a unit holding an expose buff has its armor and
+     * every elemental resistance cut by min(cap, buff ratio x the holder's Overall Resistance / 100) for 6 s. The
+     * ratio is the data's 0.04 + 0.0004 per level, the cap its ratioBoostCap (0.5). Measured at the cap only.
+     * Applied after the attack resolves, on a miss as well as a hit ("when attacked"); neither choice is measured.
+     * The strongest current expose on an attacker wins, as for any buff.
+     *
+     * @private
+     * @param {Object} attacker - The unit that attacked
+     * @param {Object} holder - The unit attacked
+     */
+    _applyExpose(attacker, holder) {
+        if (attacker === holder || attacker.isPlayer === holder.isPlayer) return;
+        if (attacker.combatDetails.currentHitpoints <= 0 || holder.combatDetails.currentHitpoints <= 0) return;
+        for (const key in holder.combatBuffs) {
+            const buff = holder.combatBuffs[key];
+            if (buff.typeHrid !== '/buff_types/expose' || !(buff.ratioBoost > 0)) continue;
+            let fraction = (buff.ratioBoost * CombatUtilities.overallResistance(holder)) / 100;
+            if (buff.ratioBoostCap > 0) fraction = Math.min(buff.ratioBoostCap, fraction);
+            if (!(fraction > 0)) continue;
+            attacker.addBuff(
+                {
+                    uniqueHrid: buff.uniqueHrid + '_on_attacker',
+                    typeHrid: EXPOSED_BUFF_TYPE,
+                    ratioBoost: -fraction,
+                    ratioBoostLevelBonus: 0,
+                    flatBoost: 0,
+                    flatBoostLevelBonus: 0,
+                    duration: EXPOSE_DURATION,
+                },
+                this.simulationTime
+            );
+            this.eventQueue.addEvent(new CheckBuffExpirationEvent(this.simulationTime + EXPOSE_DURATION, attacker));
+        }
     }
 
     /**

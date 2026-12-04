@@ -177,6 +177,7 @@ class Trigger {
             case '/combat_trigger_conditions/frost_surge':
             case '/combat_trigger_conditions/elusiveness':
             case '/combat_trigger_conditions/channeling_coffee':
+            case '/combat_trigger_conditions/dragon_scale_coffee': // 2026-12-04: /buff_uniques/dragon_scale_coffee
             case '/combat_trigger_conditions/fierce_aura':
             case '/combat_trigger_conditions/invincible_armor':
             case '/combat_trigger_conditions/invincible_fire_resistance':
@@ -231,6 +232,10 @@ class Trigger {
                 return source.isBlinded || source.blindExpireTime === currentTime;
             case '/combat_trigger_conditions/silence_status':
                 return source.isSilenced || source.silenceExpireTime === currentTime;
+            case '/combat_trigger_conditions/charging_status':
+                // 2026-12-04 patch: the unit is charging a charged ability (Dragonbreath), from the charge's start
+                // until it lands or is interrupted. Only the test server's data names this condition.
+                return typeof source.isCharging === 'function' && source.isCharging();
             case '/combat_trigger_conditions/boss_status':
                 // A monster the game's detail marks `isBoss` (see Monster); a player never is
                 return source.isBoss === true;

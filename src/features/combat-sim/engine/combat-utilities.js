@@ -1,4 +1,5 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
+import { dragonPlanetRules } from './patch-rules.js';
 import { random } from './rng.js';
 import { recordUnknown } from './sim-warnings.js';
 import {
@@ -8,7 +9,148 @@ import {
     normalizeTaskDamageMode,
 } from './task-damage-mode.js';
 
+/** Dragonbreath's combat style and damage type (2026-12-04 patch) */
+export const DRAGONBREATH_STYLE = '/combat_styles/dragonbreath';
+export const DRAGONBREATH_RESISTANCE_BUFF_TYPE = '/buff_types/dragonbreath_resistance';
+
+/**
+ * The max HP at which Smite reaches its full value (2026-12-04 patch). In the game's tooltip text, not in the
+ * data; the curve below it is "proportional" in the dev's words, taken as linear (not measured).
+ */
+export const SMITE_FULL_MAX_HITPOINTS = 10000;
+
+/** The owner's Amplify that a reflected hit of each damage type takes */
+const AMPLIFY_BY_DAMAGE_TYPE = {
+    '/damage_types/physical': 'physicalAmplify',
+    '/damage_types/water': 'waterAmplify',
+    '/damage_types/nature': 'natureAmplify',
+    '/damage_types/fire': 'fireAmplify',
+};
+
 class CombatUtilities {
+    /**
+     * Overall Resistance (2026-12-04 patch): the mean of armor and the mean of the three elemental resistances,
+     * from the unit's current totals (buffs included). The client's `calculateOverallResistance`.
+     * @param {Object} unit - A combat unit
+     * @returns {number}
+     */
+    static overallResistance(unit) {
+        const details = unit.combatDetails;
+        const elemental =
+            (details.totalWaterResistance + details.totalNatureResistance + details.totalFireResistance) / 3;
+        return (details.totalArmor + elemental) / 2;
+    }
+
+    /**
+     * Dragonbreath Resistance: the flat total of the unit's `dragonbreath_resistance` buffs (Dragon Scale Coffee,
+     * 300 x (1 + drink concentration), already scaled when the drink was taken). It counts only against a breath.
+     * @param {Object} unit - A combat unit
+     * @returns {number}
+     */
+    static dragonbreathResistance(unit) {
+        let total = 0;
+        for (const key in unit.combatBuffs) {
+            const buff = unit.combatBuffs[key];
+            if (buff.typeHrid === DRAGONBREATH_RESISTANCE_BUFF_TYPE) total += buff.flatBoost || 0;
+        }
+        return total;
+    }
+
+    /**
+     * Smite's share for one blow: what the attacker's Smite adds to the damage this target takes.
+     *
+     * Old rules: the talisman value, against a boss only. New rules (2026-12-04): against any enemy, scaled by
+     * min(1, enemy max HP / 10,000), and also on thorns and retaliation (the caller passes the owner as
+     * `attacker`). The grade values themselves come from the data (`talismanModifierDetailMap`).
+     *
+     * @param {Object} attacker - The unit whose Smite it is
+     * @param {Object} victim - The unit taking the hit
+     * @param {boolean} newRules - dragonPlanetRules()
+     * @returns {number} The fraction to add (0 for none)
+     */
+    static smiteValue(attacker, victim, newRules) {
+        if (!newRules) return victim.isBoss === true ? attacker.talismanMechanics?.smite : 0;
+        const smite = attacker.talismanMechanics?.smite;
+        if (!(smite > 0) || attacker.isPlayer === victim.isPlayer) return 0;
+        const maxHitpoints = victim.combatDetails?.maxHitpoints;
+        if (!(maxHitpoints > 0)) return 0;
+        return smite * Math.min(1, maxHitpoints / SMITE_FULL_MAX_HITPOINTS);
+    }
+
+    /**
+     * Roll a reflected hit's (thorns', retaliation's) crit, and gather the owner's boosts for it. New rules only
+     * (2026-12-04): STATED by the game's dev, not measured — the capture saw thorn crits on about the owner's crit
+     * chance with a multiplier near 1.44 (n small), unsettled. Draws one random number.
+     * @param {Object} owner - The unit whose thorns or retaliation strike back
+     * @param {string} damageType - The damage type of the reflected hit
+     * @returns {{crit: boolean, amplify: number, critDamage: number, shatter: number}}
+     */
+    static reflectBoost(owner, damageType) {
+        const stats = owner.combatDetails.combatStats;
+        const crit = random() < (stats.criticalRate || 0);
+        const amplifyKey = AMPLIFY_BY_DAMAGE_TYPE[damageType];
+        return {
+            crit,
+            amplify: amplifyKey ? stats[amplifyKey] || 0 : 0,
+            critDamage: stats.criticalDamage || 0,
+            shatter: crit ? owner.talismanMechanics?.shatter || 0 : 0,
+        };
+    }
+
+    /**
+     * A reflected hit's damage roll with the owner's Amplify and, on a crit, its crit damage (a crit rolls its
+     * maximum, as an attack's crit does).
+     * @param {number} min - The roll's minimum before boosts
+     * @param {number} max - The roll's maximum before boosts
+     * @param {{crit: boolean, amplify: number, critDamage: number}} reflect - From reflectBoost
+     * @returns {number}
+     */
+    static reflectRoll(min, max, reflect) {
+        let boostedMax = max * (1 + reflect.amplify);
+        if (reflect.crit) {
+            boostedMax *= 1 + reflect.critDamage;
+            return CombatUtilities.randomInt(boostedMax, boostedMax);
+        }
+        return CombatUtilities.randomInt(min, boostedMax);
+    }
+
+    /**
+     * Dragonbreath (2026-12-04 patch, test server). Hit chance on the caster's Attack level against the target's
+     * Defense level, the normal accuracy curve: (10 + Atk)^1.4 / ((10 + Atk)^1.4 + (10 + Def)^1.4), levels as
+     * buffed, no style accuracy or evasion (the game's description: "Hit chance and damage use the caster's Attack
+     * level against the target's Defense level"). Damage at most
+     * ratio x (10 + Atk) x 100 / (100 + target Overall Resistance + Dragonbreath Resistance), ratio being
+     * 4 x (1 + 0.01(L-1)) from the data; a hit rolls uniformly on [0.5, 1] of that, rounded up. Fitted on the
+     * test server (Frostfire, Atk 270, 5 cells); no crit was seen.
+     *
+     * Not known, so left out: crits, damage taken, thorns, retaliation, life drain and Echo on a breath.
+     *
+     * @param {Object} source - The caster
+     * @param {Object} target - The unit breathed on
+     * @param {Object} abilityEffect - The breath's damage effect
+     * @param {Object} [options] - processAttack's options (an Echo's damageScale)
+     * @returns {Object} An attack result, shaped like processAttack's
+     */
+    static processDragonbreath(source, target, abilityEffect, options = null) {
+        const result = CombatUtilities.skippedAttackResult();
+        // No thorns or retaliation answer a breath: the simulator logs no reflected row for it
+        result.noReflect = true;
+        const accuracy = Math.pow(10 + source.combatDetails.attackLevel, 1.4);
+        const evasion = Math.pow(10 + target.combatDetails.defenseLevel, 1.4);
+        const hitChance = accuracy / (accuracy + evasion);
+        if (!(random() < hitChance)) return result;
+
+        const resistance = CombatUtilities.overallResistance(target) + CombatUtilities.dragonbreathResistance(target);
+        const takenRatio = resistance >= 0 ? 100 / (100 + resistance) : (100 - resistance) / 100;
+        let maxDamage = abilityEffect.damageRatio * (10 + source.combatDetails.attackLevel) * takenRatio;
+        if (options?.damageScale) maxDamage *= options.damageScale;
+        const damage = Math.ceil(maxDamage * (0.5 + 0.5 * random()));
+
+        result.didHit = true;
+        result.damageDone = Math.min(damage, target.combatDetails.currentHitpoints);
+        target.combatDetails.currentHitpoints -= result.damageDone;
+        return result;
+    }
     /**
      * The result of an attack the engine could not model, shaped like a real
      * one so callers need no special case: nothing hit, nothing was drained,
@@ -143,6 +285,13 @@ class CombatUtilities {
      * @returns {Object} Attack result
      */
     static processAttack(source, target, abilityEffect = null, taskDamageMode = TASK_DAMAGE_OFF, options = null) {
+        // The 2026-12-04 combat patch (test server only). Read once per attack; off, every line below is the
+        // pre-patch engine and draws the same random numbers.
+        const newRules = dragonPlanetRules();
+        if (newRules && abilityEffect?.combatStyleHrid === DRAGONBREATH_STYLE) {
+            return CombatUtilities.processDragonbreath(source, target, abilityEffect, options);
+        }
+
         const combatStyle = abilityEffect
             ? abilityEffect.combatStyleHrid
             : source.combatDetails.combatStats.combatStyleHrid;
@@ -265,9 +414,14 @@ class CombatUtilities {
         const baseDamageFlat = abilityEffect ? abilityEffect.damageFlat : 0;
         const baseDamageRatio = abilityEffect ? abilityEffect.damageRatio : 1;
 
-        const armorDamageRatioFlat = abilityEffect
-            ? abilityEffect.armorDamageRatio * source.combatDetails.totalArmor
-            : 0;
+        let armorDamageRatioFlat = abilityEffect ? abilityEffect.armorDamageRatio * source.combatDetails.totalArmor : 0;
+        // Shield Bash (2026-12-04): its bonus is now (1 + 0.01(L-1)) x the caster's current Overall Resistance,
+        // buffs included (the test-server data sets armorDamageRatio to 0 and adds this ratio). Fitted exactly:
+        // L200, smash max 1433, OR 456.9 into armor 90 lands 1411.2 at most (1412 seen).
+        const overallResistanceRatio = newRules && abilityEffect ? abilityEffect.overallResistanceDamageRatio : 0;
+        if (overallResistanceRatio > 0) {
+            armorDamageRatioFlat += overallResistanceRatio * CombatUtilities.overallResistance(source);
+        }
 
         let sourceMinDamage = sourceDamageMultiplier * (1 + baseDamageFlat + armorDamageRatioFlat);
         let sourceMaxDamage =
@@ -330,8 +484,9 @@ class CombatUtilities {
             let mitigatedDamage = Math.ceil(targetDamageTakenRatio * damageRoll);
 
             // Smite (talisman): a final multiplier on what a boss takes, after crit and mitigation, then floored
-            // (a 1581 boss crit measured 1700 with Smite 0.07548: 1581 * 1.07548 = 1700.3).
-            const smite = target.isBoss === true ? source.talismanMechanics?.smite : 0;
+            // (a 1581 boss crit measured 1700 with Smite 0.07548: 1581 * 1.07548 = 1700.3). Any enemy under the
+            // 2026-12-04 rules, scaled by its max HP (see smiteValue).
+            const smite = CombatUtilities.smiteValue(source, target, newRules);
             if (smite > 0) mitigatedDamage = Math.floor(mitigatedDamage * (1 + smite));
 
             // Overkill (talisman): what a killing blow carried past the target's last hitpoint is stored, and the
@@ -355,10 +510,13 @@ class CombatUtilities {
         }
 
         if (!options?.isEcho && targetThornPower > 0.0 && targetResistance > -99.0) {
+            // 2026-12-04 (stated by the game's dev, NOT measured): thorns can crit on the owner's crit chance and
+            // crit damage, and take the owner's Amplify and Shatter. One extra draw, under the new rules only.
+            const reflect = newRules ? CombatUtilities.reflectBoost(target, damageType) : null;
             let penetratedSourceResistance = sourceResistance;
 
             if (sourceResistance > 0) {
-                penetratedSourceResistance = sourceResistance / (1 + targetPenetration);
+                penetratedSourceResistance = sourceResistance / (1 + targetPenetration + (reflect?.shatter || 0));
             }
 
             let sourceDamageTakenRatio = 100.0 / (100 + penetratedSourceResistance);
@@ -375,15 +533,20 @@ class CombatUtilities {
             const sourceDamageTakenMultiplier = 1.0 + source.combatDetails.combatStats.damageTaken;
             const targetDamageMultiplier = targetTaskDamageMultiplier * sourceDamageTakenMultiplier;
 
-            const thornsDamageRoll = CombatUtilities.randomInt(
-                1,
+            const thornsMaxDamage =
                 targetDamageMultiplier *
-                    target.combatDetails.defensiveMaxDamage *
-                    (1.0 + targetResistance / 100.0) *
-                    targetThornPower
-            );
+                target.combatDetails.defensiveMaxDamage *
+                (1.0 + targetResistance / 100.0) *
+                targetThornPower;
+            const thornsDamageRoll = reflect
+                ? CombatUtilities.reflectRoll(1, thornsMaxDamage, reflect)
+                : CombatUtilities.randomInt(1, thornsMaxDamage);
 
-            const mitigatedThornsDamage = Math.ceil(sourceDamageTakenRatio * thornsDamageRoll);
+            let mitigatedThornsDamage = Math.ceil(sourceDamageTakenRatio * thornsDamageRoll);
+            if (reflect) {
+                const smite = CombatUtilities.smiteValue(target, source, true);
+                if (smite > 0) mitigatedThornsDamage = Math.floor(mitigatedThornsDamage * (1 + smite));
+            }
 
             thornDamageDone = Math.min(mitigatedThornsDamage, source.combatDetails.currentHitpoints);
             source.combatDetails.currentHitpoints -= thornDamageDone;
@@ -397,10 +560,13 @@ class CombatUtilities {
                     Math.pow(source.combatDetails.smashEvasionRating, 1.4));
 
             if (retaliationHitChance > random()) {
+                // Crit, Amplify and Shatter as on thorns above: stated by the game's dev, not measured
+                const reflect = newRules ? CombatUtilities.reflectBoost(target, '/damage_types/physical') : null;
                 let sourceEffectiveArmor = source.combatDetails.totalArmor;
                 if (sourceEffectiveArmor > 0) {
                     sourceEffectiveArmor =
-                        sourceEffectiveArmor / (1.0 + target.combatDetails.combatStats.armorPenetration);
+                        sourceEffectiveArmor /
+                        (1.0 + target.combatDetails.combatStats.armorPenetration + (reflect?.shatter || 0));
                 }
 
                 let sourceDamageTakenRatio = 100.0 / (100.0 + sourceEffectiveArmor);
@@ -425,8 +591,14 @@ class CombatUtilities {
                     target.combatDetails.combatStats.retaliation *
                     (target.combatDetails.defensiveMaxDamage + premitigatedDamage);
 
-                const retaliationDamageRoll = CombatUtilities.randomInt(retaliationMinDamage, retaliationMaxDamage);
-                const mitigatedRetaliationDamage = Math.ceil(sourceDamageTakenRatio * retaliationDamageRoll);
+                const retaliationDamageRoll = reflect
+                    ? CombatUtilities.reflectRoll(retaliationMinDamage, retaliationMaxDamage, reflect)
+                    : CombatUtilities.randomInt(retaliationMinDamage, retaliationMaxDamage);
+                let mitigatedRetaliationDamage = Math.ceil(sourceDamageTakenRatio * retaliationDamageRoll);
+                if (reflect) {
+                    const smite = CombatUtilities.smiteValue(target, source, true);
+                    if (smite > 0) mitigatedRetaliationDamage = Math.floor(mitigatedRetaliationDamage * (1 + smite));
+                }
                 retaliationDamageDone = Math.min(mitigatedRetaliationDamage, source.combatDetails.currentHitpoints);
                 source.combatDetails.currentHitpoints -= retaliationDamageDone;
             }

@@ -239,6 +239,9 @@ class EventQueue {
      * Clear all events and reset.
      */
     clear() {
+        // Mark every dropped event as out of the queue, as remove() and pop() do, so a holder of one (a unit's
+        // charging cast) can tell it is gone
+        for (const event of this.minHeap.data) event._heapIndex = -1;
         this.minHeap = new IndexedMinHeap();
         this.nextSequence = 0;
     }
