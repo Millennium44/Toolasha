@@ -30,6 +30,10 @@ The planner's Owned counts and quick-fill limits now update as you open scrolls,
 
 Pressing Enter in the layout name box saves the layout once and closes cleanly.
 
+### Restored records stay restored with two tabs open
+
+An enhancement session or archived listing that a sync or gist repair brought back is no longer hidden again, and deleted for every device, by another open tab's next save.
+
 ### Reroll walk picks up where the board left off and claims Purple's Gift
 
 A finished walk now shows its next step on its own when you come back to new tasks, an unread notice or a reward, instead of a Walk again press that only looked. It also offers Purple's Gift as a step once the gift can be claimed.

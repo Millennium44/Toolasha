@@ -375,9 +375,13 @@ function mergeKeyedArrays(base, stored, held, options) {
  * @param {(stored: *, memory: *) => *} [options.mergeAfterReset] - The fold for an atomic write a
  *   `reset()` overtook: it lands the departing record under the departing key, so it must not
  *   touch state the arriving record owns. Defaults to `merge`
- * @param {(value: *) => void} [options.onCommitted] - Atomic records only: called with a copy of what
- *   an atomic write of the current generation put down, once its transaction has committed. Never for a
- *   write that failed or that a `reset()` overtook, so the owner can treat the value as what is stored
+ * @param {(value: *) => void} [options.onCommitted] - Atomic records only: called with a shallow copy of
+ *   what an atomic write of the current generation put down, once its transaction has committed (its own
+ *   keys as they were; nested objects are shared and may have moved on). Never for a write that failed or
+ *   that a `reset()` overtook, so the owner can treat the value as what is stored
+ * @param {(stored: *, memory: *) => *} [options.mergeBeforeTeardown] - The fold for the atomic write the
+ *   page-close hook lands. It runs without `prepare` (nothing can be awaited then), so a merge that relies
+ *   on what `prepare` reads names a fold that does without it. Defaults to `merge`
  * @returns {Object} The record handle — see methods below
  */
 export function createPersistedRecord({
@@ -394,6 +398,7 @@ export function createPersistedRecord({
     mergeAfterReset = null,
     onPulled = null,
     onCommitted = null,
+    mergeBeforeTeardown = null,
 }) {
     if (typeof empty !== 'function') throw new Error(`[${label}] createPersistedRecord needs an empty() factory`);
     if (typeof merge !== 'function') throw new Error(`[${label}] createPersistedRecord needs a merge(stored, memory)`);
@@ -563,15 +568,19 @@ export function createPersistedRecord({
      * `noteWriteOutcome`).
      * @param {string} writeKey - The key, resolved by the caller
      * @param {number} askedIn - The generation this write belongs to
+     * @param {Function} [liveMerge] - The fold for a write of the current generation (`merge`, or the
+     *   page-close fold)
      * @returns {Promise<boolean>} Whether a write committed
      */
-    const issueUpdate = (writeKey, askedIn) => {
+    const issueUpdate = (writeKey, askedIn, liveMerge = merge) => {
         const held = memory;
         unwritten = false;
         /** A copy of what the transaction puts down, taken as it is decided: memory can move on before commit */
         let putDown;
         const noted = (value) => {
-            if (typeof onCommitted === 'function') putDown = structuredClone(value);
+            if (typeof onCommitted !== 'function') return value;
+            if (Array.isArray(value)) putDown = value.slice();
+            else putDown = value && typeof value === 'object' ? { ...value } : value;
             return value;
         };
         let outcome;
@@ -581,7 +590,7 @@ export function createPersistedRecord({
                 (current, found) => {
                     if (!found || current == null) return noted(held);
                     const live = askedIn === generation;
-                    const folded = (live ? merge : mergeAfterReset || merge)(current, held);
+                    const folded = (live ? liveMerge : mergeAfterReset || merge)(current, held);
                     if (live && memory === held) {
                         memory = folded;
                         memoryVersion += 1;
@@ -773,7 +782,7 @@ export function createPersistedRecord({
             const waiting = deferred;
             deferred = null;
             if (waiting) clearTimeout(waiting.timer);
-            directWrite = issueUpdate(key(), generation);
+            directWrite = issueUpdate(key(), generation, mergeBeforeTeardown || merge);
             waiting?.resolve(directWrite);
         },
 

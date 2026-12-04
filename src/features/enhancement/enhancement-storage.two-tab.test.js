@@ -744,6 +744,72 @@ describe('another tab clears a tombstone for a session the gist brought back (is
         expect(graves()).toEqual([]);
     });
 
+    test('a tombstone write a switch overtook does not write back the one another tab cleared', async () => {
+        vi.useFakeTimers();
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+
+        // B's next tombstone write fails without folding, so the switch issues it as the departing write
+        const update = storageMock.update.getMockImplementation();
+        let failed = false;
+        storageMock.update.mockImplementation(async (key, mutate, store) => {
+            if (key === TOMBSTONES && !failed) {
+                failed = true;
+                return { written: false };
+            }
+            return update(key, mutate, store);
+        });
+        try {
+            await b.deleteSession(b.sessions, 's3');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(failed).toBe(true);
+            b.resetPendingSessionCache();
+            await vi.advanceTimersByTimeAsync(10_000);
+            await b.flushSessionWrites();
+        } finally {
+            storageMock.update.mockImplementation(update);
+        }
+
+        expect(graves()).toEqual(['s3']);
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+    });
+
+    test('the page-close write of a waiting save does not drop the restored session from storage', async () => {
+        vi.useFakeTimers();
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200) });
+
+        // B closes inside its next save's delay: the page-close write runs with no fresh read of the tombstones
+        b.sessions.s2.lastUpdateTime = 400;
+        await b.saveSessions(b.sessions);
+        storageMock.teardownListeners.at(-1)('pagehide');
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+        expect(stored().s2.lastUpdateTime).toBe(400);
+    });
+
+    test('the page-close write still applies a removal made just before it', async () => {
+        vi.useFakeTimers();
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const b = await openTab();
+
+        await b.deleteSession(b.sessions, 's1');
+        storageMock.teardownListeners.at(-1)('pagehide');
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(Object.keys(stored())).toEqual(['s2']);
+        expect(graves()).toEqual(['s1']);
+    });
+
     test('a switch overtaking a waiting save still applies a removal made just before it', async () => {
         vi.useFakeTimers();
         settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });

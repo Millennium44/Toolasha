@@ -148,19 +148,27 @@ function mergeTombstones(stored, memory) {
     return out;
 }
 
+/** What this tab had seen stored of the departing character's tombstones, captured at the switch */
+let departingSeen = {};
+
 /**
- * {@link mergeTombstones} for the departing character's last write, which a switch overtook: the
- * union, judged by nothing this tab has seen of the arriving character's map.
+ * {@link mergeTombstones} for the departing character's last write, which a switch overtook (or its
+ * retry): the union, less what another tab cleared since this tab saw it stored, judged by what this tab
+ * had seen of the departing character's map at the switch. Nothing of the arriving character's is read
+ * or noted.
  * @param {Object} stored - `{id: removedAt}`
  * @param {Object} memory - `{id: removedAt}`
  * @returns {Object}
  */
 function mergeDepartingTombstones(stored, memory) {
+    const read = stored && typeof stored === 'object' && !madeEmpty.has(stored) ? stored : null;
     const out = {};
     for (const side of [stored, memory]) {
         if (!side || typeof side !== 'object') continue;
         for (const [id, at] of Object.entries(side)) {
-            if (Number.isFinite(at) && !(out[id] >= at)) out[id] = at;
+            if (!Number.isFinite(at)) continue;
+            if (side === memory && read && !Object.hasOwn(read, id) && departingSeen[id] >= at) continue;
+            if (!(out[id] >= at)) out[id] = at;
         }
     }
     return out;
@@ -344,6 +352,29 @@ function pruneExpiredGraves(stored) {
     if (pruned) tombstoneRecord.save();
 }
 
+/**
+ * The fold for the write the page-close hook lands. It runs without `prepare`, so the tombstones in hand
+ * may include one another tab has since cleared for a session the gist brought back: like the departing
+ * fold, it drops from the stored side only the sessions this tab removed and storage may still hold. A
+ * session put back under a tombstone that still stands is dropped again by the next fold.
+ * @param {Object} stored
+ * @param {Object} memory
+ * @returns {Object} `memory`
+ */
+function mergeSessionsBeforeTeardown(stored, memory) {
+    const held = memory && typeof memory === 'object' ? memory : {};
+    noteRemovals(held);
+    noteLandedRemovals(stored);
+    const graves = tombstoneRecord.get();
+    const removals = {};
+    for (const id of unlandedRemovals) {
+        if (Object.hasOwn(graves, id)) removals[id] = graves[id];
+    }
+    foldSessions(stored, held, graves, removals);
+    knownIds = new Set(Object.keys(held));
+    return held;
+}
+
 /** The departing character's tombstones, captured when a switch resets the records */
 let departingGraves = {};
 /** Those of them for removals made here that storage may still hold, captured with them */
@@ -382,6 +413,7 @@ const sessionsRecord = createCuratedRecord({
     empty: () => ({}),
     merge: mergeSessions,
     mergeAfterReset: mergeDepartingSessions,
+    mergeBeforeTeardown: mergeSessionsBeforeTeardown,
     onCommitted: noteLandedRemovals,
     keepMerging: true,
     // The fold runs inside the write's own transaction, so a save from the other
@@ -544,6 +576,8 @@ export function importSession(jsonStr) {
 export function resetPendingSessionCache() {
     // Before the record drops them: a departing write still waiting folds with these
     departingGraves = { ...tombstoneRecord.get() };
+    // Before the reset issues the departing tombstone write, whose fold reads it
+    departingSeen = { ...seenGraves };
     departingRemovals = {};
     for (const id of unlandedRemovals) {
         if (Object.hasOwn(departingGraves, id)) departingRemovals[id] = departingGraves[id];

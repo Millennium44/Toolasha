@@ -167,8 +167,9 @@ export async function repairFromGist(record, deps) {
     if (found.state === 'refused') return refused(found.reason);
 
     // As a pull does before it reads what it reconciles: land this tab's waiting saves (a tombstone a record
-    // still holds in memory among them) and hold new ones until the write is done. Otherwise a deletion queued
-    // here when the repair runs is left out of the tombstones it reads, and the latch below then refuses it
+    // still holds in memory among them), and hold storage's debounce timers until the write is done (a direct
+    // write is not held). Otherwise a deletion queued here when the repair runs is left out of the tombstones it
+    // reads, and the latch below then refuses it
     await flushPersistedRecords();
     await storage.beginRestore?.();
     try {
