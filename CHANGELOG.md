@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy Best Items: Lookup tab
+
+Type an item and an amount to see every alchemy route to it (cost, saving, runs, time, what the other outputs sell for) and what it turns into, with Keep, Sell or Ignore on each output for that lookup only.
+
 ### Reroll walk picks up where the board left off and claims Purple's Gift
 
 A finished walk now shows its next step on its own when you come back to new tasks, an unread notice or a reward, instead of a Walk again press that only looked. It also offers Purple's Gift as a step once the gift can be claimed.

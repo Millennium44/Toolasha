@@ -1,0 +1,719 @@
+/**
+ * Alchemy Best Items — the Lookup tab.
+ *
+ * Type an item, say how many you want, and see every alchemy source of it (GET IT) and every
+ * alchemy action on it (USE IT), with each output's Keep / Sell / Ignore set for this lookup only.
+ * The figures come from the market bundle's `alchemyLookup` (the "Instead of buying" sources,
+ * setups and prices); this file draws them. The what-ifs never touch the saved keep list.
+ *
+ * Item names are the game's English names. A client running another language still matches the
+ * English name, or an item hrid pasted in.
+ */
+
+import dataManager from '../../core/data-manager.js';
+import { formatKMB, timeReadable } from '../../utils/formatters.js';
+import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
+import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
+import alchemyLookup from '../market/alchemy-lookup.js';
+
+/** How long typing settles before a lookup runs */
+export const LOOKUP_DEBOUNCE_MS = 300;
+
+/** A sale that would take longer than this many days of the market's volume is flagged */
+const RESALE_DAYS_FLAG = 1;
+
+const ACTION_LABELS = { decompose: 'Decompose', transmute: 'Transmute', coinify: 'Coinify' };
+const MODE_LABELS = { keep: 'Keep', sell: 'Sell', ignore: 'Ignore' };
+const MODE_TITLES = {
+    keep: 'Keep: worth what you would pay for it (buy side, no tax). This lookup only.',
+    sell: "Sell: worth what selling it pays (sell side, after your character's tax). This lookup only.",
+    ignore: 'Ignore: counted as worth nothing, and marked so. This lookup only.',
+};
+
+/**
+ * A number for the table, or a dash for no figure (never a 0 standing in for one).
+ * @param {number|null|undefined} value
+ * @returns {string}
+ */
+function money(value) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    return formatKMB(value);
+}
+
+/**
+ * A signed figure for a saving or a profit.
+ * @param {number|null|undefined} value
+ * @returns {string}
+ */
+function signed(value) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    return `${value > 0 ? '+' : ''}${formatKMB(value)}`;
+}
+
+/**
+ * The display name of an item.
+ * @param {string} hrid
+ * @returns {string}
+ */
+function itemName(hrid) {
+    return dataManager.getItemDetails(hrid)?.name || hrid?.split('/').pop() || '?';
+}
+
+/**
+ * A quantity with as many decimals as it needs.
+ * @param {number} qty
+ * @returns {string}
+ */
+function qtyText(qty) {
+    if (!Number.isFinite(qty)) return '—';
+    if (qty >= 1000) return formatKMB(qty);
+    if (qty >= 10) return qty.toFixed(0);
+    return qty.toFixed(qty >= 1 ? 1 : 2);
+}
+
+/**
+ * Parse a whole amount; empty or invalid reads as null.
+ * @param {string} text
+ * @returns {number|null}
+ */
+export function parseAmount(text) {
+    const value = String(text ?? '')
+        .trim()
+        .toLowerCase();
+    if (!value) return null;
+    const match = value.match(/^([\d.]+)\s*([kmb])?$/);
+    if (!match) return null;
+    const num = parseFloat(match[1]) * ({ k: 1e3, m: 1e6, b: 1e9 }[match[2]] || 1);
+    return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * A plain element.
+ * @param {string} tag
+ * @param {string} [css]
+ * @param {string} [text]
+ * @returns {HTMLElement}
+ */
+function el(tag, css = '', text = '') {
+    const node = document.createElement(tag);
+    if (css) node.style.cssText = css;
+    if (text) node.textContent = text;
+    return node;
+}
+
+const CELL = 'padding: 3px 6px; text-align: right; white-space: nowrap;';
+const CELL_LEFT = 'padding: 3px 6px; text-align: left;';
+
+export class AlchemyLookupPanel {
+    /**
+     * @param {Object} hooks
+     * @param {(hrid: string) => number} hooks.heldOf - Copies held, less claims
+     * @param {(owner: Object) => void} [hooks.startProgress] - The modal's "Checking market volume…" line
+     * @param {(owner: Object, done: number, total: number) => void} [hooks.reportProgress]
+     * @param {(owner: Object) => void} [hooks.endProgress]
+     */
+    constructor(hooks = {}) {
+        this.hooks = hooks;
+        this.root = null;
+        this.itemHrid = null;
+        this.want = 1;
+        this.goldOverride = null;
+        /** This lookup's what-ifs, by output hrid: 'keep', 'sell' or 'ignore'. Never saved */
+        this.modes = new Map();
+        this.expanded = new Set();
+        this.result = null;
+        this.token = 0;
+        this.timer = null;
+        this.volumeOwner = null;
+    }
+
+    /**
+     * Build the tab into a container (once per modal).
+     * @param {HTMLElement} container
+     */
+    mount(container) {
+        this.root = el('div');
+        this.root.setAttribute('data-mwi-lookup', 'true');
+        this.root.style.cssText = `color: ${GAME_COLORS.text}; font-size: 0.8rem;`;
+
+        const inputCss = `padding: 4px 8px; border-radius: 4px; border: 1px solid ${GAME_COLORS.inputBorder};
+            background: ${GAME_COLORS.inputBackground}; color: #fff; font-size: 0.8rem; outline: none;`;
+        const row = el('div', 'display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;');
+
+        const itemLabel = el('label', 'display: flex; align-items: center; gap: 4px;', 'Item:');
+        const itemInput = el('input', `${inputCss} width: 200px;`);
+        itemInput.type = 'text';
+        itemInput.placeholder = 'Type an item name';
+        itemInput.setAttribute('data-mwi-lookup-item', 'true');
+        itemInput.setAttribute('list', 'mwi-lookup-suggestions');
+        itemInput.setAttribute('autocomplete', 'off');
+        const datalist = el('datalist');
+        datalist.id = 'mwi-lookup-suggestions';
+        datalist.setAttribute('data-mwi-lookup-suggestions', 'true');
+        itemInput.addEventListener('input', () => this.onItemTyped(itemInput.value, false));
+        itemInput.addEventListener('change', () => this.onItemTyped(itemInput.value, true));
+        itemLabel.append(itemInput, datalist);
+
+        const wantLabel = el('label', 'display: flex; align-items: center; gap: 4px;', 'Want:');
+        const wantInput = el('input', `${inputCss} width: 60px;`);
+        wantInput.type = 'text';
+        wantInput.value = '1';
+        wantInput.setAttribute('data-mwi-lookup-want', 'true');
+        wantInput.addEventListener('input', () => {
+            this.want = parseAmount(wantInput.value);
+            this.schedule();
+        });
+        wantLabel.appendChild(wantInput);
+
+        const goldLabel = el('label', 'display: flex; align-items: center; gap: 4px;', 'Gold rate/hr:');
+        goldLabel.title =
+            'Charges alchemy time at this rate. Empty uses your gold rate setting, the one the item ' +
+            "tooltip's Instead of buying lines use. This lookup only.";
+        const goldInput = el('input', `${inputCss} width: 80px;`);
+        goldInput.type = 'text';
+        goldInput.setAttribute('data-mwi-lookup-gold', 'true');
+        goldInput.placeholder = formatKMB(alchemyLookup.defaultGoldRate()) || '0';
+        goldInput.addEventListener('input', () => {
+            this.goldOverride = parseAmount(goldInput.value);
+            this.schedule();
+        });
+        goldLabel.appendChild(goldInput);
+
+        row.append(itemLabel, wantLabel, goldLabel);
+        this.root.appendChild(row);
+
+        this.statusEl = el('div', `color: ${GAME_COLORS.textDim}; margin: 4px 0;`);
+        this.statusEl.setAttribute('data-mwi-lookup-status', 'true');
+        this.getItEl = el('div');
+        this.getItEl.setAttribute('data-mwi-lookup-getit', 'true');
+        this.useItEl = el('div', 'margin-top: 12px;');
+        this.useItEl.setAttribute('data-mwi-lookup-useit', 'true');
+        this.root.append(this.statusEl, this.getItEl, this.useItEl);
+        container.appendChild(this.root);
+        this.itemInput = itemInput;
+        this.datalist = datalist;
+        this.render();
+    }
+
+    /**
+     * Open the tab on an item (from elsewhere in the modal).
+     * @param {string} hrid
+     */
+    showItem(hrid) {
+        if (!this.root || !hrid) return;
+        this.itemInput.value = itemName(hrid);
+        this.setItem(hrid);
+    }
+
+    /**
+     * The item box changed. Suggestions follow the typing; a lookup runs once the text names an item.
+     * @param {string} text
+     * @param {boolean} committed - A pick from the list or an Enter, rather than a keystroke
+     */
+    onItemTyped(text, committed) {
+        this.fillSuggestions(text);
+        const hrid = alchemyLookup.resolveItem(text);
+        if (hrid) {
+            if (hrid !== this.itemHrid) this.setItem(hrid, !committed);
+            return;
+        }
+        if (committed && String(text).trim()) {
+            this.itemHrid = null;
+            this.result = { status: 'unknown', text: String(text).trim() };
+            this.token++;
+            this.render();
+        }
+    }
+
+    /**
+     * Offer the names that match what was typed.
+     * @param {string} text
+     */
+    fillSuggestions(text) {
+        if (!this.datalist) return;
+        this.datalist.replaceChildren();
+        for (const { name } of alchemyLookup.searchItems(text)) {
+            const option = document.createElement('option');
+            option.value = name;
+            this.datalist.appendChild(option);
+        }
+    }
+
+    /**
+     * Look up a new item: its what-ifs start again from the saved keep list.
+     * @param {string} hrid
+     * @param {boolean} [debounce=false]
+     */
+    setItem(hrid, debounce = false) {
+        this.itemHrid = hrid;
+        this.modes = new Map();
+        this.expanded = new Set();
+        if (debounce) this.schedule();
+        else this.run();
+    }
+
+    /** Run the lookup once typing settles */
+    schedule() {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+            this.timer = null;
+            this.run();
+        }, LOOKUP_DEBOUNCE_MS);
+    }
+
+    /**
+     * One output's what-if mode: this lookup's choice, else the saved keep list's.
+     * @param {string} hrid
+     * @returns {string}
+     */
+    modeOf(hrid) {
+        return this.modes.get(hrid) ?? alchemyLookup.initialModeOf(hrid);
+    }
+
+    /**
+     * Set one output's what-if and work the figures out again. Applies to that output wherever it
+     * appears in this lookup.
+     * @param {string} hrid
+     * @param {string} mode
+     * @returns {Promise<void>}
+     */
+    setMode(hrid, mode) {
+        this.modes.set(hrid, mode);
+        return this.run();
+    }
+
+    /**
+     * Work the lookup out and draw it. A newer lookup, or the tab closing, drops this one.
+     * @returns {Promise<void>}
+     */
+    async run() {
+        clearTimeout(this.timer);
+        this.timer = null;
+        const token = ++this.token;
+        if (!this.root) return;
+        if (!this.itemHrid) {
+            this.render();
+            return;
+        }
+        this.statusEl.textContent = 'Working it out…';
+        let result = null;
+        try {
+            result = await alchemyLookup.lookup(this.itemHrid, {
+                want: this.want ?? 0,
+                goldPerHour: this.goldOverride,
+                modeOf: (hrid) => this.modeOf(hrid),
+                heldOf: (hrid) => this.hooks.heldOf?.(hrid) ?? 0,
+                isCurrent: () => token === this.token && Boolean(this.root),
+            });
+        } catch (error) {
+            console.error('[AlchemyLookup] Lookup failed:', error);
+            result = { status: 'failed' };
+        }
+        if (token !== this.token || !this.root || !result) return;
+        this.result = result;
+        this.render();
+        this.checkResale(token);
+    }
+
+    /**
+     * Prices, the pricing sides or the keep list changed: work the open lookup out again once the
+     * burst settles (order-book patches arrive in runs).
+     */
+    refresh() {
+        if (this.root && this.itemHrid) this.schedule();
+    }
+
+    /**
+     * Stop everything: timers, a lookup in flight and the volume line.
+     */
+    dispose() {
+        clearTimeout(this.timer);
+        this.timer = null;
+        this.token++;
+        if (this.volumeOwner) this.hooks.endProgress?.(this.volumeOwner);
+        this.volumeOwner = null;
+    }
+
+    /**
+     * Forget the tab's DOM (the modal is going).
+     */
+    unmount() {
+        this.dispose();
+        this.root?.remove();
+        this.root = null;
+    }
+
+    /**
+     * Measure how fast each sold extra trades and redraw with the resale flags.
+     * @param {number} token
+     * @returns {Promise<void>}
+     */
+    async checkResale(token) {
+        const rows = this.result?.getIt?.rows || [];
+        const items = [];
+        for (const row of rows) {
+            for (const line of row.lines) {
+                if (line.role === 'output' && !line.kept && !line.ignored && line.value !== null) {
+                    items.push({ itemHrid: line.itemHrid, enhancementLevel: 0 });
+                }
+            }
+        }
+        if (items.length === 0) return;
+        const owner = {};
+        this.volumeOwner = owner;
+        this.hooks.startProgress?.(owner);
+        try {
+            await prefetchLiquidity(items, (done, total) => this.hooks.reportProgress?.(owner, done, total));
+        } catch (error) {
+            console.error('[AlchemyLookup] Checking market volume failed:', error);
+        } finally {
+            this.hooks.endProgress?.(owner);
+            if (this.volumeOwner === owner) this.volumeOwner = null;
+        }
+        if (token !== this.token || !this.root) return;
+        this.render();
+    }
+
+    /**
+     * How a sold extra's quantity compares with the market's daily volume.
+     * @param {Object} line
+     * @returns {{text: string, flagged: boolean}|null} Null when not sold
+     */
+    resaleNote(line) {
+        if (line.role !== 'output' || line.kept || line.ignored || line.value === null) return null;
+        const volume = cachedItemVolume(line.itemHrid, 0);
+        if (!volume || volume.known !== true) return { text: 'volume unknown', flagged: false };
+        if (!(volume.unitsPerDay > 0)) return { text: 'no recent trades', flagged: true };
+        const days = line.qty / volume.unitsPerDay;
+        const flagged = days > RESALE_DAYS_FLAG;
+        return {
+            text: days < 0.1 ? '<0.1 day of volume' : `≈${days.toFixed(1)} days of volume`,
+            flagged,
+        };
+    }
+
+    /**
+     * Draw the whole tab from the last result. Each part draws on its own, so one failure never
+     * blanks the rest.
+     */
+    render() {
+        if (!this.root) return;
+        this.getItEl.replaceChildren();
+        this.useItEl.replaceChildren();
+        const result = this.result;
+        const status = this.statusEl;
+        status.textContent = '';
+        if (!this.itemHrid && result?.status !== 'unknown') {
+            status.textContent =
+                'Type an item to see every alchemy route to it and what it turns into. English item names.';
+            return;
+        }
+        if (!result) {
+            status.textContent = 'Working it out…';
+            return;
+        }
+        if (result.status === 'notLoaded') {
+            status.textContent = 'Game data is not loaded yet: open a character first.';
+            return;
+        }
+        if (result.status === 'unknown') {
+            status.textContent = `No item is called "${result.text ?? ''}". Pick a name from the list.`;
+            return;
+        }
+        if (result.status === 'failed') {
+            status.textContent = 'The lookup failed; see the console.';
+            return;
+        }
+        if (result.itemHrid !== this.itemHrid) return;
+        this.section(this.getItEl, 'GET IT', () => this.drawGetIt(result));
+        this.section(this.useItEl, 'USE IT', () => this.drawUseIt(result));
+    }
+
+    /**
+     * Draw one part, or say it could not be drawn.
+     * @param {HTMLElement} host
+     * @param {string} label
+     * @param {() => void} draw
+     */
+    section(host, label, draw) {
+        try {
+            draw();
+        } catch (error) {
+            console.error(`[AlchemyLookup] ${label} could not be drawn:`, error);
+            host.replaceChildren(el('div', `color: ${GAME_COLORS.bad};`, `${label} could not be drawn.`));
+        }
+    }
+
+    /**
+     * The GET IT part: every source of the item for the amount wanted.
+     * @param {Object} result
+     */
+    drawGetIt(result) {
+        const host = this.getItEl;
+        const getIt = result.getIt;
+        const target = result.itemHrid;
+        const held = this.hooks.heldOf?.(target) ?? 0;
+        const head = el('div', 'font-weight: 600; margin-bottom: 4px;');
+        if (!(getIt.want > 0)) {
+            head.textContent = 'GET IT — enter how many you want (1 or more) to cost the routes.';
+            host.appendChild(head);
+            return;
+        }
+        head.textContent =
+            getIt.targetAsk === null
+                ? `GET IT — ${qtyText(getIt.want)} ${itemName(target)}: no real buy price, so no saving can be shown`
+                : `GET IT — buying ${qtyText(getIt.want)} at your Buy price: ${money(getIt.targetAsk)} ea = ` +
+                  `${money(getIt.buyCost)}`;
+        host.appendChild(head);
+        const notes = el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`);
+        notes.textContent =
+            `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
+            'Every output marked Keep, Sell or Ignore below counts that way here only, never in your saved list.';
+        host.appendChild(notes);
+
+        if (getIt.rows.length === 0) {
+            const empty = el('div', `color: ${GAME_COLORS.textDim};`);
+            if (result.sourceCount === 0) empty.textContent = 'No alchemy action yields this item.';
+            else if (getIt.unpricedSources > 0) {
+                empty.textContent =
+                    `${getIt.unpricedSources} source(s) have no real price (only an estimate, or no listing), ` +
+                    'so none can be costed.';
+            } else empty.textContent = 'No source could be costed (no buyable catalyst/tea setup).';
+            empty.setAttribute('data-mwi-lookup-getit-empty', 'true');
+            host.appendChild(empty);
+            return;
+        }
+        if (getIt.truncated) {
+            host.appendChild(
+                el(
+                    'div',
+                    `color: ${GAME_COLORS.textDim}; font-size: 0.72rem;`,
+                    `Bonus-drop sources: only the cheapest few of ${result.bonusSourceCount} were costed.`
+                )
+            );
+        }
+        if (getIt.unpricedSources > 0) {
+            host.appendChild(
+                el(
+                    'div',
+                    `color: ${GAME_COLORS.textDim}; font-size: 0.72rem;`,
+                    `${getIt.unpricedSources} more source(s) left out: no real price.`
+                )
+            );
+        }
+
+        const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
+        const thead = el('tr', `color: ${GAME_COLORS.textDim};`);
+        for (const label of ['#', 'Source', 'Action', 'Cost/ea', 'Saved/ea', 'Runs', 'Time', 'Extras', 'Net saved']) {
+            thead.appendChild(el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label));
+        }
+        table.appendChild(thead);
+        getIt.rows.forEach((row, index) => {
+            const key = `${row.actionType}|${row.sourceHrid}`;
+            const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
+            tr.setAttribute('data-mwi-lookup-source', key);
+            tr.title = 'Show every output, the spend, and the Keep / Sell / Ignore choices';
+            const bound = row.partlyUnpriced ? '≤' : '';
+            const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
+            const cells = [
+                [`${this.expanded.has(key) ? '▾' : '▸'} ${index + 1}`, CELL_LEFT],
+                [`${itemName(row.sourceHrid)}${row.held > 0 ? ` (hold ${qtyText(row.held)})` : ''}`, CELL_LEFT],
+                [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
+                [`${bound}${money(row.effectiveCost)}`, CELL],
+                [
+                    row.savingPerUnit === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.savingPerUnit)}`,
+                    CELL,
+                ],
+                [qtyText(Math.ceil(row.runs)), CELL],
+                [timeReadable(row.seconds), CELL],
+                [`${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
+                [row.netSaved === null ? '—' : signed(row.netSaved), CELL],
+            ];
+            for (const [text, css] of cells) tr.appendChild(el('td', css, text));
+            const net = tr.lastChild;
+            if (row.netSaved !== null) net.style.color = row.netSaved > 0 ? GAME_COLORS.good : GAME_COLORS.bad;
+            if (resale.length) tr.children[7].title = 'Some extras would take over a day of market volume to sell';
+            tr.addEventListener('click', () => {
+                if (this.expanded.has(key)) this.expanded.delete(key);
+                else this.expanded.add(key);
+                this.render();
+            });
+            table.appendChild(tr);
+            if (this.expanded.has(key)) {
+                const detail = el('tr');
+                const td = el('td', 'padding: 4px 6px 8px 24px;');
+                td.colSpan = 9;
+                td.appendChild(this.outputsTable(row, { forWant: true }));
+                detail.appendChild(td);
+                table.appendChild(detail);
+            }
+        });
+        host.appendChild(table);
+    }
+
+    /**
+     * The outputs of one route or action, with their toggles, and the spend.
+     * @param {Object} row - A GET IT row or a USE IT figure
+     * @param {Object} options
+     * @param {boolean} options.forWant - Quantities for the amount wanted (else per action)
+     * @returns {HTMLElement}
+     */
+    outputsTable(row, { forWant }) {
+        const wrap = el('div');
+        wrap.setAttribute('data-mwi-lookup-outputs', 'true');
+        const setup = [];
+        if (row.result?.winningCatalystHrid) setup.push(itemName(row.result.winningCatalystHrid));
+        for (const cost of row.result?.consumableCosts ?? []) if (cost?.itemHrid) setup.push(itemName(cost.itemHrid));
+        const successRate = row.successRate ?? row.result?.successRate;
+        wrap.appendChild(
+            el(
+                'div',
+                `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 2px;`,
+                `Setup: ${setup.length ? setup.join(', ') : 'no catalyst or tea'} · success ` +
+                    `${Number.isFinite(successRate) ? (successRate * 100).toFixed(1) : '—'}%` +
+                    (forWant ? ` · ${qtyText(row.runs)} runs` : ' · per action')
+            )
+        );
+        const table = el('table', 'border-collapse: collapse; font-size: 0.75rem;');
+        for (const line of row.lines) {
+            const tr = el('tr');
+            tr.setAttribute('data-mwi-lookup-line', line.itemHrid);
+            tr.appendChild(el('td', CELL_LEFT, itemName(line.itemHrid) + (line.bonus ? ' (bonus)' : '')));
+            tr.appendChild(el('td', CELL, qtyText(line.qty)));
+            const how = el('td', CELL_LEFT);
+            const worth = el('td', CELL);
+            if (line.role === 'target') {
+                how.textContent = 'target';
+            } else if (line.role === 'self') {
+                how.textContent = 'returned, at its input price';
+                worth.textContent = signed(line.value);
+            } else if (line.role === 'coin') {
+                how.textContent = 'coins';
+                worth.textContent = signed(line.value);
+            } else {
+                how.appendChild(this.modeButtons(line.itemHrid));
+                if (line.ignored) worth.textContent = 'ignored (0)';
+                else if (line.value === null) worth.textContent = 'no price';
+                else {
+                    const side = line.kept ? 'buy' : 'sell, after tax';
+                    worth.textContent = `${money(line.unit)} ${side} → ${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
+                }
+                const note = forWant ? this.resaleNote(line) : null;
+                if (note) {
+                    const flag = el(
+                        'td',
+                        `${CELL_LEFT} color: ${note.flagged ? GAME_COLORS.bad : GAME_COLORS.textDim};`
+                    );
+                    flag.textContent = note.text;
+                    flag.setAttribute('data-mwi-lookup-resale', note.flagged ? 'flagged' : 'ok');
+                    tr.append(how, worth, flag);
+                    table.appendChild(tr);
+                    continue;
+                }
+            }
+            tr.append(how, worth);
+            table.appendChild(tr);
+        }
+        const spend = row.spend;
+        if (spend) {
+            const tr = el('tr', `color: ${GAME_COLORS.textDim};`);
+            const held = row.heldDiscount > 0 ? ` (−${money(row.heldDiscount)} for ${qtyText(row.heldUsed)} held)` : '';
+            const td = el(
+                'td',
+                CELL_LEFT,
+                `Spend: input ${money(spend.input)}${held} · coins ${money(spend.coins)} · catalyst ` +
+                    `${money(spend.catalyst)} · tea ${money(spend.tea)}`
+            );
+            td.colSpan = 4;
+            tr.appendChild(td);
+            table.appendChild(tr);
+        }
+        wrap.appendChild(table);
+        return wrap;
+    }
+
+    /**
+     * The Keep / Sell / Ignore buttons of one output.
+     * @param {string} hrid
+     * @returns {HTMLElement}
+     */
+    modeButtons(hrid) {
+        const group = el('span', 'display: inline-flex; gap: 2px;');
+        const current = this.modeOf(hrid);
+        for (const mode of alchemyLookup.MODES) {
+            const button = el('button', '', MODE_LABELS[mode]);
+            button.type = 'button';
+            button.title = MODE_TITLES[mode];
+            button.setAttribute('data-mwi-lookup-mode', mode);
+            button.setAttribute('aria-pressed', String(mode === current));
+            styleGameButton(button, 'quiet', true);
+            button.style.padding = '1px 6px';
+            setButtonVariant(button, mode === current ? 'primary' : 'quiet');
+            button.addEventListener('click', (event) => {
+                event.stopPropagation();
+                if (this.modeOf(hrid) !== mode) this.setMode(hrid, mode);
+            });
+            group.appendChild(button);
+        }
+        return group;
+    }
+
+    /**
+     * The USE IT part: each alchemy action on the item.
+     * @param {Object} result
+     */
+    drawUseIt(result) {
+        const host = this.useItEl;
+        const useIt = result.useIt;
+        host.appendChild(
+            el('div', 'font-weight: 600; margin-bottom: 4px;', `USE IT — what ${itemName(result.itemHrid)} turns into`)
+        );
+        if (useIt.actions.length === 0) {
+            host.appendChild(el('div', `color: ${GAME_COLORS.textDim};`, 'This item has no alchemy action.'));
+            return;
+        }
+        const basis =
+            useIt.ownBasis === 'held'
+                ? `Your choices: a copy you hold at its sell price after tax (${money(useIt.itemSell)}).`
+                : useIt.ownBasis === 'bought'
+                  ? `Your choices: bought at ${money(useIt.itemAsk)}.`
+                  : 'No real price for the item: nothing can be worked out.';
+        host.appendChild(el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`, basis));
+        const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
+        const head = el('tr', `color: ${GAME_COLORS.textDim};`);
+        for (const label of ['Action', 'Buy & sell /action', '/hr', 'Your choices /action', '/hr']) {
+            head.appendChild(el('th', label === 'Action' ? CELL_LEFT : CELL, label));
+        }
+        table.appendChild(head);
+        for (const action of useIt.actions) {
+            const key = `use|${action.actionType}`;
+            const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
+            tr.setAttribute('data-mwi-lookup-use', action.actionType);
+            const fig = (figure, field) =>
+                figure ? `${figure.partlyUnpriced ? '≥' : ''}${signed(figure[field])}` : '—';
+            const cells = [
+                `${this.expanded.has(key) ? '▾' : '▸'} ${ACTION_LABELS[action.actionType] || action.actionType}`,
+                fig(action.market, 'netPerAction'),
+                fig(action.market, 'netPerHour'),
+                fig(action.choices, 'netPerAction'),
+                fig(action.choices, 'netPerHour') + (action.belowGoldRate ? ' (below your gold rate)' : ''),
+            ];
+            cells.forEach((text, i) => tr.appendChild(el('td', i === 0 ? CELL_LEFT : CELL, text)));
+            tr.addEventListener('click', () => {
+                if (this.expanded.has(key)) this.expanded.delete(key);
+                else this.expanded.add(key);
+                this.render();
+            });
+            table.appendChild(tr);
+            if (this.expanded.has(key) && action.choices) {
+                const detail = el('tr');
+                const td = el('td', 'padding: 4px 6px 8px 24px;');
+                td.colSpan = 5;
+                td.appendChild(this.outputsTable(action.choices, { forWant: false }));
+                detail.appendChild(td);
+                table.appendChild(detail);
+            }
+        }
+        host.appendChild(table);
+    }
+}

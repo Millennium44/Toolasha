@@ -94,6 +94,7 @@ import dungeonShopPlanner from '../features/inventory/dungeon-shop-planner.js';
 import treasureTracker from '../features/inventory/treasure-tracker.js';
 import tradeLedgerStore from '../features/market/trade-ledger-store.js';
 import selfUseWanted from '../features/market/self-use-wanted.js';
+import alchemyLookup from '../features/market/alchemy-lookup.js';
 import tradeLedgerView from '../features/market/trade-ledger-view.js';
 import staleCapitalView from '../features/market/stale-capital-view.js';
 import overbidPanel from '../features/market/overbid-panel.js';
@@ -182,6 +183,7 @@ toolashaRoot.Market = {
     dungeonShopPlanner,
     treasureTracker,
     selfUseWanted,
+    alchemyLookup,
     tradeLedgerStore,
     tradeLedgerView,
     staleCapitalView,

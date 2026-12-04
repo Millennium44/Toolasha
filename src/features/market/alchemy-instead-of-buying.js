@@ -1444,3 +1444,108 @@ export function liveSellRoutes(itemHrid) {
     sellCache.set(key, found);
     return found;
 }
+
+// ---- The Best Items Lookup tab: the same sources, setups and prices, with its own what-if outputs ----
+
+/**
+ * A price the lookup can trade at, under the player's profit pricing: the order book's only.
+ * @param {string} hrid
+ * @param {'buy'|'sell'} side
+ * @returns {number|null}
+ */
+export function bookPrice(hrid, side) {
+    return realPrice(hrid, side);
+}
+
+/**
+ * The shared price reads, for one lookup ({@link makeMarketPricing}).
+ * @returns {{askOf: Function, sellOf: Function, containerValue: Function, sellContainerValue: Function}}
+ */
+export function lookupMarketPricing() {
+    return makeMarketPricing();
+}
+
+/**
+ * The alchemy actions one item can be put through.
+ * @param {string} itemHrid
+ * @returns {Array<'decompose'|'transmute'|'coinify'>}
+ */
+export function itemAlchemyActions(itemHrid) {
+    return alchemyActionsOf(dataManager.getItemDetails(itemHrid));
+}
+
+/**
+ * The buyable setups of one action on one source (the tooltip's cached calculator runs).
+ * @param {string} actionType
+ * @param {string} hrid
+ * @returns {Array<Object>}
+ */
+export function sourceCandidates(actionType, hrid) {
+    return liveCandidates(actionType, hrid);
+}
+
+/**
+ * The buyable setups of one action on the item a lookup is about, its input priced at its buy
+ * side when it has one and at its bid otherwise (an item you hold that nobody sells).
+ * @param {string} actionType
+ * @param {string} hrid
+ * @returns {Array<Object>}
+ */
+export function itemCandidates(actionType, hrid) {
+    if (realPrice(hrid, 'buy') !== null) return liveCandidates(actionType, hrid);
+    const bid = realPrice(hrid, 'sell');
+    return bid === null ? [] : heldCandidates(actionType, hrid, bid);
+}
+
+/**
+ * Get one lookup's calculator runs done in slices that yield to the page: the target's sources
+ * (a bonus drop's ranked first) and the item's own actions. Never reads or writes the tooltip's
+ * finished results, whose keys carry the saved keep list and the gold-rate setting.
+ * @param {string} targetHrid
+ * @param {Object} [options]
+ * @param {() => boolean} [options.isCurrent] - False once the caller moved on: the work stops
+ * @returns {Promise<{sources: Array<Object>, truncated: boolean, bonusSourceCount: number}|null>} Null when
+ *   cancelled
+ */
+export async function prepareLookup(targetHrid, { isCurrent = () => true } = {}) {
+    const epoch = jobEpoch;
+    const stale = () => epoch !== jobEpoch || !isCurrent();
+    // Off the caller's turn: the input event that asked for it finishes first
+    await yieldToPage();
+    if (stale()) return null;
+    syncStamps();
+    if (!lookupSources(targetHrid).ranked) {
+        await rankBonusSources(targetHrid, epoch);
+        if (stale()) return null;
+        syncStamps();
+        if (!lookupSources(targetHrid).ranked) {
+            // Prices moved during the ranking: rank once more in one go
+            const scored = [];
+            const rankDeps = makeRankDeps();
+            for (const source of bonusSourcesOf(targetHrid)) scoreBonusSource(targetHrid, source, scored, rankDeps);
+            bonusRanks.set(targetHrid, topRanked(scored));
+        }
+    }
+    const { truncated } = lookupSources(targetHrid);
+    const pending = sourcesToRun(lookupSources(targetHrid).sources);
+    for (const actionType of itemAlchemyActions(targetHrid)) {
+        if (!candidatesReady(actionType, targetHrid)) pending.push({ sourceHrid: targetHrid, actionType, own: true });
+    }
+    let sliceStart = Date.now();
+    for (const { sourceHrid, actionType, own } of pending) {
+        if (own) itemCandidates(actionType, sourceHrid);
+        else liveCandidates(actionType, sourceHrid);
+        if (Date.now() - sliceStart >= SLICE_MS) {
+            await yieldToPage();
+            if (stale()) return null;
+            sliceStart = Date.now();
+        }
+    }
+    if (stale()) return null;
+    syncStamps();
+    return {
+        sources: lookupSources(targetHrid).sources,
+        truncated,
+        bonusSourceCount: bonusSourcesOf(targetHrid).length,
+    };
+}

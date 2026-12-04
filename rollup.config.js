@@ -516,6 +516,10 @@ const marketExternalGlobals = new Map([
     // own-stock sort (actions bundle) calls so its figure is the tooltip's. Left inline the
     // actions bundle carried a whole second tooltip module and its singleton.
     [normalize(join(__dirname, 'src/features/market/tooltip-prices.js')), 'Toolasha.Market.tooltipPrices'],
+    // The Best Items Lookup tab's figures (actions bundle) share the "Instead of buying" lines'
+    // calculator-run caches and price listeners. Left inline, the actions bundle would carry a
+    // second instead-of-buying module with its own caches, priced and invalidated separately.
+    [normalize(join(__dirname, 'src/features/market/alchemy-lookup.js')), 'Toolasha.Market.alchemyLookup'],
 ]);
 
 const buildGlobals = (globalsMap) => Object.fromEntries(globalsMap.entries());

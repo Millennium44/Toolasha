@@ -1,0 +1,480 @@
+/**
+ * Alchemy Lookup — the figures behind the Best Items modal's Lookup tab.
+ *
+ * Type an item and see both ways alchemy meets it:
+ * - GET IT: every source that yields it (the tooltip's "Instead of buying" sources, setups and
+ *   prices, through `costSource`), scaled to an amount wanted: runs, time, what the other outputs
+ *   are worth, and what that saves against buying.
+ * - USE IT: each alchemy action on the item itself, per action and per hour, bought and sold at
+ *   market and with the player's own choices (a held copy at its bid after tax, outputs kept,
+ *   sold or ignored).
+ *
+ * Every output can be set to Keep (untaxed buy side), Sell (sell side after the character's tax)
+ * or Ignore (a flagged 0) for this lookup alone. The modes start from the saved keep list
+ * (`isKeptForSelfUse`) and are never written back to it.
+ *
+ * Lives in the market bundle beside the instead-of-buying module whose caches it shares, and is
+ * reached from the Best Items modal (actions bundle) through `Toolasha.Market.alchemyLookup`, so
+ * the actions bundle imports only this default export.
+ */
+
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
+import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate } from '../../utils/self-use-alchemy.js';
+import {
+    GOLD_RATE_SETTING,
+    bookPrice,
+    costSource,
+    itemAlchemyActions,
+    itemCandidates,
+    lookupMarketPricing,
+    prepareLookup,
+    sourceCandidates,
+    sourcesOf,
+    bonusSourcesOf,
+} from './alchemy-instead-of-buying.js';
+
+/** The three what-if modes of one output */
+export const MODES = ['keep', 'sell', 'ignore'];
+
+/** Most suggestions the item box offers */
+const MAX_SUGGESTIONS = 12;
+
+const COIN_HRID = '/items/coin';
+
+/**
+ * Merge an evaluation's per-action output lines into one row per item and role, scaled to a
+ * number of actions. A duplicated table row, or an item that is both a base output and a bonus
+ * drop, becomes one row; a row with any unpriced part keeps the priced part and is marked.
+ * @param {Array<Object>} lines - From `alchemySourceUnitCost` / `alchemyRunValue`
+ * @param {number} actions - How many actions to scale to
+ * @returns {Array<{itemHrid: string, role: string, qty: number, value: number|null, unit: number|null,
+ *   kept: boolean, ignored: boolean, unpriced: boolean, partial: boolean, bonus: boolean}>}
+ */
+export function mergeLines(lines, actions) {
+    const merged = new Map();
+    for (const line of lines || []) {
+        const key = `${line.role}|${line.itemHrid}`;
+        const entry = merged.get(key) || {
+            itemHrid: line.itemHrid,
+            role: line.role,
+            qty: 0,
+            value: 0,
+            unit: line.unit ?? null,
+            kept: Boolean(line.kept),
+            ignored: Boolean(line.ignored),
+            unpriced: false,
+            partial: false,
+            bonus: false,
+            priced: false,
+        };
+        entry.qty += line.units * actions;
+        if (line.value === null || line.value === undefined) {
+            if (line.role === 'output') entry.unpriced = true;
+        } else {
+            entry.value += line.value * actions;
+            entry.priced = true;
+        }
+        if (entry.unit === null && line.unit !== null && line.unit !== undefined) entry.unit = line.unit;
+        entry.partial ||= Boolean(line.partial);
+        entry.bonus ||= Boolean(line.bonus);
+        merged.set(key, entry);
+    }
+    return [...merged.values()].map(({ priced, ...entry }) => ({
+        ...entry,
+        // Nothing priced at all is no value, never 0
+        value: priced ? entry.value : null,
+    }));
+}
+
+/**
+ * The spend of a number of actions on one setup: input, coins, catalyst and tea.
+ * @param {Object} result - The calculator setup
+ * @param {number} actions
+ * @param {number} inputPrice - One input unit
+ * @returns {{input: number, coins: number, catalyst: number, tea: number}}
+ */
+export function spendBreakdown(result, actions, inputPrice) {
+    const basis = alchemyRunBasis(result);
+    if (!basis) return { input: 0, coins: 0, catalyst: 0, tea: 0 };
+    const coinPerAction =
+        Number(
+            (Array.isArray(result.requirementCosts) ? result.requirementCosts : []).find(
+                (cost) => cost?.itemHrid === COIN_HRID
+            )?.costPerAction
+        ) || 0;
+    const perHour = (value) => ((Number(value) || 0) / basis.actionsPerHour) * actions;
+    return {
+        input: actions * basis.bulk * inputPrice,
+        coins: actions * coinPerAction,
+        catalyst: perHour(result.catalystCostPerHour),
+        tea: perHour(result.totalTeaCostPerHour),
+    };
+}
+
+/**
+ * The output pricing of one lookup: each output's what-if mode turned into the keep test and the
+ * ignore test {@link alchemySourceUnitCost} reads.
+ * @param {(hrid: string) => string} modeOf - 'keep', 'sell' or 'ignore'
+ * @returns {{isWanted: Function, isIgnored: Function}}
+ */
+function modePricing(modeOf) {
+    return {
+        isWanted: (hrid) => modeOf(hrid) === 'keep',
+        isIgnored: (hrid) => modeOf(hrid) === 'ignore',
+    };
+}
+
+/**
+ * Every source of one item, costed for an amount wanted.
+ *
+ * Each source runs on its best setup (`costSource`: lowest cost per target unit plus its time at
+ * the gold rate). Per source, for `want` units:
+ *   runs        = want / target per action
+ *   cost        = want × (cost per unit + time cost per unit) − held discount
+ *   held        = copies of the source you hold, used first and charged at their bid after tax
+ *                 (what selling them would pay) instead of the buy price; never free
+ *   net saved   = want × target buy price − cost  (null without a real buy price for the target)
+ * The other outputs are credited inside the cost per unit; `extrasValue` repeats that credit for show.
+ *
+ * @param {string} targetHrid
+ * @param {Object} deps
+ * @param {Array<{sourceHrid: string, actionType: string}>} deps.sources
+ * @param {(hrid: string) => Object|null} deps.getItemDetails
+ * @param {(hrid: string) => number|null} deps.askOf - Real buy price, null when unpriced or estimated
+ * @param {(hrid: string) => number|null} deps.sellOf - Real sell price after tax, null when unpriced or estimated
+ * @param {Function} [deps.containerValue]
+ * @param {Function} [deps.sellContainerValue]
+ * @param {(actionType: string, hrid: string) => Array<Object>} deps.candidatesOf
+ * @param {(hrid: string) => string} deps.modeOf - Each output's what-if mode
+ * @param {(hrid: string) => number} [deps.heldOf] - Copies held
+ * @param {number} deps.want
+ * @param {number} [deps.goldPerHour=0]
+ * @param {boolean} [deps.truncated=false] - The bonus sources were cut to the best few
+ * @returns {Object} `{targetAsk, want, buyCost, rows, unpricedSources, truncated}`
+ */
+export function computeGetIt(targetHrid, deps) {
+    const { sources = [], askOf, sellOf, modeOf } = deps;
+    const want = Math.max(0, Number(deps.want) || 0);
+    const goldPerHour = Math.max(0, Number(deps.goldPerHour) || 0);
+    const heldOf = typeof deps.heldOf === 'function' ? deps.heldOf : () => 0;
+    const targetAsk = askOf(targetHrid);
+    const buyCost = targetAsk === null || targetAsk === undefined ? null : targetAsk * want;
+    const rows = [];
+    let unpricedSources = 0;
+    for (const source of sources) {
+        const costed = costSource(targetHrid, source, {
+            ...deps,
+            priceOf: askOf,
+            ...modePricing(modeOf),
+            goldPerHour,
+        });
+        if (!costed) {
+            if (askOf(source.sourceHrid) === null) unpricedSources += 1;
+            continue;
+        }
+        const { pick, evaluation, inputPrice, timeCostPerUnit, effectiveCost } = costed;
+        const basis = alchemyRunBasis(pick.result);
+        const runs = want / evaluation.targetPerAction;
+        const inputUnits = runs * (basis?.bulk ?? 1);
+        const held = Math.max(0, Number(heldOf(source.sourceHrid)) || 0);
+        const heldUsed = Math.min(held, inputUnits);
+        const heldValue = sellOf(source.sourceHrid);
+        // A held copy is worth what selling it pays; one with no real bid is charged at the buy price
+        const heldDiscount =
+            heldUsed > 0 && heldValue !== null && heldValue !== undefined && heldValue < inputPrice
+                ? heldUsed * (inputPrice - heldValue)
+                : 0;
+        const totalCost = want * effectiveCost - heldDiscount;
+        rows.push({
+            sourceHrid: source.sourceHrid,
+            actionType: source.actionType,
+            result: pick.result,
+            inputPrice,
+            costPerUnit: evaluation.costPerUnit,
+            timeCostPerUnit,
+            effectiveCost,
+            savingPerUnit: targetAsk === null || targetAsk === undefined ? null : targetAsk - effectiveCost,
+            runs,
+            seconds: want * evaluation.secondsPerUnit,
+            successRate: evaluation.successRate,
+            extrasValue: runs * evaluation.creditPerAction,
+            held,
+            heldUsed,
+            heldDiscount,
+            totalCost,
+            netSaved: buyCost === null ? null : buyCost - totalCost,
+            lines: mergeLines(evaluation.lines, runs),
+            spend: spendBreakdown(pick.result, runs, inputPrice),
+            partlyUnpriced: evaluation.partlyUnpriced,
+            unpriced: evaluation.unpriced ?? [],
+            ignored: evaluation.ignored ?? [],
+        });
+    }
+    rows.sort((a, b) => a.totalCost - b.totalCost || a.sourceHrid.localeCompare(b.sourceHrid));
+    return { targetAsk: targetAsk ?? null, want, buyCost, rows, unpricedSources, truncated: Boolean(deps.truncated) };
+}
+
+/**
+ * Pick one action's best setup for one objective.
+ * @param {Array<Object>} candidates
+ * @param {(result: Object) => Object|null} evaluate
+ * @returns {{result: Object, evaluation: Object}|null}
+ */
+function bestRun(candidates, evaluate) {
+    // A missing output price only lowers the net, so a partial figure is a lower bound and may win
+    return bestSelfUseCandidate(candidates, evaluate, 'netPerHour', { rankPartial: true });
+}
+
+/**
+ * Each alchemy action on the item itself, two ways:
+ * - `market`: buy the item at its buy price, sell every output after tax (no what-ifs);
+ * - `choices`: a held copy at its bid after tax (what selling it pays; the buy price when none is held
+ *   or it has no bid), every output by its what-if mode.
+ * Each way picks its own best setup. Per action and per hour; `belowGoldRate` when the choices figure
+ * earns less per hour than the gold rate.
+ * @param {string} itemHrid
+ * @param {Object} deps - As {@link computeGetIt}, with `actions` (the item's alchemy actions)
+ * @returns {{itemAsk: number|null, itemSell: number|null, held: number, actions: Array<Object>}}
+ */
+export function computeUseIt(itemHrid, deps) {
+    const { askOf, sellOf, modeOf, getItemDetails, candidatesOf } = deps;
+    const goldPerHour = Math.max(0, Number(deps.goldPerHour) || 0);
+    const held = Math.max(0, Number(deps.heldOf?.(itemHrid)) || 0);
+    const itemAsk = askOf(itemHrid);
+    const itemSell = sellOf(itemHrid);
+    const details = getItemDetails(itemHrid);
+    const pricing = {
+        priceOf: askOf,
+        sellOf,
+        containerValue: deps.containerValue,
+        sellContainerValue: deps.sellContainerValue,
+    };
+    const ownBasis = held > 0 && itemSell !== null ? 'held' : itemAsk !== null ? 'bought' : null;
+    const ownPrice = ownBasis === 'held' ? itemSell : itemAsk;
+    const actions = [];
+    for (const actionType of deps.actions || []) {
+        const candidates = candidatesOf(actionType, itemHrid);
+        const run = (inputPrice, extra) => (result) =>
+            alchemyRunValue(result, details, { ...pricing, ...extra, actionType, inputPrice });
+        const market =
+            itemAsk === null
+                ? null
+                : bestRun(candidates, run(itemAsk, { isWanted: () => false, isIgnored: () => false }));
+        const choices = ownBasis === null ? null : bestRun(candidates, run(ownPrice, modePricing(modeOf)));
+        const shape = (pick, inputPrice) =>
+            pick
+                ? {
+                      result: pick.result,
+                      inputPrice,
+                      netPerAction: pick.evaluation.netPerAction,
+                      netPerHour: pick.evaluation.netPerHour,
+                      actionsPerHour: pick.evaluation.actionsPerHour,
+                      successRate: pick.evaluation.successRate,
+                      bulk: pick.evaluation.bulk,
+                      partlyUnpriced: pick.evaluation.partlyUnpriced,
+                      unpriced: pick.evaluation.unpriced,
+                      kept: pick.evaluation.kept,
+                      ignored: pick.evaluation.ignored,
+                      lines: mergeLines(pick.evaluation.lines, 1),
+                      spend: spendBreakdown(pick.result, 1, inputPrice),
+                  }
+                : null;
+        const mine = shape(choices, ownPrice);
+        actions.push({
+            actionType,
+            market: shape(market, itemAsk),
+            choices: mine,
+            ownBasis,
+            belowGoldRate: Boolean(mine && goldPerHour > 0 && mine.netPerHour < goldPerHour),
+        });
+    }
+    return { itemAsk, itemSell, held, ownBasis, actions };
+}
+
+// ---- Live wiring ----
+
+let nameIndex = null;
+let nameIndexOf = null;
+
+/**
+ * Every item's English name, lowercased, from the client's item details. Built once per item map.
+ * @returns {Array<{hrid: string, name: string, lower: string}>}
+ */
+function names() {
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+    if (!itemDetailMap) return [];
+    if (nameIndex === null || nameIndexOf !== itemDetailMap) {
+        nameIndex = Object.entries(itemDetailMap)
+            .filter(([hrid, details]) => details?.name && hrid !== COIN_HRID)
+            .map(([hrid, details]) => ({ hrid, name: details.name, lower: details.name.toLowerCase() }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+        nameIndexOf = itemDetailMap;
+    }
+    return nameIndex;
+}
+
+/**
+ * Whether alchemy has anything to say about an item: it has a source or an action of its own.
+ * @param {string} hrid
+ * @returns {boolean}
+ */
+function alchemyRelevant(hrid) {
+    return sourcesOf(hrid).length > 0 || bonusSourcesOf(hrid).length > 0 || itemAlchemyActions(hrid).length > 0;
+}
+
+/**
+ * Item names matching what was typed, names starting with it first. English names only.
+ * @param {string} query
+ * @param {number} [limit]
+ * @returns {Array<{hrid: string, name: string}>}
+ */
+function searchItems(query, limit = MAX_SUGGESTIONS) {
+    const q = String(query || '')
+        .trim()
+        .toLowerCase();
+    if (!q) return [];
+    const starts = [];
+    const contains = [];
+    for (const entry of names()) {
+        if (!entry.lower.includes(q) || !alchemyRelevant(entry.hrid)) continue;
+        (entry.lower.startsWith(q) ? starts : contains).push({ hrid: entry.hrid, name: entry.name });
+        if (starts.length >= limit) break;
+    }
+    return [...starts, ...contains].slice(0, limit);
+}
+
+/**
+ * The item a typed name (or an hrid) means: an exact name, case aside.
+ * @param {string} text
+ * @returns {string|null} The hrid, null when no item has that name
+ */
+function resolveItem(text) {
+    const value = String(text || '').trim();
+    if (!value) return null;
+    if (value.startsWith('/items/') && dataManager.getItemDetails(value)) return value;
+    const lower = value.toLowerCase();
+    return names().find((entry) => entry.lower === lower)?.hrid ?? null;
+}
+
+/**
+ * Where an output's what-if starts: what the saved keep list says.
+ * @param {string} hrid
+ * @returns {'keep'|'sell'}
+ */
+function initialModeOf(hrid) {
+    try {
+        return isKeptForSelfUse(hrid) ? 'keep' : 'sell';
+    } catch (error) {
+        console.error('[AlchemyLookup] Reading the keep list failed:', error);
+        return 'sell';
+    }
+}
+
+/**
+ * The gold rate the tooltip lines charge alchemy time at.
+ * @returns {number}
+ */
+function defaultGoldRate() {
+    return Math.max(0, Number(config.getSetting(GOLD_RATE_SETTING)) || 0);
+}
+
+/**
+ * Look one item up: GET IT and USE IT, with the calculator runs done in slices first.
+ * @param {string} itemHrid
+ * @param {Object} options
+ * @param {number} options.want
+ * @param {number|null} [options.goldPerHour] - Null for the gold-rate setting
+ * @param {(hrid: string) => string} options.modeOf - Each output's what-if mode
+ * @param {(hrid: string) => number} [options.heldOf] - Copies held
+ * @param {() => boolean} [options.isCurrent] - False once the caller moved on
+ * @returns {Promise<Object|null>} `{status, itemHrid, getIt, useIt, sourceCount, goldPerHour}`; null when
+ *   cancelled. `status` is `notLoaded`, `unknown` or `ok`
+ */
+async function lookup(itemHrid, options = {}) {
+    const isCurrent = options.isCurrent ?? (() => true);
+    if (!dataManager.getInitClientData?.()?.itemDetailMap || !dataManager.getCurrentCharacterId?.()) {
+        return { status: 'notLoaded', itemHrid };
+    }
+    if (!itemHrid || !dataManager.getItemDetails(itemHrid)) return { status: 'unknown', itemHrid };
+    const prepared = await prepareLookup(itemHrid, { isCurrent });
+    if (!prepared || !isCurrent()) return null;
+    const goldPerHour =
+        options.goldPerHour === null || options.goldPerHour === undefined ? defaultGoldRate() : options.goldPerHour;
+    const { askOf, sellOf, containerValue, sellContainerValue } = lookupMarketPricing();
+    const base = {
+        getItemDetails: (hrid) => dataManager.getItemDetails(hrid),
+        askOf,
+        sellOf,
+        containerValue,
+        sellContainerValue,
+        modeOf: options.modeOf ?? initialModeOf,
+        heldOf: options.heldOf,
+        goldPerHour,
+    };
+    const getIt = computeGetIt(itemHrid, {
+        ...base,
+        sources: prepared.sources,
+        truncated: prepared.truncated,
+        candidatesOf: sourceCandidates,
+        want: options.want,
+    });
+    const useIt = computeUseIt(itemHrid, {
+        ...base,
+        actions: itemAlchemyActions(itemHrid),
+        candidatesOf: itemCandidates,
+    });
+    return {
+        status: 'ok',
+        itemHrid,
+        getIt,
+        useIt,
+        sourceCount: prepared.sources.length,
+        bonusSourceCount: prepared.bonusSourceCount,
+        goldPerHour,
+    };
+}
+
+/**
+ * Every item an alchemy action can produce, for the Keep list tab: what makes it and its real
+ * prices under the player's profit pricing (null when unpriced or only estimated, never 0).
+ * @returns {Array<{hrid: string, name: string, transmuteSources: number, decomposeSources: number,
+ *   bonusDrop: boolean, buy: number|null, sell: number|null}>|null} Null before game data is loaded
+ */
+function keepListRows() {
+    if (!dataManager.getInitClientData?.()?.itemDetailMap) return null;
+    const rows = [];
+    for (const entry of names()) {
+        if (!selfUseWanted.isAlchemyOutput(entry.hrid)) continue;
+        const sources = sourcesOf(entry.hrid);
+        const transmuteSources = sources.filter((source) => source.actionType === 'transmute').length;
+        const decomposeSources = sources.filter((source) => source.actionType === 'decompose').length;
+        const bid = bookPrice(entry.hrid, 'sell');
+        rows.push({
+            hrid: entry.hrid,
+            name: entry.name,
+            transmuteSources,
+            decomposeSources,
+            // Alchemy Essence and the Artisan's Crates drop from every action, listed in no table
+            bonusDrop: transmuteSources + decomposeSources === 0,
+            buy: bookPrice(entry.hrid, 'buy'),
+            sell: bid === null ? null : calculatePriceAfterTax(bid),
+        });
+    }
+    return rows;
+}
+
+const alchemyLookup = {
+    MODES,
+    searchItems,
+    resolveItem,
+    initialModeOf,
+    defaultGoldRate,
+    lookup,
+    bookPrice,
+    keepListRows,
+};
+
+export default alchemyLookup;

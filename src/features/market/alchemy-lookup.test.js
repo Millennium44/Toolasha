@@ -1,0 +1,315 @@
+/**
+ * Alchemy Lookup arithmetic: GET IT (every source for an amount wanted) and USE IT (each action on
+ * the item itself), with the per-output Keep / Sell / Ignore what-ifs. Plain price tables; the
+ * calculator results carry only the fields the valuation reads.
+ */
+import { describe, test, expect, vi } from 'vitest';
+
+vi.mock('../../core/config.js', () => ({ default: { getSetting: () => 0, getSettingValue: (k, f) => f } }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: { getInitClientData: () => null, getItemDetails: () => null, getCurrentCharacterId: () => null },
+}));
+vi.mock('../../api/marketplace.js', () => ({ default: { lastFetchTimestamp: 1 } }));
+vi.mock('./alchemy-profit-calculator.js', () => ({ default: {} }));
+vi.mock('./expected-value-calculator.js', () => ({ default: {} }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
+    withProfitPricingMode: (_mode, fn) => fn(),
+}));
+// A flat 10% tax keeps the arithmetic readable
+vi.mock('../../utils/profit-helpers.js', () => ({
+    calculatePriceAfterTax: (price) => price * 0.9,
+    calculateActionsPerHour: () => 0,
+    calculateTeaCostsPerHour: () => ({ totalCostPerHour: 0 }),
+}));
+
+const {
+    computeGetIt,
+    computeUseIt,
+    mergeLines,
+    spendBreakdown,
+    default: alchemyLookup,
+} = await import('./alchemy-lookup.js');
+
+const TARGET = '/items/provoke';
+const BOOK_A = '/items/elusiveness';
+const BOOK_B = '/items/vampirism';
+const FRENZY = '/items/frenzy';
+const SHELL = '/items/spike_shell';
+const NOPRICE = '/items/mystery';
+const GEAR = '/items/gear';
+const LEATHER = '/items/leather';
+
+/** Book A: target 20%, Frenzy twice (15% + 5% of two), self-return 10%, an unpriced item 10% */
+const ITEMS = {
+    [BOOK_A]: {
+        name: 'Elusiveness',
+        alchemyDetail: {
+            transmuteDropTable: [
+                { itemHrid: TARGET, minCount: 1, maxCount: 1, dropRate: 0.2 },
+                { itemHrid: FRENZY, minCount: 1, maxCount: 1, dropRate: 0.15 },
+                { itemHrid: FRENZY, minCount: 2, maxCount: 2, dropRate: 0.05 },
+                { itemHrid: SHELL, minCount: 1, maxCount: 1, dropRate: 0.3 },
+                { itemHrid: BOOK_A, minCount: 1, maxCount: 1, dropRate: 0.1 },
+                { itemHrid: NOPRICE, minCount: 1, maxCount: 1, dropRate: 0.2 },
+            ],
+        },
+    },
+    // Book B: a worse 10% target chance, the rest Spike Shell
+    [BOOK_B]: {
+        name: 'Vampirism',
+        alchemyDetail: {
+            transmuteDropTable: [
+                { itemHrid: TARGET, minCount: 1, maxCount: 1, dropRate: 0.1 },
+                { itemHrid: SHELL, minCount: 1, maxCount: 1, dropRate: 0.9 },
+            ],
+        },
+    },
+    // The target transmutes too: it is both a lookup target and an output of itself (self-return)
+    [TARGET]: {
+        name: 'Provoke',
+        alchemyDetail: {
+            isCoinifiable: true,
+            transmuteDropTable: [
+                { itemHrid: FRENZY, minCount: 1, maxCount: 1, dropRate: 0.5 },
+                { itemHrid: TARGET, minCount: 1, maxCount: 1, dropRate: 0.5 },
+            ],
+        },
+    },
+    [GEAR]: {
+        name: 'Gear',
+        alchemyDetail: { decomposeItems: [{ itemHrid: LEATHER, count: 10 }] },
+    },
+};
+
+/** 100 actions/hr, 100% success, 100 coin per action, 1000 catalyst + 500 tea per hour */
+const run = (itemHrid, extra = {}) => ({
+    itemHrid,
+    actionsPerHour: 100,
+    successRate: 1,
+    requirementCosts: [
+        { itemHrid, count: 1 },
+        { itemHrid: '/items/coin', count: 100, costPerAction: 100 },
+    ],
+    catalystCostPerHour: 1000,
+    totalTeaCostPerHour: 500,
+    dropRevenues: [],
+    winningCatalystHrid: '/items/catalyst_of_transmutation',
+    ...extra,
+});
+
+const PRICES = {
+    [TARGET]: { ask: 10000, bid: 9000 },
+    [BOOK_A]: { ask: 1000, bid: 800 },
+    [BOOK_B]: { ask: 500, bid: 400 },
+    [FRENZY]: { ask: 2000, bid: 1800 },
+    [SHELL]: { ask: 300, bid: 200 },
+    [GEAR]: { ask: 5000, bid: 4000 },
+    [LEATHER]: { ask: 100, bid: 90 },
+};
+
+const depsFor = (extra = {}, prices = PRICES) => ({
+    sources: [
+        { sourceHrid: BOOK_A, actionType: 'transmute' },
+        { sourceHrid: BOOK_B, actionType: 'transmute' },
+    ],
+    getItemDetails: (hrid) => ITEMS[hrid] ?? null,
+    askOf: (hrid) => prices[hrid]?.ask ?? null,
+    sellOf: (hrid) => (prices[hrid]?.bid != null ? prices[hrid].bid * 0.9 : null),
+    candidatesOf: (_type, hrid) => [run(hrid)],
+    modeOf: () => 'sell',
+    want: 20,
+    ...extra,
+});
+
+describe('mergeLines', () => {
+    test('a duplicated output becomes one row; an unpriced one keeps null, never 0', () => {
+        const merged = mergeLines(
+            [
+                { itemHrid: FRENZY, units: 0.15, role: 'output', unit: 100, value: 15 },
+                { itemHrid: FRENZY, units: 0.1, role: 'output', unit: 100, value: 10, bonus: true },
+                { itemHrid: NOPRICE, units: 0.2, role: 'output', unit: null, value: null },
+                { itemHrid: TARGET, units: 0.2, role: 'target', unit: null, value: null },
+            ],
+            10
+        );
+        expect(merged).toHaveLength(3);
+        const frenzy = merged.find((line) => line.itemHrid === FRENZY);
+        expect(frenzy.qty).toBeCloseTo(2.5, 9);
+        expect(frenzy.value).toBeCloseTo(250, 9);
+        expect(frenzy.bonus).toBe(true);
+        const none = merged.find((line) => line.itemHrid === NOPRICE);
+        expect(none.value).toBeNull();
+        expect(none.unpriced).toBe(true);
+        expect(merged.find((line) => line.role === 'target').unpriced).toBe(false);
+    });
+});
+
+describe('computeGetIt', () => {
+    test('costs every source for the amount wanted, cheapest total first, losers included', () => {
+        const found = computeGetIt(TARGET, depsFor());
+        expect(found.targetAsk).toBe(10000);
+        expect(found.buyCost).toBe(200000);
+        expect(found.rows.map((row) => row.sourceHrid)).toEqual([BOOK_A, BOOK_B]);
+        const a = found.rows[0];
+        // Book A per action: spend 1000 + 100 + 15 = 1115; credit Frenzy 0.25 × 1620 + Shell 0.3 × 180
+        // + self 0.1 × 1000 = 405 + 54 + 100 = 559; target 0.2 per action
+        expect(a.costPerUnit).toBeCloseTo((1115 - 559) / 0.2, 6);
+        expect(a.runs).toBeCloseTo(100, 9);
+        expect(a.seconds).toBeCloseTo(100 * 36, 6);
+        expect(a.extrasValue).toBeCloseTo(100 * 559, 6);
+        expect(a.netSaved).toBeCloseTo(200000 - 20 * a.costPerUnit, 6);
+        expect(a.savingPerUnit).toBeCloseTo(10000 - a.costPerUnit, 6);
+        expect(a.partlyUnpriced).toBe(true);
+        expect(a.unpriced).toEqual([NOPRICE]);
+        // Lines for the amount wanted: Frenzy merged, the target counted, the self-return credited
+        const frenzy = a.lines.find((line) => line.itemHrid === FRENZY);
+        expect(frenzy.qty).toBeCloseTo(25, 9);
+        expect(a.lines.find((line) => line.role === 'target').qty).toBeCloseTo(20, 9);
+        expect(a.lines.find((line) => line.role === 'self').qty).toBeCloseTo(10, 9);
+        expect(a.spend.input).toBeCloseTo(100 * 1000, 6);
+        expect(a.spend.coins).toBeCloseTo(100 * 100, 6);
+        expect(a.spend.catalyst).toBeCloseTo(1000, 6);
+        expect(a.spend.tea).toBeCloseTo(500, 6);
+    });
+
+    test('Keep values an output at its buy price untaxed; Ignore at a flagged zero', () => {
+        const sell = computeGetIt(TARGET, depsFor()).rows.find((row) => row.sourceHrid === BOOK_A);
+        const keep = computeGetIt(TARGET, depsFor({ modeOf: (h) => (h === FRENZY ? 'keep' : 'sell') })).rows.find(
+            (row) => row.sourceHrid === BOOK_A
+        );
+        const ignore = computeGetIt(TARGET, depsFor({ modeOf: (h) => (h === FRENZY ? 'ignore' : 'sell') })).rows.find(
+            (row) => row.sourceHrid === BOOK_A
+        );
+        expect(keep.costPerUnit).toBeCloseTo(sell.costPerUnit - (0.25 * (2000 - 1620)) / 0.2, 6);
+        expect(ignore.costPerUnit).toBeCloseTo(sell.costPerUnit + (0.25 * 1620) / 0.2, 6);
+        expect(ignore.ignored).toEqual([FRENZY]);
+        expect(ignore.unpriced).toEqual([NOPRICE]);
+        const line = ignore.lines.find((l) => l.itemHrid === FRENZY);
+        expect(line.ignored).toBe(true);
+        expect(line.value).toBe(0);
+    });
+
+    test('held copies of a source are charged at their bid after tax, and only as many as are used', () => {
+        const none = computeGetIt(TARGET, depsFor()).rows.find((row) => row.sourceHrid === BOOK_B);
+        const some = computeGetIt(TARGET, depsFor({ heldOf: (h) => (h === BOOK_B ? 50 : 0) })).rows.find(
+            (row) => row.sourceHrid === BOOK_B
+        );
+        const lots = computeGetIt(TARGET, depsFor({ heldOf: (h) => (h === BOOK_B ? 1e6 : 0) })).rows.find(
+            (row) => row.sourceHrid === BOOK_B
+        );
+        // Book B needs 200 runs for 20; each held copy saves 500 − 360
+        expect(some.heldUsed).toBe(50);
+        expect(some.totalCost).toBeCloseTo(none.totalCost - 50 * 140, 6);
+        expect(lots.heldUsed).toBeCloseTo(200, 9);
+        expect(lots.totalCost).toBeCloseTo(none.totalCost - 200 * 140, 6);
+    });
+
+    test('a held source without a real bid is never free: no discount', () => {
+        const prices = { ...PRICES, [BOOK_B]: { ask: 500 } };
+        const row = computeGetIt(TARGET, depsFor({ heldOf: () => 99 }, prices)).rows.find(
+            (r) => r.sourceHrid === BOOK_B
+        );
+        expect(row.heldDiscount).toBe(0);
+    });
+
+    test('a gold rate charges each source its time', () => {
+        const free = computeGetIt(TARGET, depsFor());
+        const paid = computeGetIt(TARGET, depsFor({ goldPerHour: 3_600_000 }));
+        const a = paid.rows.find((row) => row.sourceHrid === BOOK_A);
+        // 180 s per target (36 s an action, 0.2 a run) at 1000/s
+        expect(a.timeCostPerUnit).toBeCloseTo(180000, 6);
+        expect(a.effectiveCost).toBeCloseTo(free.rows.find((r) => r.sourceHrid === BOOK_A).costPerUnit + 180000, 6);
+    });
+
+    test('no real buy price for the target: costs still shown, savings null', () => {
+        const prices = { ...PRICES, [TARGET]: {} };
+        const found = computeGetIt(TARGET, depsFor({}, prices));
+        expect(found.targetAsk).toBeNull();
+        expect(found.buyCost).toBeNull();
+        expect(found.rows).toHaveLength(2);
+        expect(found.rows[0].savingPerUnit).toBeNull();
+        expect(found.rows[0].netSaved).toBeNull();
+    });
+
+    test('sources priced only by an estimate are counted, not costed', () => {
+        const prices = { ...PRICES, [BOOK_A]: {}, [BOOK_B]: {} };
+        const found = computeGetIt(TARGET, depsFor({}, prices));
+        expect(found.rows).toEqual([]);
+        expect(found.unpricedSources).toBe(2);
+    });
+
+    test('no sources at all, and a want of 0', () => {
+        expect(computeGetIt(TARGET, depsFor({ sources: [] })).rows).toEqual([]);
+        const zero = computeGetIt(TARGET, depsFor({ want: 0 }));
+        expect(zero.want).toBe(0);
+        expect(zero.rows[0].runs).toBe(0);
+        expect(zero.rows[0].netSaved).toBe(0);
+    });
+});
+
+describe('computeUseIt', () => {
+    const useDeps = (extra = {}) => ({
+        ...depsFor(),
+        actions: ['transmute', 'coinify'],
+        candidatesOf: (type, hrid) =>
+            type === 'coinify'
+                ? [run(hrid, { dropRevenues: [{ itemHrid: '/items/coin', count: 5000 }] })]
+                : [run(hrid)],
+        ...extra,
+    });
+
+    test('market: bought at its buy price, every output sold after tax', () => {
+        const found = computeUseIt(TARGET, useDeps({ modeOf: () => 'keep' }));
+        const transmute = found.actions.find((a) => a.actionType === 'transmute');
+        // Spend 10000 + 115; credit Frenzy 0.5 × 1620 + self 0.5 × 10000
+        expect(transmute.market.netPerAction).toBeCloseTo(0.5 * 1620 + 5000 - 10115, 6);
+        expect(transmute.market.netPerHour).toBeCloseTo(transmute.market.netPerAction * 100, 6);
+        const coinify = found.actions.find((a) => a.actionType === 'coinify');
+        expect(coinify.market.netPerAction).toBeCloseTo(5000 - 10115, 6);
+    });
+
+    test('choices: a held copy at its bid after tax, outputs by their modes', () => {
+        const found = computeUseIt(TARGET, useDeps({ heldOf: () => 3, modeOf: () => 'keep' }));
+        expect(found.ownBasis).toBe('held');
+        const transmute = found.actions.find((a) => a.actionType === 'transmute');
+        const input = 9000 * 0.9;
+        // Frenzy kept at 2000; the self-return at the held value
+        expect(transmute.choices.netPerAction).toBeCloseTo(0.5 * 2000 + 0.5 * input - (input + 115), 6);
+        expect(transmute.choices.lines.find((l) => l.itemHrid === FRENZY).kept).toBe(true);
+    });
+
+    test('not held: choices are priced at the buy price; a gold rate above the figure is flagged', () => {
+        const found = computeUseIt(TARGET, useDeps({ goldPerHour: 1e9 }));
+        expect(found.ownBasis).toBe('bought');
+        expect(found.actions.every((a) => a.belowGoldRate)).toBe(true);
+    });
+
+    test('no price at all for the item: no figures, no zeros', () => {
+        const prices = { ...PRICES, [TARGET]: {} };
+        const found = computeUseIt(TARGET, { ...useDeps(), askOf: () => null, sellOf: () => null });
+        expect(found.ownBasis).toBeNull();
+        expect(found.actions[0].market).toBeNull();
+        expect(found.actions[0].choices).toBeNull();
+        expect(prices[TARGET].ask).toBeUndefined();
+    });
+
+    test('an item with no alchemy action has no rows', () => {
+        expect(computeUseIt(GEAR, useDeps({ actions: [] })).actions).toEqual([]);
+    });
+});
+
+describe('spendBreakdown', () => {
+    test('splits a run into input, coins, catalyst and tea', () => {
+        expect(spendBreakdown(run(GEAR), 10, 5000)).toEqual({ input: 50000, coins: 1000, catalyst: 100, tea: 50 });
+    });
+});
+
+describe('the live lookup', () => {
+    test('says the character is not loaded before game data is in', async () => {
+        expect(await alchemyLookup.lookup(TARGET, { want: 1 })).toEqual({ status: 'notLoaded', itemHrid: TARGET });
+        expect(alchemyLookup.searchItems('pro')).toEqual([]);
+        expect(alchemyLookup.resolveItem('Provoke')).toBeNull();
+    });
+});

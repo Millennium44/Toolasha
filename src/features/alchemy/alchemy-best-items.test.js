@@ -236,6 +236,9 @@ vi.mock('../../utils/yield-to-browser.js', () => ({
 }));
 
 vi.mock('../market/self-use-wanted.js', () => ({
+    // The Lookup tab's figures (alchemy-lookup.js) read these; this file never draws that tab
+    isKeptForSelfUse: () => false,
+    keptSignature: () => '',
     default: {
         onChange: (cb) => {
             tooltip.keepListeners.push(cb);
@@ -343,6 +346,7 @@ function computeCapResult(goldPerHour, sells) {
 
 vi.mock('../../utils/liquidity-cap.js', () => ({
     hasMeasuredVolume: () => false,
+    cachedItemVolume: () => null,
     itemDailyVolume: async (itemHrid) => ({ itemHrid, unitsPerDay: 0, days: 0, known: false }),
     sellsFromProfitData: (profitData) =>
         (profitData?.dropRevenues || [])

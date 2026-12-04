@@ -72,6 +72,7 @@ import tooltipPrices from '../market/tooltip-prices.js';
 import selfUseWanted from '../market/self-use-wanted.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
+import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -139,6 +140,12 @@ export const SORT_MODES = [
 
 /** The setting that decides whether a mark means keep or sell (self-use-wanted's MARK_MEANING_SETTING) */
 const MARK_MEANING_KEY = 'selfUse_markMeaning';
+
+/**
+ * The tabs after the three ranked alchemy types: each draws its own panel in place of the ranking.
+ * They are never saved as the last type chosen, so the stored choice stays a ranked type.
+ */
+export const PANEL_TABS = [{ id: 'lookup', label: 'Lookup' }];
 
 /** How long inventory churn settles before the own-stock table redraws */
 const INVENTORY_REDRAW_MS = 400;
@@ -244,6 +251,10 @@ class AlchemyBestItems {
         this.inventoryTimer = null;
         this._onInventoryChange = () => this.handleInventoryChange();
         this.currentType = 'coinify';
+        /** The panel tab shown instead of the ranking (a PANEL_TABS id), or null for the ranking */
+        this.panel = null;
+        /** The Lookup tab, built with the modal */
+        this.lookupPanel = null;
         /** The type the player last chose inside the modal; null until one is read or chosen */
         this.savedType = null;
         /** Hidden item hrids per alchemy type, for the character in {@link prefsOwner} */
@@ -301,6 +312,10 @@ class AlchemyBestItems {
         try {
             this.clearChainCaches();
             const open = this.modal && this.modal.style.display !== 'none';
+            if (open && this.panel) {
+                this.refreshPanel();
+                return;
+            }
             if (open && this.isRetransmuteMode()) {
                 // The figure builds on each row's plain result, which was priced before this update
                 this.invalidateCache();
@@ -406,6 +421,7 @@ class AlchemyBestItems {
      */
     handleKeepChange() {
         try {
+            if (this.modal && this.modal.style.display !== 'none' && this.panel) this.refreshPanel();
             if (this.ownStock.size === 0 && !this.ownStockRunning) return;
             this.ownStock.clear();
             this.ownStockSweep += 1;
@@ -526,6 +542,7 @@ class AlchemyBestItems {
                 this.alchemyTab = null;
             }
             this.endCheckProgress(null);
+            this.unmountPanels();
             if (this.modal?.parentNode) this.modal.remove();
             this.modal = null;
             this.cachedRankings = {};
@@ -791,6 +808,12 @@ class AlchemyBestItems {
      *   returns
      */
     loadRankings(alchemyType) {
+        if (this.panel) {
+            // A panel tab ranks nothing: it works its own figures out again
+            this.renderPanel();
+            this.refreshPanel();
+            return Promise.resolve();
+        }
         // Tea, gear and prices may have moved since the chains were last worked out
         this.clearChainCaches();
         const raw = this.calculateRankings(alchemyType);
@@ -842,6 +865,8 @@ class AlchemyBestItems {
 
         // An explicit type (the return trip) wins, then the last type chosen inside the modal, then the
         // alchemy tab the game is on
+        // The return trip names a ranked type: it leaves any panel tab
+        if (isKnownType(options.type)) this.leavePanel();
         if (isKnownType(options.type)) this.currentType = options.type;
         else if (isKnownType(this.savedType)) this.currentType = this.savedType;
         else this.currentType = this.detectAlchemyType();
@@ -1088,8 +1113,102 @@ class AlchemyBestItems {
         await this.openModal({ type, scrollTop });
     }
 
+    /**
+     * Show a panel tab in place of the ranking.
+     * @param {string} id - A PANEL_TABS id
+     * @param {Object} [options]
+     * @param {string} [options.itemHrid] - Open the Lookup tab on this item
+     */
+    openPanel(id, options = {}) {
+        if (!PANEL_TABS.some((tab) => tab.id === id) || !this.modal) return;
+        this.panel = id;
+        this.pendingScroll = null;
+        // A ranking sweep's count belongs to the table that is going away
+        this.endCheckProgress(null);
+        this.renderPanel();
+        if (id === 'lookup' && options.itemHrid) this.lookupPanel?.showItem(options.itemHrid);
+    }
+
+    /**
+     * Back to the ranking: stop whatever the panel was working on.
+     */
+    leavePanel() {
+        if (!this.panel) return;
+        this.panel = null;
+        this.lookupPanel?.dispose();
+        const host = this.modal?.querySelector('[data-mwi-best-panel]');
+        if (host) host.style.display = 'none';
+    }
+
+    /**
+     * Show the ranking's controls and table (a panel tab hid them).
+     */
+    showRanking() {
+        if (!this.modal) return;
+        for (const node of this.modal.querySelectorAll('[data-mwi-ranking-only]')) {
+            if (node.style.display === 'none' && node.dataset.mwiPanelHidden === 'true') node.style.display = '';
+            delete node.dataset.mwiPanelHidden;
+        }
+        const host = this.modal.querySelector('[data-mwi-best-panel]');
+        if (host) host.style.display = 'none';
+        for (const tab of this.modal.querySelectorAll('[data-mwi-panel-tab]')) setButtonVariant(tab, 'quiet');
+    }
+
+    /**
+     * Draw the open panel tab: hide the ranking, build the panel once, mark the tabs.
+     */
+    renderPanel() {
+        if (!this.modal || !this.panel) return;
+        for (const node of this.modal.querySelectorAll('[data-mwi-ranking-only]')) {
+            if (node.style.display !== 'none') {
+                node.dataset.mwiPanelHidden = 'true';
+                node.style.display = 'none';
+            }
+        }
+        const host = this.modal.querySelector('[data-mwi-best-panel]');
+        if (!host) return;
+        host.style.display = '';
+        const label = PANEL_TABS.find((tab) => tab.id === this.panel)?.label ?? '';
+        const title = this.modal.querySelector('[data-mwi-best-title]');
+        if (title) title.textContent = `Best Items \u2014 ${label}`;
+        this.modal.querySelectorAll('[data-mwi-type-tab]').forEach((tab) => setButtonVariant(tab, 'quiet'));
+        this.modal.querySelectorAll('[data-mwi-panel-tab]').forEach((tab) => {
+            setButtonVariant(tab, tab.getAttribute('data-mwi-panel-tab') === this.panel ? 'primary' : 'quiet');
+        });
+        for (const child of host.children) child.style.display = 'none';
+        if (this.panel === 'lookup') {
+            if (!this.lookupPanel) {
+                this.lookupPanel = new AlchemyLookupPanel({
+                    heldOf: (hrid) => this.heldCount(hrid),
+                    startProgress: (owner) => this.startCheckProgress(owner),
+                    reportProgress: (owner, done, total) => this.reportCheckProgress(owner, done, total),
+                    endProgress: (owner) => this.endCheckProgress(owner),
+                });
+            }
+            if (!this.lookupPanel.root || !host.contains(this.lookupPanel.root)) this.lookupPanel.mount(host);
+            this.lookupPanel.root.style.display = '';
+        }
+    }
+
+    /**
+     * Prices, pricing sides or the keep list moved: the open panel works its figures out again.
+     */
+    refreshPanel() {
+        if (this.panel === 'lookup') this.lookupPanel?.refresh();
+    }
+
+    /**
+     * The modal is going: drop every panel's DOM, listeners and work.
+     */
+    unmountPanels() {
+        this.lookupPanel?.unmount();
+        this.lookupPanel = null;
+        this.panel = null;
+    }
+
     closeModal() {
         this.endCheckProgress(null);
+        this.lookupPanel?.dispose();
         if (this.modal) {
             this.modal.style.display = 'none';
         }
@@ -1524,11 +1643,21 @@ class AlchemyBestItems {
             tab.setAttribute('data-mwi-type-tab', type);
             styleGameButton(tab, 'quiet', true);
             tab.addEventListener('click', () => {
+                this.leavePanel();
                 this.currentType = type;
                 this.pendingScroll = null;
                 this.saveChosenType(type);
                 this.loadRankings(type);
             });
+            controls.appendChild(tab);
+        }
+
+        for (const { id, label } of PANEL_TABS) {
+            const tab = document.createElement('button');
+            tab.textContent = label;
+            tab.setAttribute('data-mwi-panel-tab', id);
+            styleGameButton(tab, 'quiet', true);
+            tab.addEventListener('click', () => this.openPanel(id));
             controls.appendChild(tab);
         }
 
@@ -1621,9 +1750,19 @@ class AlchemyBestItems {
         controls.appendChild(gearLabel);
 
         content.appendChild(controls);
+        // Everything after the tabs belongs to the ranking: a panel tab hides it
+        let afterTabs = false;
+        for (const child of controls.children) {
+            if (child.hasAttribute('data-mwi-panel-tab')) {
+                afterTabs = true;
+                continue;
+            }
+            if (afterTabs) child.setAttribute('data-mwi-ranking-only', 'true');
+        }
 
         // Search row
         const searchRow = document.createElement('div');
+        searchRow.setAttribute('data-mwi-ranking-only', 'true');
         searchRow.style.cssText = 'display: flex; margin-bottom: 8px;';
         const searchInput = document.createElement('input');
         searchInput.type = 'text';
@@ -1643,6 +1782,7 @@ class AlchemyBestItems {
 
         // Filter row: profit/hr and item price ranges
         const filterRow = document.createElement('div');
+        filterRow.setAttribute('data-mwi-ranking-only', 'true');
         filterRow.style.cssText =
             'display: flex; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; align-items: center; font-size: 0.75rem; color: #aaa;';
 
@@ -1774,7 +1914,14 @@ class AlchemyBestItems {
         // Table container
         const tableContainer = document.createElement('div');
         tableContainer.setAttribute('data-mwi-best-table', 'true');
+        tableContainer.setAttribute('data-mwi-ranking-only', 'true');
         content.appendChild(tableContainer);
+
+        // The panel tabs draw here, in place of the ranking
+        const panelContainer = document.createElement('div');
+        panelContainer.setAttribute('data-mwi-best-panel', 'true');
+        panelContainer.style.display = 'none';
+        content.appendChild(panelContainer);
 
         this.modal.appendChild(content);
         markToolashaSurface(this.modal, 'modal');
@@ -1784,6 +1931,11 @@ class AlchemyBestItems {
 
     renderTable() {
         if (!this.modal) return;
+        if (this.panel) {
+            this.renderPanel();
+            return;
+        }
+        this.showRanking();
 
         const rankings = this.cachedRankings[this.currentType] || [];
 
