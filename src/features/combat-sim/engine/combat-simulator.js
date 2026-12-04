@@ -177,6 +177,11 @@ const WIPE_SUPPORT_SIZE = 400;
 // runs regardless of where the fight is, so a dungeon-only value would be the
 // less likely of the two guesses. Worth ~37 ms a wave either way.
 const ENEMY_RESPAWN_INTERVAL = 3.0369 * ONE_SECOND;
+// The live server's rule, kept on purpose under the Dragon Planet rules too. The test server (2026-12-04
+// Dragon Planet patch) respawns a dead player in 15 s inside the same battle, the monsters keeping their HP
+// (`respawnTime` on the wire, 3 live deaths, all 15 s). The live server is believed unchanged, and the
+// test-server sim is also used to model live characters, so this stays 150 s whatever dragonPlanetRules()
+// says. A test-server run therefore under-counts battles, XP and drops by about 4-6% when the player dies.
 const PLAYER_RESPAWN_INTERVAL = 150 * ONE_SECOND;
 // Left flat, unlike ENEMY_RESPAWN_INTERVAL above: the dungeon-wipe restart is
 // measured as an even 3.0 s on the same page.
