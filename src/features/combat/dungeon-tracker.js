@@ -2865,7 +2865,9 @@ class DungeonTracker {
 
         const dungeonInfo = dungeonTrackerStorage.getDungeonInfo(run.dungeonHrid);
         return dungeonTrackerStorage.saveTeamRun(dungeonTrackerStorage.getTeamKey(team), {
-            timestamp: new Date(start).toISOString(),
+            // A locally timed start is moved onto the server-corrected clock the Clear History epoch uses (the
+            // duration above stays on the one clock it was measured on); a server-stamped start is already there
+            timestamp: new Date(serverStart ?? start + (serverNow() - Date.now())).toISOString(),
             duration,
             dungeonName: dungeonInfo ? dungeonInfo.name : 'Unknown',
             dungeonHrid: run.dungeonHrid,

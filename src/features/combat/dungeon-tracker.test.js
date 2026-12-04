@@ -2585,6 +2585,38 @@ describe('rebuilding history from the chat log', () => {
         expect((await tracker.backfillFromChatHistory()).runsAdded).toBe(0);
     });
 
+    test('a locally timed failed attempt on a known-slow clock is dated on the server clock', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const startAt = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(startAt + 120_000);
+        resetServerClock();
+        // This device runs 2 h slow; the server clock is known
+        noteServerStamp(Date.now() + 2 * 60 * 60 * 1000, Date.now());
+        try {
+            await tracker.recordAttempt({
+                run: {
+                    dungeonHrid: DEN,
+                    tier: 1,
+                    startTime: startAt,
+                    partyNames: ['Marketcow'],
+                    wavesCompleted: 3,
+                    currentWave: 4,
+                },
+                result: 'fail',
+                endTimestamp: startAt + 120_000,
+                endFromServer: false,
+                soloName: 'Marketcow',
+            });
+            const { run } = game.savedRuns.at(-1);
+            expect(run.timestamp).toBe('2026-08-04T12:00:00.000Z');
+            expect(run.duration).toBe(120_000);
+        } finally {
+            resetServerClock();
+            vi.useRealTimers();
+        }
+    });
+
     test('with failed runs recorded, a fail and a cancel are saved as what they were', async () => {
         game.recordAttempts = true;
         chatLog([
