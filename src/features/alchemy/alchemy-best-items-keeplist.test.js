@@ -9,7 +9,13 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ owner: 'c1', loaded: true }));
+const game = vi.hoisted(() => ({
+    owner: 'c1',
+    loaded: true,
+    held: {},
+    inventoryListeners: [],
+    reservationListeners: [],
+}));
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 const keep = vi.hoisted(() => ({
     byChar: {},
@@ -49,8 +55,10 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getBuffStateVersion: () => 0,
         getCurrentCharacterId: () => game.owner,
-        on: () => {},
-        off: () => {},
+        on: (event, cb) => event === 'items_updated' && game.inventoryListeners.push(cb),
+        off: (event, cb) => {
+            game.inventoryListeners = game.inventoryListeners.filter((c) => c !== cb);
+        },
     },
 }));
 vi.mock('../../core/storage.js', () => ({
@@ -65,8 +73,13 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: {} }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../market/tooltip-prices.js', () => ({ default: {} }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
-    effectiveInventory: (hrid) => (hrid === '/items/frenzy' ? 2 : 0),
-    onReservationsChanged: () => () => {},
+    effectiveInventory: (hrid) => game.held[hrid] ?? 0,
+    onReservationsChanged: (cb) => {
+        game.reservationListeners.push(cb);
+        return () => {
+            game.reservationListeners = game.reservationListeners.filter((c) => c !== cb);
+        };
+    },
 }));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => 'sprite.svg' } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
@@ -161,6 +174,9 @@ async function openKeepList() {
 beforeEach(() => {
     game.owner = 'c1';
     game.loaded = true;
+    game.held = { '/items/frenzy': 2 };
+    game.inventoryListeners = [];
+    game.reservationListeners = [];
     settings.values = {};
     settings.listeners = {};
     keep.byChar = { c1: [SHELL], c2: [FRENZY] };
@@ -354,6 +370,21 @@ describe('the Keep list tab', () => {
         await openKeepList();
         expect(text()).toContain('not loaded');
         expect(qa('[data-mwi-keeplist-toggle]')).toHaveLength(0);
+    });
+
+    test('the Owned column follows the bag and plan claims while the tab is open', async () => {
+        bestItems.subscribePricingChanges();
+        await openKeepList();
+        expect(row(FRENZY).children[2].textContent).toBe('2');
+        game.held['/items/frenzy'] = 7;
+        for (const cb of game.inventoryListeners) cb();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        expect(row(FRENZY).children[2].textContent).toBe('7');
+        game.held['/items/frenzy'] = 1;
+        for (const cb of game.reservationListeners) cb();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        expect(row(FRENZY).children[2].textContent).toBe('1');
+        bestItems.unsubscribePricingChanges();
     });
 
     test('an empty list of outputs says so', async () => {

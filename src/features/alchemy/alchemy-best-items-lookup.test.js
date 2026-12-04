@@ -18,6 +18,8 @@ const fakes = vi.hoisted(() => ({
     lookups: [],
     keepListWrites: 0,
     keptByList: new Set(),
+    inventoryListeners: [],
+    reservationListeners: [],
 }));
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 
@@ -47,8 +49,10 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getBuffStateVersion: () => 0,
         getCurrentCharacterId: () => game.owner,
-        on: () => {},
-        off: () => {},
+        on: (event, cb) => event === 'items_updated' && fakes.inventoryListeners.push(cb),
+        off: (event, cb) => {
+            fakes.inventoryListeners = fakes.inventoryListeners.filter((c) => c !== cb);
+        },
     },
 }));
 vi.mock('../../core/storage.js', () => ({
@@ -82,7 +86,12 @@ vi.mock('../market/self-use-wanted.js', () => ({
 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     effectiveInventory: (hrid) => fakes.held?.[hrid] ?? 0,
-    onReservationsChanged: () => () => {},
+    onReservationsChanged: (cb) => {
+        fakes.reservationListeners.push(cb);
+        return () => {
+            fakes.reservationListeners = fakes.reservationListeners.filter((c) => c !== cb);
+        };
+    },
 }));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => 'sprite.svg' } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
@@ -235,6 +244,8 @@ beforeEach(() => {
     fakes.keepListWrites = 0;
     fakes.keptByList = new Set();
     fakes.held = {};
+    fakes.inventoryListeners = [];
+    fakes.reservationListeners = [];
     fakes.run = (itemHrid) => ({
         itemHrid,
         actionsPerHour: 100,
@@ -409,6 +420,31 @@ describe('the Lookup tab', () => {
         bestItems.closeModal();
         await settle();
         expect(bestItems.lookupPanel.result.itemHrid).toBe(BOOK_B);
+    });
+
+    test('bag and reservation changes rework the open lookup with the new held counts', async () => {
+        bestItems.subscribePricingChanges();
+        openLookup();
+        await pick('Provoke');
+        const bookRow = () => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Vampirism'));
+        expect(bookRow().textContent).not.toContain('(hold');
+        const before = bookRow().lastChild.textContent;
+
+        // The bag moves (items_updated), under the default Profit sort
+        fakes.held[BOOK_B] = 50;
+        for (const cb of fakes.inventoryListeners) cb();
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        await settle();
+        expect(bookRow().textContent).toContain('(hold 50)');
+        expect(bookRow().lastChild.textContent).not.toBe(before);
+
+        // A plan claims them (no items_updated)
+        fakes.held[BOOK_B] = 0;
+        for (const cb of fakes.reservationListeners) cb();
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        await settle();
+        expect(bookRow().textContent).not.toContain('(hold');
+        bestItems.unsubscribePricingChanges();
     });
 
     test('typing waits for the input to settle before looking up', async () => {

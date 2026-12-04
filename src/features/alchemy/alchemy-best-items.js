@@ -448,7 +448,17 @@ class AlchemyBestItems {
     handleInventoryChange() {
         // `items_updated` also fires on equip and unequip, which changes every chain's rates
         this.dropOwnStockIfGearChanged();
-        if (!this.modal || this.modal.style.display === 'none' || !this.isOwnStockMode()) return;
+        if (!this.modal || this.modal.style.display === 'none') return;
+        if (this.panel) {
+            // The Lookup tab's held discounts and the Keep list's Owned column read the held counts
+            clearTimeout(this.inventoryTimer);
+            this.inventoryTimer = setTimeout(() => {
+                this.inventoryTimer = null;
+                if (this.modal && this.modal.style.display !== 'none' && this.panel) this.refreshPanel();
+            }, INVENTORY_REDRAW_MS);
+            return;
+        }
+        if (!this.isOwnStockMode()) return;
         clearTimeout(this.inventoryTimer);
         this.inventoryTimer = setTimeout(() => {
             this.inventoryTimer = null;
