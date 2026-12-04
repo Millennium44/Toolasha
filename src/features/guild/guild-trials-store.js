@@ -2386,54 +2386,14 @@ function carryStoredClear(stored, held) {
 }
 
 /**
- * Whether one list of timed samples holds every sample of another that a merge would keep.
- * @param {Array<Object>|undefined} ours - The basis's samples
- * @param {Array<Object>|undefined} theirs - The stored copy's samples
- * @returns {boolean} True when the stored copy adds none
- */
-function samplesAbsorb(ours, theirs) {
-    const held = Array.isArray(ours) ? ours : [];
-    const times = new Set(held.map((sample) => sample?.t).filter(Number.isFinite));
-    // A full list keeps only its newest, in a merge as well: an older sample the basis lacks would not be kept
-    const floor = held.length >= MAX_SAMPLES && times.size ? Math.min(...times) : Number.NEGATIVE_INFINITY;
-    return (Array.isArray(theirs) ? theirs : []).every(
-        (sample) => !Number.isFinite(sample?.t) || times.has(sample.t) || sample.t < floor
-    );
-}
-
-/**
- * Whether one set of tiles holds everything another states: every tile, sample and point sample, no newer stamp,
- * and no character's stats the first lacks.
- * @param {Object|undefined} ours - The basis's tiles, by key
- * @param {Object|undefined} theirs - The stored copy's tiles, by key
- * @returns {boolean} True when the stored tiles add nothing
- */
-function tilesAbsorb(ours, theirs) {
-    const held = asObject(ours);
-    for (const [key, tile] of Object.entries(asObject(theirs))) {
-        const own = held[key];
-        if (!own) return false;
-        if (!samplesAbsorb(own.samples, tile?.samples)) return false;
-        if (!samplesAbsorb(own.pointSamples, tile?.pointSamples)) return false;
-        if (newestTileStamp(tile) > newestTileStamp(own)) return false;
-        const slots = asObject(own.personalByCharacter);
-        if (Object.keys(asObject(tile?.personalByCharacter)).some((slot) => !slots[slot])) return false;
-        for (const block of ['personal', 'personalByTier']) {
-            const mine = asObject(own[block]);
-            if (Object.keys(asObject(tile?.[block])).some((field) => !(field in mine))) return false;
-        }
-    }
-    return true;
-}
-
-/**
  * A record whose new archive also holds the samples a stored copy has on the tiles it put away.
  *
  * The merge drops a live tile one side has archived when it holds nothing newer than the archived copy
  * (`mergeTrialRecordsCore`). An archive built before a pull lacks the other device's samples from inside the
  * archived cycle, so a merge of the pulled copy under it would drop the live tile with them and file them
- * nowhere. Those samples (no newer than the archived copy, which is what the merge's drop weighs) are added to the
- * archived copy first. Only the archives the overwrite made: an entry the basis already held is left alone.
+ * nowhere. A tile the merge will drop is folded into the archived copy whole (samples, stamps, tier statements,
+ * lists); one it keeps live gives the archived copy only its samples no newer than that copy, which is what the
+ * merge's drop weighs. Only the archives the overwrite made: an entry the basis already held is left alone.
  * @param {Object} record - The overwrite's value
  * @param {*} stored - The stored copy it is about to be merged under
  * @param {Object|null} basis - What the overwrite was derived from
@@ -2463,6 +2423,19 @@ function archiveStoredSamples(record, stored, basis) {
             const theirs = live[key];
             if (!theirs) continue;
             const limit = newestOf(copy);
+            if (!(newestOf(theirs) > limit)) {
+                // The merge will drop this live tile whole: everything it states (stamps, tier statements, lists,
+                // as well as samples) is folded into the archived copy, as the merge folds two copies of one tile
+                const folded = mergeTrialRecordsCore(
+                    { weekStart: 0, tiles: { [key]: copy } },
+                    { weekStart: 0, tiles: { [key]: theirs } }
+                ).tiles[key];
+                if (!folded || canonicalText(folded) === canonicalText(copy)) continue;
+                tiles = tiles || { ...cycle.tiles };
+                tiles[key] = folded;
+                continue;
+            }
+            // The live tile stays (it has something newer): only what it sampled inside the archived cycle is filed
             const samples = union(copy?.samples, theirs.samples, limit);
             const pointSamples = union(copy?.pointSamples, theirs.pointSamples, limit);
             if (samples === copy?.samples && pointSamples === copy?.pointSamples) continue;
@@ -2481,23 +2454,33 @@ function archiveStoredSamples(record, stored, basis) {
 }
 
 /**
- * The key one archived cycle is kept under, as the merge keys it.
- * @param {Object} cycle - An archived cycle
- * @returns {string} The key
+ * A value as canonical text: object keys sorted, array members sorted by their own text, `undefined` left out. Two
+ * records that state the same thing in another order read the same.
+ * @param {*} value - Any JSON-shaped value
+ * @returns {string} The text
  */
-function archivedCycleKey(cycle) {
-    if (Number.isFinite(cycle?.weekStart)) return `${cycle.weekStart}|${cycle.reason ?? ''}|${cycle.cycleFrom ?? ''}`;
-    return `${cycle?.archivedAt ?? ''}:${cycle?.weekStart ?? ''}:${cycle?.reason ?? ''}:${cycle?.cycleFrom ?? ''}`;
+function canonicalText(value) {
+    if (Array.isArray(value)) return `[${value.map(canonicalText).sort().join(',')}]`;
+    if (value && typeof value === 'object') {
+        const fields = Object.keys(value)
+            .filter((key) => value[key] !== undefined)
+            .sort()
+            .map((key) => `${JSON.stringify(key)}:${canonicalText(value[key])}`);
+        return `{${fields.join(',')}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
 }
 
 /**
  * Whether a stored trial record holds nothing a record in hand lacks.
  *
  * What an `overwrite` save asks before it writes as-is: its value is the basis with some tiles put away, and only
- * what the basis held may be lost. A stored copy that states more — another device's samples, archive or results
- * that a sync pull stored after the basis was read — is folded instead. Errs toward "no": a stamp, a sample, an
- * archived cycle, a result or a character's stats the basis lacks all count, and a "no" costs only a merge (an
- * archive left to the next pass), where a wrong "yes" writes over another device's data.
+ * what the basis held may be lost. The merge is the check, so every field it folds counts by construction (a
+ * sample, a stamp, a tier statement, a list, a result): the stored copy adds nothing when folding it under the
+ * basis changes nothing. Both sides are first put through the merge on their own, so a field the merge only
+ * normalizes is not read as a difference, and the stored copy's clear is applied to the basis as the merge would.
+ * Errs toward "no": a "no" costs only a merge (an archive left to the next pass), where a wrong "yes" writes over
+ * another device's data.
  * @param {Object|null} basis - What the overwrite was derived from
  * @param {*} stored - The stored copy
  * @returns {boolean} True when writing as-is loses nothing the basis did not hold
@@ -2505,43 +2488,13 @@ function archivedCycleKey(cycle) {
 export function trialRecordAbsorbs(basis, stored) {
     if (!stored || typeof stored !== 'object') return true;
     if (!basis || typeof basis !== 'object') return false;
-    // What the stored copy's own clear removed is not something it states
-    let theirs = dropClearedBy(stored, trialClearedAt(stored));
-    const ourWeek = Number.isFinite(basis.weekStart) ? basis.weekStart : null;
-    if (Number.isFinite(theirs.weekStart)) {
-        if (ourWeek === null || theirs.weekStart > ourWeek) return false;
-        // An earlier week's copy is compared as a load would hold it: rolled into this week's archive
-        if (theirs.weekStart < ourWeek) theirs = rollRecordToWeek(theirs, ourWeek);
-    }
-    if (
-        recordProvenance(theirs, { guildId: basis.guildId ?? null, guildName: basis.guildName ?? null }) === 'foreign'
-    ) {
-        return false;
-    }
-    if (!tilesAbsorb(basis.tiles, theirs.tiles)) return false;
-
-    const cycles = new Map();
-    for (const cycle of Array.isArray(basis.history) ? basis.history : []) {
-        if (cycle) cycles.set(archivedCycleKey(cycle), cycle);
-    }
-    for (const cycle of Array.isArray(theirs.history) ? theirs.history : []) {
-        if (!cycle) continue;
-        const own = cycles.get(archivedCycleKey(cycle));
-        if (!own || !tilesAbsorb(own.tiles, cycle.tiles)) return false;
-    }
-
-    const resultKey = (result) => `${result?.weekStart}|${result?.cycleFrom ?? ''}|${result?.kind}:${result?.trial}`;
-    const results = new Map(trialResultsOf(basis).map((result) => [resultKey(result), result]));
-    for (const result of trialResultsOf(theirs)) {
-        const own = results.get(resultKey(result));
-        if (!own) return false;
-        for (const stamp of ['serverTierAt', 'endProgressAt']) {
-            if (Number.isFinite(result[stamp]) && !(Number.isFinite(own[stamp]) && own[stamp] >= result[stamp])) {
-                return false;
-            }
-        }
-    }
-    return true;
+    const own = { ...basis };
+    delete own.clearedAt;
+    let reference = mergeTrialRecords(own, own);
+    const at = trialClearedAt(stored);
+    if (at > 0) reference = mergeTrialRecords({ ...reference, clearedAt: at }, reference);
+    const settled = (record) => mergeTrialRecords(record, record);
+    return canonicalText(settled(mergeTrialRecords(stored, reference))) === canonicalText(settled(reference));
 }
 
 /**

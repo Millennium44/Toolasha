@@ -3430,6 +3430,89 @@ describe('an overwrite save queued across a sync pull (#1234)', () => {
         });
     });
 
+    describe('the other device differs by one stated field, with no sample of its own', () => {
+        // Same samples as this tab; only a field the merge folds differs
+        const sameSamples = (extra) => ({
+            ...ours(),
+            tiles: { 'skilling::milking': tile('Milking', [thisWeek + 1_000, thisWeek + 2_000], extra) },
+        });
+        const archivedOrLive = (stored, key) => [
+            stored.tiles?.[key],
+            ...(stored.history || []).map((cycle) => cycle?.tiles?.[key]),
+        ];
+
+        test('a server tier statement older than this tab’s last sample survives the archive', async () => {
+            const basis = ours();
+            game.store[KEY] = structuredClone(basis);
+            const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+            game.beforeSet = () => {
+                game.store[KEY] = mergeTrialRecords(
+                    game.store[KEY],
+                    sameSamples({ serverTier: 3, serverTierAt: thisWeek + 1_800, tierSeenAt: { 3: thisWeek + 1_700 } })
+                );
+            };
+
+            expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+            const copies = archivedOrLive(game.store[KEY], 'skilling::milking').filter(Boolean);
+            expect(copies.some((copy) => copy.serverTier === 3 && copy.serverTierAt === thisWeek + 1_800)).toBe(true);
+            expect(copies.some((copy) => copy.tierSeenAt?.[3] === thisWeek + 1_700)).toBe(true);
+        });
+
+        test('a result held only in the results list, stated further on the other device, survives', async () => {
+            const result = (progress) => ({
+                weekStart: thisWeek - 3 * WEEK,
+                kind: 'skilling',
+                trial: 'alchemy',
+                name: 'Alchemy',
+                cardTier: 5,
+                progress,
+                archivedAt: thisWeek - 2 * WEEK,
+            });
+            const basis = { ...ours(), trialResults: [result(40)] };
+            game.store[KEY] = structuredClone(basis);
+            const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+            game.beforeSet = () => {
+                game.store[KEY] = mergeTrialRecords(game.store[KEY], { ...ours(), trialResults: [result(80)] });
+            };
+
+            expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+            const alchemy = trialResultsOf(game.store[KEY]).find((r) => r.trial === 'alchemy');
+            expect(alchemy.progress).toBe(80);
+        });
+    });
+
+    test('the sampler’s next save waits for the archive’s write to land, so it never takes its place', async () => {
+        // storage keeps only the newest queued write per key: an ordinary save queued while the overwrite is still
+        // debounced would replace it. Saves to one key run in order, each after the last has landed
+        const storage = (await import('../../core/storage.js')).default;
+        const land = storage.set;
+        const calls = [];
+        let release = null;
+        const held = vi.spyOn(storage, 'set').mockImplementation(async (...args) => {
+            calls.push(args[4]?.fold ? 'fold' : 'plain');
+            if (calls.length === 1) await new Promise((resolve) => (release = resolve));
+            return land(...args);
+        });
+        try {
+            const basis = ours();
+            game.store[KEY] = mergeTrialRecords(structuredClone(basis), theirs());
+            const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+            const overwrite = saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis });
+            const sampler = saveTrialRecord('Milky Way', archived);
+            await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+            // The overwrite is still on its way: the sampler's save has not reached storage
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            expect(calls).toHaveLength(1);
+            release();
+            expect(await overwrite).toBe(true);
+            expect(await sampler).toBe(true);
+            expect(calls).toHaveLength(2);
+            keepsTheirs(game.store[KEY]);
+        } finally {
+            held.mockRestore();
+        }
+    });
+
     test('an archive lands as-is over what this tab’s own ordinary saves wrote', async () => {
         game.testServer = true;
         const offset = CLEARS.SERVER_CLOCK_OFFSET_MS;

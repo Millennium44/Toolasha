@@ -34,6 +34,10 @@ Pressing Enter in the layout name box saves the layout once and closes cleanly.
 
 An enhancement session or archived listing that a sync or gist repair brought back is no longer hidden again, and deleted for every device, by another open tab's next save.
 
+### Guild trial archive keeps another device's samples
+
+A cycle archived while a sync pull was arriving could briefly replace the other device's trial samples, history and results with this tab's older copy; the pulled data is now kept.
+
 ### Reroll walk picks up where the board left off and claims Purple's Gift
 
 A finished walk now shows its next step on its own when you come back to new tasks, an unread notice or a reward, instead of a Walk again press that only looked. It also offers Purple's Gift as a step once the gift can be claimed.
