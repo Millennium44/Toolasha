@@ -137,6 +137,59 @@ const MAX_OWNERS = 200;
 const MAX_LINES_PER_OWNER = 200;
 
 /**
+ * A stamp as a number every cap can sort by: one that cannot be read ranks below every real one.
+ * @param {*} stamp - An `updatedAt` or a release moment
+ * @returns {number} The stamp, or -Infinity
+ */
+function rankStamp(stamp) {
+    const value = Number(stamp);
+    return Number.isFinite(value) ? value : -Infinity;
+}
+
+/**
+ * The ids a cap keeps: the `max` newest by `stampOf`, an owner id breaking a tie.
+ *
+ * One ordering for every cap, on this device and in the sync folds alike. A cap that broke ties by key
+ * order evicted one set of owners here and another in a fold of the same entries (a `reserveMany`
+ * stamps all of its owners with one moment), and the fold of this device's own gist copy then differed
+ * from it. Newest first means a cap never keeps a claim older than one it evicts.
+ *
+ * @param {Array<string>} ids - The candidates
+ * @param {(id: string) => *} stampOf - Each candidate's stamp
+ * @param {number} max - How many to keep
+ * @returns {Array<string>} The ids to evict; empty when there are no more than `max`
+ */
+function evictedByCap(ids, stampOf, max) {
+    if (ids.length <= max) return [];
+    const ranked = ids.map((id) => [id, rankStamp(stampOf(id))]);
+    ranked.sort(([idA, a], [idB, b]) => (a !== b ? a - b : idA < idB ? -1 : idA > idB ? 1 : 0));
+    return ranked.slice(0, ranked.length - max).map(([id]) => id);
+}
+
+/**
+ * Hold a ledger to {@link MAX_OWNERS} claims, evicting the oldest. Tombstones are not counted.
+ * @param {Object} ledger - The ledger, mutated in place
+ * @returns {boolean} Whether anything was evicted
+ */
+function capOwners(ledger) {
+    const ids = Object.keys(ledger).filter((id) => id !== RELEASED_KEY);
+    const evicted = evictedByCap(ids, (id) => ledger[id]?.updatedAt, MAX_OWNERS);
+    for (const id of evicted) delete ledger[id];
+    return evicted.length > 0;
+}
+
+/**
+ * Hold a set of tombstones to {@link MAX_OWNERS}, evicting the oldest releases.
+ * @param {Object<string, number>} released - The tombstones, mutated in place
+ * @returns {boolean} Whether anything was evicted
+ */
+function capTombstones(released) {
+    const evicted = evictedByCap(Object.keys(released), (id) => released[id], MAX_OWNERS);
+    for (const id of evicted) delete released[id];
+    return evicted.length > 0;
+}
+
+/**
  * @typedef {Object} ReservationLine
  * @property {string} itemHrid - The item claimed
  * @property {number} enhancementLevel - Which copy; 0 for a plain material
@@ -194,6 +247,11 @@ export function mergeReservations(local, incoming) {
         const keepMine = held && Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
         if (!keepMine) out[owner] = reservation;
     }
+    // The caps every writer here applies, so the fold keeps what each device kept: without them a gist
+    // copy uploaded before an eviction folded the evicted entry back, and a pull of this device's own
+    // copy differed from it. Every tombstone above has already suppressed; only what is written is capped.
+    capOwners(out);
+    capTombstones(released);
     if (Object.keys(released).length) out[RELEASED_KEY] = released;
     return out;
 }
@@ -300,6 +358,7 @@ function foldLiveReservations(local, incoming, now, ageLocal) {
         ageLocal ? liveTombstones(base[RELEASED_KEY], now) : base[RELEASED_KEY],
         liveTombstones(fresh[RELEASED_KEY], now)
     );
+    capTombstones(released);
     if (Object.keys(released).length) out[RELEASED_KEY] = released;
     else delete out[RELEASED_KEY];
     return out;
@@ -563,12 +622,7 @@ function sweepTombstones(ledger, now) {
         }
     }
 
-    const ids = Object.keys(released);
-    if (ids.length > MAX_OWNERS) {
-        ids.sort((a, b) => Number(released[a]) - Number(released[b]));
-        for (const id of ids.slice(0, ids.length - MAX_OWNERS)) delete released[id];
-        dropped = true;
-    }
+    if (capTombstones(released)) dropped = true;
 
     // An empty container is a key every reader would have to keep skipping and
     // every sync payload would have to keep carrying
@@ -736,11 +790,7 @@ export async function reserve(ownerId, lines, { label = '' } = {}) {
 
         // A cap that evicts the oldest claims rather than refusing the new one:
         // the newest claim is the one the player is looking at
-        const ids = Object.keys(ledger).filter((id) => id !== RELEASED_KEY);
-        if (ids.length > MAX_OWNERS) {
-            ids.sort((a, b) => Number(ledger[a]?.updatedAt || 0) - Number(ledger[b]?.updatedAt || 0));
-            for (const id of ids.slice(0, ids.length - MAX_OWNERS)) delete ledger[id];
-        }
+        capOwners(ledger);
 
         // `overwrite`: a release inside this write (the sweep, the cap) is meant
         // to lose entries, and the merge-save would fold them straight back in
@@ -803,12 +853,7 @@ export async function reserveMany(entries, { abandoned } = {}) {
         }
         if (!touched) return false;
         sweepTombstones(ledger, now);
-
-        const ids = Object.keys(ledger).filter((id) => id !== RELEASED_KEY);
-        if (ids.length > MAX_OWNERS) {
-            ids.sort((a, b) => Number(ledger[a]?.updatedAt || 0) - Number(ledger[b]?.updatedAt || 0));
-            for (const id of ids.slice(0, ids.length - MAX_OWNERS)) delete ledger[id];
-        }
+        capOwners(ledger);
         notifyChanged();
         return await record.save({ overwrite: true });
     } catch (error) {
