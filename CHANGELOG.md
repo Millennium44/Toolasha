@@ -14,6 +14,10 @@ Mark which alchemy outputs you keep or sell before they ever show up in a toolti
 
 Type an item and an amount to see every alchemy route to it (cost, saving, runs, time, what the other outputs sell for) and what it turns into, with Keep, Sell or Ignore on each output for that lookup only.
 
+### Scroll planner counts stay current
+
+The planner's Owned counts and quick-fill limits now update as you open scrolls, not on reopen.
+
 ### Save as layout name box
 
 Pressing Enter in the layout name box saves the layout once and closes cleanly.

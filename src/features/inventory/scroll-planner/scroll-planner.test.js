@@ -1264,6 +1264,32 @@ describe('ScrollPlanner', () => {
             expect(qtyOf(GATHERING)).toBe('3');
         });
 
+        test('an inventory change refreshes Owned and the cap; rows following N refill, typed rows keep', () => {
+            const owned = (hrid) => row(hrid).querySelector('.toolasha-scroll-planner-owned').textContent;
+            setUnit('hours');
+            setN('2');
+            nameOf(DAMAGE).click(); // 4 needed, 415 owned
+            nameOf(GATHERING).click(); // 2 needed, 3 owned
+            typeQty(DAMAGE, '7'); // set by hand: stops following N
+            expect(qtyOf(GATHERING)).toBe('2');
+
+            // Two Seals of Gathering opened by hand: 1 left, below what N needs
+            mocks.characterItems = [inv(DAMAGE, 3), inv(GATHERING, 1), inv(WISDOM, 50)];
+            mocks.listeners.items_updated();
+
+            expect(owned(GATHERING)).toBe('Owned: 1');
+            expect(owned(DAMAGE)).toBe('Owned: 3');
+            expect(qtyOf(GATHERING)).toBe('1'); // follows N, capped at the new count
+            expect(qtyOf(DAMAGE)).toBe('7'); // typed value kept
+            expect(row(DAMAGE).querySelector('input').style.borderColor).not.toBe('rgb(85, 85, 85)'); // over-owned flagged
+
+            // The count comes back up: the following row's cap lifts again
+            mocks.characterItems = [inv(DAMAGE, 3), inv(GATHERING, 5), inv(WISDOM, 50)];
+            mocks.listeners.items_updated();
+            expect(owned(GATHERING)).toBe('Owned: 5');
+            expect(qtyOf(GATHERING)).toBe('2');
+        });
+
         test('scrolls and hours modes keep their counts when a buff changes', () => {
             setUnit('hours');
             setN('2');

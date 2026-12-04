@@ -586,6 +586,7 @@ class ScrollPlanner {
 
     handleInventoryChange() {
         const items = this.getItems();
+        this.refreshPlannerOwned(items);
         // Not loaded (or mid-switch) is not "every scroll opened": leave the run alone
         if (!this.run || !items) {
             return;
@@ -606,6 +607,25 @@ class ScrollPlanner {
             this.autoOpenCurrentScroll();
         }
         this.renderBar();
+    }
+
+    /**
+     * The open planner's Owned labels and the quick-fill cap follow the inventory; rows still
+     * following N are re-filled against the new counts, a row set by hand keeps its number.
+     * @param {Array|null} items - Character items; null (not loaded) leaves everything as drawn
+     */
+    refreshPlannerOwned(items) {
+        if (!items || !this.modal?.isConnected || this.rowControls.size === 0) {
+            return;
+        }
+        for (const [itemHrid, controls] of this.rowControls) {
+            controls.setOwned(getOwnedCount(items, itemHrid));
+        }
+        if (this.quickFill > 0) {
+            for (const itemHrid of this.quickSelected) {
+                this.applyQuickFill(itemHrid);
+            }
+        }
     }
 
     /** Drop the in-memory run and everything that follows it */
@@ -1292,7 +1312,8 @@ class ScrollPlanner {
         this.modal.appendChild(content);
     }
 
-    buildRow(itemHrid, owned, updateTotal, coveredSkills = []) {
+    buildRow(itemHrid, initialOwned, updateTotal, coveredSkills = []) {
+        let owned = initialOwned;
         const row = document.createElement('div');
         row.className = 'toolasha-scroll-planner-row';
         row.dataset.itemHrid = itemHrid;
@@ -1405,6 +1426,14 @@ class ScrollPlanner {
             },
             showSelected,
             showRunning,
+            /** The inventory changed under the open planner: label, cap and over-owned warning follow */
+            setOwned: (count) => {
+                owned = count;
+                this.rowOwned.set(itemHrid, count);
+                ownedLabel.textContent = `Owned: ${count}`;
+                row.style.opacity = count > 0 ? '1' : '0.55';
+                applyValue();
+            },
         });
 
         return row;
