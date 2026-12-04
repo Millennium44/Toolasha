@@ -309,7 +309,12 @@ export class AlchemyLookupPanel {
             console.error('[AlchemyLookup] Lookup failed:', error);
             result = { status: 'failed' };
         }
-        if (token !== this.token || !this.root || !result) return;
+        if (token !== this.token || !this.root) return;
+        if (!result) {
+            // Cancelled from below (the shared caches were cleared mid-run): try again once things settle
+            this.schedule();
+            return;
+        }
         this.result = result;
         this.render();
         this.checkResale(token);
@@ -505,7 +510,14 @@ export class AlchemyLookupPanel {
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
         const thead = el('tr', `color: ${GAME_COLORS.textDim};`);
         for (const label of ['#', 'Source', 'Action', 'Cost/ea', 'Saved/ea', 'Runs', 'Time', 'Extras', 'Net saved']) {
-            thead.appendChild(el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label));
+            const th = el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label);
+            if (label === 'Cost/ea') th.title = 'Per unit, the source at its buy price, time at the gold rate';
+            if (label === 'Net saved') {
+                th.title =
+                    'For the amount wanted, against buying it; copies of the source you hold are charged at ' +
+                    'their sell price after tax';
+            }
+            thead.appendChild(th);
         }
         table.appendChild(thead);
         getIt.rows.forEach((row, index) => {

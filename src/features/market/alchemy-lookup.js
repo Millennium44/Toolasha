@@ -399,6 +399,15 @@ async function lookup(itemHrid, options = {}) {
         return { status: 'notLoaded', itemHrid };
     }
     if (!itemHrid || !dataManager.getItemDetails(itemHrid)) return { status: 'unknown', itemHrid };
+    // The what-ifs start from the saved keep list, read from its cache: load it for this character
+    // first, or every mark would read as absent (and, under the "sell" meaning, every output as kept)
+    const owner = dataManager.getCurrentCharacterId();
+    try {
+        await selfUseWanted.load();
+    } catch (error) {
+        console.error('[AlchemyLookup] Loading the keep list failed:', error);
+    }
+    if (!isCurrent() || owner !== dataManager.getCurrentCharacterId?.()) return null;
     const prepared = await prepareLookup(itemHrid, { isCurrent });
     if (!prepared || !isCurrent()) return null;
     const goldPerHour =

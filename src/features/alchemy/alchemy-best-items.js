@@ -388,6 +388,8 @@ class AlchemyBestItems {
      */
     handleRetransmuteSettingChange() {
         try {
+            // The Lookup tab charges time at the gold rate too
+            if (this.modal && this.modal.style.display !== 'none' && this.panel) this.refreshPanel();
             clearRetransmuteCaches();
             this.retransmuteResults.clear();
             if (this.modal && this.modal.style.display !== 'none' && this.sortMode === RETRANSMUTE_MODE) {
@@ -1162,7 +1164,8 @@ class AlchemyBestItems {
     showRanking() {
         if (!this.modal) return;
         for (const node of this.modal.querySelectorAll('[data-mwi-ranking-only]')) {
-            if (node.style.display === 'none' && node.dataset.mwiPanelHidden === 'true') node.style.display = '';
+            // Put back exactly what the panel replaced (a row's own `display: flex` included)
+            if (node.dataset.mwiPanelHidden !== undefined) node.style.display = node.dataset.mwiPanelHidden;
             delete node.dataset.mwiPanelHidden;
         }
         const host = this.modal.querySelector('[data-mwi-best-panel]');
@@ -1177,7 +1180,7 @@ class AlchemyBestItems {
         if (!this.modal || !this.panel) return;
         for (const node of this.modal.querySelectorAll('[data-mwi-ranking-only]')) {
             if (node.style.display !== 'none') {
-                node.dataset.mwiPanelHidden = 'true';
+                node.dataset.mwiPanelHidden = node.style.display;
                 node.style.display = 'none';
             }
         }

@@ -1542,10 +1542,13 @@ export async function prepareLookup(targetHrid, { isCurrent = () => true } = {})
         }
     }
     if (stale()) return null;
+    // The sources as ranked for this run: a price change landing now would clear the ranking, and
+    // a bonus drop would then come back with its base sources only (none, for Alchemy Essence)
+    const ranked = lookupSources(targetHrid);
     syncStamps();
     return {
-        sources: lookupSources(targetHrid).sources,
-        truncated,
+        sources: ranked.sources,
+        truncated: ranked.truncated || truncated,
         bonusSourceCount: bonusSourcesOf(targetHrid).length,
     };
 }

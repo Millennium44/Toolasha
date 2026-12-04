@@ -273,6 +273,9 @@ describe('the Lookup tab', () => {
         expect(q('[data-mwi-best-panel]').style.display).toBe('none');
         expect(q('[data-mwi-best-table]').style.display).toBe('');
         expect(q('[data-mwi-best-title]').textContent).toContain('Coinify');
+        // The rows get their own layout back, not a blank display
+        expect(q('[data-mwi-best-search]').parentElement.style.display).toBe('flex');
+        expect(q('[data-mwi-shop-prices]').parentElement.style.display).toBe('flex');
     });
 
     test('an item name draws GET IT for the amount wanted and USE IT, nothing failing to draw', async () => {
