@@ -949,7 +949,11 @@ function createEnhancementMissingMaterialsButton(
     } else if (adjustedAttempts) {
         notes.push(`Quantities are for ${repeatCount} attempts, as set in the Attempts box.`);
     }
-    const summary = describeMissingMaterials(missingMaterials, { note: notes.join('\n'), withTotal: true });
+    const summary = describeMissingMaterials(missingMaterials, {
+        note: notes.join('\n'),
+        withTotal: true,
+        priceOf: bundleBuyPriceOf(missingMaterials),
+    });
     button.textContent = summary.label;
     // Nothing missing leaves the summary without a tooltip; a plan the player did not set still says what it assumed
     button.title = summary.title || planNote;

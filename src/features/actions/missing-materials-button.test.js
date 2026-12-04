@@ -708,6 +708,30 @@ describe('the button says what it will buy', () => {
         }
     });
 
+    test('on the test server the button total prices shop-sold lines at the Tester shop cost', async () => {
+        buyPrices['/items/sinister_essence'] = { price: 10_000, source: 'book', estimated: false };
+        buyPrices['/items/sorcerer_essence'] = { price: 500, source: 'book', estimated: false };
+        state.testerShop = true;
+        state.testerCosts = { '/items/sinister_essence': 100 };
+        try {
+            state.enhancementMaterials = [
+                line('/items/sinister_essence', 'Sinister Essence', 8, 8),
+                line('/items/sorcerer_essence', 'Sorcerer Essence', 2000, 2000),
+            ];
+            missingMaterials.initialize();
+            await vi.advanceTimersByTimeAsync(600);
+
+            const button = document.querySelector('#mwi-missing-mats-button');
+            // 8 × 100 at the shop + 2,000 × 500 on the market (the market alone would be 1,080,000)
+            expect(button.title).toContain('Costs about 1,000,800 coins');
+        } finally {
+            state.testerShop = false;
+            state.testerCosts = undefined;
+            delete buyPrices['/items/sinister_essence'];
+            delete buyPrices['/items/sorcerer_essence'];
+        }
+    });
+
     test('nothing missing shows no count', async () => {
         state.enhancementMaterials = [line('/items/gobo_essence', 'Gobo Essence', 2000, 0)];
         missingMaterials.initialize();
