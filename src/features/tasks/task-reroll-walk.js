@@ -135,6 +135,8 @@ const CHIP_Z_INDEX = 150;
 
 /** The board's "You have N unread tasks" notice, whose one button reads them */
 const UNREAD_NOTICE = '[class*="TasksPanel_unreadTasks"]';
+/** Purple's Gift card on the task panel: found by the game's class, not by its (translated) words */
+const PURPLES_GIFT = '[class*="TasksPanel_purplesGift"]';
 
 /** How many Read presses to offer before walking on past a notice that will not clear */
 const READ_PRESS_LIMIT = 3;
@@ -481,8 +483,21 @@ class TaskRerollWalk {
          */
         this.pendingClaim = null;
         this.claimWaits = 0;
+        /**
+         * The Purple's Gift press just made and not yet answered: the gift card's text as it read, so the press
+         * is counted only once the card proves it landed.
+         */
+        this.pendingGift = null;
+        this.giftWaits = 0;
         /** The last finished walk's summary, kept after its widget goes away */
         this.summary = '';
+        /**
+         * The summary of the walk a fresh one replaced. A finished walk starts the next one on its own when the
+         * board has work again, and the account of what it did must stay readable until the new walk ends.
+         */
+        this.priorSummary = '';
+        /** The board as the last look at a finished walk saw it, so only a changed board is looked at again */
+        this.rearmSignature = null;
         /** Bumped by every start and every stop, so an in-flight start can tell it was abandoned */
         this.startGeneration = 0;
         this.coinThreshold = DEFAULT_COIN_THRESHOLD;
@@ -950,6 +965,104 @@ class TaskRerollWalk {
         return null;
     }
 
+    /**
+     * Purple's Gift card on the task panel, found by the game's class.
+     * @returns {HTMLElement|null}
+     * @private
+     */
+    _giftCard() {
+        return document.querySelector(PURPLES_GIFT);
+    }
+
+    /**
+     * The gift's Claim button while the game is offering it: present, not disabled and not wearing the
+     * game's disabled class (the button is disabled below 50 Task Points).
+     * @param {HTMLElement|null} [card] - The gift card, when already found
+     * @returns {HTMLElement|null}
+     * @private
+     */
+    _giftButton(card = this._giftCard()) {
+        if (!card) return null;
+        const buttons = [...card.querySelectorAll('button')];
+        return buttons.find((b) => !b.disabled && !/Button_disabled/.test(String(b.className || ''))) || null;
+    }
+
+    /**
+     * The gift card's text, whose points count is what proves a claim landed.
+     * @param {HTMLElement|null} card - The gift card
+     * @returns {string}
+     * @private
+     */
+    _giftPoints(card) {
+        return String(card?.textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    /**
+     * Count the gift claim just pressed once the card proves the game took it: the button is disabled again or
+     * the points text moved. A card that left the page proves nothing, so that press is forgotten uncounted.
+     * @private
+     */
+    _settleGift() {
+        const pending = this.pendingGift;
+        if (!pending) return;
+        const card = this._giftCard();
+        if (!card) {
+            this.pendingGift = null;
+            this.giftWaits = 0;
+            return;
+        }
+        if (this._giftButton(card) && this._giftPoints(card) === pending.points) return;
+        this.tally.gifts = (this.tally.gifts || 0) + 1;
+        this.pendingGift = null;
+        this.giftWaits = 0;
+    }
+
+    /**
+     * The Purple's Gift step: offered once the task claims are done and only while the gift's own Claim button
+     * is enabled. A press the game never answers is handed to the player the way a task claim is.
+     * @returns {Object|null|'wait'} The step, null when there is no gift to claim, 'wait' while a press is unanswered
+     * @private
+     */
+    _planGift() {
+        const card = this._giftCard();
+        const button = this._giftButton(card);
+        if (!button) return null;
+        if (this.pendingGift) {
+            // Pressed, and the card still shows an enabled button on the same points: the answer may
+            // simply not have arrived. Wait it out, then hand it to the player.
+            if (this.giftWaits < PAID_WAIT_LIMIT) {
+                this.giftWaits += 1;
+                this.pending = true;
+                return 'wait';
+            }
+            this.manualFor.add('gift');
+            this.pendingGift = null;
+            this.giftWaits = 0;
+        }
+        const manual = this.manualFor.has('gift');
+        return {
+            kind: 'gift',
+            card,
+            slot: 0,
+            label: manual ? "Press the highlighted Claim button on Purple's Gift" : "Claim Purple's Gift",
+            button,
+            signature: '',
+            manual,
+        };
+    }
+
+    /**
+     * Remember the gift press just made so it is counted once the game answers.
+     * @param {Object} planned - The gift step
+     * @private
+     */
+    _armGift(planned) {
+        this.pendingGift = { points: this._giftPoints(planned.card) };
+        this.giftWaits = 0;
+    }
+
     // --------------------------------------------------------------- planning
 
     /**
@@ -1043,10 +1156,14 @@ class TaskRerollWalk {
         // while no card press has been made, so the slot numbers the rest of
         // the walk relies on cannot shift under it.
         this._settleClaim();
+        this._settleGift();
         if (!this.walkBegun) {
             const claim = this._planClaim();
             if (claim === 'wait') return null;
-            if (claim) {
+            // Purple's Gift comes after the task claims, one press of its own
+            const gift = claim ? null : this._planGift();
+            if (gift === 'wait') return null;
+            if (claim || gift) {
                 // A claim moves cards between slots; whatever the walk had
                 // judged so far is judged again from the top
                 this.index = 0;
@@ -1055,7 +1172,7 @@ class TaskRerollWalk {
                 // The press revalidates the cap it was planned under; a claim
                 // spends nothing, but the check is made on every step
                 this.planCap = this._capSignature();
-                return claim;
+                return claim || gift;
             }
         }
 
@@ -1471,11 +1588,15 @@ class TaskRerollWalk {
         this.awaitingReadSort = false;
         this.endSorted = false;
         this.walkBegun = false;
-        this.tally = { claimed: 0, kept: 0, rerolled: 0, trashed: 0, goldSpent: 0, cowbellsSpent: 0 };
+        this.tally = { claimed: 0, gifts: 0, kept: 0, rerolled: 0, trashed: 0, goldSpent: 0, cowbellsSpent: 0 };
         this.pendingClaim = null;
         this.claimWaits = 0;
-        // A new walk is what finally replaces the last one's summary
+        this.pendingGift = null;
+        this.giftWaits = 0;
+        // A new walk is what finally replaces the last one's summary; until it ends, the hover keeps it
+        if (this.summary) this.priorSummary = this.summary;
         this.summary = '';
+        this.rearmSignature = null;
         this.message = '';
         this.hidden = false;
         this.timerRegistry.clearAll();
@@ -1524,6 +1645,101 @@ class TaskRerollWalk {
     }
 
     /**
+     * The board as a finished walk would notice a change in it: which tasks are on it, which are claimable,
+     * the unread notice and the gift. Progress ticks and combat redraws leave it as it was.
+     * @returns {string}
+     * @private
+     */
+    _boardSignature() {
+        const cards = this._cards().map((card) => `${cardTaskKey(card)}${this._claimButton(card) ? '!' : ''}`);
+        const gift = this._giftCard();
+        return [
+            this._readButton() ? 'read' : '',
+            gift ? `${this._giftPoints(gift)}${this._giftButton(gift) ? '!' : ''}` : '',
+            ...cards,
+        ].join('||');
+    }
+
+    /**
+     * Whether the planner would offer a step on the board as it stands, asked without disturbing the walk:
+     * the planner keeps its place in fields of this object, so they are set aside, reset for a fresh walk,
+     * and put back. Reads the board only; nothing is clicked.
+     * @returns {boolean}
+     * @private
+     */
+    _boardHasWork() {
+        const keys = [
+            'index',
+            'pendingRetries',
+            'pending',
+            'paidFor',
+            'paidWaits',
+            'pendingBill',
+            'readPresses',
+            'awaitingReadSort',
+            'endSorted',
+            'walkBegun',
+            'pendingClaim',
+            'claimWaits',
+            'pendingGift',
+            'giftWaits',
+            'message',
+            'planCap',
+            'tally',
+            'manualFor',
+            'chooserQuotes',
+        ];
+        const saved = Object.fromEntries(keys.map((key) => [key, this[key]]));
+        try {
+            Object.assign(this, {
+                index: 0,
+                pendingRetries: 0,
+                pending: false,
+                paidFor: null,
+                paidWaits: 0,
+                pendingBill: null,
+                readPresses: 0,
+                awaitingReadSort: false,
+                endSorted: false,
+                walkBegun: false,
+                pendingClaim: null,
+                claimWaits: 0,
+                pendingGift: null,
+                giftWaits: 0,
+                message: '',
+                tally: { claimed: 0, gifts: 0, kept: 0, rerolled: 0, trashed: 0, goldSpent: 0, cowbellsSpent: 0 },
+                manualFor: new Set(),
+                chooserQuotes: new Map(),
+            });
+            return Boolean(this._plan());
+        } catch (error) {
+            console.error('[TaskRerollWalk] Looking for work on the board failed:', error);
+            return false;
+        } finally {
+            Object.assign(this, saved);
+        }
+    }
+
+    /**
+     * A finished walk whose board has work again begins the next walk on its own, so the chip shows that
+     * first step rather than a Walk again that costs a press to learn it. Planning only: no button is
+     * pressed. Looks only when the board has changed since the last look, never while the player has put
+     * the walk away, and never over a walk that is mid-way.
+     * @returns {boolean} Whether a new walk was begun
+     * @private
+     */
+    _rearmIfWork() {
+        if (this.state !== 'done' || this.loadingStart || this.hidden || !this.isInitialized) return false;
+        if (this._boardTabHidden()) return false;
+        const signature = this._boardSignature();
+        if (signature === this.rearmSignature) return false;
+        this.rearmSignature = signature;
+        if (!this._boardHasWork()) return false;
+        this.start().catch((error) => console.error('[TaskRerollWalk] Starting the walk failed:', error));
+        return true;
+    }
+
+    /**
      * Whether this walk put something new on the board: a reroll, a discard, a claim, or a Read that
      * revealed tasks. Only then is the closing sort offered.
      * @returns {boolean}
@@ -1550,6 +1766,8 @@ class TaskRerollWalk {
         this.pendingBill = null;
         this.pendingClaim = null;
         this.claimWaits = 0;
+        this.pendingGift = null;
+        this.giftWaits = 0;
         this.awaitingReadSort = false;
         this.timerRegistry.clearAll();
         this.sortTimerRegistry.clearAll();
@@ -1612,6 +1830,8 @@ class TaskRerollWalk {
         } else {
             this.state = this.message ? 'stopped' : 'done';
             this.summary = this._summaryText();
+            // This walk's own account replaces the one it displaced
+            this.priorSummary = '';
         }
         this._render();
     }
@@ -1625,6 +1845,7 @@ class TaskRerollWalk {
      */
     _viewKey(card) {
         if (!card || !document.contains(card)) return 'gone';
+        if (card.matches?.(PURPLES_GIFT)) return `gift|${this._giftPoints(card)}|${this._giftButton(card) ? 1 : 0}`;
         const f = this._rerollFingerprint(card);
         return `${f.signature}|${f.coin}|${f.cowbell}|${this._backButton(card) ? 1 : 0}|${this._rerollButton(card) ? 1 : 0}`;
     }
@@ -1813,6 +2034,9 @@ class TaskRerollWalk {
             return false;
         }
 
+        // Purple's Gift is not a task card: no slot or task to prove, only its own enabled Claim button
+        if (planned.kind === 'gift') return this._advanceGift(planned);
+
         const cards = this._cards();
 
         // A board that moved under the plan is not a reason to stop — the plan
@@ -1892,6 +2116,36 @@ class TaskRerollWalk {
     }
 
     /**
+     * The one press the Purple's Gift step makes: its Claim button, through the game's React handler.
+     * @param {Object} planned - The gift step
+     * @returns {boolean} Whether the click was made
+     * @private
+     */
+    _advanceGift(planned) {
+        const button = this._giftButton();
+        if (!button) {
+            this._replan();
+            return false;
+        }
+        if (planned.manual) {
+            try {
+                planned.card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            } catch {
+                planned.card.scrollIntoView?.();
+            }
+            return false;
+        }
+        // Cut short by the card's own redraw (the points text), not by a websocket reply
+        this._armSettleWatch(planned, false);
+        clickThroughReact(button, { reactFirst: true });
+        this._armGift(planned);
+        this.state = 'waiting';
+        this._render();
+        this._replanSoon(SERVER_SETTLE_MS);
+        return true;
+    }
+
+    /**
      * The player made the press a manual step asked for — do the bookkeeping
      * the walk used to do around its own click.
      * @private
@@ -1899,8 +2153,9 @@ class TaskRerollWalk {
     _manualPressed() {
         const planned = this.step;
         if (!planned?.manual) return;
-        this._armSettleWatch(planned, true);
+        this._armSettleWatch(planned, planned.kind !== 'gift');
         if (planned.kind === 'claim') this._armClaim(planned);
+        else if (planned.kind === 'gift') this._armGift(planned);
         else this.walkBegun = true;
 
         if (planned.kind === 'pay' || planned.kind === 'confirmDiscard') this._armSettle(planned);
@@ -1958,6 +2213,7 @@ class TaskRerollWalk {
         if (planned.kind === 'back') return this._backButton(card);
         if (planned.kind === 'trash') return this._trashButton(card);
         if (planned.kind === 'claim') return this._claimButton(card);
+        if (planned.kind === 'gift') return this._giftButton();
         if (planned.kind === 'confirmDiscard') return this._discardButton(card);
         if (planned.kind === 'pay') {
             const option = preferredRerollOption(findRerollOptions(card), planned.currency);
@@ -1993,6 +2249,7 @@ class TaskRerollWalk {
         // A walk that stopped early still spent whatever it spent, and that
         // account outlives the widget the same way a finished one's does
         this.summary = this._summaryText();
+        this.priorSummary = '';
         this._render();
         return false;
     }
@@ -2023,9 +2280,11 @@ class TaskRerollWalk {
     _summaryText() {
         const { kept, rerolled, trashed } = this.tally;
         const claimed = this.tally.claimed || 0;
+        const gifts = this.tally.gifts || 0;
         const spent = this.spendLabel();
         return (
             (claimed ? `${claimed} claimed, ` : '') +
+            (gifts ? `${gifts} gift${gifts === 1 ? '' : 's'} claimed, ` : '') +
             `${kept} kept, ${rerolled} rerolled, ${trashed} trashed` +
             (spent ? ` · spent ${spent}` : '')
         );
@@ -2080,7 +2339,8 @@ class TaskRerollWalk {
         // the widget away, and taking the readout with it meant the one press
         // that ends a walk is also the press that destroys its only account of
         // what it spent
-        if (this.state === 'idle') return this.summary ? `▶ Reroll walk — last: ${this.summary}` : '▶ Reroll walk';
+        const lastSummary = this.summary || this.priorSummary;
+        if (this.state === 'idle') return lastSummary ? `▶ Reroll walk — last: ${lastSummary}` : '▶ Reroll walk';
         // A finished walk collapses to a Walk again chip; its summary is the
         // chip's hover title
         return '↻ Walk again';
@@ -2097,8 +2357,11 @@ class TaskRerollWalk {
             // The board is gone: the last walk's readout has nowhere to be read
             // and no longer describes what is on screen
             this.summary = '';
+            this.priorSummary = '';
             return;
         }
+        // A finished walk meets a board with work on it again: plan the first step so the chip shows it
+        if (this.state === 'done' && this._rearmIfWork()) return;
         // The shield popup's cap can move while the walk sits armed, and the
         // step on the label was decided under the old one. Re-planning here
         // rather than only in `_render` is what makes an edit land on the very
@@ -2543,7 +2806,11 @@ class TaskRerollWalk {
                   : this.state === 'done'
                     ? `✓ Done — ${this._summaryText()}. Press to walk the board again from the top.`
                     : '';
-        return (this.state === 'done' ? guidance : `${detail}${guidance}`).trim();
+        const prior =
+            this.priorSummary && (this.state === 'ready' || this.state === 'waiting')
+                ? `\nLast walk: ${this.priorSummary}.`
+                : '';
+        return (this.state === 'done' ? guidance : `${detail}${guidance}${prior}`).trim();
     }
 
     /**
@@ -2721,8 +2988,12 @@ class TaskRerollWalk {
         this.index = 0;
         this.hidden = false;
         this.summary = '';
+        this.priorSummary = '';
+        this.rearmSignature = null;
         this.pendingClaim = null;
         this.claimWaits = 0;
+        this.pendingGift = null;
+        this.giftWaits = 0;
         this.isInitialized = false;
     }
 
