@@ -32,10 +32,10 @@ afterEach(() => {
 
 describe('flag off: live results are what they were before the Dragon Planet rules', () => {
     test.each([
-        ['live data shapes', { live: true, rules: false }, 1, 'c31c7e83'],
-        ['live data shapes', { live: true, rules: false }, 77, '6553f635'],
-        ['test-server data shapes', { live: false, rules: false }, 1, '3cec4192'],
-        ['host fallback (no flag in the payload)', { live: true }, 5, 'd200054d'],
+        ['live data shapes', { live: true, rules: false }, 1, '5335dd92'],
+        ['live data shapes', { live: true, rules: false }, 77, '79b691ac'],
+        ['test-server data shapes', { live: false, rules: false }, 1, 'dc5df60a'],
+        ['host fallback (no flag in the payload)', { live: true }, 5, '986c669f'],
     ])('%s, seed %s', (_label, options, seed, pin) => {
         const result = run(seed, gameData(options));
         const text = digest(result);

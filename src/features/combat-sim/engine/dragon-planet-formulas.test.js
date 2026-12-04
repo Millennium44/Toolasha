@@ -22,7 +22,7 @@ import Monster from './monster.js';
 import Player from './player.js';
 import { getSimWarnings, resetSimWarnings } from './sim-warnings.js';
 import Zone from './zone.js';
-import { BRUTE, DRAGON, ELDER, ONE_SECOND, ZONE_HRID, gameData, tank } from './dragon-planet.fixture.js';
+import { BRUTE, DRAGON, ELDER, ONE_SECOND, SKY, THORN, ZONE_HRID, gameData, tank } from './dragon-planet.fixture.js';
 
 function install(options) {
     setGameData(gameData(options));
@@ -372,24 +372,29 @@ describe('Smite', () => {
 });
 
 describe('Dragon Planet bosses', () => {
-    test('the Elder Dragon comes every 10th battle; all dragons are bosses under the new rules', () => {
+    test('the Elder Dragon comes every 10th battle; every dragon is a boss through its own isBoss', () => {
         install({ rules: true, elder: true });
         const zone = new Zone(ZONE_HRID, 0);
         let tenth = null;
         for (let i = 1; i <= 10; i++) {
             const encounter = zone.getRandomEncounter();
-            if (i < 10) expect(encounter.some((unit) => unit.hrid === ELDER)).toBe(false);
-            else tenth = encounter;
+            if (i < 10) {
+                expect(encounter.length).toBeGreaterThan(0);
+                expect(encounter.some((unit) => unit.hrid === ELDER)).toBe(false);
+                expect(encounter.every((unit) => unit.isBoss)).toBe(true);
+            } else tenth = encounter;
         }
         expect(tenth.map((unit) => unit.hrid)).toEqual([ELDER]);
         expect(tenth[0].isBoss).toBe(true);
-        expect(new Monster(DRAGON, 0).isBoss).toBe(true);
-        expect(new Monster(BRUTE, 0).isBoss).toBe(true); // flagged in its own detail
+        for (const hrid of [DRAGON, THORN, SKY]) expect(new Monster(hrid, 0).isBoss).toBe(true);
     });
 
-    test('flag off: a dragon is a boss only if its detail says so', () => {
-        install({ rules: false, elder: true });
-        expect(new Monster(DRAGON, 0).isBoss).toBe(false);
-        expect(new Monster(ELDER, 0).isBoss).toBe(false);
+    test('a monster whose detail has no isBoss is not a boss, rules on or off', () => {
+        for (const rules of [true, false]) {
+            const data = gameData({ rules, elder: true });
+            delete data.combatMonsterDetailMap[DRAGON].isBoss;
+            setGameData(data);
+            expect(new Monster(DRAGON, 0).isBoss).toBe(false);
+        }
     });
 });

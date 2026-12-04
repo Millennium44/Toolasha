@@ -6,14 +6,6 @@ import { dragonPlanetRules } from './patch-rules.js';
 
 const LABYRINTH_BASE_ROOM_LEVEL = 100;
 
-/** The Dragon Planet monsters the 2026-12-04 patch notes call bosses */
-const DRAGON_PLANET_BOSSES = new Set([
-    '/monsters/frostfire_dragon',
-    '/monsters/thorn_dragon',
-    '/monsters/sky_dragon',
-    '/monsters/elder_dragon',
-]);
-
 class Monster extends CombatUnit {
     difficultyTier = 0;
     roomLevel = 0;
@@ -40,10 +32,7 @@ class Monster extends CombatUnit {
 
         this.enrageTime = gameMonster.enrageTime;
         // What a "Boss Status" trigger reads: the game marks its bosses in the monster's own detail
-        // 2026-12-04 patch: the game's dev states all four Dragon Planet dragons count as bosses, the three that
-        // spawn at random included. Whether their detail carries the flag is not verified, so under the new rules
-        // they are bosses either way.
-        this.isBoss = gameMonster.isBoss === true || (DRAGON_PLANET_BOSSES.has(this.hrid) && dragonPlanetRules());
+        this.isBoss = gameMonster.isBoss === true;
 
         // Labyrinth scaling: ability levels scale by roomLevel / 100
         const labyrinthScaleFactor = this.roomLevel > 0 ? this.roomLevel / LABYRINTH_BASE_ROOM_LEVEL : 1;

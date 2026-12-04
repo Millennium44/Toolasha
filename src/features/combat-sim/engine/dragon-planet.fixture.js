@@ -16,6 +16,8 @@ export const ZONE_HRID = '/actions/combat/dragon_test_zone';
 export const DRAGON = '/monsters/frostfire_dragon';
 export const BRUTE = '/monsters/test_brute';
 export const ELDER = '/monsters/elder_dragon';
+export const THORN = '/monsters/thorn_dragon';
+export const SKY = '/monsters/sky_dragon';
 export const COFFEE = '/items/dragon_scale_coffee';
 
 /**
@@ -282,7 +284,9 @@ export function gameData({ live = false, rules, elder = false } = {}) {
                     magicLevel: 120,
                 },
                 { armor: 50, waterResistance: 50, natureResistance: 30, fireResistance: 50 },
-                dragonAbilities
+                dragonAbilities,
+                // All four dragons carry isBoss in the test server's combatMonsterDetailMap (read 2026-12-04)
+                { isBoss: true }
             ),
             [BRUTE]: monster(
                 {
@@ -311,8 +315,7 @@ export function gameData({ live = false, rules, elder = false } = {}) {
         },
     };
     if (!live) {
-        // Real consumableDetail (test server 2026-12-04). The default trigger is NOT from the capture: it is the
-        // shape every other coffee has (drink when its own buff is inactive).
+        // Real consumableDetail, default trigger included (test server initClientData, read 2026-12-04)
         data.itemDetailMap = {
             [COFFEE]: {
                 hrid: COFFEE,
@@ -346,13 +349,25 @@ export function gameData({ live = false, rules, elder = false } = {}) {
         };
     }
     if (elder) {
-        // Dragon Planet's shape: the Elder Dragon every 10th battle, from bossSpawns. No isBoss in any detail,
-        // since whether the game's carries one is not verified.
-        data.actionDetailMap[ZONE_HRID].combatZoneInfo.fightInfo.bossSpawns = [
-            { combatMonsterHrid: ELDER, difficultyTier: 0 },
-        ];
-        data.actionDetailMap[ZONE_HRID].combatZoneInfo.fightInfo.battlesPerBoss = 10;
-        data.combatMonsterDetailMap[ELDER] = { ...data.combatMonsterDetailMap[DRAGON] };
+        // Dragon Planet's fightInfo as the test server sends it (read 2026-12-04): up to 3 dragons within strength
+        // 250 (Frostfire 70, Thorn 80, Sky 100, tier 0), and the Elder Dragon from bossSpawns every 10th battle.
+        // Thorn, Sky and Elder borrow the fixture Frostfire's stats; every dragon is isBoss in the data.
+        data.actionDetailMap[ZONE_HRID].combatZoneInfo.fightInfo = {
+            randomSpawnInfo: {
+                maxSpawnCount: 3,
+                maxTotalStrength: 250,
+                spawns: [
+                    { combatMonsterHrid: DRAGON, difficultyTier: 0, rate: 1, strength: 70 },
+                    { combatMonsterHrid: THORN, difficultyTier: 0, rate: 1, strength: 80 },
+                    { combatMonsterHrid: SKY, difficultyTier: 0, rate: 1, strength: 100 },
+                ],
+            },
+            bossSpawns: [{ combatMonsterHrid: ELDER, difficultyTier: 0 }],
+            battlesPerBoss: 10,
+        };
+        for (const hrid of [THORN, SKY, ELDER]) {
+            data.combatMonsterDetailMap[hrid] = { ...data.combatMonsterDetailMap[DRAGON] };
+        }
     }
     if (rules !== undefined) data.dragonPlanetRules = rules;
     return data;
