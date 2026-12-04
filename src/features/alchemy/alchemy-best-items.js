@@ -73,6 +73,7 @@ import selfUseWanted from '../market/self-use-wanted.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
+import { AlchemyKeepListPanel } from './alchemy-best-items-keeplist.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -145,7 +146,10 @@ const MARK_MEANING_KEY = 'selfUse_markMeaning';
  * The tabs after the three ranked alchemy types: each draws its own panel in place of the ranking.
  * They are never saved as the last type chosen, so the stored choice stays a ranked type.
  */
-export const PANEL_TABS = [{ id: 'lookup', label: 'Lookup' }];
+export const PANEL_TABS = [
+    { id: 'lookup', label: 'Lookup' },
+    { id: 'keeplist', label: 'Keep list' },
+];
 
 /** How long inventory churn settles before the own-stock table redraws */
 const INVENTORY_REDRAW_MS = 400;
@@ -255,6 +259,8 @@ class AlchemyBestItems {
         this.panel = null;
         /** The Lookup tab, built with the modal */
         this.lookupPanel = null;
+        /** The Keep list tab, built with the modal */
+        this.keepListPanel = null;
         /** The type the player last chose inside the modal; null until one is read or chosen */
         this.savedType = null;
         /** Hidden item hrids per alchemy type, for the character in {@link prefsOwner} */
@@ -1121,6 +1127,7 @@ class AlchemyBestItems {
      */
     openPanel(id, options = {}) {
         if (!PANEL_TABS.some((tab) => tab.id === id) || !this.modal) return;
+        if (this.panel !== id) this.stopPanel(this.panel);
         this.panel = id;
         this.pendingScroll = null;
         // A ranking sweep's count belongs to the table that is going away
@@ -1134,10 +1141,19 @@ class AlchemyBestItems {
      */
     leavePanel() {
         if (!this.panel) return;
+        this.stopPanel(this.panel);
         this.panel = null;
-        this.lookupPanel?.dispose();
         const host = this.modal?.querySelector('[data-mwi-best-panel]');
         if (host) host.style.display = 'none';
+    }
+
+    /**
+     * Stop one panel's work and listeners as it leaves the screen.
+     * @param {string|null} id
+     */
+    stopPanel(id) {
+        if (id === 'lookup') this.lookupPanel?.dispose();
+        if (id === 'keeplist') this.keepListPanel?.hide();
     }
 
     /**
@@ -1187,6 +1203,15 @@ class AlchemyBestItems {
             }
             if (!this.lookupPanel.root || !host.contains(this.lookupPanel.root)) this.lookupPanel.mount(host);
             this.lookupPanel.root.style.display = '';
+        } else if (this.panel === 'keeplist') {
+            if (!this.keepListPanel) {
+                this.keepListPanel = new AlchemyKeepListPanel({ heldOf: (hrid) => this.heldCount(hrid) });
+            }
+            if (!this.keepListPanel.root || !host.contains(this.keepListPanel.root)) this.keepListPanel.mount(host);
+            this.keepListPanel.root.style.display = '';
+            // Shown just now: listen and load; already listening: a redraw is all it takes
+            if (this.keepListPanel.unsubscribers.length === 0) this.keepListPanel.show();
+            else this.keepListPanel.render();
         }
     }
 
@@ -1195,6 +1220,7 @@ class AlchemyBestItems {
      */
     refreshPanel() {
         if (this.panel === 'lookup') this.lookupPanel?.refresh();
+        if (this.panel === 'keeplist') this.keepListPanel?.render();
     }
 
     /**
@@ -1203,12 +1229,16 @@ class AlchemyBestItems {
     unmountPanels() {
         this.lookupPanel?.unmount();
         this.lookupPanel = null;
+        this.keepListPanel?.unmount();
+        this.keepListPanel = null;
         this.panel = null;
     }
 
     closeModal() {
         this.endCheckProgress(null);
         this.lookupPanel?.dispose();
+        // Stop hearing keep-list changes while nothing shows them; the next opening reloads
+        this.keepListPanel?.hide();
         if (this.modal) {
             this.modal.style.display = 'none';
         }

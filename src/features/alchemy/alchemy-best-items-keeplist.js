@@ -1,0 +1,455 @@
+/**
+ * Alchemy Best Items — the Keep list tab.
+ *
+ * Every item an alchemy action can produce, with a Keep / Sell toggle that WRITES the saved
+ * self-use keep list (the one the item tooltip's K chip edits), so outputs can be decided before
+ * they ever turn up in a tooltip.
+ *
+ * The saved list holds marks, and what a mark means is the `selfUse_markMeaning` setting: under
+ * the default `sell` meaning a mark means "sell this, keep the rest". The toggle shows the
+ * effective choice and sets the mark that gives it, reading the meaning at the moment of the
+ * press. The worst failure here is losing or inverting marks, so nothing is drawn as a toggle
+ * until the current character's list has loaded, a write that did not save leaves the screen
+ * as stored (no optimistic flip), and a character switch reloads before anything is pressed.
+ */
+
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import { formatKMB } from '../../utils/formatters.js';
+import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
+import selfUseWanted from '../market/self-use-wanted.js';
+import alchemyLookup from '../market/alchemy-lookup.js';
+
+/** The setting that decides what a mark means (self-use-wanted's MARK_MEANING_SETTING) */
+const MARK_MEANING_KEY = 'selfUse_markMeaning';
+
+/** How long typing in the search box settles before the list redraws */
+const SEARCH_DEBOUNCE_MS = 200;
+
+export const SORTS = {
+    name: 'Name',
+    kept: 'Kept / sold',
+    owned: 'Owned',
+    buy: 'Buy',
+    sell: 'Sell (tax)',
+};
+
+/**
+ * Whose marks are on screen.
+ * @returns {string|null} The character id, null before login
+ */
+function currentCharacter() {
+    return dataManager.getCurrentCharacterId?.() || null;
+}
+
+/**
+ * What a mark means right now.
+ * @returns {'sell'|'keep'}
+ */
+function markMeaning() {
+    try {
+        return selfUseWanted.getMarkMeaning?.() === 'keep' ? 'keep' : 'sell';
+    } catch {
+        return 'sell';
+    }
+}
+
+/**
+ * The mark that gives an effective choice under a meaning.
+ * @param {boolean} keep - Keep (true) or Sell (false)
+ * @param {'sell'|'keep'} meaning
+ * @returns {boolean} Whether the item should carry a mark
+ */
+export function markFor(keep, meaning) {
+    return meaning === 'sell' ? !keep : keep;
+}
+
+/**
+ * A price, or a dash for none.
+ * @param {number|null} value
+ * @returns {string}
+ */
+function price(value) {
+    return value === null || value === undefined || !Number.isFinite(value) ? '—' : formatKMB(value);
+}
+
+/**
+ * A plain element.
+ * @param {string} tag
+ * @param {string} [css]
+ * @param {string} [text]
+ * @returns {HTMLElement}
+ */
+function el(tag, css = '', text = '') {
+    const node = document.createElement(tag);
+    if (css) node.style.cssText = css;
+    if (text) node.textContent = text;
+    return node;
+}
+
+const CELL = 'padding: 3px 6px; text-align: right; white-space: nowrap;';
+const CELL_LEFT = 'padding: 3px 6px; text-align: left;';
+
+export class AlchemyKeepListPanel {
+    /**
+     * @param {Object} hooks
+     * @param {(hrid: string) => number} hooks.heldOf - Copies held, less claims
+     */
+    constructor(hooks = {}) {
+        this.hooks = hooks;
+        this.root = null;
+        /** The marks on screen and whose they are; null until a load for the current character resolved */
+        this.marks = null;
+        this.owner = null;
+        this.search = '';
+        this.filter = 'all';
+        this.sort = 'name';
+        this.busy = new Set();
+        this.message = '';
+        this.unsubscribers = [];
+        this.loadSeq = 0;
+        this.searchTimer = null;
+    }
+
+    /**
+     * Build the tab into a container (once per modal).
+     * @param {HTMLElement} container
+     */
+    mount(container) {
+        this.root = el('div', `color: ${GAME_COLORS.text}; font-size: 0.8rem;`);
+        this.root.setAttribute('data-mwi-keeplist', 'true');
+        const row = el('div', 'display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 6px;');
+        const search = el(
+            'input',
+            `padding: 4px 8px; border-radius: 4px; border: 1px solid ${GAME_COLORS.inputBorder};
+            background: ${GAME_COLORS.inputBackground}; color: #fff; font-size: 0.8rem; width: 180px;`
+        );
+        search.type = 'text';
+        search.placeholder = 'Search items...';
+        search.setAttribute('data-mwi-keeplist-search', 'true');
+        search.addEventListener('input', () => {
+            clearTimeout(this.searchTimer);
+            this.searchTimer = setTimeout(() => {
+                this.searchTimer = null;
+                this.search = search.value.trim().toLowerCase();
+                this.render();
+            }, SEARCH_DEBOUNCE_MS);
+        });
+        row.appendChild(search);
+
+        row.appendChild(el('span', `color: ${GAME_COLORS.textDim};`, 'Show:'));
+        for (const [value, label] of [
+            ['all', 'All'],
+            ['kept', 'Kept'],
+            ['sold', 'Sold'],
+        ]) {
+            const button = el('button', '', label);
+            button.type = 'button';
+            button.setAttribute('data-mwi-keeplist-filter', value);
+            styleGameButton(button, 'quiet', true);
+            button.addEventListener('click', () => {
+                this.filter = value;
+                this.render();
+            });
+            row.appendChild(button);
+        }
+
+        row.appendChild(el('span', `color: ${GAME_COLORS.textDim};`, 'Sort:'));
+        const sort = el('select', 'font-size: 0.75rem; color: #fff; background: #333; border: 1px solid #555;');
+        sort.setAttribute('data-mwi-keeplist-sort', 'true');
+        for (const [value, label] of Object.entries(SORTS)) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            sort.appendChild(option);
+        }
+        sort.addEventListener('change', () => {
+            this.sort = sort.value;
+            this.render();
+        });
+        row.appendChild(sort);
+        this.root.appendChild(row);
+
+        this.meaningEl = el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`);
+        this.statusEl = el('div', `color: ${GAME_COLORS.textDim}; margin: 4px 0;`);
+        this.statusEl.setAttribute('data-mwi-keeplist-status', 'true');
+        this.tableEl = el('div');
+        this.footerEl = el('div', 'display: flex; gap: 8px; align-items: center; margin-top: 8px;');
+        const clear = el('button', '', 'Clear all marks');
+        clear.type = 'button';
+        clear.setAttribute('data-mwi-keeplist-clear', 'true');
+        styleGameButton(clear, 'quiet', true);
+        clear.addEventListener('click', () => this.clearAll());
+        this.countEl = el('span', `color: ${GAME_COLORS.textDim}; margin-left: auto;`);
+        this.footerEl.append(clear, this.countEl);
+        this.root.append(this.meaningEl, this.statusEl, this.tableEl, this.footerEl);
+        container.appendChild(this.root);
+    }
+
+    /**
+     * The tab is shown: listen for changes made anywhere (a tooltip's K chip, the settings list,
+     * another tab) and load this character's marks.
+     * @returns {Promise<void>}
+     */
+    show() {
+        if (this.unsubscribers.length === 0) {
+            this.unsubscribers = [
+                selfUseWanted.onChange(() => this.reload()),
+                config.onSettingChange?.(MARK_MEANING_KEY, () => this.render()),
+            ];
+        }
+        return this.reload();
+    }
+
+    /**
+     * The tab is hidden or the modal closed: stop listening and drop the marks, so the next show
+     * reads them afresh (another character may be on by then).
+     */
+    hide() {
+        for (const unsubscribe of this.unsubscribers) {
+            if (typeof unsubscribe === 'function') unsubscribe();
+        }
+        this.unsubscribers = [];
+        clearTimeout(this.searchTimer);
+        this.searchTimer = null;
+        this.loadSeq++;
+        this.marks = null;
+        this.owner = null;
+        this.busy.clear();
+    }
+
+    /**
+     * Forget the tab's DOM (the modal is going).
+     */
+    unmount() {
+        this.hide();
+        this.root?.remove();
+        this.root = null;
+    }
+
+    /**
+     * Read the current character's marks and redraw. A read overtaken by a newer one, or by a
+     * character switch, is dropped.
+     * @returns {Promise<void>}
+     */
+    async reload() {
+        const seq = ++this.loadSeq;
+        const owner = currentCharacter();
+        if (owner !== this.owner) {
+            // Never show (or press against) one character's marks under another
+            this.marks = null;
+            this.owner = null;
+        }
+        this.render();
+        if (!owner) return;
+        let list;
+        try {
+            list = await selfUseWanted.load();
+        } catch (error) {
+            console.error('[AlchemyKeepList] Loading the keep list failed:', error);
+            if (seq === this.loadSeq) {
+                this.message = 'Your keep list could not be read.';
+                this.render();
+            }
+            return;
+        }
+        if (seq !== this.loadSeq || !this.root) return;
+        // The character changed while the read was out: read the newcomer's own marks instead
+        if (owner !== currentCharacter()) return this.reload();
+        this.owner = owner;
+        this.marks = new Set(Array.isArray(list) ? list : []);
+        this.render();
+    }
+
+    /**
+     * Press Keep or Sell on one item: set the mark that gives that choice under the meaning now.
+     * @param {string} hrid
+     * @param {boolean} keep
+     * @returns {Promise<void>}
+     */
+    async press(hrid, keep) {
+        if (this.busy.has(hrid) || this.marks === null) return;
+        const owner = currentCharacter();
+        if (!owner || owner !== this.owner) {
+            await this.reload();
+            return;
+        }
+        const mark = markFor(keep, markMeaning());
+        if (this.marks.has(hrid) === mark) return;
+        this.busy.add(hrid);
+        this.message = '';
+        this.render();
+        let saved = null;
+        try {
+            saved = await selfUseWanted.setKept(hrid, mark);
+        } catch (error) {
+            console.error('[AlchemyKeepList] Saving a mark failed:', error);
+        }
+        this.busy.delete(hrid);
+        if (saved === null) this.message = 'Not saved: your keep list is unchanged.';
+        // What is stored, not what was pressed
+        await this.reload();
+    }
+
+    /**
+     * Clear every mark of this character, after a confirm that says what that does now.
+     * @returns {Promise<void>}
+     */
+    async clearAll() {
+        if (this.marks === null) return;
+        const owner = currentCharacter();
+        if (!owner || owner !== this.owner) return;
+        const meaning = markMeaning();
+        const effect =
+            meaning === 'sell'
+                ? 'Every alchemy output will then count as kept (valued at what you would pay for it).'
+                : 'Every alchemy output will then count as sold (valued after tax).';
+        const ok = globalThis.confirm?.(
+            `Clear all ${this.marks.size} marks for this character? ${effect} This cannot be undone.`
+        );
+        if (!ok) return;
+        if (owner !== currentCharacter()) {
+            await this.reload();
+            return;
+        }
+        let saved = false;
+        try {
+            saved = await selfUseWanted.clear();
+        } catch (error) {
+            console.error('[AlchemyKeepList] Clearing the keep list failed:', error);
+        }
+        this.message = saved ? '' : 'Not cleared: your keep list is unchanged.';
+        await this.reload();
+    }
+
+    /**
+     * The rows to draw: filtered, searched and sorted.
+     * @param {Array<Object>} rows
+     * @param {'sell'|'keep'} meaning
+     * @returns {Array<Object>}
+     */
+    visibleRows(rows, meaning) {
+        const kept = (hrid) => (meaning === 'sell' ? !this.marks.has(hrid) : this.marks.has(hrid));
+        const withState = rows.map((row) => ({
+            ...row,
+            kept: kept(row.hrid),
+            owned: this.hooks.heldOf?.(row.hrid) ?? 0,
+        }));
+        const filtered = withState.filter(
+            (row) =>
+                (this.filter === 'all' || (this.filter === 'kept') === row.kept) &&
+                (!this.search || row.name.toLowerCase().includes(this.search))
+        );
+        // Unpriced rows sort last whichever way; names break ties
+        const byNumber = (field) => (a, b) =>
+            (a[field] === null) - (b[field] === null) ||
+            (b[field] ?? 0) - (a[field] ?? 0) ||
+            a.name.localeCompare(b.name);
+        const sorters = {
+            name: (a, b) => a.name.localeCompare(b.name),
+            kept: (a, b) => Number(b.kept) - Number(a.kept) || a.name.localeCompare(b.name),
+            owned: (a, b) => b.owned - a.owned || a.name.localeCompare(b.name),
+            buy: byNumber('buy'),
+            sell: byNumber('sell'),
+        };
+        return filtered.sort(sorters[this.sort] || sorters.name);
+    }
+
+    /**
+     * Draw the list.
+     */
+    render() {
+        if (!this.root) return;
+        for (const button of this.root.querySelectorAll('[data-mwi-keeplist-filter]')) {
+            setButtonVariant(
+                button,
+                button.getAttribute('data-mwi-keeplist-filter') === this.filter ? 'primary' : 'quiet'
+            );
+        }
+        const meaning = markMeaning();
+        this.meaningEl.textContent =
+            meaning === 'sell'
+                ? 'Marks mean "sell these, keep the rest" (Settings). Changes here are saved to your keep list.'
+                : 'Marks mean "keep these, sell the rest" (Settings). Changes here are saved to your keep list.';
+        this.tableEl.replaceChildren();
+        this.countEl.textContent = '';
+        this.statusEl.textContent = this.message;
+        const clear = this.root.querySelector('[data-mwi-keeplist-clear]');
+        try {
+            const rows = alchemyLookup.keepListRows();
+            if (!rows || !currentCharacter()) {
+                this.statusEl.textContent = 'Game data is not loaded yet: open a character first.';
+                if (clear) clear.disabled = true;
+                return;
+            }
+            if (this.marks !== null && this.owner !== currentCharacter()) {
+                // Another character since these marks were read: never show or press them under it
+                this.reload();
+                return;
+            }
+            if (this.marks === null) {
+                this.statusEl.textContent = 'Loading your keep list…';
+                if (clear) clear.disabled = true;
+                return;
+            }
+            if (clear) clear.disabled = this.marks.size === 0;
+            if (rows.length === 0) {
+                this.statusEl.textContent = 'No item comes out of alchemy.';
+                return;
+            }
+            const visible = this.visibleRows(rows, meaning);
+            this.countEl.textContent = `${visible.length} of ${rows.length} items`;
+            if (visible.length === 0) {
+                this.statusEl.textContent = [this.message, 'No item matches.'].filter(Boolean).join(' ');
+                return;
+            }
+            this.tableEl.appendChild(this.table(visible));
+        } catch (error) {
+            console.error('[AlchemyKeepList] The list could not be drawn:', error);
+            this.tableEl.replaceChildren(el('div', `color: ${GAME_COLORS.bad};`, 'The keep list could not be drawn.'));
+        }
+    }
+
+    /**
+     * The table of items.
+     * @param {Array<Object>} rows
+     * @returns {HTMLElement}
+     */
+    table(rows) {
+        const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
+        const head = el('tr', `color: ${GAME_COLORS.textDim};`);
+        for (const label of ['Item', 'Made by (alchemy)', 'Owned', 'Buy', 'Sell (tax)', 'Keep or sell']) {
+            head.appendChild(el('th', label === 'Item' || label.startsWith('Made') ? CELL_LEFT : CELL, label));
+        }
+        table.appendChild(head);
+        for (const row of rows) {
+            const tr = el('tr', 'border-top: 1px solid rgba(255,255,255,0.06);');
+            tr.setAttribute('data-mwi-keeplist-row', row.hrid);
+            const madeBy = [];
+            if (row.transmuteSources) madeBy.push(`Transmute ${row.transmuteSources}`);
+            if (row.decomposeSources) madeBy.push(`Decompose ${row.decomposeSources}`);
+            if (row.bonusDrop) madeBy.push('Bonus drop of any action');
+            tr.appendChild(el('td', CELL_LEFT, row.name));
+            tr.appendChild(el('td', `${CELL_LEFT} color: ${GAME_COLORS.textDim};`, madeBy.join(', ')));
+            tr.appendChild(el('td', CELL, String(row.owned)));
+            tr.appendChild(el('td', CELL, price(row.buy)));
+            tr.appendChild(el('td', CELL, price(row.sell)));
+            const toggles = el('td', CELL);
+            for (const keep of [true, false]) {
+                const button = el('button', '', keep ? 'Keep' : 'Sell');
+                button.type = 'button';
+                button.setAttribute('data-mwi-keeplist-toggle', keep ? 'keep' : 'sell');
+                button.setAttribute('aria-pressed', String(row.kept === keep));
+                styleGameButton(button, 'quiet', true);
+                button.style.padding = '1px 8px';
+                setButtonVariant(button, row.kept === keep ? 'primary' : 'quiet');
+                button.disabled = this.busy.has(row.hrid);
+                button.addEventListener('click', () => this.press(row.hrid, keep));
+                toggles.appendChild(button);
+            }
+            tr.appendChild(toggles);
+            table.appendChild(tr);
+        }
+        return table;
+    }
+}

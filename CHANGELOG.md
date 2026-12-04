@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy Best Items: Keep list tab
+
+Mark which alchemy outputs you keep or sell before they ever show up in a tooltip: every output in one searchable list, saved to your keep list.
+
 ### Alchemy Best Items: Lookup tab
 
 Type an item and an amount to see every alchemy route to it (cost, saving, runs, time, what the other outputs sell for) and what it turns into, with Keep, Sell or Ignore on each output for that lookup only.
