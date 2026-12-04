@@ -155,11 +155,16 @@ function bonusDrops(result) {
  * @param {(hrid: string) => boolean} [opts.isWanted] - Kept outputs; absent means every output is kept
  * @param {(hrid: string) => number|null} [opts.sellOf] - What selling one unit realizes, after tax
  * @param {Function} [opts.sellContainerValue] - A crate's opened value with its contents sold after tax
+ * @param {(hrid: string) => boolean} [opts.isIgnored] - Outputs a what-if leaves out: valued at a flagged 0
  * @returns {{priceOf: (hrid: string) => number|null, containerValue: Function|undefined, kept: boolean,
- *   marked: boolean}} `marked` is true only for an output a keep list names (never for the
+ *   marked: boolean, ignored?: boolean}} `marked` is true only for an output a keep list names (never for the
  *   keep-everything default)
  */
-export function outputPricing(hrid, { priceOf, containerValue, isWanted, sellOf, sellContainerValue }) {
+export function outputPricing(hrid, { priceOf, containerValue, isWanted, sellOf, sellContainerValue, isIgnored }) {
+    // A what-if "ignore this output": a deliberate zero, never an unpriced gap
+    if (typeof isIgnored === 'function' && isIgnored(hrid)) {
+        return { priceOf: () => 0, containerValue: () => 0, kept: false, marked: false, ignored: true };
+    }
     if (typeof isWanted !== 'function') return { priceOf, containerValue, kept: true, marked: false };
     if (isWanted(hrid)) return { priceOf, containerValue, kept: true, marked: true };
     return { priceOf: sellOf ?? (() => null), containerValue: sellContainerValue, kept: false, marked: false };
@@ -601,45 +606,23 @@ export function selfUseTransmuteHeld(result, itemDetails, opts) {
 }
 
 /**
- * What one unit of an item costs when you get it out of alchemy instead of buying it.
- *
- * The source item is bought at `inputPrice` and decomposed or transmuted; the
- * target is the output you are after, and every other output is kept or sold
- * the way {@link outputPricing} picks (a kept one at the untaxed buy side, any
- * other at its after-tax sale). A transmute's self-return gives the source back,
- * so it is worth what the source cost. Per action, from the calculator result:
- *   spend          = inputPrice × bulk + (coin + catalyst + tea per hour) / actionsPerHour
- *   target units   = Σ target output: count × bulk × successRate (decompose)
- *                                     avg(min,max) × bulk × dropRate × successRate (transmute)
- *                  + a bonus drop that is the target: dropsPerHour / actionsPerHour
- *   credit         = Σ every other output × its unit value (self-return at inputPrice)
- *   cost per unit  = (spend − credit) / target units
- *   seconds / unit = 3600 / actionsPerHour / target units
- *
- * An unpriced other output is left out of the credit, so a partly unpriced cost
- * is an upper bound: buying could only be beaten by more, never by less.
- *
- * @param {Object} result - `calculateDecomposeProfit` / `calculateTransmuteProfit` (or one candidate) for the source
+ * Every output of one alchemy run per action, valued: the shared core of
+ * {@link alchemySourceUnitCost} and {@link alchemyRunValue}. Base outputs come from the
+ * game's tables (the calculator drops an output it has no sell price for), bonus drops
+ * from the calculator result. The target (when given) is counted, not credited; a
+ * transmute's self-return is credited at `inputPrice`; coins at face value; every other
+ * output the way {@link outputPricing} picks (kept, sold after tax, or ignored at a flagged 0).
+ * @param {Object} result - A calculator result (one candidate setup) for the source
  * @param {Object} sourceDetails - The source item's details (`alchemyDetail`)
- * @param {Object} opts
- * @param {'decompose'|'transmute'|'coinify'} opts.actionType - Coinify's output is its coins, at face value
- * @param {string} opts.targetHrid - The item to obtain
- * @param {number|null} opts.inputPrice - What one unit of the source costs
- * @param {(hrid: string) => number|null} opts.priceOf - Untaxed buy-side price (kept outputs)
- * @param {Function} [opts.containerValue] - A kept crate's untaxed opened value
- * @param {(hrid: string) => boolean} [opts.isWanted] - Kept outputs ({@link outputPricing})
- * @param {(hrid: string) => number|null} [opts.sellOf] - After-tax sale of an unwanted output
- * @param {Function} [opts.sellContainerValue] - An unwanted crate's opened value, contents sold after tax
- * @returns {Object|null} `{costPerUnit, secondsPerUnit, targetPerAction, spendPerAction, creditPerAction,
- *   actionsPerHour, successRate, unpriced, partlyUnpriced, kept}`, or null when the source cannot run
- *   or never yields the target
+ * @param {Object} opts - As {@link alchemySourceUnitCost}; `targetHrid` may be null
+ * @returns {Object|null} Null when the run cannot be valued
  */
-export function alchemySourceUnitCost(result, sourceDetails, opts) {
-    const { actionType, targetHrid } = opts;
+function valueRunOutputs(result, sourceDetails, opts) {
+    const { actionType, targetHrid = null } = opts;
     const basis = alchemyRunBasis(result);
     const input = usablePrice(opts.inputPrice);
     const alchemy = sourceDetails?.alchemyDetail;
-    if (!basis || input === null || !targetHrid) return null;
+    if (!basis || input === null) return null;
 
     const { actionsPerHour, bulk, successRate, overheadPerHour } = basis;
     let outputs = null;
@@ -669,57 +652,174 @@ export function alchemySourceUnitCost(result, sourceDetails, opts) {
     const sourceHrid = result.itemHrid;
     const unpriced = [];
     const kept = new Set();
+    const ignored = new Set();
+    const lines = [];
     let partlyUnpriced = false;
     let targetPerAction = 0;
     let creditPerAction = 0;
     for (const { itemHrid, units } of outputs) {
         if (!(units > 0)) continue;
-        if (itemHrid === targetHrid) {
+        if (targetHrid && itemHrid === targetHrid) {
             targetPerAction += units;
+            lines.push({ itemHrid, units, role: 'target', bonus: false, unit: null, value: null });
             continue;
         }
         if (itemHrid === sourceHrid) {
             creditPerAction += units * input;
+            lines.push({ itemHrid, units, role: 'self', bonus: false, unit: input, value: units * input });
             continue;
         }
         if (itemHrid === COIN_HRID) {
             creditPerAction += units;
+            lines.push({ itemHrid, units, role: 'coin', bonus: false, unit: 1, value: units });
             continue;
         }
         const pricing = outputPricing(itemHrid, opts);
         if (pricing.marked) kept.add(itemHrid);
+        if (pricing.ignored) ignored.add(itemHrid);
         const unit = usablePrice(pricing.priceOf(itemHrid));
         if (unit === null) unpriced.push(itemHrid);
         else creditPerAction += units * unit;
+        lines.push({
+            itemHrid,
+            units,
+            role: 'output',
+            bonus: false,
+            kept: pricing.kept,
+            ignored: Boolean(pricing.ignored),
+            unit,
+            value: unit === null ? null : units * unit,
+        });
     }
     for (const drop of bonusDrops(result)) {
         const units = (Number(drop.dropsPerHour) || 0) / actionsPerHour;
         if (!(units > 0)) continue;
-        if (drop.itemHrid === targetHrid) {
+        if (targetHrid && drop.itemHrid === targetHrid) {
             targetPerAction += units;
+            lines.push({ itemHrid: drop.itemHrid, units, role: 'target', bonus: true, unit: null, value: null });
             continue;
         }
         const pricing = outputPricing(drop.itemHrid, opts);
         if (pricing.marked) kept.add(drop.itemHrid);
+        if (pricing.ignored) ignored.add(drop.itemHrid);
         const unit = bonusUnitPrice(drop, pricing.priceOf, pricing.containerValue);
         if (unit.value === null) unpriced.push(drop.itemHrid);
         else creditPerAction += units * unit.value;
         if (unit.partlyUnpriced && unit.value !== null) unpriced.push(drop.itemHrid);
         partlyUnpriced ||= unit.partlyUnpriced;
+        lines.push({
+            itemHrid: drop.itemHrid,
+            units,
+            role: 'output',
+            bonus: true,
+            kept: pricing.kept,
+            ignored: Boolean(pricing.ignored),
+            unit: unit.value,
+            value: unit.value === null ? null : units * unit.value,
+            partial: Boolean(unit.partlyUnpriced),
+        });
     }
-    if (!(targetPerAction > 0)) return null;
-
-    const spendPerAction = input * bulk + overheadPerHour / actionsPerHour;
     return {
-        costPerUnit: (spendPerAction - creditPerAction) / targetPerAction,
-        secondsPerUnit: SECONDS_PER_HOUR / actionsPerHour / targetPerAction,
+        basis,
+        input,
         targetPerAction,
-        spendPerAction,
         creditPerAction,
-        actionsPerHour,
-        successRate,
+        spendPerAction: input * bulk + overheadPerHour / actionsPerHour,
         unpriced,
         partlyUnpriced: unpriced.length > 0 || partlyUnpriced,
         kept: [...kept],
+        ignored: [...ignored],
+        lines,
+    };
+}
+
+/**
+ * What one unit of an item costs when you get it out of alchemy instead of buying it.
+ *
+ * The source item is bought at `inputPrice` and decomposed or transmuted; the
+ * target is the output you are after, and every other output is kept or sold
+ * the way {@link outputPricing} picks (a kept one at the untaxed buy side, any
+ * other at its after-tax sale). A transmute's self-return gives the source back,
+ * so it is worth what the source cost. Per action, from the calculator result:
+ *   spend          = inputPrice × bulk + (coin + catalyst + tea per hour) / actionsPerHour
+ *   target units   = Σ target output: count × bulk × successRate (decompose)
+ *                                     avg(min,max) × bulk × dropRate × successRate (transmute)
+ *                  + a bonus drop that is the target: dropsPerHour / actionsPerHour
+ *   credit         = Σ every other output × its unit value (self-return at inputPrice)
+ *   cost per unit  = (spend − credit) / target units
+ *   seconds / unit = 3600 / actionsPerHour / target units
+ *
+ * An unpriced other output is left out of the credit, so a partly unpriced cost
+ * is an upper bound: buying could only be beaten by more, never by less. An output
+ * `isIgnored` names is a deliberate 0 (listed in `ignored`, never in `unpriced`).
+ *
+ * @param {Object} result - `calculateDecomposeProfit` / `calculateTransmuteProfit` (or one candidate) for the source
+ * @param {Object} sourceDetails - The source item's details (`alchemyDetail`)
+ * @param {Object} opts
+ * @param {'decompose'|'transmute'|'coinify'} opts.actionType - Coinify's output is its coins, at face value
+ * @param {string} opts.targetHrid - The item to obtain
+ * @param {number|null} opts.inputPrice - What one unit of the source costs
+ * @param {(hrid: string) => number|null} opts.priceOf - Untaxed buy-side price (kept outputs)
+ * @param {Function} [opts.containerValue] - A kept crate's untaxed opened value
+ * @param {(hrid: string) => boolean} [opts.isWanted] - Kept outputs ({@link outputPricing})
+ * @param {(hrid: string) => number|null} [opts.sellOf] - After-tax sale of an unwanted output
+ * @param {Function} [opts.sellContainerValue] - An unwanted crate's opened value, contents sold after tax
+ * @param {(hrid: string) => boolean} [opts.isIgnored] - Outputs valued at a flagged 0 (a what-if)
+ * @returns {Object|null} `{costPerUnit, secondsPerUnit, targetPerAction, spendPerAction, creditPerAction,
+ *   actionsPerHour, successRate, unpriced, partlyUnpriced, kept, ignored, lines}`, or null when the source
+ *   cannot run or never yields the target. `lines` lists every output per action
+ *   (`{itemHrid, units, role, bonus, kept, ignored, unit, value}`, role `target`/`self`/`coin`/`output`)
+ */
+export function alchemySourceUnitCost(result, sourceDetails, opts) {
+    if (!opts?.targetHrid) return null;
+    const run = valueRunOutputs(result, sourceDetails, opts);
+    if (!run || !(run.targetPerAction > 0)) return null;
+    const { actionsPerHour, successRate } = run.basis;
+    return {
+        costPerUnit: (run.spendPerAction - run.creditPerAction) / run.targetPerAction,
+        secondsPerUnit: SECONDS_PER_HOUR / actionsPerHour / run.targetPerAction,
+        targetPerAction: run.targetPerAction,
+        spendPerAction: run.spendPerAction,
+        creditPerAction: run.creditPerAction,
+        actionsPerHour,
+        successRate,
+        unpriced: run.unpriced,
+        partlyUnpriced: run.partlyUnpriced,
+        kept: run.kept,
+        ignored: run.ignored,
+        lines: run.lines,
+    };
+}
+
+/**
+ * What one alchemy action on an item nets, every output valued the way
+ * {@link outputPricing} picks: the same arithmetic as {@link alchemySourceUnitCost}
+ * with no target. A held item priced at its bid after tax gives the "Instead of selling"
+ * figure per action; an item priced at its buy price, the buy-and-run figure.
+ *   net per action = credit − (inputPrice × bulk + overhead per action)
+ * @param {Object} result - A calculator result (one candidate setup)
+ * @param {Object} details - The item's details
+ * @param {Object} opts - As {@link alchemySourceUnitCost}, without `targetHrid`
+ * @returns {Object|null} `{netPerAction, netPerHour, spendPerAction, creditPerAction, actionsPerHour,
+ *   bulk, successRate, unpriced, partlyUnpriced, kept, ignored, lines}`, or null when it cannot run
+ */
+export function alchemyRunValue(result, details, opts) {
+    const run = valueRunOutputs(result, details, { ...opts, targetHrid: null });
+    if (!run) return null;
+    const { actionsPerHour, bulk, successRate } = run.basis;
+    const netPerAction = run.creditPerAction - run.spendPerAction;
+    return {
+        netPerAction,
+        netPerHour: netPerAction * actionsPerHour,
+        spendPerAction: run.spendPerAction,
+        creditPerAction: run.creditPerAction,
+        actionsPerHour,
+        bulk,
+        successRate,
+        unpriced: run.unpriced,
+        partlyUnpriced: run.partlyUnpriced,
+        kept: run.kept,
+        ignored: run.ignored,
+        lines: run.lines,
     };
 }

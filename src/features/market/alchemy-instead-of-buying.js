@@ -255,6 +255,57 @@ export function bonusRankCost(targetHrid, { sourceHrid, actionType }, { getItemD
 }
 
 /**
+ * Cost one source of a target on its best catalyst/tea setup: the setup with the lowest cost per
+ * target unit once its time is charged at the gold rate. The one costing both the tooltip's
+ * "Instead of buying" lines and the Best Items Lookup run.
+ * @param {string} targetHrid
+ * @param {{sourceHrid: string, actionType: string}} source
+ * @param {Object} deps - `getItemDetails`, `askOf` (the source's real buy price), `candidatesOf`, the
+ *   output pricing {@link alchemySourceUnitCost} reads (`priceOf`, `sellOf`, `isWanted`, `isIgnored`,
+ *   `containerValue`, `sellContainerValue`), `goldPerHour`, and optionally `inputPriceOf` to price the
+ *   source some other way than `askOf`
+ * @returns {{pick: Object, evaluation: Object, inputPrice: number, timeCostPerUnit: number,
+ *   effectiveCost: number}|null} Null when the source has no real price, no details or no setup that yields
+ */
+export function costSource(targetHrid, { sourceHrid, actionType }, deps) {
+    const { getItemDetails, askOf, candidatesOf } = deps;
+    const goldPerHour = Math.max(0, Number(deps.goldPerHour) || 0);
+    const inputPrice = typeof deps.inputPriceOf === 'function' ? deps.inputPriceOf(sourceHrid) : askOf(sourceHrid);
+    if (inputPrice === null || inputPrice === undefined) return null;
+    const details = getItemDetails(sourceHrid);
+    if (!details) return null;
+    const timeCost = (evaluation) => (evaluation.secondsPerUnit / 3600) * goldPerHour;
+    const pricing = {
+        priceOf: deps.priceOf ?? askOf,
+        containerValue: deps.containerValue,
+        isWanted: deps.isWanted,
+        sellOf: deps.sellOf,
+        sellContainerValue: deps.sellContainerValue,
+        isIgnored: deps.isIgnored,
+    };
+    const pick = bestSelfUseCandidate(
+        candidatesOf(actionType, sourceHrid),
+        (result) => {
+            const evaluation = alchemySourceUnitCost(result, details, {
+                ...pricing,
+                actionType,
+                targetHrid,
+                inputPrice,
+            });
+            if (!evaluation) return null;
+            return { ...evaluation, score: -(evaluation.costPerUnit + timeCost(evaluation)) };
+        },
+        'score',
+        // Missing credits make each cost an upper bound, so the lowest partial one is the pick
+        { rankPartial: true }
+    );
+    const evaluation = pick?.evaluation;
+    if (!evaluation) return null;
+    const timeCostPerUnit = timeCost(evaluation);
+    return { pick, evaluation, inputPrice, timeCostPerUnit, effectiveCost: evaluation.costPerUnit + timeCostPerUnit };
+}
+
+/**
  * Find the alchemy routes to one item that beat buying it.
  *
  * Pure apart from what `deps` reaches; every price and calculator result comes
@@ -284,7 +335,7 @@ export function bonusRankCost(targetHrid, { sourceHrid, actionType }, { getItemD
  *   output; false when nothing could be costed, there is no real ask, or there are no sources.
  */
 export function findAlchemyAlternatives(targetHrid, deps) {
-    const { sources, getItemDetails, askOf, sellOf, candidatesOf, isWanted, containerValue, sellContainerValue } = deps;
+    const { sources, askOf, sellOf, isWanted, containerValue, sellContainerValue } = deps;
     const goldPerHour = Math.max(0, Number(deps.goldPerHour) || 0);
     const limit = deps.limit ?? MAX_ALTERNATIVES;
     // The source list was cut to its best few, so a miss among them proves nothing
@@ -307,32 +358,10 @@ export function findAlchemyAlternatives(targetHrid, deps) {
     let costed = 0;
     let uncertain = false;
     for (const { sourceHrid, actionType } of sources || []) {
-        const inputPrice = askOf(sourceHrid);
-        if (inputPrice === null) continue;
-        const details = getItemDetails(sourceHrid);
-        if (!details) continue;
-        const timeCost = (evaluation) => (evaluation.secondsPerUnit / 3600) * goldPerHour;
-        const pick = bestSelfUseCandidate(
-            candidatesOf(actionType, sourceHrid),
-            (result) => {
-                const evaluation = alchemySourceUnitCost(result, details, {
-                    ...pricing,
-                    actionType,
-                    targetHrid,
-                    inputPrice,
-                });
-                if (!evaluation) return null;
-                return { ...evaluation, score: -(evaluation.costPerUnit + timeCost(evaluation)) };
-            },
-            'score',
-            // Missing credits make each cost an upper bound, so the lowest partial one is the pick
-            { rankPartial: true }
-        );
-        const evaluation = pick?.evaluation;
-        if (!evaluation) continue;
+        const sourceCost = costSource(targetHrid, { sourceHrid, actionType }, { ...deps, ...pricing, goldPerHour });
+        if (!sourceCost) continue;
+        const { pick, evaluation, timeCostPerUnit, effectiveCost } = sourceCost;
         costed += 1;
-        const timeCostPerUnit = timeCost(evaluation);
-        const effectiveCost = evaluation.costPerUnit + timeCostPerUnit;
         const saving = targetAsk - effectiveCost;
         if (!(saving > 0)) {
             // An output left unpriced makes the cost an upper bound, so a miss on it proves nothing
