@@ -349,3 +349,32 @@ describe('a claim re-made on a released owner', () => {
         }
     });
 });
+
+describe('a claim that outlived its tombstone, then lost to the owner cap', () => {
+    test('the tombstone is kept, so a third device’s stale copy stays released', () => {
+        const { merge, foldPull } = mergeForKey('settings', KEY);
+        // 200 claims newer than everything else here, and the release of goal:x
+        const phone = Object.fromEntries(
+            Array.from({ length: CAP }, (_, i) => [
+                id('goal', i),
+                { label: 'Plan', updatedAt: T0 + 10_000 + i, lines: line() },
+            ])
+        );
+        phone[RELEASED_KEY] = { 'goal:x': T0 + 1000 };
+        // A re-claim of goal:x after that release, older than every phone claim, so the cap evicts it
+        const desktop = { 'goal:x': { label: 'Plan', updatedAt: T0 + 2000, lines: line() } };
+        // A third device still holding the copy that was released
+        const tablet = { 'goal:x': { label: 'Plan', updatedAt: T0, lines: line() } };
+
+        for (const folded of [
+            merge(clone(phone), clone(desktop)),
+            merge(clone(desktop), clone(phone)),
+            foldPull(clone(phone), clone(desktop), {}),
+        ]) {
+            expect(folded['goal:x']).toBeUndefined();
+            expect(folded[RELEASED_KEY]).toEqual({ 'goal:x': T0 + 1000 });
+            expect(merge(clone(folded), clone(tablet))['goal:x']).toBeUndefined();
+            expect(foldPull(clone(folded), clone(tablet), {})['goal:x']).toBeUndefined();
+        }
+    });
+});

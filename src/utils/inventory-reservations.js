@@ -238,8 +238,8 @@ export function mergeReservations(local, incoming) {
  * age theirs), else that same union, and it loses the tombstone of any owner whose claim survived the
  * fold: that claim was made after the release, and `reserve()` drops the tombstone of an owner it
  * claims for again. Keeping it here handed this device's own gist copy back with a tombstone the
- * device had dropped, an echo on every reopened crafting-plan panel. Then the caps, in the order the
- * writers apply them.
+ * device had dropped, an echo on every reopened crafting-plan panel. The owner cap runs first, so a
+ * claim it evicts keeps its tombstone; then the tombstone cap.
  *
  * @param {*} local - This device's ledger
  * @param {*} incoming - The other side's ledger
@@ -269,14 +269,16 @@ function foldLedgers(local, incoming, written) {
         const keepMine = held && Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
         if (!keepMine) out[owner] = reservation;
     }
-    // A claim still standing here was made after its owner's release (an older one was suppressed above)
-    for (const owner of Object.keys(kept)) {
-        if (owner in out) delete kept[owner];
-    }
     // The caps every writer here applies, so the fold keeps what each device kept: without them a gist
     // copy uploaded before an eviction folded the evicted entry back, and a pull of this device's own
     // copy differed from it. Every tombstone above has already suppressed; only what is written is capped.
     capOwners(out);
+    // A claim still standing here was made after its owner's release (an older one was suppressed above),
+    // so its tombstone has nothing left to decide. Only after the owner cap: a claim the cap evicted takes
+    // nothing with it, and its tombstone stays to keep a third device's released copy from coming back
+    for (const owner of Object.keys(kept)) {
+        if (owner in out) delete kept[owner];
+    }
     capTombstones(kept);
     if (Object.keys(kept).length) out[RELEASED_KEY] = kept;
     return out;
