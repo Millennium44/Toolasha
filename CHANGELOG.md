@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Reroll walk picks up where the board left off and claims Purple's Gift
+
+A finished walk now shows its next step on its own when you come back to new tasks, an unread notice or a reward, instead of a Walk again press that only looked. It also offers Purple's Gift as a step once the gift can be claimed.
+
 ### Scroll Planner remembers "hours" and "top up"
 
 The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.
