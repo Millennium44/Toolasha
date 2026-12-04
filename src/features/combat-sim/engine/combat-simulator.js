@@ -2064,11 +2064,14 @@ class CombatSimulator {
     }
 
     /**
-     * Start charging a charged ability (Dragonbreath, 2026-12-04 patch; new rules only). The mana is paid now
-     * (measured: the wire's cast start carries the spend) and the cast lands when `event` fires, as a prepaid
-     * cast. A stun or silence on the caster before then removes the event the way it cancels any cast: the mana
-     * stays spent and the ability's cooldown is not started, so it is ready again once the caster is free. That is
-     * the engine's existing rule for a cancelled cast; what the game does with the cooldown is not known.
+     * Start charging a charged ability (Dragonbreath, 2026-12-04 patch; new rules only). Its cooldown starts now
+     * and the cast lands when `event` fires, as a prepaid cast. A stun or silence on the caster before then removes
+     * the event the way it cancels any cast: the breath is lost and its cooldown keeps running from this start, so
+     * there is no instant re-charge. Both measured by a sim author over ~4 h and 396 breath hits on the test server.
+     *
+     * The mana is paid now too (our wire reading: the cast start carries the spend). UNSETTLED: that same report
+     * says an interrupted breath spends no mana. A dragon's mana rarely binds, so this is left until a live stun
+     * test decides it.
      *
      * @private
      * @param {Object} source - The caster
@@ -2076,6 +2079,7 @@ class CombatSimulator {
      * @param {Object} event - Its AbilityCastEndEvent, about to be queued
      */
     _beginCharge(source, ability, event) {
+        ability.lastUsed = this.simulationTime;
         this._payAbilityMana(source, ability);
         event.prepaid = true;
         source.chargingCast = event;
@@ -2116,9 +2120,9 @@ class CombatSimulator {
                 return false;
             }
             this._payAbilityMana(source, ability);
+            ability.lastUsed = this.simulationTime;
         }
-
-        ability.lastUsed = this.simulationTime;
+        // A prepaid (charged) cast keeps the lastUsed its charge's start set: the cooldown runs from the start
 
         if (this.zone?.isDungeon && source.isPlayer) {
             // First living enemy is what a single-target effect will pick;

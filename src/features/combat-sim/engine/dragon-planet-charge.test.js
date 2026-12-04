@@ -111,7 +111,7 @@ describe('a charge that lands', () => {
         runUntil(sim, { event });
         expect(dragon.isCharging()).toBe(false);
         expect(dragon.combatDetails.currentManapoints).toBeGreaterThanOrEqual(mana - 100); // not paid twice
-        expect(dragon.abilities[0].lastUsed).toBe(event.time); // the cooldown runs from the landing
+        expect(dragon.abilities[0].lastUsed).toBe(0); // the cooldown runs from the charge's start (measured)
         expect(breathAttacks(sim, dragon)).toBe(1);
         // The tanks carry retaliation, but nothing answers a breath: no retaliation row, not even a miss
         const struck = sim.simResult.attacks.tank?.[DRAGON] || sim.simResult.attacks.second?.[DRAGON] || {};
@@ -130,7 +130,7 @@ describe('a charge that lands', () => {
 });
 
 describe('a charge interrupted', () => {
-    test('a stun at 4.9 s, before the 5 s charge lands (cast speed 0): no breath, mana spent, ready again', () => {
+    test('a stun at 4.9 s, before the 5 s charge lands (cast speed 0): the breath is lost, its cooldown runs on', () => {
         const { sim, dragons, players } = setup();
         const [dragon] = dragons;
         dragon.combatDetails.combatStats.castSpeed = 0;
@@ -145,10 +145,16 @@ describe('a charge interrupted', () => {
         expect(dragon.isCharging()).toBe(false);
         expect(castEvent(sim, dragon)).toBeNull();
         expect(dragon.combatDetails.currentManapoints).toBeLessThanOrEqual(mana - 100);
-        // The engine's rule for a cancelled cast: the cooldown never started
-        expect(dragon.abilities[0].lastUsed).toBe(Number.MIN_SAFE_INTEGER);
+        // Measured (a sim author, 396 breaths): the cooldown started with the charge and is not given back
+        expect(dragon.abilities[0].lastUsed).toBe(0);
         runUntil(sim, { time: 7 * ONE_SECOND });
         expect(breathAttacks(sim, dragon)).toBe(0);
+        // No re-charge once the stun ends: the next charge waits out the 20 s from the interrupted one's start
+        runUntil(sim, { time: 20 * ONE_SECOND - 1 });
+        expect(dragon.isCharging()).toBe(false);
+        expect(dragon.abilities[0].lastUsed).toBe(0);
+        runUntil(sim, { time: 30 * ONE_SECOND });
+        expect(dragon.abilities[0].lastUsed).toBeGreaterThanOrEqual(20 * ONE_SECOND);
     });
 
     test('a silence interrupts it too, and the caster goes back to attacking', () => {

@@ -234,6 +234,42 @@ describe('Dragonbreath', () => {
         player.updateCombatDetails();
         expect(CombatUtilities.overallResistance(player)).toBe(or);
     });
+
+    test("Weaken (a bulwark's) cuts the dragon's other attacks but not its breath (measured live)", () => {
+        install({ rules: true });
+        const breathTaken = (weakenStacks) => {
+            const dragon = monster(DRAGON);
+            const target = readyTank();
+            target.combatDetails.maxHitpoints = 1e9;
+            target.combatDetails.currentHitpoints = 1e9;
+            target.combatDetails.combatStats.weaken = 0.05;
+            const sim = simWith([target], [dragon]);
+            const fireball = new Ability('/abilities/fireball', 20);
+            const smashBefore = dragon.combatDetails.smashMaxDamage;
+            // The engine's own weaken path: each of the dragon's ability hits on the bulwark adds a stack
+            for (let i = 0; i < weakenStacks; i++) {
+                rolls.queue = [];
+                sim.processAbilityDamageEffect(dragon, fireball, fireball.abilityEffects[0]);
+            }
+            const weakened = dragon.combatBuffs['/buff_uniques/weaken'];
+            setTotals(target, 263);
+            const hpBefore = target.combatDetails.currentHitpoints;
+            rolls.queue = [0, 1 - 1e-12];
+            const breath = new Ability('/abilities/dragonbreath', 1);
+            CombatUtilities.processAttack(dragon, target, breath.abilityEffects[0]);
+            return {
+                taken: hpBefore - target.combatDetails.currentHitpoints,
+                weakened,
+                smashRatio: dragon.combatDetails.smashMaxDamage / smashBefore,
+            };
+        };
+        const plain = breathTaken(0);
+        const weakened = breathTaken(3);
+        expect(weakened.weakened.ratioBoost).toBeLessThan(0);
+        expect(weakened.smashRatio).toBeLessThan(1); // the auto attack is weakened
+        expect(plain.taken).toBe(309);
+        expect(weakened.taken).toBe(plain.taken); // the breath is not
+    });
 });
 
 describe('Provoke expose', () => {
