@@ -9277,6 +9277,9 @@ export function heldCopyUses(result) {
             const copies = copiesForPricing(credit.hrid, { isSelf: true })
                 .filter((copy) => copy.level === level)
                 .reduce((sum, copy) => sum + (copy.weight || 1), 0);
+            // A mirror chain that may skip a step (Blessed Tea) spends part of this copy and sells the rest: one
+            // copy, two shares of it, so the spent use already stands for the sale
+            if (uses.some((use) => use.spent && use.key === `${credit.hrid}@${level}`)) continue;
             uses.push({
                 key: `${credit.hrid}@${level}`,
                 mode: 'consumes',

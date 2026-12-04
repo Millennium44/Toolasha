@@ -13686,6 +13686,21 @@ describe('a refine of the only plain copy another row wears for free', () => {
             expect(clash?.key).toBe(`${LEGS}@7`);
         });
 
+        test('one row spending and selling shares of the same copy is one outcome, not two copies', async () => {
+            const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+            held.items = [copy(7, '/item_locations/legs')];
+            // A Blessed Tea skip: the worn +7 is spent when the step runs and the rest of it is sold
+            const row = mirrorRefine([7], [7]);
+            row.candidate = { isSelf: true };
+            row.costDetail.credits = [{ hrid: LEGS, enhancementLevel: 7, price: 500 }];
+            const uses = heldCopyUses(row);
+            expect(uses.some((use) => use.spent)).toBe(true);
+            expect(uses).toHaveLength(1);
+            expect(copyLedgerClash(uses)).toBeNull();
+            // Another row taking the only copy still clashes
+            expect(copyLedgerClash([...uses, ...heldCopyUses(mirrorRefine([7]))])).not.toBeNull();
+        });
+
         test('a plain refine of the only +7 clashes with a mirror refine spending it', async () => {
             const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
             held.items = [copy(7)];
