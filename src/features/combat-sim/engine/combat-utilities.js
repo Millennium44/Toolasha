@@ -106,12 +106,13 @@ class CombatUtilities {
      * @returns {number}
      */
     static reflectRoll(min, max, reflect) {
+        // Amplify scales both ends of the roll, as an ordinary attack's damage multiplier does
         let boostedMax = max * (1 + reflect.amplify);
         if (reflect.crit) {
             boostedMax *= 1 + reflect.critDamage;
             return CombatUtilities.randomInt(boostedMax, boostedMax);
         }
-        return CombatUtilities.randomInt(min, boostedMax);
+        return CombatUtilities.randomInt(min * (1 + reflect.amplify), boostedMax);
     }
 
     /**

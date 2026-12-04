@@ -331,6 +331,17 @@ describe('thorns and retaliation (stated, not measured)', () => {
         expect(retaliationCall[1]).toBeCloseTo(retaliationMax, 9);
     });
 
+    test('a non-crit reflected roll scales both ends by Amplify', () => {
+        const spy = vi.spyOn(CombatUtilities, 'randomInt').mockImplementation((a) => a);
+        try {
+            const roll = CombatUtilities.reflectRoll(100, 200, { crit: false, amplify: 0.5, critDamage: 0.5 });
+            expect(spy).toHaveBeenCalledWith(150, 300);
+            expect(roll).toBe(150);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
     test('flag off: no crit roll, no Amplify', () => {
         const { owner, spy } = exchange(false);
         const stats = owner.combatDetails.combatStats;
