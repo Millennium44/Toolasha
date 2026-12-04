@@ -3338,6 +3338,18 @@ describe('the panel, end to end', () => {
             expect(isLiveSafeKey('guildHistory', 'guildTrials_char_7')).toBe(true);
         });
 
+        test('a pull carrying another device’s clear drops the pre-clear samples held in memory, not the later ones', async () => {
+            const clearedAt = now - 15_000;
+            guildTrials.record = storedRecord([now - 20_000, now - 5_000]);
+            game.store[KEY] = { weekStart: null, tiles: {}, history: [], trialResults: [], clearedAt };
+            announceSyncPullApplied({ guildHistory: [KEY] });
+            await vi.advanceTimersByTimeAsync(10);
+
+            expect(memoryTimes()).toEqual([now - 5_000]);
+            // The cutoff belongs to the stored key and is not copied onto memory
+            expect(guildTrials.record).not.toHaveProperty('clearedAt');
+        });
+
         test('a sync pull that wrote the record folds it into the one in hand, and the next save keeps both', async () => {
             guildTrials.record = storedRecord([now - 10_000]);
             // What the pull wrote: another device's sample this tab never saw
@@ -10869,5 +10881,27 @@ describe('a finished test-server cycle is archived when the game posts the next 
         const held = guildTrials.record;
         expect(guildTrials._archiveFinishedCycle(STATUS, saturdayCards(), NOW)).toBe(false);
         expect(guildTrials.record).toBe(held);
+    });
+});
+
+describe('a clear of the stored trial records', () => {
+    const tiled = (stamp) => ({
+        ...emptyRecord(trialWeekStart(Date.now()), { guildName: 'Milky Way' }),
+        tiles: { 'skilling::milking': { name: 'Milking', kind: 'skilling', samples: [{ t: 1, readings: [] }] } },
+        ...stamp,
+    });
+
+    test('resetAfterClear empties the record in hand so it cannot be archived back', () => {
+        guildTrials.record = tiled({});
+        guildTrials.resetAfterClear();
+        expect(guildTrials.record.tiles).toEqual({});
+        expect(guildTrials.record.weekStart).toBe(trialWeekStart(Date.now()));
+    });
+
+    test('a stamp on the record in hand does not cut the record adopted from another key', () => {
+        guildTrials.record = tiled({ clearedAt: Date.now() + 1000 });
+        guildTrials._adoptStored(tiled({}));
+        expect(Object.keys(guildTrials.record.tiles)).toEqual(['skilling::milking']);
+        expect(guildTrials.record).not.toHaveProperty('clearedAt');
     });
 });

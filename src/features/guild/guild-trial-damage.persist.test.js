@@ -54,6 +54,8 @@ vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback) },
 }));
 vi.mock('./guild-trials-store.js', () => ({
+    applyTrialClear: (record) => record,
+    loadTrialClearedAt: async () => 0,
     archiveEarlierCycles: (record) => record,
     archiveFinishedCycle: (record) => record,
     loadTrialRoster: async () => game.storedRoster,

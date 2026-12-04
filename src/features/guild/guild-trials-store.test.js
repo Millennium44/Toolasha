@@ -89,6 +89,7 @@ const {
     mergeTrialRecords,
     archiveCycle,
     clearTrialStorage,
+    CLEAR_MARGIN_MS,
     MAX_ARCHIVED_CYCLES,
     isJunkTile,
     purgeJunkTiles,
@@ -844,6 +845,242 @@ describe('provenance, and healing what is already stored', () => {
         ]);
         // Months of guild XP, nothing to do with trials
         expect(game.store['guildXP_Milky Way']).toBeTruthy();
+    });
+});
+
+describe('a clear survives a sync pull', () => {
+    const KEY = 'guildTrials_Milky Way';
+    const CLEAR_NOW = thisWeek + 1_000_000;
+    const CLEAR_AT = CLEAR_NOW - 5 * 60_000;
+    const sample = (t) => ({ t, readings: [{ current: t % 1000, max: 4000 }] });
+    const record = (times, guildName = 'Milky Way', extra = {}) => ({
+        weekStart: thisWeek,
+        guildName,
+        tiles: {
+            'skilling::milking': { name: 'Milking', kind: 'skilling', tier: 2, samples: times.map(sample), tiers: [] },
+        },
+        history: [],
+        trialResults: [],
+        ...extra,
+    });
+    const timesIn = (stored) => (stored?.tiles?.['skilling::milking']?.samples || []).map((s) => s.t);
+
+    test('the cleared key is stamped, not deleted, and the stub loads as an empty week', async () => {
+        game.store[KEY] = record([thisWeek + 1, thisWeek + 2]);
+        await clearTrialStorage(CLEAR_NOW);
+
+        expect(game.store[KEY]).toMatchObject({ clearedAt: CLEAR_AT, tiles: {}, guildName: 'Milky Way' });
+        expect(await loadTrialRecord('Milky Way', now)).toMatchObject({ weekStart: thisWeek, tiles: {} });
+    });
+
+    test('a pull of the pre-clear copy leaves the cleared data gone', async () => {
+        const preClear = record([thisWeek + 1, thisWeek + 2], 'Milky Way', {
+            history: [{ archivedAt: thisWeek - 5, reason: 'x', weekStart: thisWeek - 1, tiles: {} }],
+        });
+        game.store[KEY] = preClear;
+        await clearTrialStorage(CLEAR_NOW);
+
+        const pulled = mergeTrialRecords(game.store[KEY], structuredClone(preClear));
+
+        expect(pulled.tiles).toEqual({});
+        expect(pulled.history).toEqual([]);
+        expect(pulled.clearedAt).toBe(CLEAR_AT);
+    });
+
+    test('a device that never saw the clear learns it from the folded record', async () => {
+        game.store[KEY] = record([thisWeek + 1, thisWeek + 2]);
+        await clearTrialStorage(CLEAR_NOW);
+        const stamped = game.store[KEY];
+
+        const other = mergeTrialRecords(record([thisWeek + 1, thisWeek + 2]), stamped);
+
+        expect(other.tiles).toEqual({});
+        expect(other.clearedAt).toBe(CLEAR_AT);
+    });
+
+    test('samples recorded after the clear survive the fold, older ones in the same tile do not', async () => {
+        const after = CLEAR_AT + 5_000;
+        game.store[KEY] = record([thisWeek + 1]);
+        await clearTrialStorage(CLEAR_NOW);
+
+        const pulled = mergeTrialRecords(game.store[KEY], record([thisWeek + 1, after]));
+
+        expect(timesIn(pulled)).toEqual([after]);
+    });
+
+    test('a save from a tab still holding pre-clear samples does not write them back', async () => {
+        const after = CLEAR_AT + 5_000;
+        game.store[KEY] = record([thisWeek + 1, thisWeek + 2]);
+        await clearTrialStorage(CLEAR_NOW);
+
+        expect(await saveTrialRecord('Milky Way', record([thisWeek + 1, thisWeek + 2, after]))).toBe(true);
+
+        expect(timesIn(game.store[KEY])).toEqual([after]);
+        expect(game.store[KEY].clearedAt).toBe(CLEAR_AT);
+    });
+
+    test('an as-is write keeps the stored clear epoch', async () => {
+        game.store[KEY] = record([thisWeek + 1]);
+        await clearTrialStorage(CLEAR_NOW);
+
+        expect(await saveTrialRecord('Milky Way', record([CLEAR_AT + 1]), null, { overwrite: true })).toBe(true);
+
+        expect(game.store[KEY].clearedAt).toBe(CLEAR_AT);
+        expect(timesIn(game.store[KEY])).toEqual([CLEAR_AT + 1]);
+    });
+
+    test('memory read from a stamped character key does not cut a never-cleared guild key', async () => {
+        const CHAR = 'guildTrials_char_30404';
+        const after = CLEAR_AT + 5_000;
+        // The character's key was cleared, then recorded into again
+        game.store[CHAR] = record([after], null, { clearedAt: CLEAR_AT });
+        // The guild's own key never was
+        game.store[KEY] = record([thisWeek + 1, thisWeek + 2]);
+
+        const memory = await loadTrialRecord(null, now, 30404);
+        expect(timesIn(memory)).toEqual([after]);
+        // Whatever stamp memory carries, even one put on it by hand, is not the guild key's
+        expect(await saveTrialRecord('Milky Way', { ...memory, clearedAt: CLEAR_AT })).toBe(true);
+
+        expect(timesIn(game.store[KEY])).toEqual([thisWeek + 1, thisWeek + 2, after]);
+        expect(game.store[KEY]).not.toHaveProperty('clearedAt');
+    });
+
+    test('the epoch is set back by the clock margin', async () => {
+        game.store[KEY] = record([thisWeek + 1]);
+        await clearTrialStorage(CLEAR_NOW);
+
+        expect(game.store[KEY].clearedAt).toBe(CLEAR_NOW - CLEAR_MARGIN_MS);
+        // Recorded a minute before the clear by a clock a little behind: kept
+        expect(timesIn(mergeTrialRecords(game.store[KEY], record([CLEAR_NOW - 60_000])))).toEqual([CLEAR_NOW - 60_000]);
+    });
+
+    test('an archive made after the clear from pre-clear tiles is dropped, its newer tiles kept', () => {
+        const stub = { ...record([]), tiles: {}, weekStart: null, clearedAt: CLEAR_AT };
+        const tile = (times, name) => ({ name, kind: 'skilling', tier: 1, samples: times.map(sample), tiers: [] });
+        const archive = (tiles) => ({ archivedAt: CLEAR_NOW + 60_000, reason: 'x', weekStart: thisWeek, tiles });
+        const stale = record([], 'Milky Way', {
+            history: [archive({ 'skilling::a': tile([thisWeek + 1], 'A') })],
+        });
+        expect(mergeTrialRecords(stub, stale).history).toEqual([]);
+
+        const mixed = record([], 'Milky Way', {
+            history: [archive({ 'skilling::a': tile([thisWeek + 1], 'A'), 'skilling::b': tile([CLEAR_AT + 9], 'B') })],
+        });
+        const kept = mergeTrialRecords(stub, mixed).history;
+        expect(kept).toHaveLength(1);
+        expect(Object.keys(kept[0].tiles)).toEqual(['skilling::b']);
+    });
+
+    test('results of a cleared trial archived after the clear are dropped, a newer one is kept', () => {
+        const stub = { ...record([]), tiles: {}, weekStart: null, clearedAt: CLEAR_AT };
+        const result = (trial, serverTierAt) => ({
+            weekStart: thisWeek,
+            cycleFrom: null,
+            archivedAt: CLEAR_NOW + 60_000,
+            trial,
+            kind: 'skilling',
+            name: trial,
+            cardTier: 3,
+            serverTier: 3,
+            serverTierAt,
+        });
+        const stale = record([], 'Milky Way', {
+            trialResults: [result('alchemy', thisWeek + 5), result('brewing', CLEAR_AT + 5)],
+        });
+
+        const kept = mergeTrialRecords(stub, stale).trialResults.map((r) => r.trial);
+
+        expect(kept).toEqual(['brewing']);
+    });
+
+    test('an archive filed before the clear that gained a later statement survives, with its result', () => {
+        const stub = { ...record([]), tiles: {}, weekStart: null, clearedAt: CLEAR_AT };
+        const laterAt = CLEAR_AT + 30_000;
+        const cycle = {
+            archivedAt: CLEAR_AT - 60_000,
+            reason: 'x',
+            weekStart: thisWeek,
+            tiles: {
+                'skilling::a': {
+                    name: 'A',
+                    kind: 'skilling',
+                    tier: 1,
+                    samples: [sample(thisWeek + 1)],
+                    serverTierAt: laterAt,
+                },
+            },
+        };
+        const result = {
+            weekStart: thisWeek,
+            cycleFrom: null,
+            archivedAt: CLEAR_AT - 60_000,
+            trial: 'alchemy',
+            kind: 'skilling',
+            name: 'Alchemy',
+            cardTier: 3,
+            serverTier: 3,
+            serverTierAt: laterAt,
+        };
+        const folded = mergeTrialRecords(stub, record([], 'Milky Way', { history: [cycle], trialResults: [result] }));
+
+        expect(folded.history).toHaveLength(1);
+        expect(folded.history[0].tiles['skilling::a'].samples).toEqual([]);
+        expect(folded.history[0].tiles['skilling::a'].serverTierAt).toBe(laterAt);
+        expect(folded.trialResults.map((r) => r.trial)).toContain('alchemy');
+    });
+
+    test('a stub stays cleared across a week roll', async () => {
+        game.store[KEY] = record([thisWeek + 1]);
+        await clearTrialStorage(CLEAR_NOW);
+        const nextWeek = now + 7 * 24 * 3600_000;
+
+        const loaded = await loadTrialRecord('Milky Way', nextWeek);
+        expect(loaded.tiles).toEqual({});
+        expect(await saveTrialRecord('Milky Way', loaded)).toBe(true);
+        expect(game.store[KEY].clearedAt).toBe(CLEAR_AT);
+        expect(game.store[KEY].tiles).toEqual({});
+    });
+
+    test('a load applies the stored stamp, so a record written after the clear shows no cleared tiles', async () => {
+        game.store[KEY] = record([thisWeek + 1, CLEAR_AT + 7], 'Milky Way', { clearedAt: CLEAR_AT });
+
+        const loaded = await loadTrialRecord('Milky Way', now);
+
+        expect(timesIn(loaded)).toEqual([CLEAR_AT + 7]);
+        // The stub itself loads as an empty week
+        game.store[KEY] = { weekStart: null, tiles: {}, clearedAt: CLEAR_AT, guildName: 'Milky Way' };
+        expect(await loadTrialRecord('Milky Way', now)).toMatchObject({ weekStart: thisWeek, tiles: {} });
+    });
+
+    test('an as-is write does not overwrite a stamp that lands between its probe and its set', async () => {
+        game.store[KEY] = record([thisWeek + 1]);
+        const memory = record([thisWeek + 1, CLEAR_AT + 7]);
+        // A pull stores a stamped copy after the write has probed storage
+        game.beforeSet = () => {
+            game.store[KEY] = { weekStart: null, tiles: {}, clearedAt: CLEAR_AT, guildName: 'Milky Way' };
+        };
+
+        expect(await saveTrialRecord('Milky Way', memory, null, { overwrite: true })).toBe(true);
+
+        expect(game.store[KEY].clearedAt).toBe(CLEAR_AT);
+        expect(timesIn(game.store[KEY])).toEqual([CLEAR_AT + 7]);
+    });
+
+    test('an as-is write leaves out what the stored stamp clears', async () => {
+        game.store[KEY] = { weekStart: null, tiles: {}, clearedAt: CLEAR_AT, guildName: 'Milky Way' };
+
+        const memory = record([thisWeek + 1, CLEAR_AT + 7]);
+        expect(await saveTrialRecord('Milky Way', memory, null, { overwrite: true })).toBe(true);
+
+        expect(timesIn(game.store[KEY])).toEqual([CLEAR_AT + 7]);
+    });
+
+    test('a record no clear has touched folds as it did, with no epoch added', () => {
+        const folded = mergeTrialRecords(record([1, 2]), record([2, 3]));
+
+        expect(timesIn(folded)).toEqual([1, 2, 3]);
+        expect(folded).not.toHaveProperty('clearedAt');
     });
 });
 

@@ -199,6 +199,8 @@ import {
     emptyRecord,
     guildTrialsStorageKey,
     loadTrialRecord,
+    loadTrialClearedAt,
+    applyTrialClear,
     loadWorkBases,
     mergeTrialRecords,
     purgeLegacyTrialRecord,
@@ -3565,6 +3567,18 @@ class GuildTrials {
             }
             // An unreadable copy keeps what is held; the next save re-reads it anyway
             if (stored === null) return;
+            // Another device's clear arrives as a stamp on the stored key: what memory holds from before it goes
+            // too, or the union below would bring it back. The stamp itself is never put on memory
+            const clearedAt = await loadTrialClearedAt(guildName, characterId);
+            if (
+                this._lifetime !== lifetime ||
+                this.guildName !== guildName ||
+                this.characterId !== characterId ||
+                !this.record
+            ) {
+                return;
+            }
+            if (clearedAt > 0) this.record = applyTrialClear(this.record, clearedAt);
             this._adoptStored(stored);
             const root = findTrialsRoot();
             if (root?.isConnected) this._render(root);
@@ -3586,7 +3600,24 @@ class GuildTrials {
             return;
         }
         this.recordUnread = false;
-        this.record = this._scrubRecord(mergeTrialRecords(stored, this.record));
+        // The record in hand may have been read from another key (the character's, before the guild's name was
+        // known): a clear it carries is that key's, and must not cut this guild's data
+        const held = this.record ? { ...this.record } : this.record;
+        if (held) delete held.clearedAt;
+        this.record = this._scrubRecord(mergeTrialRecords(stored, held));
+    }
+
+    /**
+     * Forget the record in hand after the player cleared the stored ones.
+     *
+     * Without it the next archive or save would put the pre-clear tiles back, stamped after the clear. The stored
+     * stub is left as it is; the next save folds under it.
+     * @returns {void}
+     */
+    resetAfterClear() {
+        if (!this.record) return;
+        this.record = emptyRecord(trialWeekStart(Date.now()), { guildId: this._guildId() });
+        this.recordUnread = false;
     }
 
     /**

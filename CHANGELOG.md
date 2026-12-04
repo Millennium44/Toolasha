@@ -30,6 +30,10 @@ A sync pull that combined your guild trial record (another tab or device sampled
 
 The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.
 
+### Clearing guild trial data now sticks across devices
+
+The guild trials clear command used to be undone by the next sync pull, and other devices never learned of it. A clear now travels with sync and stays cleared everywhere; trial data recorded after the clear is kept.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills
