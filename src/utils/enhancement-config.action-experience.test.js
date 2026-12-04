@@ -19,7 +19,8 @@ vi.mock('../core/config.js', () => ({
         isFeatureEnabled: () => false,
     },
 }));
-vi.mock('./bundle-bridge.js', () => ({
+vi.mock('./bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
