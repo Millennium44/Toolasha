@@ -449,6 +449,8 @@ class TaskRerollWalk {
          * the moment a reroll (or anything else) moves them.
          */
         this.chooserQuotes = new Map();
+        /** Quotes an automatic restart hands its new walk (see `_rearmIfWork`) */
+        this.carryQuotes = null;
         /** The game button a manual step is asking the player to press */
         this.highlightedButton = null;
         /**
@@ -1582,7 +1584,11 @@ class TaskRerollWalk {
         this.paidFor = null;
         this.paidWaits = 0;
         this.pendingBill = null;
-        this.chooserQuotes.clear();
+        // An automatic restart keeps what choosers quoted (see `_rearmIfWork`); a pressed one starts clean
+        const carried = this.carryQuotes;
+        this.carryQuotes = null;
+        if (carried) this.chooserQuotes = carried;
+        else this.chooserQuotes.clear();
         this.manualFor.clear();
         this.readPresses = 0;
         this.awaitingReadSort = false;
@@ -1653,7 +1659,17 @@ class TaskRerollWalk {
     _boardSignature() {
         const cards = this._cards().map((card) => `${cardTaskKey(card)}${this._claimButton(card) ? '!' : ''}`);
         const gift = this._giftCard();
+        // The rules too: a raised cap, a task taken off the protected list or a changed walk setting can turn
+        // a finished board into one with work, with nothing on the board moving
+        const cap = this._liveCapBlock();
+        const rules = [
+            cap.enabled ? `${cap.coin}/${cap.cowbell}` : 'off',
+            [...(this._liveProtectedHrids() || [])].sort().join(','),
+            config.getSetting('tasks_rerollWalkCurrency'),
+            config.getSetting('tasks_rerollWalkTrashAtLimit') ? 'trash' : 'keep',
+        ].join(';');
         return [
+            rules,
             this._readButton() ? 'read' : '',
             gift ? `${this._giftPoints(gift)}${this._giftButton(gift) ? '!' : ''}` : '',
             ...cards,
@@ -1709,7 +1725,9 @@ class TaskRerollWalk {
                 message: '',
                 tally: { claimed: 0, gifts: 0, kept: 0, rerolled: 0, trashed: 0, goldSpent: 0, cowbellsSpent: 0 },
                 manualFor: new Set(),
-                chooserQuotes: new Map(),
+                // The prices choosers have already quoted still hold (keyed by the task and its reroll counts):
+                // forgetting them made a card the walk retired as over the cap look like work again
+                chooserQuotes: new Map(saved.chooserQuotes),
             });
             return Boolean(this._plan());
         } catch (error) {
@@ -1735,6 +1753,7 @@ class TaskRerollWalk {
         if (signature === this.rearmSignature) return false;
         this.rearmSignature = signature;
         if (!this._boardHasWork()) return false;
+        this.carryQuotes = new Map(this.chooserQuotes);
         this.start().catch((error) => console.error('[TaskRerollWalk] Starting the walk failed:', error));
         return true;
     }
@@ -1768,6 +1787,7 @@ class TaskRerollWalk {
         this.claimWaits = 0;
         this.pendingGift = null;
         this.giftWaits = 0;
+        this.carryQuotes = null;
         this.awaitingReadSort = false;
         this.timerRegistry.clearAll();
         this.sortTimerRegistry.clearAll();

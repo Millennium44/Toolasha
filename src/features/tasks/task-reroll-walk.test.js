@@ -3387,4 +3387,45 @@ describe("a finished walk re-arms itself, and Purple's Gift is claimed as a step
         expect(clicks).toEqual(['Fishing - Shrimp:Claim Reward']);
         expect(gift.onClick).not.toHaveBeenCalled();
     });
+
+    test('taking a task off the protected list wakes a finished walk with nothing on the board moving', async () => {
+        await finished();
+        mutate();
+        await flush();
+        expect(chipText()).toBe('↻ Walk again');
+
+        // The shield popup unprotects the task: the board is the same, the rules are not
+        walk.protectedHrids = new Set();
+        mutate();
+        await flush();
+
+        expect(walk.state).toBe('ready');
+        expect(chipText()).toContain('#1');
+        expect(clicks).toEqual([]);
+    });
+
+    test('a card the walk retired over the cap is not offered again when it re-arms', async () => {
+        settings.values.tasks_rerollWalkTrashAtLimit = false;
+        taskRerollProtection.protection.isInitialized = true;
+        taskRerollProtection.protection.coinThreshold = 20000;
+        taskRerollProtection.protection.cowbellThreshold = 1;
+        walk.protectedHrids = new Set();
+        // The ladder predicts 10K for a never-rerolled task; its open chooser quoted 40K, over the cap
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', 'Pay 40,000'], quest: quest(MILKING) }]);
+        await walk.start();
+        expect(chipText()).toContain('Close the menu on #1');
+        walk.advance();
+        setButtons(list, 1, AT_REST);
+        vi.advanceTimersByTime(500);
+        await flush();
+        expect(chipText()).toBe('↻ Walk again');
+
+        // Something unrelated on the board moves: the quote still keeps #1 retired
+        addGift(16, false);
+        mutate();
+        await flush();
+
+        expect(chipText()).toBe('↻ Walk again');
+        expect(walk.state).toBe('done');
+    });
 });
