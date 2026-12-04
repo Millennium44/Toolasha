@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A sync dialog left open no longer stops sync in other tabs
+
+A conflict or confirm dialog left unanswered held every tab's sync, so nothing reached GitHub until it was answered. Other tabs now keep syncing while it waits; an answer given after one of them synced asks you to press again. The conflict dialog also says when GitHub holds another device's changes rather than calling its copy newer.
+
 ### Scroll Planner remembers "hours" and "top up"
 
 The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.

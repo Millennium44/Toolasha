@@ -2093,6 +2093,101 @@ describe('the cross-tab lock', () => {
         expect(operation).toHaveBeenCalledTimes(1);
     });
 
+    const conflictRemote = () => ({
+        manifest: { exportedAt: '2026-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}', bytes: 12 },
+        payload: '{"remote":1}',
+    });
+    const openConflict = () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:what-we-pushed';
+        gist.read = conflictRemote();
+        let answer;
+        dialog.answer = new Promise((resolve) => (answer = resolve));
+        return (value) => answer(value);
+    };
+
+    test('a conflict dialog left open lets another tab sync while it waits', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // Another tab's interval sync: before the fix the dialog held the lock, and this was refused
+        const otherTab = vi.fn(async () => ({ ok: true }));
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            if (lock) await otherTab();
+        });
+        expect(otherTab).toHaveBeenCalledTimes(1);
+
+        // Nothing landed meanwhile, so the answer is acted on, under the lock again
+        answer('pull');
+        expect(await pressed).toMatchObject({ ok: true });
+        expect(payload.applied).toBe('{"remote":1}');
+        expect(heldLocks.size).toBe(0);
+    });
+
+    test('an answer given after another tab synced is not acted on', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // The leader tab pushed while the dialog was open: the shared bookkeeping moved
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            expect(lock).toBeTruthy();
+            stored.map.toolasha_sync_lastSyncedAt = '2026-02-02T00:00:00.000Z';
+            stored.map.toolasha_sync_lastHash = 'h:leader-push';
+        });
+
+        answer('merge');
+        expect(await pressed).toMatchObject({ ok: true, skipped: true, reason: 'superseded' });
+        expect(payload.applied).toBeUndefined();
+        expect(gist.writes).toHaveLength(0);
+        expect(stored.map.toolasha_sync_lastHash).toBe('h:leader-push');
+        expect(toasts.at(-1).message).toContain('overtaken');
+
+        // The stand-down is this operation's only: the next press runs normally
+        dialog.answer = 'pull';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        expect(await syncManager.pull()).toMatchObject({ ok: true });
+        expect(payload.applied).toBe('{"remote":1}');
+    });
+
+    test('a takeover of a sync waiting on a dialog does not run alongside another tab', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // Another tab is mid-sync, holding the lock the dialog let go
+        let finishOther;
+        const other = navigator.locks.request('toolasha-sync', () => new Promise((resolve) => (finishOther = resolve)));
+        await vi.waitFor(() => expect(heldLocks.size).toBe(1));
+
+        // This tab's stuck sync is taken over: it must queue behind the other tab, not write beside it
+        syncManager.busySince = Date.now() - 6 * 60 * 1000;
+        expect(await syncManager.push({ silent: true })).toMatchObject({ skipped: true, reason: 'another-tab' });
+        expect(gist.writes).toHaveLength(0);
+
+        finishOther();
+        await other;
+        answer(null);
+        await pressed;
+    });
+
+    test('a conflict pulled only for unapplied changes does not call the gist newer', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:what-we-pushed';
+        stored.map.toolasha_sync_unapplied = { since: '2026-02-01T00:00:00.000Z' };
+        gist.read = conflictRemote();
+        dialog.answer = null;
+
+        await syncManager.pull();
+
+        expect(dialog.last.title).toBe('Sync conflict');
+        expect(dialog.last.message).toContain('changes from another device');
+        expect(dialog.last.message).not.toContain('is newer');
+    });
+
     test('a manual sync right after a character switch is told this tab is still busy, not another tab', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         gist.read = {
