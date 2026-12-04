@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Scroll Planner remembers "hours" and "top up"
+
+The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.
+
 ### Sync no longer trusts a device whose clock runs fast
 
 Deletions and Clear History now carry the game server's time rather than the device clock. A device running ahead can no longer delete a watchlist row, layout or custom-tab item you re-add elsewhere, or wipe dungeon runs recorded after its Clear History.
