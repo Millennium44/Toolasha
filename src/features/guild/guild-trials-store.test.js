@@ -3268,3 +3268,329 @@ describe('the guild payload’s end percent', () => {
         expect(mergeTrialRecords(record(), b).tiles[KEY].serverProgress).toEqual({ tier: 19, pct: 64, at: now + 5000 });
     });
 });
+
+describe('an overwrite save queued across a sync pull (#1234)', () => {
+    const KEY = 'guildTrials_Milky Way';
+    const WEEK = 7 * 24 * 3600_000;
+    const sample = (t) => ({ t, readings: [{ current: t % 1000, max: 4000 }] });
+    const tile = (name, times, extra = {}) => ({
+        name,
+        kind: 'skilling',
+        tier: 2,
+        samples: times.map(sample),
+        tiers: [],
+        ...extra,
+    });
+    // This tab's record: two tiles of the cycle it is about to put away
+    const ours = () => ({
+        weekStart: thisWeek,
+        guildName: 'Milky Way',
+        tiles: {
+            'skilling::milking': tile('Milking', [thisWeek + 1_000, thisWeek + 2_000]),
+            'skilling::cooking': tile('Cooking', [thisWeek + 1_500]),
+        },
+        history: [],
+        trialResults: [],
+    });
+    // Another device's copy of the same week: the same cycle sampled further, a trial this tab never saw, and a
+    // finished week (with its results) archived before this one
+    const lastWeek = () =>
+        archiveCycle(
+            {
+                weekStart: thisWeek - WEEK,
+                guildName: 'Milky Way',
+                tiles: {
+                    'combat::trial badger': {
+                        name: 'Trial Badger',
+                        kind: 'combat',
+                        level: 150,
+                        tier: 9,
+                        points: 2240,
+                        pointsByTier: { 9: 2240 },
+                        completed: true,
+                        samples: [sample(thisWeek - WEEK + 1_000)],
+                        tiers: [],
+                    },
+                },
+            },
+            'the week rolled over',
+            thisWeek
+        );
+    const theirs = () => ({
+        weekStart: thisWeek,
+        guildName: 'Milky Way',
+        tiles: {
+            'skilling::milking': tile('Milking', [thisWeek + 1_000, thisWeek + 3_000]),
+            'skilling::brewing': tile('Brewing', [thisWeek + 2_500]),
+        },
+        history: lastWeek().history,
+        trialResults: lastWeek().trialResults,
+    });
+    // Every sample time a record holds for a trial, live or archived
+    const timesOf = (record, key) =>
+        [
+            ...(record?.tiles?.[key]?.samples || []),
+            ...(record?.history || []).flatMap((cycle) => cycle?.tiles?.[key]?.samples || []),
+        ]
+            .map((s) => s.t)
+            .sort((a, b) => a - b);
+    const resultKeys = (record) => trialResultsOf(record).map((r) => `${r.weekStart}|${r.kind}:${r.trial}`);
+    const keepsTheirs = (stored) => {
+        expect(timesOf(stored, 'skilling::milking')).toEqual(expect.arrayContaining([thisWeek + 3_000]));
+        expect(timesOf(stored, 'skilling::brewing')).toEqual([thisWeek + 2_500]);
+        expect(stored.history.some((cycle) => cycle.weekStart === thisWeek - WEEK)).toBe(true);
+        expect(resultKeys(stored)).toEqual(expect.arrayContaining(resultKeys(theirs())));
+        // …and this tab's own samples and archive are there too
+        expect(timesOf(stored, 'skilling::milking')).toEqual(
+            expect.arrayContaining([thisWeek + 1_000, thisWeek + 2_000])
+        );
+        expect(timesOf(stored, 'skilling::cooking')).toEqual([thisWeek + 1_500]);
+        expect(stored.history.some((cycle) => cycle.reason === 'a new cycle is scheduled')).toBe(true);
+    };
+
+    afterEach(() => {
+        game.beforeSet = null;
+    });
+
+    test('the fixture’s other device has results to lose', () => {
+        expect(resultKeys(theirs()).length).toBeGreaterThan(0);
+    });
+
+    test('a pull applied after the archive is queued and before it lands is not written over', async () => {
+        const basis = ours();
+        game.store[KEY] = structuredClone(basis);
+        const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+        // The pull stores the fold of both devices while the as-is write waits on its debounce (or on the pull)
+        game.beforeSet = () => {
+            game.store[KEY] = mergeTrialRecords(game.store[KEY], theirs());
+        };
+
+        expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+        keepsTheirs(game.store[KEY]);
+    });
+
+    test('a pull stored before the archive was queued, not yet taken into memory, is not written over', async () => {
+        const basis = ours();
+        game.store[KEY] = mergeTrialRecords(structuredClone(basis), theirs());
+        const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+
+        expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+        keepsTheirs(game.store[KEY]);
+    });
+
+    describe('the other device sampled inside the archived cycle, between this tab’s samples', () => {
+        // Two samplers interleave: none of these is newer than this tab's newest, so the merge would drop the live
+        // tile as one its archive covers
+        const interleaved = () => ({
+            ...theirs(),
+            tiles: { 'skilling::milking': tile('Milking', [thisWeek + 1_000, thisWeek + 1_250, thisWeek + 1_750]) },
+        });
+        const keepsInterleaved = (stored) => {
+            expect(timesOf(stored, 'skilling::milking')).toEqual(
+                expect.arrayContaining([thisWeek + 1_000, thisWeek + 1_250, thisWeek + 1_750, thisWeek + 2_000])
+            );
+            expect(stored.history.some((cycle) => cycle.weekStart === thisWeek - WEEK)).toBe(true);
+        };
+
+        test('a pull between the probe and the landing', async () => {
+            const basis = ours();
+            game.store[KEY] = structuredClone(basis);
+            const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+            game.beforeSet = () => {
+                game.store[KEY] = mergeTrialRecords(game.store[KEY], interleaved());
+            };
+
+            expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+            keepsInterleaved(game.store[KEY]);
+            // Filed with the cycle they belong to, not left live
+            expect(game.store[KEY].tiles['skilling::milking']).toBeUndefined();
+        });
+
+        test('a pull stored before the overwrite was queued', async () => {
+            const basis = ours();
+            game.store[KEY] = mergeTrialRecords(structuredClone(basis), interleaved());
+            const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+
+            expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+            keepsInterleaved(game.store[KEY]);
+        });
+
+        test('they stay through the ordinary saves of a memory that has not taken the pull in', async () => {
+            const basis = ours();
+            game.store[KEY] = mergeTrialRecords(structuredClone(basis), interleaved());
+            const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+            await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis });
+
+            // The sampler's next saves, from the archived record this tab still holds
+            expect(await saveTrialRecord('Milky Way', archived)).toBe(true);
+            expect(await saveTrialRecord('Milky Way', structuredClone(archived))).toBe(true);
+            keepsInterleaved(game.store[KEY]);
+            // …and a load of it, as a pull's adoption reads it
+            keepsInterleaved(await loadTrialRecord('Milky Way', now));
+        });
+    });
+
+    test('an archive lands as-is over what this tab’s own ordinary saves wrote', async () => {
+        game.testServer = true;
+        const offset = CLEARS.SERVER_CLOCK_OFFSET_MS;
+        const read = parseCurrentTrialsData(
+            JSON.stringify({
+                skilling: { status: 'in_progress', parties: CLEARS.LAST_PAYLOAD_PARTIES },
+                combat: { status: '', parties: null },
+            })
+        );
+        const lastCycle = CLEARS.TILES.cooking.tierSeenAt[20];
+        const week = trialWeekStart(CLEARS.CAPTURED_AT);
+        const memory = {
+            weekStart: week,
+            guildName: 'Milky Way',
+            tiles: {
+                'skilling::cooking': {
+                    name: 'Cooking',
+                    kind: 'skilling',
+                    ...CLEARS.TILES.cooking,
+                    tier: 20,
+                    completed: true,
+                    pointsByTier: { 20: 2_880 },
+                    tierReadAt: lastCycle + 5_000,
+                    samples: [sample(lastCycle - 60_000), sample(CLEARS.CAPTURED_AT - 5_000)],
+                },
+                'skilling::milking': { name: 'Milking', kind: 'skilling', ...CLEARS.TILES.milking },
+            },
+            // An earlier week with its results, as a long-running record carries
+            history: lastWeek().history.map((cycle) => ({ ...cycle, weekStart: week - WEEK })),
+            trialResults: [],
+        };
+        // Storage holds what the sampler's own saves wrote: stamped, results folded, merged twice over
+        expect(await saveTrialRecord('Milky Way', memory)).toBe(true);
+        expect(await saveTrialRecord('Milky Way', memory)).toBe(true);
+
+        const next = archiveEarlierCycles(memory, read, { offset, at: CLEARS.CAPTURED_AT });
+        expect(await saveTrialRecord('Milky Way', next, null, { overwrite: true, basis: memory })).toBe(true);
+
+        // As-is: the earlier cycle's sample is gone from the live tile, where a merge would have kept it
+        const cooking = game.store[KEY].tiles['skilling::cooking'];
+        expect(cooking.samples.map((s) => s.t)).toEqual([CLEARS.CAPTURED_AT - 5_000]);
+        expect(cooking.completed).toBe(false);
+        expect(game.store[KEY].tiles).toEqual(next.tiles);
+    });
+
+    test('with nothing pulled, the archive still lands as-is, though memory holds samples not yet saved', async () => {
+        const basis = ours();
+        // Storage is a save behind memory: the newest milking sample was never written
+        const behind = structuredClone(basis);
+        behind.tiles['skilling::milking'].samples = [sample(thisWeek + 1_000)];
+        game.store[KEY] = behind;
+        const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+
+        expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+        expect(game.store[KEY].tiles).toEqual({});
+        expect(timesOf(game.store[KEY], 'skilling::milking')).toEqual([thisWeek + 1_000, thisWeek + 2_000]);
+    });
+
+    test('a test-server cycle roll during the pull keeps the other device’s samples of both cycles', async () => {
+        game.testServer = true;
+        const offset = CLEARS.SERVER_CLOCK_OFFSET_MS;
+        const read = parseCurrentTrialsData(
+            JSON.stringify({
+                skilling: { status: 'in_progress', parties: CLEARS.LAST_PAYLOAD_PARTIES },
+                combat: { status: '', parties: null },
+            })
+        );
+        const week = trialWeekStart(CLEARS.CAPTURED_AT);
+        const lastCycle = CLEARS.TILES.cooking.tierSeenAt[20];
+        const cooking = (times) => ({
+            name: 'Cooking',
+            kind: 'skilling',
+            ...CLEARS.TILES.cooking,
+            tier: 20,
+            completed: true,
+            pointsByTier: { 20: 2_880 },
+            tierReadAt: lastCycle + 5_000,
+            samples: times.map(sample),
+        });
+        const basis = {
+            weekStart: week,
+            guildName: 'Milky Way',
+            tiles: { 'skilling::cooking': cooking([lastCycle - 60_000]) },
+            history: [],
+        };
+        const next = archiveEarlierCycles(basis, read, { offset, at: CLEARS.CAPTURED_AT });
+        expect(next.history).toHaveLength(1);
+        game.store[KEY] = structuredClone(basis);
+        // The other device sampled the last cycle once more, and the running one since
+        const running = CLEARS.CAPTURED_AT - 1_000;
+        game.beforeSet = () => {
+            game.store[KEY] = mergeTrialRecords(game.store[KEY], {
+                ...structuredClone(basis),
+                tiles: { 'skilling::cooking': cooking([lastCycle - 60_000, lastCycle - 30_000, running]) },
+            });
+        };
+
+        expect(await saveTrialRecord('Milky Way', next, null, { overwrite: true, basis })).toBe(true);
+        expect(timesOf(game.store[KEY], 'skilling::cooking')).toEqual(
+            expect.arrayContaining([lastCycle - 60_000, lastCycle - 30_000, running])
+        );
+    });
+
+    test('a cleared trial: the other device’s samples since the clear survive, the clear stands', async () => {
+        const clearAt = thisWeek + 500;
+        const basis = ours();
+        // The stored key is the clear's stub; this tab's samples are all after it
+        game.store[KEY] = { weekStart: null, tiles: {}, history: [], trialResults: [], clearedAt: clearAt };
+        const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+        game.beforeSet = () => {
+            game.store[KEY] = mergeTrialRecords(game.store[KEY], {
+                weekStart: thisWeek,
+                guildName: 'Milky Way',
+                tiles: { 'skilling::brewing': tile('Brewing', [thisWeek + 100, thisWeek + 2_500]) },
+                history: [],
+            });
+        };
+
+        expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+        expect(game.store[KEY].clearedAt).toBe(clearAt);
+        expect(timesOf(game.store[KEY], 'skilling::brewing')).toEqual([thisWeek + 2_500]);
+        expect(timesOf(game.store[KEY], 'skilling::milking')).toEqual([thisWeek + 1_000, thisWeek + 2_000]);
+    });
+
+    test('with nothing pulled, a cleared trial’s archive still lands as-is under the stub', async () => {
+        const clearAt = thisWeek + 500;
+        const basis = ours();
+        game.store[KEY] = { weekStart: null, tiles: {}, history: [], trialResults: [], clearedAt: clearAt };
+        const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+
+        expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis })).toBe(true);
+        expect(game.store[KEY].tiles).toEqual({});
+        expect(game.store[KEY].clearedAt).toBe(clearAt);
+    });
+
+    test('the load’s self-heal merges a pull that lands before it, and still heals', async () => {
+        const stored = ours();
+        stored.tiles[NOTICE_BOARD_KEY] = {
+            name: NOTICE_BOARD_NAME,
+            kind: 'skilling',
+            samples: NOTICE_BOARD_SAMPLES,
+            tiers: [],
+        };
+        stored.tiles['skilling::milking'].personal = { 'Success Rate': '49.6%' };
+        game.store[KEY] = stored;
+        game.beforeSet = () => {
+            game.store[KEY] = mergeTrialRecords(game.store[KEY], theirs());
+        };
+
+        await loadTrialRecord('Milky Way', now, 111);
+        const written = game.store[KEY];
+        expect(written.tiles[NOTICE_BOARD_KEY]).toBeUndefined();
+        // The reader keeps the figures it adopted. (The pulled copy's shared block may stay beside them, as
+        // `adoptTilePersonal` leaves it for a character with no slot yet.)
+        expect(written.tiles['skilling::milking'].personalByCharacter['111'].personal).toEqual({
+            'Success Rate': '49.6%',
+        });
+        expect(timesOf(written, 'skilling::milking')).toEqual(
+            expect.arrayContaining([thisWeek + 1_000, thisWeek + 2_000, thisWeek + 3_000])
+        );
+        expect(timesOf(written, 'skilling::brewing')).toEqual([thisWeek + 2_500]);
+        expect(written.history.some((cycle) => cycle.weekStart === thisWeek - WEEK)).toBe(true);
+    });
+});

@@ -131,8 +131,13 @@ vi.mock('../../core/storage.js', () => ({
                 ? { found: true, value: structuredClone(game.store[key]) }
                 : { found: false, value: null };
         },
-        set: async (key, value) => {
-            game.store[key] = value;
+        set: async (key, value, _store, _immediate, options) => {
+            // A write that lands later than it was asked for: a sync pull storing a value in between
+            const intervening = game.beforeSet;
+            game.beforeSet = null;
+            intervening?.();
+            // A folding write is handed what is stored when it lands, as the real one is
+            game.store[key] = options?.fold ? (options.fold(game.store[key], value) ?? value) : value;
             return true;
         },
         // Panel geometry, reached when a test opens the abilities panel
@@ -10136,6 +10141,56 @@ describe('a week with more than one cycle in it', () => {
         expect(analysis.tiersClearedSoFar).toBe(17);
     });
 
+    test('the archive’s as-is write lands after a pull without losing the other device’s samples (#1234)', async () => {
+        game.testServer = true;
+        const { CLEARS, record } = await cycleRecord();
+        const key = 'guildTrials_Milky Way';
+        const savedName = guildTrials.guildName;
+        const savedCharacter = guildTrials.characterId;
+        const savedSuppress = guildTrials._suppressSave;
+        guildTrials.guildName = 'Milky Way';
+        guildTrials.characterId = null;
+        guildTrials._suppressSave = false;
+        game.store[key] = structuredClone(record);
+        hold(CLEARS, record);
+        // Another device's copy, folded in by a pull while the archive's write is still queued: a sample of the
+        // running cycle on a tile this tab holds, and a trial this tab never saw
+        const running = CLEARS.CAPTURED_AT - 1_000;
+        const other = structuredClone(record);
+        other.tiles['skilling::milking'].samples = [
+            ...(other.tiles['skilling::milking'].samples || []),
+            { t: running, readings: [{ current: 3, max: 10 }] },
+        ];
+        other.tiles['skilling::brewing'] = {
+            name: 'Brewing',
+            kind: 'skilling',
+            samples: [{ t: running, readings: [{ current: 1, max: 10 }] }],
+            tiers: [],
+        };
+        game.beforeSet = () => {
+            game.store[key] = mergeTrialRecordsOf(game.store[key], other);
+        };
+        const persist = vi.spyOn(guildTrials, '_persistRecord');
+        try {
+            guildTrials._archiveEarlierCycles(CLEARS.CAPTURED_AT);
+            expect(persist).toHaveBeenCalledWith(expect.objectContaining({ overwrite: true }));
+            expect(await persist.mock.results[0].value).toBe(true);
+
+            const stored = game.store[key];
+            expect(stored.tiles['skilling::brewing'].samples.map((s) => s.t)).toEqual([running]);
+            expect(stored.tiles['skilling::milking'].samples.map((s) => s.t)).toContain(running);
+            // This tab's archive of the earlier cycle went down with them
+            expect(stored.history.at(-1).tiles['skilling::cooking'].completed).toBe(true);
+        } finally {
+            persist.mockRestore();
+            game.beforeSet = null;
+            guildTrials.guildName = savedName;
+            guildTrials.characterId = savedCharacter;
+            guildTrials._suppressSave = savedSuppress;
+            delete game.store[key];
+        }
+    });
+
     describe('a reload between the skilling hour and the combat hour', () => {
         const HOUR = 3_600_000;
         const T0 = 1_790_000_000_000;
@@ -10671,7 +10726,7 @@ describe('a finished test-server cycle is archived when the game posts the next 
         expect(guildTrials.record.cycleStart).toBe(SAT3);
         // Thursday's archive untouched
         expect(guildTrials.record.history.find((cycle) => cycle.cycleFrom === FRI3)).toEqual(thursdayArchive());
-        expect(persist).toHaveBeenCalledWith({ overwrite: true });
+        expect(persist).toHaveBeenCalledWith(expect.objectContaining({ overwrite: true }));
         // Each trial's result once, under the one key
         const results = trialResultsOf(guildTrials.record).filter((result) => result.cycleFrom === SAT3);
         expect(results.map((result) => result.trial).sort()).toEqual([

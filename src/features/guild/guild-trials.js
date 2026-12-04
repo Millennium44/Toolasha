@@ -3667,9 +3667,11 @@ class GuildTrials {
      * storage answers again — one key read, only while it is needed.
      * @param {Object} [options]
      * @param {boolean} [options.overwrite=false] - Write as-is; for the cycle archive only
+     * @param {Object|null} [options.basis] - For an overwrite, the record before its tiles were put away: the write
+     *   lands as-is only while storage holds nothing more than this (see `saveTrialRecord`)
      * @returns {Promise<boolean>} Whether the write was queued
      */
-    async _persistRecord({ overwrite = false } = {}) {
+    async _persistRecord({ overwrite = false, basis = null } = {}) {
         // The first draw runs before the stored record is read; see `_drawWithoutSaving`
         if (this._suppressSave) return false;
         const guildName = this.guildName;
@@ -3694,6 +3696,7 @@ class GuildTrials {
             return await saveTrialRecord(guildName, this.record, characterId, {
                 guildId,
                 overwrite,
+                ...(overwrite ? { basis } : {}),
                 scrub: (record) => this._scrubRecord(record),
             });
         } catch (error) {
@@ -5281,14 +5284,16 @@ class GuildTrials {
             // by design, but the week-guarded blob behind it is discarded the
             // moment the ladder rolls, so the archive is the last chance to
             // keep this cycle's attribution accuracy
+            const basis = this.record;
             this.record = archiveCycle(this.record, 'a new cycle is scheduled', now, {
                 accuracy: guildTrialDamage.accuracySummary?.({ trace: guildTrialTrace.status?.() ?? null }) || null,
             });
             this.blockHtml.clear();
             guildTrialDamage.reset?.();
             // The one write meant to lose tiles — they have just been archived,
-            // and a merge would bring the stored copies back to life
-            this._persistRecord({ overwrite: true });
+            // and a merge would bring the stored copies back to life. Only what
+            // the record held: a stored copy with more (a pull) is merged instead
+            this._persistRecord({ overwrite: true, basis });
         }
     }
 
@@ -5360,11 +5365,12 @@ class GuildTrials {
             });
             if (next === this.record) return false;
             console.warn('[GuildTrials] Archiving a finished cycle: the game has posted the next one');
+            const basis = this.record;
             this.record = next;
             this.cycleStartMs = Number.isFinite(next.cycleStart) ? next.cycleStart : null;
             this.blockHtml.clear();
             // The one write meant to lose tiles, as in `_archiveEarlierCycles`: a merge would bring them back
-            this._persistRecord({ overwrite: true });
+            this._persistRecord({ overwrite: true, basis });
             return true;
         } catch (error) {
             console.error('[GuildTrials] Archiving a finished cycle failed:', error);
@@ -5450,7 +5456,7 @@ class GuildTrials {
             this.blockHtml.clear();
             // The one write meant to lose tiles, as in `_healStaleRecord`: a
             // merge would bring the stored copies back
-            this._persistRecord({ overwrite: true });
+            this._persistRecord({ overwrite: true, basis: base });
         } catch (error) {
             console.error('[GuildTrials] Archiving an earlier cycle failed:', error);
         }

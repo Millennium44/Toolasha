@@ -2386,6 +2386,165 @@ function carryStoredClear(stored, held) {
 }
 
 /**
+ * Whether one list of timed samples holds every sample of another that a merge would keep.
+ * @param {Array<Object>|undefined} ours - The basis's samples
+ * @param {Array<Object>|undefined} theirs - The stored copy's samples
+ * @returns {boolean} True when the stored copy adds none
+ */
+function samplesAbsorb(ours, theirs) {
+    const held = Array.isArray(ours) ? ours : [];
+    const times = new Set(held.map((sample) => sample?.t).filter(Number.isFinite));
+    // A full list keeps only its newest, in a merge as well: an older sample the basis lacks would not be kept
+    const floor = held.length >= MAX_SAMPLES && times.size ? Math.min(...times) : Number.NEGATIVE_INFINITY;
+    return (Array.isArray(theirs) ? theirs : []).every(
+        (sample) => !Number.isFinite(sample?.t) || times.has(sample.t) || sample.t < floor
+    );
+}
+
+/**
+ * Whether one set of tiles holds everything another states: every tile, sample and point sample, no newer stamp,
+ * and no character's stats the first lacks.
+ * @param {Object|undefined} ours - The basis's tiles, by key
+ * @param {Object|undefined} theirs - The stored copy's tiles, by key
+ * @returns {boolean} True when the stored tiles add nothing
+ */
+function tilesAbsorb(ours, theirs) {
+    const held = asObject(ours);
+    for (const [key, tile] of Object.entries(asObject(theirs))) {
+        const own = held[key];
+        if (!own) return false;
+        if (!samplesAbsorb(own.samples, tile?.samples)) return false;
+        if (!samplesAbsorb(own.pointSamples, tile?.pointSamples)) return false;
+        if (newestTileStamp(tile) > newestTileStamp(own)) return false;
+        const slots = asObject(own.personalByCharacter);
+        if (Object.keys(asObject(tile?.personalByCharacter)).some((slot) => !slots[slot])) return false;
+        for (const block of ['personal', 'personalByTier']) {
+            const mine = asObject(own[block]);
+            if (Object.keys(asObject(tile?.[block])).some((field) => !(field in mine))) return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * A record whose new archive also holds the samples a stored copy has on the tiles it put away.
+ *
+ * The merge drops a live tile one side has archived when it holds nothing newer than the archived copy
+ * (`mergeTrialRecordsCore`). An archive built before a pull lacks the other device's samples from inside the
+ * archived cycle, so a merge of the pulled copy under it would drop the live tile with them and file them
+ * nowhere. Those samples (no newer than the archived copy, which is what the merge's drop weighs) are added to the
+ * archived copy first. Only the archives the overwrite made: an entry the basis already held is left alone.
+ * @param {Object} record - The overwrite's value
+ * @param {*} stored - The stored copy it is about to be merged under
+ * @param {Object|null} basis - What the overwrite was derived from
+ * @returns {Object} The record, the same object when nothing was added
+ */
+function archiveStoredSamples(record, stored, basis) {
+    const live = asObject(stored?.tiles);
+    if (!Object.keys(live).length || !Array.isArray(record?.history)) return record;
+    const held = new Set(Array.isArray(basis?.history) ? basis.history : []);
+    const newestSample = (tile) => (tile?.samples || []).reduce((most, s) => Math.max(most, s?.t ?? 0), 0);
+    const union = (mine, theirs, limit) => {
+        const list = Array.isArray(mine) ? mine : [];
+        const times = new Set(list.map((sample) => sample?.t));
+        const extra = (Array.isArray(theirs) ? theirs : []).filter(
+            (sample) => Number.isFinite(sample?.t) && !times.has(sample.t) && sample.t <= limit
+        );
+        if (!extra.length) return mine;
+        return [...list, ...extra].sort((a, b) => a.t - b.t).slice(-MAX_SAMPLES);
+    };
+    let changed = false;
+    const history = record.history.map((cycle) => {
+        if (!cycle?.tiles || held.has(cycle)) return cycle;
+        if (Number.isFinite(cycle.weekStart) && cycle.weekStart !== stored.weekStart) return cycle;
+        const newestOf = Number.isFinite(cycle.cycleFrom) ? newestTileStamp : newestSample;
+        let tiles = null;
+        for (const [key, copy] of Object.entries(cycle.tiles)) {
+            const theirs = live[key];
+            if (!theirs) continue;
+            const limit = newestOf(copy);
+            const samples = union(copy?.samples, theirs.samples, limit);
+            const pointSamples = union(copy?.pointSamples, theirs.pointSamples, limit);
+            if (samples === copy?.samples && pointSamples === copy?.pointSamples) continue;
+            tiles = tiles || { ...cycle.tiles };
+            tiles[key] = {
+                ...copy,
+                ...(samples ? { samples } : {}),
+                ...(pointSamples ? { pointSamples } : {}),
+            };
+        }
+        if (!tiles) return cycle;
+        changed = true;
+        return { ...cycle, tiles };
+    });
+    return changed ? { ...record, history } : record;
+}
+
+/**
+ * The key one archived cycle is kept under, as the merge keys it.
+ * @param {Object} cycle - An archived cycle
+ * @returns {string} The key
+ */
+function archivedCycleKey(cycle) {
+    if (Number.isFinite(cycle?.weekStart)) return `${cycle.weekStart}|${cycle.reason ?? ''}|${cycle.cycleFrom ?? ''}`;
+    return `${cycle?.archivedAt ?? ''}:${cycle?.weekStart ?? ''}:${cycle?.reason ?? ''}:${cycle?.cycleFrom ?? ''}`;
+}
+
+/**
+ * Whether a stored trial record holds nothing a record in hand lacks.
+ *
+ * What an `overwrite` save asks before it writes as-is: its value is the basis with some tiles put away, and only
+ * what the basis held may be lost. A stored copy that states more — another device's samples, archive or results
+ * that a sync pull stored after the basis was read — is folded instead. Errs toward "no": a stamp, a sample, an
+ * archived cycle, a result or a character's stats the basis lacks all count, and a "no" costs only a merge (an
+ * archive left to the next pass), where a wrong "yes" writes over another device's data.
+ * @param {Object|null} basis - What the overwrite was derived from
+ * @param {*} stored - The stored copy
+ * @returns {boolean} True when writing as-is loses nothing the basis did not hold
+ */
+export function trialRecordAbsorbs(basis, stored) {
+    if (!stored || typeof stored !== 'object') return true;
+    if (!basis || typeof basis !== 'object') return false;
+    // What the stored copy's own clear removed is not something it states
+    let theirs = dropClearedBy(stored, trialClearedAt(stored));
+    const ourWeek = Number.isFinite(basis.weekStart) ? basis.weekStart : null;
+    if (Number.isFinite(theirs.weekStart)) {
+        if (ourWeek === null || theirs.weekStart > ourWeek) return false;
+        // An earlier week's copy is compared as a load would hold it: rolled into this week's archive
+        if (theirs.weekStart < ourWeek) theirs = rollRecordToWeek(theirs, ourWeek);
+    }
+    if (
+        recordProvenance(theirs, { guildId: basis.guildId ?? null, guildName: basis.guildName ?? null }) === 'foreign'
+    ) {
+        return false;
+    }
+    if (!tilesAbsorb(basis.tiles, theirs.tiles)) return false;
+
+    const cycles = new Map();
+    for (const cycle of Array.isArray(basis.history) ? basis.history : []) {
+        if (cycle) cycles.set(archivedCycleKey(cycle), cycle);
+    }
+    for (const cycle of Array.isArray(theirs.history) ? theirs.history : []) {
+        if (!cycle) continue;
+        const own = cycles.get(archivedCycleKey(cycle));
+        if (!own || !tilesAbsorb(own.tiles, cycle.tiles)) return false;
+    }
+
+    const resultKey = (result) => `${result?.weekStart}|${result?.cycleFrom ?? ''}|${result?.kind}:${result?.trial}`;
+    const results = new Map(trialResultsOf(basis).map((result) => [resultKey(result), result]));
+    for (const result of trialResultsOf(theirs)) {
+        const own = results.get(resultKey(result));
+        if (!own) return false;
+        for (const stamp of ['serverTierAt', 'endProgressAt']) {
+            if (Number.isFinite(result[stamp]) && !(Number.isFinite(own[stamp]) && own[stamp] >= result[stamp])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * Fold two trial records, honoring a clear either side holds.
  *
  * A clear is a `clearedAt` epoch on the record, unioned as a max, and everything stamped at or before it is dropped
@@ -2422,7 +2581,8 @@ registerSyncMerge({
     // Every save re-reads storage and folds it under memory (`probeMergeWrite`, again inside the write's own
     // transaction), and the panel folds a pulled copy into memory (`GuildTrials._adoptPulledRecord`). Latching
     // the key instead refused every trial save in the tab until a reload, losing its samples meanwhile. The
-    // `overwrite` saves (heal, cycle archive) are the deliberate losses that already ignore a stored copy.
+    // `overwrite` saves (heal, cycle archive) land as-is only over a stored copy their basis holds, checked again
+    // as the write lands, so one held through a pull merges rather than writes over it (#1234).
     liveSafe: true,
 });
 
@@ -2515,8 +2675,14 @@ export async function loadTrialRecord(guildName, now = Date.now(), characterId =
                 );
             }
             // As-is: the record was read a moment ago, and the heal is meant to
-            // lose tiles a merge would bring straight back
-            await saveTrialRecord(guildName, adopted.record, characterId, { guildId, overwrite: true });
+            // lose tiles a merge would bring straight back. Only against that read, though: a copy a sync pull
+            // stores before the write lands is merged, with the same heal run over the result
+            await saveTrialRecord(guildName, adopted.record, characterId, {
+                guildId,
+                overwrite: true,
+                basis: stored,
+                scrub: (merged) => adoptPersonalStats(purgeJunkTiles(merged).record, characterId).record,
+            });
         }
         // Not written here: the next save merges the stored copy, which rolls it the same way
         // The results are brought up to date with the archive on the way in, so a
@@ -2547,19 +2713,17 @@ const saveChains = new Map();
  * @param {function(*, *): *} merge - `(stored, memory) → merged`, memory winning
  * @param {Object} [options]
  * @param {boolean} [options.overwrite=false] - Write as-is; for intentional losses only
- * @param {boolean} [options.keepClear=false] - An as-is write still carries the stored clear epoch
+ * @param {function(*, *): *} [options.overwriteFold] - `(stored, value) → next` for an as-is write: run on the
+ *   probe and again as the write lands, so what is stored then decides (see `saveTrialRecord`)
  * @returns {Promise<boolean>} Whether the write was queued
  */
-function probeMergeWrite(key, value, merge, { overwrite = false, keepClear = false } = {}) {
+function probeMergeWrite(key, value, merge, { overwrite = false, overwriteFold = null } = {}) {
     const run = async () => {
         try {
             let toWrite = value;
-            if (overwrite && keepClear) {
-                // An as-is write may lose tiles, never a clear: the stored epoch is carried onto it, and what it
-                // clears is left out
+            if (overwrite && overwriteFold) {
                 const probe = await storage.tryGet(key, STORE_NAME);
-                const held = probe?.found ? trialClearedAt(probe.value) : 0;
-                if (held > 0) toWrite = { ...dropClearedBy(value, held), clearedAt: held };
+                if (probe?.found) toWrite = overwriteFold(probe.value, value);
             }
             if (!overwrite) {
                 const probe = await storage.tryGet(key, STORE_NAME);
@@ -2573,15 +2737,17 @@ function probeMergeWrite(key, value, merge, { overwrite = false, keepClear = fal
             }
             // The write is debounced, and the probe above is only as fresh as the moment it ran: a sync pull can
             // store a copy in the seconds before this lands. The fold is run again inside the transaction that
-            // lands it, so that copy is merged rather than written over. An overwrite states its value outright.
+            // lands it, so that copy is merged rather than written over. An overwrite's fold decides again there:
+            // a pull applied while it was debounced (one held through the pull lands as the pull ends) is in
+            // what it is handed.
             await storage.set(
                 key,
                 toWrite,
                 STORE_NAME,
                 false,
                 overwrite
-                    ? keepClear
-                        ? { fold: (stored, held) => carryStoredClear(stored, held) }
+                    ? overwriteFold
+                        ? { fold: overwriteFold }
                         : {}
                     : {
                           fold: (stored, held) => (stored && typeof stored === 'object' ? merge(stored, held) : held),
@@ -2763,13 +2929,19 @@ export async function clearTrialStorage(now = Date.now()) {
  * @param {Object} [options]
  * @param {boolean} [options.overwrite=false] - Write the record as-is. For the
  *   one write that is meant to lose tiles: archiving a finished cycle.
+ * @param {Object|null} [options.basis] - For an overwrite, the record it was derived from (memory before the
+ *   archive, or the copy a load just read). The write lands as-is only while what is stored holds nothing the
+ *   basis lacks ({@link trialRecordAbsorbs}); a stored copy with more (a sync pull applied in between, with another
+ *   device's samples, archive or results) is folded like an ordinary save instead, and the archive is left to the
+ *   next pass. Without one the write is as-is, carrying only the stored clear.
+ * @param {function(Object): Object} [options.scrub] - Applied to every merged record before it is written
  * @returns {Promise<boolean>} True when the write was queued
  */
 export async function saveTrialRecord(
     guildName,
     record,
     characterId = null,
-    { guildId = null, overwrite = false, scrub = null } = {}
+    { guildId = null, overwrite = false, scrub = null, basis = null } = {}
 ) {
     // Stamped on the way out, so the next session can tell whose it is
     // …with its results folded from its archive, so an as-is write carries them too
@@ -2797,9 +2969,30 @@ export async function saveTrialRecord(
             guildName: merged.guildName ?? stamped.guildName,
         };
     };
+    // An as-is write may lose tiles, never a clear: the stored epoch is carried onto it, and what it clears is left
+    // out. Nor another device's data: a stored copy the basis does not hold is merged, never written over. A fold
+    // that throws writes its value as given, which is that loss, so a failure here merges, or keeps what is stored.
+    // The merge drops a live tile its archive covers, so what the stored copy sampled inside the archived cycle
+    // goes into the new archive first
+    const overwriteFold = (stored, held) => {
+        if (!stored || typeof stored !== 'object') return held;
+        try {
+            if (basis && !trialRecordAbsorbs(basis, stored)) {
+                return fold(stored, archiveStoredSamples(held, stored, basis));
+            }
+            return carryStoredClear(stored, held);
+        } catch (error) {
+            console.error('[GuildTrialsStore] Checking an as-is write against the stored copy failed:', error);
+            try {
+                return fold(stored, held);
+            } catch {
+                return stored;
+            }
+        }
+    };
     return probeMergeWrite(guildTrialsStorageKey(guildName, characterId), stamped, fold, {
         overwrite,
-        keepClear: true,
+        overwriteFold,
     });
 }
 
