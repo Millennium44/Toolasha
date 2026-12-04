@@ -3481,6 +3481,38 @@ describe('an overwrite save queued across a sync pull (#1234)', () => {
         });
     });
 
+    test('another guild’s record on the key files nothing into this guild’s archive', async () => {
+        const basis = { ...ours(), guildId: 'g1' };
+        // Another guild's copy under the same key: the same trial, sampled no later than this tab, with a tier
+        game.store[KEY] = {
+            ...ours(),
+            guildId: 'g2',
+            guildName: 'Other',
+            tiles: {
+                'skilling::milking': tile('Milking', [thisWeek + 1_000, thisWeek + 1_500], {
+                    serverTier: 9,
+                    serverTierAt: thisWeek + 1_600,
+                    personalByCharacter: { 222: { personal: { 'Success Rate': '99%' } } },
+                }),
+            },
+        };
+        const archived = archiveCycle(basis, 'a new cycle is scheduled', now);
+
+        expect(await saveTrialRecord('Milky Way', archived, null, { overwrite: true, basis, guildId: 'g1' })).toBe(
+            true
+        );
+        const stored = game.store[KEY];
+        expect(stored.guildId).toBe('g1');
+        expect(timesOf(stored, 'skilling::milking')).toEqual([thisWeek + 1_000, thisWeek + 2_000]);
+        const copies = [
+            stored.tiles['skilling::milking'],
+            ...stored.history.map((c) => c.tiles?.['skilling::milking']),
+        ];
+        expect(copies.some((copy) => copy?.serverTier === 9)).toBe(false);
+        expect(copies.some((copy) => copy?.personalByCharacter?.[222])).toBe(false);
+        expect(trialResultsOf(stored).some((r) => r.serverTier === 9)).toBe(false);
+    });
+
     test('the sampler’s next save waits for the archive’s write to land, so it never takes its place', async () => {
         // storage keeps only the newest queued write per key: an ordinary save queued while the overwrite is still
         // debounced would replace it. Saves to one key run in order, each after the last has landed

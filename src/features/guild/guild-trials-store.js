@@ -2906,12 +2906,13 @@ export async function saveTrialRecord(
         guildId: record?.guildId ?? guildId ?? null,
         guildName: record?.guildName ?? guildName ?? null,
     };
+    // A stored copy naming another guild is not folded in, as a load
+    // discards it: merged under this record, its archive and results
+    // would be filed as this guild's weeks
+    const isForeign = (stored) =>
+        recordProvenance(stored, { guildId: stamped.guildId, guildName: stamped.guildName }) === 'foreign';
     const fold = (stored, memory) => {
-        // A stored copy naming another guild is not folded in, as a load
-        // discards it: merged under this record, its archive and results
-        // would be filed as this guild's weeks
-        const foreign =
-            recordProvenance(stored, { guildId: stamped.guildId, guildName: stamped.guildName }) === 'foreign';
+        const foreign = isForeign(stored);
         // The merge is a union, so anything retired in memory would come
         // straight back from the stored copy without this
         const unioned = foreign ? mergeTrialRecords(memory, null) : mergeTrialRecords(stored, memory);
@@ -2931,7 +2932,8 @@ export async function saveTrialRecord(
         if (!stored || typeof stored !== 'object') return held;
         try {
             if (basis && !trialRecordAbsorbs(basis, stored)) {
-                return fold(stored, archiveStoredSamples(held, stored, basis));
+                // Never another guild's tiles: the same guard as `fold`, before anything is filed in this archive
+                return fold(stored, isForeign(stored) ? held : archiveStoredSamples(held, stored, basis));
             }
             return carryStoredClear(stored, held);
         } catch (error) {
