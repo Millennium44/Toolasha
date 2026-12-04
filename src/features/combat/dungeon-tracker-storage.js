@@ -628,16 +628,29 @@ export function loadEpochClamps() {
     if (clampsLoading) return clampsLoading;
     clampsLoading = (async () => {
         try {
-            const stored = await storage.get(EPOCH_CLAMP_KEY, 'settings', null);
+            // Before storage is initialized `get` answers its default, which would pass for "nothing remembered"
+            // and let a known far-future epoch be clamped afresh; `tryGet` says it could not read instead
+            let stored = null;
+            if (typeof storage.tryGet === 'function') {
+                const probe = await storage.tryGet(EPOCH_CLAMP_KEY, 'settings');
+                // Unreadable: stay unloaded (far-future epochs are held back, the safe side) and read again later
+                if (probe === null) {
+                    clampsLoading = null;
+                    return;
+                }
+                stored = probe.found ? probe.value : null;
+            } else {
+                stored = await storage.get(EPOCH_CLAMP_KEY, 'settings', null);
+            }
             if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
                 for (const [raw, clamped] of Object.entries(stored)) {
                     if (Number(clamped) > 0) epochClamps.set(Number(raw), Number(clamped));
                 }
             }
+            clampsLoaded = true;
         } catch (error) {
             console.warn('[DungeonTrackerStorage] Could not read the remembered epoch clamps:', error);
-        } finally {
-            clampsLoaded = true;
+            clampsLoading = null;
         }
     })();
     return clampsLoading;
@@ -685,7 +698,10 @@ function clampEpoch(value, now) {
     if (clockOffsetMs() === null || epoch <= now + BASELINE_FUTURE_TOLERANCE_MS) return epoch;
     // A clamp made before the stored ones are read could differ from the one already kept (and overwrite it):
     // this fold leaves the epoch out, and the next one, after the load, takes it
-    if (!clampsLoaded) return 0;
+    if (!clampsLoaded) {
+        loadEpochClamps();
+        return 0;
+    }
     rememberClamp(epoch, now);
     return now;
 }

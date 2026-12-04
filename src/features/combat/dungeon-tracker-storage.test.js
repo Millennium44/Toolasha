@@ -2331,6 +2331,35 @@ describe('a far-future clear epoch from an older build keeps one clamped value (
         expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
     });
 
+    test('a read made before storage can answer does not count as "nothing remembered"', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const far = T + 2 * HOUR;
+        game.saved.settings = { [EPOCH_CLAMP_KEY]: { [far]: T } };
+        resetEpochClamps({ loaded: false });
+
+        // Storage not answering yet (before initialize): the load must stay open, not settle on an empty map
+        game.unreadable = true;
+        try {
+            await loadEpochClamps();
+            vi.setSystemTime(T + HOUR);
+            expect(mergeClearEpochs(0, far)).toBe(0);
+            // The fold asked for the read again; it answers the same while storage is still dark
+            await loadEpochClamps();
+            expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+        } finally {
+            game.unreadable = false;
+        }
+
+        // Once it answers, the next load reads the kept clamp and the same epoch maps to it
+        await loadEpochClamps();
+        expect(mergeClearEpochs(0, far)).toBe(T);
+        expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+    });
+
     test('before the server clock is known nothing is lowered, even for a slow local clock', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(T - 2 * HOUR);
