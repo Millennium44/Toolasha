@@ -237,6 +237,22 @@ describe('inventory reservations: an expired claim is not news', () => {
         expect(foldPull(clone(newer), clone(local), {})['goal:a']).toEqual(newer['goal:a']);
     });
 
+    test('a claim the owner cap evicted, still in the gist, is no news (#1206)', () => {
+        // This device at the 200-owner cap; its gist copy predates the write that evicted goal:000
+        const atCap = Object.fromEntries(
+            Array.from({ length: 200 }, (_, i) => [`goal:${String(i + 1).padStart(3, '0')}`, claim(NOW - DAY + i)])
+        );
+        const gist = { ...clone(atCap), 'goal:000': claim(NOW - 2 * DAY) };
+        delete gist['goal:200'];
+
+        expectNoEcho('settings', LEDGER_KEY, atCap, gist);
+    });
+
+    test('a tombstone dropped by a re-claim, still in the gist, is no news', () => {
+        const reclaimed = { 'goal:old': claim(NOW - HOUR, 9) };
+        expectNoEcho('settings', LEDGER_KEY, reclaimed, { [RELEASED_KEY]: { 'goal:old': NOW - DAY } });
+    });
+
     test('the pull fold is its own, so the sync never turns it round', () => {
         const registration = mergeForKey('settings', LEDGER_KEY);
         expect(registration.mergeForPull).not.toBe(registration.merge);

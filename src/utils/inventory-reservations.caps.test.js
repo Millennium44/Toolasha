@@ -312,6 +312,27 @@ describe('a claim re-made on a released owner', () => {
         expectNoEcho(local, gist);
     });
 
+    test('a ledger an older build wrote with a claim beside its own older tombstone settles in one pull', () => {
+        vi.setSystemTime(T0 + 3000);
+        // What the fold before this fix wrote on a pull: the re-made claim and the release it outlived
+        const legacy = {
+            'goal:a': { label: 'Plan', updatedAt: T0 + 2000, lines: line(3) },
+            'goal:b': { label: 'Plan', updatedAt: T0, lines: line() },
+            [RELEASED_KEY]: { 'goal:a': T0 + 1000, 'goal:gone': T0 + 500 },
+        };
+        const { merge, foldPull } = mergeForKey('settings', KEY);
+
+        // One pull drops the outlived tombstone and keeps both claims and the other release...
+        const settled = foldPull(clone(legacy), merge(clone(legacy), clone(legacy), { forUpload: true }), {});
+        expect(settled).toEqual({
+            'goal:a': legacy['goal:a'],
+            'goal:b': legacy['goal:b'],
+            [RELEASED_KEY]: { 'goal:gone': T0 + 500 },
+        });
+        // ...and from then on the gist's legacy copy is no news
+        expectNoEcho(settled, legacy);
+    });
+
     test('a release still beats an older copy of the claim it released, and one made at its moment', () => {
         const { merge, foldPull } = mergeForKey('settings', KEY);
         const released = { [RELEASED_KEY]: { 'goal:a': T0 + 1000 } };

@@ -219,7 +219,9 @@ function capTombstones(released) {
  * sides' {@link RELEASED_KEY} tombstones are folded first, as a union, and
  * applied to both sides: the incoming one because it may carry a claim this
  * device released, the local one because it may carry a claim the peer
- * released and this device has not dropped yet.
+ * released and this device has not dropped yet. What is written back is that
+ * union less the tombstones a later claim has outlived, held to the same caps
+ * the writers apply (see {@link foldLedgers}).
  *
  * @param {Object|*} local - This device's ledger
  * @param {Object|*} incoming - The downloaded ledger
