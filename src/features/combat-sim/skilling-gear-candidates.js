@@ -36,6 +36,9 @@
  * back at +0.00% after a full simulation each.
  */
 
+import { isTestServer } from '../../utils/server-gate.js';
+import { GENERIC_CHALLENGE_SUCCESS_FIELD, challengeSuccessField } from '../../utils/skilling-success.js';
+
 /**
  * The enhancement level a piece you do not own yet is offered at.
  *
@@ -143,6 +146,12 @@ export function relevantStats(skill) {
     const fields = new Set(['skillingSpeed', 'skillingEfficiency']);
     if (SPEED_SKILLS.has(key)) fields.add(`${key}Speed`);
     if (EFFICIENCY_SKILLS.has(key)) fields.add(`${key}Efficiency`);
+    // 2026-12-04 test-server patch: Challenge Success raises a labyrinth room's success rate, so a piece carrying
+    // only that stat (an Artificer Cape) is skilling gear for the room. Live has no such stat.
+    if (isTestServer()) {
+        fields.add(GENERIC_CHALLENGE_SUCCESS_FIELD);
+        fields.add(challengeSuccessField(key));
+    }
     return fields;
 }
 
