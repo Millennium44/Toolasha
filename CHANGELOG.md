@@ -26,6 +26,10 @@ The `·N` notice count under Party is larger and brighter on touch screens.
 
 A sync pull that combined your guild trial record (another tab or device sampled a different tile) asked you to reload and stopped saving trial samples in that tab until you did. The record is now taken in live and keeps saving.
 
+### Scroll Planner remembers "hours" and "top up"
+
+The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.
+
 <!-- shipped in 3.97.0 -->
 
 ### Audit round (2026-12-03): enhancing bills
