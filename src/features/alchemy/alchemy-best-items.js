@@ -1139,13 +1139,17 @@ class AlchemyBestItems {
      */
     openPanel(id, options = {}) {
         if (!PANEL_TABS.some((tab) => tab.id === id) || !this.modal) return;
-        if (this.panel !== id) this.stopPanel(this.panel);
+        const switched = this.panel !== id;
+        if (switched) this.stopPanel(this.panel);
         this.panel = id;
         this.pendingScroll = null;
         // A ranking sweep's count belongs to the table that is going away
         this.endCheckProgress(null);
         this.renderPanel();
         if (id === 'lookup' && options.itemHrid) this.lookupPanel?.showItem(options.itemHrid);
+        // Back on the Lookup tab: the keep list, prices or held counts may have moved while it was away,
+        // and leaving it cancelled any lookup in flight
+        else if (id === 'lookup' && switched) this.lookupPanel?.refresh();
     }
 
     /**

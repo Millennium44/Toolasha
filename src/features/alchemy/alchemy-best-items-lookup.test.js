@@ -447,6 +447,24 @@ describe('the Lookup tab', () => {
         bestItems.unsubscribePricingChanges();
     });
 
+    test('coming back to the Lookup tab works the open lookup out again (a keep-list edit on the way)', async () => {
+        openLookup();
+        await pick('Provoke');
+        const lookups = fakes.lookups.length;
+        q('[data-mwi-panel-tab="keeplist"]').click();
+        // Frenzy is set to Keep in the saved list while the Lookup tab is away
+        fakes.keptByList = new Set([FRENZY]);
+        q('[data-mwi-panel-tab="lookup"]').click();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await settle();
+        expect(fakes.lookups.length).toBeGreaterThan(lookups);
+        qa('[data-mwi-lookup-source]')[0].click();
+        expect(q(`[data-mwi-lookup-line="${FRENZY}"] [aria-pressed="true"]`).getAttribute('data-mwi-lookup-mode')).toBe(
+            'keep'
+        );
+        expect(panelText()).not.toContain('Working it out');
+    });
+
     test('typing waits for the input to settle before looking up', async () => {
         vi.useFakeTimers();
         try {
