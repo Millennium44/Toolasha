@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim: Dragon Planet rules on the test server
+
+On the test server the Combat Sim now models Dragonbreath charges and interrupts, Overall Resistance, Dragon Scale Coffee, the new Shield Bash and Provoke, Smite on every enemy, and thorn and retaliation crits. The live server is unchanged.
+
 ### Alchemy Best Items: Keep list tab
 
 Mark which alchemy outputs you keep or sell before they ever show up in a tooltip: every output in one searchable list, saved to your keep list.
