@@ -74,6 +74,7 @@ vi.mock('../../core/storage.js', () => ({
         // Sync bookkeeping goes down the bulk path, which the restore latch
         // does not cover — see `rememberLocal` in sync-manager.js
         putAll: async (_store, entries) => {
+            if (stored.failPutAllKey && stored.failPutAllKey in entries) return 0;
             stored.putAlls.push(Object.keys(entries));
             for (const [key, value] of Object.entries(entries)) {
                 stored.map[key] = value;
@@ -335,6 +336,7 @@ beforeEach(() => {
     settings.values = { sync_enabled: true, sync_token: 'ghp_secret', sync_scope: 'settings', sync_auto: false };
     stored.map = {};
     stored.putAlls = [];
+    stored.failPutAllKey = null;
     stored.unreadable = new Set();
     stored.damaged = [];
     storageCalls.length = 0;
@@ -2093,6 +2095,239 @@ describe('the cross-tab lock', () => {
         expect(operation).toHaveBeenCalledTimes(1);
     });
 
+    const conflictRemote = () => ({
+        manifest: { exportedAt: '2026-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}', bytes: 12 },
+        payload: '{"remote":1}',
+    });
+    const openConflict = () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:what-we-pushed';
+        gist.read = conflictRemote();
+        let answer;
+        dialog.answer = new Promise((resolve) => (answer = resolve));
+        return (value) => answer(value);
+    };
+
+    test('a conflict dialog left open lets another tab sync while it waits', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // Another tab's interval sync: before the fix the dialog held the lock, and this was refused
+        const otherTab = vi.fn(async () => ({ ok: true }));
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            if (lock) await otherTab();
+        });
+        expect(otherTab).toHaveBeenCalledTimes(1);
+
+        // Nothing landed meanwhile, so the answer is acted on, under the lock again
+        answer('pull');
+        expect(await pressed).toMatchObject({ ok: true });
+        expect(payload.applied).toBe('{"remote":1}');
+        expect(heldLocks.size).toBe(0);
+    });
+
+    test('an answer given after another tab synced is not acted on', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // The leader tab pushed while the dialog was open: the shared bookkeeping moved
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            expect(lock).toBeTruthy();
+            stored.map.toolasha_sync_lastSyncedAt = '2026-02-02T00:00:00.000Z';
+            stored.map.toolasha_sync_lastHash = 'h:leader-push';
+        });
+
+        answer('merge');
+        expect(await pressed).toMatchObject({ ok: true, skipped: true, reason: 'superseded' });
+        expect(payload.applied).toBeUndefined();
+        expect(gist.writes).toHaveLength(0);
+        expect(stored.map.toolasha_sync_lastHash).toBe('h:leader-push');
+        expect(toasts.at(-1).message).toContain('overtaken');
+
+        // The stand-down is this operation's only: the next press runs normally
+        dialog.answer = 'pull';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        expect(await syncManager.pull()).toMatchObject({ ok: true });
+        expect(payload.applied).toBe('{"remote":1}');
+    });
+
+    test('a pull in another tab that wrote only some stores stands a waiting answer down', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // The other tab's pull failed one store: its success bookkeeping stays put, only the apply marker moves
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            expect(lock).toBeTruthy();
+            stored.map.toolasha_sync_applyEpoch = 'other-tab-partial-pull';
+        });
+
+        answer('pull');
+        expect(await pressed).toMatchObject({ ok: true, skipped: true, reason: 'superseded' });
+        // Applying here would put this tab's older download over what that pull did write
+        expect(payload.applied).toBeUndefined();
+    });
+
+    test('a takeover of a sync waiting on a dialog does not run alongside another tab', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // Another tab is mid-sync, holding the lock the dialog let go
+        let finishOther;
+        const other = navigator.locks.request('toolasha-sync', () => new Promise((resolve) => (finishOther = resolve)));
+        await vi.waitFor(() => expect(heldLocks.size).toBe(1));
+
+        // This tab's stuck sync is taken over: it must queue behind the other tab, not write beside it
+        syncManager.busySince = Date.now() - 6 * 60 * 1000;
+        expect(await syncManager.push({ silent: true })).toMatchObject({ skipped: true, reason: 'another-tab' });
+        expect(gist.writes).toHaveLength(0);
+
+        finishOther();
+        await other;
+        answer(null);
+        await pressed;
+    });
+
+    test('a takeover refused the lock leaves the waiting sync its own answer', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        let finishOther;
+        const other = navigator.locks.request('toolasha-sync', () => new Promise((resolve) => (finishOther = resolve)));
+        await vi.waitFor(() => expect(heldLocks.size).toBe(1));
+        syncManager.busySince = Date.now() - 6 * 60 * 1000;
+        expect(await syncManager.push({ silent: true })).toMatchObject({ reason: 'another-tab' });
+
+        // The other tab finishes without landing anything; the takeover ran nothing, so the answer still counts
+        finishOther();
+        await other;
+        answer('pull');
+        expect(await pressed).toMatchObject({ ok: true });
+        expect(payload.applied).toBe('{"remote":1}');
+    });
+
+    test('a sync taken over while holding the lock never asks, and keeps the lock the takeover relies on', async () => {
+        let openGate;
+        const gate = new Promise((resolve) => (openGate = resolve));
+        let asked = 'not reached';
+        let lockedAtAsk = null;
+        const stuck = syncManager._run('push', false, async (opToken) => {
+            await gate;
+            asked = await syncManager._ask(opToken, { title: 'Stale question', choices: [] });
+            lockedAtAsk = heldLocks.size;
+            return { ok: true };
+        });
+        await vi.waitFor(() => expect(heldLocks.size).toBe(1));
+
+        // Past BUSY_STUCK_MS: the takeover runs unlocked, on the strength of the stuck one's lock
+        syncManager.busySince = Date.now() - 6 * 60 * 1000;
+        let finishTakeover;
+        const takeover = syncManager._run(
+            'pull',
+            true,
+            () => new Promise((resolve) => (finishTakeover = () => resolve({ ok: true })))
+        );
+
+        // The stuck one wakes and reaches a dialog: it must neither ask nor let the lock go
+        openGate();
+        await stuck;
+        expect(asked).toBeNull();
+        expect(dialog.calls).toBe(0);
+        expect(lockedAtAsk).toBe(1);
+
+        finishTakeover();
+        await takeover;
+    });
+
+    test('a takeover that starts while a dialog reads its bookkeeping keeps the lock it runs on', async () => {
+        const { default: storageFake } = await import('../../core/storage.js');
+        const originalTryGet = storageFake.tryGet;
+        let armed = false;
+        let reached = false;
+        let finishRead;
+        const readWait = new Promise((resolve) => (finishRead = resolve));
+        const read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (key, ...args) => {
+            if (armed && key === 'toolasha_sync_startNewGist' && !reached) {
+                reached = true;
+                await readWait;
+            }
+            return originalTryGet(key, ...args);
+        });
+        try {
+            const stuck = syncManager._run('push', false, async (opToken) => {
+                armed = true;
+                await syncManager._ask(opToken, { title: 'Stale question', choices: [] });
+                return { ok: true };
+            });
+            await vi.waitFor(() => expect(reached).toBe(true));
+
+            // The takeover starts mid-read: it pins the stuck lease and runs without a lock of its own
+            syncManager.busySince = Date.now() - 6 * 60 * 1000;
+            let finishTakeover;
+            const takeover = syncManager._run(
+                'pull',
+                true,
+                () => new Promise((resolve) => (finishTakeover = () => resolve({ ok: true })))
+            );
+            finishRead();
+            await vi.waitFor(() => expect(finishTakeover).toBeTypeOf('function'));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            // Another tab must still be kept out while the takeover runs
+            const otherGot = await navigator.locks.request('toolasha-sync', { ifAvailable: true }, (lock) =>
+                Boolean(lock)
+            );
+            expect(otherGot).toBe(false);
+            expect(dialog.calls).toBe(0);
+
+            finishTakeover();
+            await takeover;
+            await stuck;
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    test('a gist linked in another tab while a never-synced push asks stands the push down', async () => {
+        stored.map.toolasha_sync_gistId = 'rich-gist';
+        let answer;
+        dialog.answer = new Promise((resolve) => (answer = resolve));
+        const pressed = syncManager.push();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // Another tab's "Use this gist" (`_exclusive`) runs while the dialog has let the lock go
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            expect(lock).toBeTruthy();
+            stored.map.toolasha_sync_gistId = 'chosen-gist';
+            stored.map.toolasha_sync_linkPending = true;
+        });
+
+        answer('push');
+        expect(await pressed).toMatchObject({ skipped: true, reason: 'superseded' });
+        expect(gist.writes).toHaveLength(0);
+        expect(stored.map.toolasha_sync_gistId).toBe('chosen-gist');
+    });
+
+    test('a conflict pulled only for unapplied changes does not call the gist newer', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:what-we-pushed';
+        stored.map.toolasha_sync_unapplied = { since: '2026-02-01T00:00:00.000Z' };
+        gist.read = conflictRemote();
+        dialog.answer = null;
+
+        await syncManager.pull();
+
+        expect(dialog.last.title).toBe('Sync conflict');
+        expect(dialog.last.message).toContain('changes from another device');
+        expect(dialog.last.message).not.toContain('is newer');
+    });
+
     test('a manual sync right after a character switch is told this tab is still busy, not another tab', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         gist.read = {
@@ -2140,6 +2375,36 @@ describe('a pull that did not apply', () => {
         expect(stored.map.toolasha_sync_lastHash).toBeUndefined();
         expect(toasts.at(-1).kind).toBe('error');
         expect(toasts.at(-1).message).toContain('xpHistory');
+    });
+
+    test('marks the apply before writing, so a dialog waiting in another tab sees even a partial pull', async () => {
+        payload.complete = false;
+        payload.failed = [{ store: 'xpHistory', expected: 40, written: 0 }];
+        stored.map.toolasha_sync_applyEpoch = 'earlier';
+        let markAtApply;
+        Object.defineProperty(payload, 'applyWait', {
+            configurable: true,
+            get: () => {
+                markAtApply = stored.map.toolasha_sync_applyEpoch;
+                return undefined;
+            },
+        });
+
+        try {
+            expect(await syncManager.pull()).toMatchObject({ ok: false, reason: 'incomplete-apply' });
+        } finally {
+            delete payload.applyWait;
+        }
+        expect(markAtApply).toBeTruthy();
+        expect(markAtApply).not.toBe('earlier');
+        expect(stored.map.toolasha_sync_applyEpoch).toBe(markAtApply);
+    });
+
+    test('a pull that cannot mark the apply writes nothing', async () => {
+        stored.failPutAllKey = 'toolasha_sync_applyEpoch';
+        expect(await syncManager.pull()).toMatchObject({ ok: false, reason: 'incomplete-apply' });
+        expect(payload.applyCalls).toBe(0);
+        expect(toasts.at(-1).kind).toBe('error');
     });
 
     test('a clean apply still records the stamp', async () => {
@@ -2626,10 +2891,12 @@ describe('the remembered gist version', () => {
         await syncManager.push();
         const confirm = gist.writes[0].options.confirmPlaintext;
 
-        syncManager.busy = 0;
+        // Asked as the push that owns the sync, since a superseded one never asks (see `_ask`)
+        syncManager.busy = syncManager._busySeq;
         dialog.answer = null;
         expect(await confirm()).toBe(false);
         expect(dialog.last.message).toMatch(/removes the encryption for every device/);
+        syncManager.busy = false;
     });
 
     test('a pressed push the player declines over an encrypted gist writes nothing and records nothing', async () => {

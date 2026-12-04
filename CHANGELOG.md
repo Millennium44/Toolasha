@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A sync dialog left open no longer stops sync in other tabs
+
+A conflict or confirm dialog left unanswered held every tab's sync, so nothing reached GitHub until it was answered. Other tabs now keep syncing while it waits; an answer given after one of them synced asks you to press again. The conflict dialog also says when GitHub holds another device's changes rather than calling its copy newer.
+
 ### Combat Sim follows the test server's new tier scaling
 
 On the test server, the sim now uses the 2026-12-04 combat rules: monster Stamina grows 50% per tier, tier XP multipliers are x1.5/2.25/3.25/4.5/6, the drop bonus is 20% per tier, and monsters open each ability at a random 30–70% of its cooldown (auras and a few others 10–40%). Live is unchanged.

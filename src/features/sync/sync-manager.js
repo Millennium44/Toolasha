@@ -143,6 +143,15 @@ const KEY_LINK_PENDING = 'toolasha_sync_linkPending';
 const KEY_LAST_SYNCED_AT = 'toolasha_sync_lastSyncedAt';
 
 /**
+ * Changed by every pull just before it writes a store, whether or not the write then completes.
+ *
+ * A pull that fails one store leaves the success bookkeeping alone on purpose, yet the stores it did write
+ * have changed. A sync waiting on a dialog in another tab compares this along with that bookkeeping (see
+ * {@link syncExchangeMark}), so it stands down instead of applying its older download over that write.
+ */
+const KEY_APPLY_EPOCH = 'toolasha_sync_applyEpoch';
+
+/**
  * When this device last pushed its own data to the gist.
  *
  * Separate from KEY_LAST_SYNCED_AT, which a pull overwrites with the *remote's*
@@ -701,7 +710,7 @@ class SyncManager {
         // A merged upload has folded the gist in already, so it is not asked about again.
         if (gistId && !merged && !(await readBookkeeping(KEY_LAST_SYNCED_AT, null))) {
             if (silent) return { ok: true, skipped: true, reason: 'never-synced' };
-            const answer = await askChoice({
+            const answer = await this._ask(opToken, {
                 title: 'Overwrite the gist?',
                 message:
                     'This device has never synced with this gist. Merging combines the gist with this ' +
@@ -1888,7 +1897,7 @@ class SyncManager {
         if (rememberedHere) return { choice: 'merge', remote, localPayload };
         const labels = [...new Set(trimmed.map(({ label }) => label))];
         const named = labels.slice(0, 4).join(', ') + (labels.length > 4 ? `, and ${labels.length - 4} more` : '');
-        const answer = await askChoice({
+        const answer = await this._ask(opToken, {
             title: 'Replace longer history on GitHub?',
             message:
                 `GitHub has more: ${named}.\n\n` +
@@ -1919,7 +1928,7 @@ class SyncManager {
      * @private
      */
     async _confirmPlaintextPush(opToken) {
-        const answer = await askChoice({
+        const answer = await this._ask(opToken, {
             title: 'Remove the gist\u2019s encryption?',
             message:
                 'The sync gist is encrypted, and this device has no sync passphrase. Pushing replaces it with an ' +
@@ -1961,7 +1970,7 @@ class SyncManager {
             .map(([name]) => name);
         if (!dropped.length) return true;
         const named = dropped.slice(0, 6).join(', ') + (dropped.length > 6 ? `, and ${dropped.length - 6} more` : '');
-        const answer = await askChoice({
+        const answer = await this._ask(opToken, {
             title: 'Remove the gist’s history?',
             message:
                 `The gist holds history this device does not sync: ${named}.
@@ -1986,7 +1995,7 @@ class SyncManager {
      */
     async _confirmOtherServerPush(gistServer, opToken) {
         const here = serverKind();
-        const answer = await askChoice({
+        const answer = await this._ask(opToken, {
             title: `Push over ${serverName(gistServer)}\u2019s gist?`,
             message:
                 `The sync gist this device uses is marked as ${serverName(gistServer)}\u2019s, and this is ` +
@@ -2264,11 +2273,18 @@ class SyncManager {
             return { ok: true, skipped: true, reason: 'conflict' };
         }
         if (localChanged && !silent) {
-            const answer = await askChoice({
+            // Here only for the note an automatic merge left: the gist is this browser's own last push, which
+            // folded in another device's changes, not a newer copy. Said so, as "newer" pointed at the wrong thing
+            const unappliedOnly = takeUnapplied && !replaced && !isNewer(remoteAt, lastSyncedAt, remoteSeq, lastSeq);
+            const opening = unappliedOnly
+                ? `The copy on GitHub (${formatWhen(remoteAt)}) holds changes from another device that are not ` +
+                  'applied here yet, and this device has changed since it last synced.\n\n'
+                : `The copy on GitHub is newer (${formatWhen(remoteAt)}), and this device has changed ` +
+                  'since it last synced.\n\n';
+            const answer = await this._ask(opToken, {
                 title: 'Sync conflict',
                 message:
-                    `The copy on GitHub is newer (${formatWhen(remoteAt)}), and this device has changed ` +
-                    'since it last synced.\n\n' +
+                    opening +
                     'Histories that only ever grow — treasure tallies, market listings, XP series, trial ' +
                     'records, labyrinth runs — are combined either way, so nothing recorded on either side ' +
                     'is lost. Settings and edited lists (watchlists, plans, custom tabs) can only take one ' +
@@ -2305,6 +2321,17 @@ class SyncManager {
         const baseline = await readBookkeeping(KEY_BASELINE, null);
         // The baseline read can wait for storage to recover too. A character switch or takeover during
         // it must stand down before importing the old download and latching the new session's writes.
+        if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
+        // Marked before anything is written, so a sync waiting on a dialog in another tab notices this pull
+        // even if it lands only part of the data. Unmarked, that tab could apply its older copy over it.
+        if (!(await rememberLocal({ [KEY_APPLY_EPOCH]: `${Date.now()}-${Math.random().toString(36).slice(2)}` }))) {
+            console.error('[Sync] Could not mark the pull before applying it; nothing was applied.');
+            showToast('Sync pull could not write to storage. Nothing was applied; reload and try again.', {
+                kind: 'error',
+                duration: 0,
+            });
+            return { ok: false, reason: 'incomplete-apply' };
+        }
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
         const appliedResult = await applyPayload(payload, {
             mode: silent ? 'merge' : 'pull',
@@ -3561,20 +3588,80 @@ class SyncManager {
         const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
         if (typeof locks?.request !== 'function') return operation(opToken);
 
-        let ran = false;
-        let outcome;
-        await locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
-            if (!lock) return;
-            ran = true;
-            outcome = await operation(opToken);
+        // Held as a lease rather than for the length of one callback, so a dialog can let it go while it waits
+        // for the player (see `_ask`): one left open held every tab's sync for hours (2026-12-03)
+        // The operation starts inside the lock's callback, in the turn the lock is granted, as it always has
+        let release = null;
+        let running = null;
+        this._lockLeases = this._lockLeases || new Map();
+        const leases = this._lockLeases;
+        // Waited on only until the lock is granted or refused: once granted it is held as long as the lease says,
+        // which a takeover can stretch past this operation's own end (`unpin`)
+        let decided;
+        const decision = new Promise((resolve) => (decided = resolve));
+        const request = locks.request('toolasha-sync', { ifAvailable: true }, (lock) => {
+            decided();
+            if (!lock) return undefined;
+            const held = new Promise((resolve) => (release = resolve));
+            const lease = {
+                pinned: false,
+                isHeld: () => Boolean(release),
+                // A pinned lease is one a takeover runs on (see `_runUntraced`): it is never let go early
+                release: () => {
+                    if (lease.pinned) return false;
+                    release?.();
+                    release = null;
+                    return true;
+                },
+                reacquire: async () => {
+                    if (!release) release = await acquireSyncLock(locks, false);
+                    return Boolean(release);
+                },
+                // Called by the takeover that pinned it, when that takeover ends
+                unpin: () => {
+                    lease.pinned = false;
+                    // Still running, its own `finally` lets it go
+                    if (lease.done) {
+                        release?.();
+                        release = null;
+                    }
+                },
+                done: false,
+            };
+            leases.set(opToken, lease);
+            running = (async () => {
+                try {
+                    return await operation(opToken);
+                } finally {
+                    lease.done = true;
+                    // A pinned lock is the takeover's now: it lets it go when it ends (`unpin`)
+                    if (!lease.pinned) {
+                        release?.();
+                        release = null;
+                    }
+                    leases.delete(opToken);
+                }
+            })();
+            // Errors are the caller's, through `running`; the lock only waits for the release
+            running.catch(() => {});
+            return held;
         });
-        if (ran) return outcome;
+        (async () => {
+            try {
+                await request;
+            } finally {
+                decided();
+            }
+        })().catch(() => {});
+        await decision;
+        if (running) return running;
 
         // Another tab's sync holds the lock right now. An interval tick has
         // nothing to add — the next tick re-checks. A manual operation must
         // be reported, not run outside the lock: a 409 retry merely replays a
         // stale whole-gist snapshot and cannot protect the other tab's update.
         traceSync('skipped-another-tab', { silent });
+        this._lockRefusedToken = opToken;
         if (silent) return { ok: true, skipped: true, reason: 'another-tab' };
         showToast('Sync is running in another tab. Try again when it finishes.', { kind: 'warn' });
         return { ok: false, reason: 'another-tab' };
@@ -3727,7 +3814,53 @@ class SyncManager {
     _stillOwns(opToken) {
         // Cleanup keeps a cancelled operation's lock held (see `cleanup`) but
         // stops honouring its work, the same way a takeover does.
-        return this.busy === opToken && opToken > (this.lastCancelledToken || 0);
+        return (
+            this.busy === opToken &&
+            opToken > (this.lastCancelledToken || 0) &&
+            !(this._overtakenTokens?.has(opToken) ?? false)
+        );
+    }
+
+    /**
+     * Ask the player during a sync, with the browser-wide lock let go while the dialog waits.
+     *
+     * A dialog can sit open for hours. Held through it, the lock stopped every other tab's sync, the leader's
+     * automatic pushes included (2026-12-03: a conflict dialog left open from 6 pm held the gist for over four
+     * hours). The lock is taken back after the answer, waiting for any tab that took it meanwhile; if one
+     * landed a pull or push in between, this operation's view of the gist and the database is stale, and it is
+     * marked overtaken so the `_stillOwns` check after every dialog stands it down instead of acting on it.
+     * @param {number} opToken - The asking operation's `busy` token
+     * @param {Object} question - What `askChoice` takes
+     * @returns {Promise<*>} The answer
+     * @private
+     */
+    async _ask(opToken, question) {
+        // Taken over or cancelled: whatever it would ask is no longer its to decide, and a takeover that ran
+        // without the lock relies on this one still holding it
+        if (!this._stillOwns(opToken)) return null;
+        const lease = this._lockLeases?.get(opToken);
+        if (!lease || lease.pinned) return askChoice(question);
+        const before = await syncExchangeMark();
+        // A takeover can start during the read above and pin this lease: then it is no longer this one's to let go
+        if (!this._stillOwns(opToken)) return null;
+        if (!lease.release()) return askChoice(question);
+        let answer;
+        try {
+            answer = await askChoice(question);
+        } finally {
+            const retaken = await lease.reacquire();
+            let after = null;
+            try {
+                after = await syncExchangeMark();
+            } catch {
+                after = null;
+            }
+            if (!retaken || after !== before) {
+                this._overtakenTokens = this._overtakenTokens || new Set();
+                this._overtakenTokens.add(opToken);
+            }
+        }
+        return answer;
     }
 
     /**
@@ -3781,6 +3914,10 @@ class SyncManager {
             return { ok: false, reason: 'no-token' };
         }
         let takingOver = false;
+        let stuckHoldsLock = false;
+        let stuckToken = null;
+        let pinnedLease = null;
+        let stuckSince = 0;
         if (this.busy) {
             // A sync that has been "running" this long is a wedged one — a
             // hung request or an abandoned dialog — and honouring its lock
@@ -3790,6 +3927,17 @@ class SyncManager {
                     `[Sync] A ${label} is taking over a sync stuck busy since ${new Date(this.busySince).toISOString()}.`
                 );
                 takingOver = true;
+                // A sync waiting on a dialog has let the lock go (see `_ask`): then the takeover takes it like
+                // any other sync, or it would run alongside another tab's
+                const stuckLease = this._lockLeases?.get(this.busy);
+                stuckHoldsLock = stuckLease?.isHeld?.() ?? true;
+                // Running unlocked on the strength of the stuck one's lock: it must keep it from here on
+                if (stuckLease && stuckHoldsLock) {
+                    stuckLease.pinned = true;
+                    pinnedLease = stuckLease;
+                }
+                stuckToken = this.busy;
+                stuckSince = this.busySince;
             } else {
                 if (!silent) showToast('A sync is already running.', { kind: 'warn' });
                 return { ok: false, reason: 'busy' };
@@ -3802,7 +3950,9 @@ class SyncManager {
         try {
             // A takeover skips the cross-tab lock: the wedged operation it is
             // replacing is the very thing still holding it
-            const outcome = await (takingOver ? operation(token) : this._withCrossTabLock(silent, operation, token));
+            const outcome = await (takingOver && stuckHoldsLock
+                ? operation(token)
+                : this._withCrossTabLock(silent, operation, token));
             // A push that went up read every store whole, so the next store that cannot be read is news again.
             // Not any success: a pull in step with the gist, or a skipped push, read nothing whole
             if (label === 'push' && outcome?.ok && !outcome.skipped) {
@@ -3857,7 +4007,16 @@ class SyncManager {
         } finally {
             // Only if nobody took over: the wedged operation this one replaced
             // may still be in flight, and its `finally` must not unlock ours
-            if (this.busy === token) this.busy = false;
+            if (this.busy === token) {
+                // A takeover that never got the lock ran nothing: the sync it meant to replace is still the
+                // one running, and stays the owner rather than being stood down for it
+                const refused = takingOver && !stuckHoldsLock && this._lockRefusedToken === token;
+                this.busy = refused ? stuckToken : false;
+                if (refused) this.busySince = stuckSince;
+            }
+            if (this._lockRefusedToken === token) this._lockRefusedToken = null;
+            pinnedLease?.unpin();
+            this._overtakenTokens?.delete(token);
         }
     }
 }
@@ -4030,6 +4189,55 @@ function gistServerOf(remote) {
  * @param {Record<string, *>} entries - Bookkeeping keys to write
  * @returns {Promise<boolean>} Whether every key was written
  */
+/**
+ * Take the browser-wide sync lock and hold it until the returned function is called.
+ * @param {LockManager} locks - `navigator.locks`
+ * @param {boolean} ifAvailable - True to give up at once when another tab holds it; false to wait for it
+ * @returns {Promise<Function|null>} The release function, or null when the lock was not taken
+ */
+function acquireSyncLock(locks, ifAvailable) {
+    return new Promise((resolveAcquired) => {
+        let request;
+        try {
+            request = locks.request('toolasha-sync', ifAvailable ? { ifAvailable: true } : {}, (lock) => {
+                if (!lock) {
+                    resolveAcquired(null);
+                    return undefined;
+                }
+                // The lock stays held until this promise settles, which the caller does by releasing
+                return new Promise((resolveHeld) => resolveAcquired(() => resolveHeld()));
+            });
+        } catch {
+            resolveAcquired(null);
+            return;
+        }
+        Promise.resolve(request).catch(() => resolveAcquired(null));
+    });
+}
+
+/**
+ * What another tab's sync or gist link change writes in the bookkeeping every tab of this browser shares: a
+ * pull or push that landed, or a gist linked or forgotten, writes at least one of these. Compared across a dialog, it tells whether one ran meanwhile.
+ * @returns {Promise<string>} A fingerprint of those records
+ */
+async function syncExchangeMark() {
+    const keys = [
+        KEY_LAST_SYNCED_AT,
+        KEY_LAST_SYNCED_SEQ,
+        KEY_LAST_HASH,
+        KEY_LAST_PUSHED_VERSION,
+        // A gist linked, unlinked or started anew in another tab while the dialog waited (see `_exclusive`)
+        KEY_GIST_ID,
+        KEY_LINK_PENDING,
+        KEY_START_NEW,
+        // A pull in another tab that wrote some stores but not all, which leaves the records above unchanged
+        KEY_APPLY_EPOCH,
+    ];
+    const values = [];
+    for (const key of keys) values.push(await readBookkeeping(key, null));
+    return JSON.stringify(values);
+}
+
 async function rememberLocal(entries) {
     const written = await storage.putAll(STORE, entries, { bypassRestoreLatch: true });
     const expected = Object.keys(entries).length;
