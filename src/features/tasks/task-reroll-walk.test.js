@@ -3299,6 +3299,9 @@ describe("a finished walk re-arms itself, and Purple's Gift is claimed as a step
         expect(chipText()).toBe("▶ Claim Purple's Gift");
         expect(gift.onClick).not.toHaveBeenCalled();
         walk.advance();
+        // Pressed in the next task, after the walk's own click handler has returned
+        expect(gift.onClick).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(0);
         expect(gift.onClick).toHaveBeenCalledTimes(1);
         expect(clicks).toEqual(['Fishing - Shrimp:Claim Reward', 'Brewing - Coffee:Claim Reward']);
         expect(walk.state).toBe('waiting');
@@ -3346,6 +3349,7 @@ describe("a finished walk re-arms itself, and Purple's Gift is claimed as a step
         const gift = addGift(50, true);
         await walk.start();
         walk.advance();
+        vi.advanceTimersByTime(0);
         expect(gift.onClick).toHaveBeenCalledTimes(1);
 
         vi.advanceTimersByTime(10000);
@@ -3385,6 +3389,28 @@ describe("a finished walk re-arms itself, and Purple's Gift is claimed as a step
         walk.advance();
 
         expect(clicks).toEqual(['Fishing - Shrimp:Claim Reward']);
+        expect(gift.onClick).not.toHaveBeenCalled();
+    });
+
+    test('a gift claim stopped before its press runs is never pressed', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(50, true);
+        await walk.start();
+        expect(chipText()).toBe("▶ Claim Purple's Gift");
+        walk.advance();
+        walk.stop();
+        vi.advanceTimersByTime(0);
+        expect(gift.onClick).not.toHaveBeenCalled();
+    });
+
+    test('a gift claim whose button greyed out before its press runs is not pressed', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(50, true);
+        await walk.start();
+        walk.advance();
+        // Claimed by hand in the same moment: the live button is disabled when the press would run
+        answerGift(gift);
+        vi.advanceTimersByTime(0);
         expect(gift.onClick).not.toHaveBeenCalled();
     });
 

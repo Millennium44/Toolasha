@@ -2157,11 +2157,19 @@ class TaskRerollWalk {
         }
         // Cut short by the card's own redraw (the points text), not by a websocket reply
         this._armSettleWatch(planned, false);
-        clickThroughReact(button, { reactFirst: true });
         this._armGift(planned);
         this.state = 'waiting';
         this._render();
         this._replanSoon(SERVER_SETTLE_MS);
+        // The claim spends 50 Task Points, so it is pressed as the game's spend buttons must be: after this
+        // click handler has returned (next task), on the button found again then, and only while this walk is
+        // still the one waiting on it. A press that does not happen is the unanswered claim the wait hands back
+        const generation = this.startGeneration;
+        setTimeout(() => {
+            if (generation !== this.startGeneration || this.state !== 'waiting' || !this.pendingGift) return;
+            const live = this._giftButton();
+            if (live) clickThroughReact(live, { reactFirst: true });
+        }, 0);
         return true;
     }
 
