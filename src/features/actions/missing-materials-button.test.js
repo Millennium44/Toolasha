@@ -36,6 +36,8 @@ const state = vi.hoisted(() => ({
     wsOff: vi.fn(),
     // Off unless a test asks for the Tester shop hand-off
     testerShop: false,
+    // Per-item shop coin costs for a test that needs some lines unsold (undefined: every line sells at 100)
+    testerCosts: undefined,
     // The action queue, the production-input part of it, and dataManager listeners
     currentActions: [],
     queuedInputs: new Map(),
@@ -127,7 +129,7 @@ vi.mock('../../utils/game-lookups.js', () => ({
 vi.mock('../../utils/tester-shop.js', () => ({
     testerShopEnabled: () => state.testerShop,
     // Every line of the test bill is sold, so the whole bill takes the shop path
-    testerShopCoinCost: () => (state.testerShop ? 100 : 0),
+    testerShopCoinCost: (hrid) => (state.testerShop ? (state.testerCosts ? state.testerCosts[hrid] || 0 : 100) : 0),
 }));
 vi.mock('../../utils/react-input.js', () => ({
     setReactInputValue: (...args) => globalThis.__repeatWrites?.(...args),
@@ -2672,5 +2674,55 @@ describe('the enhancing button shows what buying the missing lines costs', () =>
         expect(missingMaterials.describeMissingMaterials([], { withTotal: true, priceOf }).label).toBe(
             'Missing Mats Marketplace'
         );
+    });
+});
+
+describe('the enhancing coin total follows where the button sends the bill', () => {
+    const lines = [
+        { itemHrid: '/items/shop_line', itemName: 'Shop Line', missing: 10, isTradeable: true },
+        { itemHrid: '/items/market_line', itemName: 'Market Line', missing: 2, isTradeable: true },
+        { itemHrid: '/items/no_price', itemName: 'No Price', missing: 5, isTradeable: true },
+    ];
+
+    beforeEach(() => {
+        for (const k of Object.keys(buyPrices)) delete buyPrices[k];
+        buyPrices['/items/shop_line'] = { price: 9_999, estimated: false };
+        buyPrices['/items/market_line'] = { price: 1_000, estimated: false };
+        state.testerCosts = { '/items/shop_line': 50 };
+    });
+
+    afterEach(() => {
+        state.testerShop = false;
+        state.testerCosts = undefined;
+        for (const k of Object.keys(buyPrices)) delete buyPrices[k];
+    });
+
+    test('on the test server a shop-sold line costs the shop price, the rest the market, unpriced stays flagged', () => {
+        state.testerShop = true;
+        const priceOf = missingMaterials.bundleBuyPriceOf(lines);
+        expect(missingMaterials.missingBuyTotal(lines, priceOf)).toEqual({
+            total: 50 * 10 + 1_000 * 2,
+            unpriced: ['No Price'],
+            estimated: [],
+        });
+        const { label } = missingMaterials.describeMissingMaterials(lines, { withTotal: true, priceOf });
+        expect(label).toContain('≥ 2.5K ⚠');
+    });
+
+    test('on live (or with the setting off) every line stays at the market buy side', () => {
+        state.testerShop = false;
+        const priceOf = missingMaterials.bundleBuyPriceOf(lines);
+        expect(priceOf).toBeUndefined();
+        expect(missingMaterials.missingBuyTotal(lines, priceOf)).toEqual({
+            total: 9_999 * 10 + 1_000 * 2,
+            unpriced: ['No Price'],
+            estimated: [],
+        });
+    });
+
+    test('a bill the shop sells nothing of stays on the market even on the test server', () => {
+        state.testerShop = true;
+        state.testerCosts = {};
+        expect(missingMaterials.bundleBuyPriceOf(lines)).toBeUndefined();
     });
 });

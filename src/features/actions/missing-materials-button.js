@@ -232,6 +232,23 @@ function defaultBuyPrice(itemHrid) {
 }
 
 /**
+ * Unit price resolver for a bill's total that follows where the button sends the player: when the
+ * Tester shop takes the bill (test server, `pricing_testerShop`, and it sells some line), a line it
+ * sells costs the shop's coins and every other line the market's buy side. Anywhere else, undefined
+ * so the caller keeps the market resolver. A line the shop does not price stays on the market, and a
+ * missing price is still reported as unpriced by {@link missingBuyTotal}, never summed as 0.
+ * @param {Array<Object>} materials - Lines from the material calculator
+ * @returns {Function|undefined} priceOf for {@link missingBuyTotal}
+ */
+export function bundleBuyPriceOf(materials) {
+    if (!wantsTesterShop(materials)) return undefined;
+    return (itemHrid) => {
+        const coins = testerShopCoinCost(itemHrid);
+        return coins > 0 ? { price: coins, estimated: false } : defaultBuyPrice(itemHrid);
+    };
+}
+
+/**
  * Label and tooltip for a button, from the same lines it will open.
  *
  * @param {Array<Object>} materials - Lines from the material calculator
