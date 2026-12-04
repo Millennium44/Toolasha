@@ -765,7 +765,7 @@ class CombatSimulator {
                 this.processEnrageTickEvent(event);
                 break;
             case AbilityCastEndEvent.type:
-                this.tryUseAbility(event.source, event.ability, event.prepaid === true);
+                this.tryUseAbility(event.source, event.ability, event.charged === true);
                 break;
             case AwaitCooldownEvent.type:
                 this.addNextAttackEvent(event.source);
@@ -2065,13 +2065,14 @@ class CombatSimulator {
 
     /**
      * Start charging a charged ability (Dragonbreath, 2026-12-04 patch; new rules only). Its cooldown starts now
-     * and the cast lands when `event` fires, as a prepaid cast. A stun or silence on the caster before then removes
+     * and the cast lands when `event` fires, as a charged cast. A stun or silence on the caster before then removes
      * the event the way it cancels any cast: the breath is lost and its cooldown keeps running from this start, so
      * there is no instant re-charge. Both measured by a sim author over ~4 h and 396 breath hits on the test server.
      *
-     * The mana is paid now too (our wire reading: the cast start carries the spend). UNSETTLED: that same report
-     * says an interrupted breath spends no mana. A dragon's mana rarely binds, so this is left until a live stun
-     * test decides it.
+     * No mana is paid here: the start only checks the caster can afford it (canUseAbility, before this is called).
+     * The 100 is paid when the breath lands (tryUseAbility), so an interrupted breath spends none. Measured live
+     * 2026-12-04: every landing showed -100 at landing (369/369), no drop at any charge start, and 0 of 62 stunned
+     * or silenced breaths spent mana.
      *
      * @private
      * @param {Object} source - The caster
@@ -2080,8 +2081,7 @@ class CombatSimulator {
      */
     _beginCharge(source, ability, event) {
         ability.lastUsed = this.simulationTime;
-        this._payAbilityMana(source, ability);
-        event.prepaid = true;
+        event.charged = true;
         source.chargingCast = event;
     }
 
@@ -2090,31 +2090,38 @@ class CombatSimulator {
      * @private
      * @param {Object} source - The caster
      * @param {Object} ability - The ability cast
+     * @param {number} [cost] - What is spent, when not the ability's full cost (a charged cast landing short)
      */
-    _payAbilityMana(source, ability) {
+    _payAbilityMana(source, ability, cost = ability.manaCost) {
         if (source.isPlayer) {
             this.simResult.addCastMade(source, ability);
             if (source.abilityManaCosts.has(ability.hrid)) {
-                source.abilityManaCosts.set(ability.hrid, source.abilityManaCosts.get(ability.hrid) + ability.manaCost);
+                source.abilityManaCosts.set(ability.hrid, source.abilityManaCosts.get(ability.hrid) + cost);
             } else {
-                source.abilityManaCosts.set(ability.hrid, ability.manaCost);
+                source.abilityManaCosts.set(ability.hrid, cost);
             }
         }
 
-        source.combatDetails.currentManapoints -= ability.manaCost;
+        source.combatDetails.currentManapoints -= cost;
     }
 
     /**
      * Land a cast.
      * @param {Object} source - The caster
      * @param {Object} ability - The ability
-     * @param {boolean} [prepaid] - A charged cast whose mana was paid when the charge began (see _beginCharge)
+     * @param {boolean} [charged] - A charged cast landing (see _beginCharge): its mana is paid now, at the landing
      * @returns {boolean} Whether it was cast
      */
-    tryUseAbility(source, ability, prepaid = false) {
-        if (prepaid) {
+    tryUseAbility(source, ability, charged = false) {
+        if (charged) {
             source.chargingCast = null;
             if (source.combatDetails.currentHitpoints <= 0) return false;
+            // The charge's start checked the caster could afford it. Should its mana have dropped below the cost
+            // since (nothing in the sim drains a caster's mana but its own casts), the breath still lands and spends what is
+            // there, never going below 0. UNMEASURED: the game might cancel the breath instead; landing keeps a
+            // started charge's outcome the same as in every case that was measured.
+            const cost = Math.min(ability.manaCost, Math.max(0, source.combatDetails.currentManapoints));
+            this._payAbilityMana(source, ability, cost);
         } else {
             if (!this.canUseAbility(source, ability, true)) {
                 return false;
@@ -2122,7 +2129,7 @@ class CombatSimulator {
             this._payAbilityMana(source, ability);
             ability.lastUsed = this.simulationTime;
         }
-        // A prepaid (charged) cast keeps the lastUsed its charge's start set: the cooldown runs from the start
+        // A charged cast keeps the lastUsed its charge's start set: the cooldown runs from the start
 
         if (this.zone?.isDungeon && source.isPlayer) {
             // First living enemy is what a single-target effect will pick;

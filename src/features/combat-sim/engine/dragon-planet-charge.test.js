@@ -1,5 +1,5 @@
 /**
- * Dragonbreath's charge (2026-12-04 test-server patch): mana at the start, the breath when the charge ends, and
+ * Dragonbreath's charge (2026-12-04 test-server patch): the breath and its mana when the charge ends, and
  * a stun or silence on the caster in between interrupting it. Every way a charge can end is driven here through
  * the simulator's own paths: it lands, the caster is stunned (at 4.9 s) or silenced, the caster dies, the
  * target dies, the wave ends, the queue is cleared. Plus the "Charging Status" trigger, two dragons charging at
@@ -97,7 +97,7 @@ afterEach(() => {
 });
 
 describe('a charge that lands', () => {
-    test('pays 100 mana at the start, lands 5 s / (1 + cast speed) later: 4.405 s at Attack 270', () => {
+    test('no mana at the start; lands 5 s / (1 + cast speed) later (4.405 s at Attack 270) and pays 100', () => {
         const { sim, dragons } = setup();
         const [dragon] = dragons;
         const mana = dragon.combatDetails.currentManapoints;
@@ -105,12 +105,13 @@ describe('a charge that lands', () => {
         const event = castEvent(sim, dragon);
         // The wire's `int` for Frostfire's breath was 4405286343 ns
         expect(event.time).toBeCloseTo(4405286343, -1);
-        expect(dragon.combatDetails.currentManapoints).toBe(mana - 100);
+        // Measured live: no mana drop at any charge start, -100 at every landing (369/369)
+        expect(dragon.combatDetails.currentManapoints).toBe(mana);
         expect(dragon.isCharging()).toBe(true);
 
         runUntil(sim, { event });
         expect(dragon.isCharging()).toBe(false);
-        expect(dragon.combatDetails.currentManapoints).toBeGreaterThanOrEqual(mana - 100); // not paid twice
+        expect(dragon.combatDetails.currentManapoints).toBe(mana - 100);
         expect(dragon.abilities[0].lastUsed).toBe(0); // the cooldown runs from the charge's start (measured)
         expect(breathAttacks(sim, dragon)).toBe(1);
         // The tanks carry retaliation, but nothing answers a breath: no retaliation row, not even a miss
@@ -125,7 +126,18 @@ describe('a charge that lands', () => {
         sim.addNextAttackEvent(dragon);
         expect(dragon.combatDetails.currentManapoints).toBe(mana);
         expect(dragon.isCharging()).toBe(false);
-        expect(castEvent(sim, dragon).prepaid).toBeUndefined();
+        expect(castEvent(sim, dragon).charged).toBeUndefined();
+    });
+
+    test('a caster left short of the cost by landing still breathes, spending what it has (unmeasured)', () => {
+        const { sim, dragons } = setup();
+        const [dragon] = dragons;
+        sim.addNextAttackEvent(dragon);
+        const event = castEvent(sim, dragon);
+        dragon.combatDetails.currentManapoints = 40;
+        runUntil(sim, { event });
+        expect(dragon.combatDetails.currentManapoints).toBe(0);
+        expect(breathAttacks(sim, dragon)).toBe(1);
     });
 });
 
@@ -144,7 +156,8 @@ describe('a charge interrupted', () => {
         expect(dragon.isStunned).toBe(true);
         expect(dragon.isCharging()).toBe(false);
         expect(castEvent(sim, dragon)).toBeNull();
-        expect(dragon.combatDetails.currentManapoints).toBeLessThanOrEqual(mana - 100);
+        // Measured live: 0 of 62 interrupted breaths spent mana
+        expect(dragon.combatDetails.currentManapoints).toBe(mana);
         // Measured (a sim author, 396 breaths): the cooldown started with the charge and is not given back
         expect(dragon.abilities[0].lastUsed).toBe(0);
         runUntil(sim, { time: 7 * ONE_SECOND });
@@ -160,11 +173,13 @@ describe('a charge interrupted', () => {
     test('a silence interrupts it too, and the caster goes back to attacking', () => {
         const { sim, dragons, players } = setup();
         const [dragon] = dragons;
+        const mana = dragon.combatDetails.currentManapoints;
         sim.addNextAttackEvent(dragon);
         runUntil(sim, { time: 2 * ONE_SECOND });
         control(sim, players[0], dragon, '/abilities/silencing_shot');
         expect(dragon.isSilenced).toBe(true);
         expect(dragon.isCharging()).toBe(false);
+        expect(dragon.combatDetails.currentManapoints).toBe(mana);
         expect(sim.eventQueue.getByTypeAndSource(AutoAttackEvent.type, dragon)).not.toBeNull();
         runUntil(sim, { time: 6 * ONE_SECOND });
         expect(breathAttacks(sim, dragon)).toBe(0);
