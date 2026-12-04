@@ -985,9 +985,10 @@ class MarketplaceShortcuts {
         const gameData = dataManager.getInitClientData();
         if (!gameData?.itemDetailMap) return null;
 
-        // Build cache on first use
-        if (!this.itemNameToHridCache) {
+        // A game patch swaps a new copy into the data manager mid-session: rebuild from it
+        if (!this.itemNameToHridCache || this.itemNameToHridSource !== gameData.itemDetailMap) {
             this.itemNameToHridCache = new Map();
+            this.itemNameToHridSource = gameData.itemDetailMap;
             for (const [hrid, item] of Object.entries(gameData.itemDetailMap)) {
                 if (item.name) {
                     this.itemNameToHridCache.set(item.name, hrid);

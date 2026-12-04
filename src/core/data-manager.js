@@ -203,6 +203,30 @@ function mergeCollectionRows(held, delta) {
 const GAME_CLIENT_DATA_KEY = 'initClientData';
 
 /**
+ * Milliseconds of a game data version (an ISO timestamp, sometimes with nanoseconds, as
+ * "2026-12-04T05:50:49.874059347Z"). Fraction digits past the third are dropped, since not
+ * every engine parses them.
+ * @param {*} version - versionTimestamp
+ * @returns {number} Milliseconds, or NaN when it is not a timestamp
+ */
+function versionTime(version) {
+    if (typeof version !== 'string') return NaN;
+    return Date.parse(version.replace(/(\.\d{3})\d+/, '$1'));
+}
+
+/**
+ * Whether one game data version is later than another, compared as dates.
+ * @param {*} candidate - The version that might replace the held one
+ * @param {*} held - The version held
+ * @returns {boolean} True only when both are timestamps and the candidate is later
+ */
+function isNewerVersion(candidate, held) {
+    const a = versionTime(candidate);
+    const b = versionTime(held);
+    return Number.isFinite(a) && Number.isFinite(b) && a > b;
+}
+
+/**
  * Whether a payload is a usable copy of the game's static data: an object with a
  * version and the maps nearly every reader depends on.
  * @param {*} data - Candidate init client data
@@ -4031,7 +4055,11 @@ class DataManager {
                 ) {
                     return;
                 }
-                this._applyWireClientData(localStorageUtil.getInitClientData(), { fromWire: false });
+                const stored = localStorageUtil.getInitClientData();
+                // Newer only, as the startup read: a stored copy never trades the held one down
+                const held = this.initClientData?.versionTimestamp;
+                if (held && !isNewerVersion(stored?.versionTimestamp, held)) return;
+                this._applyWireClientData(stored, { fromWire: false });
             } catch (error) {
                 console.error('[Data Manager] Failed to follow the stored game data:', error);
             }

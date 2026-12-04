@@ -1179,11 +1179,14 @@ class InventoryBadgeManager {
      * @param {Object} gameData - Game data
      */
     buildNameToHridMap(gameData) {
-        if (this.nameToHridMap) {
+        // Built once per copy of the game data: a game patch swaps a new one in mid-session
+        const source = gameData?.itemDetailMap ?? null;
+        if (this.nameToHridMap && this.nameToHridSource === source) {
             return; // Already built
         }
 
         this.nameToHridMap = new Map();
+        this.nameToHridSource = source;
 
         if (!gameData || !gameData.itemDetailMap) {
             console.warn('[InventoryBadgeManager] Cannot build name lookup: missing itemDetailMap');
@@ -1211,8 +1214,8 @@ class InventoryBadgeManager {
      * @returns {string|null} Item HRID or null if not found
      */
     findItemHrid(itemName, gameData) {
-        // Build map on first use (lazy initialization)
-        if (!this.nameToHridMap) {
+        // Build map on first use (lazy initialization), and again for a new copy of the game data
+        if (!this.nameToHridMap || this.nameToHridSource !== (gameData?.itemDetailMap ?? null)) {
             this.buildNameToHridMap(gameData);
         }
 

@@ -1810,6 +1810,33 @@ test('an item two gathering actions drop is credited to the action that yields t
     expect(collectionFilters.itemActionCache.eternal_milk.actionDetails.levelRequirement.level).toBe(100);
 });
 
+test('the item -> action cache is rebuilt for a new copy of the game data (a game patch)', () => {
+    mockDataManager.clientData = {
+        actionDetailMap: {
+            '/actions/milking/cow': {
+                baseTimeCost: 10e9,
+                dropTable: [{ itemHrid: '/items/milk', dropRate: 1, minCount: 1, maxCount: 1 }],
+            },
+        },
+    };
+    collectionFilters._buildItemActionCache();
+    expect(collectionFilters.itemActionCache.dragon_milk).toBeUndefined();
+
+    mockDataManager.clientData = {
+        actionDetailMap: {
+            ...mockDataManager.clientData.actionDetailMap,
+            '/actions/milking/dragon': {
+                baseTimeCost: 10e9,
+                dropTable: [{ itemHrid: '/items/dragon_milk', dropRate: 1, minCount: 1, maxCount: 1 }],
+            },
+        },
+    };
+    collectionFilters._buildItemActionCache();
+
+    expect(collectionFilters.itemActionCache.dragon_milk.source).toBe('dropTable');
+    expect(collectionFilters.itemActionCache.milk.source).toBe('dropTable');
+});
+
 describe('items per hour with the talisman Abundance line', () => {
     const gather = (context) => {
         mockEfficiency.context = { actionTime: 10, efficiencyMultiplier: 1.5, totalGathering: 0.2, ...context };

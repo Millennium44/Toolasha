@@ -1404,9 +1404,19 @@ class CollectionFilters {
      * iteration order is stable within a session).
      */
     _buildItemActionCache() {
-        if (this.itemActionCache) return;
+        const source = dataManager.getInitClientData()?.actionDetailMap ?? null;
+        // A cache this method built is redone for a new copy of the game data (a game patch swaps one in
+        // mid-session); one set from outside is left alone
+        if (
+            this.itemActionCache &&
+            (this.itemActionCache !== this._builtItemActionCache || this._itemActionSource === source)
+        ) {
+            return;
+        }
         this.itemActionCache = {};
-        const actionDetailMap = dataManager.getInitClientData()?.actionDetailMap ?? {};
+        this._builtItemActionCache = this.itemActionCache;
+        this._itemActionSource = source;
+        const actionDetailMap = source ?? {};
         for (const actionDetails of Object.values(actionDetailMap)) {
             // Production actions use outputItems
             if (actionDetails.outputItems?.length) {

@@ -249,6 +249,37 @@ describe('another tab stores the patched data', () => {
         expect(seen).toEqual([{ previousVersion: OLD_VERSION, versionTimestamp: NEW_VERSION }]);
     });
 
+    test('an older stored copy is ignored: the held data is never traded down', () => {
+        const patched = clientData(NEW_VERSION, { dragon: true });
+        deliver(patched);
+        const onStorage = watch();
+        const seen = listen();
+        stored = clientData(OLD_VERSION);
+
+        onStorage({ key: 'initClientData' });
+
+        expect(dataManager.getInitClientData()).toBe(patched);
+        expect(dataManager.getMonsterSortIndex('/monsters/elder_dragon')).toBe(40);
+        vi.runAllTimers();
+        expect(seen).toEqual([]);
+    });
+
+    test("versions are compared as dates, so the game's nanosecond timestamps still order correctly", () => {
+        // As strings "...49.874059347Z" sorts before "...49Z" ('.' < 'Z'); as dates it is later
+        deliver(clientData('2026-12-04T05:50:49Z', { dragon: true }));
+        const onStorage = watch();
+
+        stored = clientData('2026-12-04T05:50:49.874059347Z');
+        onStorage({ key: 'initClientData' });
+        expect(dataManager.getInitClientData()).toBe(stored);
+        const held = stored;
+
+        // An earlier fraction of the same second is still older
+        stored = clientData('2026-12-04T05:50:49.5Z');
+        onStorage({ key: 'initClientData' });
+        expect(dataManager.getInitClientData()).toBe(held);
+    });
+
     test('any other key is ignored without reading the stored copy', () => {
         const onStorage = watch();
         const read = vi.spyOn(globalThis.localStorageUtil, 'getInitClientData');

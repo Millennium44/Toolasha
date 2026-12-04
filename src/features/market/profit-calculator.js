@@ -40,10 +40,29 @@ import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
  */
 class ProfitCalculator {
     constructor() {
-        // Cached static game data (never changes during session)
+        // Cached static game data, valid for the client data object they came from:
+        // a game patch swaps a new copy into the data manager mid-session
         this._itemDetailMap = null;
         this._actionDetailMap = null;
         this._communityBuffMap = null;
+        this._clientDataSource = null;
+    }
+
+    /**
+     * The data manager's client data, dropping the cached maps when it is a different
+     * copy from the one they were taken from.
+     * @returns {Object|null} Init client data
+     * @private
+     */
+    _currentClientData() {
+        const initData = dataManager.getInitClientData();
+        if (initData !== this._clientDataSource) {
+            this._itemDetailMap = null;
+            this._actionDetailMap = null;
+            this._communityBuffMap = null;
+            this._clientDataSource = initData;
+        }
+        return initData;
     }
 
     /**
@@ -51,8 +70,8 @@ class ProfitCalculator {
      * @returns {Object} Item details map from init_client_data
      */
     getItemDetailMap() {
+        const initData = this._currentClientData();
         if (!this._itemDetailMap) {
-            const initData = dataManager.getInitClientData();
             this._itemDetailMap = initData?.itemDetailMap || {};
         }
         return this._itemDetailMap;
@@ -63,8 +82,8 @@ class ProfitCalculator {
      * @returns {Object} Action details map from init_client_data
      */
     getActionDetailMap() {
+        const initData = this._currentClientData();
         if (!this._actionDetailMap) {
-            const initData = dataManager.getInitClientData();
             this._actionDetailMap = initData?.actionDetailMap || {};
         }
         return this._actionDetailMap;
@@ -75,8 +94,8 @@ class ProfitCalculator {
      * @returns {Object} Community buff details map from init_client_data
      */
     getCommunityBuffMap() {
+        const initData = this._currentClientData();
         if (!this._communityBuffMap) {
-            const initData = dataManager.getInitClientData();
             this._communityBuffMap = initData?.communityBuffTypeDetailMap || {};
         }
         return this._communityBuffMap;

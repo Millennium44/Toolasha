@@ -3523,12 +3523,33 @@ if (combatSimulatorSite === 'metz') {
     // `disable()` could reach it. A same-character re-init needs nothing from
     // here; a different character is a switch, which feature-registry owns.
     let startupBegun = false;
+    // Whether the startup canary has run, so a later game data swap reruns the schema half
+    let schemaCanaryRan = false;
 
     // The same check for a character switched to later. Late enough that the
     // new character's stats message has landed; the check itself skips a
     // switch still under way and any character it has already compared.
     dataManager.on('character_switched', () => {
         setTimeout(() => UI.gearStatsCheck?.runGearStatsCheck?.(), 3000);
+    });
+
+    // The schema canary again for game data swapped in after its startup run: the copy a
+    // game patch brings is the one most likely to have a new shape. Before that run there
+    // is nothing to do, since the startup run reads whatever copy is held by then.
+    dataManager.on('client_data_updated', () => {
+        if (!schemaCanaryRan) return;
+        try {
+            const failures = UI.schemaCanary.runSchemaCanary();
+            if (failures.length > 0) {
+                console.warn(
+                    '[Toolasha] Schema canary found missing game data after a game data update:',
+                    failures.map((f) => f.name)
+                );
+                UI.healthStatus.reportFailures(failures);
+            }
+        } catch (error) {
+            console.error('[Toolasha] Schema canary after a game data update failed:', error);
+        }
     });
 
     dataManager.on('character_initialized', (_data) => {
@@ -3690,6 +3711,7 @@ if (combatSimulatorSite === 'metz') {
                 //
                 // Note: Settings tab health check removed - tab only appears when user opens settings panel
                 setTimeout(() => {
+                    schemaCanaryRan = true;
                     const canaryFailures = [...checkAnchorCanaries(), ...UI.schemaCanary.runSchemaCanary()];
                     if (canaryFailures.length > 0) {
                         console.warn(
