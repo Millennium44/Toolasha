@@ -872,13 +872,14 @@ export const recommendationMethods = {
                 lines.push(
                     `Effective level ${result.effectiveLevel} = base ${result.baseLevel}${bonus ? ` + ${+bonus.toFixed(2)} buffs` : ''}`
                 );
-                // The model's own terms: 0.8 × (1 + level bonus + gear bonus), held to 5%–100%
+                // The model's own terms: base (0.8, 0.7 on the test server) × (1 + level bonus + gear bonus), held to 5%–100%
                 const lb = Number(result.levelBonus) || 0;
                 const sb = Number(result.successBonus) || 0;
-                const raw = 0.8 * (1 + lb + sb);
+                const base = Number(result.successBase) || 0.8;
+                const raw = base * (1 + lb + sb);
                 const limited = Math.abs(raw - (result.successChance || 0)) > 1e-9;
                 lines.push(
-                    `Success = 0.8 × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
+                    `Success = ${base} × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
                         `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((result.successChance || 0) * 100).toFixed(1)}%` +
                         `${limited ? ' (limited to 5%–100%)' : ''}`
                 );
@@ -894,8 +895,9 @@ export const recommendationMethods = {
                 );
                 const lb = Number(result.levelBonus) || 0;
                 const sb = Number(result.successBonus) || 0;
+                const base = Number(result.successBase) || 0.8;
                 lines.push(
-                    `Success = 0.8 × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
+                    `Success = ${base} × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
                         `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((result.successChance || 0) * 100).toFixed(1)}%`
                 );
                 lines.push(`Clear ${((result.clearChance || 0) * 100).toFixed(1)}% at that room`);

@@ -11880,8 +11880,9 @@ class LabSimUI {
         lines.push(`Level gap: ${r.effectiveLevel} − ${room} = ${delta >= 0 ? '+' : ''}${delta}`);
         const lb = Number(r.levelBonus) || 0;
         const sb = Number(r.successBonus) || 0;
+        const base = Number(r.successBase) || 0.8;
         lines.push(
-            `Success = 0.8 × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
+            `Success = ${base} × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
                 `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((r.successChance || 0) * 100).toFixed(1)}%`
         );
         if (Number.isFinite(r.doubleChance) && r.doubleChance > 0) {

@@ -18,6 +18,10 @@ On the test server, per-skill XP from charms, capes, tools and talismans now mul
 
 After a game update, Toolasha kept using the old item, monster and ability data until you reloaded. It now takes the new data as soon as the game receives it.
 
+### Labyrinth and trial skilling use the test server's 70% base
+
+On the test server, Labyrinth skilling rooms and guild skilling trials now start from a 70% success base and count the new Challenge Success stat from gear and talismans, matching the 2026-12-04 patch. Live keeps 80%.
+
 ### Scroll Planner remembers "hours" and "top up"
 
 The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.

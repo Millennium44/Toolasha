@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/skilling-success.js',
+        // The labyrinth rooms (combat), the guild trial model (guild, run in workers too) and the skilling sim read it
+        'Pure functions over the hostname and a stat table; no module state to share.',
+    ],
+    [
         'src/utils/deletion-tombstones.js',
         // The sync merges of the goal list (actions), watchlist (market and utils) and overlay layouts (ui) all read it
         'Pure functions over a tombstone map and a constant; no module state to share.',

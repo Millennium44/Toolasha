@@ -46,6 +46,7 @@ export const SKIP_THRESHOLD_RANGE = 1000;
 /**
  * Clamp a labyrinth skilling/enhancing success rate to the game's bounds:
  * SkillingSuccessRate = MAX(5%, 0.80 * (1 + LevelBonus + Buffs)), capped at 100%
+ * (test server since 2026-12-04: 0.70 * (1 + LevelBonus + ChallengeSuccess + Buffs); see utils/skilling-success.js)
  * @param {number} v - Raw success rate
  * @returns {number}
  */
