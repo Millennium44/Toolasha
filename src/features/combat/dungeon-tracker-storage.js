@@ -5,6 +5,7 @@
 
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
+import { clockOffsetMs, serverNow } from '../../core/server-clock.js';
 import { RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { isClearRun, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
@@ -592,10 +593,117 @@ export function mergeDeletedRunsForSync(local, incoming, clearedAt = 0) {
  *
  * @param {*} local - This device's epoch
  * @param {*} incoming - The downloaded epoch
- * @returns {number} The later of the two, 0 when neither is usable
+ * @returns {number} The later of the two, an epoch further ahead of the server's clock than the tolerance
+ *   standing as that clock, 0 when neither is usable
  */
 export function mergeClearEpochs(local, incoming) {
+    const now = serverNow();
+    return Math.max(clampEpoch(local, now), clampEpoch(incoming, now));
+}
+
+/** The plain forward-only fold, for a stamp that is only ever tested for being set */
+function maxEpoch(local, incoming) {
     return Math.max(Number(local) || 0, Number(incoming) || 0);
+}
+
+/** Where the far-future epochs already clamped are kept: device-local (the `toolasha_local_` prefix never syncs) */
+export const EPOCH_CLAMP_KEY = 'toolasha_local_dungeonClearEpochClamps';
+
+/** How many clamped epochs are remembered; the newest stay */
+export const EPOCH_CLAMP_CAP = 8;
+
+/** Raw far-future epoch to the instant it was first clamped to */
+const epochClamps = new Map();
+
+/** Whether the remembered clamps have been read (or could not be); until then no clamp is made or kept */
+let clampsLoaded = false;
+let clampsLoading = null;
+
+/**
+ * Load the remembered clamps from this device, once per page. Started at module load so a sync pull right
+ * after a reload does not fold before it lands; what is stored wins over anything held in memory.
+ * @returns {Promise<void>}
+ */
+export function loadEpochClamps() {
+    if (clampsLoading) return clampsLoading;
+    clampsLoading = (async () => {
+        try {
+            // Before storage is initialized `get` answers its default, which would pass for "nothing remembered"
+            // and let a known far-future epoch be clamped afresh; `tryGet` says it could not read instead
+            let stored = null;
+            if (typeof storage.tryGet === 'function') {
+                const probe = await storage.tryGet(EPOCH_CLAMP_KEY, 'settings');
+                // Unreadable: stay unloaded (far-future epochs are held back, the safe side) and read again later
+                if (probe === null) {
+                    clampsLoading = null;
+                    return;
+                }
+                stored = probe.found ? probe.value : null;
+            } else {
+                stored = await storage.get(EPOCH_CLAMP_KEY, 'settings', null);
+            }
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                for (const [raw, clamped] of Object.entries(stored)) {
+                    if (Number(clamped) > 0) epochClamps.set(Number(raw), Number(clamped));
+                }
+            }
+            clampsLoaded = true;
+        } catch (error) {
+            console.warn('[DungeonTrackerStorage] Could not read the remembered epoch clamps:', error);
+            clampsLoading = null;
+        }
+    })();
+    return clampsLoading;
+}
+
+/**
+ * Forget the in-memory clamps (tests); `loaded: false` puts them in the state before the stored ones are read.
+ * @param {{loaded?: boolean}} [options]
+ */
+export function resetEpochClamps({ loaded = true } = {}) {
+    epochClamps.clear();
+    clampsLoaded = loaded;
+    clampsLoading = loaded ? Promise.resolve() : null;
+}
+
+/**
+ * Remember what a far-future epoch was clamped to, so the same epoch is always the same instant.
+ * @param {number} raw - The epoch as downloaded
+ * @param {number} clamped - The server clock when it was first seen
+ */
+function rememberClamp(raw, clamped) {
+    epochClamps.set(raw, clamped);
+    while (epochClamps.size > EPOCH_CLAMP_CAP) epochClamps.delete(epochClamps.keys().next().value);
+    const snapshot = Object.fromEntries(epochClamps);
+    Promise.resolve()
+        .then(() => storage.set(EPOCH_CLAMP_KEY, snapshot, 'settings'))
+        .catch((error) => console.warn('[DungeonTrackerStorage] Could not keep the epoch clamp:', error));
+}
+
+/**
+ * An epoch no further ahead of the server's clock than {@link BASELINE_FUTURE_TOLERANCE_MS}, else the
+ * clock itself. A Clear History stamped by a device whose clock ran fast would otherwise drop every run
+ * recorded on a correct clock until that time arrived; the later-wins fold could never lower it.
+ * @param {*} value - A stored or downloaded epoch
+ * @param {number} now - The server's clock
+ * @returns {number} The epoch, 0 when unusable
+ */
+function clampEpoch(value, now) {
+    const epoch = Number(value) || 0;
+    // Once clamped, always the same instant: re-clamping to a later "now" on every fold would walk the epoch
+    // forward over runs recorded since, and so would believing the raw value once its time had passed
+    const seen = epochClamps.get(epoch);
+    if (seen !== undefined) return seen;
+    // Until the server's time is known the clock cannot be told from the stamp, so nothing is lowered
+    if (clockOffsetMs() === null || epoch <= now + BASELINE_FUTURE_TOLERANCE_MS) return epoch;
+    // A clamp made before the stored ones are read could differ from the one already kept (and overwrite it):
+    // this fold leaves the epoch out, and the next one, after the load, takes it
+    if (!clampsLoaded) {
+        loadEpochClamps();
+        return 0;
+    }
+    rememberClamp(epoch, now);
+    return now;
 }
 
 /**
@@ -635,7 +743,7 @@ function isUsableBaseline(stamp, horizon) {
  * @param {*} incoming - The downloaded map
  * @returns {Record<string, number>} The per-key maximum
  */
-export function mergeAverageBaselines(local, incoming, now = Date.now()) {
+export function mergeAverageBaselines(local, incoming, now = serverNow()) {
     const out = {};
     const horizon = Number(now) + BASELINE_FUTURE_TOLERANCE_MS;
     for (const side of [local, incoming]) {
@@ -898,6 +1006,7 @@ class DungeonTrackerStorage {
 
         const read = (async () => {
             try {
+                await loadEpochClamps();
                 // One readonly transaction for the four related records: at startup every separate
                 // transaction queued behind every other feature's. `tryGetMany` is all or nothing, so any
                 // unreadable key leaves the list unloaded, as the one-by-one reads did. Recovery must see
@@ -1700,7 +1809,7 @@ class DungeonTrackerStorage {
         // The epoch is what survives the round trip: a peer that never saw this
         // clear will push its whole history back, and the union that folds it in
         // has nothing else to tell those runs from ones recorded since.
-        this._clearedAt = Date.now();
+        this._clearedAt = serverNow();
         // The clear supersedes every tombstone it covers, which is why the set
         // is pruned here rather than emptied: a tombstone for a run the epoch
         // cannot place is still the only thing keeping that run away.
@@ -1773,7 +1882,7 @@ class DungeonTrackerStorage {
      * @param {number} [at] - Epoch milliseconds; defaults to now
      * @returns {Promise<boolean>} Whether the write landed
      */
-    async setAverageBaseline(statsKey, at = Date.now()) {
+    async setAverageBaseline(statsKey, at = serverNow()) {
         if (!statsKey) return false;
         const stamp = Number(at) || 0;
         if (!(stamp > 0)) return false;
@@ -2128,6 +2237,8 @@ class DungeonTrackerStorage {
 }
 
 const dungeonTrackerStorage = new DungeonTrackerStorage();
+// Read the remembered epoch clamps now, not at the first history read: a pull can fold before that
+loadEpochClamps();
 
 /**
  * The clear epoch a sync fold applies: this session's, or the download's when
@@ -2211,7 +2322,7 @@ registerSyncMerge({
 registerSyncMerge({
     store: RUNS_STORE,
     key: RUNS_DATE_REPAIR_KEY,
-    merge: mergeClearEpochs,
+    merge: maxEpoch,
     label: 'Dungeon run date-order repair',
     // Written once, by `repairSwappedDateRuns`, as a bare stamp that never goes backwards
     liveSafe: true,

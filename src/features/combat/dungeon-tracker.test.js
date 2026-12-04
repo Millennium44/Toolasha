@@ -2585,6 +2585,38 @@ describe('rebuilding history from the chat log', () => {
         expect((await tracker.backfillFromChatHistory()).runsAdded).toBe(0);
     });
 
+    test('a locally timed failed attempt on a known-slow clock is dated on the server clock', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const startAt = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(startAt + 120_000);
+        resetServerClock();
+        // This device runs 2 h slow; the server clock is known
+        noteServerStamp(Date.now() + 2 * 60 * 60 * 1000, Date.now());
+        try {
+            await tracker.recordAttempt({
+                run: {
+                    dungeonHrid: DEN,
+                    tier: 1,
+                    startTime: startAt,
+                    partyNames: ['Marketcow'],
+                    wavesCompleted: 3,
+                    currentWave: 4,
+                },
+                result: 'fail',
+                endTimestamp: startAt + 120_000,
+                endFromServer: false,
+                soloName: 'Marketcow',
+            });
+            const { run } = game.savedRuns.at(-1);
+            expect(run.timestamp).toBe('2026-08-04T12:00:00.000Z');
+            expect(run.duration).toBe(120_000);
+        } finally {
+            resetServerClock();
+            vi.useRealTimers();
+        }
+    });
+
     test('with failed runs recorded, a fail and a cancel are saved as what they were', async () => {
         game.recordAttempts = true;
         chatLog([
@@ -3354,6 +3386,25 @@ describe('banking a solo run', () => {
         expect(run.source).toBe('tracker');
         expect(run.dungeonName).toBe('Chimerical Den');
         expect(run.tier).toBe(1);
+    });
+
+    test('on a device whose clock is known to run slow, the saved start is on the server clock', async () => {
+        // Clear History is stamped on the server clock; a solo start left on a 2 h slow clock would file a run
+        // made after a clear as older than it, and the fold would drop it
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const startAt = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers();
+        vi.setSystemTime(startAt);
+        resetServerClock();
+        noteServerStamp(startAt + 2 * 60 * 60 * 1000, startAt);
+        try {
+            await soloRun({ startAt });
+            const { run } = game.savedRuns[0];
+            expect(run.timestamp).toBe('2026-08-04T12:00:00.000Z');
+            expect(run.duration).toBe(300_000);
+        } finally {
+            resetServerClock();
+        }
     });
 
     test('a party run whose key counts never arrived is not banked as solo', async () => {

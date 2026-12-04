@@ -13,6 +13,7 @@
  * import time and live in other bundles.
  */
 
+import { serverNow } from '../core/server-clock.js';
 import { stampAfter } from './deletion-tombstones.js';
 
 const GOALS_BASE = 'goalPlannerGoals';
@@ -142,7 +143,7 @@ function restampLayouts(map, now) {
  * @param {number} [now]
  * @returns {*} The value to write
  */
-export function restampRestoredRecord(key, value, now = Date.now()) {
+export function restampRestoredRecord(key, value, now = serverNow()) {
     const record = recordOf(key);
     if (!record) return value;
     let parsed = value;

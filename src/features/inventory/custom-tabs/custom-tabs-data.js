@@ -4,6 +4,8 @@
  * All mutating helpers return new objects (never mutate in place).
  */
 
+import { serverNow } from '../../../core/server-clock.js';
+import { stampAfter } from '../../../utils/deletion-tombstones.js';
 import { createCuratedRecord } from '../../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../../utils/sync-merge-registry.js';
 import { stableStringify } from '../../../utils/stable-stringify.js';
@@ -108,12 +110,18 @@ function itemsStampOf(tab) {
 }
 
 /**
- * Date a tab's item list (mutates the tab).
+ * Date a tab's item list (mutates the tab), later than any stamp it already holds.
+ *
+ * A stamp written on a fast clock before the server clock was known can sit ahead of `at`; stamping `at` over
+ * it (or leaving it) would date this edit before an earlier one, so a peer's copy of the old edit would win.
  * @param {Object} tab
  * @param {number} at
  */
 export function stampItems(tab, at) {
-    if (tab && typeof tab === 'object' && !(Number(tab.itemsUpdatedAt) >= at)) tab.itemsUpdatedAt = at;
+    if (!tab || typeof tab !== 'object') return;
+    const held = Number(tab.itemsUpdatedAt);
+    // Level with `at` is the same instant (a removal's tombstone already dated it); only a stamp ahead is stepped past
+    tab.itemsUpdatedAt = held > at ? stampAfter([held], at) : Math.max(held || 0, at);
 }
 
 /**
@@ -715,7 +723,7 @@ function normalizeTabs(tabs) {
  * @param {number} [now]
  * @returns {Object} The config, tombstone maps replaced only if some expired
  */
-function pruneTombstones(config, now = Date.now()) {
+function pruneTombstones(config, now = serverNow()) {
     let out = config;
     const removed = out?.removed;
     if (removed && typeof removed === 'object') {
@@ -1144,7 +1152,7 @@ export async function saveConfig(characterId, config) {
  * @param {number} [now]
  * @returns {Object} A config safe to hold and save
  */
-export function sanitizeImportedConfig(parsed, now = Date.now()) {
+export function sanitizeImportedConfig(parsed, now = serverNow()) {
     const {
         removed: _removed,
         removedItems: _removedItems,
@@ -1189,7 +1197,7 @@ export function sanitizeImportedConfig(parsed, now = Date.now()) {
  * @param {number} [now]
  * @returns {Object} The config to hold and save
  */
-export function importLayout(current, parsed, now = Date.now()) {
+export function importLayout(current, parsed, now = serverNow()) {
     const imported = sanitizeImportedConfig(parsed, now);
     if (!current || typeof current !== 'object' || !Array.isArray(current.tabs)) return imported;
     const cleared = clearAllTabs(current, now);
@@ -1245,6 +1253,19 @@ function clone(obj) {
 // ---------------------------------------------------------------------------
 
 /**
+ * A tab's new date: `at`, or one past any stamp it already holds ahead of that.
+ * @param {Object} tab
+ * @param {number} at
+ * @returns {number}
+ */
+function _stampPast(tab, at) {
+    return stampAfter(
+        [tab.updatedAt, tab.itemsUpdatedAt].filter((stamp) => Number(stamp) > at),
+        at
+    );
+}
+
+/**
  * Stamp a tab and every ancestor of it (mutates), because the merge resolves
  * whole top-level subtrees by id: an edit to a nested tab is an edit to the
  * root copy that carries it, and only the root's stamp is compared.
@@ -1256,11 +1277,11 @@ function clone(obj) {
 function _stampNode(tabs, id, at) {
     for (const tab of tabs) {
         if (tab.id === id) {
-            tab.updatedAt = at;
+            tab.updatedAt = _stampPast(tab, at);
             return true;
         }
         if (tab.children?.length && _stampNode(tab.children, id, at)) {
-            tab.updatedAt = at;
+            tab.updatedAt = _stampPast(tab, at);
             return true;
         }
     }
@@ -1274,7 +1295,7 @@ function _stampNode(tabs, id, at) {
  * @param {number} [at]
  * @returns {Object} The same config
  */
-function stampTab(config, tabId, at = Date.now()) {
+function stampTab(config, tabId, at = serverNow()) {
     if (tabId != null && Array.isArray(config?.tabs)) _stampNode(config.tabs, tabId, at);
     return config;
 }
@@ -1288,7 +1309,7 @@ function stampTab(config, tabId, at = Date.now()) {
  * @param {Object} tab - The tab being removed
  * @param {number} [at]
  */
-function tombstone(config, tab, at = Date.now()) {
+function tombstone(config, tab, at = serverNow()) {
     if (!config.removed || typeof config.removed !== 'object') config.removed = {};
     _walkTabs([tab], (node) => {
         config.removed[node.id] = at;
@@ -1313,11 +1334,17 @@ function tombstone(config, tab, at = Date.now()) {
  * @param {number} [at]
  * @returns {Object} The same config
  */
-export function tombstoneItem(config, tabId, itemHrid, at = Date.now()) {
+export function tombstoneItem(config, tabId, itemHrid, at = serverNow()) {
     if (!config || tabId == null || typeof itemHrid !== 'string' || itemHrid === LINEBREAK_HRID) return config;
     if (!config.removedItems || typeof config.removedItems !== 'object') config.removedItems = {};
     const bucket = config.removedItems[tabId] || (config.removedItems[tabId] = {});
-    bucket[itemHrid] = at;
+    // Later than the tab's own item stamp too, so a peer copy holding the item at that stamp loses to this removal
+    const held = Array.isArray(config.tabs) ? _findNode(config.tabs, tabId)?.tab : undefined;
+    // `updatedAt` too: foldItemList judges a copy's items by itemsStampOf, the later of the two fields
+    const ahead = [bucket[itemHrid], held?.itemsUpdatedAt, held?.updatedAt].filter((stamp) => Number(stamp) > at);
+    const graveAt = stampAfter(ahead, at);
+    bucket[itemHrid] = graveAt;
+    if (held && !(Number(held.itemsUpdatedAt) >= graveAt)) held.itemsUpdatedAt = graveAt;
     config.removedItems = capItemGraves(config.removedItems);
     return config;
 }
@@ -1352,7 +1379,7 @@ export function clearItemTombstone(config, tabId, itemHrid) {
  */
 export function addTab(config, parentId, name) {
     const c = clone(config);
-    const now = Date.now();
+    const now = serverNow();
     const tab = {
         id: makeId(),
         name,
@@ -1391,7 +1418,7 @@ export function removeTab(config, tabId) {
     if (c.selectedTabId === tabId) c.selectedTabId = null;
     const result = _findNode(c.tabs, tabId);
     if (!result) return c;
-    const now = Date.now();
+    const now = serverNow();
     tombstone(c, result.tab, now);
     recordRemoval(c, result.tab, now);
     const parentId = result.parent?.id ?? null;
@@ -1445,7 +1472,7 @@ function recordRemoval(config, tab, now) {
  * @param {number} [now]
  * @returns {Object} new config
  */
-export function clearAllTabs(config, now = Date.now()) {
+export function clearAllTabs(config, now = serverNow()) {
     const c = clone(config);
     if (!c.removed || typeof c.removed !== 'object') c.removed = {};
     const live = [];
@@ -1467,7 +1494,7 @@ export function clearAllTabs(config, now = Date.now()) {
     c.clearedAll = { ...clearRecordsOf(c), [makeId()]: { at, ids: [...ids], prior: [...prior] } };
     c.tabs = [];
     c.selectedTabId = null;
-    c.orderUpdatedAt = Math.max(Number(c.orderUpdatedAt) || 0, now);
+    c.orderUpdatedAt = Number(c.orderUpdatedAt) >= now ? stampAfter([c.orderUpdatedAt], now) : now;
     return c;
 }
 
@@ -1550,8 +1577,9 @@ export function moveTab(config, tabId, newIndex) {
     arr.splice(clampedIndex, 0, moved);
     // Order belongs to the list, not the tab: the config carries the stamp, and
     // a nested reorder also touches the parent that owns that child list
-    const now = Date.now();
-    c.orderUpdatedAt = now;
+    const now = serverNow();
+    // Past an order stamp still held from before the clock was corrected, or the stored order wins the fold
+    c.orderUpdatedAt = Number(c.orderUpdatedAt) >= now ? stampAfter([c.orderUpdatedAt], now) : now;
     if (result.parent) stampTab(c, result.parent.id, now);
     return c;
 }
@@ -1567,7 +1595,7 @@ export function addItem(config, tabId, itemHrid) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (result && !result.tab.items.includes(itemHrid)) {
-        const now = Date.now();
+        const now = serverNow();
         result.tab.items.push(itemHrid);
         clearItemTombstone(c, tabId, itemHrid);
         stampItems(result.tab, now);
@@ -1591,7 +1619,7 @@ export function insertItem(config, tabId, itemHrid, index) {
         const clamped = Math.max(0, Math.min(index, result.tab.items.length));
         result.tab.items.splice(clamped, 0, itemHrid);
         clearItemTombstone(c, tabId, itemHrid);
-        const now = Date.now();
+        const now = serverNow();
         stampItems(result.tab, now);
         stampTab(c, tabId, now);
     }
@@ -1610,7 +1638,7 @@ export function insertItem(config, tabId, itemHrid, index) {
 export function moveItem(config, sourceTabId, targetTabId, itemHrid, insertIndex) {
     if (sourceTabId === targetTabId) return config;
     const c = clone(config);
-    const now = Date.now();
+    const now = serverNow();
     // Remove from source
     const source = _findNode(c.tabs, sourceTabId);
     if (source) {
@@ -1647,7 +1675,7 @@ export function addLineBreak(config, tabId) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.items.push(LINEBREAK_HRID);
-        const now = Date.now();
+        const now = serverNow();
         stampItems(result.tab, now);
         stampTab(c, tabId, now);
     }
@@ -1671,7 +1699,7 @@ export function reorderItem(config, tabId, fromIndex, toIndex) {
     const clamped = Math.max(0, Math.min(toIndex, items.length - 1));
     const [moved] = items.splice(fromIndex, 1);
     items.splice(clamped, 0, moved);
-    const now = Date.now();
+    const now = serverNow();
     stampItems(result.tab, now);
     stampTab(c, tabId, now);
     return c;
@@ -1688,7 +1716,7 @@ export function removeItem(config, tabId, itemHrid) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (result) {
-        const now = Date.now();
+        const now = serverNow();
         result.tab.items = result.tab.items.filter((h) => h !== itemHrid);
         tombstoneItem(c, tabId, itemHrid, now);
         stampItems(result.tab, now);
@@ -1709,7 +1737,7 @@ export function removeItemAtIndex(config, tabId, index) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (result && index >= 0 && index < result.tab.items.length) {
-        const now = Date.now();
+        const now = serverNow();
         const [gone] = result.tab.items.splice(index, 1);
         tombstoneItem(c, tabId, gone, now);
         stampItems(result.tab, now);
@@ -1905,7 +1933,7 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
     const newByBase = new Map(newSnapshotItems.map((h) => [getBaseHrid(h), h]));
     let changed = false;
     // One time for every tombstone and the items stamp, so the removals read as made by this copy
-    const now = Date.now();
+    const now = serverNow();
 
     // Enhancement level changed → swap in items[]
     for (const [base, newHrid] of newByBase) {
@@ -1992,7 +2020,7 @@ export function cleanOrphanedBindings(config, tabId, currentSnapshotNames) {
     }
 
     // Remove orphaned bindings and their exclusive items
-    const now = Date.now();
+    const now = serverNow();
     for (const orphanName of orphanedNames) {
         const orphanItems = tab.loadoutBindings[orphanName] || [];
         for (const hrid of orphanItems) {

@@ -799,7 +799,9 @@ describe('who asks for the context', () => {
         });
 
         expect(own.map((options) => [options.label, paramsOf(options.merge)[2]]).sort()).toEqual([
-            ['Dungeon average baselines', 'now = Date.now()'],
+            // The default is `serverNow()`; the test transform renders a call to an import as `(0, serverNow)()`,
+            // which the parameter split cuts at the comma
+            ['Dungeon average baselines', 'now = (0'],
             ['Leaderboard rank badges', 'now = Date.now()'],
         ]);
         expect(own.every((options) => options.wantsContext !== true)).toBe(true);

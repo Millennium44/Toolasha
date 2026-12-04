@@ -18,6 +18,7 @@ import featureRegistry from '../core/feature-registry.js';
 import * as errorLog from '../core/error-log.js';
 // The reload-prompt log: every bundle records into the one list and the one set of listeners
 import * as reloadLog from '../core/reload-log.js';
+import * as serverClock from '../core/server-clock.js';
 import settingsStorage from '../core/settings-storage.js';
 import settingsMirror from '../core/settings-mirror.js';
 import storagePersistence from '../core/storage-persistence.js';
@@ -61,6 +62,7 @@ toolashaRoot.Core = {
     featureRegistry,
     errorLog,
     reloadLog,
+    serverClock,
     settingsStorage,
     settingsMirror,
     storagePersistence,

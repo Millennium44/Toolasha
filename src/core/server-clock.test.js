@@ -1,0 +1,93 @@
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import {
+    observeMessage,
+    clockOffsetMs,
+    serverNow,
+    resetServerClock,
+    noteServerStamp,
+    CORRECTION_THRESHOLD_MS,
+    WINDOW_MS,
+} from './server-clock.js';
+
+const SERVER = Date.parse('2026-12-03T12:00:00.000Z');
+const HOUR = 60 * 60 * 1000;
+
+/** The shape the game sends: ISO strings of the server's now, in endCharacterAction / endCharacterSkills */
+const actionCompleted = (serverMs) => ({
+    endCharacterAction: { id: 1, actionHrid: '/actions/milking/cow', updatedAt: new Date(serverMs).toISOString() },
+    endCharacterSkills: [{ skillHrid: '/skills/milking', updatedAt: new Date(serverMs).toISOString() }],
+});
+
+describe('server clock', () => {
+    beforeEach(() => {
+        resetServerClock();
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    test('knows nothing before a stamp arrives, and serverNow is Date.now', () => {
+        expect(clockOffsetMs()).toBeNull();
+        expect(serverNow()).toBe(Date.now());
+    });
+
+    test('a normal device keeps exact Date.now despite a trip of 119 ms', () => {
+        observeMessage('action_completed', actionCompleted(SERVER - 119), SERVER);
+        expect(clockOffsetMs()).toBe(119);
+        expect(serverNow()).toBe(Date.now());
+    });
+
+    test('a device 2 hours fast learns the skew from action_completed and corrects', () => {
+        vi.setSystemTime(SERVER + 2 * HOUR);
+        observeMessage('action_completed', actionCompleted(SERVER - 80), Date.now());
+        expect(clockOffsetMs()).toBe(2 * HOUR + 80);
+        expect(Math.abs(serverNow() - SERVER)).toBeLessThanOrEqual(80);
+    });
+
+    test('the shortest trip wins', () => {
+        vi.setSystemTime(SERVER + 2 * HOUR);
+        const at = Date.now();
+        observeMessage('action_completed', actionCompleted(at - 2 * HOUR - 119), at);
+        observeMessage('action_completed', actionCompleted(at - 2 * HOUR - 3), at);
+        expect(clockOffsetMs()).toBe(2 * HOUR + 3);
+    });
+
+    test('a new_battle spawnTime does not move the offset: a replayed wave carries an old one', () => {
+        const stale = { monsters: [{ spawnTime: new Date(SERVER - 5 * 60 * 1000).toISOString() }] };
+        observeMessage('new_battle', stale, SERVER);
+        expect(clockOffsetMs()).toBeNull();
+        observeMessage('action_completed', actionCompleted(SERVER - 40), SERVER);
+        observeMessage('new_battle', stale, SERVER);
+        expect(clockOffsetMs()).toBe(40);
+    });
+
+    test('a message with no usable stamp is ignored', () => {
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: 'not a date' } }, SERVER);
+        observeMessage('action_completed', {}, SERVER);
+        expect(clockOffsetMs()).toBeNull();
+    });
+
+    test('a clock just inside the threshold is left alone, just outside is corrected', () => {
+        noteServerStamp(SERVER - CORRECTION_THRESHOLD_MS, SERVER);
+        expect(serverNow()).toBe(Date.now());
+        resetServerClock();
+        noteServerStamp(SERVER - CORRECTION_THRESHOLD_MS - 1, SERVER);
+        expect(serverNow()).toBe(Date.now() - CORRECTION_THRESHOLD_MS - 1);
+    });
+
+    test('an old minimum ages out after two windows, so a corrected clock is followed', () => {
+        // A clock 2 h behind: every sample reads -2 h
+        vi.setSystemTime(SERVER);
+        noteServerStamp(SERVER + 2 * HOUR, SERVER);
+        expect(clockOffsetMs()).toBe(-2 * HOUR);
+        // Fixed within the same window or the next: the old minimum is still held
+        noteServerStamp(SERVER + WINDOW_MS - 20, SERVER + WINDOW_MS);
+        expect(clockOffsetMs()).toBe(-2 * HOUR);
+        // Two windows on, only samples taken since count
+        vi.setSystemTime(SERVER + 2 * WINDOW_MS);
+        noteServerStamp(Date.now() - 20, Date.now());
+        noteServerStamp(Date.now() - 30, Date.now());
+        expect(clockOffsetMs()).toBe(20);
+        expect(serverNow()).toBe(Date.now());
+    });
+});

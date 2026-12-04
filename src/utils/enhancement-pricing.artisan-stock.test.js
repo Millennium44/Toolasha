@@ -9,7 +9,19 @@ const handlers = vi.hoisted(() => new Map());
 
 vi.mock('../core/websocket.js', () => ({
     default: {
-        on: vi.fn((event, handler) => handlers.set(event, handler)),
+        // Every subscriber of a type runs, as on the real hook (the server clock also listens to action_completed)
+        on: vi.fn((event, handler) => {
+            const previous = handlers.get(event);
+            handlers.set(
+                event,
+                previous
+                    ? (data) => {
+                          previous(data);
+                          handler(data);
+                      }
+                    : handler
+            );
+        }),
         off: vi.fn(),
         onSocketEvent: vi.fn(),
         offSocketEvent: vi.fn(),

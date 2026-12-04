@@ -4,7 +4,7 @@
  * armed save; everything else here is arithmetic over a stored list.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     saved: {},
@@ -75,6 +75,11 @@ vi.mock('../../core/storage.js', () => ({
             game.saved[storeName] = { ...stored, ...structuredClone(entries) };
             return { values: game.saved[storeName], written };
         },
+        get: async (key, storeName, defaultValue) => game.saved[storeName]?.[key] ?? defaultValue,
+        set: async (key, value, storeName) => {
+            (game.saved[storeName] ||= {})[key] = value;
+            return true;
+        },
         getJSON: async (key, storeName, defaultValue) => game.saved[storeName]?.[key] ?? defaultValue,
         setJSON: async (key, value, storeName, immediate = false) => {
             game.writes.push([key, immediate]);
@@ -104,6 +109,9 @@ const {
     mergeRuns,
     mergeRunHistories,
     mergeClearEpochs,
+    resetEpochClamps,
+    loadEpochClamps,
+    EPOCH_CLAMP_KEY,
     mergeDeletedRuns,
     pruneTombstones,
     toTombstoneMap,
@@ -2228,5 +2236,134 @@ describe('failed and canceled attempts', () => {
 
         expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(0);
         expect(await dungeonTrackerStorage.getAllRuns({ includeAttempts: true })).toHaveLength(8);
+    });
+});
+
+describe('a Clear History stamped by a device whose clock runs ahead (#1210)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a pulled epoch far ahead of the server is clamped to the server clock', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers();
+        vi.setSystemTime(T);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+
+        expect(mergeClearEpochs(0, T + 2 * HOUR)).toBe(T);
+        expect(mergeClearEpochs(T + 2 * HOUR, 0)).toBe(T);
+        // Within the tolerance it is skew between devices and is believed as stamped
+        expect(mergeClearEpochs(0, T + 60 * 1000)).toBe(T + 60 * 1000);
+    });
+
+    test('clearAllRuns stamps the server clock, not the fast local one', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+
+        await dungeonTrackerStorage.clearAllRuns();
+
+        expect(Math.abs(dungeonTrackerStorage.clearedAt() - T)).toBeLessThan(1000);
+    });
+});
+
+describe('a far-future clear epoch from an older build keeps one clamped value (#1210)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../core/server-clock.js');
+        resetServerClock();
+        resetEpochClamps();
+        vi.useRealTimers();
+    });
+
+    test('folding it again an hour later does not walk the epoch over a run recorded between', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        resetServerClock();
+        resetEpochClamps();
+        noteServerStamp(T, Date.now());
+        const far = T + 2 * HOUR;
+
+        const first = mergeClearEpochs(0, far);
+        const run = { id: 'r', timestamp: new Date(T + 30 * 60 * 1000).toISOString() };
+        vi.setSystemTime(T + HOUR);
+        const second = mergeClearEpochs(first, far);
+
+        expect(second).toBe(first);
+        expect(applyClearEpoch([run], second)).toHaveLength(1);
+        // And once the raw epoch's own time has come it is still the instant it was first clamped to
+        vi.setSystemTime(far + 1000);
+        expect(mergeClearEpochs(first, far)).toBe(first);
+    });
+
+    test('a fold before the stored clamps are read neither makes nor overwrites one', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const far = T + 2 * HOUR;
+        // A reload: E was clamped to T on an earlier page and that is on disk; this page has read nothing yet
+        game.saved.settings = { [EPOCH_CLAMP_KEY]: { [far]: T } };
+        resetEpochClamps({ loaded: false });
+        const run = { id: 'r', timestamp: new Date(T + 30 * 60 * 1000).toISOString() };
+
+        vi.setSystemTime(T + HOUR);
+        const early = mergeClearEpochs(0, far);
+        expect(early).toBe(0);
+        expect(applyClearEpoch([run], early)).toHaveLength(1);
+        await Promise.resolve();
+        expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+
+        await loadEpochClamps();
+        expect(mergeClearEpochs(0, far)).toBe(T);
+        expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+    });
+
+    test('a read made before storage can answer does not count as "nothing remembered"', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const far = T + 2 * HOUR;
+        game.saved.settings = { [EPOCH_CLAMP_KEY]: { [far]: T } };
+        resetEpochClamps({ loaded: false });
+
+        // Storage not answering yet (before initialize): the load must stay open, not settle on an empty map
+        game.unreadable = true;
+        try {
+            await loadEpochClamps();
+            vi.setSystemTime(T + HOUR);
+            expect(mergeClearEpochs(0, far)).toBe(0);
+            // The fold asked for the read again; it answers the same while storage is still dark
+            await loadEpochClamps();
+            expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+        } finally {
+            game.unreadable = false;
+        }
+
+        // Once it answers, the next load reads the kept clamp and the same epoch maps to it
+        await loadEpochClamps();
+        expect(mergeClearEpochs(0, far)).toBe(T);
+        expect(game.saved.settings[EPOCH_CLAMP_KEY]).toEqual({ [far]: T });
+    });
+
+    test('before the server clock is known nothing is lowered, even for a slow local clock', () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T - 2 * HOUR);
+        // A peer's real, recent clear reads 2 h ahead of this slow clock
+        expect(mergeClearEpochs(0, T)).toBe(T);
     });
 });

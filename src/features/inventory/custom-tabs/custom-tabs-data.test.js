@@ -1803,3 +1803,123 @@ describe('importCategoryTabs', () => {
         expect(importCategoryTabs(config, [{ name: 'Equipment', items: ['/items/x'] }]).added).toBe(0);
     });
 });
+
+describe('a device whose clock runs ahead (#1209)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('its move-out tombstone loses to a later re-add on a correct clock', async () => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
+        const base = (items) => ({
+            version: 1,
+            selectedTabId: null,
+            tabs: [{ id: 't', name: 't', updatedAt: 100, itemsUpdatedAt: 100, items, children: [] }],
+        });
+
+        // Device A runs 2 h fast; its last action_completed said the server's now was T
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const removedOnA = removeItem(base(['/items/x']), 't', '/items/x');
+
+        // Device B, on a correct clock, puts the item back 30 minutes later
+        vi.setSystemTime(T + 30 * 60 * 1000);
+        resetServerClock();
+        const readdedOnB = addItem(base([]), 't', '/items/x');
+
+        expect(merge(readdedOnB, removedOnA).tabs[0].items).toEqual(['/items/x']);
+        expect(merge(removedOnA, readdedOnB).tabs[0].items).toEqual(['/items/x']);
+    });
+});
+
+describe('a stamp held from before the clock was corrected (#1209)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+    const config = (tab) => ({
+        version: 1,
+        selectedTabId: null,
+        tabs: [{ id: 't', name: 't', items: [], children: [], ...tab }],
+    });
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../../../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a later rename is dated after the future stamp it follows', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const held = T + 2 * HOUR;
+        const next = renameTab(config({ updatedAt: held }), 't', 'renamed');
+        expect(next.tabs[0].updatedAt).toBeGreaterThan(held);
+    });
+
+    test('a re-add after a removal stamped on the uncorrected fast clock wins at the peer', async () => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        const before = config({ updatedAt: 100, itemsUpdatedAt: 100, items: ['/items/x'] });
+        const removed = removeItem(before, 't', '/items/x');
+        // The first action_completed arrives; the clock is now known to be 2 h fast
+        vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
+        noteServerStamp(T + 60 * 1000, Date.now());
+        const readded = addItem(removed, 't', '/items/x');
+
+        // Dated after the removal it undoes, not level with it: a tie is settled by whichever copy a fold reads first
+        expect(readded.tabs[0].itemsUpdatedAt).toBeGreaterThan(removed.removedItems.t['/items/x']);
+        expect(merge(readded, removed).tabs[0].items).toEqual(['/items/x']);
+        expect(merge(removed, readded).tabs[0].items).toEqual(['/items/x']);
+    });
+
+    test('a removal after a rename stamped on the fast clock stays removed against the pre-removal copy', async () => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
+        resetServerClock();
+        noteServerStamp(T + 60 * 1000, Date.now());
+        // Renamed before the offset was known: its updatedAt is 2 h ahead of the corrected clock
+        const before = config({ updatedAt: T + 2 * HOUR, itemsUpdatedAt: 100, items: ['/items/x'] });
+        const removed = removeItem(before, 't', '/items/x');
+
+        expect(removed.removedItems.t['/items/x']).toBeGreaterThan(T + 2 * HOUR);
+        expect(merge(removed, before).tabs[0].items).toEqual([]);
+        expect(merge(before, removed).tabs[0].items).toEqual([]);
+    });
+
+    test('a reorder after one stamped on the fast clock is dated after it', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
+        resetServerClock();
+        noteServerStamp(T + 60 * 1000, Date.now());
+        const held = T + 2 * HOUR;
+        const two = {
+            version: 1,
+            selectedTabId: null,
+            orderUpdatedAt: held,
+            tabs: [
+                { id: 'a', name: 'a', items: [], children: [] },
+                { id: 'b', name: 'b', items: [], children: [] },
+            ],
+        };
+        expect(moveTab(two, 'b', 0).orderUpdatedAt).toBeGreaterThan(held);
+    });
+});

@@ -1,4 +1,4 @@
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi, afterEach } from 'vitest';
 import {
     addToWatchlist,
     removeFromWatchlist,
@@ -470,5 +470,37 @@ describe('merging two devices watchlists', () => {
 
         expect(mergeWatchlists(removed, stillHas).entries).toHaveLength(1);
         expect(mergeWatchlists(stillHas, removed).entries).toHaveLength(1);
+    });
+});
+
+describe('a device whose clock runs ahead (#1227)', () => {
+    const T = Date.parse('2026-12-03T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    afterEach(async () => {
+        const { resetServerClock } = await import('../core/server-clock.js');
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('its removal loses to a re-add on a correct clock within the skew window', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../core/server-clock.js');
+        const { stampAfter } = await import('./deletion-tombstones.js');
+        const { withRemovals } = await import('./watchlist.js');
+
+        // A runs 2 h fast and has seen the server's time
+        vi.useFakeTimers();
+        vi.setSystemTime(T + 2 * HOUR);
+        resetServerClock();
+        noteServerStamp(T, Date.now());
+        const a = { entries: [], removed: withRemovals(undefined, ['/items/x']) };
+
+        // B, correct, adds the item 30 minutes after the removal
+        vi.setSystemTime(T + 30 * 60 * 1000);
+        resetServerClock();
+        const b = { entries: [{ hrid: '/items/x', name: 'x', source: null, addedAt: stampAfter([]) }] };
+
+        expect(mergeWatchlists(b, a).entries.map((e) => e.hrid)).toEqual(['/items/x']);
+        expect(mergeWatchlists(a, b).entries.map((e) => e.hrid)).toEqual(['/items/x']);
     });
 });
