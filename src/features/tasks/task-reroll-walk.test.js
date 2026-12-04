@@ -3087,3 +3087,371 @@ describe('the first press does not wait on storage', () => {
         slow.mockRestore();
     });
 });
+
+// ---------------------------------------------------------------------------
+// A finished walk shows the next step; Purple's Gift is a step
+// ---------------------------------------------------------------------------
+
+describe("a finished walk re-arms itself, and Purple's Gift is claimed as a step", () => {
+    const FISHING = '/actions/fishing/shrimp';
+    const CLAIM = ['Claim Reward'];
+    const mutate = () => watcher.callback([{ target: document.body }]);
+    const DISABLED = 'Button_button__1Fe9z Button_secondary__1wAfX Button_fullWidth__17pVU Button_disabled__wCyIq';
+    const ENABLED = 'Button_button__1Fe9z Button_secondary__1wAfX Button_fullWidth__17pVU';
+
+    /**
+     * Put Purple's Gift on the panel, with a React handler behind its Claim button.
+     * @returns {{card: HTMLElement, button: HTMLElement, onClick: Function}}
+     */
+    function addGift(points, enabled) {
+        const panel = document.querySelector('[class*="TasksPanel_tasksPanel"]');
+        const card = document.createElement('div');
+        card.className = 'TasksPanel_purplesGift__fixture';
+        const text = document.createElement('span');
+        text.textContent = `Purple's Gift: ${points} / 50 Task Points`;
+        const button = document.createElement('button');
+        button.textContent = 'Claim';
+        button.className = enabled ? ENABLED : DISABLED;
+        button.disabled = !enabled;
+        record(button, 'Gift', 'Claim');
+        card.append(text, button);
+        panel.appendChild(card);
+        const onClick = vi.fn();
+        const fiber = { stateNode: button, memoizedProps: { onClick }, return: null, child: null, sibling: null };
+        const rootFiber = document.getElementById('root')._reactRootContainer.current;
+        let last = rootFiber.child;
+        if (!last) rootFiber.child = fiber;
+        else {
+            while (last.sibling) last = last.sibling;
+            last.sibling = fiber;
+        }
+        return { card, button, onClick, text };
+    }
+    /** The game answers the gift claim: points drop and the button greys out */
+    const answerGift = (gift) => {
+        gift.text.textContent = "Purple's Gift: 0 / 50 Task Points";
+        gift.button.className = DISABLED;
+        gift.button.disabled = true;
+    };
+    const removeCard = (list, slot) => list.children[slot - 1].remove();
+
+    beforeEach(async () => {
+        walk.isInitialized = false;
+        watcher.callback = null;
+        walk.priorSummary = '';
+        walk.pendingGift = null;
+        walk.giftWaits = 0;
+        walk.manualFor = new Set();
+        await walk.initialize();
+        walk.protectedHrids = new Set([MILKING]);
+    });
+
+    const finished = async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        expect(chipText()).toBe('↻ Walk again');
+        return list;
+    };
+
+    test('done with nothing to do stays Walk again, however often the board redraws', async () => {
+        await finished();
+        const planSpy = vi.spyOn(walk, '_plan');
+        mutate();
+        mutate();
+        mutate();
+        await flush();
+        // One look at the board, then the unchanged board is not looked at again
+        expect(planSpy).toHaveBeenCalledTimes(1);
+        expect(walk.state).toBe('done');
+        expect(chipText()).toBe('↻ Walk again');
+        expect(clicks).toEqual([]);
+        planSpy.mockRestore();
+    });
+
+    test('the look at the board leaves the finished walk exactly as it was', async () => {
+        await finished();
+        const before = { tally: { ...walk.tally }, summary: walk.summary, index: walk.index, message: walk.message };
+        mutate();
+        await flush();
+        expect(walk.tally).toEqual(before.tally);
+        expect(walk.summary).toBe(before.summary);
+        expect(walk.index).toBe(before.index);
+        expect(walk.message).toBe(before.message);
+        expect(walk.walkBegun).toBe(false);
+        expect(walk.manualFor.size).toBe(0);
+    });
+
+    test('an unread notice arriving shows the Read step with no click', async () => {
+        const list = await finished();
+        unreadNotice(list);
+        mutate();
+        await flush();
+
+        expect(chipText()).toBe('▶ Read unread tasks');
+        expect(walk.state).toBe('ready');
+        expect(clicks).toEqual([]);
+    });
+
+    test('a task that becomes claimable shows the Claim step with no click', async () => {
+        const list = await finished();
+        setButtons(list, 1, CLAIM);
+        mutate();
+        await flush();
+
+        expect(chipText()).toBe('▶ Claim: Milking - Cow');
+        expect(clicks).toEqual([]);
+    });
+
+    test('a new task that needs a reroll shows the Reroll step', async () => {
+        const list = await finished();
+        walk.protectedHrids = new Set();
+        list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Fishing - Shrimp';
+        mutate();
+        await flush();
+
+        expect(chipText()).toContain('Reroll #1');
+        expect(clicks).toEqual([]);
+    });
+
+    test('the last walk summary stays readable until the new walk ends', async () => {
+        const list = await finished();
+        const last = walk.summary;
+        expect(last).toContain('1 kept');
+        setButtons(list, 1, CLAIM);
+        mutate();
+        await flush();
+
+        expect(walk.priorSummary).toBe(last);
+        expect(chipTitle()).toContain(`Last walk: ${last}`);
+
+        // Walk it through: claim, then the new walk's own account replaces the old one
+        walk.advance();
+        removeCard(list, 1);
+        vi.advanceTimersByTime(3000);
+        pressClosingSort();
+        expect(walk.state).toBe('done');
+        expect(walk.priorSummary).toBe('');
+        expect(chipTitle()).toContain('1 claimed');
+    });
+
+    test('a walk put away with the x is not started again', async () => {
+        const list = await finished();
+        document.querySelector('.mwi-task-reroll-walk-stop').click();
+        expect(walk.state).toBe('idle');
+        unreadNotice(list);
+        mutate();
+        await flush();
+
+        expect(walk.state).toBe('idle');
+        expect(walk.step).toBe(null);
+        expect(document.getElementById('mwi-task-reroll-walk-chip')).toBe(null);
+    });
+
+    test('a walk that is ready, waiting or stopped is never restarted by the board changing', async () => {
+        const list = board([{ name: 'Fishing - Shrimp', buttons: CLAIM, quest: quest(FISHING) }]);
+        await walk.start();
+        expect(walk.state).toBe('ready');
+        const startSpy = vi.spyOn(walk, 'start');
+        unreadNotice(list);
+        mutate();
+        await flush();
+        walk.advance();
+        expect(walk.state).toBe('waiting');
+        mutate();
+        walk.state = 'stopped';
+        mutate();
+        expect(startSpy).not.toHaveBeenCalled();
+        startSpy.mockRestore();
+    });
+
+    test('a restart racing cleanup stands down', async () => {
+        const list = await finished();
+        unreadNotice(list);
+        mutate();
+        // The start is awaiting its thresholds: the character switches before it resumes
+        expect(walk.state).toBe('waiting');
+        walk.cleanup();
+        await flush();
+
+        expect(walk.state).toBe('idle');
+        expect(walk.step).toBe(null);
+        expect(document.getElementById('mwi-task-reroll-walk-chip')).toBe(null);
+    });
+
+    test('an enabled gift is claimed after the task claims, one press each', async () => {
+        const list = board([
+            { name: 'Fishing - Shrimp', buttons: CLAIM, quest: quest(FISHING) },
+            { name: 'Brewing - Coffee', buttons: CLAIM, quest: quest(KEEPER) },
+        ]);
+        const gift = addGift(50, true);
+        await walk.start();
+
+        expect(chipText()).toBe('▶ Claim: Fishing - Shrimp');
+        walk.advance();
+        removeCard(list, 1);
+        vi.advanceTimersByTime(3000);
+        expect(chipText()).toBe('▶ Claim: Brewing - Coffee');
+        walk.advance();
+        removeCard(list, 1);
+        vi.advanceTimersByTime(3000);
+
+        // Both task claims done; the gift is its own press
+        expect(chipText()).toBe("▶ Claim Purple's Gift");
+        expect(gift.onClick).not.toHaveBeenCalled();
+        walk.advance();
+        // Pressed in the next task, after the walk's own click handler has returned
+        expect(gift.onClick).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(0);
+        expect(gift.onClick).toHaveBeenCalledTimes(1);
+        expect(clicks).toEqual(['Fishing - Shrimp:Claim Reward', 'Brewing - Coffee:Claim Reward']);
+        expect(walk.state).toBe('waiting');
+
+        // Pressing again while the game has not answered does nothing
+        walk.advance();
+        expect(gift.onClick).toHaveBeenCalledTimes(1);
+
+        answerGift(gift);
+        mutate();
+        vi.advanceTimersByTime(3000);
+        expect(walk.tally.gifts).toBe(1);
+        pressClosingSort();
+        expect(walk.state).toBe('done');
+        expect(chipTitle()).toContain('2 claimed, 1 gift claimed');
+    });
+
+    test('a gift below 50 points offers no step', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        addGift(16, false);
+        await walk.start();
+        expect(chipText()).toBe('↻ Walk again');
+        expect(walk.tally.gifts).toBe(0);
+    });
+
+    test('a gift whose button only wears the disabled class is not claimable either', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(16, false);
+        gift.button.disabled = false;
+        await walk.start();
+        expect(chipText()).toBe('↻ Walk again');
+    });
+
+    test('a gift at exactly 50 of 50 is claimable, found by its class and not its words', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(50, true);
+        gift.text.textContent = '紫色礼物: 50 / 50';
+        gift.button.textContent = '领取';
+        await walk.start();
+        expect(chipText()).toBe("▶ Claim Purple's Gift");
+    });
+
+    test('a gift the game ignores is handed to the player, highlighted, and counted only when it lands', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(50, true);
+        await walk.start();
+        walk.advance();
+        vi.advanceTimersByTime(0);
+        expect(gift.onClick).toHaveBeenCalledTimes(1);
+
+        vi.advanceTimersByTime(10000);
+        expect(chipText()).toBe("👉 Press the highlighted Claim button on Purple's Gift");
+        expect(walk.tally.gifts).toBe(0);
+        expect(gift.button.style.outline).toContain('3px');
+
+        // The chip clicks nothing on the manual fallback
+        walk.advance();
+        expect(gift.onClick).toHaveBeenCalledTimes(1);
+        expect(clicks).toEqual([]);
+
+        gift.button.click();
+        walk._manualPressed();
+        answerGift(gift);
+        mutate();
+        vi.advanceTimersByTime(3000);
+        expect(walk.tally.gifts).toBe(1);
+        expect(walk.state).toBe('done');
+    });
+
+    test('a gift that becomes claimable after a finished walk shows its step with no press', async () => {
+        await finished();
+        const gift = addGift(50, true);
+        mutate();
+        await flush();
+
+        expect(chipText()).toBe("▶ Claim Purple's Gift");
+        expect(gift.onClick).not.toHaveBeenCalled();
+        expect(clicks).toEqual([]);
+    });
+
+    test('a task claim and the gift are two presses, never one', async () => {
+        board([{ name: 'Fishing - Shrimp', buttons: CLAIM, quest: quest(FISHING) }]);
+        const gift = addGift(50, true);
+        await walk.start();
+        walk.advance();
+
+        expect(clicks).toEqual(['Fishing - Shrimp:Claim Reward']);
+        expect(gift.onClick).not.toHaveBeenCalled();
+    });
+
+    test('a gift claim stopped before its press runs is never pressed', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(50, true);
+        await walk.start();
+        expect(chipText()).toBe("▶ Claim Purple's Gift");
+        walk.advance();
+        walk.stop();
+        vi.advanceTimersByTime(0);
+        expect(gift.onClick).not.toHaveBeenCalled();
+    });
+
+    test('a gift claim whose button greyed out before its press runs is not pressed', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const gift = addGift(50, true);
+        await walk.start();
+        walk.advance();
+        // Claimed by hand in the same moment: the live button is disabled when the press would run
+        answerGift(gift);
+        vi.advanceTimersByTime(0);
+        expect(gift.onClick).not.toHaveBeenCalled();
+    });
+
+    test('taking a task off the protected list wakes a finished walk with nothing on the board moving', async () => {
+        await finished();
+        mutate();
+        await flush();
+        expect(chipText()).toBe('↻ Walk again');
+
+        // The shield popup unprotects the task: the board is the same, the rules are not
+        walk.protectedHrids = new Set();
+        mutate();
+        await flush();
+
+        expect(walk.state).toBe('ready');
+        expect(chipText()).toContain('#1');
+        expect(clicks).toEqual([]);
+    });
+
+    test('a card the walk retired over the cap is not offered again when it re-arms', async () => {
+        settings.values.tasks_rerollWalkTrashAtLimit = false;
+        taskRerollProtection.protection.isInitialized = true;
+        taskRerollProtection.protection.coinThreshold = 20000;
+        taskRerollProtection.protection.cowbellThreshold = 1;
+        walk.protectedHrids = new Set();
+        // The ladder predicts 10K for a never-rerolled task; its open chooser quoted 40K, over the cap
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', 'Pay 40,000'], quest: quest(MILKING) }]);
+        await walk.start();
+        expect(chipText()).toContain('Close the menu on #1');
+        walk.advance();
+        setButtons(list, 1, AT_REST);
+        vi.advanceTimersByTime(500);
+        await flush();
+        expect(chipText()).toBe('↻ Walk again');
+
+        // Something unrelated on the board moves: the quote still keeps #1 retired
+        addGift(16, false);
+        mutate();
+        await flush();
+
+        expect(chipText()).toBe('↻ Walk again');
+        expect(walk.state).toBe('done');
+    });
+});

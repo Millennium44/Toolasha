@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Reroll walk picks up where the board left off and claims Purple's Gift
+
+A finished walk now shows its next step on its own when you come back to new tasks, an unread notice or a reward, instead of a Walk again press that only looked. It also offers Purple's Gift as a step once the gift can be claimed.
+
 ### A sync dialog left open no longer stops sync in other tabs
 
 A conflict or confirm dialog left unanswered held every tab's sync, so nothing reached GitHub until it was answered. Other tabs now keep syncing while it waits; an answer given after one of them synced asks you to press again. The conflict dialog also says when GitHub holds another device's changes rather than calling its copy newer.
