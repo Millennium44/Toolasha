@@ -77,7 +77,9 @@ vi.mock('./engine/guild-skilling-simulator.js', () => ({
     },
 }));
 vi.mock('./engine/extra-buffs.js', () => ({ buildPlayerExtraBuffs: () => [] }));
-vi.mock('./engine/combat-unit.js', () => ({
+vi.mock('./engine/combat-unit.js', async (importOriginal) => ({
+    // Every real export (EXPOSED_BUFF_TYPE, the class) stays; only the capture hooks are watched
+    ...(await importOriginal()),
     setBuffCapture: (on) => harness.captureCalls.push(['buffs', on]),
     getCapturedMonsterBuffs: () => ({}),
 }));
