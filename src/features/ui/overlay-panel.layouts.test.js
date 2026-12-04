@@ -1017,3 +1017,69 @@ describe('saving and switching named layouts', () => {
         ]);
     });
 });
+
+describe('the Save as… name input', () => {
+    /**
+     * Open the inline input the way the button does, and give it a name.
+     * @param {string} value - What is typed
+     * @returns {HTMLInputElement}
+     */
+    function openNameInput(value) {
+        const bar = document.createElement('div');
+        document.body.appendChild(bar);
+        overlayPanel._promptSaveLayout(bar);
+        const input = bar.querySelector('input[type="text"]');
+        input.value = value;
+        return input;
+    }
+
+    /**
+     * What a browser does when a focused node is removed: blur fires while the removal is still running.
+     * @param {HTMLInputElement} input - The input
+     */
+    function blurOnRemove(input) {
+        const remove = input.remove.bind(input);
+        input.remove = () => {
+            if (!input.isConnected) return remove();
+            input.dispatchEvent(new Event('blur'));
+            return remove();
+        };
+    }
+
+    test('Enter saves the layout once and removes the input once', async () => {
+        const save = vi.spyOn(overlayPanel, 'saveNamedLayout');
+        const input = openNameInput('Mine');
+        const remove = vi.spyOn(input, 'remove');
+        blurOnRemove(input);
+
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        input.dispatchEvent(new Event('blur'));
+        await vi.waitFor(() => expect(save).toHaveBeenCalled());
+
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(save).toHaveBeenCalledWith('Mine');
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(input.isConnected).toBe(false);
+        save.mockRestore();
+    });
+
+    test('Escape cancels without saving, and the blur after it does not save either', () => {
+        const save = vi.spyOn(overlayPanel, 'saveNamedLayout');
+        const input = openNameInput('Mine');
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        input.dispatchEvent(new Event('blur'));
+        expect(input.isConnected).toBe(false);
+        expect(save).not.toHaveBeenCalled();
+        save.mockRestore();
+    });
+
+    test('clicking away still saves what was typed', async () => {
+        const save = vi.spyOn(overlayPanel, 'saveNamedLayout');
+        const input = openNameInput('Away');
+        input.dispatchEvent(new Event('blur'));
+        await vi.waitFor(() => expect(save).toHaveBeenCalledWith('Away'));
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(input.isConnected).toBe(false);
+        save.mockRestore();
+    });
+});

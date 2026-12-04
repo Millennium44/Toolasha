@@ -2195,7 +2195,13 @@ class OverlayPanel {
             width: '130px',
         });
 
+        // Removing a focused input fires its blur, which would commit a second time
+        // (and remove a node that is already on its way out), so the first to finish wins.
+        let finished = false;
+
         const commit = async () => {
+            if (finished) return;
+            finished = true;
             const name = normalizeName(input.value);
             input.remove();
             if (name) await this.saveNamedLayout(name);
@@ -2205,7 +2211,11 @@ class OverlayPanel {
             // Kept off the game, which listens for keys on the document
             event.stopPropagation();
             if (event.key === 'Enter') commit();
-            else if (event.key === 'Escape') input.remove();
+            else if (event.key === 'Escape') {
+                if (finished) return;
+                finished = true;
+                input.remove();
+            }
         });
         input.addEventListener('blur', () => commit());
 
