@@ -651,6 +651,77 @@ describe('a device that upgrades straight from a pre-3.92 build after the releas
         expect(repairDone()).toBe(true);
     });
 
+    test('its own map not on disk yet when the repair reruns: the one in memory is used', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild();
+        const real = storageMock.getMany.getMockImplementation();
+        const ownKey = `networthMovers_${CID}_${NOW_IN_WINDOW}`;
+        storageMock.getMany.mockImplementation(async (keys) => {
+            const read = await real(keys);
+            if (read.has(ownKey)) read.set(ownKey, null);
+            return read;
+        });
+        try {
+            await open(live());
+        } finally {
+            storageMock.getMany.mockImplementation(real);
+        }
+        expectWidenedReadingMarked();
+    });
+
+    describe('another device widened first, before these old-build readings', () => {
+        // The other device's 11-24 jump sits before this device's 11-28 readings, which are valued SEALS lower
+        const otherDevice = (marked) => [
+            point(T_PREV, BASE),
+            point(T_CUR, BASE + SEALS, {
+                ...(marked && {
+                    marker: {
+                        changes: [{ id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS, prevT: T_PREV }],
+                        step: SEALS,
+                        stepCounted: SEALS,
+                        unseparated: [],
+                        raw: SEALS,
+                    },
+                }),
+            }),
+        ];
+        const seedBoth = (marked) => {
+            vi.setSystemTime(new Date(NOW_IN_WINDOW));
+            seedOldBuild();
+            storageMock.store.set(SERIES_KEY, [...otherDevice(marked), ...storageMock.store.get(SERIES_KEY)]);
+        };
+
+        test('its marked jump is already in the series: the step counts once, and growth is the coins', async () => {
+            seedBoth(true);
+            await open(live());
+            const history = networthHistory.getHistory();
+            expect([...countedShares(history).keys()]).toEqual([T_CUR]);
+            expect(stepsAfter(history, 0).step).toBe(SEALS);
+            // From the other device's last reading before its jump: no lasting loss, no double count
+            const g = networthHistory.getGrowthHistory();
+            const from = g.find((p) => p.t === T_PREV).total;
+            expect(g.at(-1).total - from).toBe(COINS);
+        });
+
+        test('its jump unmarked, its marked copy pulled later: the step counts once either way', async () => {
+            seedBoth(false);
+            await open(live());
+            let g = networthHistory.getGrowthHistory();
+            const from = g.find((p) => p.t === T_PREV).total;
+            // This device's mark offsets the other device's unmarked jump: the two valuations net to the coins
+            expect(g.at(-1).total - from).toBe(COINS);
+
+            const [, unmarked] = otherDevice(false);
+            const [, marked] = otherDevice(true);
+            networthHistory._adoptPulled(CID, [marked], [unmarked]);
+            const history = networthHistory.getHistory();
+            expect([...countedShares(history).keys()]).toEqual([T_CUR]);
+            expect(stepsAfter(history, 0).step).toBe(SEALS);
+            g = networthHistory.getGrowthHistory();
+            expect(g.at(-1).total - g.find((p) => p.t === T_PREV).total).toBe(COINS);
+        });
+    });
+
     test('a fresh install (no maps, no state): nothing waits and nothing is marked', async () => {
         vi.setSystemTime(new Date(NOW_IN_WINDOW));
         await open(live());
