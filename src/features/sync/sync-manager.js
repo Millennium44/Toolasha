@@ -143,6 +143,15 @@ const KEY_LINK_PENDING = 'toolasha_sync_linkPending';
 const KEY_LAST_SYNCED_AT = 'toolasha_sync_lastSyncedAt';
 
 /**
+ * Changed by every pull just before it writes a store, whether or not the write then completes.
+ *
+ * A pull that fails one store leaves the success bookkeeping alone on purpose, yet the stores it did write
+ * have changed. A sync waiting on a dialog in another tab compares this along with that bookkeeping (see
+ * {@link syncExchangeMark}), so it stands down instead of applying its older download over that write.
+ */
+const KEY_APPLY_EPOCH = 'toolasha_sync_applyEpoch';
+
+/**
  * When this device last pushed its own data to the gist.
  *
  * Separate from KEY_LAST_SYNCED_AT, which a pull overwrites with the *remote's*
@@ -2313,6 +2322,17 @@ class SyncManager {
         // The baseline read can wait for storage to recover too. A character switch or takeover during
         // it must stand down before importing the old download and latching the new session's writes.
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
+        // Marked before anything is written, so a sync waiting on a dialog in another tab notices this pull
+        // even if it lands only part of the data. Unmarked, that tab could apply its older copy over it.
+        if (!(await rememberLocal({ [KEY_APPLY_EPOCH]: `${Date.now()}-${Math.random().toString(36).slice(2)}` }))) {
+            console.error('[Sync] Could not mark the pull before applying it; nothing was applied.');
+            showToast('Sync pull could not write to storage. Nothing was applied; reload and try again.', {
+                kind: 'error',
+                duration: 0,
+            });
+            return { ok: false, reason: 'incomplete-apply' };
+        }
+        if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
         const appliedResult = await applyPayload(payload, {
             mode: silent ? 'merge' : 'pull',
             baseline,
@@ -4210,6 +4230,8 @@ async function syncExchangeMark() {
         KEY_GIST_ID,
         KEY_LINK_PENDING,
         KEY_START_NEW,
+        // A pull in another tab that wrote some stores but not all, which leaves the records above unchanged
+        KEY_APPLY_EPOCH,
     ];
     const values = [];
     for (const key of keys) values.push(await readBookkeeping(key, null));

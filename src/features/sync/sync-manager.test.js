@@ -74,6 +74,7 @@ vi.mock('../../core/storage.js', () => ({
         // Sync bookkeeping goes down the bulk path, which the restore latch
         // does not cover — see `rememberLocal` in sync-manager.js
         putAll: async (_store, entries) => {
+            if (stored.failPutAllKey && stored.failPutAllKey in entries) return 0;
             stored.putAlls.push(Object.keys(entries));
             for (const [key, value] of Object.entries(entries)) {
                 stored.map[key] = value;
@@ -335,6 +336,7 @@ beforeEach(() => {
     settings.values = { sync_enabled: true, sync_token: 'ghp_secret', sync_scope: 'settings', sync_auto: false };
     stored.map = {};
     stored.putAlls = [];
+    stored.failPutAllKey = null;
     stored.unreadable = new Set();
     stored.damaged = [];
     storageCalls.length = 0;
@@ -2152,6 +2154,23 @@ describe('the cross-tab lock', () => {
         expect(payload.applied).toBe('{"remote":1}');
     });
 
+    test('a pull in another tab that wrote only some stores stands a waiting answer down', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // The other tab's pull failed one store: its success bookkeeping stays put, only the apply marker moves
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            expect(lock).toBeTruthy();
+            stored.map.toolasha_sync_applyEpoch = 'other-tab-partial-pull';
+        });
+
+        answer('pull');
+        expect(await pressed).toMatchObject({ ok: true, skipped: true, reason: 'superseded' });
+        // Applying here would put this tab's older download over what that pull did write
+        expect(payload.applied).toBeUndefined();
+    });
+
     test('a takeover of a sync waiting on a dialog does not run alongside another tab', async () => {
         const answer = openConflict();
         const pressed = syncManager.pull();
@@ -2356,6 +2375,36 @@ describe('a pull that did not apply', () => {
         expect(stored.map.toolasha_sync_lastHash).toBeUndefined();
         expect(toasts.at(-1).kind).toBe('error');
         expect(toasts.at(-1).message).toContain('xpHistory');
+    });
+
+    test('marks the apply before writing, so a dialog waiting in another tab sees even a partial pull', async () => {
+        payload.complete = false;
+        payload.failed = [{ store: 'xpHistory', expected: 40, written: 0 }];
+        stored.map.toolasha_sync_applyEpoch = 'earlier';
+        let markAtApply;
+        Object.defineProperty(payload, 'applyWait', {
+            configurable: true,
+            get: () => {
+                markAtApply = stored.map.toolasha_sync_applyEpoch;
+                return undefined;
+            },
+        });
+
+        try {
+            expect(await syncManager.pull()).toMatchObject({ ok: false, reason: 'incomplete-apply' });
+        } finally {
+            delete payload.applyWait;
+        }
+        expect(markAtApply).toBeTruthy();
+        expect(markAtApply).not.toBe('earlier');
+        expect(stored.map.toolasha_sync_applyEpoch).toBe(markAtApply);
+    });
+
+    test('a pull that cannot mark the apply writes nothing', async () => {
+        stored.failPutAllKey = 'toolasha_sync_applyEpoch';
+        expect(await syncManager.pull()).toMatchObject({ ok: false, reason: 'incomplete-apply' });
+        expect(payload.applyCalls).toBe(0);
+        expect(toasts.at(-1).kind).toBe('error');
     });
 
     test('a clean apply still records the stamp', async () => {
