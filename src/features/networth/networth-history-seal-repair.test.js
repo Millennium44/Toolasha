@@ -496,3 +496,169 @@ describe('a device that skipped 3.92 to 3.95 and read before its first pull', ()
         expect(stepsAfter(history, 0).step).toBe(SEALS);
     });
 });
+
+describe('a device that upgrades straight from a pre-3.92 build after the release (#1162)', () => {
+    // Its last readings came after the release date but under a build without the seals
+    const T_OLD1 = Date.UTC(2026, 10, 28, 12, 0);
+    const T_OLD2 = T_OLD1 + HOUR;
+    const NOW_IN_WINDOW = Date.UTC(2026, 11, 2, 12, 0);
+    const NOW_AFTER_WINDOW = Date.UTC(2026, 11, 10, 12, 0);
+    const COINS = 7_000_000;
+
+    const live = () => {
+        const inventory = [
+            { itemHrid: TOKEN, enhancementLevel: 0, count: 100, value: 5_000_000 },
+            { itemHrid: WISDOM, enhancementLevel: 0, count: 4, value: WISDOM_VALUE },
+            { itemHrid: CRIT, enhancementLevel: 0, count: 2, value: CRIT_VALUE },
+        ];
+        const items = inventory.reduce((sum, item) => sum + item.value, 0);
+        return {
+            totalNetworth: BASE + SEALS + COINS,
+            coins: 1_000_000_000,
+            excluded: { total: 0, items: [] },
+            currentAssets: {
+                inventory: { value: items, breakdown: inventory },
+                equipped: { value: 0, breakdown: [] },
+                listings: { value: 0, breakdown: [] },
+            },
+            fixedAssets: {
+                houses: { totalCost: 0, breakdown: [] },
+                abilities: { totalCost: 0, breakdown: [] },
+                abilityBooks: { totalCost: 0, breakdown: [] },
+            },
+            valuation: { [LAB]: true, [LAB_RULE]: 1 },
+        };
+    };
+
+    /** The old build's readings: seals held at 0 beside a valued token, and its unversioned state */
+    const seedOldBuild = ({ stateT = T_OLD2, versioned = false, seals = true } = {}) => {
+        const sealRows = seals ? { wisdom: [4, 0], crit: [2, 0] } : { wisdom: [0, 0], crit: [0, 0] };
+        seed({
+            points: [point(T_OLD1, BASE - 2_000_000), point(T_OLD2, BASE)],
+            records: [record(T_OLD1, null, BASE - 2_000_000, sealRows), record(T_OLD2, T_OLD1, BASE, sealRows)],
+        });
+        const settings = versioned ? { [LAB]: true, [LAB_RULE]: 1 } : { [LAB]: true };
+        storageMock.store.set(`networthMarkerState_${CID}`, { t: stateT, settings });
+    };
+
+    const open = async (currentData) => {
+        networthHistory.disable();
+        await networthHistory.initialize({ currentData });
+        await flush();
+    };
+
+    const expectWidenedReadingMarked = () => {
+        const history = networthHistory.getHistory();
+        const mine = history.at(-1);
+        expect(mine.marker.changes).toEqual([
+            { id: LAB_RULE, from: 0, to: 1, step: SEALS, stepCounted: SEALS, prevT: T_OLD2 },
+        ]);
+        expect(mine.marker.step).toBe(SEALS);
+        expect(mine.marker.raw).toBe(SEALS + COINS);
+        // Every point kept, one marker, the coins earned stay growth
+        expect(history.map((p) => p.t).slice(0, 2)).toEqual([T_OLD1, T_OLD2]);
+        expect(history.filter((p) => p.marker)).toHaveLength(1);
+        expect(stepsAfter(history, 0).step).toBe(SEALS);
+        expect(growth().at(-1)).toBe(COINS);
+        expect(repairDone()).toBe(true);
+    };
+
+    test('inside the window: the first upgraded reading is marked, not recorded as nothing to do', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild();
+        await open(live());
+        expectWidenedReadingMarked();
+        const stored = storageMock.store.get(`networthSeries_${CID}_2026-12`);
+        expect(stored).toHaveLength(1);
+        expect(stored[0].marker.step).toBe(SEALS);
+    });
+
+    test('after the window has closed: its own first reading under the widening is still marked', async () => {
+        vi.setSystemTime(new Date(NOW_AFTER_WINDOW));
+        seedOldBuild();
+        await open(live());
+        expectWidenedReadingMarked();
+    });
+
+    test('repeated startups with no reading: nothing written, still waiting; the reading then marks it once', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild();
+        const series = structuredClone(storageMock.store.get(SERIES_KEY));
+        await open(null);
+        await open(null);
+        expect(repairDone()).toBe(false);
+        expect(storageMock.store.get(SERIES_KEY)).toEqual(series);
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+
+        await open(live());
+        expectWidenedReadingMarked();
+        // Later loads add nothing
+        vi.setSystemTime(new Date(NOW_IN_WINDOW + 2 * HOUR));
+        await open(null);
+        await open(live());
+        expect(networthHistory.getHistory().filter((p) => p.marker)).toHaveLength(1);
+        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(SEALS);
+        expect(growth().at(-1)).toBe(COINS);
+    });
+
+    test('an older state stored before the release: the reading marks itself and the repair adds nothing', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild({ stateT: Date.UTC(2026, 10, 20, 12, 0) });
+        await open(live());
+        expectWidenedReadingMarked();
+    });
+
+    test('a state already versioned (a widening build read last): seals at 0 there are not waited on', async () => {
+        // Under the widened rule only a pricing gap leaves seals at 0, and their return is not the widening
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild({ versioned: true });
+        await open(live());
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+        expect(growth().at(-1)).toBe(SEALS + COINS);
+        expect(repairDone()).toBe(true);
+    });
+
+    test('no seals held under the old build: nothing to wait for, recorded done at once', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild({ seals: false });
+        await open(null);
+        expect(repairDone()).toBe(true);
+    });
+
+    test('the upgraded reading still has no valued seal: recorded done, nothing marked', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild();
+        const unpriced = live();
+        unpriced.currentAssets.inventory.breakdown = unpriced.currentAssets.inventory.breakdown.map((item) =>
+            item.itemHrid === TOKEN ? item : { ...item, value: 0 }
+        );
+        unpriced.totalNetworth = BASE + COINS;
+        await open(unpriced);
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+        expect(growth().at(-1)).toBe(COINS);
+        expect(repairDone()).toBe(true);
+    });
+
+    test("another device's reading between the two: the step could sit there, so nothing is marked", async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild();
+        storageMock.store.set(SERIES_KEY, [
+            ...storageMock.store.get(SERIES_KEY),
+            point(Date.UTC(2026, 10, 30, 12, 0), BASE + SEALS + 3_000_000),
+        ]);
+        await open(live());
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+        expect(repairDone()).toBe(true);
+    });
+
+    test('a fresh install (no maps, no state): nothing waits and nothing is marked', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        await open(live());
+        expect(networthHistory.getHistory()).toHaveLength(1);
+        expect(networthHistory.getHistory()[0].marker).toBeUndefined();
+        vi.setSystemTime(new Date(NOW_IN_WINDOW + HOUR));
+        await open(live());
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+        expect(repairDone()).toBe(true);
+    });
+});

@@ -462,11 +462,16 @@ const LAB_TOKEN = '/items/labyrinth_token';
  * - the token is held and valued at both readings: a token valued while the seals beside it were not is the old
  *   rule, where a shop that could not be priced would have left both at 0. Without the token nothing stored tells the
  *   old rule from a price outage, so there is no repair.
+ *
+ * `widenedAt` names the reading this page load just took as the device's first under the widening, its reading before
+ * having been under a build without the seals (see {@link valuedUnderOldRule}). A map that young is not one retention
+ * left behind, so it may be the first valued one after the window has closed; every other condition still holds.
  * @param {Array<Object>} records - This device's item maps (networth-movers records), any order
  * @param {Array<Object>} history - The series
+ * @param {{widenedAt?: number}} [options] - This load's own first reading under the widening
  * @returns {{state: 'repair', t: number, marker: Object}|{state: 'already'|'none'|'missing'|'ambiguous'}} What to do
  */
-export function sealWideningRepair(records, history) {
+export function sealWideningRepair(records, history, { widenedAt } = {}) {
     const ruleId = ruleKey(LAB_SWITCH);
     const points = Array.isArray(history) ? history.filter((point) => point && Number.isFinite(point.t)) : [];
     const sorted = (records || [])
@@ -478,7 +483,8 @@ export function sealWideningRepair(records, history) {
     // Only the first readings under the release: later, the earliest map left (once retention dropped the real
     // pair) can be a recovery from a price outage, and marking it would leave a lasting false loss
     const firstT = sorted[first].t;
-    if (!(firstT >= SEALS_COVERED_SINCE && firstT <= SEALS_COVERED_SINCE + SEAL_REPAIR_WINDOW_MS)) {
+    const ownFirst = Number.isFinite(widenedAt) && firstT === widenedAt;
+    if (!(firstT >= SEALS_COVERED_SINCE && (ownFirst || firstT <= SEALS_COVERED_SINCE + SEAL_REPAIR_WINDOW_MS))) {
         return { state: 'missing' };
     }
     if (first === 0) return { state: 'missing' };
@@ -514,6 +520,20 @@ export function sealWideningRepair(records, history) {
     });
     if (!(marker.step > 0)) return { state: 'none' };
     return { state: 'repair', t: cur.t, marker };
+}
+
+/**
+ * Whether an item map was valued under the rule before the seal scrolls counted: a seal held at 0 beside a labyrinth
+ * token that is valued and priced. Under the widened rule a seal is valued at the tokens it costs, so a priced token
+ * leaves no held seal at 0. Any doubt (no token, an unpriced token, no seal held) answers false.
+ * @param {Object|null} record - A networth-movers record
+ * @returns {boolean} True only on that positive evidence
+ */
+export function valuedUnderOldRule(record) {
+    if (!record || !Array.isArray(record.rows)) return false;
+    const token = record.rows.find((row) => row[0] === 'h' && row[1] === LAB_TOKEN && row[2] === 0);
+    if (!token || !(token[4] > 0) || ((token[5] || 0) & FLAG_UNPRICED) !== 0) return false;
+    return record.rows.some((row) => row[0] === 'h' && isSealScroll(row[1]) && row[3] > 0 && !(row[4] > 0));
 }
 
 /**

@@ -23,6 +23,8 @@ import {
     ruleOf,
     withRuleVersions,
     sealWideningRepair,
+    valuedUnderOldRule,
+    ruleKey,
 } from './networth-markers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -32,6 +34,8 @@ const STORE_NAME = 'networthHistory';
 const MARKER_STATE_PREFIX = 'networthMarkerState';
 /** That this device ran the one-time marker repair for a character: `networthMarkerRepair_<id>`. Device-only. */
 const MARKER_REPAIR_PREFIX = 'networthMarkerRepair';
+/** The include switch whose 3.92.0 widening the seal scroll repair marks */
+const LAB_SWITCH = 'networth_includeLabyrinthTokens';
 const SNAPSHOT_INTERVAL = 60 * 60 * 1000; // 1 hour
 const MAX_DETAIL_SNAPSHOTS = 25; // ~24h of hourly snapshots + 1 buffer
 
@@ -256,6 +260,11 @@ class NetworthHistory {
         /** The state to write once the point that moved it is on disk */
         this._markerStateToPersist = null;
         /**
+         * The seal scroll repair waits for this load's first reading: the device's last reading was under a build
+         * without the seals, so the reading that widens is still to come. Memory only; nothing is stored for it.
+         */
+        this._sealRepairWaiting = false;
+        /**
          * Bumped whenever the character changes. `initialize()` crosses several
          * awaits — a chunked-history load, the detail snapshots' IndexedDB round
          * trips, the first hourly snapshot — and a character switch that lands
@@ -426,12 +435,18 @@ class NetworthHistory {
      * Runs once per character on this device: `networthMarkerRepair_<id>` (device-only, sync-ownership.js) records
      * that it ran, written once the repaired point is on disk, or at once when there was nothing to repair. Not
      * recorded when no map could be read, so the next load tries again. A second run finds the marker and stops.
+     *
+     * A device whose last reading was under a build without the seals (an older build's stored state, and its newest
+     * map holding a seal at 0 beside a priced token) has no widened reading yet: nothing is recorded, and the repair
+     * runs again on this load's first reading, the one that widens (`ownReading`). Read as version 1 from when it
+     * was stored, the older state would not mark that step either.
      * @param {number} generation - The `_generation` this load belongs to
      * @param {string} characterId - Whose history
+     * @param {Object|null} [ownReading] - The item map of this load's first reading, when the repair waited for it
      * @returns {Promise<void>}
      * @private
      */
-    async _repairSealWidening(generation, characterId) {
+    async _repairSealWidening(generation, characterId, ownReading = null) {
         const stale = () => this._generation !== generation || this.characterId !== characterId;
         const doneKey = `${MARKER_REPAIR_PREFIX}_${characterId}`;
         const recordDone = () =>
@@ -444,10 +459,19 @@ class NetworthHistory {
             const read = keys.length > 0 ? await storage.getMany(keys, STORE_NAME) : new Map();
             if (stale()) return;
             const records = keys.map((key) => read.get(key)).filter((record) => record && record.cid === characterId);
+            // This load's own reading: its map is in memory, and its write may not have reached the disk yet
+            if (ownReading?.cid === characterId && !records.some((record) => record.t === ownReading.t)) {
+                records.push(ownReading);
+            }
             // No map read (none kept yet, or a load that failed and left an empty index): not an answer, so not done
             if (records.length === 0) return;
 
-            const found = sealWideningRepair(records, this.history);
+            const found = sealWideningRepair(records, this.history, ownReading ? { widenedAt: ownReading.t } : {});
+            if (found.state === 'none' && !ownReading && (await this._lastReadingUnwidened(characterId, records))) {
+                if (!stale()) this._sealRepairWaiting = true;
+                return;
+            }
+            if (stale()) return;
             if (found.state !== 'repair') {
                 recordDone();
                 return;
@@ -470,6 +494,23 @@ class NetworthHistory {
         } catch (error) {
             console.warn('[NetworthHistory] Marking the seal scroll step failed:', error);
         }
+    }
+
+    /**
+     * Whether this device's last reading was under a build that did not value the seal scrolls: its newest item map
+     * holds a seal at 0 beside a priced token, and the stored valuation state has no labyrinth coverage version
+     * (written by a build before versions existed). Either missing answers false.
+     * @param {string} characterId - Whose state
+     * @param {Array<Object>} records - This device's item maps
+     * @returns {Promise<boolean>} True on both pieces of evidence
+     * @private
+     */
+    async _lastReadingUnwidened(characterId, records) {
+        const newest = records.reduce((a, b) => (b.t > a.t ? b : a));
+        if (!valuedUnderOldRule(newest)) return false;
+        const raw = await storage.get(`${MARKER_STATE_PREFIX}_${characterId}`, STORE_NAME, null);
+        const settings = raw?.settings;
+        return Boolean(settings) && typeof settings === 'object' && !Number.isFinite(settings[ruleKey(LAB_SWITCH)]);
     }
 
     /** @returns {boolean} Whether this is an Iron Cow character; false when it cannot be told */
@@ -666,6 +707,15 @@ class NetworthHistory {
         // The item map of this reading, from the breakdown just calculated. Local to this device, written
         // after the history point is on its way, and never throws
         networthMovers.record({ characterId: this.characterId, snapshot, data });
+
+        // The seal scroll repair was waiting for the device's first reading under the widening: this one
+        if (this._sealRepairWaiting) {
+            const own = networthMovers.last;
+            if (own && own.t === snapshot.t && own.cid === characterId) {
+                this._sealRepairWaiting = false;
+                await this._repairSealWidening(generation, characterId, own);
+            }
+        }
     }
 
     /**
@@ -978,6 +1028,7 @@ class NetworthHistory {
         this.detailHistory = [];
         networthMovers.reset();
         this.markerState = null;
+        this._sealRepairWaiting = false;
         this.characterId = null;
         this.networthFeature = null;
     }
