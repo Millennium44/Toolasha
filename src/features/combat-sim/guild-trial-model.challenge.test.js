@@ -85,3 +85,23 @@ describe('guild skilling success base factor', () => {
         expect(restamped.members[0].baseRate).toBe(0.8);
     });
 });
+
+describe('a capped reading in a skill that can carry Challenge Success', () => {
+    const capped = { tier: 3, successRate: 1, trialHrid: '/guild_skilling/crafting' };
+
+    test('on the test server it takes the steepest curve through the reading, as Enhancing does', () => {
+        const curve = anchorSkillingSuccessCurve(capped, 0, 0.7);
+        expect(curve.successBonus).toBeCloseTo(1 / 0.7 - 1, 10);
+        expect(curve.effectiveLevel).toBe(levelFromTier(3));
+        expect(curve.successLowerBound).toBe(true);
+        // Never above what a member with a real 2% bonus at effective level 202 would get at tier 12
+        // (Codex #1246 example: 65.8%), so the "lower bound" label holds
+        expect(skillingSuccessAtTier({ ...curve, baseRate: 0.7 }, 12)).toBeLessThanOrEqual(0.658 + 1e-9);
+    });
+
+    test('on live, where only Enhancing carries a bonus, the no-bonus anchor is unchanged', () => {
+        const curve = anchorSkillingSuccessCurve(capped, 0, 0.8);
+        expect(curve.successBonus).toBe(0);
+        expect(curve.effectiveLevel).toBeGreaterThan(levelFromTier(3));
+    });
+});

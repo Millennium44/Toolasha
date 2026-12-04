@@ -171,6 +171,22 @@ export function skillingSuccessAtTier(member, tier) {
 /** Skilling trials whose recorded success curve carries a success bonus. */
 const SUCCESS_BONUS_TRIALS = ['/guild_skilling/enhancing'];
 
+/** The base factor live still runs; a lower one is the 2026-12-04 test-server patch. */
+const LIVE_SKILLING_BASE_RATE = 0.8;
+
+/**
+ * Whether a reading from this trial, on the server whose base factor is `base`, can carry a success bonus.
+ * Enhancing always could. Since the 2026-12-04 test-server patch every skill can, through Challenge Success
+ * gear. The base is the server fact the reading travels with (a trial worker cannot see the host), and the
+ * patched base (0.7) only exists where Challenge Success does.
+ * @param {string|undefined} trialHrid - The reading's trial
+ * @param {number} base - The server's base factor
+ * @returns {boolean}
+ */
+function readingMayCarryBonus(trialHrid, base) {
+    return SUCCESS_BONUS_TRIALS.includes(trialHrid) || base < LIVE_SKILLING_BASE_RATE;
+}
+
 /**
  * Anchor the game's two-slope curve on a single reading when no bend has been observed.
  *
@@ -197,7 +213,7 @@ export function anchorSkillingSuccessCurve(reading, successBonus = 0, base = ski
     const rate = reading?.successRate;
     if (!Number.isInteger(tier) || tier < 1 || tier > TRIAL_MAX_TIER) return null;
     if (!Number.isFinite(rate) || rate < 0.05 || rate > 1) return null;
-    if (rate >= 1 && SUCCESS_BONUS_TRIALS.includes(reading.trialHrid)) {
+    if (rate >= 1 && readingMayCarryBonus(reading.trialHrid, base)) {
         // base * (1 + bonus) = 1 at the reading's own level (bonus 0.25 at 0.8, 3/7 at 0.7), then 0.01 * base per
         // level above it.
         return { effectiveLevel: levelFromTier(tier), successBonus: 1 / base - 1, successLowerBound: true };
