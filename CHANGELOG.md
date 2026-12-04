@@ -38,6 +38,10 @@ An enhancement session or archived listing that a sync or gist repair brought ba
 
 A cycle archived while a sync pull was arriving could briefly replace the other device's trial samples, history and results with this tab's older copy; the pulled data is now kept.
 
+### Fewer sync echoes from item reservations
+
+Reopening a panel that reserves items (a crafting plan) after releasing it no longer makes this device's next sync see its own change as new.
+
 ### Reroll walk picks up where the board left off and claims Purple's Gift
 
 A finished walk now shows its next step on its own when you come back to new tasks, an unread notice or a reward, instead of a Walk again press that only looked. It also offers Purple's Gift as a step once the gift can be claimed.

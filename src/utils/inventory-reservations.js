@@ -226,10 +226,30 @@ function capTombstones(released) {
  * @returns {Object} The folded ledger
  */
 export function mergeReservations(local, incoming) {
+    return foldLedgers(local, incoming, null);
+}
+
+/**
+ * {@link mergeReservations}, with the tombstones to write out given separately from those that suppress.
+ *
+ * Every tombstone of both sides suppresses. What is written is `written` when given (the sync folds
+ * age theirs), else that same union, and it loses the tombstone of any owner whose claim survived the
+ * fold: that claim was made after the release, and `reserve()` drops the tombstone of an owner it
+ * claims for again. Keeping it here handed this device's own gist copy back with a tombstone the
+ * device had dropped, an echo on every reopened crafting-plan panel. Then the caps, in the order the
+ * writers apply them.
+ *
+ * @param {*} local - This device's ledger
+ * @param {*} incoming - The other side's ledger
+ * @param {Object<string, number>|null} written - The tombstones to write, or null for the union
+ * @returns {Object} The folded ledger
+ */
+function foldLedgers(local, incoming, written) {
     const out = {};
     const base = local && typeof local === 'object' ? local : {};
     const fresh = incoming && typeof incoming === 'object' ? incoming : {};
     const released = mergeTombstones(base[RELEASED_KEY], fresh[RELEASED_KEY]);
+    const kept = written ? { ...written } : { ...released };
 
     for (const [owner, reservation] of Object.entries(base)) {
         if (owner === RELEASED_KEY) continue;
@@ -247,12 +267,16 @@ export function mergeReservations(local, incoming) {
         const keepMine = held && Number.isFinite(mine) && (!Number.isFinite(theirs) || mine > theirs);
         if (!keepMine) out[owner] = reservation;
     }
+    // A claim still standing here was made after its owner's release (an older one was suppressed above)
+    for (const owner of Object.keys(kept)) {
+        if (owner in out) delete kept[owner];
+    }
     // The caps every writer here applies, so the fold keeps what each device kept: without them a gist
     // copy uploaded before an eviction folded the evicted entry back, and a pull of this device's own
     // copy differed from it. Every tombstone above has already suppressed; only what is written is capped.
     capOwners(out);
-    capTombstones(released);
-    if (Object.keys(released).length) out[RELEASED_KEY] = released;
+    capTombstones(kept);
+    if (Object.keys(kept).length) out[RELEASED_KEY] = kept;
     return out;
 }
 
@@ -353,15 +377,11 @@ function liveTombstones(released, now) {
 function foldLiveReservations(local, incoming, now, ageLocal) {
     const base = local && typeof local === 'object' ? local : {};
     const fresh = incoming && typeof incoming === 'object' ? incoming : {};
-    const out = mergeReservations(ageLocal ? liveClaims(base, now) : base, liveClaims(fresh, now));
-    const released = mergeTombstones(
+    const written = mergeTombstones(
         ageLocal ? liveTombstones(base[RELEASED_KEY], now) : base[RELEASED_KEY],
         liveTombstones(fresh[RELEASED_KEY], now)
     );
-    capTombstones(released);
-    if (Object.keys(released).length) out[RELEASED_KEY] = released;
-    else delete out[RELEASED_KEY];
-    return out;
+    return foldLedgers(ageLocal ? liveClaims(base, now) : base, liveClaims(fresh, now), written);
 }
 
 /**

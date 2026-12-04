@@ -271,3 +271,60 @@ describe('two devices each over the cap', () => {
         }
     });
 });
+
+describe('a claim re-made on a released owner', () => {
+    test('the tombstone reserve() dropped does not come back from the gist copy', async () => {
+        vi.setSystemTime(T0);
+        await reserve('craftingPlan:/items/cheese', line(5));
+        vi.setSystemTime(T0 + 1000);
+        await release('craftingPlan:/items/cheese');
+        await reserve('goal:a', line());
+        await flushReservationWrites();
+        const gist = stored();
+        expect(gist[RELEASED_KEY]).toEqual({ 'craftingPlan:/items/cheese': T0 + 1000 });
+
+        // The panel reopened: the same owner claims again, and reserve() drops its tombstone
+        vi.setSystemTime(T0 + 2000);
+        await reserve('craftingPlan:/items/cheese', line(7));
+        await flushReservationWrites();
+        const local = stored();
+        expect(local[RELEASED_KEY]).toBeUndefined();
+
+        expectNoEcho(local, gist);
+    });
+
+    test('reserveMany drops it the same way, and the fold agrees', async () => {
+        vi.setSystemTime(T0);
+        await reserveMany([
+            { ownerId: 'goal:a', lines: line() },
+            { ownerId: 'goal:b', lines: line() },
+        ]);
+        vi.setSystemTime(T0 + 1000);
+        await reserveMany([{ ownerId: 'goal:a', lines: [] }]);
+        await flushReservationWrites();
+        const gist = stored();
+
+        vi.setSystemTime(T0 + 2000);
+        await reserveMany([{ ownerId: 'goal:a', lines: line(3) }]);
+        await flushReservationWrites();
+        const local = stored();
+
+        expectNoEcho(local, gist);
+    });
+
+    test('a release still beats an older copy of the claim it released, and one made at its moment', () => {
+        const { merge, foldPull } = mergeForKey('settings', KEY);
+        const released = { [RELEASED_KEY]: { 'goal:a': T0 + 1000 } };
+        for (const updatedAt of [T0, T0 + 1000]) {
+            const stale = { 'goal:a': { label: 'Plan', updatedAt, lines: line() } };
+            for (const folded of [
+                merge(clone(released), clone(stale)),
+                merge(clone(stale), clone(released)),
+                foldPull(clone(stale), clone(released), {}),
+                foldPull(clone(released), clone(stale), {}),
+            ]) {
+                expect(folded).toEqual(released);
+            }
+        }
+    });
+});
