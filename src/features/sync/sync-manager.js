@@ -3609,6 +3609,7 @@ class SyncManager {
         // be reported, not run outside the lock: a 409 retry merely replays a
         // stale whole-gist snapshot and cannot protect the other tab's update.
         traceSync('skipped-another-tab', { silent });
+        this._lockRefusedToken = opToken;
         if (silent) return { ok: true, skipped: true, reason: 'another-tab' };
         showToast('Sync is running in another tab. Try again when it finishes.', { kind: 'warn' });
         return { ok: false, reason: 'another-tab' };
@@ -3782,8 +3783,11 @@ class SyncManager {
      * @private
      */
     async _ask(opToken, question) {
+        // Taken over or cancelled: whatever it would ask is no longer its to decide, and a takeover that ran
+        // without the lock relies on this one still holding it
+        if (!this._stillOwns(opToken)) return null;
         const lease = this._lockLeases?.get(opToken);
-        if (!lease) return askChoice(question);
+        if (!lease || lease.pinned) return askChoice(question);
         const before = await syncExchangeMark();
         lease.release();
         let answer;
@@ -3857,6 +3861,8 @@ class SyncManager {
         }
         let takingOver = false;
         let stuckHoldsLock = false;
+        let stuckToken = null;
+        let stuckSince = 0;
         if (this.busy) {
             // A sync that has been "running" this long is a wedged one — a
             // hung request or an abandoned dialog — and honouring its lock
@@ -3868,7 +3874,12 @@ class SyncManager {
                 takingOver = true;
                 // A sync waiting on a dialog has let the lock go (see `_ask`): then the takeover takes it like
                 // any other sync, or it would run alongside another tab's
-                stuckHoldsLock = this._lockLeases?.get(this.busy)?.isHeld?.() ?? true;
+                const stuckLease = this._lockLeases?.get(this.busy);
+                stuckHoldsLock = stuckLease?.isHeld?.() ?? true;
+                // Running unlocked on the strength of the stuck one's lock: it must keep it from here on
+                if (stuckLease && stuckHoldsLock) stuckLease.pinned = true;
+                stuckToken = this.busy;
+                stuckSince = this.busySince;
             } else {
                 if (!silent) showToast('A sync is already running.', { kind: 'warn' });
                 return { ok: false, reason: 'busy' };
@@ -3938,7 +3949,14 @@ class SyncManager {
         } finally {
             // Only if nobody took over: the wedged operation this one replaced
             // may still be in flight, and its `finally` must not unlock ours
-            if (this.busy === token) this.busy = false;
+            if (this.busy === token) {
+                // A takeover that never got the lock ran nothing: the sync it meant to replace is still the
+                // one running, and stays the owner rather than being stood down for it
+                const refused = takingOver && !stuckHoldsLock && this._lockRefusedToken === token;
+                this.busy = refused ? stuckToken : false;
+                if (refused) this.busySince = stuckSince;
+            }
+            if (this._lockRefusedToken === token) this._lockRefusedToken = null;
             this._overtakenTokens?.delete(token);
         }
     }
@@ -4139,12 +4157,21 @@ function acquireSyncLock(locks, ifAvailable) {
 }
 
 /**
- * What another tab's sync changes in the bookkeeping every tab of this browser shares: a pull or push that
- * landed writes at least one of these. Compared across a dialog, it tells whether one ran meanwhile.
+ * What another tab's sync or gist link change writes in the bookkeeping every tab of this browser shares: a
+ * pull or push that landed, or a gist linked or forgotten, writes at least one of these. Compared across a dialog, it tells whether one ran meanwhile.
  * @returns {Promise<string>} A fingerprint of those records
  */
 async function syncExchangeMark() {
-    const keys = [KEY_LAST_SYNCED_AT, KEY_LAST_SYNCED_SEQ, KEY_LAST_HASH, KEY_LAST_PUSHED_VERSION];
+    const keys = [
+        KEY_LAST_SYNCED_AT,
+        KEY_LAST_SYNCED_SEQ,
+        KEY_LAST_HASH,
+        KEY_LAST_PUSHED_VERSION,
+        // A gist linked, unlinked or started anew in another tab while the dialog waited (see `_exclusive`)
+        KEY_GIST_ID,
+        KEY_LINK_PENDING,
+        KEY_START_NEW,
+    ];
     const values = [];
     for (const key of keys) values.push(await readBookkeeping(key, null));
     return JSON.stringify(values);

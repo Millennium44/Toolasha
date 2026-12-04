@@ -2173,6 +2173,78 @@ describe('the cross-tab lock', () => {
         await pressed;
     });
 
+    test('a takeover refused the lock leaves the waiting sync its own answer', async () => {
+        const answer = openConflict();
+        const pressed = syncManager.pull();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        let finishOther;
+        const other = navigator.locks.request('toolasha-sync', () => new Promise((resolve) => (finishOther = resolve)));
+        await vi.waitFor(() => expect(heldLocks.size).toBe(1));
+        syncManager.busySince = Date.now() - 6 * 60 * 1000;
+        expect(await syncManager.push({ silent: true })).toMatchObject({ reason: 'another-tab' });
+
+        // The other tab finishes without landing anything; the takeover ran nothing, so the answer still counts
+        finishOther();
+        await other;
+        answer('pull');
+        expect(await pressed).toMatchObject({ ok: true });
+        expect(payload.applied).toBe('{"remote":1}');
+    });
+
+    test('a sync taken over while holding the lock never asks, and keeps the lock the takeover relies on', async () => {
+        let openGate;
+        const gate = new Promise((resolve) => (openGate = resolve));
+        let asked = 'not reached';
+        let lockedAtAsk = null;
+        const stuck = syncManager._run('push', false, async (opToken) => {
+            await gate;
+            asked = await syncManager._ask(opToken, { title: 'Stale question', choices: [] });
+            lockedAtAsk = heldLocks.size;
+            return { ok: true };
+        });
+        await vi.waitFor(() => expect(heldLocks.size).toBe(1));
+
+        // Past BUSY_STUCK_MS: the takeover runs unlocked, on the strength of the stuck one's lock
+        syncManager.busySince = Date.now() - 6 * 60 * 1000;
+        let finishTakeover;
+        const takeover = syncManager._run(
+            'pull',
+            true,
+            () => new Promise((resolve) => (finishTakeover = () => resolve({ ok: true })))
+        );
+
+        // The stuck one wakes and reaches a dialog: it must neither ask nor let the lock go
+        openGate();
+        await stuck;
+        expect(asked).toBeNull();
+        expect(dialog.calls).toBe(0);
+        expect(lockedAtAsk).toBe(1);
+
+        finishTakeover();
+        await takeover;
+    });
+
+    test('a gist linked in another tab while a never-synced push asks stands the push down', async () => {
+        stored.map.toolasha_sync_gistId = 'rich-gist';
+        let answer;
+        dialog.answer = new Promise((resolve) => (answer = resolve));
+        const pressed = syncManager.push();
+        await vi.waitFor(() => expect(dialog.calls).toBe(1));
+
+        // Another tab's "Use this gist" (`_exclusive`) runs while the dialog has let the lock go
+        await navigator.locks.request('toolasha-sync', { ifAvailable: true }, async (lock) => {
+            expect(lock).toBeTruthy();
+            stored.map.toolasha_sync_gistId = 'chosen-gist';
+            stored.map.toolasha_sync_linkPending = true;
+        });
+
+        answer('push');
+        expect(await pressed).toMatchObject({ skipped: true, reason: 'superseded' });
+        expect(gist.writes).toHaveLength(0);
+        expect(stored.map.toolasha_sync_gistId).toBe('chosen-gist');
+    });
+
     test('a conflict pulled only for unapplied changes does not call the gist newer', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
@@ -2721,10 +2793,12 @@ describe('the remembered gist version', () => {
         await syncManager.push();
         const confirm = gist.writes[0].options.confirmPlaintext;
 
-        syncManager.busy = 0;
+        // Asked as the push that owns the sync, since a superseded one never asks (see `_ask`)
+        syncManager.busy = syncManager._busySeq;
         dialog.answer = null;
         expect(await confirm()).toBe(false);
         expect(dialog.last.message).toMatch(/removes the encryption for every device/);
+        syncManager.busy = false;
     });
 
     test('a pressed push the player declines over an encrypted gist writes nothing and records nothing', async () => {
