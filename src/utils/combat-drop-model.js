@@ -33,6 +33,7 @@
  */
 
 import { expectedSpawnsPerWave } from './spawn-expectation.js';
+import { isTestServer } from './server-gate.js';
 
 /** What the game gives every character before gear and buffs */
 const NO_DROP_BONUSES = { combatDropRate: 0, combatRareFind: 0, combatDropQuantity: 0 };
@@ -45,7 +46,8 @@ const DUNGEON_QUANTITY_MULTIPLIER = 5;
 
 /**
  * The client's own tier scaling for a drop rate — `getScaledDropRate` in the
- * game bundle: `(1 + 0.1 * tier) * (rate + perTier * tier)`, capped at
+ * game bundle: `(1 + 0.1 * tier) * (rate + perTier * tier)` (0.2 per tier on the
+ * test server since the 2026-12-04 patch), capped at
  * certainty and floored at zero. The monster tooltip and the dungeon reward
  * display both call it on their tables; the monster tooltip does **not** call
  * it on `rareDropTable`, which is why `effectiveDropRate` below only reaches
@@ -57,7 +59,9 @@ const DUNGEON_QUANTITY_MULTIPLIER = 5;
  * @returns {number} Rate in [0, 1]
  */
 export function scaledDropRate(rate, perTier = 0, tier = 0) {
-    const multiplier = 1 + 0.1 * tier;
+    // 2026-12-04 patch: the per-tier multiplier doubled, 0.1 to 0.2 (test server only). Main thread only: a
+    // worker cannot see the host, so a sim-engine caller must take the payload's `dragonPlanetRules` instead.
+    const multiplier = 1 + (isTestServer() ? 0.2 : 0.1) * tier;
     const raw = multiplier * ((rate || 0) + (perTier || 0) * tier);
     return Math.min(Math.max(raw, 0), 1);
 }

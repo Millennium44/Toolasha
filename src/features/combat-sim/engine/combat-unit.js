@@ -1,5 +1,6 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import { randomSetup } from './rng.js';
+import { dragonPlanetRules } from './patch-rules.js';
 
 /** Stand-in for a buff type nothing is currently applying */
 const EMPTY_BOOST = { ratioBoost: 0, flatBoost: 0, boosts: [] };
@@ -21,6 +22,18 @@ export function setBuffCapture(on) {
 /** @returns {Array<{uniqueHrid,typeHrid,ratioBoost,flatBoost}>} Peak per buff. */
 export function getCapturedMonsterBuffs() {
     return capturedMonsterBuffs ? [...capturedMonsterBuffs.values()] : [];
+}
+
+/** Monster abilities that open early (10-40% of cooldown) besides every `_aura` (2026-12-04 patch) */
+const FAST_OPENER_HRIDS = new Set([
+    '/abilities/insanity',
+    '/abilities/invincible',
+    '/abilities/promote',
+    '/abilities/revive',
+]);
+
+function isFastOpener(hrid) {
+    return FAST_OPENER_HRIDS.has(hrid) || String(hrid).endsWith('_aura');
 }
 
 /** The buff types Fortify scales: armor and the three elemental resistances */
@@ -809,7 +822,16 @@ class CombatUnit {
                     if (haste > 0) {
                         cooldownDuration = (cooldownDuration * 100) / (100 + haste);
                     }
-                    if (this.roomLevel > 0) {
+                    if (dragonPlanetRules()) {
+                        // 2026-12-04 patch: a monster's first use of each ability opens at a
+                        // random 30-70% of its cooldown after spawning (auras, Insanity,
+                        // Invincible, Promote and Revive: 10-40%), in zones, the Labyrinth
+                        // and guild trials alike. Available at X * cooldown means
+                        // lastUsed = spawn - (1 - X) * cooldown.
+                        const [low, high] = isFastOpener(ability.hrid) ? [0.1, 0.4] : [0.3, 0.7];
+                        const openAt = low + randomSetup() * (high - low);
+                        ability.lastUsed = currentTime - Math.floor(cooldownDuration * (1 - openAt));
+                    } else if (this.roomLevel > 0) {
                         // Labyrinth: the real game opens each ability at exactly
                         // half its cooldown — measured deterministically from tick
                         // captures (its specials at ~cd/2 ≈ 10-11s on a 20s
