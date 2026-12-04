@@ -2225,6 +2225,55 @@ describe('the cross-tab lock', () => {
         await takeover;
     });
 
+    test('a takeover that starts while a dialog reads its bookkeeping keeps the lock it runs on', async () => {
+        const { default: storageFake } = await import('../../core/storage.js');
+        const originalTryGet = storageFake.tryGet;
+        let armed = false;
+        let reached = false;
+        let finishRead;
+        const readWait = new Promise((resolve) => (finishRead = resolve));
+        const read = vi.spyOn(storageFake, 'tryGet').mockImplementation(async (key, ...args) => {
+            if (armed && key === 'toolasha_sync_startNewGist' && !reached) {
+                reached = true;
+                await readWait;
+            }
+            return originalTryGet(key, ...args);
+        });
+        try {
+            const stuck = syncManager._run('push', false, async (opToken) => {
+                armed = true;
+                await syncManager._ask(opToken, { title: 'Stale question', choices: [] });
+                return { ok: true };
+            });
+            await vi.waitFor(() => expect(reached).toBe(true));
+
+            // The takeover starts mid-read: it pins the stuck lease and runs without a lock of its own
+            syncManager.busySince = Date.now() - 6 * 60 * 1000;
+            let finishTakeover;
+            const takeover = syncManager._run(
+                'pull',
+                true,
+                () => new Promise((resolve) => (finishTakeover = () => resolve({ ok: true })))
+            );
+            finishRead();
+            await vi.waitFor(() => expect(finishTakeover).toBeTypeOf('function'));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            // Another tab must still be kept out while the takeover runs
+            const otherGot = await navigator.locks.request('toolasha-sync', { ifAvailable: true }, (lock) =>
+                Boolean(lock)
+            );
+            expect(otherGot).toBe(false);
+            expect(dialog.calls).toBe(0);
+
+            finishTakeover();
+            await takeover;
+            await stuck;
+        } finally {
+            read.mockRestore();
+        }
+    });
+
     test('a gist linked in another tab while a never-synced push asks stands the push down', async () => {
         stored.map.toolasha_sync_gistId = 'rich-gist';
         let answer;

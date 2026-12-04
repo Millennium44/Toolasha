@@ -3575,26 +3575,50 @@ class SyncManager {
         let running = null;
         this._lockLeases = this._lockLeases || new Map();
         const leases = this._lockLeases;
-        await locks.request('toolasha-sync', { ifAvailable: true }, (lock) => {
+        // Waited on only until the lock is granted or refused: once granted it is held as long as the lease says,
+        // which a takeover can stretch past this operation's own end (`unpin`)
+        let decided;
+        const decision = new Promise((resolve) => (decided = resolve));
+        const request = locks.request('toolasha-sync', { ifAvailable: true }, (lock) => {
+            decided();
             if (!lock) return undefined;
             const held = new Promise((resolve) => (release = resolve));
-            leases.set(opToken, {
+            const lease = {
+                pinned: false,
                 isHeld: () => Boolean(release),
+                // A pinned lease is one a takeover runs on (see `_runUntraced`): it is never let go early
                 release: () => {
+                    if (lease.pinned) return false;
                     release?.();
                     release = null;
+                    return true;
                 },
                 reacquire: async () => {
                     if (!release) release = await acquireSyncLock(locks, false);
                     return Boolean(release);
                 },
-            });
+                // Called by the takeover that pinned it, when that takeover ends
+                unpin: () => {
+                    lease.pinned = false;
+                    // Still running, its own `finally` lets it go
+                    if (lease.done) {
+                        release?.();
+                        release = null;
+                    }
+                },
+                done: false,
+            };
+            leases.set(opToken, lease);
             running = (async () => {
                 try {
                     return await operation(opToken);
                 } finally {
-                    release?.();
-                    release = null;
+                    lease.done = true;
+                    // A pinned lock is the takeover's now: it lets it go when it ends (`unpin`)
+                    if (!lease.pinned) {
+                        release?.();
+                        release = null;
+                    }
                     leases.delete(opToken);
                 }
             })();
@@ -3602,6 +3626,14 @@ class SyncManager {
             running.catch(() => {});
             return held;
         });
+        (async () => {
+            try {
+                await request;
+            } finally {
+                decided();
+            }
+        })().catch(() => {});
+        await decision;
         if (running) return running;
 
         // Another tab's sync holds the lock right now. An interval tick has
@@ -3789,7 +3821,9 @@ class SyncManager {
         const lease = this._lockLeases?.get(opToken);
         if (!lease || lease.pinned) return askChoice(question);
         const before = await syncExchangeMark();
-        lease.release();
+        // A takeover can start during the read above and pin this lease: then it is no longer this one's to let go
+        if (!this._stillOwns(opToken)) return null;
+        if (!lease.release()) return askChoice(question);
         let answer;
         try {
             answer = await askChoice(question);
@@ -3862,6 +3896,7 @@ class SyncManager {
         let takingOver = false;
         let stuckHoldsLock = false;
         let stuckToken = null;
+        let pinnedLease = null;
         let stuckSince = 0;
         if (this.busy) {
             // A sync that has been "running" this long is a wedged one — a
@@ -3877,7 +3912,10 @@ class SyncManager {
                 const stuckLease = this._lockLeases?.get(this.busy);
                 stuckHoldsLock = stuckLease?.isHeld?.() ?? true;
                 // Running unlocked on the strength of the stuck one's lock: it must keep it from here on
-                if (stuckLease && stuckHoldsLock) stuckLease.pinned = true;
+                if (stuckLease && stuckHoldsLock) {
+                    stuckLease.pinned = true;
+                    pinnedLease = stuckLease;
+                }
                 stuckToken = this.busy;
                 stuckSince = this.busySince;
             } else {
@@ -3957,6 +3995,7 @@ class SyncManager {
                 if (refused) this.busySince = stuckSince;
             }
             if (this._lockRefusedToken === token) this._lockRefusedToken = null;
+            pinnedLease?.unpin();
             this._overtakenTokens?.delete(token);
         }
     }
