@@ -14,6 +14,10 @@ Mark which alchemy outputs you keep or sell before they ever show up in a toolti
 
 Type an item and an amount to see every alchemy route to it (cost, saving, runs, time, what the other outputs sell for) and what it turns into, with Keep, Sell or Ignore on each output for that lookup only.
 
+### Seal scroll step marked after a late upgrade
+
+A device that went straight from a build before 3.92.0 to this one now marks the seal scroll valuation step on net worth history instead of counting it as growth, when its own readings show the step.
+
 ### Budget plan counts mirror-refine inputs
 
 A pinned mirror refine that spends your only +7 base piece no longer also lets another pinned row wear that same piece for free.

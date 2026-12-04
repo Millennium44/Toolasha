@@ -501,6 +501,16 @@ export function sealWideningRepair(records, history, { widenedAt } = {}) {
     if (point.marker?.changes?.some((change) => change.id === LAB_SWITCH || change.id === ruleId)) {
         return { state: 'already' };
     }
+    if (ownFirst) {
+        // A reading since the release that this device has no map of may be another device's, valued under the
+        // widening: the step then happened there, and this device's old readings after it are a drop that only this
+        // reading's rise cancels. Marking the rise would leave that drop as a lasting loss, so any such reading, or
+        // one already carrying the coverage change, leaves the step unmarked
+        const mine = new Set(sorted.map((record) => record.t));
+        const since = points.filter((p) => p.t >= SEALS_COVERED_SINCE && p.t < prev.t);
+        if (since.some((p) => p.marker?.changes?.some((change) => change.id === ruleId))) return { state: 'already' };
+        if (since.some((p) => !mine.has(p.t))) return { state: 'ambiguous' };
+    }
 
     const token = (record) => record.rows.find((row) => row[0] === 'h' && row[1] === LAB_TOKEN && row[2] === 0);
     // Positive evidence only: the token held and valued at both readings shows the labyrinth shop could be priced

@@ -703,21 +703,40 @@ describe('a device that upgrades straight from a pre-3.92 build after the releas
             expect(g.at(-1).total - from).toBe(COINS);
         });
 
-        test('its jump unmarked, its marked copy pulled later: the step counts once either way', async () => {
+        test('its jump unmarked: nothing is marked here, so the old readings drop is still cancelled', async () => {
             seedBoth(false);
             await open(live());
-            let g = networthHistory.getGrowthHistory();
-            const from = g.find((p) => p.t === T_PREV).total;
-            // This device's mark offsets the other device's unmarked jump: the two valuations net to the coins
-            expect(g.at(-1).total - from).toBe(COINS);
+            const history = networthHistory.getHistory();
+            expect(history.some((p) => p.marker)).toBe(false);
+            expect(repairDone()).toBe(true);
+            // Over this device's own stretch (from the other device's widened reading to now): the coins, no lasting
+            // loss. The other device's unmarked jump stays growth, the mild side, as before
+            const g = networthHistory.getGrowthHistory();
+            expect(g.at(-1).total - g.find((p) => p.t === T_CUR).total).toBe(COINS);
+            expect(g.at(-1).total - g.find((p) => p.t === T_PREV).total).toBe(SEALS + COINS);
+        });
 
+        test('several widened readings there, then old ones here: no false loss after the window', async () => {
+            vi.setSystemTime(new Date(NOW_AFTER_WINDOW));
+            seedOldBuild();
+            const widened = [0, 1, 2].map((i) => point(Date.UTC(2026, 10, 25, 10 + i, 0), BASE + SEALS));
+            storageMock.store.set(SERIES_KEY, [point(T_PREV, BASE), ...widened, ...storageMock.store.get(SERIES_KEY)]);
+            await open(live());
+            expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+            const g = networthHistory.getGrowthHistory();
+            expect(g.at(-1).total - g.find((p) => p.t === widened[2].t).total).toBe(COINS);
+        });
+
+        test('its jump unmarked, its marked copy pulled later: the step counts once, there', async () => {
+            seedBoth(false);
+            await open(live());
             const [, unmarked] = otherDevice(false);
             const [, marked] = otherDevice(true);
             networthHistory._adoptPulled(CID, [marked], [unmarked]);
             const history = networthHistory.getHistory();
             expect([...countedShares(history).keys()]).toEqual([T_CUR]);
             expect(stepsAfter(history, 0).step).toBe(SEALS);
-            g = networthHistory.getGrowthHistory();
+            const g = networthHistory.getGrowthHistory();
             expect(g.at(-1).total - g.find((p) => p.t === T_PREV).total).toBe(COINS);
         });
     });
