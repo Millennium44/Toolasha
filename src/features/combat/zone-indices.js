@@ -197,10 +197,10 @@ class ZoneIndices {
             return;
         }
 
-        this.monsterZoneCache = new Map();
-        this.monsterZoneCacheSource = gameData;
+        // Built aside and assigned at the end, so a throw never leaves a half-built cache marked current
+        const cache = new Map();
 
-        for (const action of Object.values(gameData.actionDetailMap)) {
+        for (const action of Object.values(gameData.actionDetailMap || {})) {
             // Only check combat actions
             if (!action.hrid?.includes('/combat/')) {
                 continue;
@@ -211,7 +211,7 @@ class ZoneIndices {
                 continue;
             }
 
-            const category = gameData.actionCategoryDetailMap[categoryHrid];
+            const category = gameData.actionCategoryDetailMap?.[categoryHrid];
             const zoneIndex = category?.sortIndex;
             if (!zoneIndex) {
                 continue;
@@ -219,7 +219,7 @@ class ZoneIndices {
 
             // Cache action name -> zone index
             if (action.name) {
-                this.monsterZoneCache.set(action.name.toLowerCase(), zoneIndex);
+                cache.set(action.name.toLowerCase(), zoneIndex);
             }
 
             // Cache boss names -> zone index
@@ -228,11 +228,14 @@ class ZoneIndices {
                     const bossHrid = boss.combatMonsterHrid;
                     if (bossHrid) {
                         const bossName = bossHrid.replace('/monsters/', '').replace(/_/g, ' ');
-                        this.monsterZoneCache.set(bossName.toLowerCase(), zoneIndex);
+                        cache.set(bossName.toLowerCase(), zoneIndex);
                     }
                 }
             }
         }
+
+        this.monsterZoneCache = cache;
+        this.monsterZoneCacheSource = gameData;
     }
 
     /**

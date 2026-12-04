@@ -219,3 +219,54 @@ describe('init_client_data after a game patch', () => {
         expect(seen).toEqual([{ previousVersion: null, versionTimestamp: NEW_VERSION }]);
     });
 });
+
+describe('another tab stores the patched data', () => {
+    /**
+     * Install the storage watcher against a stand-in window, as the constructor does in a page.
+     * @returns {Function} The `storage` listener
+     */
+    function watch() {
+        let listener = null;
+        globalThis.window = { addEventListener: (type, fn) => type === 'storage' && (listener = fn) };
+        try {
+            dataManager._watchStoredClientData();
+        } finally {
+            delete globalThis.window;
+        }
+        return listener;
+    }
+
+    test("the game's key being rewritten swaps in the stored copy and fires the event once", () => {
+        const onStorage = watch();
+        const seen = listen();
+        stored = clientData(NEW_VERSION, { dragon: true });
+
+        onStorage({ key: 'initClientData' });
+
+        expect(dataManager.getInitClientData()).toBe(stored);
+        expect(dataManager.getMonsterSortIndex('/monsters/elder_dragon')).toBe(40);
+        vi.runAllTimers();
+        expect(seen).toEqual([{ previousVersion: OLD_VERSION, versionTimestamp: NEW_VERSION }]);
+    });
+
+    test('any other key is ignored without reading the stored copy', () => {
+        const onStorage = watch();
+        const read = vi.spyOn(globalThis.localStorageUtil, 'getInitClientData');
+        const held = dataManager.getInitClientData();
+
+        onStorage({ key: 'chatDragSize' });
+
+        expect(read).not.toHaveBeenCalled();
+        expect(dataManager.getInitClientData()).toBe(held);
+    });
+
+    test('a stored copy that cannot be read keeps the held data', () => {
+        const onStorage = watch();
+        const held = dataManager.getInitClientData();
+        stored = {};
+
+        onStorage({ key: 'initClientData' });
+
+        expect(dataManager.getInitClientData()).toBe(held);
+    });
+});

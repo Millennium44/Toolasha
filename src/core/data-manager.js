@@ -199,6 +199,9 @@ function mergeCollectionRows(held, delta) {
     return merged;
 }
 
+/** The localStorage key the game keeps its compressed client data under (`localStorageUtil.Keys.initClientData`) */
+const GAME_CLIENT_DATA_KEY = 'initClientData';
+
 /**
  * Whether a payload is a usable copy of the game's static data: an object with a
  * version and the maps nearly every reader depends on.
@@ -419,6 +422,7 @@ class DataManager {
 
         // Setup WebSocket message handlers
         this.setupMessageHandlers();
+        this._watchStoredClientData();
     }
 
     /**
@@ -3965,10 +3969,12 @@ class DataManager {
      * nothing. Consumers that derive caches from the data listen for
      * `client_data_updated`.
      * @param {Object} data - Parsed `init_client_data` message
+     * @param {Object} [options]
+     * @param {boolean} [options.fromWire=true] - False for a copy another tab stored
      * @returns {boolean} True when the held data was replaced
      * @private
      */
-    _applyWireClientData(data) {
+    _applyWireClientData(data, { fromWire = true } = {}) {
         if (!isUsableClientData(data)) {
             console.warn('[Data Manager] Ignored an init_client_data without the expected game data');
             return false;
@@ -3987,7 +3993,7 @@ class DataManager {
         this.initClientData = data;
         this.monsterSortIndexMap = indexes.sortIndexMap;
         this.bossMonsterHrids = indexes.bossHrids;
-        this._clientDataFromWire = true;
+        if (fromWire) this._clientDataFromWire = true;
 
         // Nothing left for the startup poll to find
         if (this.loadRetryInterval) {
@@ -4000,6 +4006,36 @@ class DataManager {
         }
         this.emit('client_data_updated', { previousVersion, versionTimestamp: data.versionTimestamp });
         return true;
+    }
+
+    /**
+     * Follow the game's stored client data when another tab replaces it.
+     *
+     * The game asks the server for new data only when the version it stores is
+     * stale, and it reads that version when it connects, a while after Toolasha
+     * read the stored copy at startup. If another tab took a patch's data in
+     * between, this tab's server sends nothing and the game loads the stored copy
+     * instead, so no `init_client_data` reaches the socket. The browser's
+     * `storage` event (fired only in the other tabs) catches that write; the
+     * multi-MB copy is decompressed only for the game's own key.
+     * @private
+     */
+    _watchStoredClientData() {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+        window.addEventListener('storage', (event) => {
+            if (event.key !== GAME_CLIENT_DATA_KEY) return;
+            try {
+                if (
+                    typeof localStorageUtil === 'undefined' ||
+                    typeof localStorageUtil.getInitClientData !== 'function'
+                ) {
+                    return;
+                }
+                this._applyWireClientData(localStorageUtil.getInitClientData(), { fromWire: false });
+            } catch (error) {
+                console.error('[Data Manager] Failed to follow the stored game data:', error);
+            }
+        });
     }
 
     /**

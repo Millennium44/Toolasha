@@ -14,6 +14,10 @@ On the test server, the sim now uses the 2026-12-04 combat rules: monster Stamin
 
 On the test server, per-skill XP from charms, capes, tools and talismans now multiplies with Wisdom instead of adding to it, as the 2026-12-04 patch does. XP/hr, planners, the tea optimizer and enhancing figures follow; live is unchanged.
 
+### New game data is picked up after a game update
+
+After a game update, Toolasha kept using the old item, monster and ability data until you reloaded. It now takes the new data as soon as the game receives it.
+
 ### Scroll Planner remembers "hours" and "top up"
 
 The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.
