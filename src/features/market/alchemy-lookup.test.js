@@ -146,6 +146,58 @@ describe('mergeLines', () => {
     });
 });
 
+describe('computeGetIt: the setup is picked with the held copies counted', () => {
+    // Every success yields the target. No catalyst: 50% success. Catalyst: 100% success, 900 a run.
+    const SRC = '/items/plain_book';
+    const setups = (hrid) => [
+        run(hrid, {
+            successRate: 0.5,
+            requirementCosts: [{ itemHrid: hrid, count: 1 }],
+            catalystCostPerHour: 0,
+            totalTeaCostPerHour: 0,
+        }),
+        run(hrid, {
+            successRate: 1,
+            requirementCosts: [{ itemHrid: hrid, count: 1 }],
+            catalystCostPerHour: 90000,
+            totalTeaCostPerHour: 0,
+        }),
+    ];
+    const plainDeps = (held) => ({
+        sources: [{ sourceHrid: SRC, actionType: 'transmute' }],
+        getItemDetails: (hrid) =>
+            hrid === SRC
+                ? {
+                      name: 'Plain Book',
+                      alchemyDetail: {
+                          transmuteDropTable: [{ itemHrid: TARGET, minCount: 1, maxCount: 1, dropRate: 1 }],
+                      },
+                  }
+                : null,
+        // Bought at 1000; a held copy sells for 100 after tax
+        askOf: (hrid) => (hrid === SRC ? 1000 : hrid === TARGET ? 5000 : null),
+        sellOf: (hrid) => (hrid === SRC ? 100 : null),
+        candidatesOf: (_type, hrid) => setups(hrid),
+        modeOf: () => 'sell',
+        heldOf: () => held,
+        want: 10,
+    });
+
+    test('bought copies: the catalyst wins (1,900 a target against 2,000)', () => {
+        const row = computeGetIt(TARGET, plainDeps(0)).rows[0];
+        expect(row.successRate).toBe(1);
+        expect(row.totalCost).toBeCloseTo(19000, 6);
+    });
+
+    test('cheap held copies: no catalyst wins, since its failures burn held copies worth 100', () => {
+        // No catalyst: 20 runs, 20 held copies at 100 = 2,000. Catalyst: 10 runs, 1,000 + 9,000 = 10,000
+        const row = computeGetIt(TARGET, plainDeps(1000)).rows[0];
+        expect(row.successRate).toBe(0.5);
+        expect(row.totalCost).toBeCloseTo(2000, 6);
+        expect(row.heldUsed).toBeCloseTo(20, 9);
+    });
+});
+
 describe('computeGetIt: held sources that come back', () => {
     // Half the runs return the source, half yield the target; no coin, catalyst or tea
     const LOOP = '/items/loop_book';

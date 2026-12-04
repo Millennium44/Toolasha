@@ -130,8 +130,9 @@ function modePricing(modeOf) {
 /**
  * Every source of one item, costed for an amount wanted.
  *
- * Each source runs on its best setup (`costSource`: lowest cost per target unit plus its time at
- * the gold rate). Per source, for `want` units:
+ * Each setup is costed as the tooltip costs it (`costSource`: cost per target unit plus its time at
+ * the gold rate), and each source runs on the setup with the lowest total for `want` units once its
+ * held copies are counted. Per source, for `want` units:
  *   runs        = want / target per action
  *   cost        = want × (cost per unit + time cost per unit) − held discount
  *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
@@ -165,17 +166,13 @@ export function computeGetIt(targetHrid, deps) {
     const buyCost = targetAsk === null || targetAsk === undefined ? null : targetAsk * want;
     const rows = [];
     let unpricedSources = 0;
-    for (const source of sources) {
-        const costed = costSource(targetHrid, source, {
-            ...deps,
-            priceOf: askOf,
-            ...modePricing(modeOf),
-            goldPerHour,
-        });
-        if (!costed) {
-            if (askOf(source.sourceHrid) === null) unpricedSources += 1;
-            continue;
-        }
+    /**
+     * One source on one costed setup, for the amount wanted, held copies counted.
+     * @param {Object} source
+     * @param {Object} costed - From `costSource`
+     * @returns {Object} The row
+     */
+    const rowFor = (source, costed) => {
         const { pick, evaluation, inputPrice, timeCostPerUnit, effectiveCost } = costed;
         const basis = alchemyRunBasis(pick.result);
         const runs = want / evaluation.targetPerAction;
@@ -194,7 +191,7 @@ export function computeGetIt(targetHrid, deps) {
                 ? heldUsed * (inputPrice - heldValue)
                 : 0;
         const totalCost = want * effectiveCost - heldDiscount;
-        rows.push({
+        return {
             sourceHrid: source.sourceHrid,
             actionType: source.actionType,
             result: pick.result,
@@ -217,7 +214,33 @@ export function computeGetIt(targetHrid, deps) {
             partlyUnpriced: evaluation.partlyUnpriced,
             unpriced: evaluation.unpriced ?? [],
             ignored: evaluation.ignored ?? [],
-        });
+        };
+    };
+    const costDeps = { ...deps, priceOf: askOf, ...modePricing(modeOf), goldPerHour };
+    for (const source of sources) {
+        // Each setup is costed the tooltip's way (costSource), then the lookup picks by the total for the
+        // amount wanted: held copies make a failed run cheaper, which can turn a catalyst from a saving
+        // into a loss. The tooltip's own pick (no held copies, per unit) is left alone.
+        const candidates = deps.candidatesOf(source.actionType, source.sourceHrid);
+        let best = null;
+        for (const candidate of Array.isArray(candidates) ? candidates : []) {
+            const costed = costSource(targetHrid, source, { ...costDeps, candidatesOf: () => [candidate] });
+            if (!costed) continue;
+            const row = rowFor(source, costed);
+            if (!Number.isFinite(row.totalCost)) continue;
+            if (
+                !best ||
+                row.totalCost < best.totalCost ||
+                (row.totalCost === best.totalCost && row.effectiveCost < best.effectiveCost)
+            ) {
+                best = row;
+            }
+        }
+        if (!best) {
+            if (askOf(source.sourceHrid) === null) unpricedSources += 1;
+            continue;
+        }
+        rows.push(best);
     }
     rows.sort((a, b) => a.totalCost - b.totalCost || a.sourceHrid.localeCompare(b.sourceHrid));
     return { targetAsk: targetAsk ?? null, want, buyCost, rows, unpricedSources, truncated: Boolean(deps.truncated) };
