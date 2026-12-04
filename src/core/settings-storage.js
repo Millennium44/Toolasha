@@ -1693,6 +1693,8 @@ class SettingsStorage {
             const nextStamps = { ...(parse(values[stampKey]) || {}) };
             let stampsMoved = false;
             for (const id of mine) {
+                // A default fill is only for an id still absent now: a pull may have stored a chosen value since
+                if (!dirty.has(id) && Object.hasOwn(current, id)) continue;
                 const differs =
                     !Object.hasOwn(current, id) || canonical(valueOf(current[id])) !== canonical(valueOf(toWrite[id]));
                 next[id] = toWrite[id];

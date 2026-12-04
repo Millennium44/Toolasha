@@ -92,4 +92,27 @@ describe('a save that straddles a pull', () => {
         expect(stored.get(STAMPS).chat_profileLink).toEqual({ at: 99, seq: 4 });
         expect(stored.get(STAMPS).chat_24hrTimestamps.at).toBeGreaterThan(0);
     });
+
+    test('a default the stored map lacked is not filled over a value a pull stored meanwhile', async () => {
+        // The stored map has no chat_profileLink; this build's defaults would fill it
+        stored.set(MAP, { chat_24hrTimestamps: on('chat_24hrTimestamps', false) });
+        stored.set(STAMPS, {});
+        during.run = () => {
+            stored.set(MAP, {
+                chat_24hrTimestamps: on('chat_24hrTimestamps', false),
+                chat_profileLink: on('chat_profileLink', true),
+            });
+            stored.set(STAMPS, { chat_profileLink: { at: 99, seq: 4 } });
+        };
+
+        const mine = {
+            chat_24hrTimestamps: on('chat_24hrTimestamps', true),
+            chat_profileLink: on('chat_profileLink', false),
+        };
+        expect(await settingsStorage.saveSettings(mine, new Set(['chat_24hrTimestamps']))).toBe(true);
+
+        expect(stored.get(MAP).chat_24hrTimestamps.isTrue).toBe(true);
+        expect(stored.get(MAP).chat_profileLink.isTrue).toBe(true);
+        expect(stored.get(STAMPS).chat_profileLink).toEqual({ at: 99, seq: 4 });
+    });
 });
