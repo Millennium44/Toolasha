@@ -51,6 +51,7 @@ class ZoneIndices {
         this.questsTimers = [];
         this.isActive = false;
         this.monsterZoneCache = null; // Cache monster name -> zone index mapping
+        this.monsterZoneCacheSource = null; // The client data it was built from
         this.taskMapIndexEnabled = false;
         this.mapIndexEnabled = false;
         this.isInitialized = false;
@@ -197,6 +198,7 @@ class ZoneIndices {
         }
 
         this.monsterZoneCache = new Map();
+        this.monsterZoneCacheSource = gameData;
 
         for (const action of Object.values(gameData.actionDetailMap)) {
             // Only check combat actions
@@ -317,6 +319,11 @@ class ZoneIndices {
      * @returns {number|null} Zone index or null if not found
      */
     getZoneIndexForMonster(monsterName) {
+        // A game patch swaps in new client data mid-session: rebuild from it
+        if (this.monsterZoneCacheSource && this.monsterZoneCacheSource !== dataManager.getInitClientData()) {
+            this.buildMonsterZoneCache();
+        }
+
         // Use cache if available
         if (this.monsterZoneCache) {
             return this.monsterZoneCache.get(monsterName.toLowerCase()) || null;
@@ -418,6 +425,7 @@ class ZoneIndices {
 
             // Clear cache
             this.monsterZoneCache = null;
+            this.monsterZoneCacheSource = null;
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {
