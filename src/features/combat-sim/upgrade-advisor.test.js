@@ -13621,10 +13621,75 @@ describe('a refine of the only plain copy another row wears for free', () => {
         expect(copyLedgerClash([...heldCopyUses(wear), ...heldCopyUses(refine)])).not.toBeNull();
     });
 
-    test('a mirror refine builds its own copies and files no held use', async () => {
+    test('a mirror refine with no held copy files no use', async () => {
         const { heldCopyUses } = await import('./upgrade-advisor.js');
         const mirror = structuredClone(refine);
-        mirror.costDetail.ladder.refine.mirror = { mirrorCount: 1 };
+        mirror.costDetail.ladder.refine.mirror = { mirrorCount: 1, heldLevels: [] };
         expect(heldCopyUses(mirror)).toBeNull();
+    });
+
+    describe('a mirror refine that spends held base copies', () => {
+        const copy = (level, location = '/item_locations/inventory') => ({
+            itemHrid: LEGS,
+            enhancementLevel: level,
+            itemLocationHrid: location,
+            count: 1,
+        });
+        const mirrorRefine = (heldLevels, heldWornLevels = []) => {
+            const row = structuredClone(refine);
+            row.costDetail.ladder.refine.mirror = { mirrorCount: 1, heldLevels, heldWornLevels };
+            return row;
+        };
+        const wearTwo = () => {
+            const row = structuredClone(wear);
+            row.costDetail.ladder.copiesAtLevel = 2;
+            return row;
+        };
+        afterEach(() => {
+            held.items = [];
+        });
+
+        test('files one consumes use per held level, worn ones from equipped', async () => {
+            const { heldCopyUses } = await import('./upgrade-advisor.js');
+            held.items = [copy(7), copy(6, '/item_locations/legs')];
+            expect(heldCopyUses(mirrorRefine([7, 6], [6]))).toEqual([
+                { key: `${LEGS}@7`, mode: 'consumes', fromEquipped: false, spent: true, copies: 1 },
+                { key: `${LEGS}@6`, mode: 'consumes', fromEquipped: true, spent: true, copies: 1 },
+            ]);
+        });
+
+        test('the only +7 taken by the mirror clashes with a forced row wearing it', async () => {
+            const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+            held.items = [copy(7), copy(6)];
+            const clash = copyLedgerClash([...heldCopyUses(wear), ...heldCopyUses(mirrorRefine([7]))]);
+            expect(clash?.key).toBe(`${LEGS}@7`);
+        });
+
+        test('two held +7s let the mirror spend one while the forced row wears the other', async () => {
+            const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+            held.items = [copy(7), copy(7)];
+            expect(copyLedgerClash([...heldCopyUses(wearTwo()), ...heldCopyUses(mirrorRefine([7]))])).toBeNull();
+        });
+
+        test('two +7s spent by one mirror leave none to wear, and do not clash with themselves', async () => {
+            const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+            held.items = [copy(7), copy(7)];
+            const uses = heldCopyUses(mirrorRefine([7, 7]));
+            expect(copyLedgerClash(uses)).toBeNull();
+            expect(copyLedgerClash([...heldCopyUses(wearTwo()), ...uses])).not.toBeNull();
+        });
+
+        test('two mirror refines cannot both spend the only +7', async () => {
+            const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+            held.items = [copy(7)];
+            const clash = copyLedgerClash([...heldCopyUses(mirrorRefine([7])), ...heldCopyUses(mirrorRefine([7]))]);
+            expect(clash?.key).toBe(`${LEGS}@7`);
+        });
+
+        test('a plain refine of the only +7 clashes with a mirror refine spending it', async () => {
+            const { heldCopyUses, copyLedgerClash } = await import('./upgrade-advisor.js');
+            held.items = [copy(7)];
+            expect(copyLedgerClash([...heldCopyUses(refine), ...heldCopyUses(mirrorRefine([7]))])).not.toBeNull();
+        });
     });
 });

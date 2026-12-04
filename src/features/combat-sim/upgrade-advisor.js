@@ -3999,6 +3999,8 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
                         baseCost: mirror.baseCost,
                         mirrorPrice: mirror.mirrorPrice,
                         heldLevels: mirror.heldLevels,
+                        // The levels of `heldLevels` that are worn pieces this row takes off
+                        heldWornLevels: mirror.consumed.map((piece) => piece.level),
                         mirrorCount: mirror.mirrorCount,
                         // The base copies the route buys outright, for the row's Market bill
                         boughtCopies: mirror.boughtCopies,
@@ -9261,13 +9263,10 @@ export function heldCopyUse(result) {
 export function heldCopyUses(result) {
     const detail = result?.costDetail;
     const uses = [];
-    const own = heldCopyUse(result);
-    if (own) uses.push(own);
+    const own = copyUsesOfLadder(detail?.ladder);
+    if (own.length) uses.push(...own);
     else {
-        for (const buy of detail?.buys || []) {
-            const use = copyUseOfLadder(buy?.ladder);
-            if (use) uses.push(use);
-        }
+        for (const buy of detail?.buys || []) uses.push(...copyUsesOfLadder(buy?.ladder));
     }
     // A sale belongs to the live character's own copies only
     if (result?.candidate?.isSelf !== false) {
@@ -9312,12 +9311,17 @@ export function copyLedgerClash(uses) {
     }
     for (const [key, list] of byKey) {
         const consumes = list.filter((use) => use.mode === 'consumes');
-        const enhances = consumes.filter((use) => !use.sold);
+        const enhances = consumes.filter((use) => !use.sold && !use.spent);
         const sold = consumes.filter((use) => use.sold);
+        // A mirror refine's held inputs: one use per copy it spends, counted against the copies held
+        const spent = consumes.filter((use) => use.spent);
         // The uses that cannot stand together, so a refusal names those rows and no others
         if (enhances.length > 1) return { key, uses: enhances };
         if (enhances.length && sold.length) return { key, uses: consumes };
         if (sold.length > Math.max(1, ...sold.map((use) => use.copies || 1))) return { key, uses: sold };
+        const pool = [...sold, ...spent];
+        const poolCopies = Math.max(1, ...pool.map((use) => use.copies || 1));
+        if (spent.length && enhances.length + pool.length > poolCopies) return { key, uses: [...enhances, ...pool] };
         for (const use of list) {
             if (use.mode !== 'relies') continue;
             const taking = consumes.filter((other) => !other.fromEquipped || use.withWorn === true);
@@ -9338,6 +9342,7 @@ function copyClashWording(uses) {
         return 'both sell the copy you hold';
     }
     if (uses.some((use) => use.sold)) return 'one sells a copy you hold that the other uses';
+    if (consumes.some((use) => use.spent)) return 'both spend the same copy you hold';
     if (consumes.length === uses.length) return 'both enhance the same copy you hold';
     return 'one uses the copy you hold and the other enhances it';
 }
@@ -9380,12 +9385,54 @@ export function planSpend(rows) {
 }
 
 /**
+ * Every copy use a ladder describes: the one of {@link copyUseOfLadder}, or for a mirror refine one per held base
+ * copy the route spends.
+ * @param {Object|null|undefined} ladder - A cost ladder
+ * @returns {Array<Object>} The uses, empty when the ladder depends on no held copy
+ */
+function copyUsesOfLadder(ladder) {
+    const refine = ladder?.refine;
+    if (refine?.baseHrid && refine.mirror && !ladder.itemHrid && ladder.isSelf !== false) {
+        return mirrorHeldUses(refine);
+    }
+    const use = copyUseOfLadder(ladder);
+    return use ? [use] : [];
+}
+
+/**
+ * The uses a mirror refine files: one `consumes` per held base copy it spends (`heldLevels`; the copies it buys
+ * are not held), each with how many copies the character holds at that level, so two rows may each spend one of
+ * two, and whether the copy is a worn one the row takes off. A mirror refine with no held copy files nothing.
+ * @param {Object} refine - A ladder's `refine`, with a `mirror`
+ * @returns {Array<Object>} The uses
+ */
+function mirrorHeldUses(refine) {
+    const whole = (level) => Math.max(0, Math.floor(Number(level) || 0));
+    const levels = (refine.mirror.heldLevels || []).map(whole);
+    const worn = (refine.mirror.heldWornLevels || []).map(whole);
+    const held = levels.length ? copiesForPricing(refine.baseHrid, { isSelf: true }) : [];
+    return levels.map((level) => {
+        const wornAt = worn.indexOf(level);
+        if (wornAt >= 0) worn.splice(wornAt, 1);
+        const atLevel = held.filter((copy) => copy.level === level).reduce((sum, copy) => sum + (copy.weight || 1), 0);
+        const spent = levels.filter((other) => other === level).length;
+        return {
+            key: `${refine.baseHrid}@${level}`,
+            mode: 'consumes',
+            fromEquipped: wornAt >= 0,
+            spent: true,
+            copies: Math.max(1, atLevel, spent),
+        };
+    });
+}
+
+/**
  * The copy use a ladder describes, see {@link heldCopyUse}.
  * @param {Object|null|undefined} ladder - A cost ladder
  * @returns {Object|null}
  */
 function copyUseOfLadder(ladder) {
-    // A refine of a held plain copy uses that copy up (the mirror route builds its own copies, filed elsewhere)
+    // A refine of a held plain copy uses that copy up (a mirror refine files several uses: see mirrorHeldUses)
     const refine = ladder?.refine;
     if (refine?.baseHrid && !refine.mirror && !ladder.itemHrid && ladder.isSelf !== false && !ladder.fresh) {
         const level = Math.max(0, Math.floor(Number(ladder.fromLevel) || 0));
