@@ -31,6 +31,7 @@ const DEDUP_OK = {
     collections_updated: 'delta of whole rows; identical bytes would set the same counts again',
     monsters_updated: 'whole bestiary list; identical bytes are the same state',
     loot_log_updated: 'whole log list; identical bytes are the same list',
+    init_client_data: 'whole static game data; identical bytes are the same version, which the handler ignores',
 };
 
 function walk(dir, out = []) {

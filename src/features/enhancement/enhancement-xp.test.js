@@ -78,6 +78,30 @@ describe('calculateSuccessXP', () => {
     });
 });
 
+describe('calculateSuccessXP on the test server (Action Experience multiplies with Wisdom)', () => {
+    const wire = () => {
+        state.characterData.equipmentActionTypeBuffsMap = enhancing([
+            { typeHrid: '/buff_types/wisdom', flatBoost: 0.1, ratioBoost: 0 },
+            { typeHrid: '/buff_types/action_experience', flatBoost: 0, ratioBoost: 0.03 },
+        ]);
+    };
+
+    test('live ignores the action_experience buff', () => {
+        wire();
+        expect(calculateSuccessXP(0, '/items/test_sword')).toBe(Math.floor(1.4 * 1.1 * 60));
+    });
+
+    test('test server: (1 + wisdom) x (1 + action experience)', () => {
+        wire();
+        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
+        try {
+            expect(calculateSuccessXP(0, '/items/test_sword')).toBe(Math.floor(1.4 * 1.1 * 1.03 * 60));
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
 describe('getEnhancingActionTime', () => {
     test('sums action speed from every source and boosts the level with every enhancing_level buff', () => {
         state.characterData.houseActionTypeBuffsMap = enhancing([

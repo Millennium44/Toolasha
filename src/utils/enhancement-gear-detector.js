@@ -21,7 +21,8 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
         toolBonus: 0,
         speedBonus: 0,
         rareFindBonus: 0,
-        experienceBonus: 0,
+        experienceBonus: 0, // Wisdom + the skill's own experience, summed (the live rule)
+        skillExperienceBonus: 0, // Of that, the skill's own (`<skill>Experience`), which multiplies on the test server
 
         // Per-slot breakdown for display
         slotBreakdown: [],
@@ -104,6 +105,7 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
             speedBonus: (allStats[speedStat] || 0) + (allStats.skillingSpeed || 0), // Combine speed sources
             rareFindBonus: (allStats[rareFindStat] || 0) + (allStats.skillingRareFind || 0),
             experienceBonus: (allStats[experienceStat] || 0) + (allStats.skillingExperience || 0), // Combine experience sources
+            skillExperienceBonus: allStats[experienceStat] || 0,
             // Generic access to all stats
             allStats: allStats,
         };
@@ -168,6 +170,7 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
         gear.speedBonus += best.speedBonus;
         gear.rareFindBonus += best.rareFindBonus;
         gear.experienceBonus += best.experienceBonus;
+        gear.skillExperienceBonus += best.skillExperienceBonus;
         gear.slotBreakdown.push({
             name: best.itemDetails.name,
             enhancementLevel: best.enhancementLevel,
@@ -175,6 +178,7 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
             speed: best.speedBonus,
             rareFind: best.rareFindBonus,
             experience: best.experienceBonus,
+            skillExperience: best.skillExperienceBonus,
         });
         return { name: best.itemDetails.name, enhancementLevel: best.enhancementLevel };
     };
@@ -193,10 +197,12 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
     const talismanSpeed = talismanStat(equipment, speedStat, 'skillingSpeed') * 100;
     const talismanRareFind = talismanStat(equipment, rareFindStat, 'skillingRareFind') * 100;
     const talismanExperience = talismanStat(equipment, experienceStat, 'skillingExperience') * 100;
+    const talismanSkillExperience = talismanStat(equipment, experienceStat) * 100;
     if (talismanSpeed > 0 || talismanRareFind > 0 || talismanExperience > 0) {
         gear.speedBonus += talismanSpeed;
         gear.rareFindBonus += talismanRareFind;
         gear.experienceBonus += talismanExperience;
+        gear.skillExperienceBonus += talismanSkillExperience;
         gear.slotBreakdown.push({
             name: 'Talismans',
             enhancementLevel: 0,
@@ -204,6 +210,7 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
             speed: talismanSpeed,
             rareFind: talismanRareFind,
             experience: talismanExperience,
+            skillExperience: talismanSkillExperience,
         });
     }
 

@@ -13,7 +13,7 @@
  * reads as a considered verdict rather than a question nobody asked.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({ initData: null }));
 
@@ -24,7 +24,8 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 // Talismans exist on the test server only
-vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => true }));
+const server = vi.hoisted(() => ({ test: true }));
+vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => server.test }));
 
 const {
     buildCommunityBuffsForSkill,
@@ -250,6 +251,45 @@ describe('the equipment side, which the community buffs sit beside', () => {
             },
         },
     };
+
+    describe('Challenge Success (test server, patch of 2026-12-04)', () => {
+        const CAPE = {
+            '/items/artificer_cape': {
+                equipmentDetail: {
+                    type: '/equipment_types/back',
+                    noncombatStats: { craftingChallengeSuccess: 0.02 },
+                },
+            },
+        };
+        const kit = { '/equipment_types/back': { hrid: '/items/artificer_cape', enhancementLevel: 0 } };
+        const success = (buffs) => buffs.find((b) => b.typeHrid === '/buff_types/crafting_success')?.ratioBoost;
+
+        afterEach(() => {
+            server.test = true;
+        });
+
+        test('gear and the kit talismans raise the skill success term on the test server', () => {
+            server.test = true;
+            expect(success(buildEquipmentBuffsForSkill(kit, '/action_types/crafting', CAPE))).toBeCloseTo(0.02, 10);
+            expect(
+                success(
+                    buildEquipmentBuffsForSkill(kit, '/action_types/crafting', CAPE, {
+                        craftingChallengeSuccess: 0.01,
+                        skillingChallengeSuccess: 0.005,
+                    })
+                )
+            ).toBeCloseTo(0.035, 10);
+        });
+
+        test('nothing changes on live', () => {
+            server.test = false;
+            expect(
+                success(
+                    buildEquipmentBuffsForSkill(kit, '/action_types/crafting', CAPE, { craftingChallengeSuccess: 0.01 })
+                )
+            ).toBeUndefined();
+        });
+    });
 
     test('a kit reaches the room as a speed and an efficiency, and nothing else', () => {
         const buffs = buildEquipmentBuffsForSkill(

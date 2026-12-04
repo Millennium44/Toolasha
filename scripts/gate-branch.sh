@@ -42,6 +42,20 @@ if ! git checkout -q --detach "$sha"; then
 fi
 echo "[gate-branch] gating $(git log --oneline -1) in $integ; log: $log"
 
+# An agent worktree whose HEAD is detached at a commit the gated ref does not contain may hold work the branch is
+# missing: on 2026-12-04 a review fix amended onto a detached HEAD was never on the branch that was gated and
+# pushed. Warn, do not stop; the gates still run on what was asked.
+git worktree list --porcelain | awk '
+    /^worktree / { wt = substr($0, 10); head = ""; next }
+    /^HEAD / { head = $2; next }
+    /^detached/ { if (wt ~ /\.claude[\\\/]worktrees[\\\/]/) print wt " " head }
+' | while read -r wt head; do
+    if ! git merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
+        echo "[gate-branch] WARNING: $wt is detached at $(git log --oneline -1 "$head"), which $ref does not contain." >&2
+        echo "[gate-branch]          If that worktree belongs to $ref, re-attach it (git -C <wt> checkout -B <branch> HEAD) and gate again." >&2
+    fi
+done
+
 # Seconds-long Prettier + ESLint on the changed files first (the main checkout's copy, so an older branch without
 # the script still gets it): a formatting slip stops here instead of after the suite and both builds.
 if ! bash "$repo_root/scripts/fast-check.sh" origin/main; then

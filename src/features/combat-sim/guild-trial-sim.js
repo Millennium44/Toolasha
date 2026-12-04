@@ -24,6 +24,7 @@ import {
     memberFromSkillingReading,
     baseWorkFromSkillingReading,
 } from './guild-trial-adapter.js';
+import { skillingChallengeBaseRate } from '../../utils/skilling-success.js';
 import { validateTrialScenario, skillingWorkPerSecond, anchorSkillingSuccessCurve } from './guild-trial-model.js';
 import { COMBAT_ENCOUNTERS, TRIAL_SKILLS, levelFromTier } from '../guild/guild-trials-math.js';
 import {
@@ -1229,7 +1230,7 @@ export class GuildTrialSim {
                 this.skillingMembers.push({
                     name: `Member ${this.skillingMembers.length + 1}`,
                     referenceTier: 1,
-                    successRate: 0.8,
+                    successRate: skillingChallengeBaseRate(),
                     successLossPerTier: 0.08,
                     effectiveLevel: 100,
                     successBonus: 0,
@@ -1286,7 +1287,7 @@ export class GuildTrialSim {
                 ],
                 (value) => {
                     if (value === 'curve') {
-                        // Keep the curve through the member's measured success, not a flat 80%.
+                        // Keep the curve through the member's measured success, not a flat base rate.
                         const anchored = anchorSkillingSuccessCurve({
                             tier: member.referenceTier,
                             successRate: member.successRate,
@@ -1343,7 +1344,7 @@ export class GuildTrialSim {
         }
         roster.appendChild(
             panelNote(
-                'Use Work Power and Work Time from the trial footer; Work Power already includes efficiency. Effective skill level includes equipment and building levels. Success falls 4 percentage points per tier while the trial level is below your effective level, and 8 above it, clamped to 5–100%. Success bonuses apply before the 80% base factor. Multiple uncapped readings spanning the slope change calibrate the curve; a single reading anchors it on that reading, assuming no success bonus. A capped 100% reading only bounds success from below, so its results are lower bounds.'
+                `Use Work Power and Work Time from the trial footer; Work Power already includes efficiency. Effective skill level includes equipment and building levels. Success falls ${+(skillingChallengeBaseRate() * 5).toFixed(1)} percentage points per tier while the trial level is below your effective level, and ${+(skillingChallengeBaseRate() * 10).toFixed(1)} above it, clamped to 5–100%. Success bonuses apply before the ${Math.round(skillingChallengeBaseRate() * 100)}% base factor. Multiple uncapped readings spanning the slope change calibrate the curve; a single reading anchors it on that reading, assuming no success bonus. A capped 100% reading only bounds success from below, so its results are lower bounds.`
             )
         );
         field(

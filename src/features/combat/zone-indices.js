@@ -51,6 +51,7 @@ class ZoneIndices {
         this.questsTimers = [];
         this.isActive = false;
         this.monsterZoneCache = null; // Cache monster name -> zone index mapping
+        this.monsterZoneCacheSource = null; // The client data it was built from
         this.taskMapIndexEnabled = false;
         this.mapIndexEnabled = false;
         this.isInitialized = false;
@@ -196,9 +197,10 @@ class ZoneIndices {
             return;
         }
 
-        this.monsterZoneCache = new Map();
+        // Built aside and assigned at the end, so a throw never leaves a half-built cache marked current
+        const cache = new Map();
 
-        for (const action of Object.values(gameData.actionDetailMap)) {
+        for (const action of Object.values(gameData.actionDetailMap || {})) {
             // Only check combat actions
             if (!action.hrid?.includes('/combat/')) {
                 continue;
@@ -209,7 +211,7 @@ class ZoneIndices {
                 continue;
             }
 
-            const category = gameData.actionCategoryDetailMap[categoryHrid];
+            const category = gameData.actionCategoryDetailMap?.[categoryHrid];
             const zoneIndex = category?.sortIndex;
             if (!zoneIndex) {
                 continue;
@@ -217,7 +219,7 @@ class ZoneIndices {
 
             // Cache action name -> zone index
             if (action.name) {
-                this.monsterZoneCache.set(action.name.toLowerCase(), zoneIndex);
+                cache.set(action.name.toLowerCase(), zoneIndex);
             }
 
             // Cache boss names -> zone index
@@ -226,11 +228,14 @@ class ZoneIndices {
                     const bossHrid = boss.combatMonsterHrid;
                     if (bossHrid) {
                         const bossName = bossHrid.replace('/monsters/', '').replace(/_/g, ' ');
-                        this.monsterZoneCache.set(bossName.toLowerCase(), zoneIndex);
+                        cache.set(bossName.toLowerCase(), zoneIndex);
                     }
                 }
             }
         }
+
+        this.monsterZoneCache = cache;
+        this.monsterZoneCacheSource = gameData;
     }
 
     /**
@@ -317,6 +322,11 @@ class ZoneIndices {
      * @returns {number|null} Zone index or null if not found
      */
     getZoneIndexForMonster(monsterName) {
+        // A game patch swaps in new client data mid-session: rebuild from it
+        if (this.monsterZoneCacheSource && this.monsterZoneCacheSource !== dataManager.getInitClientData()) {
+            this.buildMonsterZoneCache();
+        }
+
         // Use cache if available
         if (this.monsterZoneCache) {
             return this.monsterZoneCache.get(monsterName.toLowerCase()) || null;
@@ -418,6 +428,7 @@ class ZoneIndices {
 
             // Clear cache
             this.monsterZoneCache = null;
+            this.monsterZoneCacheSource = null;
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {

@@ -45,6 +45,7 @@ const state = vi.hoisted(() => ({
     },
     blessedTeaBonus: 0.01,
     teas: { blessed: false },
+    paramsExtra: {},
     items: {
         // Same item level, no `level` field — which is what enhanceable equipment
         // actually looks like — and a steep skill requirement beside it.
@@ -104,6 +105,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
         guzzlingBonus: 1,
         blessedTeaBonus: state.blessedTeaBonus,
         teas: state.teas,
+        ...state.paramsExtra,
     }),
 }));
 vi.mock('../../api/marketplace.js', () => ({
@@ -137,6 +139,7 @@ beforeEach(() => {
     clearProtectSweepMemo();
     state.blessedTeaBonus = 0.01;
     state.teas = { blessed: false };
+    state.paramsExtra = {};
     document.body.innerHTML = '';
 });
 
@@ -239,5 +242,53 @@ describe('the success-rate breakdown', () => {
             expect(quoted).toBeTruthy();
             expect(Number(quoted[1])).toBeCloseTo(50 * (1 - 0.5 * (1 - 60 / 100) + 3 / 100), 2);
         });
+    });
+});
+
+describe('the Experience breakdown on the two servers', () => {
+    // 10% Wisdom (a 2% necklace, 8% tea) and 3% enhancing experience from a cape
+    const params = {
+        experienceBonus: 13,
+        wisdomExperienceBonus: 10,
+        skillExperienceBonus: 3,
+        teaWisdomBonus: 8,
+        slotBreakdown: [
+            { name: 'Wisdom Necklace', enhancementLevel: 0, experience: 2, skillExperience: 0 },
+            { name: 'Enhancer Cape', enhancementLevel: 0, experience: 3, skillExperience: 3 },
+        ],
+    };
+
+    async function experienceText() {
+        const panel = document.createElement('div');
+        panel.innerHTML =
+            '<div><span>Target Level</span><input type="number" value="5"></div>' +
+            '<div><span>Protect From Level</span><input type="number" value="0"></div>' +
+            '<div class="protectionItemInputContainer"></div>';
+        document.body.appendChild(panel);
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+        return panel.querySelector('#mwi-enh-experience')?.textContent ?? '';
+    }
+
+    test('live: the total is the sum and the cape sits under Equipment', async () => {
+        state.paramsExtra = { ...params };
+        const text = await experienceText();
+        expect(text).toContain('Equipment: +5.0%');
+        expect(text).toContain('Enhancer Cape: +3.0%');
+        expect(text).not.toContain('Action Experience');
+    });
+
+    test('test server: the cape is its own multiplying factor and the total is the product', async () => {
+        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
+        try {
+            state.paramsExtra = { ...params, experienceBonus: 13.3 };
+            const text = await experienceText();
+            expect(text).toContain('Wisdom x1.100');
+            expect(text).toContain('Action Experience x1.030');
+            expect(text).toContain('Equipment: +2.0%');
+            expect(text).toContain('Action Experience (enhancing): +3.0%');
+            expect(text).not.toContain('Equipment: +5.0%');
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });

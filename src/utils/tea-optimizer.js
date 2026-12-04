@@ -6,6 +6,7 @@
 import dataManager from '../core/data-manager.js';
 import { calculateEfficiencyBreakdown, calculateEfficiencyMultiplier, canStartAction } from './efficiency.js';
 import { calculateExperienceMultiplier } from './experience-parser.js';
+import { experienceMultiplier } from './action-experience.js';
 import { houseBuffTotalsForLevels } from './house-efficiency.js';
 import { getDrinkConcentration } from './tea-parser.js';
 import {
@@ -418,7 +419,7 @@ function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, 
     const baseWisdomWithoutTea = currentXpData.totalWisdom - currentTeaWisdom;
     const totalWisdomWithOurTea = baseWisdomWithoutTea + buffs.wisdom + (otherEfficiency.houseWisdomDelta || 0);
     const charmExperience = currentXpData.charmExperience || 0;
-    const xpMultiplier = 1 + totalWisdomWithOurTea / 100 + charmExperience / 100;
+    const xpMultiplier = experienceMultiplier(totalWisdomWithOurTea, charmExperience, actionDetails.type);
 
     // XP per hour
     const baseXp = actionDetails.experienceGain.value;
@@ -864,7 +865,7 @@ function calculateAlchemyXpPerHour(
     const baseWisdomWithoutTea = xpData.totalWisdom - currentTeaWisdom;
     const totalWisdomWithOurTea = baseWisdomWithoutTea + buffs.wisdom + (otherEfficiency.houseWisdomDelta || 0);
     const charmExperience = xpData.charmExperience || 0;
-    const wisdomMultiplier = 1 + totalWisdomWithOurTea / 100 + charmExperience / 100;
+    const wisdomMultiplier = experienceMultiplier(totalWisdomWithOurTea, charmExperience, '/action_types/alchemy');
 
     const fullXP = baseXP * wisdomMultiplier;
     const xpPerAction = successRate * fullXP + (1 - successRate) * fullXP * 0.1;

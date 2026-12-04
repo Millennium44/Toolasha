@@ -30,6 +30,8 @@ import {
  * Built once per game data load to avoid O(n) searches through action map
  */
 let processingConversionCache = null;
+// The action map the cache was built from: a game patch swaps in a new one mid-session
+let processingConversionSource = null;
 
 /**
  * Build processing conversion cache from game data
@@ -92,9 +94,10 @@ export async function calculateGatheringProfit(actionHrid, { keepSellTax = false
         return null; // No drop table - nothing to calculate
     }
 
-    // Build processing conversion cache once (lazy initialization)
-    if (!processingConversionCache) {
+    // Build processing conversion cache once per game data (lazy initialization)
+    if (!processingConversionCache || processingConversionSource !== gameData.actionDetailMap) {
         processingConversionCache = buildProcessingConversionCache(gameData);
+        processingConversionSource = gameData.actionDetailMap;
     }
 
     const getCachedPrice = createPriceCache(getItemPrice);
