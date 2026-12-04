@@ -43,6 +43,7 @@ import {
     placeCalculator,
 } from './enhancement-mobile-layout.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
+import { multipliesActionExperience } from '../../utils/action-experience.js';
 
 /**
  * Format a number with thousands separator and 2 decimal places
@@ -1634,20 +1635,51 @@ function formatEnhancementDisplay(
         const communityWisdom = params.communityWisdomBonus || 0;
         const achievementWisdom = params.achievementWisdomBonus || 0;
         const otherWisdom = params.otherWisdomBonus || 0;
-        const equipmentExperience = Math.max(
-            0,
-            params.experienceBonus - houseWisdom - teaWisdom - communityWisdom - achievementWisdom - otherWisdom
-        );
+        // Test server: Wisdom and the skill's own experience multiply, so the header total is not their sum;
+        // the equipment line then counts Wisdom items only and the skill's experience gets a line of its own
+        const multiplies = multipliesActionExperience('/action_types/enhancing');
+        const skillExperience = multiplies ? params.skillExperienceBonus || 0 : 0;
+        const equipmentExperience = multiplies
+            ? Math.max(
+                  0,
+                  (params.wisdomExperienceBonus ?? 0) -
+                      houseWisdom -
+                      teaWisdom -
+                      communityWisdom -
+                      achievementWisdom -
+                      otherWisdom
+              )
+            : Math.max(
+                  0,
+                  params.experienceBonus - houseWisdom - teaWisdom - communityWisdom - achievementWisdom - otherWisdom
+              );
+        const slotExperience = (slot) => (multiplies ? slot.experience - (slot.skillExperience || 0) : slot.experience);
 
+        if (multiplies) {
+            lines.push(
+                `<div style="color: #ffdd88; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">Wisdom x${(1 + (params.wisdomExperienceBonus || 0) / 100).toFixed(3)} · Action Experience x${(1 + skillExperience / 100).toFixed(3)} (they multiply)</span></div>`
+            );
+        }
         if (equipmentExperience > 0) {
             lines.push(
                 `<div style="color: #ffdd88; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">Equipment:</span> +${equipmentExperience.toFixed(1)}%</div>`
             );
-            const expSlots = (params.slotBreakdown || []).filter((s) => s.experience > 0);
+            const expSlots = (params.slotBreakdown || []).filter((s) => slotExperience(s) > 0);
             for (const slot of expSlots) {
                 const label = slot.enhancementLevel > 0 ? `${slot.name} +${slot.enhancementLevel}` : slot.name;
                 lines.push(
-                    `<div style="color: #ffdd88; font-size: 0.75em; padding-left: 20px;"><span style="color: ${GAME_COLORS.textDim};">└</span> ${label}: +${slot.experience.toFixed(1)}%</div>`
+                    `<div style="color: #ffdd88; font-size: 0.75em; padding-left: 20px;"><span style="color: ${GAME_COLORS.textDim};">└</span> ${label}: +${slotExperience(slot).toFixed(1)}%</div>`
+                );
+            }
+        }
+        if (skillExperience > 0) {
+            lines.push(
+                `<div style="color: #ffdd88; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">Action Experience (enhancing):</span> +${skillExperience.toFixed(1)}%</div>`
+            );
+            for (const slot of (params.slotBreakdown || []).filter((s) => s.skillExperience > 0)) {
+                const label = slot.enhancementLevel > 0 ? `${slot.name} +${slot.enhancementLevel}` : slot.name;
+                lines.push(
+                    `<div style="color: #ffdd88; font-size: 0.75em; padding-left: 20px;"><span style="color: ${GAME_COLORS.textDim};">└</span> ${label}: +${slot.skillExperience.toFixed(1)}%</div>`
                 );
             }
         }

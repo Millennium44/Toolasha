@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 On the test server, the sim now uses the 2026-12-04 combat rules: monster Stamina grows 50% per tier, tier XP multipliers are x1.5/2.25/3.25/4.5/6, the drop bonus is 20% per tier, and monsters open each ability at a random 30–70% of its cooldown (auras and a few others 10–40%). Live is unchanged.
 
+### Skilling XP multiplies Wisdom and skill XP on the test server
+
+On the test server, per-skill XP from charms, capes, tools and talismans now multiplies with Wisdom instead of adding to it, as the 2026-12-04 patch does. XP/hr, planners, the tea optimizer and enhancing figures follow; live is unchanged.
+
 ### Scroll Planner remembers "hours" and "top up"
 
 The planner's "Open N of each" unit fell back to scrolls on every load (and logged a storage error). It now stays on the unit you picked.

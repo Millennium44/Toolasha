@@ -131,6 +131,12 @@ const ALLOWLIST = new Map([
         'Pure functions over a config value and a key name; no module state to share.',
     ],
     [
+        'src/utils/action-experience.js',
+        // The experience parser (utils), the enhancing config and panel (actions, ui), the tea optimizer and the
+        // enhancement XP formulas (market) all fold Wisdom and skill experience through it
+        'Pure functions over two percentages and the page hostname; no module state to share.',
+    ],
+    [
         'src/utils/talisman-bonuses.js',
         'Pure talisman arithmetic and constants; the bonus set rides on the equipment Map under a Symbol.for key, which every bundle resolves to the same symbol, so no module state exists to diverge.',
     ],

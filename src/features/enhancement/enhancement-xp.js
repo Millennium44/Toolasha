@@ -7,6 +7,9 @@ import dataManager from '../../core/data-manager.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
 import { getEnhancingParams, describeParamsSource } from '../../utils/enhancement-config.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
+import { multipliesActionExperience } from '../../utils/action-experience.js';
+
+const ENHANCING_ACTION_TYPE = '/action_types/enhancing';
 
 /**
  * Get base item level from item HRID
@@ -97,6 +100,13 @@ function getWisdomBuff() {
 
         // Every source the game sums, the MooPass and a Scroll of Wisdom included
         const totalFlatBoost = sumEnhancingBuff(charData, '/buff_types/wisdom').flatBoost;
+
+        // Test server: Action Experience (the per-skill gear experience, a ratio boost) multiplies with Wisdom, so
+        // fold it into the one decimal every XP formula below takes as `1 + wisdom`
+        if (multipliesActionExperience(ENHANCING_ACTION_TYPE)) {
+            const actionExperience = sumEnhancingBuff(charData, '/buff_types/action_experience').ratioBoost;
+            return (1 + totalFlatBoost) * (1 + actionExperience) - 1;
+        }
 
         // Return as decimal (flatBoost is already in decimal form, e.g., 0.2 for 20%)
         return totalFlatBoost;
