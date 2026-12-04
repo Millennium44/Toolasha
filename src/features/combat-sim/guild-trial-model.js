@@ -8,6 +8,7 @@ import {
     partialTierCredit,
     trialBankedBasePoints,
 } from '../guild/guild-trials-math.js';
+import { skillingChallengeBaseRate } from '../../utils/skilling-success.js';
 
 export const MAX_TRIAL_MEMBERS = 100;
 export const MAX_TRIAL_RUNS = 200;
@@ -57,6 +58,11 @@ export function validateTrialScenario(input) {
         result[key] = validateBuffs(input[key] ?? [], key);
     }
     if (input.kind === 'skilling') {
+        // One base factor for the whole roster, decided here on the main thread (the workers cannot read the
+        // page's hostname) and carried on every member. A saved roster never holds it: it is stamped on the
+        // validated copy only, so a roster edited on one server and opened on the other follows the server.
+        const baseRate = Number.isFinite(input.skillingBaseRate) ? input.skillingBaseRate : skillingChallengeBaseRate();
+        result.skillingBaseRate = baseRate;
         if (!TRIAL_SKILLS.some((skill) => input.trialHrid === `/guild_skilling/${skill}`))
             throw new Error('Choose a skilling trial.');
         result.baseWork = numberIn(input.baseWork, 1, 1e9, 'Tier 1 work before participants');
@@ -80,10 +86,11 @@ export function validateTrialScenario(input) {
             return {
                 ...member,
                 ...curve,
+                baseRate,
                 name: String(member.name || `Member ${i + 1}`).slice(0, 80),
                 referenceTier,
                 successRate: numberIn(
-                    member.successRate ?? skillingSuccessAtTier(curve, referenceTier),
+                    member.successRate ?? skillingSuccessAtTier({ ...curve, baseRate }, referenceTier),
                     0.05,
                     1,
                     'Success rate'
@@ -153,7 +160,10 @@ export function validateTrialScenario(input) {
 export function skillingSuccessAtTier(member, tier) {
     if (member.effectiveLevel != null) {
         const gap = member.effectiveLevel - levelFromTier(tier);
-        return Math.max(0.05, Math.min(1, 0.8 * (1 + gap * (gap >= 0 ? 0.005 : 0.01) + (member.successBonus ?? 0))));
+        // The base factor a scenario was validated with travels on its members: the trial workers cannot read the
+        // page's hostname, so the main thread decides it once (0.8 on live, 0.7 on the test server)
+        const base = member.baseRate ?? skillingChallengeBaseRate();
+        return Math.max(0.05, Math.min(1, base * (1 + gap * (gap >= 0 ? 0.005 : 0.01) + (member.successBonus ?? 0))));
     }
     return Math.max(0.05, Math.min(1, member.successRate - (tier - member.referenceTier) * member.successLossPerTier));
 }
@@ -161,12 +171,28 @@ export function skillingSuccessAtTier(member, tier) {
 /** Skilling trials whose recorded success curve carries a success bonus. */
 const SUCCESS_BONUS_TRIALS = ['/guild_skilling/enhancing'];
 
+/** The base factor live still runs; a lower one is the 2026-12-04 test-server patch. */
+const LIVE_SKILLING_BASE_RATE = 0.8;
+
+/**
+ * Whether a reading from this trial, on the server whose base factor is `base`, can carry a success bonus.
+ * Enhancing always could. Since the 2026-12-04 test-server patch every skill can, through Challenge Success
+ * gear. The base is the server fact the reading travels with (a trial worker cannot see the host), and the
+ * patched base (0.7) only exists where Challenge Success does.
+ * @param {string|undefined} trialHrid - The reading's trial
+ * @param {number} base - The server's base factor
+ * @returns {boolean}
+ */
+function readingMayCarryBonus(trialHrid, base) {
+    return SUCCESS_BONUS_TRIALS.includes(trialHrid) || base < LIVE_SKILLING_BASE_RATE;
+}
+
 /**
  * Anchor the game's two-slope curve on a single reading when no bend has been observed.
  *
  * One reading cannot separate effective level from success bonus, so this assumes no
  * success bonus (every recorded curve but Enhancing had none) and places the bend where
- * the reading puts it: `rate / 0.8 - 1 = gap * (0.005 when gap >= 0, else 0.01)` with
+ * the reading puts it: `rate / base - 1 = gap * (0.005 when gap >= 0, else 0.01)` with
  * `gap = effectiveLevel - trialLevel`, i.e. -4 percentage points per tier while the trial level is below
  * the effective level and -8 above it. A capped 100% reading only says the gap is at
  * least 50 levels, so it returns the least effective level consistent with it and flags
@@ -179,25 +205,27 @@ const SUCCESS_BONUS_TRIALS = ['/guild_skilling/enhancing'];
  *
  * @param {{tier: number, successRate: number, trialHrid?: string}} reading - The reading to anchor on
  * @param {number} [successBonus] - Assumed success bonus
+ * @param {number} [base] - The server's base factor (0.8 live, 0.7 test); the reading came from that server
  * @returns {{effectiveLevel: number, successBonus: number, successLowerBound: boolean}|null} The curve
  */
-export function anchorSkillingSuccessCurve(reading, successBonus = 0) {
+export function anchorSkillingSuccessCurve(reading, successBonus = 0, base = skillingChallengeBaseRate()) {
     const tier = reading?.tier;
     const rate = reading?.successRate;
     if (!Number.isInteger(tier) || tier < 1 || tier > TRIAL_MAX_TIER) return null;
     if (!Number.isFinite(rate) || rate < 0.05 || rate > 1) return null;
-    if (rate >= 1 && SUCCESS_BONUS_TRIALS.includes(reading.trialHrid)) {
-        // 0.8 * (1 + 0.25) = 1 at the reading's own level, then 0.01 * 0.8 per level above it.
-        return { effectiveLevel: levelFromTier(tier), successBonus: 0.25, successLowerBound: true };
+    if (rate >= 1 && readingMayCarryBonus(reading.trialHrid, base)) {
+        // base * (1 + bonus) = 1 at the reading's own level (bonus 0.25 at 0.8, 3/7 at 0.7), then 0.01 * base per
+        // level above it.
+        return { effectiveLevel: levelFromTier(tier), successBonus: 1 / base - 1, successLowerBound: true };
     }
-    const excess = rate / 0.8 - 1 - successBonus;
+    const excess = rate / base - 1 - successBonus;
     const effectiveLevel = levelFromTier(tier) + excess / (excess >= 0 ? 0.005 : 0.01);
     if (!(effectiveLevel >= 1 && effectiveLevel <= 1000)) return null;
     return { effectiveLevel, successBonus, successLowerBound: rate >= 1 };
 }
 
 /** Infer level and success bonus only when uncapped readings identify the curve's bend. */
-export function fitSkillingSuccessCurve(readings) {
+export function fitSkillingSuccessCurve(readings, base = skillingChallengeBaseRate()) {
     const rows = [
         ...new Map(
             (readings || [])
@@ -220,16 +248,22 @@ export function fitSkillingSuccessCurve(readings) {
                 right = uncapped[j];
             const levelGap = levelFromTier(right.tier) - levelFromTier(left.tier);
             const decline = left.successRate - right.successRate;
-            if (decline <= 0.004 * levelGap + 1e-9 || decline >= 0.008 * levelGap - 1e-9) continue;
-            const effectiveLevel = levelFromTier(left.tier) + (0.008 * levelGap - decline) / 0.004;
-            const successBonus = left.successRate / 0.8 - 1 - 0.005 * (effectiveLevel - levelFromTier(left.tier));
+            // Slopes per level: base * 0.005 above the bend, base * 0.01 below it (0.004 and 0.008 at base 0.8)
+            const above = base * 0.005;
+            const below = base * 0.01;
+            if (decline <= above * levelGap + 1e-9 || decline >= below * levelGap - 1e-9) continue;
+            const effectiveLevel = levelFromTier(left.tier) + (below * levelGap - decline) / above;
+            const successBonus = left.successRate / base - 1 - 0.005 * (effectiveLevel - levelFromTier(left.tier));
             const curve = { effectiveLevel, successBonus };
             if (
                 effectiveLevel >= 1 &&
                 effectiveLevel <= 1000 &&
                 successBonus >= -1 &&
                 successBonus <= 10 &&
-                rows.every((r) => Math.abs(skillingSuccessAtTier(curve, r.tier) - r.successRate) <= 0.00051)
+                rows.every(
+                    (r) =>
+                        Math.abs(skillingSuccessAtTier({ ...curve, baseRate: base }, r.tier) - r.successRate) <= 0.00051
+                )
             )
                 return curve;
         }

@@ -1054,6 +1054,13 @@ describe('official labyrinth skilling formulas', () => {
         labyrinthClearRate.computeSkillingClearWithParams(metrics(over), baseLevel, roomLevel);
 
     describe('SkillingSuccessRate = MAX(5%, 0.80 × (1 + LevelBonus + Buffs))', () => {
+        // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
+        beforeEach(() => {
+            server.test = false;
+        });
+        afterEach(() => {
+            server.test = true;
+        });
         test('at the room level it is the flat 80%', () => {
             expect(clear({}, 100, 100).successChance).toBeCloseTo(0.8, 10);
         });
@@ -3612,6 +3619,13 @@ describe('re-planning a route after shrouds have been spent', () => {
  * efficiency so work power clears 206 and the room needs 10 units: 15.3%.
  */
 describe('a skilling tile badge and the Path quote one clear chance', () => {
+    // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
+    beforeEach(() => {
+        server.test = false;
+    });
+    afterEach(() => {
+        server.test = true;
+    });
     const WOODCUTTING = '/skills/woodcutting';
     const metricsAt = (efficiencyBonus) => ({
         skillLevelBonus: 0,
@@ -3789,6 +3803,13 @@ describe('a skilling tile badge and the Path quote one clear chance', () => {
  * the badge kept the figure of the pass that drew it.
  */
 describe('a buff change re-runs the auto pass for the tiles it affects', () => {
+    // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
+    beforeEach(() => {
+        server.test = false;
+    });
+    afterEach(() => {
+        server.test = true;
+    });
     const WOODCUTTING = '/skills/woodcutting';
     const metricsAt = (efficiencyBonus) => ({
         skillLevelBonus: 0,
@@ -5166,6 +5187,13 @@ describe('recommend badge at the search ceiling', () => {
 });
 
 describe('formulas across the widened ±1000 threshold range', () => {
+    // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
+    beforeEach(() => {
+        server.test = false;
+    });
+    afterEach(() => {
+        server.test = true;
+    });
     const zeroMetrics = () => ({
         skillLevelBonus: 0,
         efficiencyBonus: 0,
@@ -10258,5 +10286,104 @@ describe('the labyrinth_updated path does its DOM work once per message', () => 
         });
         expect(() => labyrinthClearRate.onLabyrinthUpdated(message(rooms()))).toThrow('boom');
         expect(labyrinthClearRate._gridMemo).toBeNull();
+    });
+});
+
+describe('Challenge Success and the 0.7 base on the test server (patch of 2026-12-04)', () => {
+    const metrics = (over = {}) => ({
+        skillLevelBonus: 0,
+        efficiencyBonus: 0,
+        actionSpeedBonus: 0,
+        successBonus: 0,
+        doubleProgressBonus: 0,
+        gatheringBonus: 0,
+        experienceBonus: 0,
+        ...over,
+    });
+    const clear = (over) => labyrinthClearRate.computeSkillingClearWithParams(metrics(over), 100, 100);
+
+    afterEach(() => {
+        server.test = true;
+        dataManagerMock.getInitClientData.mockReturnValue(null);
+        for (const key of Object.keys(gear.snapshots)) delete gear.snapshots[key];
+    });
+
+    test('the room-level success is 70% on the test server and 80% on live', () => {
+        server.test = true;
+        expect(clear({}).successChance).toBeCloseTo(0.7, 10);
+        expect(clear({}).successBase).toBe(0.7);
+        server.test = false;
+        expect(clear({}).successChance).toBeCloseTo(0.8, 10);
+        expect(clear({}).successBase).toBe(0.8);
+    });
+
+    test('a success bonus (gear Challenge Success included) multiplies the 0.7 base', () => {
+        server.test = true;
+        expect(clear({ successBonus: 0.07 }).successChance).toBeCloseTo(0.7 * 1.07, 10);
+    });
+
+    test("a loadout's gear Challenge Success reaches the success buff, enhancement-scaled, on test only", () => {
+        gear.snapshots[3] = {
+            equipment: [
+                { itemHrid: '/items/artificer_cape', itemLocationHrid: '/item_locations/back', enhancementLevel: 2 },
+                { itemHrid: '/items/skilling_top', itemLocationHrid: '/item_locations/body' },
+            ],
+        };
+        dataManagerMock.getInitClientData.mockReturnValue({
+            itemDetailMap: {
+                '/items/artificer_cape': {
+                    equipmentDetail: {
+                        noncombatStats: { cheesesmithingChallengeSuccess: 0.02, craftingChallengeSuccess: 0.02 },
+                        noncombatEnhancementBonuses: { cheesesmithingChallengeSuccess: 0.001 },
+                    },
+                },
+                '/items/skilling_top': { equipmentDetail: { noncombatStats: { skillingChallengeSuccess: 0.05 } } },
+            },
+            enhancementLevelTotalBonusMultiplierTable: { 2: 4 },
+        });
+        const success = (skill) =>
+            labyrinthClearRate
+                .getLoadoutEquipmentBuffs(3, skill)
+                .find((b) => b.typeHrid === `/buff_types/${skill}_success`)?.ratioBoost;
+
+        server.test = true;
+        // 0.02 + 0.001 x 4 on the cape, 0.05 on the top
+        expect(success('cheesesmithing')).toBeCloseTo(0.074, 10);
+        expect(success('crafting')).toBeCloseTo(0.07, 10);
+        expect(success('milking')).toBeCloseTo(0.05, 10);
+
+        server.test = false;
+        expect(success('cheesesmithing')).toBeUndefined();
+        expect(success('milking')).toBeUndefined();
+    });
+
+    test('worn gear with no loadout adds Challenge Success to the room metrics on test only', () => {
+        dataManagerMock.characterData = { characterSetting: {} };
+        worn.map.set('/item_locations/back', { itemHrid: '/items/artificer_cape', enhancementLevel: 0 });
+        dataManagerMock.getInitClientData.mockReturnValue({
+            itemDetailMap: {
+                '/items/artificer_cape': {
+                    equipmentDetail: { noncombatStats: { cheesesmithingChallengeSuccess: 0.02 } },
+                },
+            },
+            enhancementLevelTotalBonusMultiplierTable: {},
+        });
+        try {
+            server.test = true;
+            expect(
+                labyrinthClearRate.getSkillingMetrics('cheesesmithing', '/action_types/cheesesmithing').successBonus
+            ).toBeCloseTo(0.02, 10);
+            expect(labyrinthClearRate.getSkillingMetrics('milking', '/action_types/milking').successBonus).toBeCloseTo(
+                0,
+                10
+            );
+            server.test = false;
+            expect(
+                labyrinthClearRate.getSkillingMetrics('cheesesmithing', '/action_types/cheesesmithing').successBonus
+            ).toBeCloseTo(0, 10);
+        } finally {
+            dataManagerMock.characterData = null;
+            worn.map.clear();
+        }
     });
 });

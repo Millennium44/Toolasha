@@ -2064,3 +2064,64 @@ describe('scoreEquipmentSetup — actions only a skill tea unlocks', () => {
         expect(scoreEquipmentSetup('cheesesmithing', 'xp', new Map(), 55, far, [])).toBe(0);
     });
 });
+
+describe('scoreEquipmentSetup — Wisdom and skill experience on the test server', () => {
+    const wisdomItems = {
+        '/items/wisdom_necklace': {
+            equipmentDetail: { type: '/equipment_types/neck', noncombatStats: { skillingExperience: 0.1 } },
+        },
+        '/items/artificer_cape': {
+            equipmentDetail: { type: '/equipment_types/back', noncombatStats: { cheesesmithingExperience: 0.03 } },
+        },
+        '/items/wisdom_tea': {
+            consumableDetail: {
+                usableInActionTypeMap: { '/action_types/cheesesmithing': true },
+                buffs: [{ typeHrid: '/buff_types/wisdom', flatBoost: 0.12 }],
+            },
+        },
+    };
+    const gear = new Map([
+        ['/item_locations/neck', { itemHrid: '/items/wisdom_necklace', enhancementLevel: 0 }],
+        ['/item_locations/back', { itemHrid: '/items/artificer_cape', enhancementLevel: 0 }],
+    ]);
+    const only = new Set(['/actions/cheesesmithing/cheese_boots']);
+
+    beforeEach(() => {
+        state.gameData = {
+            itemDetailMap: wisdomItems,
+            actionDetailMap: {
+                '/actions/cheesesmithing/cheese_boots': {
+                    type: '/action_types/cheesesmithing',
+                    name: 'Boots',
+                    baseTimeCost: 10e9,
+                    levelRequirement: { skillHrid: '/skills/cheesesmithing', level: 1 },
+                    experienceGain: { skillHrid: '/skills/cheesesmithing', value: 100 },
+                },
+            },
+        };
+        state.skills = [{ skillHrid: '/skills/cheesesmithing', level: 55 }];
+    });
+
+    const gainOverBareSetup = (equipment, teas) =>
+        calculateSkillPerformance('cheesesmithing', equipment, teas, 55, only).xpPerHour /
+        calculateSkillPerformance('cheesesmithing', new Map(), [], 55, only).xpPerHour;
+
+    test('live: Wisdom (10% + tea 12%) and the cape (3%) add', () => {
+        expect(gainOverBareSetup(gear, ['/items/wisdom_tea'])).toBeCloseTo(1 + 0.1 + 0.12 + 0.03, 9);
+    });
+
+    test('test server: they multiply, so Wisdom tea is worth more than its additive share', () => {
+        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
+        try {
+            expect(gainOverBareSetup(gear, ['/items/wisdom_tea'])).toBeCloseTo((1 + 0.1 + 0.12) * 1.03, 9);
+            expect(gainOverBareSetup(gear, [])).toBeCloseTo(1.1 * 1.03, 9);
+            // The equipment-only ranking (no tea) uses the same rule
+            expect(
+                scoreEquipmentSetup('cheesesmithing', 'xp', gear, 55, only, []) /
+                    scoreEquipmentSetup('cheesesmithing', 'xp', new Map(), 55, only, [])
+            ).toBeCloseTo(1.1 * 1.03, 9);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});

@@ -14,6 +14,7 @@ import { formatWithSeparator, formatPercentage, formatLargeNumber, timeReadable 
 import { createCollapsibleSection } from '../../utils/ui-components.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
+import { describeExperienceFactors } from '../../utils/action-experience.js';
 import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { calculateMultiLevelProgress } from '../../utils/experience-calculator.js';
 import { setReactInputValue } from '../../utils/react-input.js';
@@ -1883,8 +1884,9 @@ class AlchemyProfitDisplay {
 
             // XP breakdown (if any bonuses exist)
             if (xpData.totalWisdom > 0 || xpData.charmExperience > 0) {
-                const totalXPBonus = xpData.totalWisdom + xpData.charmExperience;
-                lines.push(`  Total XP Bonus: +${totalXPBonus.toFixed(2)}%`);
+                lines.push(`  Total XP Bonus: +${xpData.bonusPercent.toFixed(2)}%`);
+                const experienceFactors = describeExperienceFactors(xpData);
+                if (experienceFactors) lines.push(`    ${experienceFactors}`);
 
                 // Equipment skill-specific XP (e.g., alchemy-specific equipment)
                 if (xpData.charmBreakdown && xpData.charmBreakdown.length > 0) {

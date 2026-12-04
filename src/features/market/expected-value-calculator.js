@@ -126,6 +126,12 @@ class ExpectedValueCalculator {
             config.onSettingChange(CAPE_BASE_VALUE_SETTING, trigger),
         ];
 
+        // A game patch swaps in new drop tables mid-session (openableLootDropMap and the rest)
+        if (typeof dataManager.on === 'function') {
+            dataManager.on('client_data_updated', trigger);
+            this.settingUnsubscribers.push(() => dataManager.off?.('client_data_updated', trigger));
+        }
+
         // A burst that only re-confirmed prices already held moves no container's value
         this._priceUpdateHandler = (change) => {
             if (pricesMoved(change)) trigger();

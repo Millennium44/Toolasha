@@ -887,3 +887,22 @@ describe('calculateProfit — enhancement carried through an upgrade craft', () 
         expect(result.outputPrice).toBe(1000);
     });
 });
+
+describe('cached game data maps after a game patch', () => {
+    test('a new client data copy is read, not the maps cached from the old one', () => {
+        const recipe = { hrid: '/actions/cooking/dragon_stew', outputItems: [{ itemHrid: '/items/dragon_stew' }] };
+        expect(profitCalculator.getActionDetailMap()['/actions/cooking/dragon_stew']).toBeUndefined();
+        expect(profitCalculator.getItemDetailMap()['/items/dragon_stew']).toBeUndefined();
+
+        // The data manager swaps in a whole new copy carrying a recipe the patch added
+        mocks.initData = {
+            actionDetailMap: { '/actions/cooking/dragon_stew': recipe },
+            itemDetailMap: { '/items/dragon_stew': { name: 'Dragon Stew' } },
+            communityBuffTypeDetailMap: { '/community_buff_types/new': {} },
+        };
+
+        expect(profitCalculator.getActionDetailMap()['/actions/cooking/dragon_stew']).toBe(recipe);
+        expect(profitCalculator.getItemDetailMap()['/items/dragon_stew'].name).toBe('Dragon Stew');
+        expect(profitCalculator.getCommunityBuffMap()).toHaveProperty('/community_buff_types/new');
+    });
+});

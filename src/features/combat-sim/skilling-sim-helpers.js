@@ -10,8 +10,10 @@ import {
     parseEquipmentSpeedBonuses,
     parseEquipmentEfficiencyBonuses,
     parseEquipmentSuccessBonuses,
+    parseEquipmentChallengeSuccess,
     parseEquipmentGatheringBonuses,
 } from '../../utils/equipment-parser.js';
+import { challengeSuccessFromTotals } from '../../utils/skilling-success.js';
 
 const PRODUCTION_SKILLS = [
     '/action_types/alchemy',
@@ -233,6 +235,15 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
     const successBonus = parseEquipmentSuccessBonuses(equipMap, actionTypeHrid, itemDetailMap);
     if (successBonus > 0) {
         buffs.push({ typeHrid: `/buff_types/${skillId}_success`, flatBoost: 0, ratioBoost: successBonus });
+    }
+
+    // Challenge Success (test server): gear by enhancement, plus the kit's slotted talismans, which are not on the
+    // Map built from the editor's equipment. Added to the same `_success` term, as the labyrinth formula does.
+    const challengeBonus =
+        parseEquipmentChallengeSuccess(equipMap, actionTypeHrid, itemDetailMap) +
+        challengeSuccessFromTotals(talisman, skillId);
+    if (challengeBonus > 0) {
+        buffs.push({ typeHrid: `/buff_types/${skillId}_success`, flatBoost: 0, ratioBoost: challengeBonus });
     }
 
     const gatheringBonus = parseEquipmentGatheringBonuses(equipMap, itemDetailMap) + talismanGathering;

@@ -116,3 +116,30 @@ describe('Abundance in the gathering profit', () => {
         expect(result.processingRevenueBonus).toBeCloseTo(396 * 50, 6);
     });
 });
+
+describe('the Processing conversion cache after a game patch', () => {
+    test('new client data with a changed recipe is read, not the conversions cached from the old data', async () => {
+        ctx.processingBonus = 1;
+        const before = await calculateGatheringProfit(COW);
+        expect(before.processingConversions[0].processedItemHrid).toBe(CHEESE);
+
+        // The data manager swaps in a whole new copy: the milk recipe now makes something else
+        const GOUDA = '/items/gouda';
+        game.initClientData = {
+            ...game.initClientData,
+            actionDetailMap: {
+                [COW]: game.initClientData.actionDetailMap[COW],
+                '/actions/cheesesmithing/gouda': {
+                    type: '/action_types/cheesesmithing',
+                    inputItems: [{ itemHrid: MILK, count: 1 }],
+                    outputItems: [{ itemHrid: GOUDA, count: 1 }],
+                },
+            },
+            itemDetailMap: { ...game.initClientData.itemDetailMap, [GOUDA]: { name: 'Gouda' } },
+        };
+        market.prices[GOUDA] = 300;
+
+        const after = await calculateGatheringProfit(COW);
+        expect(after.processingConversions[0].processedItemHrid).toBe(GOUDA);
+    });
+});

@@ -2,6 +2,7 @@
 import Ability from './ability.js';
 import CombatUnit from './combat-unit.js';
 import { getGameData } from './game-data.js';
+import { dragonPlanetRules } from './patch-rules.js';
 
 const LABYRINTH_BASE_ROOM_LEVEL = 100;
 
@@ -55,7 +56,11 @@ class Monster extends CombatUnit {
         const combatMonsterDetailMap = getGameData().combatMonsterDetailMap;
         const gameMonster = combatMonsterDetailMap[this.hrid];
 
+        // 2026-12-04 patch: stamina (and so HP) scales 0.5 per tier where the other
+        // non-defense levels scale 0.25, and experience gains a quadratic term.
+        const newRules = dragonPlanetRules();
         const levelMultiplier = 1.0 + 0.25 * this.difficultyTier;
+        const staminaMultiplier = newRules ? 1.0 + 0.5 * this.difficultyTier : levelMultiplier;
         const defLevelMultiplier = 1.0 + 0.15 * this.difficultyTier;
         const levelBonus = 20.0 * this.difficultyTier;
 
@@ -63,7 +68,7 @@ class Monster extends CombatUnit {
         const labyrinthScaleFactor = this.roomLevel > 0 ? this.roomLevel / LABYRINTH_BASE_ROOM_LEVEL : 1;
 
         this.staminaLevel =
-            levelMultiplier * (gameMonster.combatDetails.staminaLevel + levelBonus) * labyrinthScaleFactor;
+            staminaMultiplier * (gameMonster.combatDetails.staminaLevel + levelBonus) * labyrinthScaleFactor;
         this.intelligenceLevel =
             levelMultiplier * (gameMonster.combatDetails.intelligenceLevel + levelBonus) * labyrinthScaleFactor;
         this.attackLevel =
@@ -75,7 +80,9 @@ class Monster extends CombatUnit {
             levelMultiplier * (gameMonster.combatDetails.rangedLevel + levelBonus) * labyrinthScaleFactor;
         this.magicLevel = levelMultiplier * (gameMonster.combatDetails.magicLevel + levelBonus) * labyrinthScaleFactor;
 
-        const expMultiplier = 1.0 + 0.5 * this.difficultyTier;
+        // New: (1 + 0.5t + 0.125t(t-1)) * (xp + 5t), the client's getScaledExperience
+        const tier = this.difficultyTier;
+        const expMultiplier = newRules ? 1.0 + 0.5 * tier + 0.125 * tier * (tier - 1) : 1.0 + 0.5 * tier;
         const expBonus = 5.0 * this.difficultyTier;
 
         this.experience = expMultiplier * (gameMonster.experience + expBonus);

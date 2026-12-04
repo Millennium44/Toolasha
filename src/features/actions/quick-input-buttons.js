@@ -22,6 +22,7 @@ import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { formatPercentage, timeReadable, formatWithSeparator, formatKMB } from '../../utils/formatters.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
+import { describeExperienceFactors } from '../../utils/action-experience.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { affordableActions } from '../../utils/material-calculator.js';
 import { readUpgradeSlot } from '../../utils/upgrade-slot.js';
@@ -1534,8 +1535,9 @@ class QuickInputButtons {
 
             // XP breakdown (if any bonuses exist)
             if (xpData.totalWisdom > 0 || xpData.charmExperience > 0) {
-                const totalXPBonus = xpData.totalWisdom + xpData.charmExperience;
-                lines.push(`  Total XP Bonus: +${totalXPBonus.toFixed(2)}%`);
+                lines.push(`  Total XP Bonus: +${xpData.bonusPercent.toFixed(2)}%`);
+                const experienceFactors = describeExperienceFactors(xpData);
+                if (experienceFactors) lines.push(`    ${experienceFactors}`);
 
                 // List all sources that contribute
 

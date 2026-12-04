@@ -14,6 +14,7 @@
  */
 
 import { enhancementBonusAt } from './enhancement-multipliers.js';
+import { isTestServer } from './server-gate.js';
 import { talismanStat, talismanBuff, talismanBonusesOf } from './talisman-bonuses.js';
 
 /**
@@ -302,6 +303,43 @@ export function parseEquipmentSuccessBonuses(characterEquipment, actionTypeHrid,
     return parseEquipmentStat(characterEquipment, itemDetailMap, {
         skillSpecificField,
         genericField: null,
+        returnAsPercentage: false,
+    });
+}
+
+/**
+ * Valid Challenge Success fields from game data (test server, patch of 2026-12-04). The stat raises the
+ * success rate in Labyrinth skilling rooms and guild skilling trials only; `skillingChallengeSuccess` covers
+ * every skill.
+ */
+const VALID_CHALLENGE_SUCCESS_FIELDS = [
+    'milkingChallengeSuccess',
+    'foragingChallengeSuccess',
+    'woodcuttingChallengeSuccess',
+    'cheesesmithingChallengeSuccess',
+    'craftingChallengeSuccess',
+    'tailoringChallengeSuccess',
+    'brewingChallengeSuccess',
+    'cookingChallengeSuccess',
+    'alchemyChallengeSuccess',
+    'enhancingChallengeSuccess',
+];
+
+/**
+ * Parse equipment Challenge Success for a skill, as a raw ratio, scaled by enhancement like every other
+ * noncombat stat here and with the slotted talismans' lines added. Zero on the live server, where the stat
+ * does not exist.
+ *
+ * @param {Map} characterEquipment - Equipment map
+ * @param {string} actionTypeHrid - e.g. "/action_types/cheesesmithing"
+ * @param {Object} itemDetailMap - Item details
+ * @returns {number} Fraction (0.02 for +2%)
+ */
+export function parseEquipmentChallengeSuccess(characterEquipment, actionTypeHrid, itemDetailMap) {
+    if (!isTestServer()) return 0;
+    return parseEquipmentStat(characterEquipment, itemDetailMap, {
+        skillSpecificField: getFieldForActionType(actionTypeHrid, 'ChallengeSuccess', VALID_CHALLENGE_SUCCESS_FIELDS),
+        genericField: 'skillingChallengeSuccess',
         returnAsPercentage: false,
     });
 }

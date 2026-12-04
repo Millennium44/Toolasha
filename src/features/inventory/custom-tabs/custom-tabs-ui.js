@@ -2918,9 +2918,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {string|null}
      */
     _nameToHrid(name) {
-        if (!this._nameHridCache) {
+        const initData = dataManager.getInitClientData();
+        // A game patch swaps a new copy into the data manager mid-session: rebuild from it
+        if (!this._nameHridCache || this._nameHridSource !== (initData?.itemDetailMap ?? null)) {
             this._nameHridCache = new Map();
-            const initData = dataManager.getInitClientData();
+            this._nameHridSource = initData?.itemDetailMap ?? null;
             if (initData?.itemDetailMap) {
                 for (const [hrid, details] of Object.entries(initData.itemDetailMap)) {
                     if (details.name) {

@@ -416,8 +416,9 @@ function calculateNoTeaEconomics(actionDetails, { equipment, skills, itemDetailM
 
 class AlchemyProfitCalculator {
     constructor() {
-        // Cache for item detail map
+        // Cache for item detail map, and the client data object it was taken from
         this._itemDetailMap = null;
+        this._itemDetailSource = null;
         // Set only for the duration of one synchronous calculateCandidateResults() or
         // calculateTransmuteAttemptTerms() call: narrows _bestCatalystCombo to a single candidate.
         // Null everywhere else, so every other caller gets the full search.
@@ -488,9 +489,11 @@ class AlchemyProfitCalculator {
      * @returns {Object} Item details map from init_client_data
      */
     getItemDetailMap() {
-        if (!this._itemDetailMap) {
-            const initData = dataManager.getInitClientData();
+        // A game patch swaps a new copy into the data manager mid-session
+        const initData = dataManager.getInitClientData();
+        if (!this._itemDetailMap || initData !== this._itemDetailSource) {
             this._itemDetailMap = initData?.itemDetailMap || {};
+            this._itemDetailSource = initData;
         }
         return this._itemDetailMap;
     }

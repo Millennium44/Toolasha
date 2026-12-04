@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/skilling-success.js',
+        // The labyrinth rooms (combat), the guild trial model (guild, run in workers too) and the skilling sim read it
+        'Pure functions over the hostname and a stat table; no module state to share.',
+    ],
+    [
         'src/utils/deletion-tombstones.js',
         // The sync merges of the goal list (actions), watchlist (market and utils) and overlay layouts (ui) all read it
         'Pure functions over a tombstone map and a constant; no module state to share.',
@@ -129,6 +134,12 @@ const ALLOWLIST = new Map([
         'src/utils/restored-tab-config.js',
         // The settings import (core) and the full-backup restore (sync, in ui) both stamp a restored tab config
         'Pure functions over a config value and a key name; no module state to share.',
+    ],
+    [
+        'src/utils/action-experience.js',
+        // The experience parser (utils), the enhancing config and panel (actions, ui), the tea optimizer and the
+        // enhancement XP formulas (market) all fold Wisdom and skill experience through it
+        'Pure functions over two percentages and the page hostname; no module state to share.',
     ],
     [
         'src/utils/talisman-bonuses.js',

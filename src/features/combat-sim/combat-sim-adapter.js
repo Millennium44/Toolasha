@@ -84,6 +84,9 @@ export function buildGameDataPayload() {
         // Talismans exist on the test server only. The engine runs in a worker, where the host is not visible, so
         // it takes the answer from here: a build saved on the test server fights without talismans on the live one.
         talismansEnabled: isTestServer(),
+        // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) is on the test
+        // server only for now; same worker-cannot-see-the-host reason as above.
+        dragonPlanetRules: isTestServer(),
     };
 }
 

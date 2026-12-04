@@ -162,14 +162,23 @@ describe('buildNameToHridMap / findItemHrid', () => {
         expect(inventoryBadgeManager.findItemHrid('Nonexistent Item', { itemDetailMap: {} })).toBeNull();
     });
 
-    test('the map is built once and reused on subsequent lookups', () => {
+    test('the map is built once per copy of the game data and reused on subsequent lookups', () => {
         const gameData = { itemDetailMap: { '/items/a': { name: 'A' } } };
         inventoryBadgeManager.findItemHrid('A', gameData);
-        expect(inventoryBadgeManager.nameToHridMap.size).toBeGreaterThan(0);
+        const built = inventoryBadgeManager.nameToHridMap;
+        expect(built.size).toBeGreaterThan(0);
 
-        // Even with different (now-irrelevant) game data, the cached map still answers
-        inventoryBadgeManager.findItemHrid('A', { itemDetailMap: {} });
-        expect(inventoryBadgeManager.findItemHrid('A', { itemDetailMap: {} })).toBe('/items/a');
+        expect(inventoryBadgeManager.findItemHrid('A', gameData)).toBe('/items/a');
+        expect(inventoryBadgeManager.nameToHridMap).toBe(built);
+    });
+
+    test('a new copy of the game data (a game patch) is read, not the names cached from the old one', () => {
+        inventoryBadgeManager.findItemHrid('A', { itemDetailMap: { '/items/a': { name: 'A' } } });
+
+        const patched = {
+            itemDetailMap: { '/items/a': { name: 'A' }, '/items/dragon_scale_coffee': { name: 'Dragon Scale Coffee' } },
+        };
+        expect(inventoryBadgeManager.findItemHrid('Dragon Scale Coffee', patched)).toBe('/items/dragon_scale_coffee');
     });
 
     test('missing itemDetailMap does not throw and leaves the map empty', () => {

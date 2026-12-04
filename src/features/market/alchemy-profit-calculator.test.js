@@ -1961,3 +1961,21 @@ describe('untradable capes in alchemy', () => {
         expect(alchemyProfitCalculator.calculateCoinifyProfit(CAPE)).toBeNull();
     });
 });
+
+describe('cached item map after a game patch', () => {
+    test('a new client data copy is read, not the item map cached from the old one', () => {
+        mocks.initClientData = { itemDetailMap: { '/items/cheese': { name: 'Cheese' } } };
+        expect(alchemyProfitCalculator.getItemDetailMap()['/items/dragon_scale_coffee']).toBeUndefined();
+
+        mocks.initClientData = {
+            itemDetailMap: {
+                '/items/cheese': { name: 'Cheese' },
+                '/items/dragon_scale_coffee': { name: 'Dragon Scale Coffee' },
+            },
+        };
+
+        expect(alchemyProfitCalculator.getItemDetailMap()['/items/dragon_scale_coffee'].name).toBe(
+            'Dragon Scale Coffee'
+        );
+    });
+});

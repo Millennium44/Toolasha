@@ -199,12 +199,96 @@ function mergeCollectionRows(held, delta) {
     return merged;
 }
 
+/** The localStorage key the game keeps its compressed client data under (`localStorageUtil.Keys.initClientData`) */
+const GAME_CLIENT_DATA_KEY = 'initClientData';
+
+/**
+ * Milliseconds of a game data version (an ISO timestamp, sometimes with nanoseconds, as
+ * "2026-12-04T05:50:49.874059347Z"). Fraction digits past the third are dropped, since not
+ * every engine parses them.
+ * @param {*} version - versionTimestamp
+ * @returns {number} Milliseconds, or NaN when it is not a timestamp
+ */
+function versionTime(version) {
+    if (typeof version !== 'string') return NaN;
+    return Date.parse(version.replace(/(\.\d{3})\d+/, '$1'));
+}
+
+/**
+ * Whether one game data version is later than another, compared as dates.
+ * @param {*} candidate - The version that might replace the held one
+ * @param {*} held - The version held
+ * @returns {boolean} True only when both are timestamps and the candidate is later
+ */
+function isNewerVersion(candidate, held) {
+    const a = versionTime(candidate);
+    const b = versionTime(held);
+    return Number.isFinite(a) && Number.isFinite(b) && a > b;
+}
+
+/**
+ * Whether a payload is a usable copy of the game's static data: an object with a
+ * version and the maps nearly every reader depends on.
+ * @param {*} data - Candidate init client data
+ * @returns {boolean} True when it can replace the held copy
+ */
+function isUsableClientData(data) {
+    if (!data || typeof data !== 'object') return false;
+    if (typeof data.versionTimestamp !== 'string' || !data.versionTimestamp) return false;
+    for (const key of ['itemDetailMap', 'actionDetailMap']) {
+        const map = data[key];
+        if (!map || typeof map !== 'object' || Object.keys(map).length === 0) return false;
+    }
+    return true;
+}
+
+/**
+ * Monster -> combat zone sortIndex, and the set of boss monsters, built from the
+ * combat zones (dungeons excluded). Built into new containers so a caller can
+ * swap them in together with the data they came from.
+ * @param {Object} clientData - Init client data
+ * @returns {{sortIndexMap: Map<string, number>, bossHrids: Set<string>}} The indexes
+ */
+function buildMonsterIndexes(clientData) {
+    const sortIndexMap = new Map();
+    const bossHrids = new Set();
+
+    for (const action of Object.values(clientData?.actionDetailMap || {})) {
+        // Skip non-combat actions and dungeons
+        if (action?.type !== '/action_types/combat' || action.combatZoneInfo?.isDungeon) {
+            continue;
+        }
+
+        const sortIndex = action.sortIndex;
+        const regularMonsters = action.combatZoneInfo?.fightInfo?.randomSpawnInfo?.spawns || [];
+        // Boss monsters (every 10 battles)
+        const bossMonsters = action.combatZoneInfo?.fightInfo?.bossSpawns || [];
+
+        for (const boss of bossMonsters) {
+            if (boss.combatMonsterHrid) bossHrids.add(boss.combatMonsterHrid);
+        }
+
+        for (const spawn of [...regularMonsters, ...bossMonsters]) {
+            const monsterHrid = spawn.combatMonsterHrid;
+            if (!monsterHrid) continue;
+            // A monster in several zones takes the earliest one (lowest sortIndex)
+            if (!sortIndexMap.has(monsterHrid) || sortIndex < sortIndexMap.get(monsterHrid)) {
+                sortIndexMap.set(monsterHrid, sortIndex);
+            }
+        }
+    }
+
+    return { sortIndexMap, bossHrids };
+}
+
 class DataManager {
     constructor() {
         this.webSocketHook = webSocketHook;
 
         // Static game data (items, actions, monsters, abilities, etc.)
         this.initClientData = null;
+        // True once initClientData came off the socket rather than the game's stored copy
+        this._clientDataFromWire = false;
 
         // Player data (updated via WebSocket)
         this.characterData = null;
@@ -362,6 +446,7 @@ class DataManager {
 
         // Setup WebSocket message handlers
         this.setupMessageHandlers();
+        this._watchStoredClientData();
     }
 
     /**
@@ -1096,12 +1181,16 @@ class DataManager {
     tryLoadStaticData() {
         try {
             if (typeof localStorageUtil !== 'undefined' && typeof localStorageUtil.getInitClientData === 'function') {
+                // A copy taken off the socket is the server's current data. The
+                // game stores that same copy, but storing a multi-MB value can
+                // fail, so the stored one may be older: never trade down to it.
+                if (this._clientDataFromWire && this.initClientData) return true;
                 const data = localStorageUtil.getInitClientData();
                 if (data && Object.keys(data).length > 0) {
+                    const indexes = buildMonsterIndexes(data);
                     this.initClientData = data;
-
-                    // Build monster sort index map for task sorting
-                    this.buildMonsterSortIndexMap();
+                    this.monsterSortIndexMap = indexes.sortIndexMap;
+                    this.bossMonsterHrids = indexes.bossHrids;
 
                     return true;
                 }
@@ -1421,6 +1510,17 @@ class DataManager {
      * Listens for game data updates
      */
     setupMessageHandlers() {
+        // Static game data, sent when the stored copy is older than the server's
+        // (the first load after a game patch). Not tied to the active socket: it
+        // is the same for every character.
+        this.webSocketHook.on('init_client_data', (data) => {
+            try {
+                this._applyWireClientData(data);
+            } catch (error) {
+                console.error('[Data Manager] init_client_data handling failed:', error);
+            }
+        });
+
         // Handle init_character_data (player data on login/refresh)
         //
         // The body suspends (storage flush, awaited listeners), so two inits
@@ -3873,49 +3973,97 @@ class DataManager {
         if (!this.initClientData || !this.initClientData.actionDetailMap) {
             return;
         }
+        const indexes = buildMonsterIndexes(this.initClientData);
+        this.monsterSortIndexMap = indexes.sortIndexMap;
+        this.bossMonsterHrids = indexes.bossHrids;
+    }
 
-        this.monsterSortIndexMap.clear();
-        this.bossMonsterHrids.clear();
-
-        // Extract combat zones (non-dungeon only)
-        for (const [_zoneHrid, action] of Object.entries(this.initClientData.actionDetailMap)) {
-            // Skip non-combat actions and dungeons
-            if (action.type !== '/action_types/combat' || action.combatZoneInfo?.isDungeon) {
-                continue;
-            }
-
-            const sortIndex = action.sortIndex;
-
-            // Get regular spawn monsters
-            const regularMonsters = action.combatZoneInfo?.fightInfo?.randomSpawnInfo?.spawns || [];
-
-            // Get boss monsters (every 10 battles)
-            const bossMonsters = action.combatZoneInfo?.fightInfo?.bossSpawns || [];
-
-            // Track boss monster HRIDs
-            for (const boss of bossMonsters) {
-                if (boss.combatMonsterHrid) {
-                    this.bossMonsterHrids.add(boss.combatMonsterHrid);
-                }
-            }
-
-            // Combine all monsters from this zone
-            const allMonsters = [...regularMonsters, ...bossMonsters];
-
-            // Map each monster to this zone's sortIndex
-            for (const spawn of allMonsters) {
-                const monsterHrid = spawn.combatMonsterHrid;
-                if (!monsterHrid) continue;
-
-                // If monster appears in multiple zones, use earliest zone (lowest sortIndex)
-                if (
-                    !this.monsterSortIndexMap.has(monsterHrid) ||
-                    sortIndex < this.monsterSortIndexMap.get(monsterHrid)
-                ) {
-                    this.monsterSortIndexMap.set(monsterHrid, sortIndex);
-                }
-            }
+    /**
+     * Take a newer copy of the static game data off the wire.
+     *
+     * The game sends `init_client_data` when the version it holds in localStorage
+     * is older than the server's: the first load after a game patch. Toolasha
+     * reads the stored copy at startup, before that message arrives, so without
+     * this it ran a whole session on the pre-patch data. The message is the full
+     * data (the game stores the message object itself), so it is used as is.
+     *
+     * The swap is all or nothing: the payload is checked and the indexes built
+     * aside before anything is assigned, so a bad payload or a throw leaves the
+     * old data and indexes in place. A copy of the version already held does
+     * nothing. Consumers that derive caches from the data listen for
+     * `client_data_updated`.
+     * @param {Object} data - Parsed `init_client_data` message
+     * @param {Object} [options]
+     * @param {boolean} [options.fromWire=true] - False for a copy another tab stored
+     * @returns {boolean} True when the held data was replaced
+     * @private
+     */
+    _applyWireClientData(data, { fromWire = true } = {}) {
+        if (!isUsableClientData(data)) {
+            console.warn('[Data Manager] Ignored an init_client_data without the expected game data');
+            return false;
         }
+        const previousVersion = this.initClientData?.versionTimestamp ?? null;
+        if (this.initClientData && previousVersion === data.versionTimestamp) return false;
+
+        let indexes;
+        try {
+            indexes = buildMonsterIndexes(data);
+        } catch (error) {
+            console.error('[Data Manager] Kept the held game data; the new copy could not be indexed:', error);
+            return false;
+        }
+
+        this.initClientData = data;
+        this.monsterSortIndexMap = indexes.sortIndexMap;
+        this.bossMonsterHrids = indexes.bossHrids;
+        if (fromWire) this._clientDataFromWire = true;
+
+        // Nothing left for the startup poll to find
+        if (this.loadRetryInterval) {
+            clearInterval(this.loadRetryInterval);
+            this.loadRetryInterval = null;
+        }
+
+        if (previousVersion) {
+            console.log(`[Data Manager] Game data updated: ${previousVersion} -> ${data.versionTimestamp}`);
+        }
+        this.emit('client_data_updated', { previousVersion, versionTimestamp: data.versionTimestamp });
+        return true;
+    }
+
+    /**
+     * Follow the game's stored client data when another tab replaces it.
+     *
+     * The game asks the server for new data only when the version it stores is
+     * stale, and it reads that version when it connects, a while after Toolasha
+     * read the stored copy at startup. If another tab took a patch's data in
+     * between, this tab's server sends nothing and the game loads the stored copy
+     * instead, so no `init_client_data` reaches the socket. The browser's
+     * `storage` event (fired only in the other tabs) catches that write; the
+     * multi-MB copy is decompressed only for the game's own key.
+     * @private
+     */
+    _watchStoredClientData() {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+        window.addEventListener('storage', (event) => {
+            if (event.key !== GAME_CLIENT_DATA_KEY) return;
+            try {
+                if (
+                    typeof localStorageUtil === 'undefined' ||
+                    typeof localStorageUtil.getInitClientData !== 'function'
+                ) {
+                    return;
+                }
+                const stored = localStorageUtil.getInitClientData();
+                // Newer only, as the startup read: a stored copy never trades the held one down
+                const held = this.initClientData?.versionTimestamp;
+                if (held && !isNewerVersion(stored?.versionTimestamp, held)) return;
+                this._applyWireClientData(stored, { fromWire: false });
+            } catch (error) {
+                console.error('[Data Manager] Failed to follow the stored game data:', error);
+            }
+        });
     }
 
     /**

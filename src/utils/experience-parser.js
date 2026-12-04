@@ -3,15 +3,17 @@
  * Parses wisdom and experience bonuses from all sources
  *
  * Experience Formula (Skilling):
- * Final XP = Base XP × (1 + Wisdom + Charm Experience)
- *
- * Where Wisdom and Charm Experience are ADDITIVE
+ * Live:  Final XP = Base XP × (1 + Wisdom + Charm Experience), the two ADDITIVE
+ * Test server (2026-12-04 patch): Final XP = Base XP × (1 + Wisdom) × (1 + Action Experience), where Action
+ * Experience is the per-skill gear experience (charms, capes, talisman lines) and any action_experience buff.
+ * See action-experience.js, which owns the choice between the two.
  */
 
 import dataManager from '../core/data-manager.js';
 import { getEnhancementMultiplier } from './enhancement-multipliers.js';
 import { getDrinkConcentration } from './tea-parser.js';
 import { resolveActionContext } from './action-context.js';
+import { experienceBonusPercent, experienceMultiplier, multipliesActionExperience } from './action-experience.js';
 import {
     INVIGORATION_ACTION_TYPES,
     SKILLING_SPECIAL_STATS,
@@ -117,6 +119,38 @@ export function parseCharmExperience(equipment, skillHrid, itemDetailMap) {
         total: totalCharmXP,
         breakdown: breakdown,
     };
+}
+
+const ACTION_EXPERIENCE_BUFF = '/buff_types/action_experience';
+// Maps whose buffs the game unions into an action's, minus equipment (read off the items above) and consumables
+// (read off the drink slots); the test server's Action Experience takes the ratio boost of any of them
+const ACTION_EXPERIENCE_BUFF_MAPS = [
+    'mooPassActionTypeBuffsMap',
+    'communityActionTypeBuffsMap',
+    'houseActionTypeBuffsMap',
+    'guildActionTypeBuffsMap',
+    'achievementActionTypeBuffsMap',
+    'personalActionTypeBuffsMap',
+];
+
+/**
+ * Action Experience from buffs other than gear (test server only): the sum of the ratio boost of every
+ * `/buff_types/action_experience` entry the character's buff maps carry for this action type. None is known to
+ * exist yet, so this reads 0 until the game sends one.
+ * @param {string} actionTypeHrid - Action type HRID
+ * @returns {number} Percentage
+ */
+export function parseBuffActionExperience(actionTypeHrid) {
+    if (!multipliesActionExperience(actionTypeHrid)) return 0;
+    let total = 0;
+    for (const mapName of ACTION_EXPERIENCE_BUFF_MAPS) {
+        const buffs = dataManager.characterData?.[mapName]?.[actionTypeHrid] ?? dataManager[mapName]?.[actionTypeHrid];
+        if (!Array.isArray(buffs)) continue;
+        for (const buff of buffs) {
+            if (buff?.typeHrid === ACTION_EXPERIENCE_BUFF) total += (buff.ratioBoost || 0) * 100;
+        }
+    }
+    return total;
 }
 
 /**
@@ -281,21 +315,30 @@ export function calculateExperienceMultiplier(skillHrid, actionTypeHrid, actionC
 
     // Parse charm experience (skill-specific) - now returns object with total and breakdown
     const charmData = parseCharmExperience(equipment, skillHrid, itemDetailMap);
-    const charmExperience = charmData.total;
+    const buffActionExperience = parseBuffActionExperience(actionTypeHrid);
+    if (buffActionExperience > 0) {
+        charmData.breakdown.push({ name: 'Buffs', value: buffActionExperience, enhancementLevel: 0 });
+    }
+    // The buff-sourced part (test server only) joins gear's skill experience as one Action Experience bonus
+    const charmExperience = charmData.total + buffActionExperience;
 
     // Epiphany (talisman Special line): a chance to double the XP of a skilling action, so (1 + chance) times the
     // XP in expectation. It scales the final XP, not the additive Wisdom pool, and does nothing on combat
     const epiphany =
         actionTypeHrid === COMBAT_ACTION_TYPE ? 0 : talismanStat(equipment, SKILLING_SPECIAL_STATS.epiphany);
 
-    // Total multiplier (additive pool, then Epiphany on the result)
-    const totalMultiplier = (1 + totalWisdom / 100 + charmExperience / 100) * (1 + epiphany);
+    // Total multiplier: Wisdom and skill experience (added on live, multiplied on the test server), then Epiphany
+    const totalMultiplier = experienceMultiplier(totalWisdom, charmExperience, actionTypeHrid) * (1 + epiphany);
+    // The one-number "XP bonus" the breakdown panels print above the sources (before Epiphany)
+    const bonusPercent = experienceBonusPercent(totalWisdom, charmExperience, actionTypeHrid);
 
     return {
         totalMultiplier,
         epiphany,
         totalWisdom,
         charmExperience,
+        bonusPercent,
+        multiplies: multipliesActionExperience(actionTypeHrid),
         charmBreakdown: charmData.breakdown,
         wisdomBreakdown: equipmentWisdomData.breakdown,
         breakdown: {
