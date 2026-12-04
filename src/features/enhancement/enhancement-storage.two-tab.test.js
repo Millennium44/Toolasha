@@ -722,6 +722,47 @@ describe('another tab clears a tombstone for a session the gist brought back (is
         expect(graves()).toEqual([]);
     });
 
+    test('a switch overtaking a waiting save does not drop the restored session from storage', async () => {
+        vi.useFakeTimers();
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+
+        // B's next attempt waits out its delay, and a switch overtakes it: the departing write folds with the
+        // tombstones B held at the switch, s1's among them
+        b.sessions.s2.lastUpdateTime = 400;
+        await b.saveSessions(b.sessions);
+        b.resetPendingSessionCache();
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.flushSessionWrites();
+
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2', 's3']);
+        expect(stored().s2.lastUpdateTime).toBe(400);
+        expect(graves()).toEqual([]);
+    });
+
+    test('a switch overtaking a waiting save still applies a removal made just before it', async () => {
+        vi.useFakeTimers();
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+
+        // The restored s1 is in B's next fold only; s3 is deleted and the switch comes before the save lands
+        await b.deleteSession(b.sessions, 's3');
+        b.resetPendingSessionCache();
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.flushSessionWrites();
+
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+        expect(graves()).toEqual(['s3']);
+    });
+
     test('a tombstone this tab wrote and another tab cleared before this tab read it back stays cleared', async () => {
         vi.useFakeTimers();
         settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });

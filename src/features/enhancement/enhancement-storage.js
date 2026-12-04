@@ -189,6 +189,24 @@ const tombstoneRecord = createCuratedRecord({
 let knownIds = new Set();
 
 /**
+ * Sessions this tab removed that storage may still hold: removed here, and not yet missing from a sessions map
+ * this tab read or committed. Only these are dropped from the stored side by a departing write (see
+ * {@link mergeDepartingSessions}).
+ */
+let unlandedRemovals = new Set();
+
+/**
+ * Forget the removals a sessions map shows have landed.
+ * @param {*} sessions - A sessions map read from storage, or committed to it
+ */
+function noteLandedRemovals(sessions) {
+    if (!sessions || typeof sessions !== 'object') return;
+    for (const id of unlandedRemovals) {
+        if (!Object.hasOwn(sessions, id)) unlandedRemovals.delete(id);
+    }
+}
+
+/**
  * Tombstone every id this tab held and no longer holds, and save the tombstones.
  * @param {Object} sessions - This tab's sessions map
  */
@@ -201,6 +219,7 @@ function noteRemovals(sessions) {
         // one is never read as the cleared one (see mergeTombstones)
         tombstoneRecord.get()[id] = seenGraves[id] >= now ? seenGraves[id] + 1 : now;
         knownIds.delete(id);
+        unlandedRemovals.add(id);
         removed = true;
     }
     if (removed) tombstoneRecord.save();
@@ -250,13 +269,13 @@ function adoptInPlace(held, stored) {
  * @param {Object} graves - `{id: removedAt}`
  * @returns {Object} `held`
  */
-function foldSessions(stored, held, graves) {
+function foldSessions(stored, held, graves, storedGraves = graves) {
     // Stored order first, then this tab's new ones — the order a plain map fold gives,
     // and the one the panel numbers sessions by
     const merged = new Map();
     if (stored && typeof stored === 'object' && stored !== held) {
         for (const [id, session] of Object.entries(stored)) {
-            if (Object.hasOwn(graves, id) || session == null) continue;
+            if (Object.hasOwn(storedGraves, id) || session == null) continue;
             const mine = held[id];
             if (mine == null) {
                 merged.set(id, session);
@@ -296,6 +315,8 @@ function foldSessions(stored, held, graves) {
 function mergeSessions(stored, memory) {
     const held = memory && typeof memory === 'object' ? memory : {};
     noteRemovals(held);
+    // Before the fold: what it read is what storage holds, whatever this fold goes on to write
+    noteLandedRemovals(stored);
     foldSessions(stored, held, tombstoneRecord.get());
     knownIds = new Set(Object.keys(held));
     pruneExpiredGraves(stored);
@@ -325,19 +346,24 @@ function pruneExpiredGraves(stored) {
 
 /** The departing character's tombstones, captured when a switch resets the records */
 let departingGraves = {};
+/** Those of them for removals made here that storage may still hold, captured with them */
+let departingRemovals = {};
 
 /**
  * The fold for the departing character's last write, which a character switch
  * overtook: its held ids have been dropped for the arriving character's by then,
- * so this touches neither record. It still drops the departing character's
- * tombstoned sessions from the stored side, captured at the switch, so a
- * session deleted just before switching is not folded back out of storage.
+ * so this touches neither record. It still drops the sessions this tab removed
+ * just before switching from the stored side, so one is not folded back out of
+ * storage. Only those: an older tombstone in the snapshot may be one another
+ * tab has since cleared for a session the gist brought back, which this write
+ * would otherwise delete. A session put back under an older tombstone that
+ * still stands is dropped again by the character's next fold.
  * @param {Object} stored
  * @param {Object} memory
  * @returns {Object}
  */
 function mergeDepartingSessions(stored, memory) {
-    return foldSessions(stored, memory && typeof memory === 'object' ? memory : {}, departingGraves);
+    return foldSessions(stored, memory && typeof memory === 'object' ? memory : {}, departingGraves, departingRemovals);
 }
 
 /**
@@ -356,6 +382,7 @@ const sessionsRecord = createCuratedRecord({
     empty: () => ({}),
     merge: mergeSessions,
     mergeAfterReset: mergeDepartingSessions,
+    onCommitted: noteLandedRemovals,
     keepMerging: true,
     // The fold runs inside the write's own transaction, so a save from the other
     // tab cannot land between this tab's read and its write
@@ -517,6 +544,11 @@ export function importSession(jsonStr) {
 export function resetPendingSessionCache() {
     // Before the record drops them: a departing write still waiting folds with these
     departingGraves = { ...tombstoneRecord.get() };
+    departingRemovals = {};
+    for (const id of unlandedRemovals) {
+        if (Object.hasOwn(departingGraves, id)) departingRemovals[id] = departingGraves[id];
+    }
+    unlandedRemovals = new Set();
     sessionsRecord.reset();
     tombstoneRecord.reset();
     // Pruning is per character; one left unpruned is pruned again by its next fold
