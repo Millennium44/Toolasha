@@ -134,7 +134,8 @@ function modePricing(modeOf) {
  * the gold rate). Per source, for `want` units:
  *   runs        = want / target per action
  *   cost        = want × (cost per unit + time cost per unit) − held discount
- *   held        = copies of the source you hold, used first and charged at their bid after tax
+ *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
+ *                 copies the runs use up net of those a transmute returns
  *                 (what selling them would pay) instead of the buy price; never free
  *   net saved   = want × target buy price − cost  (null without a real buy price for the target)
  * The other outputs are credited inside the cost per unit; `extrasValue` repeats that credit for show.
@@ -178,7 +179,12 @@ export function computeGetIt(targetHrid, deps) {
         const { pick, evaluation, inputPrice, timeCostPerUnit, effectiveCost } = costed;
         const basis = alchemyRunBasis(pick.result);
         const runs = want / evaluation.targetPerAction;
-        const inputUnits = runs * (basis?.bulk ?? 1);
+        // Copies the runs use up: a transmute that returns its source gives some back, and the cost
+        // per unit already credits each return at the buy price, so held copies replace only the net
+        const returnedPerAction = (evaluation.lines || [])
+            .filter((line) => line.role === 'self')
+            .reduce((sum, line) => sum + line.units, 0);
+        const inputUnits = Math.max(0, runs * ((basis?.bulk ?? 1) - returnedPerAction));
         const held = Math.max(0, Number(heldOf(source.sourceHrid)) || 0);
         const heldUsed = Math.min(held, inputUnits);
         const heldValue = sellOf(source.sourceHrid);

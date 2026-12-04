@@ -146,6 +146,53 @@ describe('mergeLines', () => {
     });
 });
 
+describe('computeGetIt: held sources that come back', () => {
+    // Half the runs return the source, half yield the target; no coin, catalyst or tea
+    const LOOP = '/items/loop_book';
+    const loopDeps = (held) => ({
+        sources: [{ sourceHrid: LOOP, actionType: 'transmute' }],
+        getItemDetails: (hrid) =>
+            hrid === LOOP
+                ? {
+                      name: 'Loop Book',
+                      alchemyDetail: {
+                          transmuteDropTable: [
+                              { itemHrid: TARGET, minCount: 1, maxCount: 1, dropRate: 0.5 },
+                              { itemHrid: LOOP, minCount: 1, maxCount: 1, dropRate: 0.5 },
+                          ],
+                      },
+                  }
+                : null,
+        // Buy price 100; a held copy sells for 50 after tax
+        askOf: (hrid) => (hrid === LOOP ? 100 : hrid === TARGET ? 1000 : null),
+        sellOf: (hrid) => (hrid === LOOP ? 50 : null),
+        candidatesOf: (_type, hrid) => [
+            run(hrid, {
+                requirementCosts: [{ itemHrid: hrid, count: 1 }],
+                catalystCostPerHour: 0,
+                totalTeaCostPerHour: 0,
+            }),
+        ],
+        modeOf: () => 'sell',
+        heldOf: () => held,
+        want: 50,
+    });
+
+    test('held copies are charged on what the runs use up net of the copies they return', () => {
+        // 100 runs use 100 copies and return 50: 50 are used up. Bought, that is 50 × 100 = 5,000;
+        // from 100 held copies, the 50 used up are worth 50 × 50 = 2,500 — never 0
+        const bought = computeGetIt(TARGET, loopDeps(0)).rows[0];
+        expect(bought.totalCost).toBeCloseTo(5000, 6);
+        const held = computeGetIt(TARGET, loopDeps(100)).rows[0];
+        expect(held.heldUsed).toBeCloseTo(50, 9);
+        expect(held.totalCost).toBeCloseTo(2500, 6);
+        // Fewer held than are used up: only those are charged at the held value
+        const few = computeGetIt(TARGET, loopDeps(20)).rows[0];
+        expect(few.heldUsed).toBe(20);
+        expect(few.totalCost).toBeCloseTo(5000 - 20 * 50, 6);
+    });
+});
+
 describe('computeGetIt', () => {
     test('costs every source for the amount wanted, cheapest total first, losers included', () => {
         const found = computeGetIt(TARGET, depsFor());
