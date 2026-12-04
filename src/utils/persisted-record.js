@@ -375,6 +375,9 @@ function mergeKeyedArrays(base, stored, held, options) {
  * @param {(stored: *, memory: *) => *} [options.mergeAfterReset] - The fold for an atomic write a
  *   `reset()` overtook: it lands the departing record under the departing key, so it must not
  *   touch state the arriving record owns. Defaults to `merge`
+ * @param {(value: *) => void} [options.onCommitted] - Atomic records only: called with a copy of what
+ *   an atomic write of the current generation put down, once its transaction has committed. Never for a
+ *   write that failed or that a `reset()` overtook, so the owner can treat the value as what is stored
  * @returns {Object} The record handle — see methods below
  */
 export function createPersistedRecord({
@@ -390,6 +393,7 @@ export function createPersistedRecord({
     atomic = false,
     mergeAfterReset = null,
     onPulled = null,
+    onCommitted = null,
 }) {
     if (typeof empty !== 'function') throw new Error(`[${label}] createPersistedRecord needs an empty() factory`);
     if (typeof merge !== 'function') throw new Error(`[${label}] createPersistedRecord needs a merge(stored, memory)`);
@@ -564,19 +568,25 @@ export function createPersistedRecord({
     const issueUpdate = (writeKey, askedIn) => {
         const held = memory;
         unwritten = false;
+        /** A copy of what the transaction puts down, taken as it is decided: memory can move on before commit */
+        let putDown;
+        const noted = (value) => {
+            if (typeof onCommitted === 'function') putDown = structuredClone(value);
+            return value;
+        };
         let outcome;
         try {
             outcome = storage.update(
                 writeKey,
                 (current, found) => {
-                    if (!found || current == null) return held;
+                    if (!found || current == null) return noted(held);
                     const live = askedIn === generation;
                     const folded = (live ? merge : mergeAfterReset || merge)(current, held);
                     if (live && memory === held) {
                         memory = folded;
                         memoryVersion += 1;
                     }
-                    return folded;
+                    return noted(folded);
                 },
                 store
             );
@@ -593,6 +603,13 @@ export function createPersistedRecord({
             )
             .then((written) => {
                 noteWriteOutcome(written, writeKey, askedIn, held);
+                if (written && putDown !== undefined && askedIn === generation) {
+                    try {
+                        onCommitted(putDown);
+                    } catch (error) {
+                        console.error(`[${label}] Noting the committed ${base} failed:`, error);
+                    }
+                }
                 return written;
             });
     };

@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
     latched: [],
     failPut: null,
     onTryGet: null,
+    /** The order the repair reads, writes and holds in */
+    events: [],
 }));
 
 const id = (store, key) => `${store}:${key}`;
@@ -36,6 +38,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         listStores: async () => Object.keys(state.stores),
         tryGet: async (key, store) => {
+            state.events.push(`read ${key}`);
             state.onTryGet?.(key, store);
             if (state.damaged.has(id(store, key)) || state.unreadable.has(id(store, key))) return null;
             const rows = state.stores[store] || {};
@@ -45,6 +48,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         wasReadableThisSession: () => false,
         putIfDamaged: async (key, store, value, companions, options) => {
+            state.events.push('put');
             state.puts.push({ key, store, value, companions: structuredClone(companions) });
             if (options !== undefined) state.puts.at(-1).options = structuredClone(options);
             if (state.failPut) return state.failPut;
@@ -62,10 +66,15 @@ vi.mock('../../core/storage.js', () => ({
         },
         deleteIfDamaged: async () => ({ deleted: false, reason: 'readable' }),
         finishRestore: (written) => {
+            state.events.push('latch');
             state.latched.push(written);
         },
-        beginRestore: async () => {},
-        endRestore: async () => {},
+        beginRestore: async () => {
+            state.events.push('begin');
+        },
+        endRestore: async () => {
+            state.events.push('end');
+        },
     },
 }));
 
@@ -159,6 +168,7 @@ beforeEach(() => {
     state.latched = [];
     state.failPut = null;
     state.onTryGet = null;
+    state.events = [];
     _resetExternalKeys();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -168,6 +178,27 @@ beforeEach(() => {
 afterEach(() => {
     for (const off of offs) off();
     vi.restoreAllMocks();
+});
+
+describe('the repair holds this tab’s writes as a pull does (issue #1192)', () => {
+    test('waiting saves land before the tombstones are read, and new ones wait until the latch is up', async () => {
+        seedSessions();
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result).toMatchObject({ ok: true, action: 'replaced' });
+        expect(state.events).toEqual(['begin', `read ${GRAVES}`, 'put', 'latch', 'end']);
+    });
+
+    test('a repair that refuses after the hold began still releases it', async () => {
+        seedSessions();
+        state.unreadable.add(`settings:${GRAVES}`);
+
+        const result = await repairFromGist({ store: 'settings', key: SESSIONS }, deps(sessionsGist()));
+
+        expect(result).toMatchObject({ ok: false, reason: 'tombstones-unreadable' });
+        expect(state.events).toEqual(['begin', `read ${GRAVES}`, 'end']);
+    });
 });
 
 describe('enhancement sessions repaired from the gist', () => {

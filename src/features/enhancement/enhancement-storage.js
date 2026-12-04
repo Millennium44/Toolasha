@@ -86,19 +86,81 @@ function storedIsNewer(stored, held) {
 let prunedGraves = {};
 
 /**
+ * Every tombstone this tab has seen stored, by id at its latest removal: read by a load or a fold, or put
+ * down by one of this tab's own writes that committed. Only ever what was on disk, never what this tab
+ * merely meant to write, so a write that failed cannot make its own tombstone look like one taken away.
+ */
+let seenGraves = {};
+
+/**
+ * The empty maps the record makes for itself (its memory, and what a load folds under memory when nothing
+ * is stored). A load that found no key hands one of these to the merge, which must not read it as a
+ * stored map that lost every tombstone.
+ */
+const madeEmpty = new WeakSet();
+
+/** @returns {Object} An empty tombstone map, marked as not read from storage */
+function emptyGraves() {
+    const graves = {};
+    madeEmpty.add(graves);
+    return graves;
+}
+
+/**
+ * Note a tombstone map as stored.
+ * @param {Object} graves - `{id: removedAt}`, read from storage or committed to it
+ */
+function noteSeenGraves(graves) {
+    if (!graves || typeof graves !== 'object') return;
+    for (const [id, at] of Object.entries(graves)) {
+        if (Number.isFinite(at) && !(seenGraves[id] >= at)) seenGraves[id] = at;
+    }
+}
+
+/**
  * Tombstones from both sides, each id at its latest removal, less the ones a
  * sessions fold pruned (see {@link pruneExpiredGraves}). Age alone drops nothing.
+ *
+ * A tombstone this tab holds that the stored map no longer has, and that this
+ * tab has seen stored at that removal or a later one, was taken off by someone
+ * else: a sync pull or the gist repair in another tab, clearing it for a
+ * session the gist brought back (`utils/full-backup.js`). It is dropped rather
+ * than folded back, which would hide the restored session here and delete it
+ * for every device on the next push. One this tab added and has not seen
+ * stored (a removal not yet written, or a removal made again after the clear)
+ * is newer than anything taken off, and stays.
  * @param {Object} stored - `{id: removedAt}`
  * @param {Object} memory - `{id: removedAt}`
  * @returns {Object}
  */
 function mergeTombstones(stored, memory) {
+    const read = stored && typeof stored === 'object' && !madeEmpty.has(stored) ? stored : null;
     const out = {};
     for (const side of [stored, memory]) {
         if (!side || typeof side !== 'object') continue;
         for (const [id, at] of Object.entries(side)) {
             if (!Number.isFinite(at) || prunedGraves[id] >= at) continue;
+            if (side === memory && read && !Object.hasOwn(read, id) && seenGraves[id] >= at) continue;
             if (!(out[id] >= at)) out[id] = at;
+        }
+    }
+    if (read) noteSeenGraves(read);
+    return out;
+}
+
+/**
+ * {@link mergeTombstones} for the departing character's last write, which a switch overtook: the
+ * union, judged by nothing this tab has seen of the arriving character's map.
+ * @param {Object} stored - `{id: removedAt}`
+ * @param {Object} memory - `{id: removedAt}`
+ * @returns {Object}
+ */
+function mergeDepartingTombstones(stored, memory) {
+    const out = {};
+    for (const side of [stored, memory]) {
+        if (!side || typeof side !== 'object') continue;
+        for (const [id, at] of Object.entries(side)) {
+            if (Number.isFinite(at) && !(out[id] >= at)) out[id] = at;
         }
     }
     return out;
@@ -113,8 +175,10 @@ function mergeTombstones(stored, memory) {
 const tombstoneRecord = createCuratedRecord({
     base: TOMBSTONE_KEY,
     store: STORAGE_STORE,
-    empty: () => ({}),
+    empty: emptyGraves,
     merge: mergeTombstones,
+    mergeAfterReset: mergeDepartingTombstones,
+    onCommitted: noteSeenGraves,
     keepMerging: true,
     atomic: true,
     immediate: true,
@@ -133,7 +197,9 @@ function noteRemovals(sessions) {
     let removed = false;
     for (const id of knownIds) {
         if (sessions && Object.hasOwn(sessions, id)) continue;
-        tombstoneRecord.get()[id] = now;
+        // Later than any removal of it seen stored, so a removal made again after another tab cleared that
+        // one is never read as the cleared one (see mergeTombstones)
+        tombstoneRecord.get()[id] = seenGraves[id] >= now ? seenGraves[id] + 1 : now;
         knownIds.delete(id);
         removed = true;
     }
@@ -455,6 +521,8 @@ export function resetPendingSessionCache() {
     tombstoneRecord.reset();
     // Pruning is per character; one left unpruned is pruned again by its next fold
     prunedGraves = {};
+    // As is what this tab has seen stored: the arriving character's map is another key
+    seenGraves = {};
     knownIds = new Set();
     sessionsHeld = false;
     pendingCurrentSessionId = undefined;

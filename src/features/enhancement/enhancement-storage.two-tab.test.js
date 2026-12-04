@@ -545,3 +545,200 @@ describe('restoring a backup', () => {
         expect(Object.keys(reloaded.sessions)).toEqual(['s1', 's2']);
     });
 });
+
+describe('another tab clears a tombstone for a session the gist brought back (issue #1192)', () => {
+    /**
+     * What tab A's pull (or its gist repair) does: writes the gist's sessions map, which holds s1 again, and this
+     * device's tombstones less the ids it holds (`reconcileRestoredTombstones`), through the real restore path
+     */
+    const restoreInOtherTab = async (sessions) => {
+        const { importEverything } = await import('../../utils/full-backup.js');
+        const payload = {
+            formatVersion: 1,
+            exportedAt: '2026-12-01T00:00:00.000Z',
+            stores: { settings: { [SESSIONS]: structuredClone(sessions) } },
+        };
+        expect((await importEverything(payload)).complete).toBe(true);
+    };
+    const graves = () => Object.keys(settings().get(TOMBSTONES) || {}).sort();
+
+    test('a tab still holding the cleared tombstone does not write it back, nor drop the session', async () => {
+        settings().set(SESSIONS, {
+            s1: session('s1', 100),
+            s2: session('s2', 200),
+            s3: session('s3', 300),
+            s4: session('s4', 400),
+        });
+        const b = await openTab();
+        // B deletes s1 and s4: both tombstones land and B holds them
+        await b.deleteSession(b.sessions, 's1');
+        await b.deleteSession(b.sessions, 's4');
+        await b.flushSessionWrites();
+        expect(graves()).toEqual(['s1', 's4']);
+
+        // Tab A takes in the gist, where another device brought s1 back
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+        expect(graves()).toEqual(['s4']);
+
+        // B's next removal saves its tombstones, and its next attempt folds the sessions
+        await b.deleteSession(b.sessions, 's3');
+        b.sessions.s2.lastUpdateTime = 500;
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+
+        expect(graves()).toEqual(['s3', 's4']);
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+        expect(Object.keys(b.sessions).sort()).toEqual(['s1', 's2']);
+        // The other character's key is never touched
+        expect(settings().get('enhancementTracker_sessionTombstones_iron456')).toBeUndefined();
+    });
+
+    test('an attempt saved with no removal keeps the restored session too', async () => {
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200) });
+
+        b.sessions.s2.lastUpdateTime = 300;
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+        expect(graves()).toEqual([]);
+    });
+
+    test('a tab that only read the tombstone from storage drops it as well', async () => {
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const a = await openTab();
+        await a.deleteSession(a.sessions, 's1');
+        await a.flushSessionWrites();
+        // B never deleted anything: it holds s1's tombstone because it read it
+        const b = await openTab();
+        b.sessions.s2.lastUpdateTime = 300;
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 300) });
+
+        b.sessions.s2.lastUpdateTime = 400;
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+        expect(graves()).toEqual([]);
+    });
+
+    test('deleting the restored session again in that tab, after the clear, still deletes it', async () => {
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200) });
+
+        // B's next attempt takes s1 in, and the player deletes it again
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+        expect(Object.keys(b.sessions).sort()).toEqual(['s1', 's2']);
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        expect(graves()).toEqual(['s1']);
+        expect(Object.keys(stored())).toEqual(['s2']);
+    });
+
+    test('a deletion whose write failed before the clear is still written, and wins', async () => {
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const b = await openTab();
+        const update = storageMock.update.getMockImplementation();
+        // B's tombstone write fails; its sessions write is left to land
+        storageMock.update.mockImplementation(async (key, mutate, store) =>
+            key === TOMBSTONES ? { written: false } : update(key, mutate, store)
+        );
+        try {
+            await b.deleteSession(b.sessions, 's1');
+            await b.flushSessionWrites();
+        } finally {
+            storageMock.update.mockImplementation(update);
+        }
+        expect(settings().get(TOMBSTONES)).toBeUndefined();
+
+        // Meanwhile the gist brings s1 back, with no tombstone to clear
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200) });
+
+        // B's retry lands the deletion, and its next fold applies it
+        await b.flushSessionWrites();
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+
+        expect(graves()).toEqual(['s1']);
+        expect(Object.keys(stored())).toEqual(['s2']);
+    });
+
+    test('a tombstone whose transaction aborted is not mistaken for one another tab took away', async () => {
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        settings().set(TOMBSTONES, { s9: Date.now() });
+        const b = await openTab();
+        const update = storageMock.update.getMockImplementation();
+        storageMock.update.mockImplementation(async (key, mutate, store) => {
+            if (key !== TOMBSTONES) return update(key, mutate, store);
+            // The fold runs, as in a transaction that then aborts: nothing is put down
+            mutate(structuredClone(settings().get(TOMBSTONES)), true);
+            return { written: false };
+        });
+        try {
+            await b.deleteSession(b.sessions, 's1');
+            await b.flushSessionWrites();
+        } finally {
+            storageMock.update.mockImplementation(update);
+        }
+        expect(graves()).toEqual(['s9']);
+
+        await b.flushSessionWrites();
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+
+        expect(graves()).toEqual(['s1', 's9']);
+        expect(Object.keys(stored())).toEqual(['s2']);
+    });
+
+    test('a character switch starts the arriving character with nothing seen', async () => {
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200) });
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's1');
+        await b.flushSessionWrites();
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200) });
+        // B switches away and back before saving again: its tombstones are read afresh
+        b.resetPendingSessionCache();
+        const sessions = await b.loadSessions();
+        sessions.s2.lastUpdateTime = 300;
+        await b.saveSessions(sessions);
+        await b.flushSessionWrites();
+
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+        expect(graves()).toEqual([]);
+    });
+
+    test('a tombstone this tab wrote and another tab cleared before this tab read it back stays cleared', async () => {
+        vi.useFakeTimers();
+        settings().set(SESSIONS, { s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+        const b = await openTab();
+        // The tombstone lands at once; the sessions save, whose fold reads the tombstones, waits out its delay
+        await b.deleteSession(b.sessions, 's1');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(graves()).toEqual(['s1']);
+
+        await restoreInOtherTab({ s1: session('s1', 100), s2: session('s2', 200), s3: session('s3', 300) });
+        expect(graves()).toEqual([]);
+
+        await b.deleteSession(b.sessions, 's3');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.flushSessionWrites();
+
+        expect(graves()).toEqual(['s3']);
+        expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+    });
+});

@@ -599,3 +599,92 @@ describe('a re-imported row keeps its import stamp through later updates', () =>
         expect(entry.importedAt).toBe(importedAt);
     });
 });
+
+describe('another tab clears a tombstone for a row the gist brought back (issue #1192)', () => {
+    const TOMB = `marketListingArchiveRecTomb_${CHAR}`;
+    const stones = () => Object.keys(storageMock.storeFor(STORE).get(TOMB) || {}).sort();
+
+    /**
+     * Three archived rows over two months; r1 deleted here, leaving its stone. The permanent deletion record is
+     * taken away so the chunked stone is what hides r1. `restore` is what another tab's pull or gist repair
+     * writes (`utils/full-backup.js`): the gist's month holding r1 again, and this device's stones less r1.
+     */
+    const scene = async () => {
+        const r1 = oldRow(0);
+        const r2 = oldRow(100);
+        const r3 = oldRow(101);
+        expect((await listingArchive.add(CHAR, [r1, r2, r3])).ok).toBe(true);
+        const before = snapshotStore();
+        const r1Month = Object.keys(before).find(
+            (key) => key.startsWith(`marketListingArchiveRec_${CHAR}_`) && before[key].some((row) => row.id === r1.id)
+        );
+        vi.setSystemTime(T0 + DAY);
+        expect(await listingArchive.remove(CHAR, [r1.id])).toBe(true);
+        storageMock.storeFor(STORE).delete(goneKey(CHAR));
+        expect(stones()).toEqual([String(r1.id)]);
+        const restore = () => {
+            const map = storageMock.storeFor(STORE);
+            map.set(r1Month, structuredClone(before[r1Month]));
+            const kept = structuredClone(map.get(TOMB));
+            delete kept[String(r1.id)];
+            map.set(TOMB, kept);
+        };
+        return { r1, r2, r3, r1Month, restore };
+    };
+
+    test('a tab that read the stone before the clear does not write it back with its next deletion', async () => {
+        const { r1, r2, r3, restore } = await scene();
+        const tabB = new ListingArchive();
+        // The clear lands just after tab B read the stones, before it writes them
+        storageMock.get.mockImplementation(async (key, ...rest) => {
+            const value = await storageMock.defaults.get(key, ...rest);
+            if (key === TOMB && !restore.done) {
+                restore.done = true;
+                restore();
+            }
+            return value;
+        });
+
+        vi.setSystemTime(T0 + 2 * DAY);
+        expect(await tabB.remove(CHAR, [r2.id])).toBe(true);
+        expect(restore.done).toBe(true);
+
+        expect(stones()).toEqual([String(r2.id)]);
+        listingArchive.reset();
+        expect(await readIds()).toEqual([r1.id, r3.id]);
+
+        // The player deletes r1 again in tab B: that deletion is newer than the clear, and stands
+        vi.setSystemTime(T0 + 3 * DAY);
+        storageMock.get.mockImplementation(storageMock.defaults.get);
+        expect(await tabB.remove(CHAR, [r1.id])).toBe(true);
+        expect(stones()).toEqual([String(r1.id), String(r2.id)].sort());
+        listingArchive.reset();
+        expect(await readIds()).toEqual([r3.id]);
+    });
+
+    test('a clear landing between a tab’s reads of the months and the stones does not drop the restored row', async () => {
+        const { r1, r2, r3, r1Month, restore } = await scene();
+        const tabB = new ListingArchive();
+        // The clear lands as tab B reads the months, whichever of the two it reads first
+        storageMock.getMany.mockImplementation(async (...args) => {
+            if (!restore.done) {
+                restore.done = true;
+                restore();
+            }
+            return storageMock.defaults.getMany(...args);
+        });
+
+        vi.setSystemTime(T0 + 2 * DAY);
+        expect(await tabB.remove(CHAR, [r2.id])).toBe(true);
+
+        expect(
+            storageMock
+                .storeFor(STORE)
+                .get(r1Month)
+                .map((row) => row.id)
+        ).toContain(r1.id);
+        expect(stones()).toEqual([String(r2.id)]);
+        listingArchive.reset();
+        expect(await readIds()).toEqual([r1.id, r3.id]);
+    });
+});

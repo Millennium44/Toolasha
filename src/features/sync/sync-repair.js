@@ -25,6 +25,7 @@ import settingsStorage from '../../core/settings-storage.js';
 import { GistError } from './gist-client.js';
 import { readGistRecord, learnGistExternalKeys } from './sync-payload.js';
 import { latchKeysFor, reconcileRepairedTombstones } from '../../utils/full-backup.js';
+import { flushPersistedRecords } from '../../utils/persisted-record.js';
 import { announceSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { KEY_EXTERNAL_KEYS, rewriteDamagedExternalKeys } from './sync-external-keys.js';
 
@@ -165,6 +166,28 @@ export async function repairFromGist(record, deps) {
     const found = await readGistRecord(download.text, store, key);
     if (found.state === 'refused') return refused(found.reason);
 
+    // As a pull does before it reads what it reconciles: land this tab's waiting saves (a tombstone a record
+    // still holds in memory among them) and hold new ones until the write is done. Otherwise a deletion queued
+    // here when the repair runs is left out of the tombstones it reads, and the latch below then refuses it
+    await flushPersistedRecords();
+    await storage.beginRestore?.();
+    try {
+        return await landRepair(store, key, found, deps);
+    } finally {
+        await storage.endRestore?.();
+    }
+}
+
+/**
+ * The write half of {@link repairFromGist}, inside its restore hold: reconcile the tombstones, write the record
+ * (or delete it), latch it.
+ * @param {string} store - Object store
+ * @param {string} key - The damaged record's key
+ * @param {{state: string, value?: *, companions?: Object}} found - The gist's copy, as `readGistRecord` answered
+ * @param {Object} deps - As {@link repairFromGist}
+ * @returns {Promise<{ok: boolean, action?: 'replaced'|'deleted', reason?: string, message: string}>} What happened
+ */
+async function landRepair(store, key, found, deps) {
     // What a pull writes beside the record: a settings map's stamps (from the gist), and this device's tombstones
     // for the ids the gist's copy holds dropped, as a pull drops them. Without the second, a session or archived
     // listing another device restored stays hidden here, and this device's next push carries its tombstone back up

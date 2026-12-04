@@ -233,6 +233,31 @@ function foldTombstones(stored, value, revived) {
 }
 
 /**
+ * A deletions map less the stones someone else took off disk since this store read them.
+ *
+ * A sync pull, or the gist repair, in another tab of this profile drops this device's stones for the entries
+ * the gist brought back (`utils/full-backup.js`). A store that read the map before that, and writes it after,
+ * would put those stones back and hide the restored entries for every device once the next push carries them.
+ * A stone this store holds that the stored map lacks, and that this store read from disk at that deletion or
+ * a later one, is that clear, and is left out. One it has not read from disk (a deletion made here and not yet
+ * read back, or made again after the clear) is newer than anything taken off, and stays.
+ * @param {Object} stones - The map about to be written; not mutated
+ * @param {*} stored - What is on disk now
+ * @param {Object<string, number>} seen - `id -> at` of every stone this store has read from disk
+ * @returns {Object} `stones`, or a copy without the cleared ones
+ */
+function withoutClearedStones(stones, stored, seen) {
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return stones;
+    let out = stones;
+    for (const [id, stone] of Object.entries(stones)) {
+        if (Object.hasOwn(stored, id) || !(seen[id] >= stone?.at)) continue;
+        if (out === stones) out = { ...stones };
+        delete out[id];
+    }
+    return out;
+}
+
+/**
  * Which bucket a timestamp falls in.
  *
  * UTC rather than local time, so a chunk id does not change meaning when the
@@ -543,6 +568,12 @@ class ChunkedHistory {
          * @type {Map<string, number>}
          */
         this._revived = new Map();
+        /**
+         * Per character, `id -> at` of every deletion this store has read from the deletions key: only what a
+         * read found on disk, so a stone missing there now was taken off by someone else (see `_writeTombs`).
+         * @type {Map<string, Object<string, number>>}
+         */
+        this._seenStones = new Map();
         /** Called with `(charId, entries)` when a pull brought entries memory lacked; see `onRefreshed` */
         this._refreshListeners = new Set();
 
@@ -1067,6 +1098,7 @@ class ChunkedHistory {
         if (!keys.includes(key)) return { stones: {}, changed: false };
         try {
             const stones = stonesOf(await storage.get(key, this.storeName, null));
+            this._noteSeenStones(charId, stones);
             const changed = ageTombstones(stones);
             return { stones, changed };
         } catch (error) {
@@ -1090,19 +1122,35 @@ class ChunkedHistory {
      */
     _writeTombs(charId, stones, revived = this._revived) {
         const key = this.tombKey(charId);
+        const seen = this._seenStones.get(charId) || {};
         // An empty map is written as `{}`, never deleted: sync carries whole keys, so a deleted key is still in the
         // gist, comes back on the next pull with its expired stones, is emptied again by the next load, and loops.
         // `{}` is a newer value the merge folds the old copy into (`mergeTombstones` ages the stones away).
         // A live-safe history takes a pull without a reload, so the stored map may hold deletions a peer
-        // filed since this one was read: the write folds them in, less the stones this store itself removed
-        const write = this.liveSafe
-            ? storage.set(key, stones, this.storeName, this.immediate, {
-                  fold: (stored, value) => foldTombstones(stored, value, revived),
-              })
-            : storage.set(key, stones, this.storeName, this.immediate);
+        // filed since this one was read: the write folds them in, less the stones this store itself removed.
+        // Either kind leaves out the stones another tab took off disk since this store read them
+        // (`withoutClearedStones`): writing them back would hide entries the gist restored, for every device
+        const write = storage.set(key, stones, this.storeName, this.immediate, {
+            fold: (stored, value) =>
+                withoutClearedStones(this.liveSafe ? foldTombstones(stored, value, revived) : value, stored, seen),
+        });
         return Promise.resolve(write).catch((error) => {
             console.error(`[${this.label}] Writing the deletion record failed:`, error);
         });
+    }
+
+    /**
+     * Remember the deletions a read found on disk, each at its latest.
+     * @param {string} charId - Whose deletions
+     * @param {Object<string, {at: number}>} stones - The map as read
+     * @private
+     */
+    _noteSeenStones(charId, stones) {
+        if (!this._seenStones.has(charId)) this._seenStones.set(charId, {});
+        const seen = this._seenStones.get(charId);
+        for (const [id, stone] of Object.entries(stones)) {
+            if (Number.isFinite(stone?.at) && !(seen[id] >= stone.at)) seen[id] = stone.at;
+        }
     }
 
     /**
@@ -2537,14 +2585,18 @@ class ChunkedHistory {
         const keys = await storage.tryGetAllKeys(this.storeName);
         if (keys === null) return null;
 
+        const recordKeys = recordKeysFor(keys, this.prefix, charId);
+        // The records before their deletions. A sync pull or the gist repair in another tab can write the gist's
+        // records and drop this device's stones for the entries they hold, between two reads: read the stones
+        // first and the restored entries meet their old stones here, are dropped and their chunks rewritten
+        // without them. Read this way round, a stone that arrives late only judges entries read before it
+        const buckets = recordKeys.length > 0 ? await storage.getMany(recordKeys, this.storeName) : null;
+
         const tombs = await this._readTombs(keys, charId);
         state.tombs = tombs.stones;
         state.tombsChanged = tombs.changed;
 
-        const recordKeys = recordKeysFor(keys, this.prefix, charId);
         if (recordKeys.length === 0) return [];
-
-        const buckets = await storage.getMany(recordKeys, this.storeName);
         const entries = [];
         const prefixLength = `${this.prefix}_${charId}_`.length;
 
