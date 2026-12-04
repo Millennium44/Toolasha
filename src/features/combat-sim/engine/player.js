@@ -15,6 +15,9 @@ import { getGameData } from './game-data.js';
  */
 const BELT_TYPE = '/equipment_types/belt';
 
+/** The game's food and drink slots in combat (three of each) */
+const CONSUMABLE_SLOTS = 3;
+
 const EQUIPMENT_STATS = [
     'stabAccuracy',
     'slashAccuracy',
@@ -168,8 +171,12 @@ class Player extends CombatUnit {
             player.equipment[key] = value ? Equipment.createFromDTO(value) : null;
         }
 
-        player.food = dto.food.map((food) => (food ? Consumable.createFromDTO(food) : null));
-        player.drinks = dto.drinks.map((drink) => (drink ? Consumable.createFromDTO(drink) : null));
+        // The editor and paste paths already stop at three; this keeps a DTO built or edited by hand
+        // from fighting with a fourth food or drink the game has no slot for
+        player.food = dto.food.slice(0, CONSUMABLE_SLOTS).map((food) => (food ? Consumable.createFromDTO(food) : null));
+        player.drinks = dto.drinks
+            .slice(0, CONSUMABLE_SLOTS)
+            .map((drink) => (drink ? Consumable.createFromDTO(drink) : null));
         player.abilities = dto.abilities.map((ability) => (ability ? Ability.createFromDTO(ability) : null));
         Object.entries(dto.houseRooms).forEach((houseRoom) => {
             if (houseRoom[1] > 0) {
