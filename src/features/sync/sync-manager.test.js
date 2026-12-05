@@ -1735,6 +1735,22 @@ describe('the split layout, through the manager', () => {
             expect(stored.map.toolasha_sync_chunkCount).toBe(write.chunks.length);
         });
 
+        test('a pull that held records back while the first packing was refused stops the second', async () => {
+            settings.values.sync_splitGist = true;
+            gist.writeHook = (options) => {
+                if (options.followGist) {
+                    // Another tab's pull holds records back between the refused write and the repack
+                    stored.map.toolasha_sync_mergeHeld = { exportedAt: '2026-02-01T00:00:00.000Z' };
+                    throw new FakeGistError('layout', 'The sync gist is written in the chunks layout.', {
+                        layout: 'chunks',
+                    });
+                }
+            };
+            const outcome = await syncManager.push({ silent: true });
+            expect(gist.writes).toHaveLength(0);
+            expect(outcome.ok).not.toBe(true);
+        });
+
         test('a gist found split is written split, still following it', async () => {
             settings.values.sync_splitGist = false;
             let refused = false;

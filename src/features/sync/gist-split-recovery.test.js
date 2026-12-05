@@ -598,7 +598,8 @@ describe('a device that never chose a layout follows the gist', () => {
     function textOf(marker) {
         const records = {};
         for (let index = 0; index < 300; index += 1) records[`s_${index}`] = { note: 'x'.repeat(2000), index };
-        records[`from_${marker}`] = { marker };
+        // A key this sync owns (sync-ownership.js), so a merge of the gist keeps it rather than cleaning it out
+        records[`actionSortMode_${marker}`] = { marker };
         return `{"formatVersion":1,"exportedAt":"2026-12-02T10:00:00.000Z","syncScope":"everything","stores":{"settings":${JSON.stringify(records)}}}`;
     }
 
@@ -668,11 +669,11 @@ describe('a device that never chose a layout follows the gist', () => {
         expect(headManifest().layout).toBeUndefined();
         expect(holdsParts()).toBe(false);
         // An older build still reads it
-        expect(await headPayload()).toContain('"from_mine"');
+        expect(await headPayload()).toContain('"actionSortMode_mine"');
         // And again on the next push, over the listing this device remembers from its own write
         device.localText = textOf('mine again');
         expect(await pushQuietly()).toMatchObject({ ok: true });
-        expect(headManifest().hash).toBe(contentHash(textOf('mine again')));
+        expect(await headPayload()).toContain('"actionSortMode_mine again"');
         expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
         expect(holdsParts()).toBe(false);
     });
@@ -689,6 +690,26 @@ describe('a device that never chose a layout follows the gist', () => {
         expect(await pushQuietly()).toMatchObject({ ok: true });
         expect(headManifest().layout).toBe(2);
         expect(headManifest().chunks).toBe(0);
+        // After a page reload (no manifest held in this tab), still split: the base is read, not guessed
+        clearRawFileCache();
+        device.localText = textOf('after reload');
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(await headPayload()).toContain('"actionSortMode_after reload"');
+        expect(headManifest().layout).toBe(2);
+    });
+
+    test('a device whose setting was turned off by hand writes chunks, even over a split gist', async () => {
+        joinedAt(await splitPush(textOf('split device')), true);
+        // The player unticks it: the real save path stamps it as a choice
+        const { default: settingsStorage } = await import('../../core/settings-storage.js');
+        await settingsStorage.saveSettings(
+            { sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: false } },
+            new Set(['sync_splitGist'])
+        );
+        device.settings.sync_splitGist = false;
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(holdsParts()).toBe(false);
     });
 
     test('a chosen layout wins over the gist, on or off', async () => {
@@ -700,7 +721,7 @@ describe('a device that never chose a layout follows the gist', () => {
         device.settings.sync_splitGist = false;
         device.localText = textOf('mine, off');
         expect(await pushQuietly()).toMatchObject({ ok: true });
-        expect(headManifest().hash).toBe(contentHash(textOf('mine, off')));
+        expect(await headPayload()).toContain('"actionSortMode_mine, off"');
         expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
         expect(holdsParts()).toBe(false);
     });
@@ -733,7 +754,10 @@ describe('a device that never chose a layout follows the gist', () => {
         expect(splitWrite.layout).toBe(2);
         expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
         expect(holdsParts()).toBe(false);
-        expect(await headPayload()).toContain('"from_mine"');
+        // Both pushes' data in the rewrite: nothing the older build pushed is lost
+        const folded = await headPayload();
+        expect(folded).toContain('"actionSortMode_mine"');
+        expect(folded).toContain('"actionSortMode_older build"');
     });
 
     /**
@@ -806,20 +830,38 @@ describe('a device that never chose a layout follows the gist', () => {
             expect((await readSyncGist('tok', GIST)).manifest.devices.c.build).toBe('3.98.0');
         });
 
-        test('a manifest that went unread starts a new record rather than one that forgets devices quietly', async () => {
-            // A large gist's answer leaves the manifest out, and a chunk gist's is not read separately
+        test('a manifest a large chunk gist leaves out of its answer is read by its raw URL and carried', async () => {
             const first = textOf('a');
             const chunks = chunkPayload(first);
             await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
                 device: stamp('a', '3.98.0'),
             });
+            // Another tab (nothing remembered): the listing's answer leaves the manifest out
+            clearRawFileCache();
             await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
                 device: stamp('b', '3.98.0'),
             });
+            expect(Object.keys(headManifest().devices).sort()).toEqual(['a', 'b']);
+        });
+
+        test('a manifest that cannot be read at all starts a new record rather than one that forgets devices', async () => {
+            const first = textOf('a');
+            const chunks = chunkPayload(first);
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('a', '3.98.0'),
+            });
+            clearRawFileCache();
+            // Its raw download fails
+            gist.blobs.delete(gist.files.get(MANIFEST_FILE).sha);
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('b', '3.98.0'),
+            });
+            warn.mockRestore();
             expect(Object.keys(headManifest().devices)).toEqual(['b']);
         });
 
-        test('through the manager: this device gets a lasting id, and its next push keeps the record', async () => {
+        test('through the manager: a lasting device id, and the record kept across a page reload', async () => {
             build('3.98.0');
             joinedAt(await olderBuildPush(textOf('older build')), true);
             expect(await pushQuietly()).toMatchObject({ ok: true });
@@ -829,9 +871,15 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(record.devices).toEqual({ [id]: { build: '3.98.0', seenAt: expect.any(String) } });
 
             // The next push lists the gist against this device's own write (a head check): the record is carried
+            device.localText = textOf('mine between');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().devicesSince).toBe(record.devicesSince);
+
+            // A reload forgets every manifest this tab held: the next push reads the base again and still carries it
+            clearRawFileCache();
             device.localText = textOf('mine again');
             expect(await pushQuietly()).toMatchObject({ ok: true });
-            expect(headManifest().hash).toBe(contentHash(textOf('mine again')));
+            expect(await headPayload()).toContain('"actionSortMode_mine again"');
             expect(headManifest().devicesSince).toBe(record.devicesSince);
             expect(device.records.get('toolasha_sync_deviceId')).toBe(id);
         });

@@ -901,11 +901,21 @@ class SyncManager {
         // Whatever this write does, the gist is no longer what the held upload describes
         this._dropHeldUpload();
         let written;
+        let packings = 0;
         try {
             ({ written } = await this._writeInLayout(
                 payload,
                 layout,
                 async (packed, followGist) => {
+                    // A second packing (the gist was in the other layout) is a fresh write: the checks made
+                    // before the first are made again, since the repack and the listing took time
+                    packings += 1;
+                    if (packings > 1) {
+                        if (!this._stillOwns(opToken)) throw new GistError('superseded', 'Another sync took over.');
+                        if (await readBookkeeping(KEY_MERGE_HELD, null)) {
+                            throw new GistError('held-back', 'A pull is holding records back.');
+                        }
+                    }
                     // The manifest and chunks of the packing that went up, for the records below
                     manifest = manifestFor(packed);
                     chunks = packed.chunks;
@@ -950,6 +960,11 @@ class SyncManager {
             if (error instanceof GistError && error.kind === 'cancelled') {
                 return { ok: true, skipped: true, reason: 'cancelled' };
             }
+            // Raised before a second packing went up (see the write above): nothing was written
+            if (error instanceof GistError && error.kind === 'superseded') {
+                return this._supersededResult(silent, 'push', opToken);
+            }
+            if (error instanceof GistError && error.kind === 'held-back') return this._heldBackResult(silent);
             if (!unattended && error instanceof GistError && error.kind === 'behind') {
                 // The gist moved after what the answer was about was read: look again, and ask again if it
                 // would now trim. A merge is rebuilt from the new version.
