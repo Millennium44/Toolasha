@@ -35,6 +35,18 @@ vi.mock('./storage.js', () => ({
             const value = stored.get(`json:${key}`) ?? stored.get(key);
             return Promise.resolve(value != null ? { found: true, value } : { found: false, value: null });
         }),
+        // One transaction: a snapshot of every key, or null in an outage
+        tryGetMany: vi.fn((keys) => {
+            if (outage.on) return Promise.resolve(null);
+            return Promise.resolve(
+                new Map(
+                    keys.map((key) => {
+                        const value = stored.get(`json:${key}`) ?? stored.get(key);
+                        return [key, value != null ? { found: true, value } : { found: false, value: null }];
+                    })
+                )
+            );
+        }),
         set: vi.fn((key, value) => {
             if (outage.on) return Promise.resolve(false);
             stored.set(key, value);
@@ -3422,5 +3434,48 @@ describe('a settings map that cannot be read', () => {
         await settingsStorage.migrateSharedSettings(MAP);
         expect(stored.get(`json:${SHARED}`).sync_token.value).toBe('abc');
         expect(stored.get('settings_shared_scope_v3')).toBe(true);
+    });
+});
+
+describe('readSharedSettingChoice', () => {
+    const SHARED = 'script_settingsMap_shared';
+    const STAMPS = `settings_changedAt_${SHARED}`;
+
+    beforeEach(() => {
+        stored.clear();
+        outage.on = false;
+    });
+
+    test('another tab choosing off between the reads never pairs its stamp with the old on value', async () => {
+        // The device-wide map holds an untouched default-on (a fill)
+        stored.set(`json:${SHARED}`, { sync_splitGist: { id: 'sync_splitGist', value: true } });
+        stored.set(`json:${STAMPS}`, { sync_splitGist: { at: 0, seq: null, system: true, fill: true } });
+        // Another tab saves a choice of off the moment the map has been read on its own
+        const real = storage.tryGet.getMockImplementation();
+        storage.tryGet.mockImplementation((key) => {
+            const answer = real(key);
+            if (key === SHARED) {
+                stored.set(`json:${SHARED}`, { sync_splitGist: { id: 'sync_splitGist', value: false } });
+                stored.set(`json:${STAMPS}`, { sync_splitGist: { at: Date.now(), seq: 1 } });
+            }
+            return answer;
+        });
+        try {
+            const choice = await settingsStorage.readSharedSettingChoice('sync_splitGist');
+            // Either the old pair (on, not chosen) or the new one (off, chosen), never on + chosen
+            expect(choice.readable).toBe(true);
+            expect(choice.chosen && choice.entry?.value === true).toBe(false);
+        } finally {
+            storage.tryGet.mockImplementation(real);
+        }
+    });
+
+    test('a read that fails is unreadable, never "not chosen"', async () => {
+        outage.on = true;
+        expect(await settingsStorage.readSharedSettingChoice('sync_splitGist')).toEqual({
+            readable: false,
+            entry: null,
+            chosen: false,
+        });
     });
 });

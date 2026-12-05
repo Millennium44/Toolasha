@@ -43,6 +43,15 @@ vi.mock('../../core/storage.js', () => ({
         },
         tryGet: async (key) =>
             device.records.has(key) ? { found: true, value: device.records.get(key) } : { found: false, value: null },
+        tryGetMany: async (keys) =>
+            new Map(
+                keys.map((key) => [
+                    key,
+                    device.records.has(key)
+                        ? { found: true, value: device.records.get(key) }
+                        : { found: false, value: null },
+                ])
+            ),
         putAll: async (_store, entries) => {
             for (const [key, value] of Object.entries(entries)) device.records.set(key, value);
             return Object.keys(entries).length;

@@ -960,12 +960,18 @@ class SettingsStorage {
      *   was chosen
      */
     async readSharedSettingChoice(settingId) {
-        const { readable, entry } = await this.readSharedSetting(settingId);
-        if (!readable) return { readable: false, entry: null, chosen: false };
+        // The map and its stamps on one transaction, so the stamp read describes the value read: another tab's
+        // choice landing between two separate reads could otherwise pair a fill value with a chosen stamp
         const stampKey = `${SETTING_STAMPS_PREFIX}${SHARED_SETTINGS_KEY}`;
-        const probed = await storage.tryGet(stampKey, this.storageArea);
-        if (probed === null) return { readable: false, entry, chosen: false };
-        const stamps = probed.found ? storage.parseJSON(probed.value, stampKey, null) : null;
+        const reads = await storage.tryGetMany([SHARED_SETTINGS_KEY, stampKey], this.storageArea);
+        if (!reads) return { readable: false, entry: null, chosen: false };
+        const mapRead = reads.get(SHARED_SETTINGS_KEY);
+        const parsedMap = mapRead?.found ? storage.parseJSON(mapRead.value, SHARED_SETTINGS_KEY, null) : null;
+        const map = parsedMap && typeof parsedMap === 'object' ? parsedMap : null;
+        const rawEntry = map && Object.hasOwn(map, settingId) ? map[settingId] : null;
+        const entry = rawEntry && typeof rawEntry === 'object' ? rawEntry : null;
+        const probed = reads.get(stampKey);
+        const stamps = probed?.found ? storage.parseJSON(probed.value, stampKey, null) : null;
         const stamp = stamps && typeof stamps === 'object' ? stamps[settingId] : null;
         const chosen = Boolean(entry) && Boolean(stamp) && typeof stamp === 'object' && !stamp.system && !stamp.fill;
         return { readable: true, entry, chosen };

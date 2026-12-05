@@ -48,6 +48,16 @@ vi.mock('../../core/storage.js', () => ({
             const value = stored.map[key];
             return value != null ? { found: true, value } : { found: false, value: null };
         },
+        // As the real one: one transaction for every key, and null (never a partial map) when any read fails
+        tryGetMany: async (keys) => {
+            if (keys.some((key) => stored.unreadable.has(key))) return null;
+            return new Map(
+                keys.map((key) => {
+                    const value = stored.map[key];
+                    return [key, value != null ? { found: true, value } : { found: false, value: null }];
+                })
+            );
+        },
         parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
         damagedRecords: () => stored.damaged.map((key) => ({ store: 'settings', key })),
         // As the real ones: a write or delete only over a record that is still damaged
