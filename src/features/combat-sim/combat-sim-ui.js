@@ -14244,7 +14244,14 @@ class CombatSimUI {
             allPlayers: this._allPlayersRun,
             verdicts: this._upgradeResultsData?.verifyVerdicts,
             budgetConfirm: this._budgetConfirm,
+            // Every player the held table was measured for, so a slot replaced while the run is out can void it
+            hrids: new Set(
+                this._allPlayersRun
+                    ? (this._allPlayersRun.entries || []).map((entry) => entry.hrid)
+                    : [this._upgradeResultsData?.ranFor?.hrid]
+            ),
         };
+        this._runPrevView = prevView;
         resultsEl.innerHTML = '';
         // A single-player run replaces an All players view
         this._allPlayersRun = null;
@@ -14476,6 +14483,7 @@ class CombatSimUI {
             else if (drewNothing && this._stillSameCharacter(ownerId) && latchGen === this._analysisGen) {
                 this._putBackUpgradeView(prevView);
             }
+            if (this._runPrevView === prevView) this._runPrevView = null;
             // A view change during the run was held back; a run that drew its own results is already in the view
             if (this._stillSameCharacter(ownerId) && latchGen === this._analysisGen) this._afterRun();
         }
@@ -17748,6 +17756,12 @@ class CombatSimUI {
             // The slot the run measures (any slot, for an All players run; unknown before the roster was read)
             const concerns = wasSelf || this._runAllPlayers || this._runHrid == null || hrid === this._runHrid;
             if (concerns) this._rosterSwapGen = (this._rosterSwapGen || 0) + 1;
+            // The run measures someone else, but the table it holds back for a Stop was measured for the replaced
+            // player: it must not come back over the new build
+            else if (this._runPrevView?.hrids?.has(hrid)) {
+                this._runPrevView.data = null;
+                this._clearUpgradeResultsView();
+            }
             return;
         }
         if (wasSelf || analyzed) this._dropUpgradeResultsForNewScenario();

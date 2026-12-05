@@ -2518,6 +2518,29 @@ describe('Stop or failure after the roster changed, and a slot replaced under a 
         expect(saved.data.ranFor.hrid).toBe('player2');
     });
 
+    test('the slot the held table was measured for is replaced during a stopped run: it is not put back', async () => {
+        await run(1, 'Partner gear');
+        expect(rows().textContent).toContain('Partner gear');
+        mocks.onRun = () => {
+            ui._upgradeAborted = true;
+            // Not the slot this run measures (player1), not the live character's: only the held table's
+            mocks.editorOptions.onPlayerReplaced('player2', false);
+        };
+        await run(0, null);
+        expect(rows().textContent).not.toContain('Partner gear');
+        expect(ui._upgradeResultsData).toBeNull();
+    });
+
+    test('a different slot replaced during a stopped run: the held table still comes back', async () => {
+        await run(0, 'My gear');
+        mocks.onRun = () => {
+            ui._upgradeAborted = true;
+            mocks.editorOptions.onPlayerReplaced('player2', false);
+        };
+        await run(0, null);
+        expect(rows().textContent).toContain('My gear');
+    });
+
     test('another partner slot replaced under a running run leaves its table alone', async () => {
         mocks.onRun = () => mocks.editorOptions.onPlayerReplaced('player2', false);
         await run(0, 'My gear');
