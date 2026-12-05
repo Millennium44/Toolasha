@@ -233,6 +233,7 @@ import {
     wireLineFromStored,
     wireLineTime,
     whisperPartner,
+    withWireLookFrom,
 } from './chat-wire-line.js';
 import { defaultWriterEnvironment, RecordWriters, STALE_HANDOFF_MS } from './chat-history-writer.js';
 
@@ -1412,7 +1413,13 @@ function mergeMessageInto(list, html) {
         for (let i = list.length - 1; i >= 0; i -= 1) {
             if (messageIdentity(list[i]) !== identity) continue;
             if (list[i] === html) return 'same';
-            if (isWireLine(html)) return 'same';
+            if (isWireLine(html)) {
+                // Another receipt of a held data line: only the sender's look it carries and the held one lacks
+                const filled = withWireLookFrom(list[i], html);
+                if (filled === list[i]) return 'same';
+                list[i] = filled;
+                return 'updated';
+            }
             if (extractStoredMessageId(list[i]) && !extractStoredMessageId(html)) return 'same';
             list[i] = html;
             dropWireTwins(list, i);
@@ -1509,7 +1516,11 @@ export function mergeLists(base, incoming, incomingNewer = true) {
     for (const html of base || []) {
         if (typeof html !== 'string') continue;
         const identity = messageIdentity(html);
-        if (identity && index.has(identity)) continue;
+        if (identity && index.has(identity)) {
+            // A second receipt of a data line: the one kept takes the sender's look if only this one has it
+            out[index.get(identity)] = withWireLookFrom(out[index.get(identity)], html);
+            continue;
+        }
         if (identity) index.set(identity, out.length);
         const id = extractStoredMessageId(html);
         const byForm = isWireLine(html) ? idIndex.wire : idIndex.markup;
@@ -1519,6 +1530,8 @@ export function mergeLists(base, incoming, incomingNewer = true) {
 
     const before = new Map();
     const added = new Set();
+    /** Later receipts of a data line only `incoming` holds, by identity: the look they carry is filled in below */
+    const laterCopies = new Map();
     let waiting = [];
     let anchored = false;
     for (const html of incoming || []) {
@@ -1539,19 +1552,28 @@ export function mergeLists(base, incoming, incomingNewer = true) {
             continue;
         }
         if (identity) {
-            if (added.has(identity)) continue;
+            if (added.has(identity)) {
+                if (isWireLine(html)) laterCopies.set(identity, [...(laterCopies.get(identity) || []), html]);
+                continue;
+            }
             added.add(identity);
         }
         waiting.push(html);
     }
 
-    const merged = [];
+    let merged = [];
     if (!anchored && !incomingNewer) merged.push(...waiting);
     out.forEach((html, i) => {
         if (before.has(i)) merged.push(...before.get(i));
         merged.push(html);
     });
     if (anchored || incomingNewer) merged.push(...waiting);
+    if (laterCopies.size) {
+        merged = merged.map((html) => {
+            const copies = isWireLine(html) ? laterCopies.get(messageIdentity(html)) : null;
+            return copies ? copies.reduce(withWireLookFrom, html) : html;
+        });
+    }
     // Anchors keep each side's order, not the two sides' order against each other: a line only one side holds
     // lands after every line the base holds before the next anchor, newer or not. The stamps settle that.
     return settleForms(orderByStamp(merged));
@@ -1590,7 +1612,8 @@ function preferredForm(held, incoming) {
     if (isWireLine(incoming) && !isWireLine(held)) return withMessageId(held, extractStoredMessageId(incoming));
     if (isWireLine(held) && !isWireLine(incoming)) return withMessageId(incoming, extractStoredMessageId(held));
     if (extractStoredMessageId(held) && !extractStoredMessageId(incoming)) return held;
-    return incoming;
+    // Two data lines of one message: the incoming one, with the sender's look the held one carries if it lacks it
+    return withWireLookFrom(incoming, held);
 }
 
 /** Message ids a shared record remembers as deleted, newest last. */

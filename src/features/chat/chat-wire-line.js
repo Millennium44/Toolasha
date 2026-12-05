@@ -284,6 +284,29 @@ export function wireLineFrom(entry) {
 }
 
 /**
+ * One message's data line, with the sender's look (chat icons, name color) the other copy of it carries and this
+ * one lacks. Two receipts of a message fold into one line, and the copy kept may be one recorded without them (a
+ * 3.95 build, a backlog that left them out); the line it folds with may have them. Nothing this copy carries is
+ * changed, so folding the result with either copy again gives the result back.
+ * @param {string} kept - The data line a merge keeps
+ * @param {string} other - The other copy
+ * @returns {string} `kept`, or a fresh line with the missing look fields filled in
+ */
+export function withWireLookFrom(kept, other) {
+    if (kept === other) return kept;
+    const entry = wireEntryOf(kept);
+    const from = wireEntryOf(other);
+    if (!entry || !from || entry.id !== from.id) return kept;
+    let filled = null;
+    for (const [field] of LOOK_FIELDS) {
+        if (entry[field] || !from[field]) continue;
+        filled = filled || { ...entry };
+        filled[field] = from[field];
+    }
+    return filled ? (wireLineFrom(filled) ?? kept) : kept;
+}
+
+/**
  * Whether a stored string is a data line rather than rendered markup.
  * @param {*} line
  * @returns {boolean}
