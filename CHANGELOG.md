@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth EXP per room matches the game on the test server
+
+Skilling rooms now multiply your Action Experience gear on top of Wisdom, as the test server does, instead of adding it in. EXP / Room was up to about 8% low on skills with a lot of Action Experience, such as alchemy.
+
+### Combat Sim Stop no longer brings back a table for a replaced player
+
+Stopping an Upgrade run after a one-slot import replaced the player a held table was measured for now leaves that table cleared, instead of putting the old player's results back.
+
+### Queue menu, Pinned page and combat panel follow a new all-zones run
+
+After a Sim All Zones pass saves, the queue edit menu, the Pinned Actions page and the combat panel show the new figures without a reload. Enhance profit columns and the sell depth cap also draw at once when switched on with an order book already open.
+
+### Chat history keeps sender icons and name colors
+
+When two copies of the same chat line merge, the kept line now takes any icon or name color only the other copy had, so restored lines no longer lose them.
+
 ### Deleted enhancing sessions stay deleted through a sync pull
 
 A session deleted in one tab while another tab was pulling from sync could come back once. The pull now keeps a delete made while it runs unless it is also bringing that session's list down from sync, and a session you restore is still never deleted again.
