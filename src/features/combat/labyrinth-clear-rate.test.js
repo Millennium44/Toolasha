@@ -1942,6 +1942,29 @@ describe('planning against the supplies actually held', () => {
             expect(labyrinthClearRate._shroudStepPlan).toMatchObject({ route: [3], exit: null });
         });
 
+        test('between two equal routes the one with the quicker expected clear time is drawn', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 9)];
+            buildGrid(2);
+            const room = (recommendedLevel) => ({
+                roomType: '/labyrinth_room_types/skilling',
+                skillHrid: '/skills/woodcutting',
+                recommendedLevel,
+            });
+            labyrinthClearRate.roomData = [
+                [{ isCleared: true }, room(10)],
+                [room(20), null],
+            ];
+            // The badge's seconds: the room at level 10 takes twice as long as the one at 20
+            const spy = vi
+                .spyOn(labyrinthClearRate, 'computeSkillingRoomClear')
+                .mockImplementation((skill, level) => ({ clearChance: 1, expectedSeconds: level === 10 ? 100 : 50 }));
+            onTestFinished(() => spy.mockRestore());
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([2, 3]);
+        });
+
         test('an unreadable bag plans as today, whatever it would have read', async () => {
             bag.items = null;
             const status = buildFloor();

@@ -130,7 +130,8 @@ const PATH_SHROUD_WEIGHT = 1e6;
  *
  * Pure function so the routing logic is testable without DOM or sims.
  * @param {Array<Object|null>} tiles - Flat grid, null = wall; entries carry
- *   { cleared, isEntrance, needsShroud, isTreasure, isExit, isUnknown }
+ *   { cleared, isEntrance, needsShroud, isTreasure, isExit, isUnknown, seconds? }; `seconds` is a
+ *   room's expected clear time, the last tie-break (see `timeCost`)
  * @param {number} cols - Grid width
  * @returns {Object|null} { route: Set<number>, chests: Set<number>,
  *   exitRoute: Set<number> (the rooms on the way out, before the chest branches were added),
@@ -216,6 +217,21 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         return score;
     };
 
+    // Clear-time tie-break, the last key: among routes equal on shrouds, chests, torches and the
+    // reveal tie-break, the one whose fights take less expected time. Scaled so a whole route's time
+    // stays below half of one reveal step, so it only ever decides between exact ties. A room with
+    // no time yet (not simmed, unrevealed, unjudged) counts as the slowest timed room on the floor,
+    // never as fast; a floor with no times at all adds nothing, which is today's order. Rooms that
+    // involve no fight (shrouded, treasure, the exit) count nothing.
+    const knownSeconds = tiles.map((t) => (t && Number.isFinite(t.seconds) && t.seconds >= 0 ? t.seconds : null));
+    const slowest = Math.max(0, ...knownSeconds.filter((v) => v !== null));
+    const timeEpsilon = slowest > 0 ? revealEpsilon / (2 * (slowest * tiles.length + 1)) : 0;
+    const timeCost = (idx) => {
+        const t = tiles[idx];
+        if (!timeEpsilon || !t || t.isTreasure || t.isExit) return 0;
+        return timeEpsilon * (knownSeconds[idx] ?? slowest);
+    };
+
     // Entering a tile costs shrouds*W + 1 torch when uncleared, less the reveal
     // tie-break bonus; cleared tiles, the entrance, and tiles already on the
     // route are free. Walls are impassable.
@@ -232,7 +248,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         if (!t) return null;
         if (t.cleared || t.isEntrance || routeSet.has(idx)) return 0;
         const shroud = t.needsShroud && !bestCase?.has(idx);
-        return (shroud ? PATH_SHROUD_WEIGHT : 0) + 1 - revealEpsilon * revealScore(idx);
+        return shroud
+            ? PATH_SHROUD_WEIGHT + 1 - revealEpsilon * revealScore(idx)
+            : 1 - revealEpsilon * revealScore(idx) + timeCost(idx);
     };
 
     const dijkstra = (sourceIndices, routeSet, bestCase) => {
@@ -345,7 +363,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                         sv = su + 1;
                         if (sv > maxShrouds) continue;
                     } else {
-                        cost = 1 - revealEpsilon * revealScore(v);
+                        cost = 1 - revealEpsilon * revealScore(v) + timeCost(v);
                         torch = 1;
                     }
                 }

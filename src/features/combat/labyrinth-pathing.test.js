@@ -321,6 +321,53 @@ describe('computeLabyrinthPath', () => {
         expect(floors).toBeGreaterThan(1000);
     });
 
+    describe('expected clear time breaks exact ties', () => {
+        /** S . / . F with a time on each middle room: two equal two-torch routes */
+        const square = (first, second) => {
+            const { tiles, cols } = grid(['S.', '.F']);
+            if (first !== null) tiles[1].seconds = first;
+            if (second !== null) tiles[2].seconds = second;
+            return { tiles, cols };
+        };
+        const sorted = (set) => [...set].sort((a, b) => a - b);
+
+        test('with no times the tie goes as it always has', () => {
+            const { tiles, cols } = square(null, null);
+            expect(sorted(computeLabyrinthPath(tiles, cols).route)).toEqual([1, 3]);
+        });
+
+        test('the faster of two otherwise equal routes is taken', () => {
+            const { tiles, cols } = square(100, 50);
+            expect(sorted(computeLabyrinthPath(tiles, cols).route)).toEqual([2, 3]);
+        });
+
+        test('a room with no time yet never looks fast', () => {
+            // The untimed room counts as the slowest timed one, so the tie stands as today
+            const { tiles, cols } = square(100, null);
+            expect(sorted(computeLabyrinthPath(tiles, cols).route)).toEqual([1, 3]);
+            const other = square(null, 100);
+            expect(sorted(computeLabyrinthPath(other.tiles, other.cols).route)).toEqual([1, 3]);
+        });
+
+        test('never trades a torch for speed', () => {
+            // The way through 1, 2 is slow; the six-room way round is quick. Torches win.
+            const { tiles, cols } = grid(['S.F', '.#.', '...']);
+            tiles[1].seconds = 5000;
+            for (const idx of [3, 6, 7, 8, 5]) tiles[idx].seconds = 1;
+            expect(sorted(computeLabyrinthPath(tiles, cols).route)).toEqual([1, 2]);
+        });
+
+        test('never trades a shroud or a chest for speed', () => {
+            // A slow room beside a fast unclearable one, and a slow chest branch: both kept
+            const { tiles, cols } = grid(['S.F', 'X.T']);
+            tiles[1].seconds = 5000;
+            tiles[4].seconds = 5000;
+            const path = computeLabyrinthPath(tiles, cols);
+            expect(path.shrouds).toBe(0);
+            expect(sorted(path.chests)).toEqual([5]);
+        });
+    });
+
     describe('planning within the torches and shrouds held', () => {
         const held = (torch, shroud) => ({ torch, shroud, beacon: 0, known: true });
         const sorted = (set) => [...set].sort((a, b) => a - b);

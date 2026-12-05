@@ -5792,11 +5792,13 @@ class LabyrinthClearRate {
      * @param {Object} options
      * @param {number} options.threshold - Clear chance below which a room costs a shroud
      * @param {string} options.unknownMode - 'clearable' | 'shroud' | 'avoid'
+     * @param {Function} [options.secondsOf] - (room, roomLevel) => expected clear seconds, or null when
+     *   there is none yet; the route's last tie-break
      * @param {Function} options.chanceOf - (room, roomLevel) => clear chance, or
      *   null when the room has not been judged
      * @returns {{tiles: Array<Object|null>, unjudged: Array<Object>}}
      */
-    buildPathTiles(flat, { threshold, unknownMode, chanceOf }) {
+    buildPathTiles(flat, { threshold, unknownMode, chanceOf, secondsOf = null }) {
         const tiles = new Array(flat.length).fill(null);
         const unjudged = [];
 
@@ -5826,6 +5828,8 @@ class LabyrinthClearRate {
                 continue;
             }
             tile.clearChance = chance;
+            const seconds = secondsOf?.(room, roomLevel);
+            if (Number.isFinite(seconds) && seconds >= 0) tile.seconds = seconds;
             tile.needsShroud = chance < threshold;
         }
 
@@ -5919,6 +5923,14 @@ class LabyrinthClearRate {
             // Treasure rooms, the exit and the entrance are freely enterable
             // and are never asked about.
             const chances = new Map();
+            // The expected clear time beside each chance, keyed the same way: the tile badge's seconds,
+            // which only break ties between otherwise equal routes. A room without one is left unset.
+            const seconds = new Map();
+            const timeOf = (result) => result?.expectedSeconds ?? result?.avgFightSeconds;
+            const secondsOf = (room, roomLevel) => {
+                const kind = room.skillHrid || room.monsterHrid;
+                return seconds.get(`${kind}:${roomLevel}`) ?? null;
+            };
             // The whole result, not just its chance: the floor badges are
             // brought up to date from these same objects below, so a badge and
             // the plan drawn beside it can never quote two different figures
@@ -5930,6 +5942,7 @@ class LabyrinthClearRate {
                         const result = this.computeSkillingRoomClear(room.skillHrid, roomLevel);
                         if (result) skillingResults.set(key, result);
                         chances.set(key, result ? result.clearChance : 1);
+                        seconds.set(key, timeOf(result));
                     }
                     return chances.get(key);
                 }
@@ -5969,8 +5982,10 @@ class LabyrinthClearRate {
             const pending = [];
             for (const entry of combatToSim) {
                 const hit = this.peekCombatClear(entry.monsterHrid, entry.roomLevel);
-                if (hit && !hit.failed) chances.set(entry.key, hit.clearChance);
-                else pending.push(entry);
+                if (hit && !hit.failed) {
+                    chances.set(entry.key, hit.clearChance);
+                    seconds.set(entry.key, timeOf(hit));
+                } else pending.push(entry);
             }
             for (let i = 0; i < pending.length; i++) {
                 const { monsterHrid, roomLevel, key } = pending[i];
@@ -5994,6 +6009,7 @@ class LabyrinthClearRate {
                     continue;
                 }
                 chances.set(key, result.clearChance);
+                seconds.set(key, timeOf(result));
             }
 
             // Second pass, against the board as it stands now. The sims take
@@ -6018,9 +6034,12 @@ class LabyrinthClearRate {
             // sims; a buff or level event during them leaves those figures stale,
             // and the badge sync below would overwrite a fresher auto-pass badge
             // with them and record the current inputs against it. Score them again.
-            for (const key of skillingResults.keys()) chances.delete(key);
+            for (const key of skillingResults.keys()) {
+                chances.delete(key);
+                seconds.delete(key);
+            }
             skillingResults.clear();
-            const { tiles } = this.buildPathTiles(fresh, { threshold, unknownMode, chanceOf });
+            const { tiles } = this.buildPathTiles(fresh, { threshold, unknownMode, chanceOf, secondsOf });
             this._pathThreshold = threshold;
             this.syncSkillingTileBadges(fresh, cells, cols, skillingResults);
 
