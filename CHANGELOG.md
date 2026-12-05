@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync uploads only what changed for new players
+
+"Upload only what changed" is now on for new installs and set per device. A device you have not switched keeps the layout your gist already has, so it can never move a gist to a layout an older Toolasha on your other devices cannot read. Existing players keep their current choice.
+
+### Fewer repeat sync uploads after a part repair
+
+When one device re-sent missing parts of a split gist, another device's next push no longer counted that repair as a replaced push and uploaded a second time.
+
 ### Deleted enhancing sessions stay deleted through a sync pull
 
 A session deleted in one tab while another tab was pulling from sync could come back once. The pull now keeps a delete made while it runs unless it is also bringing that session's list down from sync, and a session you restore is still never deleted again.

@@ -5999,10 +5999,9 @@ export const settingsGroups = {
                 default: true,
                 requires: 'sync_enabled',
                 help:
-                    'Upload only the parts of your sync data that changed, instead of the whole backup every time. ' +
-                    'Left untouched, sync keeps the layout your gist already has, and a new gist follows this switch. ' +
-                    'Turn it on yourself only once every device you sync runs 3.97.0 or newer: older versions cannot ' +
-                    'read it.',
+                    'Upload only the parts of your sync data that changed, instead of the whole backup each time. ' +
+                    'Set per device; left untouched, sync keeps the layout your gist already has. Turn it on only ' +
+                    'once every device you sync runs 3.97.0 or newer: older versions cannot read it.',
             },
             sync_onSwitch: {
                 id: 'sync_onSwitch',
