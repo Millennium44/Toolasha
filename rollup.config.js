@@ -191,6 +191,9 @@ const utilsExternalGlobals = new Map([
     [normalize(join(__dirname, 'src/utils/ev-worker-manager.js')), 'Toolasha.Utils.evWorkerManager'],
     [normalize(join(__dirname, 'src/utils/enhancement-worker-manager.js')), 'Toolasha.Utils.enhancementWorkerManager'],
     [normalize(join(__dirname, 'src/utils/networth-worker-manager.js')), 'Toolasha.Utils.networthWorkerManager'],
+    // The talisman orb-cost worker's page side; the Talismans ranking runs in actions (Skilling Optimizer) and sim
+    // (Combat Sim), and each copy would carry the whole bundled solver as its worker source
+    [normalize(join(__dirname, 'src/utils/talisman-orb-worker.js')), 'Toolasha.Utils.talismanOrbWorker'],
     [normalize(join(__dirname, 'src/utils/panel-z-index.js')), 'Toolasha.Utils.panelZIndex'],
     [normalize(join(__dirname, 'src/utils/game-lookups.js')), 'Toolasha.Utils.gameLookups'],
     // One reverse index of outputItem → actions, cached on the action map's

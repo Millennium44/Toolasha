@@ -83,6 +83,8 @@ import * as workerPool from '../utils/worker-pool.js';
 import * as evWorkerManager from '../utils/ev-worker-manager.js';
 import * as enhancementWorkerManager from '../utils/enhancement-worker-manager.js';
 import * as networthWorkerManager from '../utils/networth-worker-manager.js';
+// The talisman orb-cost worker: its bundled solver source rides here once, not in actions and sim each
+import * as talismanOrbWorker from '../utils/talisman-orb-worker.js';
 import * as panelZIndex from '../utils/panel-z-index.js';
 // performance-monitor is deliberately absent: the initialized copy lives in the
 // core bundle (which loads first) and is shared as Toolasha.Core.performanceMonitor.
@@ -310,6 +312,7 @@ toolashaRoot.Utils = {
     evWorkerManager,
     enhancementWorkerManager,
     networthWorkerManager,
+    talismanOrbWorker,
     panelZIndex,
     gameLook,
     gameLookups,

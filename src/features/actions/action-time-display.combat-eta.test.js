@@ -28,6 +28,8 @@ const game = vi.hoisted(() => ({
     simUI: null,
     characterId: 'char1',
     valueMode: 'profit',
+    /** event -> handlers the module registered on the data manager */
+    listeners: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -45,7 +47,13 @@ vi.mock('../../core/data-manager.js', () => ({
         get characterData() {
             return { characterLoadoutMap: game.loadoutMap };
         },
-        on: () => () => {},
+        on: (event, handler) => {
+            (game.listeners[event] ||= []).push(handler);
+            return () => {};
+        },
+        off: (event, handler) => {
+            game.listeners[event] = (game.listeners[event] || []).filter((candidate) => candidate !== handler);
+        },
     },
 }));
 
@@ -83,8 +91,13 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 
 const { default: actionTimeDisplay, estimateCombatQueueRow } = await import('./action-time-display.js');
-const { loadoutSignature, ALL_ZONES_SNAPSHOT_KEY, ALL_ZONES_SNAPSHOT_STORE, ZONE_SIM_RATES_KEY } =
-    await import('../../utils/all-zones-snapshot.js');
+const {
+    loadoutSignature,
+    ALL_ZONES_SNAPSHOT_KEY,
+    ALL_ZONES_SNAPSHOT_SAVED_EVENT,
+    ALL_ZONES_SNAPSHOT_STORE,
+    ZONE_SIM_RATES_KEY,
+} = await import('../../utils/all-zones-snapshot.js');
 const { characterKey } = await import('../../utils/character-key.js');
 
 // Local time, so the completion clocks read the same in every timezone
@@ -836,5 +849,42 @@ describe('a live-safe sync pull replacing the stored snapshot', () => {
         game.snapshot = snapshot({ rate: 900 });
         await actionTimeDisplay._onSyncPullApplied({ [ALL_ZONES_SNAPSHOT_STORE]: ['somethingElse'] });
         expect(actionTimeDisplay.getCombatSnapshot().zones[0].encountersPerHour).toBe(500);
+    });
+});
+
+describe('the combat sim storing a new all-zones run', () => {
+    const announceSaved = () => (game.listeners[ALL_ZONES_SNAPSHOT_SAVED_EVENT] || []).slice().forEach((cb) => cb());
+
+    beforeEach(async () => {
+        game.listeners = {};
+        game.snapshot = snapshot({ rate: 500 });
+        game.rates = {};
+        await actionTimeDisplay.refreshCombatSnapshot();
+        actionTimeDisplay._listenForSnapshotSaves();
+    });
+
+    afterEach(() => {
+        actionTimeDisplay.cleanupRegistry.cleanupAll();
+        actionTimeDisplay._combatSnapshotCache = null;
+        game.listeners = {};
+    });
+
+    test('re-reads the snapshot at once and redraws the open edit menu', async () => {
+        const redraw = vi.spyOn(actionTimeDisplay, 'redrawQueueMenu').mockImplementation(() => {});
+        expect(actionTimeDisplay.getCombatSnapshot().zones[0].encountersPerHour).toBe(500);
+
+        // A newer run, as a finished sweep stores it
+        game.snapshot = snapshot({ rate: 900, ageMs: HOUR });
+        announceSaved();
+        await vi.waitFor(() => expect(actionTimeDisplay.getCombatSnapshot().zones[0].encountersPerHour).toBe(900));
+        expect(redraw).toHaveBeenCalled();
+        redraw.mockRestore();
+    });
+
+    test('is listening once, and stops listening when the page is torn down', () => {
+        actionTimeDisplay._listenForSnapshotSaves();
+        expect(game.listeners[ALL_ZONES_SNAPSHOT_SAVED_EVENT]).toHaveLength(1);
+        actionTimeDisplay.cleanupRegistry.cleanupAll();
+        expect(game.listeners[ALL_ZONES_SNAPSHOT_SAVED_EVENT]).toHaveLength(0);
     });
 });

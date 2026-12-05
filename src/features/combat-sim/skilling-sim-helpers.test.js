@@ -438,7 +438,8 @@ describe('the kit talismans reach the room like the labyrinth loadout reader sum
         expect(byType(without)['/buff_types/action_speed'].flatBoost).toBeCloseTo(0.2, 10);
     });
 
-    test('experience (Skilling Experience and the skill own line) reaches the forecast as a wisdom buff', () => {
+    test('on the test server the skill own line is its own Action Experience buff, Skilling Experience stays wisdom', () => {
+        server.test = true;
         const buffs = byType(
             buildEquipmentBuffsForSkill(kit, '/action_types/woodcutting', ITEMS, {
                 skillingExperience: 0.0126,
@@ -446,7 +447,22 @@ describe('the kit talismans reach the room like the labyrinth loadout reader sum
                 milkingExperience: 0.5,
             })
         );
+        expect(buffs['/buff_types/wisdom'].flatBoost).toBeCloseTo(0.0126, 10);
+        expect(buffs['/buff_types/action_experience'].ratioBoost).toBeCloseTo(0.03, 10);
+    });
+
+    test('experience (Skilling Experience and the skill own line) is one additive wisdom buff on live', () => {
+        server.test = false;
+        const buffs = byType(
+            buildEquipmentBuffsForSkill(kit, '/action_types/woodcutting', ITEMS, {
+                skillingExperience: 0.0126,
+                woodcuttingExperience: 0.03,
+                milkingExperience: 0.5,
+            })
+        );
+        server.test = true;
         expect(buffs['/buff_types/wisdom'].flatBoost).toBeCloseTo(0.0426, 10);
+        expect(buffs['/buff_types/action_experience']).toBeUndefined();
         expect(byType(buildEquipmentBuffsForSkill(kit, '/action_types/woodcutting', ITEMS))['/buff_types/wisdom']).toBe(
             undefined
         );

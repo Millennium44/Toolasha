@@ -10,6 +10,8 @@ const world = vi.hoisted(() => ({
     stamp: 'ask|ask|||buy||0',
     experienceBonus: 0,
     stored: undefined,
+    /** What the data manager kept of the latest order-book push; null before any */
+    lastBooks: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -29,6 +31,7 @@ vi.mock('../../core/data-manager.js', () => ({
         off: vi.fn(),
         getItemDetails: (hrid) => world.itemDetails[hrid] || null,
         getCurrentCharacterId: () => 'char-1',
+        getLastOrderBooks: () => world.lastBooks,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
@@ -190,6 +193,7 @@ beforeEach(() => {
     world.stamp = 'ask|ask|||buy||0';
     world.experienceBonus = 0;
     world.stored = undefined;
+    world.lastBooks = null;
     column.bench = 'yours';
     world.routes = routesFixture();
     storage.set.mockClear();
@@ -457,6 +461,40 @@ describe('the order-book column', () => {
         const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '');
         expect(headers.indexOf('Profit/h')).toBeLessThan(headers.indexOf('~Age'));
         expect(headers.at(-1)).toBe('~Age');
+    });
+});
+
+describe('switched on with an order book already open', () => {
+    const lastPush = (itemHrid = '/items/iron_sword') => {
+        const orderBooks = [];
+        orderBooks[5] = { asks: [{ price: 25_000_000, quantity: 1, listingId: 1 }], bids: [] };
+        return { marketItemOrderBooks: { itemHrid, orderBooks } };
+    };
+
+    test('the open book gets its column from the data manager, with no new push', () => {
+        column.disable();
+        const { sellTable } = buildMarket({ askRows: 1 });
+        world.lastBooks = lastPush();
+        column.initialize();
+        vi.advanceTimersByTime(100);
+        expect(sellTable.querySelectorAll('.mwi-enh-profit-cell')).toHaveLength(1);
+    });
+
+    test('with no push ever seen, nothing is drawn', () => {
+        column.disable();
+        const { sellTable } = buildMarket({ askRows: 1 });
+        column.initialize();
+        vi.advanceTimersByTime(100);
+        expect(sellTable.querySelectorAll('.mwi-enh-profit-cell')).toHaveLength(0);
+    });
+
+    test('a book kept for another item draws nothing on this one', () => {
+        column.disable();
+        const { sellTable } = buildMarket({ askRows: 1 });
+        world.lastBooks = lastPush('/items/other');
+        column.initialize();
+        vi.advanceTimersByTime(100);
+        expect(sellTable.querySelectorAll('.mwi-enh-profit-cell')).toHaveLength(0);
     });
 });
 

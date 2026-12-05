@@ -14,7 +14,9 @@
  * every weight-1 line looks the same to the solver, and so does every special line. Solves are cached on that
  * shape and handed to a target with other hrids by renaming the wanted slots, so a whole ranking needs a handful.
  *
- * Solves run in time slices (`solveSteps`), yield to the page between slices, and stop on the abort signal.
+ * Solves run in a Web Worker when the caller hands one in (`remote`, see talisman-orb-worker.js), so a Budget set's
+ * solves cost the page nothing; without one (or once it fails) they run here in time slices (`solveSteps`), yield to
+ * the page between slices, and stop on the abort signal. Both paths price a solution through `costFromSolution`.
  */
 
 import { MEASURED_ODDS, buildProblem, advise, gradeOdds, isFocusable, solveSteps } from './talisman-reroll-solver.js';
@@ -103,7 +105,7 @@ export function solveShape(n, targets, modifierDetailMap) {
  * @param {Array<{hrid: string, minGrade: number}>} sorted - The target in shape order
  * @returns {Object}
  */
-function renamed(solution, sorted) {
+export function renamed(solution, sorted) {
     const wanted = solution.problem.wanted.map((w, i) => ({ ...w, hrid: sorted[i].hrid }));
     return { ...solution, problem: { ...solution.problem, wanted } };
 }
@@ -168,6 +170,44 @@ export function freshTalismanCost(solution) {
 }
 
 /**
+ * The solver's own limits on a solution, as plain fields (they cross the worker boundary as they are).
+ * @param {Object} solution
+ * @returns {{gradeClamped: boolean, clampGrade: number, mutationLeftOut: boolean}}
+ */
+export function solutionLimitFields(solution) {
+    return {
+        gradeClamped: Boolean(solution?.problem?.gradeClamped),
+        clampGrade: Number(solution?.problem?.G) || 0,
+        mutationLeftOut: solution?.mutationUsed === false,
+    };
+}
+
+/**
+ * What a solved shape costs one request: from a fresh talisman, or from an owned talisman's lines. The one pricing
+ * step both the in-page path and the worker run, so they cannot disagree.
+ * @param {'fresh'|'owned'} op
+ * @param {Object} solution - Already renamed to the request's hrids
+ * @param {Object} [request]
+ * @param {Object} [request.talisman] - The owned talisman (`owned` only)
+ * @param {Array<{hrid: string, minGrade: number}>} [request.targets]
+ * @returns {{value: number, counts: Object<string, number>, status?: string, limitFields: Object}|null} Null when
+ *   the owned talisman's advice has no finite value
+ */
+export function costFromSolution(op, solution, { talisman, targets } = {}) {
+    const limitFields = solutionLimitFields(solution);
+    if (op === 'owned') {
+        const advice = advise(solution, talisman, targets);
+        if (!Number.isFinite(advice?.value)) return null;
+        return { value: advice.value, counts: advice.counts || {}, status: advice.status, limitFields };
+    }
+    const { value, counts } = freshTalismanCost(solution);
+    return { value, counts, limitFields };
+}
+
+/** Marks a shape whose solution the worker holds (the page keeps no copy) */
+const HELD_REMOTELY = Symbol('heldRemotely');
+
+/**
  * Solves on one orb scale, cached by shape, sliced and cancellable.
  */
 export class OrbCostSolver {
@@ -180,8 +220,9 @@ export class OrbCostSolver {
      * @param {Function} [params.yieldNow]
      * @param {Function} [params.now]
      * @param {number} [params.maxSolves] - Most distinct solves this solver will run
+     * @param {Object|null} [params.remote] - A worker to solve in (`createOrbCostWorker`); null solves here
      */
-    constructor({ info, modifierDetailMap, scale, abortSignal, yieldNow, now, maxSolves = 40 }) {
+    constructor({ info, modifierDetailMap, scale, abortSignal, yieldNow, now, maxSolves = 40, remote = null }) {
         this.info = info;
         this.modifierDetailMap = modifierDetailMap;
         this.scale = scale;
@@ -196,6 +237,111 @@ export class OrbCostSolver {
         this.limited = false;
         /** Called as each new solve starts: `(solves, maxSolves)`, for a progress line */
         this.onSolve = null;
+        /** The worker this solver solves in, or null to solve in the page */
+        this.remote = null;
+        if (remote) this._attachRemote(remote);
+    }
+
+    /**
+     * Solve in a worker from now on. Its solutions live there; when it goes (idle, failed) the shapes it held are
+     * forgotten here too, so the next request solves again (and counts as a solve) rather than reading a gone cache.
+     * @param {Object} remote
+     * @private
+     */
+    _attachRemote(remote) {
+        this.remote = remote;
+        remote.onReset = () => this._forgetRemote();
+        remote.init?.({
+            info: this.info,
+            modifierDetailMap: this.modifierDetailMap,
+            weights: this.scale?.weights || null,
+        });
+    }
+
+    /** Forget the shapes the worker held. @private */
+    _forgetRemote() {
+        for (const [key, value] of this.cache) if (value === HELD_REMOTELY) this.cache.delete(key);
+    }
+
+    /** Stop the worker, if any; the solver goes on solving in the page */
+    dispose() {
+        const remote = this.remote;
+        this.remote = null;
+        this._forgetRemote();
+        if (remote) {
+            remote.onReset = null;
+            remote.dispose?.();
+        }
+    }
+
+    /**
+     * Whether a new shape may be solved now, counting it when it may: the stop test, the solve limit and the
+     * progress hook, as a cache miss takes them on either path.
+     * @returns {boolean}
+     * @private
+     */
+    _startSolve() {
+        if (this.stopped()) return false;
+        if (this.solves >= this.maxSolves) {
+            this.limited = true;
+            return false;
+        }
+        this.solves++;
+        this.onSolve?.(this.solves, this.maxSolves);
+        return true;
+    }
+
+    /**
+     * A request's cost: from the worker when there is one, else from a solve here.
+     * @param {'fresh'|'owned'} op
+     * @param {string} typeHrid
+     * @param {number} n
+     * @param {Array<{hrid: string, minGrade: number}>} targets
+     * @param {Object} [talisman] - The owned talisman (`owned` only)
+     * @returns {Promise<Object|null>} `costFromSolution`'s answer, or null (cancelled, limited, nothing to solve)
+     * @private
+     */
+    async _cost(op, typeHrid, n, targets, talisman) {
+        if (this.remote) {
+            const { key } = solveShape(n, targets, this.modifierDetailMap);
+            const fullKey = `${typeHrid}|${key}`;
+            const cached = this.cache.get(fullKey);
+            if (cached === null) return null;
+            const solving = cached === undefined;
+            if (solving && !this._startSolve()) return null;
+            const reply = await this.remote.request(
+                {
+                    op,
+                    typeHrid,
+                    n,
+                    targets,
+                    talisman: talisman
+                        ? {
+                              talismanTypeHrid: talisman.talismanTypeHrid,
+                              modifiers: talisman.modifiers,
+                              pendingModifiers: talisman.pendingModifiers,
+                              lockedModifierHrid: talisman.lockedModifierHrid,
+                          }
+                        : null,
+                },
+                // Read for a shape already solved too: Stop must end a request whose worker has gone quiet (every
+                // caller reads `stopped()` after each cost, so an answer lost to Stop changes nothing it shows)
+                () => this.stopped()
+            );
+            if (reply && !reply.error) {
+                if (reply.cancelled) return null;
+                this.cache.set(fullKey, reply.unsolvable ? null : HELD_REMOTELY);
+                return reply.result ?? null;
+            }
+            // The worker failed (blocked, crashed, gone): solve here from now on, this request included
+            console.warn('[TalismanOrbCosts] Orb worker failed; solving in the page:', reply?.error);
+            this.dispose();
+            // The solve below counts this request again
+            if (solving) this.solves--;
+        }
+        const solution = await this.solutionFor(typeHrid, n, targets);
+        if (!solution) return null;
+        return costFromSolution(op, solution, { talisman, targets });
     }
 
     /** @returns {boolean} */
@@ -215,13 +361,7 @@ export class OrbCostSolver {
         const { key, sorted } = solveShape(n, targets, this.modifierDetailMap);
         const fullKey = `${typeHrid}|${key}`;
         if (!this.cache.has(fullKey)) {
-            if (this.stopped()) return null;
-            if (this.solves >= this.maxSolves) {
-                this.limited = true;
-                return null;
-            }
-            this.solves++;
-            this.onSolve?.(this.solves, this.maxSolves);
+            if (!this._startSolve()) return null;
             const built = buildProblem({
                 talismanTypeHrid: typeHrid,
                 lineCount: n,
@@ -259,10 +399,19 @@ export class OrbCostSolver {
      * @returns {{limits: {gradeClamped: boolean, clampGrade: number, mutationLeftOut: boolean}, upperBound: boolean}}
      */
     limitsOf(solution) {
+        return this._limits(solutionLimitFields(solution));
+    }
+
+    /**
+     * @param {{gradeClamped: boolean, clampGrade: number, mutationLeftOut: boolean}} fields
+     * @returns {{limits: Object, upperBound: boolean}}
+     * @private
+     */
+    _limits(fields) {
         const limits = {
-            gradeClamped: Boolean(solution?.problem?.gradeClamped),
-            clampGrade: Number(solution?.problem?.G) || 0,
-            mutationLeftOut: solution?.mutationUsed === false,
+            gradeClamped: Boolean(fields?.gradeClamped),
+            clampGrade: Number(fields?.clampGrade) || 0,
+            mutationLeftOut: Boolean(fields?.mutationLeftOut),
         };
         return { limits, upperBound: limits.gradeClamped || limits.mutationLeftOut };
     }
@@ -278,11 +427,9 @@ export class OrbCostSolver {
      */
     async freshCost(typeHrid, targets) {
         const n = Number(this.info?.maxModifierCount) || 4;
-        const solution = await this.solutionFor(typeHrid, n, targets);
-        if (!solution) return null;
-        const { value, counts } = freshTalismanCost(solution);
-        if (!Number.isFinite(value)) return null;
-        return { orbs: this.inOrbs(value), counts, fresh: true, ...this.limitsOf(solution) };
+        const cost = await this._cost('fresh', typeHrid, n, targets);
+        if (!cost || !Number.isFinite(cost.value)) return null;
+        return { orbs: this.inOrbs(cost.value), counts: cost.counts, fresh: true, ...this._limits(cost.limitFields) };
     }
 
     /**
@@ -292,15 +439,13 @@ export class OrbCostSolver {
     async ownedCost(talisman, targets) {
         const n = (talisman?.modifiers || []).length;
         if (n === 0 || targets.length > n) return null;
-        const solution = await this.solutionFor(talisman.talismanTypeHrid, n, targets);
-        if (!solution) return null;
-        const advice = advise(solution, talisman, targets);
-        if (!Number.isFinite(advice?.value)) return null;
+        const cost = await this._cost('owned', talisman.talismanTypeHrid, n, targets, talisman);
+        if (!cost) return null;
         return {
-            orbs: this.inOrbs(advice.value),
-            counts: advice.counts || {},
-            status: advice.status,
-            ...this.limitsOf(solution),
+            orbs: this.inOrbs(cost.value),
+            counts: cost.counts,
+            status: cost.status,
+            ...this._limits(cost.limitFields),
         };
     }
 }

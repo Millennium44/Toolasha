@@ -705,15 +705,25 @@ describe('equipment experience reaches a labyrinth room', () => {
         for (const key of Object.keys(gear.snapshots)) delete gear.snapshots[key];
     });
 
-    test('wisdom and the skill charm come out as one wisdom buff', () => {
+    test('on the test server the skill charm is its own Action Experience buff, Wisdom keeps only the universal', () => {
         const buffs = labyrinthClearRate.getLoadoutEquipmentBuffs(3, 'milking');
-        const wisdom = buffs.find((b) => b.typeHrid === '/buff_types/wisdom');
-        // 0.1 universal + 0.05 skill-specific, additive as everywhere else
-        expect(wisdom.flatBoost).toBeCloseTo(0.15, 10);
+        expect(buffs.find((b) => b.typeHrid === '/buff_types/wisdom').flatBoost).toBeCloseTo(0.1, 10);
+        expect(buffs.find((b) => b.typeHrid === '/buff_types/action_experience').ratioBoost).toBeCloseTo(0.05, 10);
     });
 
-    test('applyBuff routes it to experienceBonus, so xpPerRoom sees it', () => {
-        const metrics = { experienceBonus: 0 };
+    test('on live the skill charm stays in the one additive wisdom buff', () => {
+        server.test = false;
+        try {
+            const buffs = labyrinthClearRate.getLoadoutEquipmentBuffs(3, 'milking');
+            expect(buffs.find((b) => b.typeHrid === '/buff_types/wisdom').flatBoost).toBeCloseTo(0.15, 10);
+            expect(buffs.some((b) => b.typeHrid === '/buff_types/action_experience')).toBe(false);
+        } finally {
+            server.test = true;
+        }
+    });
+
+    test('applyBuff routes both to the metrics, so xpPerRoom sees them', () => {
+        const metrics = { experienceBonus: 0, actionExperienceBonus: 0 };
         for (const buff of labyrinthClearRate.getLoadoutEquipmentBuffs(3, 'milking')) {
             labyrinthClearRate.applyBuff(
                 metrics,
@@ -724,7 +734,30 @@ describe('equipment experience reaches a labyrinth room', () => {
                 'milking'
             );
         }
-        expect(metrics.experienceBonus).toBeCloseTo(0.15, 10);
+        expect(metrics.experienceBonus).toBeCloseTo(0.1, 10);
+        expect(metrics.actionExperienceBonus).toBeCloseTo(0.05, 10);
+    });
+
+    // Rooms measured on the test server (issue #1247): XP = level x 50 x (1 + Wisdom) x (1 + Action Experience),
+    // Wisdom = community 0.295 + house 0.008 + labyrinth action type 0.0735, Action Experience = the loadout's
+    // `<skill>Experience` stat. The additive form read each of these 1% to 7% low.
+    test.each([
+        ['cheesesmithing', 44, 0.0516, 3184.56],
+        ['alchemy', 44, 0.34771, 4081.27],
+        ['alchemy', 37, 0.34771, 3431.977],
+        ['cooking', 33, 0.0516, 2388.42],
+        ['alchemy', 24, 0.34771, 2226.147],
+    ])('a %s room of level %i pays the measured experience', (skillId, roomLevel, actionExperience, real) => {
+        const metrics = labyrinthClearRate.getSkillingMetricsFromOverrides(skillId, `/action_types/${skillId}`, {
+            equipmentBuffs: [{ typeHrid: '/buff_types/action_experience', flatBoost: 0, ratioBoost: actionExperience }],
+            communityBuffs: [{ typeHrid: '/buff_types/wisdom', flatBoost: 0.295, ratioBoost: 0 }],
+            houseBuffs: [
+                { typeHrid: '/buff_types/wisdom', flatBoost: 0.008, ratioBoost: 0 },
+                { typeHrid: '/buff_types/wisdom', flatBoost: 0.0735, ratioBoost: 0 },
+            ],
+        });
+        const result = labyrinthClearRate.computeSkillingClearWithParams(metrics, 100, roomLevel);
+        expect(result.xpPerRoom).toBeCloseTo(real, 1);
     });
 
     test("the loadout's own talismans add to its speed, experience and gathering, and nothing else does", async () => {
@@ -736,7 +769,7 @@ describe('equipment experience reaches a labyrinth room', () => {
         });
         const buffs = labyrinthClearRate.getLoadoutEquipmentBuffs(3, 'milking');
         expect(buffs.find((b) => b.typeHrid === '/buff_types/action_speed').flatBoost).toBeCloseTo(0.2 + 0.05661, 10);
-        expect(buffs.find((b) => b.typeHrid === '/buff_types/wisdom').flatBoost).toBeCloseTo(0.15 + 0.0126, 10);
+        expect(buffs.find((b) => b.typeHrid === '/buff_types/wisdom').flatBoost).toBeCloseTo(0.1 + 0.0126, 10);
         expect(buffs.find((b) => b.typeHrid === '/buff_types/gathering').flatBoost).toBeCloseTo(0.03, 10);
     });
 

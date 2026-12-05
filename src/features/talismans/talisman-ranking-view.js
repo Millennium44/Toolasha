@@ -30,6 +30,7 @@ import { gatheringProfit, productionProfit } from '../../utils/bundle-bridge.js'
 import { fiberFor } from '../../utils/react-click.js';
 import { orbWeights } from '../../utils/talisman-orb-weights.js';
 import { OrbCostSolver, freshCores, referenceOrb } from '../../utils/talisman-orb-costs.js';
+import { createOrbCostWorker } from '../../utils/talisman-orb-worker.js';
 import { MAX_STATES, effectiveStates } from '../../utils/talisman-reroll-solver.js';
 import { parseShorthandAmount } from '../../utils/number-parser.js';
 import {
@@ -300,7 +301,8 @@ export function talismanRankingAvailableFor(typeHrid) {
 }
 
 /**
- * An orb solver for one run, on the reroll advisor's scale, or null without the game's talisman tables.
+ * An orb solver for one run, on the reroll advisor's scale, or null without the game's talisman tables. It solves
+ * in a worker where one can run (the caller lets it go with `dispose()`), else in the page.
  * @param {Function} abortSignal
  * @returns {OrbCostSolver|null}
  */
@@ -313,8 +315,12 @@ export function makeOrbSolver(abortSignal) {
         modifierDetailMap: init.talismanModifierDetailMap,
         scale,
         abortSignal,
+        // Starts no thread until the first solve
+        remote: createOrbCostWorker(),
     });
-    return solver.reference ? solver : null;
+    if (solver.reference) return solver;
+    solver.dispose?.();
+    return null;
 }
 
 /**
@@ -679,6 +685,7 @@ export class TalismanRankingSectionBase {
         this.root?.remove();
         this.root = null;
         this._result = null;
+        this._orbs?.dispose?.();
         this._orbs = null;
         this._improve = null;
         this._belt = null;
@@ -887,6 +894,8 @@ export class TalismanRankingSectionBase {
             // The cores were valued from the rows of the ranking being replaced
             this._core = null;
             this._renderCores();
+            // The last run's solver (and its worker) is let go: a ranking solves on the prices it starts with
+            this._orbs?.dispose?.();
             this._orbs = makeOrbSolver(() => this._aborted || !current());
             // Read now, with the controls the run reads before its first await: a later edit must not relabel it
             const ref = solverOrbReference(this._orbs);

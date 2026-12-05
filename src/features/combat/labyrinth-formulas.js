@@ -147,6 +147,19 @@ export function roomXpPerHour(xpPerRoom, expectedSeconds, clearChance) {
 }
 
 /**
+ * What a skilling room pays: `roomLevel x 50 x (1 + Wisdom) x (1 + Action Experience)`, the game's
+ * `calcActionExperienceMultiplier` (measured against five rooms, issue #1247). `actionExperienceBonus` is 0 on
+ * live, where the `<skill>Experience` stat is still added into Wisdom, so the second factor is 1 there.
+ *
+ * @param {number} roomLevel - The room's level
+ * @param {{experienceBonus?: number, actionExperienceBonus?: number}} metrics - Skilling metrics
+ * @returns {number} Experience for one clear
+ */
+export function skillingRoomXp(roomLevel, metrics) {
+    return roomLevel * 50 * (1 + (metrics?.experienceBonus || 0)) * (1 + (metrics?.actionExperienceBonus || 0));
+}
+
+/**
  * Room levels one floor spans. Floor 1 runs 20-40 and every floor adds 20, so
  * floor N covers 20N to 20N + 20.
  *

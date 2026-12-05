@@ -6,6 +6,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { computeTalismanBonuses } from '../../utils/talisman-bonuses.js';
+import { multipliesActionExperience } from '../../utils/action-experience.js';
 import {
     parseEquipmentSpeedBonuses,
     parseEquipmentEfficiencyBonuses,
@@ -214,7 +215,9 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
     // talisman Abundance line (triple the resources gathered) has nothing to triple here and is left out
     const talismanGathering = talisman.gatheringQuantity || 0;
     // Wisdom: the editor kit's gear experience is not part of this forecast, so only the talismans' is added
-    const talismanExperience = (talisman[`${skillId}Experience`] || 0) + (talisman.skillingExperience || 0);
+    const multiplies = multipliesActionExperience(actionTypeHrid);
+    const talismanSkillExperience = talisman[`${skillId}Experience`] || 0;
+    const talismanExperience = (multiplies ? 0 : talismanSkillExperience) + (talisman.skillingExperience || 0);
 
     const speedBonus = parseEquipmentSpeedBonuses(equipMap, actionTypeHrid, itemDetailMap) + talismanSpeed;
     if (speedBonus > 0) {
@@ -253,6 +256,11 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
 
     if (talismanExperience > 0) {
         buffs.push({ typeHrid: '/buff_types/wisdom', flatBoost: talismanExperience, ratioBoost: 0 });
+    }
+
+    // The skill's own talisman experience is its own Action Experience factor where the two multiply
+    if (multiplies && talismanSkillExperience > 0) {
+        buffs.push({ typeHrid: '/buff_types/action_experience', flatBoost: 0, ratioBoost: talismanSkillExperience });
     }
 
     return buffs;
