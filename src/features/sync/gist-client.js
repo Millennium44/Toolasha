@@ -50,6 +50,7 @@ import {
     referencedParts,
     withoutLayoutFields,
 } from './sync-layout.js';
+import { stampDevices, withoutDevices } from './sync-devices.js';
 
 /** Manifest file name; also how an existing sync gist is recognised */
 export const MANIFEST_FILE = 'toolasha-sync.json';
@@ -1560,6 +1561,9 @@ async function readFileContent(token, file, name = 'a gist file', { remember = t
  * @param {boolean} [options.followGist=false] - The writer never chose a layout: a gist already written in the
  *   other one (see {@link listedLayout}) stops the write with a `layout` GistError naming it, before anything
  *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed.
+ * @param {{id: string, build: string|null, reset?: boolean}|null} [options.device=null] - The writing device:
+ *   the manifest carries the gist's device record forward with it in (see sync-devices.js `stampDevices`).
+ *   Null (a revision put back) writes no record.
  * @returns {Promise<{id: string, updatedAt: string, etag: string|null, files: Record<string, number>|null,
  *   syncSeq: number|undefined, version: string|null, basedOn: string|null, intervening: Array<string>,
  *   interveningTruncated: boolean}>} The
@@ -1582,6 +1586,7 @@ export async function writeSyncGist(
         confirmServer = null,
         markerServer: restoredServer = null,
         followGist = false,
+        device = null,
     } = {}
 ) {
     let listing = known && gistId && known.gistId === gistId && known.etag && known.files ? known : null;
@@ -1774,19 +1779,26 @@ export async function writeSyncGist(
         // came before this write, and a device whose own push was replaced
         // can tell from it that the replacement never saw that push.
         const basedOn = gistId && listing?.version ? listing.version : null;
+        // Which builds write this gist (see sync-devices.js): the base manifest's record carried forward with this
+        // device in it, or a new one when the base has none or went unread. A write that names no device (putting
+        // a revision back) carries none, so the next stamping write starts the record again
+        const deviceFields = device ? stampDevices(listing?.manifest ?? null, device) : null;
         let writtenManifest;
         if (splitWrite) {
             writtenManifest = {
-                ...withoutLayoutFields(manifest),
+                ...withoutDevices(withoutLayoutFields(manifest)),
                 syncSeq,
                 ...(basedOn ? { basedOn } : {}),
                 ...splitWrite.fields,
+                ...deviceFields,
             };
         } else {
-            writtenManifest =
-                syncSeq === manifest?.syncSeq && !basedOn
-                    ? manifest
-                    : { ...manifest, syncSeq, ...(basedOn ? { basedOn } : {}) };
+            writtenManifest = {
+                ...withoutDevices(manifest),
+                syncSeq,
+                ...(basedOn ? { basedOn } : {}),
+                ...deviceFields,
+            };
         }
         const sentFiles = splitWrite ? splitWrite.send : files;
 
@@ -1803,7 +1815,7 @@ export async function writeSyncGist(
             (!bothMarkers || bothMarkersConfirmed);
         // A split write's body depends on the listing in more ways than its orphans (which parts it sends and
         // which it leaves in place), so it is built again on every attempt rather than replayed from the last
-        const orphanKey = `${orphans.join('\n')}|${syncSeq}|${basedOn}|${dropsOtherMarker}`;
+        const orphanKey = `${orphans.join('\n')}|${syncSeq}|${basedOn}|${dropsOtherMarker}|${JSON.stringify(deviceFields)}`;
         if (splitWrite || serialized?.orphanKey !== orphanKey) {
             const withOrphans = {
                 [MANIFEST_FILE]: { content: JSON.stringify(writtenManifest, null, 2) },
@@ -1925,6 +1937,10 @@ export async function writeSyncGist(
                     if (!ownVersion) unproven = true;
                 }
                 if (ownVersion) rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
+            } else if (ownVersion) {
+                // A chunk write's own manifest too, as a read of it would be: a later write listed against this
+                // version by a 304 then knows the device record it carries forward
+                rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
             }
             // Not awaited: the caller records the write next, and nothing should widen that gap
             rawCacheForTests.lastSeed = seedRawCacheFromWrite(

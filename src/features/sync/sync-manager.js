@@ -73,6 +73,7 @@ import {
 } from './sync-crypto.js';
 import { createSplitSource, createVerbatimSplitSource, unpackSplit } from './sync-split.js';
 import { isSplitManifest, withoutLayoutFields } from './sync-layout.js';
+import { scriptVersion } from '../../utils/script-version.js';
 import {
     buildPayloadJSON,
     applyPayload,
@@ -256,6 +257,13 @@ const KEY_CHUNK_COUNT = 'toolasha_sync_chunkCount';
  * it false, so the next one downloads and tries again.
  */
 const KEY_GIST_VERSION = 'toolasha_sync_gistVersion';
+
+/**
+ * This device's id in the gist manifest's device record (see sync-devices.js): random, made at the first
+ * write that needs it, and never synced (`toolasha_sync_` stays on the device). Kept across an unlink: it names
+ * the device, not the gist.
+ */
+const KEY_DEVICE_ID = 'toolasha_sync_deviceId';
 
 /**
  * How often auto-sync considers pushing.
@@ -817,6 +825,9 @@ class SyncManager {
         // The first guess packed here, before the last ownership checks, as it always was
         const firstPacking = await this._packForWrite(payload, layout.split);
         let chunks = firstPacking.chunks;
+        // This device in the manifest's record of builds. A rewrite after replacing other devices' pushes starts
+        // the record again: the base it carries forward (this device's own write) never saw the replaced writers
+        const device = await this._deviceStamp(Boolean(merged?.raceRound));
         const previousChunks = Number(await readBookkeeping(KEY_CHUNK_COUNT, 0)) || 0;
 
         const exportedAt = new Date().toISOString();
@@ -900,6 +911,7 @@ class SyncManager {
                     chunks = packed.chunks;
                     return writeSyncGist(token, gistId, manifest, chunks, previousChunks, usableKnown, {
                         followGist,
+                        device,
                         unattended,
                         // Someone pressed Push on a device with no passphrase, over a gist
                         // that is encrypted. That may be meant, but it removes the
@@ -1493,6 +1505,30 @@ class SyncManager {
             console.warn('[Sync] Could not read whether the split layout was chosen; following the gist:', error);
         }
         return { split: on, follows: !chosen };
+    }
+
+    /**
+     * This device in the gist manifest's device record (see sync-devices.js): its id, made and kept the first
+     * time, and the running build. Null when the id cannot be read or kept, and the write then carries no
+     * record; the stamp never stops a push.
+     * @param {boolean} [reset=false] - Start the record again (this write replaces another device's push)
+     * @returns {Promise<{id: string, build: string|null, reset?: boolean}|null>} The writer, or null
+     * @private
+     */
+    async _deviceStamp(reset = false) {
+        try {
+            let id = await readBookkeeping(KEY_DEVICE_ID, null);
+            if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) {
+                const bytes = globalThis.crypto?.getRandomValues?.(new Uint8Array(16));
+                if (!bytes) return null;
+                id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+                if (!(await rememberLocal({ [KEY_DEVICE_ID]: id }))) return null;
+            }
+            return { id, build: scriptVersion(), ...(reset ? { reset: true } : {}) };
+        } catch (error) {
+            console.warn('[Sync] Could not read this device’s sync id; the push carries no device record:', error);
+            return null;
+        }
     }
 
     /**

@@ -102,12 +102,14 @@ function gistBody(files, history) {
     const out = {};
     for (const name of [...files.keys()].sort()) {
         const file = files.get(name);
+        // A small gist's answer carries its manifest (`inlineManifest`); a large one's leaves it out
+        const inline = Boolean(gist?.inlineManifest) && name === MANIFEST_FILE;
         out[name] = {
             filename: name,
             size: new TextEncoder().encode(file.content).length,
             // A large gist's answer: every file left out, read by its pinned raw URL
-            truncated: true,
-            content: '',
+            truncated: !inline,
+            content: inline ? file.content : '',
             raw_url: `${RAW_HOST}/${file.sha}/${name}`,
         };
     }
@@ -732,5 +734,149 @@ describe('a device that never chose a layout follows the gist', () => {
         expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
         expect(holdsParts()).toBe(false);
         expect(await headPayload()).toContain('"from_mine"');
+    });
+
+    /**
+     * The manifest's record of which builds write the gist. Worst failure: the record lists only new builds
+     * while an older one still writes. Mild: the record starts again and its answer waits a window longer.
+     */
+    describe('the device record in the manifest', () => {
+        const stamp = (id, build) => ({ id, build });
+        const build = (version) => vi.stubGlobal('GM_info', { script: { version } });
+
+        /** What a build from before 3.97 accepts as a manifest (v3.96.0 gist-client.js:937) */
+        const olderBuildReads = (manifest) => !(manifest?.toolashaSync !== 1 || !(Number(manifest?.chunks) >= 1));
+
+        test('three devices, mixed builds: carried by chunk and split writes, dropped by an older build', async () => {
+            // Small gist: its listing carries the manifest, so each write sees the record it carries forward
+            gist.inlineManifest = true;
+            const { serverKind } = await import('./sync-server.js');
+            const sealed = async (text) => {
+                const packed = await encryptBytes(await gzipText(text), 'mine');
+                const { ciphertext, ...envelope } = packed;
+                const chunks = chunkPayload(ciphertext);
+                return {
+                    chunks,
+                    manifest: manifestFor(text, {
+                        server: serverKind(),
+                        chunks: chunks.length,
+                        compressed: 'gzip',
+                        encrypted: { v: 1, ...envelope },
+                    }),
+                };
+            };
+
+            // Device a (3.98.0) writes chunks into a new gist: the record starts with it
+            const first = await sealed(textOf('a'));
+            await writeSyncGist('tok', GIST, first.manifest, first.chunks, 0, null, { device: stamp('a', '3.98.0') });
+            const since = headManifest().devicesSince;
+            expect(Object.keys(headManifest().devices)).toEqual(['a']);
+            expect(olderBuildReads(headManifest())).toBe(true);
+
+            // Device b (3.99.0) writes split: a is carried, b added, the start kept
+            const text = textOf('b');
+            await writeSyncGist(
+                'tok',
+                GIST,
+                manifestFor(text, { server: serverKind() }),
+                createSplitSource(text, { passphrase: 'mine' }),
+                0,
+                null,
+                { device: stamp('b', '3.99.0') }
+            );
+            expect(headManifest().layout).toBe(2);
+            expect(headManifest().devicesSince).toBe(since);
+            expect(headManifest().devices).toMatchObject({ a: { build: '3.98.0' }, b: { build: '3.99.0' } });
+
+            // An older build writes its manifest from scratch: no record at all, which reads as unknown
+            const older = await sealed(textOf('older'));
+            await writeSyncGist('tok', GIST, older.manifest, older.chunks, 0, null);
+            expect(headManifest().devices).toBeUndefined();
+            expect(headManifest().devicesSince).toBeUndefined();
+            const { allDevicesAtLeast } = await import('./sync-devices.js');
+            expect(allDevicesAtLeast(headManifest(), '3.97.0', { now: Date.now() + 365 * 86_400_000 })).toBe(false);
+
+            // Device c (3.98.0) writes next: a new record, c alone, starting now; a and b come back as they write
+            const third = await sealed(textOf('c'));
+            await writeSyncGist('tok', GIST, third.manifest, third.chunks, 0, null, { device: stamp('c', '3.98.0') });
+            expect(Object.keys(headManifest().devices)).toEqual(['c']);
+            expect(Date.parse(headManifest().devicesSince)).toBeGreaterThanOrEqual(Date.parse(since));
+            expect(olderBuildReads(headManifest())).toBe(true);
+            // And an older build's reader still reads the stamped chunk gist
+            expect((await readSyncGist('tok', GIST)).manifest.devices.c.build).toBe('3.98.0');
+        });
+
+        test('a manifest that went unread starts a new record rather than one that forgets devices quietly', async () => {
+            // A large gist's answer leaves the manifest out, and a chunk gist's is not read separately
+            const first = textOf('a');
+            const chunks = chunkPayload(first);
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('a', '3.98.0'),
+            });
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('b', '3.98.0'),
+            });
+            expect(Object.keys(headManifest().devices)).toEqual(['b']);
+        });
+
+        test('through the manager: this device gets a lasting id, and its next push keeps the record', async () => {
+            build('3.98.0');
+            joinedAt(await olderBuildPush(textOf('older build')), true);
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            const id = device.records.get('toolasha_sync_deviceId');
+            expect(id).toMatch(/^[0-9a-f]{32}$/);
+            const record = headManifest();
+            expect(record.devices).toEqual({ [id]: { build: '3.98.0', seenAt: expect.any(String) } });
+
+            // The next push lists the gist against this device's own write (a head check): the record is carried
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().hash).toBe(contentHash(textOf('mine again')));
+            expect(headManifest().devicesSince).toBe(record.devicesSince);
+            expect(device.records.get('toolasha_sync_deviceId')).toBe(id);
+        });
+
+        test('an older build that pushes between the listing and the write: the rewrite starts the record again', async () => {
+            build('3.98.0');
+            gist.inlineManifest = true;
+            const { serverKind } = await import('./sync-server.js');
+            // A device that chose split, stamped long ago
+            const text = textOf('chose split');
+            const base = manifestFor(text, { server: serverKind() });
+            await writeSyncGist('tok', GIST, base, createSplitSource(text, { passphrase: 'mine' }), 0, null, {
+                device: stamp('chooser', '3.99.0'),
+            });
+            const since = headManifest().devicesSince;
+            joinedAt(base, false);
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(text));
+            gist.beforePatch = async () => {
+                await olderBuildPush(textOf('older build'), { syncSeq: 2, exportedAt: '2026-12-02T11:00:00.000Z' });
+            };
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            // The split write carried the chooser forward; the rewrite after replacing the older build does not:
+            // the record it would carry never saw that build
+            const splitWrite = JSON.parse(gist.revisions.get(gist.history[2]).get(MANIFEST_FILE).content);
+            expect(Object.keys(splitWrite.devices).sort()).toEqual(
+                ['chooser', device.records.get('toolasha_sync_deviceId')].sort()
+            );
+            const head = headManifest();
+            expect(Object.keys(head.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+            expect(head.devicesSince > since).toBe(true);
+        });
+
+        test('a restore puts a revision back with no record', async () => {
+            gist.inlineManifest = true;
+            const text = textOf('theirs');
+            const chunks = chunkPayload(text);
+            await writeSyncGist('tok', GIST, manifestFor(text, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('theirs', '3.98.0'),
+            });
+            const revision = JSON.parse(gist.files.get(MANIFEST_FILE).content);
+            // As `_restoreReplaced` writes it: the revision's manifest, no device named
+            await writeSyncGist('tok', GIST, revision, chunks, 0, null, { unattended: true });
+            expect(headManifest().devices).toBeUndefined();
+        });
     });
 });
