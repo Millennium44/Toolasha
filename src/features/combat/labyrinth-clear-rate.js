@@ -6176,7 +6176,14 @@ class LabyrinthClearRate {
 
             // The route's length is `rooms`, its torch bill `torches` (less the room being run, already paid)
             const bill = path.torchBill ?? path.torches;
-            const torchesOver = (n) => describeSupplyNeed(bill, n, 'room', supplies.known).over;
+            // What is left of the bill when the line is redrawn with a later count: a torch spent since the
+            // draw went on a planned room, so it comes off both sides (a run's torches are fixed at its start)
+            const heldAtDraw = supplies.torch;
+            const billAt = (n) =>
+                Number.isFinite(heldAtDraw) && Number.isFinite(n)
+                    ? Math.max(0, bill - Math.max(0, heldAtDraw - n))
+                    : bill;
+            const torchesOver = (n) => describeSupplyNeed(billAt(n), n, 'room', supplies.known).over;
             const shrouds = describeSupplyNeed(
                 path.shrouds,
                 supplies.shroud,
@@ -6204,7 +6211,7 @@ class LabyrinthClearRate {
                     shroudNote = buyNote ? ` · ${buyNote}` : '';
                 }
             }
-            const torchNote = (n) => (torchesOver(n) ? ` · only ${n} torches for ${bill} entries` : '');
+            const torchNote = (n) => (torchesOver(n) ? ` · only ${n} torches for ${billAt(n)} entries` : '');
             // A route planned down to the torches held says what it gave up for them
             const budget = path.budget;
             const given = [];

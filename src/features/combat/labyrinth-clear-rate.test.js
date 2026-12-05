@@ -2144,6 +2144,21 @@ describe('planning against the supplies actually held', () => {
             expect(status.textContent).toContain('fitted to 1 torch left this run');
         });
 
+        test('a torch spent on a fully funded plan does not read as a shortage (Codex #1259)', async () => {
+            // Five shrouds: the route needs no cut, two torches for its two entries
+            await drawWith(2, 5);
+            const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
+            expect(status.textContent).not.toContain('only');
+
+            // The first planned room entered: one torch left for the one entry still to make
+            labyrinthClearRate.onLabyrinthUpdated({
+                labyrinth: { ...message(1, 5).labyrinth, pathData: '[{"x":1,"y":1}]' },
+            });
+
+            expect(status.textContent).not.toContain('only 1 torches');
+            expect(status.textContent).not.toContain('only');
+        });
+
         test('a chests-only plan whose rooms now cost more torches than held re-paths', async () => {
             // E . . / T U F with one torch: the exit is out of reach, the chest at 3 is the plan
             buildGrid(3);
