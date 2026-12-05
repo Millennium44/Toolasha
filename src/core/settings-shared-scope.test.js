@@ -254,7 +254,10 @@ describe('colors, number formatting and quiet hours came along too', () => {
         await settingsStorage.loadSettings();
 
         expect(await settingsStorage.sharedScopeConflicts()).toBeNull();
-        expect(stored.get(`json:${SHARED_KEY}`)).toBeUndefined();
+        // Nothing carried over. The one entry is the split sync layout's pin: these maps predate it, so this is an
+        // existing player, kept off where sync reads it (settings-storage PINNED_PREVIOUS_DEFAULTS, batch p6)
+        expect(Object.keys(stored.get(`json:${SHARED_KEY}`) ?? {})).toEqual(['sync_splitGist']);
+        expect(stored.get(`json:${SHARED_KEY}`).sync_splitGist.isTrue).toBe(false);
         expect(stored.get(FLAG_KEY)).toBe(true);
     });
 

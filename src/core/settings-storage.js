@@ -143,7 +143,23 @@ const PINNED_PREVIOUS_DEFAULTS = [
     // Upgrade advisors priced by the preferred acquisition route: on for new players only (2026-11-11); an
     // existing player keeps the advisor's own quote until they turn it on
     { batch: 'p5', id: 'upgradeAdvisor_compareRoutes', previous: false },
+    // The split sync layout: on for new players only (2026-12-05). Untouched, it only picks the layout of a new
+    // gist (a write follows the gist's own), and an existing player's new gist stays readable to older builds
+    { batch: 'p6', id: 'sync_splitGist', previous: false },
 ];
+
+/**
+ * Settings a player chooses only by setting them, one at a time: a write that lands a whole map (an import, a
+ * copy to other characters, Reset to defaults, a save with no dirty tracking) stamps a value it changes for these
+ * as a fill, never as a choice. (It is also device-local in sync, sync-payload DEVICE_LOCAL_SETTING_IDS, so a
+ * pull or a full-backup restore never chooses it either.)
+ *
+ * `sync_splitGist` chosen means "write the split layout over any gist", which locks out every device on a build
+ * older than 3.97.0; left unchosen, sync follows the layout the gist already has (sync-manager `_writeLayout`).
+ * Its default is on for new installs, so a map from a new install, landed whole, would otherwise read as that
+ * choice made.
+ */
+const CHOSEN_BY_HAND_ONLY = ['sync_splitGist'];
 
 /** The batch an entry belongs to when it does not name one */
 const DEFAULT_REWRITE_BATCH = 'v2';
@@ -845,8 +861,10 @@ class SettingsStorage {
         // profile still finds the token it knows about.
         if (characterReadable) {
             // "None saved" and "could not be read" differ here too
-            const { readable, map: shared } = await this._readSharedSettings();
+            const { readable, map: read } = await this._readSharedSettings();
             sharedReadable = readable;
+            // An existing player's device-wide pins, on the map just read (see _pinSharedPreviousDefaults)
+            const shared = readable && saved ? await this._pinSharedPreviousDefaults(saved, read) : read;
             if (shared) {
                 for (const settingId of this.sharedSettingIds()) {
                     if (settings[settingId] && shared[settingId]) {
@@ -929,6 +947,34 @@ class SettingsStorage {
         const { readable, map } = await this._readSharedSettings();
         const entry = map && Object.hasOwn(map, settingId) ? map[settingId] : null;
         return { readable, entry: entry && typeof entry === 'object' ? entry : null };
+    }
+
+    /**
+     * One device-wide setting's stored entry and whether a person chose it, both read from the device-wide map
+     * and its own change stamps, now. A character map's stamp is not consulted: it can describe a value the
+     * device-wide map has since replaced (another character's Reset to defaults), and a choice must describe
+     * the value it is read with. A stamp that is a fill, a pin or another system write is not a choice; no
+     * stored entry is no choice. A read that fails answers `readable: false`, never "not chosen" silently.
+     * @param {string} settingId - A shared setting id
+     * @returns {Promise<{readable: boolean, entry: Object|null, chosen: boolean}>} The entry, and whether it
+     *   was chosen
+     */
+    async readSharedSettingChoice(settingId) {
+        // The map and its stamps on one transaction, so the stamp read describes the value read: another tab's
+        // choice landing between two separate reads could otherwise pair a fill value with a chosen stamp
+        const stampKey = `${SETTING_STAMPS_PREFIX}${SHARED_SETTINGS_KEY}`;
+        const reads = await storage.tryGetMany([SHARED_SETTINGS_KEY, stampKey], this.storageArea);
+        if (!reads) return { readable: false, entry: null, chosen: false };
+        const mapRead = reads.get(SHARED_SETTINGS_KEY);
+        const parsedMap = mapRead?.found ? storage.parseJSON(mapRead.value, SHARED_SETTINGS_KEY, null) : null;
+        const map = parsedMap && typeof parsedMap === 'object' ? parsedMap : null;
+        const rawEntry = map && Object.hasOwn(map, settingId) ? map[settingId] : null;
+        const entry = rawEntry && typeof rawEntry === 'object' ? rawEntry : null;
+        const probed = reads.get(stampKey);
+        const stamps = probed?.found ? storage.parseJSON(probed.value, stampKey, null) : null;
+        const stamp = stamps && typeof stamps === 'object' ? stamps[settingId] : null;
+        const chosen = Boolean(entry) && Boolean(stamp) && typeof stamp === 'object' && !stamp.system && !stamp.fill;
+        return { readable: true, entry, chosen };
     }
 
     /**
@@ -1103,10 +1149,12 @@ class SettingsStorage {
      * @param {Iterable<string>} settingIds - Shared ids this save is carrying
      * @param {Iterable<string>|null} [userIds] - The ids the player asked to change, for the stamps; every
      *   carried id when omitted. Null: only ids already stored whose value moved (see `_planStamps`).
+     * @param {boolean} [wholeMap=false] - The save writes every id (Reset to defaults) or copies them, not a
+     *   person's picks: see CHOSEN_BY_HAND_ONLY
      * @returns {Promise<boolean>} Whether every requested shared entry was written
      * @private
      */
-    async _writeSharedEntries(settings, settingIds, userIds = undefined) {
+    async _writeSharedEntries(settings, settingIds, userIds = undefined, wholeMap = false) {
         const ids = [...settingIds].filter((id) => settings?.[id]);
         if (ids.length === 0) return true;
         const sharedRead = await this._readSharedSettings();
@@ -1120,6 +1168,7 @@ class SettingsStorage {
         const stampIds = userIds === undefined ? ids : userIds;
         return this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {
             ids: stampIds ? new Set(stampIds) : null,
+            wholeMap,
         });
     }
 
@@ -1232,6 +1281,60 @@ class SettingsStorage {
             console.error('[SettingsStorage] Pinning previous defaults failed:', error);
         }
         return next;
+    }
+
+    /**
+     * A pinned id that is device-wide (the split sync layout) is read from the device-wide map first, which an
+     * older install may never have written it to. While a character switch empties the loaded settings, or for
+     * a new character with no map yet, the reader then falls back to the schema default, the new players' value.
+     * So an existing player's value (this character's stored one, else the previous default) is written there
+     * too, once, as a pin, when the device-wide map lacks it and the value differs from the schema default (the
+     * value that fallback already gives needs no write). Only that id is written; a stored device-wide value is
+     * never touched.
+     * @param {Object} characterMap - This character's stored map, pins applied
+     * @param {Object|null} sharedMap - The device-wide map as this load read it (readable), or null for none
+     * @returns {Promise<Object|null>} The device-wide map to overlay: with the pins when they were written
+     * @private
+     */
+    async _pinSharedPreviousDefaults(characterMap, sharedMap) {
+        const sharedIds = new Set(this.sharedSettingIds());
+        const pinned = PINNED_PREVIOUS_DEFAULTS.filter((entry) => sharedIds.has(entry.id));
+        if (pinned.length === 0) return sharedMap;
+        // What to pin, decided on the map this load read; written under the settings-write lock, on the map as it
+        // stands then, adding only a pin still missing: another tab's device-wide save in between (a token, a
+        // passphrase, a layout chosen by hand) is kept, never put back to what this load read
+        const defaults = this.buildDefaults();
+        const pins = {};
+        for (const entry of pinned) {
+            if (sharedMap?.[entry.id]) continue;
+            const own = characterMap?.[entry.id];
+            const value =
+                own && typeof own === 'object'
+                    ? { ...own }
+                    : { id: entry.id, type: 'checkbox', isTrue: entry.previous };
+            if (valueOf(value) === valueOf(defaults[entry.id])) continue;
+            pins[entry.id] = value;
+        }
+        if (Object.keys(pins).length === 0) return sharedMap;
+        try {
+            return await this._serializeWrite(async () => {
+                const { readable, map } = await this._readSharedSettings();
+                if (!readable) return sharedMap;
+                const stored = map ?? {};
+                const missing = Object.keys(pins).filter((id) => !stored[id]);
+                if (missing.length === 0) return stored;
+                const next = { ...stored };
+                for (const id of missing) next[id] = pins[id];
+                const written = await this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {
+                    system: true,
+                    pin: true,
+                });
+                return written ? next : stored;
+            });
+        } catch (error) {
+            console.error('[SettingsStorage] Pinning previous defaults in the device-wide map failed:', error);
+            return sharedMap;
+        }
     }
 
     /**
@@ -1614,7 +1717,8 @@ class SettingsStorage {
         // Without dirty tracking the save says nothing about intent, so only ids already stored whose value
         // moved count.
         const userIds = this._userIds(settings, dirtyKeys);
-        const stampOptions = { ids: userIds, fill: true };
+        const wholeMap = dirtyKeys === SAVE_ALL_KEYS;
+        const stampOptions = { ids: userIds, fill: true, wholeMap };
         // A scoped save is rebased onto what is stored when it writes: the base above was read before the stamp
         // planning and the queue's other awaits, and a sync pull may have landed in between
         let landed = null;
@@ -1636,7 +1740,7 @@ class SettingsStorage {
         const sharedToWrite = scopedSave
             ? sharedIds.filter((id) => (dirtyKeys instanceof Set ? dirtyKeys : new Set(dirtyKeys)).has(id))
             : sharedIds;
-        return this._writeSharedEntries(settings, sharedToWrite, userIds ? sharedToWrite : null);
+        return this._writeSharedEntries(settings, sharedToWrite, userIds ? sharedToWrite : null, wholeMap);
     }
 
     /**
@@ -1778,8 +1882,11 @@ class SettingsStorage {
      * @param {string} mapKey - The settings map's storage key
      * @param {Object|null} before - The map as stored before the write
      * @param {Object|null} after - The map as written
+     * `wholeMap` says `ids` names every id (Reset to defaults) or a copy, not a person's picks: see
+     * CHOSEN_BY_HAND_ONLY.
+     *
      * @param {{system?: boolean, pin?: boolean, ids?: Set<string>|null, absentIsChange?: boolean, fill?: boolean,
-     *   carryFrom?: string|null}} [options] - What may count
+     *   carryFrom?: string|null, wholeMap?: boolean}} [options] - What may count
      * @returns {Promise<Object|null>} The new stamp map, or null when nothing about the stamps changes
      * @private
      */
@@ -1787,7 +1894,15 @@ class SettingsStorage {
         mapKey,
         before,
         after,
-        { system = false, pin = false, ids = null, absentIsChange = false, fill = false, carryFrom = null } = {}
+        {
+            system = false,
+            pin = false,
+            ids = null,
+            absentIsChange = false,
+            fill = false,
+            carryFrom = null,
+            wholeMap = false,
+        } = {}
     ) {
         const old = before && typeof before === 'object' ? before : {};
         const next = after && typeof after === 'object' ? after : {};
@@ -1796,6 +1911,11 @@ class SettingsStorage {
         const changed = candidates.filter((id) =>
             Object.hasOwn(old, id) ? canonical(valueOf(old[id])) !== canonical(valueOf(next[id])) : absentCounts
         );
+        // A write that lands a whole map (an import, a copy, a reset, a save with no dirty tracking) does not choose
+        // the settings that must only ever be chosen by hand: their changed values are stamped as fills, which lose
+        // to every pin and real value in a sync merge (see sync-payload `localStampWins`)
+        const byHand = Boolean(ids) && !wholeMap && !absentIsChange;
+        const unchosen = system || byHand ? [] : changed.filter((id) => CHOSEN_BY_HAND_ONLY.includes(id));
         const removed = Object.keys(old).filter((id) => !Object.hasOwn(next, id));
         const filled = fill ? Object.keys(next).filter((id) => !Object.hasOwn(old, id) && !ids?.has(id)) : [];
         if (changed.length === 0 && removed.length === 0 && filled.length === 0 && !carryFrom) return null;
@@ -1818,6 +1938,7 @@ class SettingsStorage {
                 stamp = { at: Date.now(), seq };
             }
             for (const id of changed) stamps[id] = { ...stamp };
+            for (const id of unchosen) stamps[id] = { at: 0, seq: null, system: true, fill: true };
         }
         for (const id of removed) delete stamps[id];
         for (const id of filled) {
@@ -2088,9 +2209,13 @@ class SettingsStorage {
         // Account-wide ids among them go to the shared map as well, which is
         // where every character reads them from — this is how the player
         // resolves a carry-over that could not decide for itself.
+        // A copy carries this tab's values, not a person's pick of each: a setting chosen only by hand
+        // (CHOSEN_BY_HAND_ONLY) is landed as a fill, here and in the character maps below
         const sharedWritten = await this._writeSharedEntries(
             entries,
-            this.sharedSettingIds().filter((id) => ids.includes(id))
+            this.sharedSettingIds().filter((id) => ids.includes(id)),
+            undefined,
+            true
         );
         if (!sharedWritten) throw new Error('The device-wide settings could not be written');
 
@@ -2109,7 +2234,10 @@ class SettingsStorage {
             }
             const merged = { ...stored };
             for (const id of ids) merged[id] = { ...entries[id] };
-            const written = await this._writeMapWithStamps(characterKey, merged, stored, { ids: new Set(ids) });
+            const written = await this._writeMapWithStamps(characterKey, merged, stored, {
+                ids: new Set(ids),
+                wholeMap: true,
+            });
             if (written) copied.push(character);
             else skipped.push(character);
         }

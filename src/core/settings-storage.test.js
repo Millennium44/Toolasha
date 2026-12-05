@@ -35,6 +35,18 @@ vi.mock('./storage.js', () => ({
             const value = stored.get(`json:${key}`) ?? stored.get(key);
             return Promise.resolve(value != null ? { found: true, value } : { found: false, value: null });
         }),
+        // One transaction: a snapshot of every key, or null in an outage
+        tryGetMany: vi.fn((keys) => {
+            if (outage.on) return Promise.resolve(null);
+            return Promise.resolve(
+                new Map(
+                    keys.map((key) => {
+                        const value = stored.get(`json:${key}`) ?? stored.get(key);
+                        return [key, value != null ? { found: true, value } : { found: false, value: null }];
+                    })
+                )
+            );
+        }),
         set: vi.fn((key, value) => {
             if (outage.on) return Promise.resolve(false);
             stored.set(key, value);
@@ -1330,6 +1342,8 @@ describe('flipped checkbox defaults reach new players only', () => {
         'itemTooltip_multiActionProfit',
         'networth_abilityBooksAsInventory',
         'upgradeAdvisor_compareRoutes',
+        // A device-wide (shared) setting: pinned in the character's map, which the shared map overlays
+        'sync_splitGist',
     ];
     const box = (id, isTrue) => ({ id, type: 'checkbox', isTrue });
 
@@ -1344,6 +1358,66 @@ describe('flipped checkbox defaults reach new players only', () => {
 
         for (const id of IDS) expect(settings[id].isTrue).toBe(true);
         expect(stored.get(`json:${KEY}`)?.[IDS[0]]).toBeUndefined();
+        expect(stored.get('json:script_settingsMap_shared')?.sync_splitGist).toBeUndefined();
+    });
+
+    describe('a device-wide pinned id (the split sync layout) is pinned in the device-wide map too', () => {
+        const SHARED = 'json:script_settingsMap_shared';
+
+        test('an existing player missing it gets off there, stamped as a pin, so a switch window reads off', async () => {
+            // A device that carried its device-wide settings out long ago: that one-time pass does not run again
+            stored.set('settings_shared_scope_v3', true);
+            stored.set(SHARED, { color_profit: { id: 'color_profit', value: '#123456' } });
+            stored.set(`json:${KEY}`, { someOther: box('someOther', true) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(false);
+            expect(stored.get('json:settings_changedAt_script_settingsMap_shared').sync_splitGist).toEqual({
+                at: 0,
+                seq: null,
+                system: true,
+                pin: true,
+            });
+            // What sync reads at each write, whatever the loaded settings hold at that moment
+            const { entry } = await settingsStorage.readSharedSetting('sync_splitGist');
+            expect(entry.isTrue).toBe(false);
+        });
+
+        test('a device-wide save landing between the load’s read and the pin is kept, and a chosen value wins', async () => {
+            stored.set('settings_shared_scope_v3', true);
+            stored.set(SHARED, { color_profit: { id: 'color_profit', value: '#123456' } });
+            stored.set(`json:${KEY}`, { someOther: box('someOther', true) });
+            // Another tab saves a token and chooses the layout after this load read the device-wide map
+            const real = settingsStorage._serializeWrite.bind(settingsStorage);
+            const spy = vi.spyOn(settingsStorage, '_serializeWrite').mockImplementationOnce((write) => {
+                stored.set(SHARED, {
+                    color_profit: { id: 'color_profit', value: '#123456' },
+                    sync_token: { id: 'sync_token', value: 'ghp_other_tab' },
+                    sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: true },
+                });
+                return real(write);
+            });
+            await settingsStorage.loadSettings();
+            spy.mockRestore();
+            expect(stored.get(SHARED).sync_token.value).toBe('ghp_other_tab');
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(true);
+        });
+
+        test('a value equal to the default is not written there: the fallback already gives it', async () => {
+            stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', true) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED)?.sync_splitGist).toBeUndefined();
+        });
+
+        test('a player whose map holds off carries it there; a stored device-wide value is untouched', async () => {
+            stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', false) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(false);
+
+            stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', true) });
+            stored.set(SHARED, { sync_splitGist: box('sync_splitGist', false) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(false);
+        });
     });
 
     test('an older map that arrives by sync after a clean start is still reconciled', async () => {
@@ -2258,6 +2332,85 @@ describe('settings change stamps, for the sync merge', () => {
             settingsStorage.SAVE_ALL_KEYS
         );
         expect(Object.keys(stored.get(STAMPS)).sort()).toEqual(['chatCommands', 'whatsNew_showPopup']);
+    });
+
+    describe('the split sync layout is chosen only by setting it', () => {
+        // Chosen, it writes the split layout over any gist (devices older than 3.97.0 stop reading); unchosen,
+        // sync follows the gist. A whole map landed from a new install (default on) must not read as chosen
+        const SHARED_STAMPS = 'json:settings_changedAt_script_settingsMap_shared';
+        const chosen = async () => (await settingsStorage.tryPlayerChangedSettingIds()).ids.has('sync_splitGist');
+        const existing = () => {
+            stored.set('json:script_settingsMap_alice', {
+                sync_splitGist: { isTrue: false },
+                chatCommands: { isTrue: true },
+            });
+            stored.set('json:script_settingsMap_shared', { sync_splitGist: { isTrue: false } });
+        };
+
+        test('a toggle of it alone is a choice, here and in the device-wide map', async () => {
+            existing();
+            await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, new Set(['sync_splitGist']));
+            expect(stored.get(SHARED_STAMPS).sync_splitGist).toEqual({ at: NOW, seq: null });
+            expect(await chosen()).toBe(true);
+        });
+
+        test('Reset to defaults lands it on but does not choose it', async () => {
+            existing();
+            await settingsStorage.saveSettings(
+                { sync_splitGist: { isTrue: true }, chatCommands: { isTrue: false } },
+                settingsStorage.SAVE_ALL_KEYS
+            );
+            expect(stored.get('json:script_settingsMap_shared').sync_splitGist.isTrue).toBe(true);
+            expect(stored.get(STAMPS).chatCommands.at).toBe(NOW);
+            expect(stored.get(STAMPS).sync_splitGist).toEqual({ at: 0, seq: null, system: true, fill: true });
+            expect(await chosen()).toBe(false);
+        });
+
+        test('an imported map from a new install lands it on but does not choose it', async () => {
+            existing();
+            await settingsStorage.importSettings(
+                JSON.stringify({
+                    script_settingsMap_alice: { sync_splitGist: { isTrue: true }, chatCommands: { isTrue: false } },
+                    script_settingsMap_shared: { sync_splitGist: { isTrue: true } },
+                })
+            );
+            expect(stored.get(STAMPS).chatCommands.at).toBe(NOW);
+            expect(await chosen()).toBe(false);
+        });
+
+        test('an earlier choice is not left standing over a value a whole-map write changed', async () => {
+            existing();
+            stored.set(SHARED_STAMPS, { sync_splitGist: { at: 5, seq: null } });
+            await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, settingsStorage.SAVE_ALL_KEYS);
+            expect(await chosen()).toBe(false);
+        });
+
+        test('a landed value loses a sync merge to a pin, an unstamped value and a real choice', async () => {
+            // The same rule as v3.97.0's localStampWins (unchanged since): fill 0, pin 1, anything else 2
+            const { localStampWins } = await import('../features/sync/sync-payload.js');
+            existing();
+            await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, settingsStorage.SAVE_ALL_KEYS);
+            const landed = stored.get(STAMPS).sync_splitGist;
+            const pin = { at: 0, seq: null, system: true, pin: true };
+            expect(localStampWins(pin, landed)).toBe(true);
+            expect(localStampWins(undefined, landed)).toBe(true);
+            expect(localStampWins({ at: 3, seq: null }, landed)).toBe(true);
+        });
+
+        test('copying the sync setup to other characters lands it but does not choose it', async () => {
+            existing();
+            stored.set('json:script_settingsMap_bob', { chatCommands: { isTrue: true } });
+            stored.set('json:toolasha_known_characters', [
+                { id: 'alice', name: 'Alice' },
+                { id: 'bob', name: 'Bob' },
+            ]);
+            await settingsStorage.copySettingEntriesToOtherCharacters({
+                sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: true },
+            });
+            expect(stored.get('json:script_settingsMap_shared').sync_splitGist.isTrue).toBe(true);
+            expect(stored.get(SHARED_STAMPS).sync_splitGist).toEqual({ at: 0, seq: null, system: true, fill: true });
+            expect(await chosen()).toBe(false);
+        });
     });
 
     test('the first scoped save stamps what it filled as fill and the dirty id as real', async () => {
@@ -3281,5 +3434,48 @@ describe('a settings map that cannot be read', () => {
         await settingsStorage.migrateSharedSettings(MAP);
         expect(stored.get(`json:${SHARED}`).sync_token.value).toBe('abc');
         expect(stored.get('settings_shared_scope_v3')).toBe(true);
+    });
+});
+
+describe('readSharedSettingChoice', () => {
+    const SHARED = 'script_settingsMap_shared';
+    const STAMPS = `settings_changedAt_${SHARED}`;
+
+    beforeEach(() => {
+        stored.clear();
+        outage.on = false;
+    });
+
+    test('another tab choosing off between the reads never pairs its stamp with the old on value', async () => {
+        // The device-wide map holds an untouched default-on (a fill)
+        stored.set(`json:${SHARED}`, { sync_splitGist: { id: 'sync_splitGist', value: true } });
+        stored.set(`json:${STAMPS}`, { sync_splitGist: { at: 0, seq: null, system: true, fill: true } });
+        // Another tab saves a choice of off the moment the map has been read on its own
+        const real = storage.tryGet.getMockImplementation();
+        storage.tryGet.mockImplementation((key) => {
+            const answer = real(key);
+            if (key === SHARED) {
+                stored.set(`json:${SHARED}`, { sync_splitGist: { id: 'sync_splitGist', value: false } });
+                stored.set(`json:${STAMPS}`, { sync_splitGist: { at: Date.now(), seq: 1 } });
+            }
+            return answer;
+        });
+        try {
+            const choice = await settingsStorage.readSharedSettingChoice('sync_splitGist');
+            // Either the old pair (on, not chosen) or the new one (off, chosen), never on + chosen
+            expect(choice.readable).toBe(true);
+            expect(choice.chosen && choice.entry?.value === true).toBe(false);
+        } finally {
+            storage.tryGet.mockImplementation(real);
+        }
+    });
+
+    test('a read that fails is unreadable, never "not chosen"', async () => {
+        outage.on = true;
+        expect(await settingsStorage.readSharedSettingChoice('sync_splitGist')).toEqual({
+            readable: false,
+            entry: null,
+            chosen: false,
+        });
     });
 });

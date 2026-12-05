@@ -48,6 +48,16 @@ vi.mock('../../core/storage.js', () => ({
             const value = stored.map[key];
             return value != null ? { found: true, value } : { found: false, value: null };
         },
+        // As the real one: one transaction for every key, and null (never a partial map) when any read fails
+        tryGetMany: async (keys) => {
+            if (keys.some((key) => stored.unreadable.has(key))) return null;
+            return new Map(
+                keys.map((key) => {
+                    const value = stored.map[key];
+                    return [key, value != null ? { found: true, value } : { found: false, value: null }];
+                })
+            );
+        },
         parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
         damagedRecords: () => stored.damaged.map((key) => ({ store: 'settings', key })),
         // As the real ones: a write or delete only over a record that is still damaged
@@ -1602,6 +1612,11 @@ describe('passphrase encryption', () => {
 });
 
 describe('the split layout, through the manager', () => {
+    /** The device-wide map's change stamps: a stamp here is a layout a player chose */
+    const SPLIT_CHOSEN = 'settings_changedAt_script_settingsMap_shared';
+    /** The device-wide map: the value a choice stamped there describes */
+    const SHARED_MAP = 'script_settingsMap_shared';
+
     /** A split gist's manifest and part files for a payload, as a read returns them */
     async function splitGist(text, passphrase = '') {
         const { createSplitSource } = await import('./sync-split.js');
@@ -1668,6 +1683,121 @@ describe('the split layout, through the manager', () => {
             stored.unreadable.add(SHARED);
             expect((await syncManager.push()).ok).toBe(true);
             expect(gist.writes[0].chunks.layout).toBe(2);
+        });
+    });
+
+    describe('a layout nobody chose follows the gist', () => {
+        test('left at its default, the write is told to follow the gist', async () => {
+            settings.values.sync_splitGist = true;
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes[0].chunks.layout).toBe(2);
+            expect(gist.writes[0].options.followGist).toBe(true);
+        });
+
+        test('a filled default is not a choice', async () => {
+            settings.values.sync_splitGist = true;
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 0, seq: null, system: true, fill: true } };
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes[0].options.followGist).toBe(true);
+        });
+
+        test('stamps that cannot be read count as no choice', async () => {
+            settings.values.sync_splitGist = true;
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 1, seq: null } };
+            stored.unreadable.add(SPLIT_CHOSEN);
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            expect((await syncManager.push()).ok).toBe(true);
+            warn.mockRestore();
+            expect(gist.writes[0].options.followGist).toBe(true);
+        });
+
+        test('a chosen layout is written as chosen, on or off', async () => {
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 1, seq: null } };
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: true } };
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes[0].chunks.layout).toBe(2);
+            expect(gist.writes[0].options.followGist).toBe(false);
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: false } };
+            stored.map.toolasha_sync_lastHash = null;
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(Array.isArray(gist.writes[1].chunks)).toBe(true);
+            expect(gist.writes[1].options.followGist).toBe(false);
+        });
+
+        test('a choice of off stamped on a character map never pairs with an "on" the device-wide map landed', async () => {
+            // Alice chose off on her character; Bob's Reset to defaults then landed "on" device-wide as a fill
+            stored.map['settings_changedAt_script_settingsMap'] = { sync_splitGist: { at: 5, seq: null } };
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: true } };
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 0, seq: null, system: true, fill: true } };
+            settings.values.sync_splitGist = false;
+            expect((await syncManager.push()).ok).toBe(true);
+            // Not "chosen on": the write follows the gist, which an existing chunk gist keeps in chunks
+            expect(gist.writes[0].options.followGist).toBe(true);
+        });
+
+        test('a choice of off made device-wide is chunks with no following, whatever the tab holds', async () => {
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 5, seq: null } };
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: false } };
+            settings.values.sync_splitGist = true;
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(Array.isArray(gist.writes[0].chunks)).toBe(true);
+            expect(gist.writes[0].options.followGist).toBe(false);
+        });
+
+        test('a gist found in chunks is written in chunks, with the manifest and records of that packing', async () => {
+            settings.values.sync_splitGist = true;
+            settings.values.sync_passphrase = 'moo moo';
+            let refused = false;
+            gist.writeHook = (options) => {
+                if (options.followGist && !refused) {
+                    refused = true;
+                    throw new FakeGistError('layout', 'The sync gist is written in the chunks layout.', {
+                        layout: 'chunks',
+                    });
+                }
+            };
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes).toHaveLength(1);
+            const write = gist.writes[0];
+            expect(Array.isArray(write.chunks)).toBe(true);
+            // Chunks lock nobody out: written without another check
+            expect(write.options.followGist).toBe(false);
+            expect(write.manifest).toMatchObject({ chunks: write.chunks.length });
+            expect(write.manifest.encrypted).toMatchObject({ v: 1 });
+            expect(stored.map.toolasha_sync_chunkCount).toBe(write.chunks.length);
+        });
+
+        test('a pull that held records back while the first packing was refused stops the second', async () => {
+            settings.values.sync_splitGist = true;
+            gist.writeHook = (options) => {
+                if (options.followGist) {
+                    // Another tab's pull holds records back between the refused write and the repack
+                    stored.map.toolasha_sync_mergeHeld = { exportedAt: '2026-02-01T00:00:00.000Z' };
+                    throw new FakeGistError('layout', 'The sync gist is written in the chunks layout.', {
+                        layout: 'chunks',
+                    });
+                }
+            };
+            const outcome = await syncManager.push({ silent: true });
+            expect(gist.writes).toHaveLength(0);
+            expect(outcome.ok).not.toBe(true);
+        });
+
+        test('a gist found split is written split, still following it', async () => {
+            settings.values.sync_splitGist = false;
+            let refused = false;
+            gist.writeHook = (options) => {
+                if (options.followGist && !refused) {
+                    refused = true;
+                    throw new FakeGistError('layout', 'The sync gist is written in the split layout.', {
+                        layout: 'split',
+                    });
+                }
+            };
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(gist.writes[0].chunks.layout).toBe(2);
+            expect(gist.writes[0].options.followGist).toBe(true);
+            expect(gist.writes[0].manifest.chunks).toBe(0);
         });
     });
 
@@ -1739,8 +1869,9 @@ describe('the split layout, through the manager', () => {
         expect(packed).toEqual(revision.parts);
     });
 
-    test('a folded restore is repacked in the layout this device writes', async () => {
-        settings.values.sync_splitGist = true;
+    test('a folded restore on a device that chose split is repacked split', async () => {
+        stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: true } };
+        stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 1, seq: null } };
         stored.map.toolasha_sync_gistId = 'abc';
         const chunkRevision = (text) => ({
             manifest: { toolashaSync: 1, chunks: 1, exportedAt: '2026-10-28T00:00:00Z', hash: `h:${text}` },
@@ -1764,6 +1895,38 @@ describe('the split layout, through the manager', () => {
         const { unpackSplit } = await import('./sync-split.js');
         const text = await unpackSplit({ ...write.manifest, ...fields }, contents, '');
         expect(text.length).toBe(write.manifest.bytes);
+    });
+
+    test('a folded restore on a device that never chose goes back in chunks when one replaced push was', async () => {
+        // On by default, never touched: the older push in chunks may be an older build's, which must read it
+        settings.values.sync_splitGist = true;
+        stored.map.toolasha_sync_gistId = 'abc';
+        gist.revisions = {
+            vOlder: {
+                manifest: { toolashaSync: 1, chunks: 1, exportedAt: '2026-10-28T00:00:00Z', hash: 'h:{"older":1}' },
+                payload: '{"older":1}',
+            },
+            vNewest: { ...(await splitGist('{"newest":1}')), server: null },
+        };
+        gist.headVersion = 'vMine';
+
+        await syncManager._restoreReplaced('tok', 'abc', 'vNewest', ['vOlder'], { version: 'vMine' });
+        const write = gist.writes.at(-1);
+        expect(Array.isArray(write.chunks)).toBe(true);
+        expect(write.manifest.chunks).toBe(write.chunks.length);
+    });
+
+    test('a folded restore on a device that never chose stays split when every replaced push was', async () => {
+        settings.values.sync_splitGist = false;
+        stored.map.toolasha_sync_gistId = 'abc';
+        gist.revisions = {
+            vOlder: { ...(await splitGist('{"older":1}')), server: null },
+            vNewest: { ...(await splitGist('{"newest":1}')), server: null },
+        };
+        gist.headVersion = 'vMine';
+
+        await syncManager._restoreReplaced('tok', 'abc', 'vNewest', ['vOlder'], { version: 'vMine' });
+        expect(gist.writes.at(-1).chunks.layout).toBe(2);
     });
 
     test('a split write is held as its plaintext, and read back only with the passphrase it needs', async () => {

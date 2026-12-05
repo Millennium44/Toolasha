@@ -50,6 +50,7 @@ import {
     referencedParts,
     withoutLayoutFields,
 } from './sync-layout.js';
+import { stampDevices, withoutDevices } from './sync-devices.js';
 
 /** Manifest file name; also how an existing sync gist is recognised */
 export const MANIFEST_FILE = 'toolasha-sync.json';
@@ -84,7 +85,7 @@ const API_ROOT = 'https://api.github.com';
 export class GistError extends Error {
     /**
      * @param {'auth'|'rate-limit'|'offline'|'not-found'|'too-large'|'conflict'|'http'|'parse'|'ambiguous'|
-     *   'wrong-server'} kind - What went wrong
+     *   'wrong-server'|'layout'} kind - What went wrong
      * @param {string} message - Human-readable, safe to show in a toast
      * @param {Object} [details] - Extra context, e.g. `{ resetAt }` for a rate limit
      */
@@ -966,8 +967,97 @@ const MAX_INTERVENING = 5;
 function interveningVersions(history, basedOn) {
     if (!basedOn || !Array.isArray(history) || history.length < 2) return { versions: [], truncated: false };
     const base = history.indexOf(basedOn);
-    const between = base === -1 ? history.slice(1) : history.slice(1, base);
+    return replacedBetween(history, base === -1 ? history.length : base);
+}
+
+/**
+ * The versions a write's history lists between the write and an index, oldest first, at most `MAX_INTERVENING`.
+ * @param {Array<string>} history - The gist's versions after the write, newest first
+ * @param {number} below - The index to stop before
+ * @returns {{versions: Array<string>, truncated: boolean}} As {@link interveningVersions}
+ */
+function replacedBetween(history, below) {
+    const between = history.slice(1, below);
     return { versions: between.slice(0, MAX_INTERVENING).reverse(), truncated: between.length > MAX_INTERVENING };
+}
+
+/**
+ * The manifest a gist version holds, read whole (GitHub leaves a large gist's manifest out of the answer; it is
+ * then fetched by its pinned raw URL), or null when it cannot be read or is not a sync manifest.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {string} version - The version
+ * @returns {Promise<Object|null>} The manifest
+ */
+async function versionManifest(token, gistId, version) {
+    const known = recalledManifest(gistId, version);
+    if (known) return known;
+    try {
+        const path = `/gists/${encodeURIComponent(gistId)}/${encodeURIComponent(version)}`;
+        const exchange = await apiExchange(token, 'GET', path);
+        const file = exchange.data?.files?.[MANIFEST_FILE];
+        if (!file) return null;
+        const manifest = JSON.parse(await readFileContent(token, file, MANIFEST_FILE, { remember: false }));
+        return isSyncManifest(manifest) ? manifest : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Whether a gist version holds exactly the manifest a write sent: read whole and equal, else no.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {string|null} version - The version
+ * @param {string} manifestText - The manifest as the write sent it
+ * @returns {Promise<boolean>} True only when proven
+ */
+async function holdsManifest(token, gistId, version, manifestText) {
+    if (typeof version !== 'string' || !version) return false;
+    const manifest = await versionManifest(token, gistId, version);
+    if (!manifest) return false;
+    try {
+        return JSON.stringify(manifest) === JSON.stringify(JSON.parse(manifestText));
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * A write's replaced versions without the part repairs that sit right on its base.
+ *
+ * A split write that finds parts missing after it lands sends them again in a commit of their own, the manifest
+ * untouched (see {@link repairMissingParts}). A device that listed the gist between the two commits writes based
+ * on the first and finds the repair between its base and its own write. The repair's manifest is its base's,
+ * byte for byte, and a split manifest names every part by the hash of its content, so the repair holds exactly
+ * the payload this write was based on: nothing in it was replaced, and folding it in or putting it back only
+ * writes the same data again.
+ *
+ * Only the run of versions right above the base is dropped, and only while each one's manifest is read whole and
+ * equals the base's. Anything not read (a failed request, no manifest), or a chunk manifest, is left as replaced,
+ * as before.
+ *
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {Array<string>|null} history - The gist's versions after the write, newest first
+ * @param {string|null} basedOn - The version the write was based on
+ * @param {{versions: Array<string>, truncated: boolean}} intervening - From {@link interveningVersions}
+ * @returns {Promise<{versions: Array<string>, truncated: boolean}>} The replaced versions
+ */
+async function withoutRepairsOfBase(token, gistId, history, basedOn, intervening) {
+    if (!intervening.versions.length || !basedOn || !Array.isArray(history)) return intervening;
+    const base = history.indexOf(basedOn);
+    if (base < 2) return intervening;
+    const baseManifest = await versionManifest(token, gistId, basedOn);
+    if (!isSplitManifest(baseManifest)) return intervening;
+    const baseText = JSON.stringify(baseManifest);
+    let below = base;
+    while (below > 1) {
+        const manifest = await versionManifest(token, gistId, history[below - 1]);
+        if (!manifest || JSON.stringify(manifest) !== baseText) break;
+        below -= 1;
+    }
+    return below === base ? intervening : replacedBetween(history, below);
 }
 
 /**
@@ -1468,6 +1558,12 @@ async function readFileContent(token, file, name = 'a gist file', { remember = t
  *   marker is written in place of the other's. Falls back to the manifest's own `server`; none leaves markers alone.
  * @param {((gistServer: 'live'|'test') => Promise<boolean>)|null} [options.confirmServer=null] - For a pressed
  *   push: asked before writing over the other server's gist. False cancels the write.
+ * @param {boolean} [options.followGist=false] - The writer never chose a layout: a gist already written in the
+ *   other one (see {@link listedLayout}) stops the write with a `layout` GistError naming it, before anything
+ *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed.
+ * @param {{id: string, build: string|null, reset?: boolean}|null} [options.device=null] - The writing device:
+ *   the manifest carries the gist's device record forward with it in (see sync-devices.js `stampDevices`).
+ *   Null (a revision put back) writes no record.
  * @returns {Promise<{id: string, updatedAt: string, etag: string|null, files: Record<string, number>|null,
  *   syncSeq: number|undefined, version: string|null, basedOn: string|null, intervening: Array<string>,
  *   interveningTruncated: boolean}>} The
@@ -1489,6 +1585,8 @@ export async function writeSyncGist(
         server = null,
         confirmServer = null,
         markerServer: restoredServer = null,
+        followGist = false,
+        device = null,
     } = {}
 ) {
     let listing = known && gistId && known.gistId === gistId && known.etag && known.files ? known : null;
@@ -1513,6 +1611,8 @@ export async function writeSyncGist(
     let plaintextConfirmed = false;
     let serverConfirmed = false;
     let attempts = 0;
+    // The time the device record stamps, once per write, so a conflict retry can replay the same body
+    const writeTime = Date.now();
 
     const attempt = async () => {
         attempts += 1;
@@ -1561,6 +1661,33 @@ export async function writeSyncGist(
                             : "Couldn't read the gist's current state, so nothing was pushed. Try again."
                     );
                 }
+            }
+        }
+        // The manifest this write is based on, for the layout it follows and the device record it carries. A
+        // listing proved unchanged by a 304 or a head check carries it only when this tab read or wrote that
+        // version (not after a reload), and a large chunk gist's answer leaves it out: read once more, then,
+        // and kept only when the gist is still at the listed version. Used for nothing else: the counter and
+        // encryption guards keep reading the listing as before
+        let base = listing?.manifest ?? null;
+        if (
+            gistId &&
+            (followGist || device) &&
+            !base &&
+            listing?.manifestUnknown &&
+            listing.version &&
+            listing.files &&
+            Object.hasOwn(listing.files, MANIFEST_FILE)
+        ) {
+            base = await readBaseManifest(token, gistId, listing.version, listing.manifestFile);
+        }
+
+        // A device that never chose a layout writes the one the gist already has (see `listedLayout`): a split
+        // write over a chunk gist would lock out every device on a build from before the split layout. Checked
+        // against the listing this attempt is held to, so a gist another device rewrote in between is seen
+        if (followGist && gistId) {
+            const wanted = listedLayout({ ...listing, manifest: base });
+            if (wanted && wanted !== (split ? 'split' : 'chunks')) {
+                throw new GistError('layout', `The sync gist is written in the ${wanted} layout.`, { layout: wanted });
             }
         }
         const existingFiles = listing?.files ?? null;
@@ -1672,19 +1799,26 @@ export async function writeSyncGist(
         // came before this write, and a device whose own push was replaced
         // can tell from it that the replacement never saw that push.
         const basedOn = gistId && listing?.version ? listing.version : null;
+        // Which builds write this gist (see sync-devices.js): the base manifest's record carried forward with this
+        // device in it, or a new one when the base has none or went unread. A write that names no device (putting
+        // a revision back) carries none, so the next stamping write starts the record again
+        const deviceFields = device ? stampDevices(base, device, writeTime) : null;
         let writtenManifest;
         if (splitWrite) {
             writtenManifest = {
-                ...withoutLayoutFields(manifest),
+                ...withoutDevices(withoutLayoutFields(manifest)),
                 syncSeq,
                 ...(basedOn ? { basedOn } : {}),
                 ...splitWrite.fields,
+                ...deviceFields,
             };
         } else {
-            writtenManifest =
-                syncSeq === manifest?.syncSeq && !basedOn
-                    ? manifest
-                    : { ...manifest, syncSeq, ...(basedOn ? { basedOn } : {}) };
+            writtenManifest = {
+                ...withoutDevices(manifest),
+                syncSeq,
+                ...(basedOn ? { basedOn } : {}),
+                ...deviceFields,
+            };
         }
         const sentFiles = splitWrite ? splitWrite.send : files;
 
@@ -1701,7 +1835,7 @@ export async function writeSyncGist(
             (!bothMarkers || bothMarkersConfirmed);
         // A split write's body depends on the listing in more ways than its orphans (which parts it sends and
         // which it leaves in place), so it is built again on every attempt rather than replayed from the last
-        const orphanKey = `${orphans.join('\n')}|${syncSeq}|${basedOn}|${dropsOtherMarker}`;
+        const orphanKey = `${orphans.join('\n')}|${syncSeq}|${basedOn}|${dropsOtherMarker}|${JSON.stringify(deviceFields)}`;
         if (splitWrite || serialized?.orphanKey !== orphanKey) {
             const withOrphans = {
                 [MANIFEST_FILE]: { content: JSON.stringify(writtenManifest, null, 2) },
@@ -1753,7 +1887,14 @@ export async function writeSyncGist(
                 const relisted = await listGistFiles(token, gistId, null);
                 history = relisted?.history ?? null;
             }
-            const intervening = interveningVersions(history, serialized.basedOn);
+            // Read back only when something sits between the base and this write, which a race alone causes
+            const intervening = await withoutRepairsOfBase(
+                token,
+                gistId,
+                history,
+                serialized.basedOn,
+                interveningVersions(history, serialized.basedOn)
+            );
             // The response's newest version is this write's only when the response carries this write's own
             // manifest (it names this push's stamp and counter) and, for a write based on a version, sits
             // right on it. Another device's commit landing before GitHub rendered the answer fails both
@@ -1777,6 +1918,7 @@ export async function writeSyncGist(
             let answer = updated;
             let version = history?.[0] ?? null;
             let unproven = false;
+            let manifestVersion = null;
             let repairFailed = false;
             if (splitWrite) {
                 // Every part the new manifest names must be in the gist the write left. One can be missing when
@@ -1803,10 +1945,22 @@ export async function writeSyncGist(
                     // Otherwise no ETag, so the next write lists the gist afresh
                     const onThisWrite = typeof repairHistory?.[0] === 'string' && repairHistory[1] === version;
                     ownVersion = ownVersion && onThisWrite;
-                    if (onThisWrite) version = repairHistory[0];
+                    if (onThisWrite) {
+                        // The commit under the repair carried this write's manifest only if it holds it byte for
+                        // byte (another device's commit can top the write's answer); then a device that listed
+                        // the gist there saw this write. Not proven, it is not recorded
+                        if (await holdsManifest(token, gistId, version, serialized.manifestText)) {
+                            manifestVersion = version;
+                        }
+                        version = repairHistory[0];
+                    }
                     if (!ownVersion) unproven = true;
                 }
                 if (ownVersion) rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
+            } else if (ownVersion) {
+                // A chunk write's own manifest too, as a read of it would be: a later write listed against this
+                // version by a 304 then knows the device record it carries forward
+                rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
             }
             // Not awaited: the caller records the write next, and nothing should widen that gap
             rawCacheForTests.lastSeed = seedRawCacheFromWrite(
@@ -1824,6 +1978,8 @@ export async function writeSyncGist(
                 // The version is provably this write's (see `ownVersion`). One read back by a second listing,
                 // or a response showing another write, may be another device's
                 versionFromWrite: ownVersion,
+                // Set only when a part repair moved `version` one above a commit proven to hold this write's manifest
+                ...(manifestVersion ? { manifestVersion } : {}),
                 // The manifest as it now sits in the gist (counter raised, `basedOn` added), as a read parses it
                 manifest: JSON.parse(serialized.manifestText),
                 basedOn: serialized.basedOn,
@@ -1866,6 +2022,24 @@ export async function writeSyncGist(
             await new Promise((resolve) => setTimeout(resolve, 800 + Math.random() * 1200));
         }
     }
+}
+
+/**
+ * The layout a gist is written in, judged from a write's listing: `split` only when its manifest was read and is
+ * a usable split manifest, null for a gist that holds no sync files at all (new, or emptied by hand), and
+ * `chunks` for everything else. A manifest that went unread (a large gist's answer leaves it out, a 304 this tab
+ * holds no copy for) or does not parse counts as chunks: a chunk write over a split gist costs one full upload,
+ * while a split write over a chunk gist locks out every device on a build older than the split layout.
+ * @param {{files?: Record<string, number>|null, manifest?: Object|null}|null} listing - The write's listing
+ * @returns {'split'|'chunks'|null} The layout, or null when the gist holds nothing of this sync's
+ */
+export function listedLayout(listing) {
+    const names = listing?.files ? Object.keys(listing.files) : [];
+    const holdsSync = names.some(
+        (name) => name === MANIFEST_FILE || chunkIndexFromName(name) !== null || isPartFileName(name)
+    );
+    if (!holdsSync) return null;
+    return isSplitManifest(listing?.manifest) ? 'split' : 'chunks';
 }
 
 /**
@@ -2084,6 +2258,8 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
                   fresh: true,
                   version,
                   history: historyVersions(exchange.data),
+                  // Where the manifest can be read when this answer left it out (see `readBaseManifest`)
+                  manifestFile: manifestFile ?? null,
                   ...listed,
                   // The marker file's word on the server, else the manifest's, else the description's
                   server: gistFilesServer(exchange.data?.files, exchange.data?.description),
@@ -2091,6 +2267,40 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
             : null;
     } catch (error) {
         console.warn('[GistClient] Could not list the gist before writing it:', error?.message || error);
+        return null;
+    }
+}
+
+/**
+ * The manifest a gist holds at a version, for a write whose listing does not carry it (see `writeSyncGist`).
+ * Lists the gist again and reads the manifest from that answer, or by its pinned raw URL when the answer leaves
+ * it out. Null when anything fails, the gist has moved past `version`, or the file is not a sync manifest.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {string} version - The version the write's listing showed
+ * @param {Object|null} [listedFile] - The manifest's entry in that listing's own answer, when it had one
+ * @returns {Promise<Object|null>} The manifest, or null
+ */
+async function readBaseManifest(token, gistId, version, listedFile = null) {
+    try {
+        let files;
+        let manifestFile = listedFile;
+        if (manifestFile?.raw_url) {
+            // A fresh listing's own answer: its pinned raw URL names the manifest of exactly that version
+            files = { [MANIFEST_FILE]: manifestFile };
+        } else {
+            const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}`);
+            if (historyVersions(exchange.data)?.[0] !== version) return null;
+            files = exchange.data?.files;
+            manifestFile = files?.[MANIFEST_FILE];
+        }
+        if (!manifestFile) return null;
+        const facts = await readListedManifest(token, files, manifestFile);
+        const manifest = facts?.manifest ?? null;
+        if (manifest) rememberManifest(gistId, version, manifest);
+        return manifest;
+    } catch (error) {
+        console.warn('[GistClient] Could not read the manifest a write is based on:', error?.message || error);
         return null;
     }
 }

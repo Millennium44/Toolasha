@@ -43,6 +43,15 @@ vi.mock('../../core/storage.js', () => ({
         },
         tryGet: async (key) =>
             device.records.has(key) ? { found: true, value: device.records.get(key) } : { found: false, value: null },
+        tryGetMany: async (keys) =>
+            new Map(
+                keys.map((key) => [
+                    key,
+                    device.records.has(key)
+                        ? { found: true, value: device.records.get(key) }
+                        : { found: false, value: null },
+                ])
+            ),
         putAll: async (_store, entries) => {
             for (const [key, value] of Object.entries(entries)) device.records.set(key, value);
             return Object.keys(entries).length;
@@ -102,12 +111,14 @@ function gistBody(files, history) {
     const out = {};
     for (const name of [...files.keys()].sort()) {
         const file = files.get(name);
+        // A small gist's answer carries its manifest (`inlineManifest`); a large one's leaves it out
+        const inline = Boolean(gist?.inlineManifest) && name === MANIFEST_FILE;
         out[name] = {
             filename: name,
             size: new TextEncoder().encode(file.content).length,
             // A large gist's answer: every file left out, read by its pinned raw URL
-            truncated: true,
-            content: '',
+            truncated: !inline,
+            content: inline ? file.content : '',
             raw_url: `${RAW_HOST}/${file.sha}/${name}`,
         };
     }
@@ -123,6 +134,7 @@ async function route(url, init = {}) {
     const path = url.replace('https://api.github.com', '');
     if (path.startsWith(`/gists/${GIST}/commits`)) return { status: 200, body: [{ version: gist.history[0] }] };
     const revision = /^\/gists\/g1\/(v\d+)$/.exec(path);
+    if (revision && gist.failRevisions.has(revision[1])) return { status: 500, body: { message: 'Server Error' } };
     if (revision) {
         const at = gist.history.indexOf(revision[1]);
         return { status: 200, body: gistBody(gist.revisions.get(revision[1]), gist.history.slice(at)) };
@@ -137,11 +149,30 @@ async function route(url, init = {}) {
             gist.beforePatch = null;
             await hook();
         }
+        // A part repair (no manifest in it), with another device's write in flight around it
+        if (gist.onRepair && !Object.hasOwn(body.files, MANIFEST_FILE)) {
+            const hook = gist.onRepair;
+            gist.onRepair = null;
+            await hook();
+        }
+        // A manifest write held until the commit in progress lands
+        if (gist.holdManifestWrite && Object.hasOwn(body.files, MANIFEST_FILE)) {
+            const hold = gist.holdManifestWrite;
+            gist.holdManifestWrite = null;
+            hold.arrived();
+            await hold.released;
+        }
         gist.patches += 1;
         // A write that never lands: the network, a closed tab
         if (gist.failPatch === gist.patches) return { status: 500, body: { message: 'Server Error' } };
         await commit(body.files);
-        return { status: 200, body: gistBody(gist.files, gist.history), headers: { etag: `W/"w-${gist.counter}"` } };
+        const answer = gistBody(gist.files, gist.history);
+        if (gist.afterCommit) {
+            const after = gist.afterCommit;
+            gist.afterCommit = null;
+            await after();
+        }
+        return { status: 200, body: answer, headers: { etag: `W/"w-${gist.counter}"` } };
     }
     throw new Error(`Unexpected request ${method} ${url}`);
 }
@@ -156,6 +187,10 @@ beforeEach(() => {
         beforePatch: null,
         patches: 0,
         failPatch: 0,
+        onRepair: null,
+        holdManifestWrite: null,
+        afterCommit: null,
+        failRevisions: new Set(),
     };
     device.settings = {};
     device.records = new Map();
@@ -311,5 +346,595 @@ describe('a failed repair after a write that replaced a push', () => {
         const head = JSON.parse(gist.files.get(MANIFEST_FILE).content);
         expect({ hash: head.hash, outcome }).toMatchObject({ hash: contentHash(theirs) });
         expect(head.encrypted).toMatchObject({ v: 1 });
+    });
+});
+
+/**
+ * Three devices: A writes split; D (a stale chunk writer) deletes the parts A reuses while A's write is in flight,
+ * so A sends them again in a repair commit; B lists the gist between A's manifest commit and that repair, and
+ * writes after it. `afterRepair` runs once the repair has landed, before B's write does; `startB`, given, starts
+ * B's push in place of a bare write.
+ */
+async function repairRace({ afterRepair = null, bChunks = false, startB = null, server = 'live' } = {}) {
+    // Patch 1: the base, A's own earlier write
+    const base = payloadText('base');
+    await writeSyncGist('tok', GIST, manifestFor(base, { server }), createSplitSource(base), 0, null);
+
+    // Patch 2 (inside A's write): D's chunks, which delete every part
+    const theirs = payloadText('theirs');
+    gist.beforePatch = async () => {
+        const chunks = chunkPayload(theirs);
+        await writeSyncGist('tok', GIST, manifestFor(theirs, { chunks: chunks.length, server }), chunks, 0, null);
+    };
+    let bWrite = null;
+    gist.onRepair = async () => {
+        let arrived;
+        let release;
+        const reached = new Promise((resolve) => (arrived = resolve));
+        gist.holdManifestWrite = { arrived, released: new Promise((resolve) => (release = resolve)) };
+        const bText = payloadText('b');
+        const bChunkList = chunkPayload(bText);
+        bWrite = startB
+            ? startB()
+            : bChunks
+              ? writeSyncGist('tok', GIST, manifestFor(bText, { chunks: bChunkList.length }), bChunkList, 0, null, {
+                    unattended: true,
+                })
+              : writeSyncGist('tok', GIST, manifestFor(bText), createSplitSource(bText), 0, null, { unattended: true });
+        await reached;
+        gist.afterCommit = async () => {
+            if (afterRepair) await afterRepair();
+            release();
+        };
+    };
+    // Patch 3: A's manifest commit; patch 4: its repair; then B's write
+    const mine = payloadText('mine');
+    const aWritten = await writeSyncGist('tok', GIST, manifestFor(mine, { server }), createSplitSource(mine), 0, null, {
+        unattended: true,
+    });
+    const bWritten = await bWrite;
+    return { aWritten, bWritten };
+}
+
+/**
+ * Run the race with console warnings muted.
+ * @param {Object} [options] - For {@link repairRace}
+ * @returns {Promise<Object>} Both writes' results
+ */
+async function quietRepairRace(options) {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        return await repairRace(options);
+    } finally {
+        warn.mockRestore();
+    }
+}
+
+describe('a part repair another device finds between its base and its write', () => {
+    test('is not a push that write replaced', async () => {
+        const { aWritten, bWritten } = await quietRepairRace();
+        // v1 base, v2 D, v3 A's manifest, v4 A's repair, v5 B
+        expect(gist.history.slice(0, 3)).toEqual(['v0005', 'v0004', 'v0003']);
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual([]);
+        expect(bWritten.interveningTruncated).toBe(false);
+        // A's own write still reports D's push, which it replaced
+        expect(aWritten.intervening).toEqual(['v0002']);
+        expect(aWritten.version).toBe('v0004');
+    });
+
+    test("B's automatic push writes once and records its own commit", async () => {
+        const { serverKind } = await import('./sync-server.js');
+        // B: split layout, unsealed, last synced at the base write
+        device.settings = { sync_enabled: true, sync_token: 'tok', sync_splitGist: true, sync_scope: 'everything' };
+        device.records.set('toolasha_sync_gistId', GIST);
+        device.records.set('toolasha_sync_lastSyncedAt', '2026-12-02T10:00:00.000Z');
+        device.records.set('toolasha_sync_lastSyncedSeq', 1);
+        device.localText = payloadText('b');
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        let outcome;
+        try {
+            await quietRepairRace({
+                server: serverKind(),
+                startB: async () => {
+                    outcome = await syncManager.push({ silent: true, unattended: true });
+                    return null;
+                },
+            });
+        } finally {
+            error.mockRestore();
+        }
+        // v1 base, v2 D, v3 A's manifest, v4 A's repair, v5 B's push, and no second write after it
+        expect(outcome).toMatchObject({ ok: true });
+        expect(gist.history).toEqual(['v0005', 'v0004', 'v0003', 'v0002', 'v0001']);
+        expect(device.records.get('toolasha_sync_lastPushedVersion')).toBe('v0005');
+        expect(JSON.parse(gist.files.get(MANIFEST_FILE).content).basedOn).toBe('v0003');
+    });
+
+    test('is not replaced by a device writing chunks either', async () => {
+        const { bWritten } = await quietRepairRace({ bChunks: true });
+        expect(gist.history[0]).toBe('v0005');
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual([]);
+    });
+
+    test('a real push landing after the repair is still reported', async () => {
+        const { bWritten } = await quietRepairRace({
+            afterRepair: async () => {
+                // Patch 5: a third device's own write, between A's repair and B's write
+                const other = payloadText('other');
+                const chunks = chunkPayload(other);
+                await writeSyncGist('tok', GIST, manifestFor(other, { chunks: chunks.length }), chunks, 0, null);
+            },
+        });
+        // v4 A's repair, v5 the other device, v6 B
+        expect(gist.history[0]).toBe('v0006');
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual(['v0005']);
+    });
+
+    test('a repair whose manifest cannot be read is still reported', async () => {
+        gist.failRevisions.add('v0004');
+        const { bWritten } = await quietRepairRace();
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual(['v0004']);
+    });
+});
+
+/**
+ * The race above, then A's next pull. A's bookkeeping is what its push records from its write (the push's
+ * `extra`): its last pushed version is the repair, and the commit that carried its manifest is recorded with it.
+ * @param {Object} [options] - `foreignBase`: commit a copy of B's write based on that version instead, as a device
+ *   that never saw A's push would have written it
+ * @returns {Promise<{aWritten: Object}>} A's write
+ */
+async function raceThenPrepareA({ foreignBase = null } = {}) {
+    const { serverKind } = await import('./sync-server.js');
+    // B's data differs from A's (a payload's fingerprint leaves its stamp out), so nothing settles as in step
+    const bText = payloadText('b').replace('"index":0}', '"index":0,"editedOnB":true}');
+    const { aWritten } = await quietRepairRace({
+        server: serverKind(),
+        startB: () =>
+            writeSyncGist(
+                'tok',
+                GIST,
+                manifestFor(bText, { server: serverKind() }),
+                createSplitSource(bText),
+                0,
+                null,
+                {
+                    unattended: true,
+                }
+            ),
+    });
+    if (foreignBase) {
+        const manifest = JSON.parse(gist.files.get(MANIFEST_FILE).content);
+        await commit({ [MANIFEST_FILE]: { content: JSON.stringify({ ...manifest, basedOn: foreignBase }, null, 2) } });
+    }
+    const mine = payloadText('mine');
+    device.settings = { sync_enabled: true, sync_token: 'tok', sync_splitGist: true, sync_scope: 'everything' };
+    device.localText = mine;
+    for (const [key, value] of Object.entries({
+        toolasha_sync_gistId: GIST,
+        toolasha_sync_lastSyncedAt: aWritten.manifest.exportedAt,
+        toolasha_sync_lastSyncedSeq: aWritten.syncSeq,
+        toolasha_sync_lastHash: contentHash(mine),
+        toolasha_sync_lastPushedAt: aWritten.manifest.exportedAt,
+        toolasha_sync_lastPushedVersion: aWritten.version ?? null,
+        toolasha_sync_lastPushedManifestVersion: aWritten.manifestVersion ?? null,
+    })) {
+        device.records.set(key, value);
+    }
+    return { aWritten };
+}
+
+/**
+ * A's pull, with console noise muted and any dialog it raises recorded (and declined).
+ * @param {Object} options - For `syncManager.pull`
+ * @returns {Promise<{outcome: Object, asked: Array<string>, replaced: Array<boolean>}>} The pull's outcome, the
+ *   dialogs' titles, and what its replaced-push check answered
+ */
+async function pullAsA(options) {
+    const asked = [];
+    const ask = vi.spyOn(syncManager, '_ask').mockImplementation(async (_token, question) => {
+        asked.push(question?.title);
+        return null;
+    });
+    const check = vi.spyOn(syncManager, '_pushWasReplaced');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+        const outcome = await syncManager.pull(options);
+        return { outcome, asked, replaced: check.mock.results.map((result) => result.value) };
+    } finally {
+        check.mockRestore();
+        ask.mockRestore();
+        warn.mockRestore();
+        error.mockRestore();
+    }
+}
+
+describe("the device whose part repair another device's write was based under", () => {
+    test('A records the commit that carried its manifest, proven by reading it back', async () => {
+        const { aWritten } = await raceThenPrepareA();
+        expect(aWritten.version).toBe('v0004');
+        expect(aWritten.manifestVersion).toBe('v0003');
+    });
+
+    test("A's silent pull does not read B's write as replacing its push", async () => {
+        await raceThenPrepareA();
+        const { outcome, replaced } = await pullAsA({ silent: true });
+        expect(replaced).toEqual([false]);
+        // Past the stand-down into the fast-forward apply (which this harness's storage double cannot finish)
+        expect(outcome?.reason).not.toBe('conflict');
+        expect(device.records.get('toolasha_sync_unapplied') ?? null).toBeNull();
+    });
+
+    test("A's pressed pull raises no conflict dialog", async () => {
+        await raceThenPrepareA();
+        const { asked, replaced } = await pullAsA({ silent: false });
+        expect(replaced).toEqual([false]);
+        expect(asked).not.toContain('Sync conflict');
+    });
+
+    test('a push based under A’s manifest commit is still a replacement (silent and pressed)', async () => {
+        await raceThenPrepareA({ foreignBase: 'v0002' });
+        const silent = await pullAsA({ silent: true });
+        expect(silent.replaced).toEqual([true]);
+        expect(silent.outcome?.reason).toBe('conflict');
+        const pressed = await pullAsA({ silent: false });
+        expect(pressed.replaced).toEqual([true]);
+        expect(pressed.asked).toContain('Sync conflict');
+    });
+
+    test('a push record without the manifest commit (an older build) reads as before', async () => {
+        await raceThenPrepareA();
+        device.records.delete('toolasha_sync_lastPushedManifestVersion');
+        const { replaced } = await pullAsA({ silent: true });
+        expect(replaced).toEqual([true]);
+    });
+});
+
+/**
+ * The layout a device that never chose one writes, through the real manager, gist client and settings storage.
+ * Worst failure: a split write over a chunk gist, which every device on a build older than the split layout
+ * stops reading. Mild: a gist kept in chunks longer than it needed to be.
+ */
+describe('a device that never chose a layout follows the gist', () => {
+    const SHARED_STAMPS = 'settings_changedAt_script_settingsMap_shared';
+
+    /** A payload of its own content (a push re-stamps `exportedAt`, so a payload's content hash leaves it out) */
+    function textOf(marker) {
+        const records = {};
+        for (let index = 0; index < 300; index += 1) records[`s_${index}`] = { note: 'x'.repeat(2000), index };
+        // A key this sync owns (sync-ownership.js), so a merge of the gist keeps it rather than cleaning it out
+        records[`actionSortMode_${marker}`] = { marker };
+        return `{"formatVersion":1,"exportedAt":"2026-12-02T10:00:00.000Z","syncScope":"everything","stores":{"settings":${JSON.stringify(records)}}}`;
+    }
+
+    /** A gist an older build wrote: sealed chunks, its manifest with no layout of its own */
+    async function olderBuildPush(text, extra = {}) {
+        const { serverKind } = await import('./sync-server.js');
+        const sealed = await encryptBytes(await gzipText(text), 'mine');
+        const chunks = chunkPayload(sealed.ciphertext);
+        const { ciphertext: _ciphertext, ...envelope } = sealed;
+        const manifest = manifestFor(text, {
+            server: serverKind(),
+            chunks: chunks.length,
+            compressed: 'gzip',
+            encrypted: { v: 1, ...envelope },
+            ...extra,
+        });
+        await writeSyncGist('tok', GIST, manifest, chunks, 0, null);
+        return manifest;
+    }
+
+    /** A split write by a device that chose the split layout */
+    async function splitPush(text, extra = {}) {
+        const { serverKind } = await import('./sync-server.js');
+        const manifest = manifestFor(text, { server: serverKind(), ...extra });
+        await writeSyncGist('tok', GIST, manifest, createSplitSource(text, { passphrase: 'mine' }), 0, null);
+        return manifest;
+    }
+
+    /** What the gist's head holds, opened as a pull would */
+    async function headPayload() {
+        const read = await readSyncGist('tok', GIST);
+        const packed = read.manifest.layout === 2 ? read.parts : read.payload;
+        return (await syncManager._unpackPayload(read.manifest, packed)).payload;
+    }
+
+    /** This device: synced with the gist at `seen`, the split setting at `split` and never touched */
+    function joinedAt(seen, split) {
+        device.settings = {
+            sync_enabled: true,
+            sync_token: 'tok',
+            sync_passphrase: 'mine',
+            sync_splitGist: split,
+            sync_scope: 'everything',
+        };
+        device.records.set('toolasha_sync_gistId', GIST);
+        device.records.set('toolasha_sync_lastSyncedAt', seen.exportedAt);
+        device.records.set('toolasha_sync_lastSyncedSeq', seen.syncSeq);
+        device.localText = textOf('mine');
+    }
+
+    const headManifest = () => JSON.parse(gist.files.get(MANIFEST_FILE).content);
+    const holdsParts = () => [...gist.files.keys()].some(isPartFileName);
+
+    async function pushQuietly(options = { silent: true, unattended: true }) {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            return await syncManager.push(options);
+        } finally {
+            warn.mockRestore();
+        }
+    }
+
+    test('joining a chunk gist with the setting on by default, it keeps writing chunks', async () => {
+        joinedAt(await olderBuildPush(textOf('older build')), true);
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(headManifest().layout).toBeUndefined();
+        expect(holdsParts()).toBe(false);
+        // An older build still reads it
+        expect(await headPayload()).toContain('"actionSortMode_mine"');
+        // And again on the next push, over the listing this device remembers from its own write
+        device.localText = textOf('mine again');
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(await headPayload()).toContain('"actionSortMode_mine again"');
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(holdsParts()).toBe(false);
+    });
+
+    test('a gist that holds nothing of this sync takes the default: split', async () => {
+        joinedAt({ exportedAt: '2026-12-01T00:00:00.000Z', syncSeq: 0 }, true);
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().layout).toBe(2);
+        expect(holdsParts()).toBe(true);
+    });
+
+    test('a split gist stays split, even with the setting off and untouched', async () => {
+        joinedAt(await splitPush(textOf('split device')), false);
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().layout).toBe(2);
+        expect(headManifest().chunks).toBe(0);
+        // After a page reload (no manifest held in this tab), still split: the base is read, not guessed
+        clearRawFileCache();
+        device.localText = textOf('after reload');
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(await headPayload()).toContain('"actionSortMode_after reload"');
+        expect(headManifest().layout).toBe(2);
+    });
+
+    test('a device whose setting was turned off by hand writes chunks, even over a split gist', async () => {
+        joinedAt(await splitPush(textOf('split device')), true);
+        // The player unticks it: the real save path stamps it as a choice
+        const { default: settingsStorage } = await import('../../core/settings-storage.js');
+        await settingsStorage.saveSettings(
+            { sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: false } },
+            new Set(['sync_splitGist'])
+        );
+        device.settings.sync_splitGist = false;
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(holdsParts()).toBe(false);
+    });
+
+    test('a chosen layout wins over the gist, on or off', async () => {
+        joinedAt(await olderBuildPush(textOf('older build')), true);
+        device.records.set(SHARED_STAMPS, { sync_splitGist: { at: 5, seq: null } });
+        device.records.set('script_settingsMap_shared', { sync_splitGist: { isTrue: true } });
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().layout).toBe(2);
+
+        device.records.set('script_settingsMap_shared', { sync_splitGist: { isTrue: false } });
+        device.localText = textOf('mine, off');
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(await headPayload()).toContain('"actionSortMode_mine, off"');
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(holdsParts()).toBe(false);
+    });
+
+    test('three devices: an older build rewrote a split gist in chunks, and a fresh device keeps it there', async () => {
+        // A device that chose split wrote it; an older build (which cannot read it) pushed chunks over it
+        await splitPush(textOf('chose split'));
+        const older = await olderBuildPush(textOf('older build'), { syncSeq: 2 });
+        joinedAt(older, true);
+        expect(await pushQuietly()).toMatchObject({ ok: true });
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(holdsParts()).toBe(false);
+    });
+
+    test('an older build that pushes between the listing and the write: the rewrite puts it back in chunks', async () => {
+        joinedAt(await splitPush(textOf('chose split')), false);
+        // This device last exchanged the split gist: what it removed and what the older build added are told apart
+        const { wholeKeyHashes } = await import('./sync-payload.js');
+        device.records.set('toolasha_sync_baseline', wholeKeyHashes(textOf('chose split')));
+        // The listing shows split; the older build's chunks land before this write does, and are replaced
+        gist.beforePatch = async () => {
+            await olderBuildPush(textOf('older build'), { syncSeq: 2, exportedAt: '2026-12-02T11:00:00.000Z' });
+        };
+        const outcome = await pushQuietly();
+        expect(outcome.ok).toBe(true);
+        // Its split write (3, followed by the repair of the parts the older build deleted, 4), then the rewrite
+        // with the older build's push folded in (5): in chunks, though the gist's head was this device's split write
+        expect(gist.patches).toBe(5);
+        const splitWrite = JSON.parse(gist.revisions.get(gist.history[2]).get(MANIFEST_FILE).content);
+        expect(splitWrite.layout).toBe(2);
+        expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        expect(holdsParts()).toBe(false);
+        // Both pushes' data in the rewrite: nothing the older build pushed is lost
+        const folded = await headPayload();
+        expect(folded).toContain('"actionSortMode_mine"');
+        expect(folded).toContain('"actionSortMode_older build"');
+    });
+
+    /**
+     * The manifest's record of which builds write the gist. Worst failure: the record lists only new builds
+     * while an older one still writes. Mild: the record starts again and its answer waits a window longer.
+     */
+    describe('the device record in the manifest', () => {
+        const stamp = (id, build) => ({ id, build });
+        const build = (version) => vi.stubGlobal('GM_info', { script: { version } });
+
+        /** What a build from before 3.97 accepts as a manifest (v3.96.0 gist-client.js:937) */
+        const olderBuildReads = (manifest) => !(manifest?.toolashaSync !== 1 || !(Number(manifest?.chunks) >= 1));
+
+        test('three devices, mixed builds: carried by chunk and split writes, dropped by an older build', async () => {
+            // Small gist: its listing carries the manifest, so each write sees the record it carries forward
+            gist.inlineManifest = true;
+            const { serverKind } = await import('./sync-server.js');
+            const sealed = async (text) => {
+                const packed = await encryptBytes(await gzipText(text), 'mine');
+                const { ciphertext, ...envelope } = packed;
+                const chunks = chunkPayload(ciphertext);
+                return {
+                    chunks,
+                    manifest: manifestFor(text, {
+                        server: serverKind(),
+                        chunks: chunks.length,
+                        compressed: 'gzip',
+                        encrypted: { v: 1, ...envelope },
+                    }),
+                };
+            };
+
+            // Device a (3.98.0) writes chunks into a new gist: the record starts with it
+            const first = await sealed(textOf('a'));
+            await writeSyncGist('tok', GIST, first.manifest, first.chunks, 0, null, { device: stamp('a', '3.98.0') });
+            const since = headManifest().devicesSince;
+            expect(Object.keys(headManifest().devices)).toEqual(['a']);
+            expect(olderBuildReads(headManifest())).toBe(true);
+
+            // Device b (3.99.0) writes split: a is carried, b added, the start kept
+            const text = textOf('b');
+            await writeSyncGist(
+                'tok',
+                GIST,
+                manifestFor(text, { server: serverKind() }),
+                createSplitSource(text, { passphrase: 'mine' }),
+                0,
+                null,
+                { device: stamp('b', '3.99.0') }
+            );
+            expect(headManifest().layout).toBe(2);
+            expect(headManifest().devicesSince).toBe(since);
+            expect(headManifest().devices).toMatchObject({ a: { build: '3.98.0' }, b: { build: '3.99.0' } });
+
+            // An older build writes its manifest from scratch: no record at all, which reads as unknown
+            const older = await sealed(textOf('older'));
+            await writeSyncGist('tok', GIST, older.manifest, older.chunks, 0, null);
+            expect(headManifest().devices).toBeUndefined();
+            expect(headManifest().devicesSince).toBeUndefined();
+            const { allDevicesAtLeast } = await import('./sync-devices.js');
+            expect(allDevicesAtLeast(headManifest(), '3.97.0', { now: Date.now() + 365 * 86_400_000 })).toBe(false);
+
+            // Device c (3.98.0) writes next: a new record, c alone, starting now; a and b come back as they write
+            const third = await sealed(textOf('c'));
+            await writeSyncGist('tok', GIST, third.manifest, third.chunks, 0, null, { device: stamp('c', '3.98.0') });
+            expect(Object.keys(headManifest().devices)).toEqual(['c']);
+            expect(Date.parse(headManifest().devicesSince)).toBeGreaterThanOrEqual(Date.parse(since));
+            expect(olderBuildReads(headManifest())).toBe(true);
+            // And an older build's reader still reads the stamped chunk gist
+            expect((await readSyncGist('tok', GIST)).manifest.devices.c.build).toBe('3.98.0');
+        });
+
+        test('a manifest a large chunk gist leaves out of its answer is read by its raw URL and carried', async () => {
+            const first = textOf('a');
+            const chunks = chunkPayload(first);
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('a', '3.98.0'),
+            });
+            // Another tab (nothing remembered): the listing's answer leaves the manifest out
+            clearRawFileCache();
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('b', '3.98.0'),
+            });
+            expect(Object.keys(headManifest().devices).sort()).toEqual(['a', 'b']);
+        });
+
+        test('a manifest that cannot be read at all starts a new record rather than one that forgets devices', async () => {
+            const first = textOf('a');
+            const chunks = chunkPayload(first);
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('a', '3.98.0'),
+            });
+            clearRawFileCache();
+            // Its raw download fails
+            gist.blobs.delete(gist.files.get(MANIFEST_FILE).sha);
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            await writeSyncGist('tok', GIST, manifestFor(first, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('b', '3.98.0'),
+            });
+            warn.mockRestore();
+            expect(Object.keys(headManifest().devices)).toEqual(['b']);
+        });
+
+        test('through the manager: a lasting device id, and the record kept across a page reload', async () => {
+            build('3.98.0');
+            joinedAt(await olderBuildPush(textOf('older build')), true);
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            const id = device.records.get('toolasha_sync_deviceId');
+            expect(id).toMatch(/^[0-9a-f]{32}$/);
+            const record = headManifest();
+            expect(record.devices).toEqual({ [id]: { build: '3.98.0', seenAt: expect.any(String) } });
+
+            // The next push lists the gist against this device's own write (a head check): the record is carried
+            device.localText = textOf('mine between');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().devicesSince).toBe(record.devicesSince);
+
+            // A reload forgets every manifest this tab held: the next push reads the base again and still carries it
+            clearRawFileCache();
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(await headPayload()).toContain('"actionSortMode_mine again"');
+            expect(headManifest().devicesSince).toBe(record.devicesSince);
+            expect(device.records.get('toolasha_sync_deviceId')).toBe(id);
+        });
+
+        test('an older build that pushes between the listing and the write: the rewrite starts the record again', async () => {
+            build('3.98.0');
+            gist.inlineManifest = true;
+            const { serverKind } = await import('./sync-server.js');
+            // A device that chose split, stamped long ago
+            const text = textOf('chose split');
+            const base = manifestFor(text, { server: serverKind() });
+            await writeSyncGist('tok', GIST, base, createSplitSource(text, { passphrase: 'mine' }), 0, null, {
+                device: stamp('chooser', '3.99.0'),
+            });
+            const since = headManifest().devicesSince;
+            joinedAt(base, false);
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(text));
+            gist.beforePatch = async () => {
+                await olderBuildPush(textOf('older build'), { syncSeq: 2, exportedAt: '2026-12-02T11:00:00.000Z' });
+            };
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            // The split write carried the chooser forward; the rewrite after replacing the older build does not:
+            // the record it would carry never saw that build
+            const splitWrite = JSON.parse(gist.revisions.get(gist.history[2]).get(MANIFEST_FILE).content);
+            expect(Object.keys(splitWrite.devices).sort()).toEqual(
+                ['chooser', device.records.get('toolasha_sync_deviceId')].sort()
+            );
+            const head = headManifest();
+            expect(Object.keys(head.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+            expect(head.devicesSince > since).toBe(true);
+        });
+
+        test('a restore puts a revision back with no record', async () => {
+            gist.inlineManifest = true;
+            const text = textOf('theirs');
+            const chunks = chunkPayload(text);
+            await writeSyncGist('tok', GIST, manifestFor(text, { chunks: chunks.length }), chunks, 0, null, {
+                device: stamp('theirs', '3.98.0'),
+            });
+            const revision = JSON.parse(gist.files.get(MANIFEST_FILE).content);
+            // As `_restoreReplaced` writes it: the revision's manifest, no device named
+            await writeSyncGist('tok', GIST, revision, chunks, 0, null, { unattended: true });
+            expect(headManifest().devices).toBeUndefined();
+        });
     });
 });

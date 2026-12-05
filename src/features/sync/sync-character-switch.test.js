@@ -170,6 +170,8 @@ function sharedMap({ token = 'ghp_real', scope = 'everything', passphrase = 'hun
         sync_scope: entry(scope),
         sync_passphrase: entry(passphrase),
         sync_auto: entry(false),
+        // The chunk layout this fake GitHub writes (the split layout is on by default for new installs)
+        sync_splitGist: entry(false),
         color_profit: entry('#123456'),
         formatting_useKMBFormat: entry('full'),
     };

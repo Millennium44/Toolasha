@@ -311,6 +311,47 @@ describe('redaction', () => {
         expect(safe.script_settingsMap_shared.updateCheckHours).toEqual({ value: 24 });
     });
 
+    test('strips the split gist layout and its stamp: a 3.97 device must never receive a new install’s "on"', () => {
+        // Why carrying it was unsafe: a 3.97 device holds a fill for it (its maps predate the id), and a fill
+        // against a fill goes to the other side (the same rule since 3.97.0), so it took "on" and wrote split
+        const fill = { at: 0, seq: null, system: true, fill: true };
+        expect(localStampWins(fill, { ...fill })).toBe(false);
+        storeState.stores.settings.script_settingsMap_shared = {
+            sync_splitGist: { isTrue: true },
+            color_profit: { value: '#123456' },
+        };
+        storeState.stores.settings.settings_changedAt_script_settingsMap_shared = {
+            sync_splitGist: { ...fill },
+            color_profit: { at: 5, seq: null },
+        };
+
+        const safe = redactSettingsStore(storeState.stores.settings);
+
+        expect(safe.script_settingsMap_shared.sync_splitGist).toBeUndefined();
+        expect(safe.settings_changedAt_script_settingsMap_shared.sync_splitGist).toBeUndefined();
+        expect(safe.script_settingsMap_shared.color_profit).toEqual({ value: '#123456' });
+    });
+
+    test('never takes another device’s split gist layout from a payload (each device decides its own)', async () => {
+        storeState.stores.settings.script_settingsMap_shared = { sync_splitGist: { isTrue: false } };
+        const json = JSON.stringify({
+            formatVersion: 1,
+            exportedAt: '2026-01-01T00:00:00.000Z',
+            stores: {
+                settings: {
+                    script_settingsMap_shared: { sync_splitGist: { isTrue: true }, color_profit: { value: '#1' } },
+                    settings_changedAt_script_settingsMap_shared: { sync_splitGist: { at: 99, seq: null } },
+                },
+            },
+        });
+
+        await applyPayload(json);
+
+        const written = importedPayloads[0].stores.settings.script_settingsMap_shared;
+        expect(written.sync_splitGist).toEqual({ isTrue: false });
+        expect(written.color_profit).toEqual({ value: '#1' });
+    });
+
     test('strips the persistence-attempt stamp, which is one browser’s history and not the account’s', () => {
         storeState.stores.settings.toolasha_local_persistStorageAttemptedAt = 1700000000000;
 
@@ -3849,5 +3890,24 @@ describe('a full-backup restore of curated lists that keep deletion tombstones',
         expect(settings.watchlist_c1.entries[0].addedAt).toBe(9_000);
         expect(settings.overlayLayouts.Combat.savedAt).toBe(9_000);
         expect(settings.watchlistPanel).toBe(other);
+    });
+
+    test('a restored split sync layout is landed, not chosen: it gets no stamp (it is device-local)', () => {
+        const payload = {
+            stores: {
+                settings: {
+                    script_settingsMap_shared: {
+                        sync_splitGist: { isTrue: true },
+                        sync_scope: { value: 'everything' },
+                    },
+                },
+            },
+        };
+
+        restampRestoredSettings(payload, 9_000);
+
+        expect(payload.stores.settings.settings_changedAt_script_settingsMap_shared).toEqual({
+            sync_scope: { at: 9_000, seq: null },
+        });
     });
 });

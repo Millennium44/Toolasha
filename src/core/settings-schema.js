@@ -5993,12 +5993,15 @@ export const settingsGroups = {
                 id: 'sync_splitGist',
                 label: 'Upload only what changed',
                 type: 'checkbox',
-                default: false,
+                // On for new players only (PINNED_PREVIOUS_DEFAULTS keeps existing ones off). Untouched, it is only
+                // the layout of a new gist: a write follows the layout the gist already has (sync-manager
+                // `_writeLayout`), so a fresh device never turns a chunk gist split under an older build
+                default: true,
                 requires: 'sync_enabled',
                 help:
-                    'Upload only the parts of your sync data that changed, instead of the whole backup every time. ' +
-                    'Turn on only when every device you sync runs this version or newer: older versions can neither ' +
-                    'read nor push to a gist in this layout.',
+                    'Upload only the parts of your sync data that changed, instead of the whole backup each time. ' +
+                    'Set per device; left untouched, sync keeps the layout your gist already has. Turn it on only ' +
+                    'once every device you sync runs 3.97.0 or newer: older versions cannot read it.',
             },
             sync_onSwitch: {
                 id: 'sync_onSwitch',
