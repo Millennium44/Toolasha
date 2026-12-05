@@ -42,6 +42,8 @@ function inProcessRemote() {
     const handle = createOrbWorkerHandler(
         (reply) => {
             const copy = structuredClone(reply);
+            // A heartbeat is not an answer
+            if (copy.progress) return;
             waiting.get(copy.id)?.(copy);
             waiting.delete(copy.id);
         },
@@ -305,6 +307,65 @@ describe('the worker manager', () => {
         expect(await pending).toEqual({ id: 1, cancelled: true });
         expect(FakeWorker.made[0].terminated).toBe(true);
     });
+
+    test('a worker killed without an error event: after 30 s of silence the request falls back to the page', async () => {
+        vi.useFakeTimers();
+        const expected = await solver().freshCost(COMBAT, [{ hrid: H('armor'), minGrade: 3 }]);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const remote = createOrbCostWorker({ script: '//', WorkerClass: FakeWorker });
+        const s = solver({ remote });
+        const cost = s.freshCost(COMBAT, [{ hrid: H('armor'), minGrade: 3 }]);
+        await vi.advanceTimersByTimeAsync(29_000);
+        expect(FakeWorker.made[0].terminated).toBe(false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(FakeWorker.made[0].terminated).toBe(true);
+        expect(await cost).toEqual(expected);
+        expect(s.remote).toBeNull();
+        expect(s.solves).toBe(1);
+        warn.mockRestore();
+    });
+
+    test('heartbeats keep a long solve alive; the answer stops the watchdog', async () => {
+        vi.useFakeTimers();
+        const remote = createOrbCostWorker({ script: '//', WorkerClass: FakeWorker });
+        remote.onReset = vi.fn();
+        const pending = remote.request({ op: 'fresh' }, () => false);
+        const worker = FakeWorker.made[0];
+        for (let i = 0; i < 6; i++) {
+            vi.advanceTimersByTime(20_000);
+            worker.reply({ id: 1, progress: true });
+        }
+        expect(worker.terminated).toBe(false);
+        worker.reply({ id: 1, result: { value: 3 } });
+        expect(await pending).toEqual({ id: 1, result: { value: 3 } });
+        expect(vi.getTimerCount()).toBe(0);
+        vi.advanceTimersByTime(60 * 60_000);
+        expect(worker.terminated).toBe(false);
+        expect(remote.onReset).not.toHaveBeenCalled();
+    });
+
+    test('Stop and dispose leave no timer behind', async () => {
+        vi.useFakeTimers();
+        const remote = createOrbCostWorker({ script: '//', WorkerClass: FakeWorker });
+        let stop = false;
+        const stopped = remote.request({ op: 'fresh' }, () => stop);
+        stop = true;
+        vi.advanceTimersByTime(60);
+        await stopped;
+        expect(vi.getTimerCount()).toBe(0);
+        const open = remote.request({ op: 'fresh' }, () => false);
+        remote.dispose();
+        await open;
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('an unreadable message from the worker fails it like an error', async () => {
+        const remote = createOrbCostWorker({ script: '//', WorkerClass: FakeWorker });
+        const pending = remote.request({ op: 'fresh' }, () => false);
+        FakeWorker.made[0].onmessageerror({});
+        expect(await pending).toMatchObject({ error: expect.any(String) });
+        expect(FakeWorker.made[0].terminated).toBe(true);
+    });
 });
 
 describe('the worker handler', () => {
@@ -332,10 +393,13 @@ describe('the worker handler', () => {
             n: 4,
             targets: [{ hrid: H('armor'), minGrade: 3 }],
         });
-        await vi.waitFor(() => expect(replies).toHaveLength(2));
-        expect(replies[0]).toEqual({ id: 1, cancelled: true });
+        const answers = () => replies.filter((reply) => !reply.progress);
+        await vi.waitFor(() => expect(answers()).toHaveLength(2));
+        expect(answers()[0]).toEqual({ id: 1, cancelled: true });
         // Solved from the start for the next request, not read from a half-built cache
         const expected = await solver().freshCost(COMBAT, [{ hrid: H('armor'), minGrade: 3 }]);
-        expect(replies[1].result.value / 300000).toBeCloseTo(expected.orbs, 12);
+        expect(answers()[1].result.value / 300000).toBeCloseTo(expected.orbs, 12);
+        // The second solve sent a heartbeat after each slice
+        expect(replies.filter((reply) => reply.id === 2 && reply.progress).length).toBeGreaterThan(0);
     });
 });

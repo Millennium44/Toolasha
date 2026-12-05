@@ -20,6 +20,14 @@ import WORKER_SCRIPT from './talisman-orb-worker-entry.js?worker';
 const POLL_MS = 50;
 
 /**
+ * Silence from the worker, with a request open, before it is presumed dead (killed for memory with no `error`
+ * event). Measured against silence, not elapsed time: the worker posts a heartbeat after every 50 ms slice of a
+ * solve, so a long solve is never cut short; 30 s is several hundred missed heartbeats, and covers a worker the
+ * browser throttles hard in a background tab.
+ */
+const SILENCE_MS = 30 * 1000;
+
+/**
  * Whether a worker can run here.
  * @param {*} script - The bundled worker source
  * @param {*} WorkerClass
@@ -43,6 +51,7 @@ function workerSupported(script, WorkerClass) {
  * @param {Function} [options.WorkerClass]
  * @param {number|null} [options.idleMs] - Let an unused worker go after this long; null (the default) keeps it
  * @param {number} [options.pollMs]
+ * @param {number} [options.silenceMs] - Silence with a request open before the worker is presumed dead
  * @returns {{init: Function, request: Function, dispose: Function, onReset: Function|null}|null}
  */
 export function createOrbCostWorker({
@@ -50,6 +59,7 @@ export function createOrbCostWorker({
     WorkerClass = globalThis.Worker,
     idleMs = null,
     pollMs = POLL_MS,
+    silenceMs = SILENCE_MS,
 } = {}) {
     if (!workerSupported(script, WorkerClass)) return null;
 
@@ -58,17 +68,32 @@ export function createOrbCostWorker({
     let tables = null;
     let nextId = 0;
     let idleTimer = null;
+    let watchdog = null;
     /** id → {resolve, poll} */
     const pending = new Map();
 
     const remote = { onReset: null, init, request, dispose };
 
+    /** Restart the silence count while a request is open; stop it when none is */
+    function armWatchdog() {
+        clearTimeout(watchdog);
+        watchdog = null;
+        if (!worker || pending.size === 0) return;
+        watchdog = setTimeout(() => {
+            watchdog = null;
+            if (pending.size > 0) fail('The orb worker stopped answering.');
+        }, silenceMs);
+    }
+
     function stopWorker() {
         clearTimeout(idleTimer);
         idleTimer = null;
+        clearTimeout(watchdog);
+        watchdog = null;
         if (worker) {
             worker.onmessage = null;
             worker.onerror = null;
+            worker.onmessageerror = null;
             try {
                 worker.terminate();
             } catch {
@@ -86,6 +111,7 @@ export function createOrbCostWorker({
         pending.delete(id);
         clearInterval(entry.poll);
         entry.resolve(reply);
+        armWatchdog();
         armIdle();
     }
 
@@ -112,12 +138,15 @@ export function createOrbCostWorker({
         worker = new WorkerClass(url);
         worker.onmessage = (event) => {
             const reply = event?.data;
-            if (reply && reply.id !== undefined) settle(reply.id, reply);
+            // Any message, a heartbeat included, shows the worker alive
+            armWatchdog();
+            if (reply && reply.id !== undefined && !reply.progress) settle(reply.id, reply);
         };
         worker.onerror = (event) => {
             event?.preventDefault?.();
             fail(event?.message || 'The orb worker failed.');
         };
+        worker.onmessageerror = () => fail('A message from the orb worker could not be read.');
         worker.postMessage({ type: 'init', tables });
     }
 
@@ -157,6 +186,7 @@ export function createOrbCostWorker({
                 settle(id, { id, cancelled: true });
             }, pollMs);
             pending.set(id, { resolve, poll });
+            armWatchdog();
             try {
                 worker.postMessage({ type: 'cost', id, ...message });
             } catch (error) {

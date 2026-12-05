@@ -14,7 +14,8 @@
  * - `{type: 'cost', id, op, typeHrid, n, targets, talisman}`: one request, answered in order
  * - `{type: 'cancel', id}`: stop that request (queued or solving)
  *
- * Messages out: `{id, result}`, `{id, result: null, unsolvable: true}`, `{id, cancelled: true}` or `{id, error}`.
+ * Messages out: `{id, result}`, `{id, result: null, unsolvable: true}`, `{id, cancelled: true}` or `{id, error}`,
+ * and `{id, progress: true}` after every slice of a solve (a heartbeat, not an answer).
  */
 
 import { solveShape, renamed, costFromSolution } from './talisman-orb-costs.js';
@@ -79,6 +80,8 @@ export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow 
                     if (now() - sliceStart > SLICE_MS) {
                         await yieldNow();
                         if (cancelled.delete(id)) return post({ id, cancelled: true });
+                        // A heartbeat: the page reads silence as a worker the browser killed without an error
+                        post({ id, progress: true });
                         sliceStart = now();
                     }
                     step = runner.next();
