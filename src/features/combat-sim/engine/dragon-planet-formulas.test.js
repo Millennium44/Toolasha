@@ -163,7 +163,7 @@ describe('Shield Bash', () => {
 });
 
 describe('Dragonbreath', () => {
-    function breath(rules, { dbr = 0, queue } = {}) {
+    function breath(rules, { dbr = 0, damageTaken = 0, queue } = {}) {
         install({ rules });
         const dragon = monster(DRAGON);
         expect(dragon.combatDetails.attackLevel).toBe(270);
@@ -177,6 +177,20 @@ describe('Dragonbreath', () => {
                     ratioBoost: 0,
                     flatBoost: dbr,
                     duration: 300 * ONE_SECOND,
+                },
+                0
+            );
+            setTotals(target, 263);
+        }
+        if (damageTaken > 0) {
+            // An Elder Dragon's Maim, the way the engine carries any damage_taken debuff
+            target.addBuff(
+                {
+                    uniqueHrid: '/buff_uniques/maim',
+                    typeHrid: '/buff_types/damage_taken',
+                    ratioBoost: 0,
+                    flatBoost: damageTaken,
+                    duration: 12 * ONE_SECOND,
                 },
                 0
             );
@@ -199,6 +213,15 @@ describe('Dragonbreath', () => {
         expect((4 * 280 * 100) / (363 + 360)).toBeCloseTo(154.9, 1);
         expect(breath(true, { dbr: 360, queue: [0, 1 - 1e-12] }).taken).toBe(155);
         expect(breath(true, { dbr: 360, queue: [0, 0] }).taken).toBe(78); // ceil(77.45)
+    });
+
+    test('damage taken (Maim L40, +11.12%) raises the breath like any hit: 309 becomes 343 at most', () => {
+        // Measured live 2026-12-05: Elder breath hits of 537 and 511 against a 485 ceiling, each with the
+        // Elder's Maim L40 (0.08 + 0.0008 x 39) on the player; no hit without a debuff passed the ceiling
+        const dt = 0.08 + 0.0008 * 39;
+        expect(((4 * 280 * 100) / 363) * (1 + dt)).toBeCloseTo(342.85, 2);
+        expect(breath(true, { damageTaken: dt, queue: [0, 1 - 1e-12] }).taken).toBe(343);
+        expect(breath(true, { damageTaken: dt, queue: [0, 0] }).taken).toBe(172); // ceil(171.43)
     });
 
     test('hit chance is Attack 270 against Defense 160 on the accuracy curve (0.668)', () => {

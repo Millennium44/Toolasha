@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dragonbreath and damage-taken debuffs in the Combat Sim
+
+On the test server's Dragon Planet, the simulated breath now grows with any damage-taken debuff on its target, such as the Elder Dragon's Maim, as the game's breaths were measured to do.
+
 ### Guild idle week as a table
 
 The guild Overview's "This week" idle list is now a table in two columns side by side: member, idle count with a bar, and last idle time, instead of a centered sentence per member, so far more fits before it scrolls.
