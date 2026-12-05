@@ -524,6 +524,10 @@ class LabyrinthClearRate {
             this._onBuffInputsChanged();
         };
         dataManager.on('action_completed', this._actionCompletedHandler);
+        // Between labyrinth messages the held supplies change only in the bag (a purchase, or the bag
+        // standing in for a run whose stock the payload does not carry)
+        this._suppliesItemsHandler = () => this.onSupplyCountsMaybeChanged();
+        dataManager.on('items_updated', this._suppliesItemsHandler);
 
         // The room log shows fights beside the rate that was predicted for them,
         // and owns none of that: the sims and the fight record both live here.
@@ -791,6 +795,13 @@ class LabyrinthClearRate {
                 dataManager.off('action_completed', this._actionCompletedHandler);
                 this._actionCompletedHandler = null;
             }
+
+            if (this._suppliesItemsHandler) {
+                dataManager.off('items_updated', this._suppliesItemsHandler);
+                this._suppliesItemsHandler = null;
+            }
+            this._supplySig = null;
+            this._planSupplyMark = null;
 
             if (this.snapshotUpdateHandler) {
                 loadoutSnapshot.offUpdate(this.snapshotUpdateHandler);
@@ -1144,6 +1155,8 @@ class LabyrinthClearRate {
                         this.scheduleAutoPath('reveal');
                     }
                 }
+                // The run's own stock rides this message: a count the plan on screen no longer fits
+                this.onSupplyCountsMaybeChanged();
             } finally {
                 this._gridMemo = null;
             }
@@ -6065,6 +6078,7 @@ class LabyrinthClearRate {
                 : '';
             if (path.budget?.exitOutOfReach && !path.route.size) {
                 // Nothing drawn: no route the torches held can finish, and no chest within them either
+                this.markPlanSupplies(supplies, true);
                 this.setTileStatus(`No route to the exit with ${heldTorches} — ${outOfReach}`, true);
                 return;
             }
@@ -6207,6 +6221,12 @@ class LabyrinthClearRate {
                 ? ` · ${plural(unsimmed, 'fight')} could not be simmed — press Path again`
                 : '';
 
+            // What the plan was drawn against, so a later count change re-paths only when it matters
+            this.markPlanSupplies(
+                supplies,
+                !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torches.over
+            );
+
             if (budget?.exitOutOfReach) {
                 // The route drawn opens the chests the supplies held still reach; the exit is not on it
                 this.setTileStatus(
@@ -6293,6 +6313,8 @@ class LabyrinthClearRate {
 
     clearPathOverlays() {
         this._shroudStepPlan = null;
+        // The supplies a plan was drawn against go with it: a supply change re-paths only a plan on screen
+        this._planSupplyMark = null;
         this.refreshStepButtons();
         document.querySelectorAll(`.${PATH_OVERLAY_CLASS}`).forEach((el) => el.remove());
     }
@@ -7048,8 +7070,9 @@ class LabyrinthClearRate {
      */
     scheduleAutoPath(reason = 'beacon') {
         if (!config.getSetting('labyrinthAutoPath')) return;
-        // A room clear's reveal has its own switch, under the Auto-path one
-        if (reason === 'reveal' && !config.getSetting('labyrinthAutoPathOnReveal')) return;
+        // A room clear's reveal has its own switch, under the Auto-path one; a supply count change
+        // (mostly the torch a room clear spends) follows the same switch
+        if (reason !== 'beacon' && !config.getSetting('labyrinthAutoPathOnReveal')) return;
         if (this.autoPathTimer) {
             // A beacon landing on a pending reveal makes it a beacon's: the reveal switch no longer gates it
             if (reason === 'beacon') this._autoPathReason = 'beacon';
@@ -7065,7 +7088,7 @@ class LabyrinthClearRate {
             // Every way out below that starts no path gives the held step buttons back
             if (
                 !config.getSetting('labyrinthAutoPath') ||
-                (firedFor === 'reveal' && !config.getSetting('labyrinthAutoPathOnReveal')) ||
+                (firedFor !== 'beacon' && !config.getSetting('labyrinthAutoPathOnReveal')) ||
                 // The floor and the character still the ones the reveal was about
                 this.currentFloor !== floor ||
                 dataManager.getCurrentCharacterId() !== characterId ||
@@ -7100,6 +7123,107 @@ class LabyrinthClearRate {
     }
 
     /**
+     * Torches and shrouds held beyond what the stored plan still needs (negative when short): the
+     * plan's uncleared rooms, the Shroud step's rooms costing a shroud and the rest a torch.
+     * Null when no plan for this floor and character is stored.
+     * @param {Object} supplies - getSupplyCounts() result
+     * @returns {{torch: number, shroud: number}|null}
+     */
+    planSupplySlack(supplies) {
+        const plan = this._shroudStepPlan;
+        if (!plan || !this.roomData) return null;
+        if (plan.floor !== this.currentFloor || plan.characterId !== (dataManager.getCurrentCharacterId() ?? null)) {
+            return null;
+        }
+        const flat = this.roomData.flat();
+        const shrouded = new Set(plan.targets.map((t) => t.idx));
+        let torch = 0;
+        let shroud = 0;
+        for (const idx of plan.route) {
+            if (idx === LABYRINTH_ENTRANCE || flat[idx]?.isCleared) continue;
+            if (shrouded.has(idx)) shroud++;
+            else torch++;
+        }
+        return { torch: supplies.torch - torch, shroud: supplies.shroud - shroud };
+    }
+
+    /**
+     * The held counts as one comparable value, and the floor and character they were read on.
+     * @param {Object} supplies - getSupplyCounts() result
+     * @returns {{key: string, sig: string}}
+     */
+    supplySignature(supplies) {
+        return {
+            key: `${this.currentFloor}:${dataManager.getCurrentCharacterId() ?? null}`,
+            sig: `${!!supplies.known}:${supplies.torch}:${supplies.shroud}:${supplies.beacon}`,
+        };
+    }
+
+    /**
+     * Record what the plan just drawn was planned against.
+     * @param {Object} supplies - getSupplyCounts() result the plan used
+     * @param {boolean} limited - The plan was cut to, or falls short of, what is held
+     */
+    markPlanSupplies(supplies, limited) {
+        // The counts the plan used are the baseline the next change is measured from
+        this._supplySig = this.supplySignature(supplies);
+        this._planSupplyMark = {
+            floor: this.currentFloor,
+            characterId: dataManager.getCurrentCharacterId() ?? null,
+            known: !!supplies.known,
+            torch: supplies.torch,
+            shroud: supplies.shroud,
+            limited,
+            slack: supplies.known ? this.planSupplySlack(supplies) : null,
+        };
+    }
+
+    /**
+     * The held torches, shrouds or beacons may have changed (a labyrinth message, an inventory update):
+     * when they did, and the plan on this floor no longer fits what is held, re-path as a reveal would.
+     *
+     * The plan's own spending never re-paths: a room entered spends the torch the plan counted for it,
+     * so what is held and what the plan still needs fall together. Only a change that moves the
+     * difference re-paths — the plan can no longer be finished (and was not already that short), or
+     * more is held than a plan cut down to the supplies had. A count first seen, a new floor or
+     * character, a run that has ended and a floor with no plan drawn are only recorded.
+     */
+    onSupplyCountsMaybeChanged() {
+        if (!this.currentFloor || !this.roomData) return;
+        const supplies = this.getSupplyCounts();
+        if (!supplies.runActive) return;
+        const characterId = dataManager.getCurrentCharacterId() ?? null;
+        const now = this.supplySignature(supplies);
+        const last = this._supplySig;
+        this._supplySig = now;
+        if (!last || last.key !== now.key || last.sig === now.sig) return;
+        const mark = this._planSupplyMark;
+        if (!mark || mark.floor !== this.currentFloor || mark.characterId !== characterId) return;
+        if (this.supplyChangeMatters(mark, supplies)) this.scheduleAutoPath('supply');
+    }
+
+    /**
+     * Whether held counts that changed make the plan drawn against `mark` out of date.
+     * @param {Object} mark - markPlanSupplies record
+     * @param {Object} supplies - getSupplyCounts() result now
+     * @returns {boolean}
+     */
+    supplyChangeMatters(mark, supplies) {
+        if (!!supplies.known !== mark.known) return true;
+        if (!supplies.known) return false;
+        const slack = this.planSupplySlack(supplies);
+        if (!slack || !mark.slack) {
+            // Nothing drawn for the exit (out of reach): more held may now reach it
+            return mark.limited && (supplies.torch > mark.torch || supplies.shroud > mark.shroud);
+        }
+        for (const kind of ['torch', 'shroud']) {
+            if (slack[kind] < 0 && slack[kind] !== mark.slack[kind]) return true;
+            if (mark.limited && slack[kind] > mark.slack[kind]) return true;
+        }
+        return false;
+    }
+
+    /**
      * Whether the path Auto-path queued behind a room calculation was a room-clear reveal's and that
      * option has been turned off since. A manual press's queue (`_pathQueuedAuto` false) and a
      * beacon's are never withdrawn by it.
@@ -7107,15 +7231,16 @@ class LabyrinthClearRate {
     revealQueueWithdrawn() {
         return (
             !!this._pathQueuedAuto &&
-            this._pathQueuedReason === 'reveal' &&
+            this._pathQueuedReason !== 'beacon' &&
             !config.getSetting('labyrinthAutoPathOnReveal')
         );
     }
 
     /** The reveal option went off: drop a pending or queued reveal-triggered path, keep beacon and manual ones */
     withdrawRevealAutoPath() {
-        const pendingReveal = this.autoPathTimer && this._autoPathReason === 'reveal';
-        const queuedReveal = this._pathQueuedAuto && this._pathQueuedReason === 'reveal';
+        // A supply change's re-path rides the same switch as a reveal's
+        const pendingReveal = this.autoPathTimer && this._autoPathReason !== 'beacon';
+        const queuedReveal = this._pathQueuedAuto && this._pathQueuedReason !== 'beacon';
         if (pendingReveal || queuedReveal) this.cancelAutoPath();
     }
 

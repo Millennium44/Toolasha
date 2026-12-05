@@ -1976,6 +1976,172 @@ describe('planning against the supplies actually held', () => {
         });
     });
 
+    describe('re-pathing when the held supplies change', () => {
+        const OPEN = { roomType: '/labyrinth_room_types/rest' };
+        /** E U U / . . F with ? rooms costed as shrouds: the shroud-free way out is 3, 4, 5 */
+        const floorRooms = (cleared = []) => {
+            const rooms = [
+                [{ isCleared: true }, null, null],
+                [{ ...OPEN }, { ...OPEN }, null],
+            ];
+            for (const idx of cleared) rooms[Math.floor(idx / 3)][idx % 3] = { ...OPEN, isCleared: true };
+            return rooms;
+        };
+        /** A labyrinth_updated for this floor, carrying the run's own stock the way the server does */
+        const message = (torch, shroud, rooms = floorRooms()) => ({
+            labyrinth: {
+                currentFloor: 5,
+                roomData: rooms,
+                torchItemHrid: '/items/expert_torch',
+                torchCount: torch,
+                shroudItemHrid: '/items/expert_shroud',
+                shroudCount: shroud,
+            },
+        });
+        const switches = { off: new Set() };
+
+        async function drawWith(torch, shroud) {
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            labyrinthClearRate.roomData = floorRooms();
+            labyrinthClearRate.onLabyrinthUpdated(message(torch, shroud));
+            await labyrinthClearRate.runPathCalculation();
+        }
+        const repathPending = () => !!labyrinthClearRate.autoPathTimer;
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            switches.off = new Set(['labyrinthAutoCalcTiles']);
+            configMock.getSetting.mockImplementation((key) => !switches.off.has(key));
+            // A plan, a baseline or a re-path an earlier suite left behind is not this suite's
+            labyrinthClearRate.cancelAutoPath();
+            labyrinthClearRate._supplySig = null;
+            labyrinthClearRate._planSupplyMark = null;
+        });
+
+        afterEach(() => {
+            labyrinthClearRate.cancelAutoPath();
+            labyrinthClearRate.clearStepHold();
+            labyrinthClearRate._labyrinth = null;
+            labyrinthClearRate._supplySig = null;
+            labyrinthClearRate._planSupplyMark = null;
+            configMock.getSetting.mockImplementation(() => true);
+            vi.useRealTimers();
+        });
+
+        test('a torch lost that the plan counted on re-paths, and Next waits for it', async () => {
+            await drawWith(3, 5);
+            expect(repathPending()).toBe(false);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 5));
+
+            expect(repathPending()).toBe(true);
+            expect(labyrinthClearRate.stepHoldActive()).toBe(true);
+            expect(labyrinthClearRate.describeNextStep().code).toBe('pathing');
+        });
+
+        test('the torch the plan itself spends on its next room does not re-path', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 5, floorRooms([3])));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('an unchanged count does not re-path, so a re-path cannot set off another', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(3, 5));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('more torches than a cut-down plan had re-paths it', async () => {
+            // Two torches and a shroud: the way out was reshaped through a shroud
+            await drawWith(2, 1);
+            expect(labyrinthClearRate._planSupplyMark.limited).toBe(true);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(5, 1));
+
+            expect(repathPending()).toBe(true);
+        });
+
+        test('more held than a plan that already fitted changes nothing', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(9, 5));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('nothing drawn because the exit was out of reach: a torch more re-paths', async () => {
+            await drawWith(0, 5);
+            expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(1, 5));
+
+            expect(repathPending()).toBe(true);
+        });
+
+        test('with re-path on reveal off, a supply change does not re-path either', async () => {
+            await drawWith(3, 5);
+            switches.off.add('labyrinthAutoPathOnReveal');
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 5));
+
+            expect(repathPending()).toBe(false);
+            expect(labyrinthClearRate.stepHoldActive()).toBe(false);
+        });
+
+        test('the next floor has no plan of its own yet, so its first count change does not re-path', async () => {
+            await drawWith(3, 5);
+
+            const next = (torch) => ({ labyrinth: { ...message(torch, 5).labyrinth, currentFloor: 6 } });
+            labyrinthClearRate.onLabyrinthUpdated(next(3));
+            labyrinthClearRate.onLabyrinthUpdated(next(1));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('a run ending mid-floor does not re-path, whatever the bag then reads', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { isActive: false, currentFloor: 0 } });
+            bag.items = [supplyItem('/items/expert_torch', 1)];
+            labyrinthClearRate.onSupplyCountsMaybeChanged();
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('an inventory update that makes unknown counts known re-paths through the items_updated handler', async () => {
+            // No stock in the payload and an unreadable bag: the plan was drawn against unknown counts
+            bag.items = null;
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            labyrinthClearRate.roomData = floorRooms();
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 5, roomData: floorRooms() } });
+            await labyrinthClearRate.runPathCalculation();
+            expect(labyrinthClearRate._planSupplyMark.known).toBe(false);
+
+            dataManagerMock.on.mockClear();
+            labyrinthClearRate.isInitialized = false;
+            labyrinthClearRate.initializeClearRate();
+            onTestFinished(() => {
+                labyrinthClearRate.unregisterHandlers = [];
+                labyrinthClearRate.disable();
+                labyrinthClearRate.isInitialized = false;
+            });
+            const handler = dataManagerMock.on.mock.calls.filter((c) => c[0] === 'items_updated').at(-1)[1];
+
+            bag.items = [supplyItem('/items/expert_torch', 1)];
+            handler({});
+
+            expect(repathPending()).toBe(true);
+        });
+    });
+
     describe('planning for more beacons than are placed now', () => {
         const planForInput = (value) => {
             const input = document.createElement('input');
