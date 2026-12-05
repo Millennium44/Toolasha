@@ -420,6 +420,8 @@ export const LEFT_OUT = {
     itemTooltip_craftCostSubMaterials: 'child of the default-off detailed profit table',
     market_bulkSellVendorCheck: 'child of the default-off Bulk Sell Assistant',
     market_bulkSellHoldFavorites: 'child of the default-off Bulk Sell Assistant',
+    sync_splitGist:
+        'how sync lays out the gist, which other devices on older builds must still read; a preset must not decide it',
 };
 
 /** Presets that can be ticked together. Essentials is always the base of a combined apply. */

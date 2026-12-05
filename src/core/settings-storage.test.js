@@ -1330,6 +1330,8 @@ describe('flipped checkbox defaults reach new players only', () => {
         'itemTooltip_multiActionProfit',
         'networth_abilityBooksAsInventory',
         'upgradeAdvisor_compareRoutes',
+        // A device-wide (shared) setting: pinned in the character's map, which the shared map overlays
+        'sync_splitGist',
     ];
     const box = (id, isTrue) => ({ id, type: 'checkbox', isTrue });
 

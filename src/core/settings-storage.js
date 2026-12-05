@@ -143,6 +143,9 @@ const PINNED_PREVIOUS_DEFAULTS = [
     // Upgrade advisors priced by the preferred acquisition route: on for new players only (2026-11-11); an
     // existing player keeps the advisor's own quote until they turn it on
     { batch: 'p5', id: 'upgradeAdvisor_compareRoutes', previous: false },
+    // The split sync layout: on for new players only (2026-12-05). Untouched, it only picks the layout of a new
+    // gist (a write follows the gist's own), and an existing player's new gist stays readable to older builds
+    { batch: 'p6', id: 'sync_splitGist', previous: false },
 ];
 
 /** The batch an entry belongs to when it does not name one */
