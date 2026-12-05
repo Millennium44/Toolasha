@@ -152,6 +152,22 @@ describe('Shield Bash', () => {
         expect(missPlayer.combatBuffs['/buff_uniques/shield_bash_armor']).toBeUndefined();
     });
 
+    test("a weaker bash replaces the wearer's own stronger buff (one instance per source)", () => {
+        install({ rules: true });
+        const player = readyTank();
+        const sim = simWith([player], [monster(BRUTE)]);
+        const bash = player.abilities[1];
+        const effect = bash.abilityEffects.find((e) => e.buffs);
+        const armorBase = player.combatDetails.totalArmor;
+        sim.processAbilityBuffEffect(player, bash, effect, 1000);
+        expect(player.combatBuffs['/buff_uniques/shield_bash_armor'].flatBoost).toBeCloseTo(200, 9);
+        sim.simulationTime = 3 * ONE_SECOND;
+        sim.processAbilityBuffEffect(player, bash, effect, 100);
+        expect(player.combatBuffs['/buff_uniques/shield_bash_armor'].flatBoost).toBeCloseTo(20, 9);
+        expect(player.buffSources.get('/buff_uniques/shield_bash_armor')).toHaveLength(1);
+        expect(player.combatDetails.totalArmor).toBeCloseTo(armorBase + 20, 9);
+    });
+
     test('flag off: the per-damage buff is the data value as it stood before the patch was built', () => {
         install({ rules: false });
         const player = readyTank();
@@ -315,6 +331,85 @@ describe('Provoke expose', () => {
         const provoke = new Ability('/abilities/provoke', 200);
         sim.processAbilityBuffEffect(caster, provoke, provoke.abilityEffects[0]);
         expect(caster.combatDetails.totalArmor).toBe(armor);
+    });
+
+    describe('one expose per caster (developer, 2026-12-05: one instance per source, target and buff)', () => {
+        const EXPOSE = '/buff_uniques/provoke_expose_on_attacker';
+
+        /** Cast Provoke (level 200) on each caster; returns the expose ratio per 100 OR it gives them */
+        function provoked(sim, ...casters) {
+            for (const caster of casters) {
+                const provoke = new Ability('/abilities/provoke', 200);
+                sim.processAbilityBuffEffect(caster, provoke, provoke.abilityEffects[0]);
+            }
+            return casters[0].combatBuffs['/buff_uniques/provoke_expose'].ratioBoost;
+        }
+
+        test('a caster whose OR dropped replaces its own stronger expose at once', () => {
+            install({ rules: true });
+            const caster = readyTank();
+            const attacker = monster(BRUTE);
+            const sim = simWith([caster], [attacker]);
+            const r = provoked(sim, caster);
+            const armorBase = attacker.combatDetails.totalArmor;
+
+            setTotals(caster, 400); // r x 400 / 100, under the 0.5 cap
+            sim._processAttack(attacker, caster, null);
+            expect(attacker.combatBuffs[EXPOSE].ratioBoost).toBeCloseTo(-4 * r, 9);
+
+            sim.simulationTime = 2 * ONE_SECOND;
+            setTotals(caster, 100); // Invincible ended
+            sim._processAttack(attacker, caster, null);
+            expect(attacker.combatBuffs[EXPOSE].ratioBoost).toBeCloseTo(-r, 9);
+            expect(attacker.buffSources.get(EXPOSE)).toHaveLength(1);
+            expect(attacker.combatDetails.totalArmor).toBeCloseTo(armorBase * (1 - r), 9);
+
+            // The weaker one runs its own 6 s from the second hit
+            attacker.removeExpiredBuffs(8 * ONE_SECOND - 1);
+            expect(attacker.combatBuffs[EXPOSE].ratioBoost).toBeCloseTo(-r, 9);
+            attacker.removeExpiredBuffs(8 * ONE_SECOND);
+            expect(attacker.combatBuffs[EXPOSE]).toBeUndefined();
+            expect(attacker.combatDetails.totalArmor).toBeCloseTo(armorBase, 9);
+        });
+
+        test('two casters: the strongest applies, and the weaker holds for its own time after it lapses', () => {
+            install({ rules: true });
+            const strong = readyTank({ hrid: 'strong' });
+            const weak = readyTank({ hrid: 'weak' });
+            const attacker = monster(BRUTE);
+            const sim = simWith([strong, weak], [attacker]);
+            const r = provoked(sim, strong, weak);
+            const armorBase = attacker.combatDetails.totalArmor;
+            setTotals(strong, 400);
+            setTotals(weak, 100);
+
+            sim._processAttack(attacker, strong, null); // 4r until 6 s
+            sim.simulationTime = 1 * ONE_SECOND;
+            sim._processAttack(attacker, weak, null); // r until 7 s
+            expect(attacker.combatBuffs[EXPOSE].ratioBoost).toBeCloseTo(-4 * r, 9);
+            expect(attacker.buffSources.get(EXPOSE)).toHaveLength(2);
+
+            attacker.removeExpiredBuffs(6 * ONE_SECOND);
+            expect(attacker.combatBuffs[EXPOSE].ratioBoost).toBeCloseTo(-r, 9);
+            expect(attacker.combatDetails.totalArmor).toBeCloseTo(armorBase * (1 - r), 9);
+            attacker.removeExpiredBuffs(7 * ONE_SECOND);
+            expect(attacker.combatBuffs[EXPOSE]).toBeUndefined();
+        });
+
+        test('the same caster at the same OR refreshes its one expose', () => {
+            install({ rules: true });
+            const caster = readyTank();
+            const attacker = monster(BRUTE);
+            const sim = simWith([caster], [attacker]);
+            const r = provoked(sim, caster);
+            setTotals(caster, 200);
+            sim._processAttack(attacker, caster, null);
+            sim.simulationTime = 4 * ONE_SECOND;
+            sim._processAttack(attacker, caster, null);
+            expect(attacker.buffSources.get(EXPOSE)).toHaveLength(1);
+            attacker.removeExpiredBuffs(10 * ONE_SECOND - 1);
+            expect(attacker.combatBuffs[EXPOSE].ratioBoost).toBeCloseTo(-2 * r, 9);
+        });
     });
 
     test('an auto attack on the caster exposes the attacker; flag off it does not', () => {

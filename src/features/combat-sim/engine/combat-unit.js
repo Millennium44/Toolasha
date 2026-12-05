@@ -42,6 +42,9 @@ function isFastOpener(hrid) {
  */
 export const EXPOSED_BUFF_TYPE = '/buff_types/toolasha_exposed';
 
+/** The unit that applied a buff instance (see `CombatUnit.addBuff`); null when the caller named none */
+const BUFF_APPLIER = Symbol('buffApplier');
+
 /** The buff types Fortify scales: armor and the three elemental resistances */
 const FORTIFY_BUFF_TYPES = ['armor', 'water_resistance', 'nature_resistance', 'fire_resistance'];
 
@@ -246,9 +249,10 @@ class CombatUnit {
         },
     };
     combatBuffs = {};
-    // All active sources per buff uniqueHrid; combatBuffs holds the strongest.
-    // The game applies the strongest source of a buff and falls back to the
-    // next strongest when it expires.
+    // All active instances per buff uniqueHrid, at most one per applying unit
+    // (see addBuff); combatBuffs holds the strongest. The game applies the
+    // strongest applier's instance and falls back to the next strongest when
+    // it expires.
     buffSources = new Map();
     permanentBuffs = {};
     zoneBuffs = {};
@@ -523,7 +527,23 @@ class CombatUnit {
         this.combatDetails.combatStats.tenacity += boostOf('/buff_types/tenacity').flatBoost;
     }
 
-    addBuff(buff, currentTime) {
+    /**
+     * Apply a buff or debuff to this unit.
+     *
+     * The game keeps one instance per (applying unit, target, buff unique): a unit's new application replaces its
+     * own previous one on this target, even when the new one is weaker, while applications from different units
+     * live side by side and the strongest applies (developer, 2026-12-05). So the expose a bulwark applies after its
+     * Overall Resistance dropped replaces the stronger one it applied a moment before, instead of the stronger one
+     * running out its 6 s.
+     *
+     * Without an `applier` (a caller outside the engine's casts: test fixtures, tools) the old rule holds among the
+     * sourceless instances: a same-strength reapply refreshes in place, any other strength is added beside it.
+     *
+     * @param {Object} buff - The buff definition (copied, never mutated)
+     * @param {number} currentTime - Simulation time the buff starts
+     * @param {Object} [applier] - The unit that applied it (this unit itself for its own drinks and self-casts)
+     */
+    addBuff(buff, currentTime, applier) {
         // Copied because buff definitions are shared across aura targets and sim
         // runs, and this one is about to be stamped with a start time.
         //
@@ -532,6 +552,9 @@ class CombatUnit {
         // takes fifty times longer for it. Buffs are applied on every tea tick,
         // every aura, every curse — it added up to real time.
         const instance = { ...buff, startTime: currentTime };
+        // A symbol key: invisible to JSON and structured clone, so a unit reference never leaks into anything that
+        // serializes a buff
+        instance[BUFF_APPLIER] = applier ?? null;
 
         let sources = this.buffSources.get(instance.uniqueHrid);
         if (!sources) {
@@ -539,14 +562,16 @@ class CombatUnit {
             this.buffSources.set(instance.uniqueHrid, sources);
         }
 
-        // Drop expired sources, then refresh-in-place when the same-strength
-        // source reapplies (recast/re-tick) so lists stay bounded
+        // Drop expired instances, then replace the applier's own one. Sourceless instances keep the old rule:
+        // refresh-in-place when the same strength reapplies (recast/re-tick) so lists stay bounded.
         const active = sources.filter((b) => b.startTime + b.duration > currentTime);
-        const sameStrength = active.findIndex(
-            (b) => b.ratioBoost === instance.ratioBoost && b.flatBoost === instance.flatBoost
-        );
-        if (sameStrength !== -1) {
-            active[sameStrength] = instance;
+        const own = applier
+            ? active.findIndex((b) => b[BUFF_APPLIER] === applier)
+            : active.findIndex(
+                  (b) => !b[BUFF_APPLIER] && b.ratioBoost === instance.ratioBoost && b.flatBoost === instance.flatBoost
+              );
+        if (own !== -1) {
+            active[own] = instance;
         } else {
             active.push(instance);
         }
@@ -582,7 +607,17 @@ class CombatUnit {
         for (let i = 1; i < sources.length; i++) {
             const b = sources[i];
             const ratioDiff = Math.abs(b.ratioBoost) - Math.abs(strongest.ratioBoost);
-            if (ratioDiff > 0 || (ratioDiff === 0 && Math.abs(b.flatBoost) > Math.abs(strongest.flatBoost))) {
+            const flatDiff = Math.abs(b.flatBoost) - Math.abs(strongest.flatBoost);
+            // Equal strength from two appliers: the one running longest. Before buffs were kept per applier, a
+            // same-strength application from anyone refreshed the one instance, so this is the instance (and the
+            // start time) every reader saw then.
+            if (
+                ratioDiff > 0 ||
+                (ratioDiff === 0 && flatDiff > 0) ||
+                (ratioDiff === 0 &&
+                    flatDiff === 0 &&
+                    b.startTime + b.duration > strongest.startTime + strongest.duration)
+            ) {
                 strongest = b;
             }
         }
