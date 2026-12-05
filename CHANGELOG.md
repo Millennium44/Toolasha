@@ -22,6 +22,10 @@ After a Sim All Zones pass saves, the queue edit menu, the Pinned Actions page a
 
 When two copies of the same chat line merge, the kept line now takes any icon or name color only the other copy had, so restored lines no longer lose them.
 
+### Talisman Budget sets build faster without freezing the page
+
+Orb costs for Budget sets, Rebuild and Improve mine are now worked out in the background, so those runs take about half as long and the game stays responsive while they run. Results are unchanged.
+
 ### Deleted enhancing sessions stay deleted through a sync pull
 
 A session deleted in one tab while another tab was pulling from sync could come back once. The pull now keeps a delete made while it runs unless it is also bringing that session's list down from sync, and a session you restore is still never deleted again.
