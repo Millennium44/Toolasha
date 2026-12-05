@@ -178,6 +178,85 @@ describe('Shield Bash', () => {
     });
 });
 
+describe('one buff instance per applying unit, through the engine (developer, 2026-12-05)', () => {
+    const WEAKEN = '/buff_uniques/weaken';
+
+    function holder(hrid, weaken) {
+        const unit = readyTank({ hrid });
+        unit.combatDetails.maxHitpoints = 1e9;
+        unit.combatDetails.currentHitpoints = 1e9;
+        unit.combatDetails.combatStats.weaken = weaken;
+        return unit;
+    }
+
+    test("weaken: an attacker hitting two holders carries one weaken per holder; a holder's repeat replaces its own", () => {
+        install({ rules: false });
+        const attacker = monster(BRUTE);
+        const a = holder('a', 0.05);
+        const b = holder('b', 0.1);
+        const sim = simWith([a, b], [attacker]);
+        // Only one holder alive at a time, so the auto attack's threat roll has one target
+        const autoAttackOn = (unit) => {
+            sim.players = [unit];
+            sim.processAutoAttackEvent({ source: attacker });
+        };
+
+        autoAttackOn(a); // stack 1: a's weaken 0.05 x 1
+        autoAttackOn(b); // stack 2: b's weaken 0.1 x 2
+        let instances = attacker.buffSources.get(WEAKEN);
+        expect(instances).toHaveLength(2);
+        expect(attacker.combatBuffs[WEAKEN].ratioBoost).toBeCloseTo(-0.2, 9);
+
+        autoAttackOn(a); // stack 3: a's weaken 0.05 x 3 replaces a's 0.05, b's 0.2 stays
+        instances = attacker.buffSources.get(WEAKEN);
+        expect(instances.map((buff) => buff.ratioBoost).sort((x, y) => x - y)).toEqual([
+            expect.closeTo(-0.2, 9),
+            expect.closeTo(-0.15, 9),
+        ]);
+        expect(attacker.combatBuffs[WEAKEN].ratioBoost).toBeCloseTo(-0.2, 9);
+    });
+
+    test('an aura cast by two party members on one ally: two instances, one effective buff, not counted twice', () => {
+        install({ rules: false });
+        const first = readyTank({ hrid: 'first' });
+        const second = readyTank({ hrid: 'second' });
+        const ally = readyTank({ hrid: 'ally' });
+        const sim = simWith([first, second, ally], [monster(BRUTE)]);
+        const HRID = '/buff_uniques/test_speed_aura';
+        const aura = (ratioBoost) => ({
+            targetType: 'allAllies',
+            buffs: [
+                {
+                    uniqueHrid: HRID,
+                    typeHrid: '/buff_types/attack_speed',
+                    ratioBoost,
+                    ratioBoostLevelBonus: 0,
+                    flatBoost: 0,
+                    flatBoostLevelBonus: 0,
+                    duration: 30 * ONE_SECOND,
+                },
+            ],
+        });
+        const ability = { hrid: '/abilities/test_speed_aura', isSpecialAbility: false };
+        const intervalBefore = ally.combatDetails.combatStats.attackInterval;
+
+        sim.processAbilityBuffEffect(first, ability, aura(0.2));
+        sim.simulationTime = 1 * ONE_SECOND;
+        sim.processAbilityBuffEffect(second, ability, aura(0.1));
+
+        expect(ally.buffSources.get(HRID)).toHaveLength(2);
+        expect(Object.keys(ally.combatBuffs).filter((key) => key === HRID)).toHaveLength(1);
+        expect(ally.combatBuffs[HRID].ratioBoost).toBe(0.2);
+        expect(ally.combatDetails.combatStats.attackInterval).toBeCloseTo(intervalBefore / 1.2, 6);
+
+        // The stronger caster's lapses; the other's holds for its own time
+        ally.removeExpiredBuffs(30 * ONE_SECOND);
+        expect(ally.combatBuffs[HRID].ratioBoost).toBe(0.1);
+        ally.removeExpiredBuffs(31 * ONE_SECOND);
+        expect(ally.combatBuffs[HRID]).toBeUndefined();
+    });
+});
+
 describe('Dragonbreath', () => {
     function breath(rules, { dbr = 0, queue } = {}) {
         install({ rules });
