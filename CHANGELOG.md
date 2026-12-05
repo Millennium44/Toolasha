@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sim Accuracy uses the test server's 15 s respawn
+
+On the test server, the Sim Accuracy check now simulates a dead player coming back in 15 s, as the recorded fights do, instead of the live server's 150 s. The long wait had made real fights look about 7% stronger than the sim. The Combat Sim itself keeps 150 s.
+
 ### Dragonbreath mana in the Combat Sim
 
 On the test server's Dragon Planet rules, a dragon now pays Dragonbreath's 100 mana when the breath lands, so a stunned or silenced breath costs it nothing, as measured in game.

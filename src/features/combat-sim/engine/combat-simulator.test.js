@@ -2824,6 +2824,43 @@ describe('a respawn fills the pools the build actually has', () => {
     });
 });
 
+describe('player respawn interval', () => {
+    /**
+     * A solo player in the fixture zone, killed mid-fight, after the end-of-encounter pass has run.
+     * @param {number} [interval] - The run's respawn interval in ns, or the engine's default
+     * @returns {number} How long after the death the respawn is queued, in seconds
+     */
+    function respawnDelaySeconds(interval) {
+        installGameData();
+        seedSimRng(3);
+        const zone = new Zone(ZONE_HRID, 0);
+        const player = fixturePlayer();
+        player.zoneBuffs = zone.buffs;
+        player.extraBuffs = [];
+        const sim = new CombatSimulator([player], zone);
+        if (interval !== undefined) sim.playerRespawnInterval = interval;
+        sim.reset();
+        player.reset(0);
+        sim.startNewEncounter();
+        sim.simulationTime = 40 * ONE_SECOND;
+        player.combatDetails.currentHitpoints = 0;
+        sim.checkEncounterEnd();
+        const queued = sim.eventQueue.getMatching(
+            (event) => event.type === PlayerRespawnEvent.type && event.hrid === player.hrid
+        );
+        expect(queued).not.toBe(null);
+        return (queued.time - sim.simulationTime) / ONE_SECOND;
+    }
+
+    test("the live server's 150 s by default", () => {
+        expect(respawnDelaySeconds()).toBe(150);
+    });
+
+    test("a run set to the test server's 15 s queues the respawn 15 s on", () => {
+        expect(respawnDelaySeconds(15 * ONE_SECOND)).toBe(15);
+    });
+});
+
 describe('casts refused for mana', () => {
     function starvedFight() {
         installGameData();
