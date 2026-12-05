@@ -586,7 +586,8 @@ class GuildXPDisplay {
             return;
         }
         const head = document.createElement('div');
-        head.textContent = `This week (${checks} check${checks === 1 ? '' : 's'}):`;
+        head.textContent = `This week · ${checks} check${checks === 1 ? '' : 's'}`;
+        head.style.cssText = 'font-weight: 600; color: var(--color-space-200, #c8cbe0);';
         host.appendChild(head);
         if (members.length === 0) {
             const none = document.createElement('div');
@@ -594,6 +595,25 @@ class GuildXPDisplay {
             host.appendChild(none);
             return;
         }
+        // A table rather than a sentence per member: name, count and time each in a column of their own, so the
+        // eye can run down any one of them. The block is centered in the panel; the cells inside it are left-aligned.
+        const table = document.createElement('div');
+        table.dataset.idleWeekTable = '';
+        table.style.cssText =
+            'display: grid; grid-template-columns: auto auto auto auto; column-gap: 10px; row-gap: 1px; ' +
+            'width: max-content; max-width: 100%; margin: 4px auto 0; text-align: left; align-items: center;';
+        const cell = (text, extra = '') => {
+            const el = document.createElement('span');
+            el.textContent = text;
+            if (extra) el.style.cssText = extra;
+            return el;
+        };
+        const headStyle = 'font-size: 11px; color: var(--color-space-400, #8a90a5);';
+        table.append(
+            cell('Member', headStyle),
+            cell('Idle', `${headStyle} grid-column: span 2;`),
+            cell('Last idle', headStyle)
+        );
         for (const row of members) {
             const last = new Date(row.lastIdleAt).toLocaleString(undefined, {
                 weekday: 'short',
@@ -601,15 +621,24 @@ class GuildXPDisplay {
                 minute: '2-digit',
                 hour12: false,
             });
-            const line = document.createElement('div');
             const name = names.get(row.id);
-            const who = document.createElement('span');
-            who.textContent = name || row.id;
+            const who = cell(name || row.id, 'overflow-wrap: anywhere;');
+            who.dataset.idleRow = '';
             // Same profile link as the idle names above (a member no longer in the roster has no name to open)
             if (name) markAsProfileLink(who, name);
-            line.append(who, `: idle in ${row.idle} of ${row.seen} checks, last idle ${last}`);
-            host.appendChild(line);
+            const count = cell(`${row.idle} / ${row.seen}`, 'text-align: right; font-variant-numeric: tabular-nums;');
+            count.title = `Idle in ${row.idle} of the ${row.seen} checks taken while they were in the guild`;
+            const bar = document.createElement('span');
+            bar.style.cssText =
+                'display: inline-block; width: 36px; height: 6px; border-radius: 3px; ' +
+                'background: rgba(255, 255, 255, 0.12); overflow: hidden;';
+            const fill = document.createElement('span');
+            const share = row.seen > 0 ? Math.min(1, row.idle / row.seen) : 0;
+            fill.style.cssText = `display: block; height: 100%; width: ${Math.round(share * 100)}%; background: #f0a830;`;
+            bar.appendChild(fill);
+            table.append(who, count, bar, cell(last, 'font-variant-numeric: tabular-nums;'));
         }
+        host.appendChild(table);
     }
 
     _refreshOverviewIfVisible() {

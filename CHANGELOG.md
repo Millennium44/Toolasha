@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Guild idle week as a table
+
+The guild Overview's "This week" idle list is now a small table: member, idle count with a bar, and last idle time, each in its own column, instead of a centered sentence per member.
+
 ### Dragonbreath mana in the Combat Sim
 
 On the test server's Dragon Planet rules, a dragon now pays Dragonbreath's 100 mana when the breath lands, so a stunned or silenced breath costs it nothing, as measured in game.

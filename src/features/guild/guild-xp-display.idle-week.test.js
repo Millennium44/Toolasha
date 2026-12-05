@@ -110,9 +110,23 @@ describe('the This week line', () => {
             [b + 2]: { s: ['1', '2'], i: [] },
         });
         const line = await draw(grid());
-        expect(line.textContent).toContain('This week (3 checks)');
-        expect(line.textContent).toContain('Ada: idle in 2 of 3 checks, last idle');
-        expect(line.textContent).toContain('Bo: idle in 1 of 3 checks');
+        expect(line.textContent).toContain('This week · 3 checks');
+        // One row per member, its cells in order: name, count, bar, last idle
+        const rows = [...line.querySelectorAll('[data-idle-row]')].map((who) => {
+            const count = who.nextElementSibling;
+            const bar = count.nextElementSibling;
+            return [
+                who.textContent,
+                count.textContent,
+                bar.firstElementChild.style.width,
+                bar.nextElementSibling.textContent,
+            ];
+        });
+        expect(rows.map((row) => row.slice(0, 3))).toEqual([
+            ['Ada', '2 / 3', '67%'],
+            ['Bo', '1 / 3', '33%'],
+        ]);
+        expect(rows[0][3]).not.toBe('');
         expect(line.title).toContain('Monday 00:00 UTC');
         expect(line.title).toContain('not continuously');
     });
@@ -143,7 +157,7 @@ describe('the This week line', () => {
         noteServerTime(new Date(MONDAY + 30 * MIN).toISOString());
         seed({ [bucketOf(MONDAY + 10 * MIN)]: { s: ['1'], i: ['1'] } });
         const line = await draw(grid());
-        expect(line.textContent).toContain('This week (1 check)');
+        expect(line.textContent).toContain('This week · 1 check');
     });
 
     test('a check committed after the draw redraws the block (the write is debounced)', async () => {
@@ -156,9 +170,7 @@ describe('the This week line', () => {
             guildCharacterMap: { 1: { guildID: 'g1' }, 2: { guildID: 'g1' } },
             sharableMap: { 1: { name: 'Ada', actionType: '' }, 2: { name: 'Bo', actionType: 'combat' } },
         });
-        await vi.waitFor(() =>
-            expect(el.querySelector('[data-idle-week]').textContent).toContain('Ada: idle in 1 of 1')
-        );
+        await vi.waitFor(() => expect(el.querySelector('[data-idle-week] [data-idle-row]')?.textContent).toBe('Ada'));
     });
 
     test('no checks this week says so in one line', async () => {
@@ -170,7 +182,7 @@ describe('the This week line', () => {
         seed({ [bucketOf(MONDAY + 60 * MIN)]: { s: ['1', '2'], i: [] } });
         const line = await draw(grid());
         expect(line.textContent).toContain('Nobody was idle.');
-        expect(line.textContent).not.toContain('Ada:');
+        expect(line.textContent).not.toContain('Ada');
     });
 
     test('the setting off: no line, and nothing is read', async () => {
