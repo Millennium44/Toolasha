@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth steps queue the flag before the chests
+
+The Next step buttons now queue the floor exit as soon as it can be reached, before any chest detour. Clearing the flag room no longer takes you off the floor, so the chests can still be collected after it.
+
 ### Guild idle week as a table
 
 The guild Overview's "This week" idle list is now a table in two columns side by side: member, idle count with a bar, and last idle time, instead of a centered sentence per member, so far more fits before it scrolls.

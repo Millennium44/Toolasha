@@ -4045,10 +4045,10 @@ class LabyrinthClearRate {
     storeShroudStepPlan(cols, indexes, route = indexes, exit = null) {
         this._shroudStepPlan = {
             order: new Map([...route].map((idx, n) => [idx, n])),
-            // Every room of the route in walking order: what the Route step queues, one room per press.
-            // The exit goes last whatever its distance: the game enters queued rooms in order, and entering
-            // the exit leaves the floor with any chest branch queued after it still uncollected.
-            route: [...route].filter((idx) => idx !== exit).concat([...route].includes(exit) ? [exit] : []),
+            // Every room of the route in walking order: what the Route step queues, one room per press. The
+            // walking order already takes the exit as soon as it can (clearing it does not leave the floor, so the
+            // chests can follow it; maintainer 2026-12-05).
+            route: [...route],
             // The game sends no room data for the exit until it is reached; it is still a known room
             exit: Number.isInteger(exit) ? exit : null,
             floor: this.currentFloor,

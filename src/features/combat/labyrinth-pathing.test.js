@@ -464,24 +464,27 @@ describe('orderRouteFromStart', () => {
         test('2,3 is queued before 2,2, which only links to the chest', () => {
             const order = orderRouteFromStart(live(), 8, [20, 19, 18, 17, 11, 9], 0, detour);
             expect(order.indexOf(17)).toBeLessThan(order.indexOf(9));
-            // The exit line (both of its rooms touching cleared ground tie in route order), then the detour, then the exit
+            // The exit line, then the exit the moment it can be taken, then the chest detour (clearing the exit
+            // does not leave the floor, so the chests can follow it)
             expect(order.slice(0, 3).sort((a, b) => a - b)).toEqual([17, 18, 19]);
-            expect(order.slice(3, 5).sort((a, b) => a - b)).toEqual([9, 11]);
-            expect(order[5]).toBe(20);
+            expect(order[3]).toBe(20);
+            expect(order.slice(4).sort((a, b) => a - b)).toEqual([9, 11]);
         });
 
         test('without the detour set the old nearest-first order is still grown from every cleared room', () => {
             const order = orderRouteFromStart(live(), 8, [20, 19, 18, 17, 11, 9], 0);
             // 2,2 touches cleared rooms (distance 1) and 4,3 does not (distance 2): nearest first, from every cleared room
             expect(order.indexOf(9)).toBeLessThan(order.indexOf(19));
-            expect(order.at(-1)).toBe(20);
+            // The exit still goes before the chest room once it can be taken
+            expect(order.indexOf(20)).toBeLessThan(order.indexOf(11));
         });
 
         test('a room on both the exit line and a chest branch counts as exit line', () => {
             const { tiles, cols } = grid(['E..', '...', '...']);
             tiles[2] = { cleared: false, isEntrance: false, isExit: true };
             // 1 leads to the exit and to the chest branch (4); 3 is a branch room off the entrance
-            expect(orderRouteFromStart(tiles, cols, [2, 4, 3, 1], 0, new Set([3, 4]))).toEqual([1, 3, 4, 2]);
+            // ...and the exit, reachable through it, is taken before the branch
+            expect(orderRouteFromStart(tiles, cols, [2, 4, 3, 1], 0, new Set([3, 4]))).toEqual([1, 2, 3, 4]);
         });
 
         test('a detour room is queued first when the exit line cannot be taken yet: nothing unreachable is offered', () => {
@@ -501,10 +504,10 @@ describe('orderRouteFromStart', () => {
             }
         });
 
-        test('the exit is last even when nothing else is queued and when it is the nearest room', () => {
+        test('the exit comes first when it is the nearest room, ahead of the chest branch', () => {
             const { tiles, cols } = grid(['ES.', '...']);
             tiles[2] = { cleared: false, isEntrance: false, isExit: true };
-            expect(orderRouteFromStart(tiles, cols, [2, 4, 3], 0, new Set([3, 4]))).toEqual([4, 3, 2]);
+            expect(orderRouteFromStart(tiles, cols, [2, 4, 3], 0, new Set([3, 4]))).toEqual([2, 4, 3]);
         });
 
         test('an unreachable route room stays at the end, in route order, behind the detours', () => {

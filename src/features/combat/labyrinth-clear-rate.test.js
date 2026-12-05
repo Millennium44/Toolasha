@@ -8787,11 +8787,12 @@ describe('labyrinth toolbar layout', () => {
             expect(labyrinthClearRate._shroudStepPlan.route).toEqual([10, 20, 30, 40]);
         });
 
-        test('the exit is the last room the Route step queues, however near it is', () => {
+        test('the Route step queues the exit where the walking order puts it, before a chest branch', () => {
             labyrinthClearRate.currentFloor = 4;
-            // Standing beside the exit (15) with a chest branch (3, 2) farther away: walking order has the exit first
+            // Standing beside the exit (15) with a chest branch (3, 2) farther away: walking order has the exit
+            // first, and clearing it no longer leaves the floor, so it is queued first
             labyrinthClearRate.storeShroudStepPlan(4, [], [15, 3, 2], 15);
-            expect(labyrinthClearRate._shroudStepPlan.route).toEqual([3, 2, 15]);
+            expect(labyrinthClearRate._shroudStepPlan.route).toEqual([15, 3, 2]);
             // The shroud order map is the walking order, untouched
             expect([...labyrinthClearRate._shroudStepPlan.order.keys()]).toEqual([15, 3, 2]);
             // An exit that is not on the route is not added to it

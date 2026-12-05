@@ -509,7 +509,8 @@ export function computeApproachPath(tiles, cols, route, startIdx = LABYRINTH_ENT
  * touches ground already cleared or already offered, because the game refuses a room that does not. Among the
  * rooms that touch it, the exit line (rooms on the way out, treasure rooms on it included) comes before the
  * rooms a chest branch adds, each nearest first (steps over cleared and planned rooms, ties in route order), and
- * the exit room itself comes last. A room no growth reaches keeps its place at the end, in route order.
+ * the exit room itself is taken the moment it touches that ground: clearing it does not leave the floor, so the
+ * chests can follow it. A room no growth reaches keeps its place at the end, in route order.
  *
  * @param {Array<Object|null>} tiles - Flat grid, as `computeLabyrinthPath` takes
  * @param {number} cols - Grid width
@@ -572,8 +573,9 @@ export function orderRouteFromStart(tiles, cols, route, startIdx = LABYRINTH_ENT
         }
     }
     const far = (idx) => (dist[idx] === Infinity ? Number.MAX_SAFE_INTEGER : dist[idx]);
-    // The exit is last whatever its distance; a detour room only when no room on the way out can be taken
-    const rank = (idx) => (tiles[idx]?.isExit ? 2 : detour?.has(idx) ? 1 : 0);
+    // The exit as soon as it can be taken: clearing it no longer leaves the floor (leaving is a separate choice,
+    // maintainer 2026-12-05), so it goes before the chests. A detour room only when no room on the way out can be taken
+    const rank = (idx) => (tiles[idx]?.isExit ? -1 : detour?.has(idx) ? 1 : 0);
     const left = list.map((idx, order) => ({ idx, order }));
     const out = [];
     while (left.length) {
