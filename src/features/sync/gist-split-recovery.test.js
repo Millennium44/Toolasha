@@ -123,6 +123,7 @@ async function route(url, init = {}) {
     const path = url.replace('https://api.github.com', '');
     if (path.startsWith(`/gists/${GIST}/commits`)) return { status: 200, body: [{ version: gist.history[0] }] };
     const revision = /^\/gists\/g1\/(v\d+)$/.exec(path);
+    if (revision && gist.failRevisions.has(revision[1])) return { status: 500, body: { message: 'Server Error' } };
     if (revision) {
         const at = gist.history.indexOf(revision[1]);
         return { status: 200, body: gistBody(gist.revisions.get(revision[1]), gist.history.slice(at)) };
@@ -137,11 +138,30 @@ async function route(url, init = {}) {
             gist.beforePatch = null;
             await hook();
         }
+        // A part repair (no manifest in it), with another device's write in flight around it
+        if (gist.onRepair && !Object.hasOwn(body.files, MANIFEST_FILE)) {
+            const hook = gist.onRepair;
+            gist.onRepair = null;
+            await hook();
+        }
+        // A manifest write held until the commit in progress lands
+        if (gist.holdManifestWrite && Object.hasOwn(body.files, MANIFEST_FILE)) {
+            const hold = gist.holdManifestWrite;
+            gist.holdManifestWrite = null;
+            hold.arrived();
+            await hold.released;
+        }
         gist.patches += 1;
         // A write that never lands: the network, a closed tab
         if (gist.failPatch === gist.patches) return { status: 500, body: { message: 'Server Error' } };
         await commit(body.files);
-        return { status: 200, body: gistBody(gist.files, gist.history), headers: { etag: `W/"w-${gist.counter}"` } };
+        const answer = gistBody(gist.files, gist.history);
+        if (gist.afterCommit) {
+            const after = gist.afterCommit;
+            gist.afterCommit = null;
+            await after();
+        }
+        return { status: 200, body: answer, headers: { etag: `W/"w-${gist.counter}"` } };
     }
     throw new Error(`Unexpected request ${method} ${url}`);
 }
@@ -156,6 +176,10 @@ beforeEach(() => {
         beforePatch: null,
         patches: 0,
         failPatch: 0,
+        onRepair: null,
+        holdManifestWrite: null,
+        afterCommit: null,
+        failRevisions: new Set(),
     };
     device.settings = {};
     device.records = new Map();
@@ -311,5 +335,106 @@ describe('a failed repair after a write that replaced a push', () => {
         const head = JSON.parse(gist.files.get(MANIFEST_FILE).content);
         expect({ hash: head.hash, outcome }).toMatchObject({ hash: contentHash(theirs) });
         expect(head.encrypted).toMatchObject({ v: 1 });
+    });
+});
+
+/**
+ * Three devices: A writes split; D (a stale chunk writer) deletes the parts A reuses while A's write is in flight,
+ * so A sends them again in a repair commit; B lists the gist between A's manifest commit and that repair, and
+ * writes after it. `afterRepair` runs once the repair has landed, before B's write does.
+ */
+async function repairRace({ afterRepair = null, bChunks = false } = {}) {
+    // Patch 1: the base, A's own earlier write
+    const base = payloadText('base');
+    await writeSyncGist('tok', GIST, manifestFor(base), createSplitSource(base), 0, null);
+
+    // Patch 2 (inside A's write): D's chunks, which delete every part
+    const theirs = payloadText('theirs');
+    gist.beforePatch = async () => {
+        const chunks = chunkPayload(theirs);
+        await writeSyncGist('tok', GIST, manifestFor(theirs, { chunks: chunks.length }), chunks, 0, null);
+    };
+    let bWrite = null;
+    gist.onRepair = async () => {
+        let arrived;
+        let release;
+        const reached = new Promise((resolve) => (arrived = resolve));
+        gist.holdManifestWrite = { arrived, released: new Promise((resolve) => (release = resolve)) };
+        const bText = payloadText('b');
+        const bChunkList = chunkPayload(bText);
+        bWrite = bChunks
+            ? writeSyncGist('tok', GIST, manifestFor(bText, { chunks: bChunkList.length }), bChunkList, 0, null, {
+                  unattended: true,
+              })
+            : writeSyncGist('tok', GIST, manifestFor(bText), createSplitSource(bText), 0, null, { unattended: true });
+        await reached;
+        gist.afterCommit = async () => {
+            if (afterRepair) await afterRepair();
+            release();
+        };
+    };
+    // Patch 3: A's manifest commit; patch 4: its repair; then B's write
+    const mine = payloadText('mine');
+    const aWritten = await writeSyncGist('tok', GIST, manifestFor(mine), createSplitSource(mine), 0, null, {
+        unattended: true,
+    });
+    const bWritten = await bWrite;
+    return { aWritten, bWritten };
+}
+
+/**
+ * Run the race with console warnings muted.
+ * @param {Object} [options] - For {@link repairRace}
+ * @returns {Promise<Object>} Both writes' results
+ */
+async function quietRepairRace(options) {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        return await repairRace(options);
+    } finally {
+        warn.mockRestore();
+    }
+}
+
+describe('a part repair another device finds between its base and its write', () => {
+    test('is not a push that write replaced', async () => {
+        const { aWritten, bWritten } = await quietRepairRace();
+        // v1 base, v2 D, v3 A's manifest, v4 A's repair, v5 B
+        expect(gist.history.slice(0, 3)).toEqual(['v0005', 'v0004', 'v0003']);
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual([]);
+        expect(bWritten.interveningTruncated).toBe(false);
+        // A's own write still reports D's push, which it replaced
+        expect(aWritten.intervening).toEqual(['v0002']);
+        expect(aWritten.version).toBe('v0004');
+    });
+
+    test('is not replaced by a device writing chunks either', async () => {
+        const { bWritten } = await quietRepairRace({ bChunks: true });
+        expect(gist.history[0]).toBe('v0005');
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual([]);
+    });
+
+    test('a real push landing after the repair is still reported', async () => {
+        const { bWritten } = await quietRepairRace({
+            afterRepair: async () => {
+                // Patch 5: a third device's own write, between A's repair and B's write
+                const other = payloadText('other');
+                const chunks = chunkPayload(other);
+                await writeSyncGist('tok', GIST, manifestFor(other, { chunks: chunks.length }), chunks, 0, null);
+            },
+        });
+        // v4 A's repair, v5 the other device, v6 B
+        expect(gist.history[0]).toBe('v0006');
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual(['v0005']);
+    });
+
+    test('a repair whose manifest cannot be read is still reported', async () => {
+        gist.failRevisions.add('v0004');
+        const { bWritten } = await quietRepairRace();
+        expect(bWritten.basedOn).toBe('v0003');
+        expect(bWritten.intervening).toEqual(['v0004']);
     });
 });

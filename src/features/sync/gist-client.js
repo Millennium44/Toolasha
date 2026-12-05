@@ -966,8 +966,78 @@ const MAX_INTERVENING = 5;
 function interveningVersions(history, basedOn) {
     if (!basedOn || !Array.isArray(history) || history.length < 2) return { versions: [], truncated: false };
     const base = history.indexOf(basedOn);
-    const between = base === -1 ? history.slice(1) : history.slice(1, base);
+    return replacedBetween(history, base === -1 ? history.length : base);
+}
+
+/**
+ * The versions a write's history lists between the write and an index, oldest first, at most `MAX_INTERVENING`.
+ * @param {Array<string>} history - The gist's versions after the write, newest first
+ * @param {number} below - The index to stop before
+ * @returns {{versions: Array<string>, truncated: boolean}} As {@link interveningVersions}
+ */
+function replacedBetween(history, below) {
+    const between = history.slice(1, below);
     return { versions: between.slice(0, MAX_INTERVENING).reverse(), truncated: between.length > MAX_INTERVENING };
+}
+
+/**
+ * The manifest a gist version holds, read whole (GitHub leaves a large gist's manifest out of the answer; it is
+ * then fetched by its pinned raw URL), or null when it cannot be read or is not a sync manifest.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {string} version - The version
+ * @returns {Promise<Object|null>} The manifest
+ */
+async function versionManifest(token, gistId, version) {
+    const known = recalledManifest(gistId, version);
+    if (known) return known;
+    try {
+        const path = `/gists/${encodeURIComponent(gistId)}/${encodeURIComponent(version)}`;
+        const exchange = await apiExchange(token, 'GET', path);
+        const file = exchange.data?.files?.[MANIFEST_FILE];
+        if (!file) return null;
+        const manifest = JSON.parse(await readFileContent(token, file, MANIFEST_FILE, { remember: false }));
+        return isSyncManifest(manifest) ? manifest : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * A write's replaced versions without the part repairs that sit right on its base.
+ *
+ * A split write that finds parts missing after it lands sends them again in a commit of their own, the manifest
+ * untouched (see {@link repairMissingParts}). A device that listed the gist between the two commits writes based
+ * on the first and finds the repair between its base and its own write. The repair's manifest is its base's,
+ * byte for byte, and a split manifest names every part by the hash of its content, so the repair holds exactly
+ * the payload this write was based on: nothing in it was replaced, and folding it in or putting it back only
+ * writes the same data again.
+ *
+ * Only the run of versions right above the base is dropped, and only while each one's manifest is read whole and
+ * equals the base's. Anything not read (a failed request, no manifest), or a chunk manifest, is left as replaced,
+ * as before.
+ *
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {Array<string>|null} history - The gist's versions after the write, newest first
+ * @param {string|null} basedOn - The version the write was based on
+ * @param {{versions: Array<string>, truncated: boolean}} intervening - From {@link interveningVersions}
+ * @returns {Promise<{versions: Array<string>, truncated: boolean}>} The replaced versions
+ */
+async function withoutRepairsOfBase(token, gistId, history, basedOn, intervening) {
+    if (!intervening.versions.length || !basedOn || !Array.isArray(history)) return intervening;
+    const base = history.indexOf(basedOn);
+    if (base < 2) return intervening;
+    const baseManifest = await versionManifest(token, gistId, basedOn);
+    if (!isSplitManifest(baseManifest)) return intervening;
+    const baseText = JSON.stringify(baseManifest);
+    let below = base;
+    while (below > 1) {
+        const manifest = await versionManifest(token, gistId, history[below - 1]);
+        if (!manifest || JSON.stringify(manifest) !== baseText) break;
+        below -= 1;
+    }
+    return below === base ? intervening : replacedBetween(history, below);
 }
 
 /**
@@ -1753,7 +1823,14 @@ export async function writeSyncGist(
                 const relisted = await listGistFiles(token, gistId, null);
                 history = relisted?.history ?? null;
             }
-            const intervening = interveningVersions(history, serialized.basedOn);
+            // Read back only when something sits between the base and this write, which a race alone causes
+            const intervening = await withoutRepairsOfBase(
+                token,
+                gistId,
+                history,
+                serialized.basedOn,
+                interveningVersions(history, serialized.basedOn)
+            );
             // The response's newest version is this write's only when the response carries this write's own
             // manifest (it names this push's stamp and counter) and, for a write based on a version, sits
             // right on it. Another device's commit landing before GitHub rendered the answer fails both
