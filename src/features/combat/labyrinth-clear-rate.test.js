@@ -8438,6 +8438,249 @@ describe('auto-path after a beacon reveal', () => {
     });
 });
 
+/**
+ * The Next step waits for the re-path a reveal sets off, instead of offering the plan drawn before the reveal.
+ * Every way the wait can end must give the button back.
+ */
+describe('Next step holds for the re-path after a reveal', () => {
+    const revealedRoom = { roomType: '/labyrinth_room_types/combat' };
+    const HELD = 'Next (pathing…)';
+    let pathSpy;
+    let tileSpy;
+    let onReveal;
+
+    const setSettings = ({ autoPath = true, reveal = true } = {}) => {
+        onReveal = reveal;
+        configMock.getSetting.mockImplementation((key) => {
+            if (key === 'labyrinthAutoPath') return autoPath;
+            if (key === 'labyrinthAutoPathOnReveal') return reveal;
+            if (key === 'labyrinthPathStepper') return true;
+            return false;
+        });
+    };
+
+    const update = (revealed, floor = 3) => {
+        const flat = Array.from({ length: 16 }, (_, i) => (i < revealed ? revealedRoom : null));
+        const roomData = [flat.slice(0, 4), flat.slice(4, 8), flat.slice(8, 12), flat.slice(12, 16)];
+        return { labyrinth: { ...buildLabyrinthUpdated('entry').labyrinth, currentFloor: floor, roomData } };
+    };
+
+    const nextButton = () => document.querySelector('.mwi-labyrinth-step-next');
+    const beaconButton = () => document.querySelector('.mwi-labyrinth-step-beacon');
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        document.body.innerHTML =
+            '<button class="mwi-labyrinth-tile-controls-path-button">Path</button>' +
+            '<button class="mwi-labyrinth-tile-controls-beacon-button">Beacons</button>';
+        setSettings();
+        pathSpy = vi.spyOn(labyrinthClearRate, 'runPathCalculation').mockResolvedValue(undefined);
+        tileSpy = vi.spyOn(labyrinthClearRate, 'runTileCalculation').mockResolvedValue(undefined);
+        labyrinthClearRate.tileCalcRunning = false;
+        labyrinthClearRate.pathCalcRunning = false;
+        labyrinthClearRate._pathQueued = false;
+        labyrinthClearRate._pathQueuedAuto = false;
+        labyrinthClearRate.currentFloor = 3;
+        labyrinthClearRate.syncStepButtons();
+        labyrinthClearRate.onLabyrinthUpdated(update(1));
+        // The plan drawn before the reveal
+        labyrinthClearRate.storeShroudStepPlan(4, [1], [0, 1, 2]);
+    });
+
+    afterEach(() => {
+        labyrinthClearRate.cancelAutoPath();
+        labyrinthClearRate.clearStepHold();
+        clearTimeout(labyrinthClearRate.pruneTileTimer);
+        clearTimeout(labyrinthClearRate.autoTileTimer);
+        labyrinthClearRate.pruneTileTimer = null;
+        labyrinthClearRate.autoTileTimer = null;
+        labyrinthClearRate.disposeStepper();
+        pathSpy.mockRestore();
+        tileSpy.mockRestore();
+        vi.useRealTimers();
+        configMock.getSetting.mockImplementation(() => true);
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('me');
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate._labyrinth = null;
+        labyrinthClearRate.pathCalcRunning = false;
+        labyrinthClearRate._pathQueued = false;
+        labyrinthClearRate._pathQueuedAuto = false;
+        document.body.innerHTML = '';
+    });
+
+    const reveal = () => labyrinthClearRate.onLabyrinthUpdated(update(5));
+
+    test('before any reveal the button is not held', () => {
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('a reveal greys Next, names the wait and a press queues nothing', async () => {
+        const press = vi.spyOn(labyrinthClearRate.getStepper(), 'press');
+        reveal();
+
+        expect(nextButton().textContent).toBe(HELD);
+        expect(nextButton().style.opacity).toBe('0.6');
+        expect(nextButton().dataset.stepAction).toBe('none');
+        expect(nextButton().title).toMatch(/waiting for the path/i);
+
+        nextButton().click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(press).not.toHaveBeenCalled();
+        expect(pathSpy).not.toHaveBeenCalled();
+        // The stepper itself finds no plan while held, so a press already under way stops too
+        expect(labyrinthClearRate.getStepper().describe('route').action).toBe('none');
+    });
+
+    test('the Beacon button is not held', () => {
+        const before = beaconButton().textContent;
+        reveal();
+        expect(beaconButton().textContent).toBe(before);
+        expect(beaconButton().textContent).not.toBe(HELD);
+    });
+
+    test('a re-path that stores its plan gives Next back', async () => {
+        pathSpy.mockImplementation(async () => {
+            labyrinthClearRate.pathCalcRunning = true;
+            labyrinthClearRate.setPathButtonRunning(true);
+            await Promise.resolve();
+            // Still held while the run is in flight, with the new plan stored
+            labyrinthClearRate.storeShroudStepPlan(4, [2], [0, 2, 3]);
+            expect(nextButton().textContent).toBe(HELD);
+            labyrinthClearRate.pathCalcRunning = false;
+            labyrinthClearRate.setPathButtonRunning(false);
+        });
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(pathSpy).toHaveBeenCalledTimes(1);
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('a real Path run that ends with no route (no grid on screen) gives Next back', async () => {
+        pathSpy.mockRestore();
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('a reveal landing while a re-path runs keeps the hold until the next one ends', async () => {
+        pathSpy.mockImplementation(async () => {
+            labyrinthClearRate.pathCalcRunning = true;
+            labyrinthClearRate.setPathButtonRunning(true);
+            // Another reveal arrives while the run is out simulating
+            labyrinthClearRate.onLabyrinthUpdated(update(9));
+            labyrinthClearRate.storeShroudStepPlan(4, [2], [0, 2]);
+            labyrinthClearRate.pathCalcRunning = false;
+            labyrinthClearRate.setPathButtonRunning(false);
+        });
+        reveal();
+        await vi.advanceTimersByTimeAsync(900);
+        expect(pathSpy).toHaveBeenCalledTimes(1);
+        // The second reveal's re-path is still to come
+        expect(nextButton().textContent).toBe(HELD);
+
+        pathSpy.mockImplementation(async () => {});
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(pathSpy).toHaveBeenCalledTimes(2);
+    });
+
+    test('cancelling the pending re-path gives Next back on the old plan', () => {
+        reveal();
+        labyrinthClearRate.cancelAutoPath();
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
+    });
+
+    test('a floor change drops the hold', () => {
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        labyrinthClearRate.onLabyrinthUpdated(update(2, 4));
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('a character swap drops the hold', () => {
+        reveal();
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('other');
+        expect(labyrinthClearRate.describeNextStep().label).not.toBe(HELD);
+        // And the timer finding the swap clears the mark and repaints
+        vi.advanceTimersByTime(2000);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('turning Path on reveal off mid-wait gives Next back at once', () => {
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        setSettings({ reveal: false });
+        // What the setting watcher runs
+        labyrinthClearRate.withdrawRevealAutoPath();
+        labyrinthClearRate.settleStepHold();
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        vi.advanceTimersByTime(2000);
+        expect(pathSpy).not.toHaveBeenCalled();
+    });
+
+    test('turning Auto-path off before the timer fires gives Next back', () => {
+        reveal();
+        setSettings({ autoPath: false });
+        vi.advanceTimersByTime(2000);
+
+        expect(pathSpy).not.toHaveBeenCalled();
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('with Path on reveal off nothing is held', () => {
+        setSettings({ reveal: false });
+        reveal();
+
+        expect(onReveal).toBe(false);
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('a re-path waiting behind a room calculation holds until Path is pressed again to withdraw it', async () => {
+        pathSpy.mockRestore();
+        labyrinthClearRate.tileCalcRunning = true;
+        reveal();
+        vi.advanceTimersByTime(900);
+        expect(labyrinthClearRate._pathQueued).toBe(true);
+        expect(nextButton().textContent).toBe(HELD);
+
+        // The first press makes the automatic wait the press's own, the second withdraws it
+        await labyrinthClearRate.runPathCalculation();
+        expect(nextButton().textContent).toBe(HELD);
+        await labyrinthClearRate.runPathCalculation();
+        expect(labyrinthClearRate._pathQueued).toBe(false);
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('a hold whose re-path never finishes lets go after the time limit', async () => {
+        reveal();
+        labyrinthClearRate.pathCalcRunning = true; // a run that never ends
+        vi.advanceTimersByTime(900);
+        expect(nextButton().textContent).toBe(HELD);
+        await vi.advanceTimersByTimeAsync(120000);
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('turning the stepper off drops the hold with the rest of its state', () => {
+        reveal();
+        labyrinthClearRate.disposeStepper();
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+        expect(labyrinthClearRate._stepHoldTimer).toBeNull();
+    });
+});
+
 describe('labyrinth toolbar layout', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
