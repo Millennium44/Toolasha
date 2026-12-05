@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Deleted enhancing sessions stay deleted through a sync pull
+
+A session deleted in one tab while another tab was pulling from sync could come back once. The pull now keeps a delete made while it runs unless it is also bringing that session's list down from sync, and a session you restore is still never deleted again.
+
 ### Faster labyrinth tile sims
 
 Labyrinth room sims now run several at once, remember rooms that came out at 0% instead of re-simming them on every pass, and Path reuses the results it already has, so the badges and the route arrive much sooner. The numbers shown are unchanged.
