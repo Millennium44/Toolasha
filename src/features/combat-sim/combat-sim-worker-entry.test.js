@@ -19,6 +19,7 @@ const harness = vi.hoisted(() => ({
     simulateThrows: false,
     trialCalls: [],
     players: [],
+    respawnIntervals: [],
 }));
 
 vi.mock('./engine/labyrinth.js', () => ({
@@ -54,6 +55,7 @@ vi.mock('./engine/player.js', () => ({
 vi.mock('./engine/combat-simulator.js', () => ({
     default: class {
         simulate() {
+            harness.respawnIntervals.push(this.playerRespawnInterval);
             if (harness.simulateThrows) throw new Error('a monster the engine could not build');
             return { encounters: 0 };
         }
@@ -109,6 +111,7 @@ beforeEach(async () => {
     harness.simulateThrows = false;
     harness.trialCalls = [];
     harness.players = [];
+    harness.respawnIntervals = [];
     vi.stubGlobal('postMessage', (message) => harness.posted.push(message));
     vi.stubGlobal('onmessage', null);
     vi.resetModules();
@@ -144,6 +147,21 @@ describe('combat scrolls in a labyrinth sim', () => {
     test('stay on for an ordinary combat sim', () => {
         globalThis.onmessage(withScrolls(null));
         expect(harness.players[0].scrollBuffs).toEqual(['/buff_types/damage']);
+    });
+});
+
+describe('the player respawn a run asks for', () => {
+    test('reaches the simulator in ns', () => {
+        const message = startMessage(null);
+        message.data.playerRespawnSeconds = 15;
+        globalThis.onmessage(message);
+        expect(harness.respawnIntervals).toEqual([15e9]);
+    });
+
+    test("is left to the engine's own when the message carries none", () => {
+        globalThis.onmessage(startMessage(null));
+        // The mock has no default of its own, so an untouched simulator reads undefined here
+        expect(harness.respawnIntervals).toEqual([undefined]);
     });
 });
 

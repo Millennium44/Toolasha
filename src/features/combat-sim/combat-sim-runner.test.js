@@ -257,6 +257,30 @@ describe('how wide one simulation spreads itself', () => {
     });
 });
 
+describe('the player respawn a run asks for', () => {
+    test('every chunk carries it to its worker', async () => {
+        const messages = captureWorkerMessages();
+
+        await runSimulation({
+            zoneHrid: '/actions/combat/fly',
+            difficultyTier: 0,
+            hours: 100,
+            playerRespawnSeconds: 15,
+        });
+
+        expect(messages).toHaveLength(4);
+        expect(messages.every((m) => m.playerRespawnSeconds === 15)).toBe(true);
+    });
+
+    test('a caller who says nothing sends none, leaving the engine its own', async () => {
+        const messages = captureWorkerMessages();
+
+        await runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 1 });
+
+        expect(messages[0].playerRespawnSeconds).toBeUndefined();
+    });
+});
+
 describe('how the run models task damage', () => {
     // taskDamage is a conditional stat — it pays only while the monster is your
     // combat task — so the engine needs telling, and the only way it can be told

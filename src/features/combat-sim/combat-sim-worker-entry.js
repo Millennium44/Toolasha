@@ -50,6 +50,7 @@ onmessage = function (event) {
             seed,
             isTaskFight,
             taskDamageMode,
+            playerRespawnSeconds,
             captureBuffs,
             capturePlayerDetails,
             playerCombatBuffs,
@@ -127,6 +128,10 @@ onmessage = function (event) {
             // still means 'everyFight' when true.
             taskDamageMode ?? isTaskFight
         );
+        // A caller replaying test-server fights asks for that server's respawn; absent, the engine keeps its own
+        if (Number.isFinite(playerRespawnSeconds) && playerRespawnSeconds > 0) {
+            combatSimulator.playerRespawnInterval = playerRespawnSeconds * 1e9;
+        }
 
         // The blind-buff probe turns on capture around the run and reads back the
         // buffs the engine applied to the monster on its own (for the
