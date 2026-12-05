@@ -411,7 +411,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
                 0,
                 Math.min(1, 0.5 + metrics.efficiencyBonus + metrics.gatheringBonus - roomLevel * game.levelPenalty)
             ),
-            xpPerRoom: roomLevel * 50 * (1 + metrics.experienceBonus),
+            xpPerRoom: roomLevel * 50 * (1 + metrics.experienceBonus) * (1 + (metrics.actionExperienceBonus || 0)),
             baseLevel,
             effectiveLevel: baseLevel,
             successChance: 0.8,
@@ -419,7 +419,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
         }),
         computeEnhancingClearWithParams: (metrics, baseLevel, roomLevel) => ({
             clearChance: Math.max(0, Math.min(1, 0.5 + metrics.actionSpeedBonus - roomLevel * game.levelPenalty)),
-            xpPerRoom: roomLevel * 50 * (1 + metrics.experienceBonus),
+            xpPerRoom: roomLevel * 50 * (1 + metrics.experienceBonus) * (1 + (metrics.actionExperienceBonus || 0)),
             baseLevel,
             effectiveLevel: baseLevel,
             successChance: 0.8,

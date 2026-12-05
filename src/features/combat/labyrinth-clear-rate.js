@@ -32,6 +32,7 @@ import Monster from '../combat-sim/engine/monster.js';
 import { setGameData } from '../combat-sim/engine/game-data.js';
 import loadoutSnapshot from './loadout-snapshot.js';
 import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
+import { multipliesActionExperience } from '../../utils/action-experience.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { skillingChallengeBaseRate, challengeSuccessFromTotals } from '../../utils/skilling-success.js';
 import { parseEquipmentChallengeSuccess } from '../../utils/equipment-parser.js';
@@ -57,6 +58,7 @@ import {
     SKIP_THRESHOLD_RANGE,
     clampSuccessChance,
     roomXpPerHour,
+    skillingRoomXp,
     labyrinthGridSize,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
@@ -1295,7 +1297,7 @@ class LabyrinthClearRate {
      * the Experience community buff.
      *
      * That last one was missing, and only from here: a skilling room's award is
-     * `roomLevel × 50 × (1 + experienceBonus)` with the bonus built by
+     * `roomLevel × 50 × (1 + experienceBonus) × (1 + actionExperienceBonus)` with the bonuses built by
      * `getSkillingMetrics`, which reads the community buffs among its sources —
      * so the same server-wide buff was worth up to a fifth more experience in a
      * Milking room and exactly nothing in a fight. The two rooms pay on the same
@@ -1440,19 +1442,23 @@ class LabyrinthClearRate {
         // Challenge Success (gear and slotted talismans): counts in these rooms; test server only
         const success = (totals[`${skillId}Success`] || 0) + challengeSuccessFromTotals(totals, skillId);
         const gathering = totals.gatheringQuantity || 0;
-        // Wisdom and the skill's own charm stat are additive on experience —
-        // the same rule the rest of the script applies outside the labyrinth
-        // (see utils/experience-parser.js). Without this the loadout's
-        // equipment buffs replaced the live map with a list that had no
-        // experience term in it at all, so a Philosopher's necklace worn only
-        // in a labyrinth loadout never reached xpPerRoom.
-        const experience = (totals.skillingExperience || 0) + (totals[`${skillId}Experience`] || 0);
+        // Wisdom and the skill's own experience stat combine by the rule in utils/action-experience.js: additive on
+        // live, and on the test server `skillingExperience` stays in Wisdom while `<skill>Experience` becomes its
+        // own Action Experience factor (the game's calcActionExperienceMultiplier). Without this term at all the
+        // loadout's equipment buffs replaced the live map with a list that had no experience in it, so a
+        // Philosopher's necklace worn only in a labyrinth loadout never reached xpPerRoom.
+        const skillExperience = totals[`${skillId}Experience`] || 0;
+        const multiplies = multipliesActionExperience(`/action_types/${skillId}`);
+        const experience = (totals.skillingExperience || 0) + (multiplies ? 0 : skillExperience);
 
         if (actionSpeed) buffs.push({ typeHrid: '/buff_types/action_speed', flatBoost: actionSpeed, ratioBoost: 0 });
         if (efficiency) buffs.push({ typeHrid: '/buff_types/efficiency', flatBoost: efficiency, ratioBoost: 0 });
         if (success) buffs.push({ typeHrid: `/buff_types/${skillId}_success`, flatBoost: 0, ratioBoost: success });
         if (gathering) buffs.push({ typeHrid: '/buff_types/gathering', flatBoost: gathering, ratioBoost: 0 });
         if (experience) buffs.push({ typeHrid: '/buff_types/wisdom', flatBoost: experience, ratioBoost: 0 });
+        if (multiplies && skillExperience) {
+            buffs.push({ typeHrid: '/buff_types/action_experience', flatBoost: 0, ratioBoost: skillExperience });
+        }
 
         return buffs;
     }
@@ -1489,6 +1495,7 @@ class LabyrinthClearRate {
             doubleProgressBonus: 0,
             gatheringBonus: 0,
             experienceBonus: 0,
+            actionExperienceBonus: 0,
         };
         const charData = dataManager.characterData;
         if (!charData) return metrics;
@@ -1604,6 +1611,8 @@ class LabyrinthClearRate {
             metrics.successBonus += amount;
         } else if (typeHrid === '/buff_types/wisdom') {
             metrics.experienceBonus += amount;
+        } else if (typeHrid === '/buff_types/action_experience') {
+            metrics.actionExperienceBonus += amount;
         } else if (
             typeHrid === '/buff_types/gathering' &&
             (skillId === 'milking' || skillId === 'foraging' || skillId === 'woodcutting')
@@ -1658,7 +1667,7 @@ class LabyrinthClearRate {
         result.progressPerSuccess = progressPerSuccess;
         result.targetProgress = targetProgress;
         result.roomLevel = roomLevel;
-        result.xpPerRoom = roomLevel * 50 * (1 + (metrics.experienceBonus || 0));
+        result.xpPerRoom = skillingRoomXp(roomLevel, metrics);
         result.skillHrid = skillHrid;
         this.attachSkillingWhatIfs(result, metrics, {
             attempts,
@@ -1798,7 +1807,7 @@ class LabyrinthClearRate {
         result.actionSeconds = actionSeconds;
         result.targetLevel = targetLevel;
         result.roomLevel = roomLevel;
-        result.xpPerRoom = roomLevel * 50 * (1 + (metrics.experienceBonus || 0));
+        result.xpPerRoom = skillingRoomXp(roomLevel, metrics);
         result.skillHrid = '/skills/enhancing';
         this.attachEnhancingWhatIfs(result, metrics, {
             attempts,
@@ -8278,6 +8287,7 @@ class LabyrinthClearRate {
             doubleProgressBonus: 0,
             gatheringBonus: 0,
             experienceBonus: 0,
+            actionExperienceBonus: 0,
         };
 
         const skillLevelType = `/buff_types/${skillId}_level`;
@@ -8368,7 +8378,7 @@ class LabyrinthClearRate {
         result.progressPerSuccess = progressPerSuccess;
         result.targetProgress = targetProgress;
         result.roomLevel = roomLevel;
-        result.xpPerRoom = roomLevel * 50 * (1 + (metrics.experienceBonus || 0));
+        result.xpPerRoom = skillingRoomXp(roomLevel, metrics);
         // The pieces behind the success rate, so a caller can show its working:
         // effectiveLevel = baseLevel + skillLevelBonus, and success is
         // base × (1 + levelBonus + successBonus), base 0.8 (0.7 on the test server).
@@ -8420,7 +8430,7 @@ class LabyrinthClearRate {
         result.actionSeconds = actionSeconds;
         result.targetLevel = targetLevel;
         result.roomLevel = roomLevel;
-        result.xpPerRoom = roomLevel * 50 * (1 + (metrics.experienceBonus || 0));
+        result.xpPerRoom = skillingRoomXp(roomLevel, metrics);
         result.xpPerHour = roomXpPerHour(result.xpPerRoom, result.expectedSeconds, result.clearChance);
         return result;
     }
