@@ -436,15 +436,53 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         const search = budgetSearch(sources, new Set(), cap.shrouds);
         const fit = search.reach(targetIdx, cap.torches, sourceSet);
         if (!fit) {
-            const empty = new Set();
+            // The exit is out of reach this run. What the supplies held can still do is open chests:
+            // grafted one at a time, the one costing the fewest shrouds (then torches) first, each from
+            // the cleared ground and the rooms already planned, while both caps hold. Rooms are entered
+            // from cleared ground, so there is no walk back to pay for.
+            routeSet.clear();
+            const chests = new Set();
+            let shroudsLeft = cap.shrouds;
+            let torchesLeft = cap.torches;
+            let pool = tiles.map((t, i) => (t?.isTreasure && !t.cleared ? i : -1)).filter((i) => i >= 0);
+            while (pool.length) {
+                const stop = new Set([...sourceSet, ...routeSet]);
+                const run = budgetSearch([...stop], routeSet, shroudsLeft);
+                let best = null;
+                for (const idx of pool) {
+                    const way = run.reach(idx, torchesLeft, stop);
+                    if (!way) continue;
+                    if (
+                        !best ||
+                        way.shrouds < best.shrouds ||
+                        (way.shrouds === best.shrouds && way.torches < best.torches)
+                    ) {
+                        best = way;
+                    }
+                }
+                if (!best) break;
+                for (const idx of best.rooms) routeSet.add(idx);
+                shroudsLeft -= best.shrouds;
+                torchesLeft -= best.torches;
+                for (const idx of routeSet) if (tiles[idx]?.isTreasure) chests.add(idx);
+                pool = pool.filter((idx) => !routeSet.has(idx));
+            }
+            let shrouds = 0;
+            let torches = 0;
+            for (const idx of routeSet) {
+                if (tiles[idx].cleared || tiles[idx].isEntrance) continue;
+                if (tiles[idx].needsShroud) shrouds++;
+                else torches++;
+            }
+            const chestBranch = new Set([...routeSet].filter((idx) => !tiles[idx].isTreasure));
             return {
-                route: empty,
+                route: routeSet,
                 exitRoute: new Set(),
-                chests: new Set(),
-                chestBranch: new Set(),
-                shrouds: 0,
-                torches: 0,
-                rooms: 0,
+                chests,
+                chestBranch,
+                shrouds,
+                torches,
+                rooms: shrouds + torches,
                 target: null,
                 budget: {
                     limited: true,

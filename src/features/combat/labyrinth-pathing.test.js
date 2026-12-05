@@ -395,6 +395,49 @@ describe('computeLabyrinthPath', () => {
             expect(path.budget).toMatchObject({ shroudsShort: true });
         });
 
+        describe('chests when the exit is out of reach', () => {
+            // Way out: 1, 2, 3 (three torches). A chest under the start (one torch), another under 2,
+            // reached through 1 and 2 (three torches from the start)
+            const FLOOR = ['S..F', 'T#T#'];
+
+            test('the torches held open the chests they reach, cheapest first', () => {
+                const { tiles, cols } = grid(FLOOR);
+                const one = computeLabyrinthPathWithin(tiles, cols, held(1, 0));
+                expect(sorted(one.route)).toEqual([4]);
+                expect(sorted(one.chests)).toEqual([4]);
+                expect(one).toMatchObject({ torches: 1, target: null });
+                expect(one.budget).toMatchObject({ exitOutOfReach: true, exitTorches: 3 });
+                expect(one.exitRoute.size).toBe(0);
+
+                // Two torches: the second chest still needs three from where the plan stands
+                expect(sorted(computeLabyrinthPathWithin(tiles, cols, held(2, 0)).chests)).toEqual([4]);
+            });
+
+            test('a chest behind an unclearable room is opened with a held shroud', () => {
+                const { tiles, cols } = grid(['S...F', 'X####', 'T####']);
+                const path = computeLabyrinthPathWithin(tiles, cols, held(1, 1));
+                expect(sorted(path.route)).toEqual([5, 10]);
+                expect(path).toMatchObject({ shrouds: 1, torches: 1 });
+                expect(path.budget.exitOutOfReach).toBe(true);
+            });
+
+            test('no chest within reach either leaves nothing to draw', () => {
+                const { tiles, cols } = grid(FLOOR);
+                const none = computeLabyrinthPathWithin(tiles, cols, held(0, 0));
+                expect(none.route.size).toBe(0);
+                expect(none.budget).toMatchObject({ exitOutOfReach: true, exitTorches: 3 });
+            });
+
+            test('with enough to reach the exit, nothing changes', () => {
+                const { tiles, cols } = grid(FLOOR);
+                const today = computeLabyrinthPath(tiles, cols);
+                expect(computeLabyrinthPathWithin(tiles, cols, held(99, 0))).toEqual(today);
+                // Three torches reach the exit, so the chests are what is trimmed, not the way out
+                const exit = computeLabyrinthPathWithin(tiles, cols, held(3, 0));
+                expect(exit.target).toBe(3);
+                expect(sorted(exit.route)).toEqual([1, 2, 3]);
+            });
+        });
         test('the reshaped way out is the fewest-shroud one that fits, against every simple path', () => {
             // Every 3×3 floor of clearable and unclearable rooms, start top-left and exit bottom-right,
             // under every small budget: the planner reaches the exit exactly when some simple path fits

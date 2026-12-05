@@ -6037,15 +6037,16 @@ class LabyrinthClearRate {
                 return;
             }
             const word = remainingWord(supplies.runActive);
-            if (path.budget?.exitOutOfReach) {
-                // Nothing drawn: a route the torches held cannot finish is not a plan
-                const need = path.budget.exitTorches;
-                this.setTileStatus(
-                    Number.isFinite(need)
-                        ? `No route to the exit with ${supplies.torch} torches ${word} — the way out needs ${need}`
-                        : `No route to the exit with ${supplies.torch} torches and ${supplies.shroud} shrouds ${word}`,
-                    true
-                );
+            const heldTorches = `${supplies.torch} torch${supplies.torch === 1 ? '' : 'es'} ${word}`;
+            // The way out the torches held cannot reach, said once for both outcomes below
+            const outOfReach = path.budget?.exitOutOfReach
+                ? Number.isFinite(path.budget.exitTorches)
+                    ? `the way out needs ${path.budget.exitTorches}`
+                    : `no way out within ${supplies.shroud} shrouds`
+                : '';
+            if (path.budget?.exitOutOfReach && !path.route.size) {
+                // Nothing drawn: no route the torches held can finish, and no chest within them either
+                this.setTileStatus(`No route to the exit with ${heldTorches} — ${outOfReach}`, true);
                 return;
             }
 
@@ -6173,7 +6174,7 @@ class LabyrinthClearRate {
                 const given = [];
                 if (budget.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
                 if (budget.reshaped) given.push('way out reshaped');
-                budgetNote = ` · fitted to ${supplies.torch} torches ${word}${given.length ? `: ${given.join(', ')}` : ''}`;
+                budgetNote = ` · fitted to ${heldTorches}${given.length ? `: ${given.join(', ')}` : ''}`;
             }
 
             // Rooms walked through cost nothing and are nothing to do, so they
@@ -6186,6 +6187,16 @@ class LabyrinthClearRate {
             const unsimmedNote = unsimmed
                 ? ` · ${plural(unsimmed, 'fight')} could not be simmed — press Path again`
                 : '';
+
+            if (budget?.exitOutOfReach) {
+                // The route drawn opens the chests the supplies held still reach; the exit is not on it
+                this.setTileStatus(
+                    `Exit out of reach this run (${heldTorches}, ${outOfReach}) · ` +
+                        `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}${walkedNote}`,
+                    true
+                );
+                return;
+            }
 
             this.setTileStatus(
                 `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +

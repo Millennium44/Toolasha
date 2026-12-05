@@ -1921,6 +1921,27 @@ describe('planning against the supplies actually held', () => {
             expect(status.style.color).toBe('#ff8a80');
         });
 
+        test('out of reach of the exit, the torch held opens the chest beside the start instead', async () => {
+            // E . . / T U F: the way out without a shroud is 1, 2, 5 (three torches); the chest at 3 is one
+            bag.items = [supplyItem('/items/expert_torch', 1)];
+            const status = buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            labyrinthClearRate.roomData = [
+                [{ isCleared: true }, OPEN, OPEN],
+                [{ roomType: '/labyrinth_room_types/treasure' }, null, null],
+            ];
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3]);
+            expect(status.textContent).toBe(
+                'Exit out of reach this run (1 torch left this run, the way out needs 3) · chests only: 1 chest, 1 room'
+            );
+            expect(status.style.color).toBe('#ff8a80');
+            expect(labyrinthClearRate._shroudStepPlan).toMatchObject({ route: [3], exit: null });
+        });
+
         test('an unreadable bag plans as today, whatever it would have read', async () => {
             bag.items = null;
             const status = buildFloor();
