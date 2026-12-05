@@ -1867,6 +1867,71 @@ describe('planning against the supplies actually held', () => {
         expect(document.querySelectorAll('[data-beacon-center="1"]')).toHaveLength(4);
     });
 
+    describe('the route is planned within the torches held', () => {
+        const OPEN = { roomType: '/labyrinth_room_types/rest' };
+        /** E U U / . . F, with ? rooms costed as shrouds: the shroud-free way out is 3, 4, 5 (three torches) */
+        function buildFloor() {
+            const status = buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            labyrinthClearRate.roomData = [
+                [{ isCleared: true }, null, null],
+                [OPEN, OPEN, null],
+            ];
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            return status;
+        }
+        const routeCells = () =>
+            [...document.querySelectorAll('.mwi-labyrinth-path-overlay[data-tile-index]')]
+                .map((el) => Number(el.dataset.tileIndex))
+                .sort((a, b) => a - b);
+
+        test('exactly enough torches draws today’s route with no note', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 3), supplyItem('/items/expert_shroud', 5)];
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).not.toContain('fitted');
+            expect(status.style.color).toBe('');
+        });
+
+        test('one torch short spends a held shroud instead and says the way out was reshaped', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 2), supplyItem('/items/expert_shroud', 1)];
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([1, 4, 5]);
+            expect(status.textContent).toContain('fitted to 2 torches left this run: way out reshaped');
+            expect(status.textContent).not.toContain('only 2 torches');
+            expect(status.style.color).toBe('#ff8a80');
+            expect(labyrinthClearRate._shroudStepPlan.targets.map((t) => t.idx)).toEqual([1]);
+        });
+
+        test('no torches left draws nothing and stores no step plan', async () => {
+            bag.items = [supplyItem('/items/expert_shroud', 5)];
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([]);
+            expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+            expect(status.textContent).toBe('No route to the exit with 0 torches left this run — the way out needs 1');
+            expect(status.style.color).toBe('#ff8a80');
+        });
+
+        test('an unreadable bag plans as today, whatever it would have read', async () => {
+            bag.items = null;
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).not.toContain('fitted');
+        });
+    });
+
     describe('planning for more beacons than are placed now', () => {
         const planForInput = (value) => {
             const input = document.createElement('input');

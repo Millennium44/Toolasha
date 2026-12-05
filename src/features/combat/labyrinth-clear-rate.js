@@ -65,6 +65,7 @@ import {
     LABYRINTH_ENTRANCE,
     isRoomRevealed,
     computeLabyrinthPath,
+    computeLabyrinthPathWithin,
     computeApproachPath,
     orderRouteFromStart,
     countDisjointRoutes,
@@ -6023,12 +6024,27 @@ class LabyrinthClearRate {
             this._pathThreshold = threshold;
             this.syncSkillingTileBadges(fresh, cells, cols, skillingResults);
 
-            const path = computeLabyrinthPath(tiles, cols);
+            // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
+            // instead. The route is planned within what is held (unchanged when that is enough or unknown).
+            const supplies = this.getSupplyCounts();
+            const path = computeLabyrinthPathWithin(tiles, cols, supplies);
             if (!path) {
                 this.setTileStatus(
                     unknownMode === 'avoid'
                         ? 'No route through revealed rooms — reveal more or change the ? mode'
                         : 'No route to the floor exit'
+                );
+                return;
+            }
+            const word = remainingWord(supplies.runActive);
+            if (path.budget?.exitOutOfReach) {
+                // Nothing drawn: a route the torches held cannot finish is not a plan
+                const need = path.budget.exitTorches;
+                this.setTileStatus(
+                    Number.isFinite(need)
+                        ? `No route to the exit with ${supplies.torch} torches ${word} — the way out needs ${need}`
+                        : `No route to the exit with ${supplies.torch} torches and ${supplies.shroud} shrouds ${word}`,
+                    true
                 );
                 return;
             }
@@ -6120,9 +6136,7 @@ class LabyrinthClearRate {
             const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
             const unknownText = unknownCount ? ` · ${plural(unknownCount, 'unrevealed room')}` : '';
 
-            // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
-            // instead. The route's length is `rooms`, its torch bill `torches`.
-            const supplies = this.getSupplyCounts();
+            // The route's length is `rooms`, its torch bill `torches`
             const torches = describeSupplyNeed(path.torches, supplies.torch, 'room', supplies.known);
             const shrouds = describeSupplyNeed(
                 path.shrouds,
@@ -6152,6 +6166,15 @@ class LabyrinthClearRate {
                 }
             }
             const torchNote = torches.over ? ` · only ${supplies.torch} torches for ${path.torches} entries` : '';
+            // A route planned down to the torches held says what it gave up for them
+            const budget = path.budget;
+            let budgetNote = '';
+            if (budget?.limited) {
+                const given = [];
+                if (budget.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
+                if (budget.reshaped) given.push('way out reshaped');
+                budgetNote = ` · fitted to ${supplies.torch} torches ${word}${given.length ? `: ${given.join(', ')}` : ''}`;
+            }
 
             // Rooms walked through cost nothing and are nothing to do, so they
             // are counted beside the plan's own rooms rather than inside them
@@ -6166,8 +6189,8 @@ class LabyrinthClearRate {
 
             this.setTileStatus(
                 `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
-                    `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote}${unsimmedNote}`,
-                shrouds.over || torches.over || unsimmed > 0
+                    `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote}${budgetNote}${unsimmedNote}`,
+                shrouds.over || torches.over || unsimmed > 0 || !!budget?.limited
             );
         } catch (error) {
             console.error('[LabyrinthClearRate] Path calculation failed:', error);
