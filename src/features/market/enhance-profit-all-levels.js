@@ -245,6 +245,10 @@ class EnhanceProfitAllLevels {
             this.scheduleRepaint();
         };
         dataManager.on('market_item_order_books_updated', bookHandler);
+        // The data manager keeps the latest order-book push whether or not this feature was listening: a book
+        // already open when the feature is switched on (or back on) draws now, not after the next push
+        const lastBooks = dataManager.getLastOrderBooks?.();
+        if (lastBooks) bookHandler(lastBooks);
 
         const priceHandler = (change) => {
             if (!pricesMoved(change)) return;

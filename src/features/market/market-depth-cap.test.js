@@ -1,7 +1,9 @@
 /* @vitest-environment happy-dom */
 import { describe, test, expect, vi } from 'vitest';
 
-vi.mock('../../core/data-manager.js', () => ({ default: { on: vi.fn(), off: vi.fn() } }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: { on: vi.fn(), off: vi.fn(), getLastOrderBooks: vi.fn(() => null) },
+}));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: vi.fn(() => true) } }));
 // The panel is reached through the bundle bridge, never imported (a direct import
@@ -160,6 +162,43 @@ describe('the widget under the button belongs to the item on screen', () => {
             },
         };
     };
+
+    test('switched on with the book already open: the figure is drawn from the data manager, with no new push', () => {
+        vi.useFakeTimers();
+        const { buttons, cleanup } = panel('cheese');
+        try {
+            bridge.context = { costPerAction: 100, items: [{ itemHrid: '/items/cheese', quantityPerAction: 1 }] };
+            dataManager.getLastOrderBooks.mockReturnValue({
+                marketItemOrderBooks: {
+                    itemHrid: '/items/cheese',
+                    orderBooks: [{ bids: [{ price: 1000, quantity: 900 }] }],
+                },
+            });
+            marketDepthCap.initialize();
+            vi.advanceTimersByTime(100);
+            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('900');
+        } finally {
+            dataManager.getLastOrderBooks.mockReturnValue(null);
+            marketDepthCap.disable();
+            cleanup();
+            vi.useRealTimers();
+        }
+    });
+
+    test('switched on with no push ever seen: nothing is drawn', () => {
+        vi.useFakeTimers();
+        const { buttons, cleanup } = panel('cheese');
+        try {
+            bridge.context = { costPerAction: 100, items: [{ itemHrid: '/items/cheese', quantityPerAction: 1 }] };
+            marketDepthCap.initialize();
+            vi.advanceTimersByTime(100);
+            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+        } finally {
+            marketDepthCap.disable();
+            cleanup();
+            vi.useRealTimers();
+        }
+    });
 
     test('moving to an item the run does not produce takes the last figure down', () => {
         const { buttons, cleanup } = panel('cheese');

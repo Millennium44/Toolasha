@@ -107,6 +107,10 @@ class MarketDepthCap {
         };
 
         dataManager.on('market_item_order_books_updated', handler);
+        // The data manager keeps the latest order-book push whether or not this feature was listening: a book
+        // already open when the feature is switched on (or back on) draws now, not after the next push
+        const lastBooks = dataManager.getLastOrderBooks?.();
+        if (lastBooks) handler(lastBooks);
         this.cleanupRegistry.registerCleanup(() => {
             dataManager.off('market_item_order_books_updated', handler);
             clearTimeout(this._repaintTimer);

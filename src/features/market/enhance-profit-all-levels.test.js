@@ -11,6 +11,8 @@ const world = vi.hoisted(() => ({
     craftCost: {},
     artisan: 0,
     stored: undefined,
+    /** What the data manager kept of the latest order-book push; null before any */
+    lastBooks: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -27,6 +29,7 @@ vi.mock('../../core/data-manager.js', () => ({
         off: vi.fn(),
         getItemDetails: (hrid) => world.itemDetails[hrid] || null,
         getCurrentCharacterId: () => 'char-1',
+        getLastOrderBooks: () => world.lastBooks,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
@@ -159,6 +162,7 @@ beforeEach(() => {
     world.craftCost = {};
     world.artisan = 0;
     world.stored = undefined;
+    world.lastBooks = null;
     column.bench = 'yours';
     dataManager.on.mockClear();
     column.quoteCache.clear();
@@ -445,6 +449,42 @@ describe('redraw and teardown', () => {
         feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
         allLevels.repaint();
         expect(table.querySelectorAll('.mwi-enh-all-lines')).toHaveLength(0);
+    });
+});
+
+describe('switched on with an order book already open', () => {
+    const lastPush = () => {
+        const orderBooks = [];
+        orderBooks[5] = { asks: [{ price: 25_000_000, quantity: 1, listingId: 1 }], bids: [] };
+        return { marketItemOrderBooks: { itemHrid: '/items/iron_sword', orderBooks } };
+    };
+
+    test('the open summary is drawn from the data manager, with no new push', () => {
+        allLevels.disable();
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        world.lastBooks = lastPush();
+        allLevels.initialize();
+        vi.advanceTimersByTime(100);
+        expect(lines(table, 0, 'Ask')).toHaveLength(1);
+    });
+
+    test('with no push ever seen, nothing is drawn', () => {
+        allLevels.disable();
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        allLevels.initialize();
+        vi.advanceTimersByTime(100);
+        expect(lines(table, 0, 'Ask')).toHaveLength(0);
+    });
+
+    test('a book kept for another item draws nothing on this table', () => {
+        allLevels.disable();
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        const push = lastPush();
+        push.marketItemOrderBooks.itemHrid = '/items/other';
+        world.lastBooks = push;
+        allLevels.initialize();
+        vi.advanceTimersByTime(100);
+        expect(lines(table, 0, 'Ask')).toHaveLength(0);
     });
 });
 
