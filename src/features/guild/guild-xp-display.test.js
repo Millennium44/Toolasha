@@ -24,6 +24,15 @@ const game = vi.hoisted(() => ({
     members: [],
     meta: {},
     currentWeek: '2026-07-31T00:00:00Z',
+    /** panel-geometry's collapsed flags, by key */
+    collapsed: {},
+}));
+
+vi.mock('../../utils/panel-geometry.js', () => ({
+    saveCollapsed: async (key, collapsed) => {
+        game.collapsed[key] = Boolean(collapsed);
+    },
+    wasCollapsed: async (key) => Boolean(game.collapsed[key]),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -172,6 +181,7 @@ beforeEach(async () => {
     game.memberStats = {};
     game.memberXP = {};
     game.guildHistories = {};
+    game.collapsed = {};
     guildXPDisplay.initialized = false;
     guildXPDisplay.unregisterObservers = [];
     document.body.innerHTML = '';
@@ -180,6 +190,70 @@ beforeEach(async () => {
 afterEach(() => {
     guildXPDisplay.disable();
     document.body.innerHTML = '';
+});
+
+describe('folding the Overview blocks', () => {
+    function drawOverview() {
+        game.settings = { guildXPDisplay: true, guildIdleDisplay: true };
+        game.guildStats = { lastHourXPH: 500, lastXPH: 500, lastDayXPH: 400, chart: [] };
+        game.members = [{ characterID: 'ada', name: 'Ada', actionType: '', isOnline: true }];
+        guildXPDisplay.initialize();
+        const grid = buildOverviewGrid();
+        game.observers['GuildPanel_dataGrid'](grid);
+        return grid;
+    }
+    const header = (grid, key) => grid.querySelector(`[data-fold-key="${key}"]`);
+    const body = (grid, key) => grid.querySelector(`[data-fold-body="${key}"]`);
+
+    test('every Toolasha block has a fold header, and all start open', () => {
+        const grid = drawOverview();
+        for (const key of ['lastHour', 'lastDay', 'week', 'idle']) {
+            expect(header(grid, key)).not.toBeNull();
+            expect(body(grid, key).style.display).toBe('');
+        }
+    });
+
+    test('a click on a header folds its block, shows the summary, and remembers it on this device', () => {
+        const grid = drawOverview();
+        header(grid, 'lastDay').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(body(grid, 'lastDay').style.display).toBe('none');
+        expect(header(grid, 'lastDay').querySelector('[data-fold-summary]').style.display).toBe('');
+        expect(header(grid, 'lastDay').textContent).toContain('400');
+        expect(game.collapsed['guildOverview:lastDay']).toBe(true);
+        // The other blocks are untouched
+        expect(body(grid, 'lastHour').style.display).toBe('');
+
+        header(grid, 'lastDay').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(body(grid, 'lastDay').style.display).toBe('');
+        expect(game.collapsed['guildOverview:lastDay']).toBe(false);
+    });
+
+    test('a folded chart block lets go of its fixed height, and gets it back when opened', () => {
+        const grid = drawOverview();
+        const block = header(grid, 'week').closest('.GuildPanel_dataBlock__3qVhK');
+        expect(block.style.height).toBe('240px');
+        header(grid, 'week').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(block.style.height).toBe('auto');
+        header(grid, 'week').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(block.style.height).toBe('240px');
+    });
+
+    test('a fold remembered from an earlier visit is applied once it has been read', async () => {
+        game.collapsed = { 'guildOverview:idle': true };
+        const grid = drawOverview();
+        // The redraw after the read replaces the blocks, so look them up again
+        await vi.waitFor(() =>
+            expect(game.observers['GuildPanel_dataGrid'] && body(document, 'idle')?.style.display).toBe('none')
+        );
+        expect(grid.isConnected).toBe(true);
+    });
+
+    test('a fold survives the redraw a guild update causes', () => {
+        const grid = drawOverview();
+        header(grid, 'week').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        game.observers['GuildPanel_dataGrid'](grid);
+        expect(body(grid, 'week').style.display).toBe('none');
+    });
 });
 
 describe('the trial sign-up block', () => {
