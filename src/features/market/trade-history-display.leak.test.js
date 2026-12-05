@@ -20,6 +20,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         on: () => {},
         off: () => {},
+        getLastOrderBooks: () => null,
     },
 }));
 

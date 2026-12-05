@@ -6,7 +6,7 @@
  * exercised here.
  */
 
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, vi, afterEach } from 'vitest';
 
 const dataManagerMock = vi.hoisted(() => ({
     handlers: {},
@@ -14,6 +14,8 @@ const dataManagerMock = vi.hoisted(() => ({
         dataManagerMock.handlers[event] = handler;
     },
     off: () => {},
+    last: null,
+    getLastOrderBooks: () => dataManagerMock.last,
 }));
 vi.mock('../../core/data-manager.js', () => ({ default: dataManagerMock }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
@@ -499,6 +501,42 @@ describe('switched back on after books moved while it was off', () => {
         queueLengthEstimator.initialize();
         expect(queueLengthEstimator.orderBooksCache).toEqual({});
         queueLengthEstimator.disable();
+    });
+});
+
+describe('switched on with an order book already open', () => {
+    afterEach(() => {
+        queueLengthEstimator.disable();
+        dataManagerMock.last = null;
+        document.body.innerHTML = '';
+        vi.useRealTimers();
+    });
+
+    test('the open book is counted from the data manager, with no new push, and gone again on disable', () => {
+        vi.useFakeTimers();
+        document.body.innerHTML = '<div class="MarketplacePanel_orderBooksContainer__a"></div>';
+        const rendered = vi.spyOn(queueLengthEstimator, 'processOrderBook').mockImplementation(() => {});
+        dataManagerMock.last = {
+            marketItemOrderBooks: { itemHrid: '/items/cheese', orderBooks: [{ asks: [], bids: [] }] },
+        };
+
+        queueLengthEstimator.initialize();
+        expect(queueLengthEstimator.orderBooksCache['/items/cheese'].data.itemHrid).toBe('/items/cheese');
+        vi.advanceTimersByTime(1000);
+        expect(rendered).toHaveBeenCalled();
+
+        rendered.mockClear();
+        queueLengthEstimator.disable();
+        expect(queueLengthEstimator.orderBooksCache).toEqual({});
+        vi.advanceTimersByTime(1000);
+        expect(rendered).not.toHaveBeenCalled();
+        rendered.mockRestore();
+    });
+
+    test('with no push ever seen, nothing is cached or scheduled', () => {
+        queueLengthEstimator.initialize();
+        expect(queueLengthEstimator.orderBooksCache).toEqual({});
+        expect(queueLengthEstimator._repaintTimer).toBeNull();
     });
 });
 

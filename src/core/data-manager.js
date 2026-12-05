@@ -290,6 +290,10 @@ class DataManager {
         // True once initClientData came off the socket rather than the game's stored copy
         this._clientDataFromWire = false;
 
+        // The latest order-book push, kept so a market feature switched on while a book is already open can
+        // draw from it instead of waiting for the next push (the game's Refresh button)
+        this._lastOrderBooks = null;
+
         // Player data (updated via WebSocket)
         this.characterData = null;
         this.characterSkills = null;
@@ -1891,6 +1895,7 @@ class DataManager {
         // market data — the same book whichever character is looking at it — so it is
         // deliberately left unguarded by the socket-ownership check.
         this.webSocketHook.on('market_item_order_books_updated', (data) => {
+            if (data?.marketItemOrderBooks) this._lastOrderBooks = data;
             this.emit('market_item_order_books_updated', data);
         });
 
@@ -3514,6 +3519,15 @@ class DataManager {
             source: members.length ? this.partyInfoSource || 'login' : 'none',
             updatedAt: members.length ? loginAt : null,
         };
+    }
+
+    /**
+     * The latest `market_item_order_books_updated` payload, whether or not any feature was listening when it
+     * arrived. Market data is the same book for every character, so a character switch leaves it in place.
+     * @returns {{marketItemOrderBooks: Object}|null} The last push, or null when none has arrived
+     */
+    getLastOrderBooks() {
+        return this._lastOrderBooks;
     }
 
     /**

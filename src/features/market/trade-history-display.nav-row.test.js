@@ -20,7 +20,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
-    default: { on: () => {}, off: () => {} },
+    default: { on: () => {}, off: () => {}, getLastOrderBooks: () => null },
 }));
 
 vi.mock('./trade-history.js', () => ({

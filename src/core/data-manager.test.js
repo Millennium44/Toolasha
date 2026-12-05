@@ -142,6 +142,21 @@ describe('DataManager', () => {
         expect(listener).toHaveBeenCalledWith(payload);
     });
 
+    test('keeps the latest order book push for a feature that starts after it', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+        const handler = webSocketHandlers.get('market_item_order_books_updated');
+        const first = { marketItemOrderBooks: { itemHrid: '/items/cheese' } };
+        const second = { marketItemOrderBooks: { itemHrid: '/items/milk' } };
+
+        handler(first);
+        expect(dataManager.getLastOrderBooks()).toBe(first);
+        handler(second);
+        expect(dataManager.getLastOrderBooks()).toBe(second);
+        // A push with no book in it is not an order book to remember
+        handler({});
+        expect(dataManager.getLastOrderBooks()).toBe(second);
+    });
+
     test('forwards market item value updates unguarded by socket ownership', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         const listener = vi.fn();

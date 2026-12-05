@@ -16,7 +16,7 @@ const settingListeners = vi.hoisted(() => ({}));
 const classWatchers = vi.hoisted(() => ({}));
 
 vi.mock('../../core/data-manager.js', () => ({
-    default: { on: () => {}, off: () => {} },
+    default: { on: () => {}, off: () => {}, getLastOrderBooks: () => null },
 }));
 
 vi.mock('../../core/config.js', () => ({

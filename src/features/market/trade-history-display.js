@@ -57,6 +57,70 @@ class TradeHistoryDisplay {
         this.setupObserver();
         this.setupSettingListener();
         this.isActive = true;
+        // Switched on with an order book already open: nothing will push another until Refresh is pressed
+        this.drawForOpenOrderBook();
+    }
+
+    /**
+     * Draw the box for the order book that is already open, from the last push the data manager kept.
+     * Needed when the feature starts (or restarts after being switched off) mid-session, since its own
+     * listener only hears pushes that arrive after it is registered. Waits for the history to be loaded when
+     * the recorder has not started yet (the feature was off at login), and does nothing if the display was
+     * switched off again or moved to another item meanwhile.
+     * @returns {Promise<void>}
+     */
+    async drawForOpenOrderBook() {
+        try {
+            const last = dataManager.getLastOrderBooks();
+            if (!last?.marketItemOrderBooks) return;
+            if (!tradeHistory.isReady()) {
+                await tradeHistory.initialize();
+                if (!this.isInitialized || !tradeHistory.isReady()) return;
+            }
+            // A push that arrived while this waited has already drawn its own item
+            if (this.currentItemHrid) return;
+            this.handleOrderBooks(last);
+        } catch (error) {
+            console.error('[Trade History Display] Drawing for the open order book failed:', error);
+        }
+    }
+
+    /**
+     * Take one order-book push: remember which item is open and draw its box.
+     * @param {Object} data - A `market_item_order_books_updated` payload
+     * @returns {void}
+     */
+    handleOrderBooks(data) {
+        if (!data?.marketItemOrderBooks) return;
+        // Store order book data for current item
+        this.currentOrderBookData = data.marketItemOrderBooks;
+
+        // Extract item info from WebSocket data
+        const itemHrid = data.marketItemOrderBooks.itemHrid;
+
+        // Get enhancement level from DOM
+        const enhancementLevel = this.getCurrentEnhancementLevel();
+
+        // Check if this is the same item
+        if (itemHrid === this.currentItemHrid && enhancementLevel === this.currentEnhancementLevel) {
+            // Re-render if display was removed by React, otherwise skip
+            if (!this.needsPriceDataRetry && document.querySelector('.mwi-trade-history')) {
+                return;
+            }
+        }
+
+        // Update tracking
+        this.currentItemHrid = itemHrid;
+        this.currentEnhancementLevel = enhancementLevel;
+
+        // Get trade history for this item
+        const history = tradeHistory.getHistory(itemHrid, enhancementLevel);
+        // Cached for setupObserver()'s redraw when the container reappears without a
+        // fresh push.
+        this.currentHistory = history;
+
+        // Update display (pass null for panel since we don't use it)
+        this.updateDisplay(null, history);
     }
 
     /**
@@ -97,39 +161,7 @@ class TradeHistoryDisplay {
      * Setup WebSocket listener for order book updates
      */
     setupWebSocketListener() {
-        const orderBookHandler = (data) => {
-            if (data.marketItemOrderBooks) {
-                // Store order book data for current item
-                this.currentOrderBookData = data.marketItemOrderBooks;
-
-                // Extract item info from WebSocket data
-                const itemHrid = data.marketItemOrderBooks.itemHrid;
-
-                // Get enhancement level from DOM
-                const enhancementLevel = this.getCurrentEnhancementLevel();
-
-                // Check if this is the same item
-                if (itemHrid === this.currentItemHrid && enhancementLevel === this.currentEnhancementLevel) {
-                    // Re-render if display was removed by React, otherwise skip
-                    if (!this.needsPriceDataRetry && document.querySelector('.mwi-trade-history')) {
-                        return;
-                    }
-                }
-
-                // Update tracking
-                this.currentItemHrid = itemHrid;
-                this.currentEnhancementLevel = enhancementLevel;
-
-                // Get trade history for this item
-                const history = tradeHistory.getHistory(itemHrid, enhancementLevel);
-                // Cached for setupObserver()'s redraw when the container reappears without a
-                // fresh push.
-                this.currentHistory = history;
-
-                // Update display (pass null for panel since we don't use it)
-                this.updateDisplay(null, history);
-            }
-        };
+        const orderBookHandler = (data) => this.handleOrderBooks(data);
 
         dataManager.on('market_item_order_books_updated', orderBookHandler);
 

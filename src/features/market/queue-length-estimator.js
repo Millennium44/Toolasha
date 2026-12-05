@@ -90,6 +90,19 @@ class QueueLengthEstimator {
         this.setupWebSocketListeners();
         this.setupObserver();
         this.setupVolumeStatsListener();
+        this.seedFromLastOrderBook();
+    }
+
+    /**
+     * Take the last order-book push the data manager kept, so counts appear on a book that is already open
+     * when the feature is switched on (or back on) mid-session instead of waiting for the next push. The
+     * data manager hears every push whether or not this feature is listening, so the book is current.
+     */
+    seedFromLastOrderBook() {
+        const book = dataManager.getLastOrderBooks()?.marketItemOrderBooks;
+        if (!book?.itemHrid) return;
+        this.orderBooksCache[book.itemHrid] = { data: book, lastUpdated: Date.now() };
+        this.scheduleRepaint();
     }
 
     /**
