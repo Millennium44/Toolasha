@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
     // would never be seen again
     snapshot: { savedAt: 0, zones: [] },
     characterId: 'char1',
+    /** event -> handlers the module registered on the data manager (at import) */
+    listeners: {},
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -56,6 +58,9 @@ vi.mock('../../core/data-manager.js', () => ({
         // to put back the record target the last session was using
         getCurrentCharacterId: () => state.characterId,
         getCurrentCharacterGameMode: () => 'standard',
+        on: (event, handler) => {
+            (state.listeners[event] ||= []).push(handler);
+        },
         get battleData() {
             return state.battle;
         },
@@ -949,6 +954,25 @@ describe('a live-safe sync pull replacing the stored snapshot', () => {
         // The pull replaced the stored run with one that has no zone to quote
         state.snapshot = { savedAt: 1, zones: [] };
         announceSyncPullApplied({ combatExport: [characterKey('allZonesSnapshot')] });
+        await flush();
+        profitPanel.refresh();
+        await flush();
+        profitPanel.refresh();
+
+        expect(profitPanel.panel.textContent).not.toContain('24.0M/day');
+    });
+});
+
+describe('the combat sim storing a new all-zones run', () => {
+    test('the solo-zone cache is dropped and re-read by the save announcement', async () => {
+        profitPanel.show();
+        await flush();
+        profitPanel.refresh();
+        expect(profitPanel.panel.textContent).toContain('24.0M/day');
+
+        // A finished sweep stored a run with no zone to quote, and said so
+        state.snapshot = { savedAt: 1, zones: [] };
+        for (const handler of state.listeners.all_zones_snapshot_saved || []) handler();
         await flush();
         profitPanel.refresh();
         await flush();

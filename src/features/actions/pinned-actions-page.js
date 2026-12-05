@@ -26,7 +26,11 @@ import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { calcXpPerAction } from '../alchemy/alchemy-rankings.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
-import { ALL_ZONES_SNAPSHOT_KEY, ALL_ZONES_SNAPSHOT_STORE } from '../../utils/all-zones-snapshot.js';
+import {
+    ALL_ZONES_SNAPSHOT_KEY,
+    ALL_ZONES_SNAPSHOT_SAVED_EVENT,
+    ALL_ZONES_SNAPSHOT_STORE,
+} from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
@@ -344,6 +348,12 @@ class PinnedActionsPage {
             if (!this.isActive || !landed.includes(characterKey(ALL_ZONES_SNAPSHOT_KEY))) return;
             return this.loadActions();
         });
+        // The same for a snapshot this page's own combat sim just stored (a finished all-zones sweep)
+        if (this._onSnapshotSaved) dataManager.off(ALL_ZONES_SNAPSHOT_SAVED_EVENT, this._onSnapshotSaved);
+        this._onSnapshotSaved = () => {
+            if (this.isActive) return this.loadActions();
+        };
+        dataManager.on(ALL_ZONES_SNAPSHOT_SAVED_EVENT, this._onSnapshotSaved);
 
         this.loadActions();
         this.setupNavigationObserver(mainPanel);
@@ -1279,6 +1289,10 @@ class PinnedActionsPage {
         if (this._unsubscribePulls) {
             this._unsubscribePulls();
             this._unsubscribePulls = null;
+        }
+        if (this._onSnapshotSaved) {
+            dataManager.off(ALL_ZONES_SNAPSHOT_SAVED_EVENT, this._onSnapshotSaved);
+            this._onSnapshotSaved = null;
         }
 
         for (const { el, prevDisplay } of this.hiddenElements) {

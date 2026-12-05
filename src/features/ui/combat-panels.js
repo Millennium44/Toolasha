@@ -52,6 +52,7 @@ import { getItemPrices } from '../../utils/market-data.js';
 import { expectedKills, killComparison } from '../../utils/expected-kills.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
+    ALL_ZONES_SNAPSHOT_SAVED_EVENT,
     ALL_ZONES_SNAPSHOT_STORE,
     loadAllZonesSnapshot,
     bestSoloZone,
@@ -238,6 +239,9 @@ onSyncPullApplied((written) => {
         invalidateSoloSnapshot();
     }
 });
+// The same for a snapshot this page's own combat sim just stored: the "vs best solo (sim)" and "sim said here"
+// lines would otherwise keep the previous run's figures until the character changed
+dataManager.on?.(ALL_ZONES_SNAPSHOT_SAVED_EVENT, invalidateSoloSnapshot);
 
 /**
  * The cached snapshot, kicking off the one load on the first ask.

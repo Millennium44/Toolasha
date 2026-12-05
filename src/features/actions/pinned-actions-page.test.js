@@ -51,12 +51,22 @@ const mockDataManager = vi.hoisted(() => ({
     actionDetails: {},
     itemDetails: {},
     gatheringProfit: null,
+    /** event -> handlers the page registered on the data manager */
+    listeners: {},
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => 'char1',
         getActionDetails: (actionHrid) => mockDataManager.actionDetails[actionHrid] ?? null,
         getItemDetails: (itemHrid) => mockDataManager.itemDetails[itemHrid] ?? null,
+        on: (event, handler) => {
+            (mockDataManager.listeners[event] ||= []).push(handler);
+        },
+        off: (event, handler) => {
+            mockDataManager.listeners[event] = (mockDataManager.listeners[event] || []).filter(
+                (candidate) => candidate !== handler
+            );
+        },
     },
 }));
 vi.mock('./gathering-profit.js', () => ({ calculateGatheringProfit: async () => mockDataManager.gatheringProfit }));
@@ -549,6 +559,45 @@ describe('a sync pull that rewrites the all-zones snapshot', () => {
         page.hidePage();
         announce({ combatExport: [characterKey('allZonesSnapshot')] });
         await Promise.resolve();
+        expect(loadSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('the combat sim storing a new all-zones run', () => {
+    let loadSpy;
+    const announceSaved = () =>
+        (mockDataManager.listeners.all_zones_snapshot_saved || []).slice().forEach((cb) => cb());
+
+    beforeEach(() => {
+        mockDataManager.listeners = {};
+        document.body.innerHTML = '<div class="MainPanel_mainPanel__x"><div>game</div></div>';
+        loadSpy = vi.spyOn(page, 'loadActions').mockResolvedValue(undefined);
+        page.showPage();
+        loadSpy.mockClear();
+    });
+
+    afterEach(() => {
+        page.hidePage();
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+        mockDataManager.listeners = {};
+    });
+
+    test('rebuilds the open list, so the simulated zone rows are the new run', () => {
+        announceSaved();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a page shown twice listens once', () => {
+        page.hidePage();
+        page.showPage();
+        expect(mockDataManager.listeners.all_zones_snapshot_saved).toHaveLength(1);
+    });
+
+    test('stops listening once the page is hidden', () => {
+        page.hidePage();
+        expect(mockDataManager.listeners.all_zones_snapshot_saved || []).toHaveLength(0);
+        announceSaved();
         expect(loadSpy).not.toHaveBeenCalled();
     });
 });

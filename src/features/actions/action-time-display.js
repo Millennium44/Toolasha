@@ -63,6 +63,7 @@ import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { sellTaxMarkerHtml } from '../../utils/sell-tax-marker.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
+    ALL_ZONES_SNAPSHOT_SAVED_EVENT,
     ALL_ZONES_SNAPSHOT_STORE,
     ZONE_SIM_RATES_KEY,
     loadAllZonesSnapshot,
@@ -928,11 +929,37 @@ class ActionTimeDisplay {
         ) {
             return;
         }
+        await this._rereadCombatSnapshot();
+    }
+
+    /**
+     * Read the snapshot again now and redraw an open edit menu if it changed: a sync pull landed, or this page's
+     * own combat sim stored a new all-zones run (nothing else tells an open menu, whose rows would otherwise
+     * wait out the refresh interval and then only redraw on the next menu mutation).
+     * @returns {Promise<void>}
+     */
+    async _rereadCombatSnapshot() {
         // Expire rather than clear: rows keep drawing from the old cache until the read lands
         if (this._combatSnapshotCache) this._combatSnapshotCache = { ...this._combatSnapshotCache, fetchedAt: 0 };
-        // A read already in flight may have started before the pull; let it settle, then read again
+        // A read already in flight may have started before the write; let it settle, then read again
         if (this._combatSnapshotLoading) await this._combatSnapshotLoading;
         await this.refreshCombatSnapshot({ redraw: true });
+    }
+
+    /**
+     * Re-read the snapshot when this page's own combat sim stores a new all-zones run (a finished sweep or a
+     * re-price): a sync pull is not the only way it changes under an open edit menu. Removed with the registry.
+     */
+    _listenForSnapshotSaves() {
+        if (this._snapshotSavedHandler) return;
+        this._snapshotSavedHandler = () => this._rereadCombatSnapshot();
+        dataManager.on(ALL_ZONES_SNAPSHOT_SAVED_EVENT, this._snapshotSavedHandler);
+        this.cleanupRegistry.registerCleanup(() => {
+            if (this._snapshotSavedHandler) {
+                dataManager.off(ALL_ZONES_SNAPSHOT_SAVED_EVENT, this._snapshotSavedHandler);
+                this._snapshotSavedHandler = null;
+            }
+        });
     }
 
     /**
@@ -1962,6 +1989,8 @@ class ActionTimeDisplay {
                 this._unsubscribePulls = null;
             });
         }
+
+        this._listenForSnapshotSaves();
 
         this.cleanupRegistry.registerCleanup(() => {
             if (this.queueMenuObserver) {
