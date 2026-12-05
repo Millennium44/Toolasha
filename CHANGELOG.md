@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dragonbreath and damage-taken debuffs in the Combat Sim
+
+On the test server's Dragon Planet, the simulated breath now grows with any damage-taken debuff on its target, such as the Elder Dragon's Maim, as the game's breaths were measured to do.
+
 ### Dragonbreath mana in the Combat Sim
 
 On the test server's Dragon Planet rules, a dragon now pays Dragonbreath's 100 mana when the breath lands, so a stunned or silenced breath costs it nothing, as measured in game.
