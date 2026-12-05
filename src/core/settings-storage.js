@@ -861,8 +861,10 @@ class SettingsStorage {
         // profile still finds the token it knows about.
         if (characterReadable) {
             // "None saved" and "could not be read" differ here too
-            const { readable, map: shared } = await this._readSharedSettings();
+            const { readable, map: read } = await this._readSharedSettings();
             sharedReadable = readable;
+            // An existing player's device-wide pins, on the map just read (see _pinSharedPreviousDefaults)
+            const shared = readable && saved ? await this._pinSharedPreviousDefaults(saved, read) : read;
             if (shared) {
                 for (const settingId of this.sharedSettingIds()) {
                     if (settings[settingId] && shared[settingId]) {
@@ -1251,6 +1253,44 @@ class SettingsStorage {
             console.error('[SettingsStorage] Pinning previous defaults failed:', error);
         }
         return next;
+    }
+
+    /**
+     * A pinned id that is device-wide (the split sync layout) is read from the device-wide map first, which an
+     * older install may never have written it to. While a character switch empties the loaded settings, or for
+     * a new character with no map yet, the reader then falls back to the schema default, the new players' value.
+     * So an existing player's value (this character's stored one, else the previous default) is written there
+     * too, once, as a pin, when the device-wide map lacks it. A stored device-wide value is never touched.
+     * @param {Object} characterMap - This character's stored map, pins applied
+     * @param {Object|null} sharedMap - The device-wide map as this load read it (readable), or null for none
+     * @returns {Promise<Object|null>} The device-wide map to overlay: with the pins when they were written
+     * @private
+     */
+    async _pinSharedPreviousDefaults(characterMap, sharedMap) {
+        const sharedIds = new Set(this.sharedSettingIds());
+        const pinned = PINNED_PREVIOUS_DEFAULTS.filter((entry) => sharedIds.has(entry.id));
+        if (pinned.length === 0) return sharedMap;
+        try {
+            const stored = sharedMap ?? {};
+            const next = { ...stored };
+            for (const entry of pinned) {
+                if (stored[entry.id]) continue;
+                const own = characterMap?.[entry.id];
+                next[entry.id] =
+                    own && typeof own === 'object'
+                        ? { ...own }
+                        : { id: entry.id, type: 'checkbox', isTrue: entry.previous };
+            }
+            if (Object.keys(next).length === Object.keys(stored).length) return sharedMap;
+            const written = await this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {
+                system: true,
+                pin: true,
+            });
+            return written ? next : sharedMap;
+        } catch (error) {
+            console.error('[SettingsStorage] Pinning previous defaults in the device-wide map failed:', error);
+            return sharedMap;
+        }
     }
 
     /**

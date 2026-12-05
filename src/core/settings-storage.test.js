@@ -1346,6 +1346,39 @@ describe('flipped checkbox defaults reach new players only', () => {
 
         for (const id of IDS) expect(settings[id].isTrue).toBe(true);
         expect(stored.get(`json:${KEY}`)?.[IDS[0]]).toBeUndefined();
+        expect(stored.get('json:script_settingsMap_shared')?.sync_splitGist).toBeUndefined();
+    });
+
+    describe('a device-wide pinned id (the split sync layout) is pinned in the device-wide map too', () => {
+        const SHARED = 'json:script_settingsMap_shared';
+
+        test('an existing player missing it gets off there, stamped as a pin, so a switch window reads off', async () => {
+            // A device that carried its device-wide settings out long ago: that one-time pass does not run again
+            stored.set('settings_shared_scope_v3', true);
+            stored.set(SHARED, { color_profit: { id: 'color_profit', value: '#123456' } });
+            stored.set(`json:${KEY}`, { someOther: box('someOther', true) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(false);
+            expect(stored.get('json:settings_changedAt_script_settingsMap_shared').sync_splitGist).toEqual({
+                at: 0,
+                seq: null,
+                system: true,
+                pin: true,
+            });
+            // What sync reads at each write, whatever the loaded settings hold at that moment
+            const { entry } = await settingsStorage.readSharedSetting('sync_splitGist');
+            expect(entry.isTrue).toBe(false);
+        });
+
+        test('a player whose map holds it carries that value there; a stored device-wide value is untouched', async () => {
+            stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', true) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(true);
+
+            stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', false) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(true);
+        });
     });
 
     test('an older map that arrives by sync after a clean start is still reconciled', async () => {
