@@ -27,6 +27,7 @@ import {
 } from './labyrinth-uptime-harness.js';
 import { wilsonInterval, decidedAgainst } from '../combat-sim/engine/wilson.js';
 import loadoutSnapshot from './loadout-snapshot.js';
+import { COMBAT_SKILLS } from '../../utils/combat-level.js';
 import { abilitiesPart } from './labyrinth-fingerprint.js';
 import labFightRecorder from './labyrinth-fight-recorder.js';
 import { setSimConfigSource } from './labyrinth-accuracy-export.js';
@@ -398,6 +399,32 @@ export const simCacheMethods = {
             labyrinth?.coffeeCrateItemHrid || setting?.labyrinthCoffeeCrateHrid || '',
             labyrinth?.foodCrateItemHrid || setting?.labyrinthFoodCrateHrid || '',
         ].filter(Boolean);
+    },
+
+    /**
+     * Whether everything a sim builds its player from has arrived, so that a 0%
+     * clear chance off it is a judgement and not an artifact of a half-loaded
+     * session. The cache key covers the values that vary; this covers the ones
+     * whose absence builds a DTO anyway: the loadout store (snapshots), the
+     * combat skill levels (a missing sheet leaves every level at 1) and the worn
+     * gear for a room that sims it.
+     * @param {number} loadoutId - From getLabyrinthLoadoutId
+     * @returns {boolean}
+     */
+    _simInputsComplete(loadoutId) {
+        if (!loadoutSnapshot.snapshotsReady) return false;
+        if (!dataManager.characterData || !dataManager.getInitClientData?.()) return false;
+        const levels = this._combatSkillLevels?.();
+        if (!levels || Object.keys(levels).length < COMBAT_SKILLS.length) return false;
+        const usesWorn = !(Number(loadoutId) > 0 && loadoutSnapshot.snapshots?.[loadoutId]);
+        if (usesWorn) {
+            const worn = dataManager.characterEquipment?.size > 0;
+            const items = (dataManager.characterData?.characterItems || []).some(
+                (item) => item?.itemHrid && !String(item.itemLocationHrid || '').includes('/item_locations/inventory')
+            );
+            if (!worn && !items) return false;
+        }
+        return true;
     },
 
     /**
@@ -1565,10 +1592,17 @@ export const simCacheMethods = {
                 xpPerHour: roomXpPerHour(xpPerClear, expectedSeconds, winRate),
             };
 
-            // Don't cache 0% results: right after page load the loadout
-            // snapshots may not be loaded yet, so a 0% can come from simming
-            // with the wrong gear. Leaving it uncached lets a retry correct it.
-            if (winRate > 0 && this._snapshotContentFingerprint() === fingerprintAtStart) {
+            // A 0% is cached like any other result, but only when the sim ran on
+            // complete inputs. Early in a session a build can be missing pieces
+            // that do not stop it building (no skill levels, no worn gear, loadout
+            // store not loaded) and a 0% off that would stick and steer the player
+            // away from a room they can clear. Such a run, or one that finished no
+            // fight at all, is reported as `failed` (not simmable yet, unbadged,
+            // retried) rather than as a confident 0%.
+            if (!(winRate > 0) && (!simResult.labyAttemptCount || !this._simInputsComplete(loadoutId))) {
+                return { clearChance: 0, expectedSeconds: Infinity, failed: true };
+            }
+            if (this._snapshotContentFingerprint() === fingerprintAtStart) {
                 this.combatCache.set(cacheKey, result);
                 this._persistCombatCacheEntry(cacheKey, result);
             }

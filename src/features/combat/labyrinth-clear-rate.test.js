@@ -115,6 +115,7 @@ vi.mock('./labyrinth-room-distribution.js', async (importOriginal) => {
 
 const cancelSpy = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({
+    getMaxWorkers: vi.fn(() => 1),
     runLabyrinthSimulation: vi.fn(),
     runBlindBuffProbe: vi.fn(),
     runPlayerStatProbe: vi.fn(),
@@ -3363,6 +3364,19 @@ describe('re-planning a route after shrouds have been spent', () => {
         expect(first.text).toBe('Path: 6 rooms · 5 shrouds · 0 chests');
     });
 
+    test('a room already judged 0% is read from the cache, not simmed again, and plans the same route', async () => {
+        const { status } = buildBoard(unbeatableFloor());
+        // computeCombatClear is what would sim it; the cached 0% from beforeEach must answer first
+        const spy = vi.spyOn(labyrinthClearRate, 'computeCombatClear');
+
+        await labyrinthClearRate.runPathCalculation();
+        const simmed = spy.mock.calls.length;
+        spy.mockRestore();
+
+        expect(simmed).toBe(0);
+        expect(status.textContent).toBe('Path: 6 rooms · 5 shrouds · 0 chests');
+    });
+
     test('a fight the sims could not run is unjudged, not a 0% clear', async () => {
         // Press Path before the loadout snapshots are back from storage and
         // every combat sim reports `failed`. Filing that as a 0% clear chance
@@ -3471,6 +3485,8 @@ describe('re-planning a route after shrouds have been spent', () => {
     });
 
     test('a shroud spent while the sims are still running is not planned for either', async () => {
+        // Sims that are still running: nothing cached for the fight
+        labyrinthClearRate.combatCache.clear();
         const { status, parent } = buildBoard(unbeatableFloor());
 
         // The run does not stop for the sims: the player shrouds the first two
@@ -3519,6 +3535,8 @@ describe('re-planning a route after shrouds have been spent', () => {
     });
 
     test('a floor that changes shape mid-sim is refused rather than drawn stale', async () => {
+        // Sims that are still running: nothing cached for the fight
+        labyrinthClearRate.combatCache.clear();
         const { status } = buildBoard(unbeatableFloor());
 
         const spy = vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(async () => {
@@ -6471,7 +6489,7 @@ describe('floor calculation progress bar across a retry', () => {
         vi.restoreAllMocks();
     });
 
-    test('a cached 0% an auto pass will retry is not counted done up front', async () => {
+    test('a cached 0% is counted done up front like any cached room, and the bar only climbs', async () => {
         const parent = document.createElement('div');
         const cell = document.createElement('div');
         cell.className = 'LabyrinthPanel_roomCell_abc';
@@ -6495,7 +6513,7 @@ describe('floor calculation progress bar across a retry', () => {
 
         await labyrinthClearRate.runTileCalculation({ auto: true });
 
-        expect(seq).not.toContain(1);
+        expect(seq[0]).toBe(1);
         for (let i = 1; i < seq.length; i++) expect(seq[i]).toBeGreaterThanOrEqual(seq[i - 1]);
     });
 
@@ -6561,11 +6579,10 @@ describe('floor calculation progress bar across a retry', () => {
 });
 
 /**
- * A genuine 0% room is never cached (a 0% right after load is often a sim of
- * gear that had not arrived yet), so an auto pass retries it — three times. Once
- * those are spent the floor has to count as settled, or every grid re-render
- * and every labyrinth_updated re-sims every 0% room and refills the bar for as
- * long as the floor map is open.
+ * A genuine 0% room is cached like any result (a sim off incomplete inputs reports
+ * `failed` instead, see computeCombatClear), so the floor has to count as settled
+ * once it is judged, or every grid re-render and every labyrinth_updated re-sims
+ * every 0% room and refills the bar for as long as the floor map is open.
  */
 describe('a floor with a 0% room settles once its retries are spent', () => {
     const IMP = '/monsters/imp';
@@ -6927,10 +6944,9 @@ describe('a floor with a 0% room settles once its retries are spent', () => {
         }
     });
 
-    test('an auto 0% on a cell repainted mid-sim is never settled, even with the retries spent', async () => {
-        // The two settle rules have to agree: a 0% whose cell the game repainted
-        // under the pass is one the repaint rule retries rather than paints, so
-        // it must not count as judged, or the floor would settle over a bare tile
+    test('an auto 0% on a cell repainted mid-sim is judged and settled like any result', async () => {
+        // A 0% is a result like any other now (it is cached, see computeCombatClear), so a
+        // repainted cell keeps it for the restore to paint and the tile counts as judged
         const parent = mountFloor();
         labyrinthClearRate.autoTileRetryCount = 3;
         vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(async (_hrid, lvl) => {
@@ -6944,8 +6960,8 @@ describe('a floor with a 0% room settles once its retries are spent', () => {
 
         await labyrinthClearRate.runTileCalculation({ auto: true });
 
-        expect(labyrinthClearRate._autoCalcFingerprint).toBeNull();
-        expect(labyrinthClearRate.calculatedTileKeys.has('1,0')).toBe(false);
+        expect(labyrinthClearRate._tileResults.has('1,0')).toBe(true);
+        expect(labyrinthClearRate.calculatedTileKeys.has('1,0')).toBe(true);
         expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(true);
     });
 
@@ -7224,7 +7240,7 @@ describe('floor calculation and rooms revealed mid-pass', () => {
         expect(live.querySelector('.mwi-labyrinth-tile-badge')).not.toBeNull();
     });
 
-    test('an auto 0% for a repainted cell is retried, not cached, painted, or settled', async () => {
+    test('an auto 0% for a repainted cell is kept for the restore and settled, not retried', async () => {
         const [cell] = makeCells(1);
         labyrinthClearRate.roomData = [[{ monsterHrid: IMP, recommendedLevel: 100, isCleared: false }]];
         labyrinthClearRate._autoCalcFingerprint = null;
@@ -7239,10 +7255,9 @@ describe('floor calculation and rooms revealed mid-pass', () => {
 
         await labyrinthClearRate.runTileCalculation({ auto: true });
 
-        expect(document.querySelector('.mwi-labyrinth-tile-badge')).toBeNull();
-        expect(labyrinthClearRate._tileResults.size).toBe(0);
-        expect(labyrinthClearRate._autoCalcFingerprint).toBeNull();
-        expect(labyrinthClearRate.autoTileRetryCount).toBe(1);
+        expect(labyrinthClearRate._tileResults.size).toBe(1);
+        expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(true);
+        expect(labyrinthClearRate.autoTileRetryCount).toBe(0);
     });
 
     test('a Path queued during a pass waits for the deferred pass instead of pathing at once', async () => {
@@ -10385,5 +10400,132 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
             dataManagerMock.characterData = null;
             worn.map.clear();
         }
+    });
+});
+
+/**
+ * The floor calculation runs up to the sim worker cap of room sims at once. What
+ * has to hold is the same as when it ran one at a time: results land on their own
+ * rooms, a cancel starts nothing new and writes nothing after it, and a floor
+ * change never writes the old floor onto the new one.
+ */
+describe('floor calculation runs room sims side by side', () => {
+    const IMP = '/monsters/imp';
+    let workers;
+    let spy;
+    let pending;
+
+    const mount = (levels) => {
+        const parent = document.createElement('div');
+        for (let i = 0; i < levels.length; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'LabyrinthPanel_roomCell_abc';
+            parent.appendChild(cell);
+        }
+        document.body.appendChild(parent);
+        labyrinthClearRate.roomData = [
+            levels.map((lvl) => ({ monsterHrid: IMP, recommendedLevel: lvl, isCleared: false })),
+        ];
+        labyrinthClearRate.currentFloor = 3;
+        labyrinthClearRate._autoCalcFingerprint = null;
+        labyrinthClearRate.calculatedTileKeys = null;
+        return parent;
+    };
+
+    beforeEach(async () => {
+        const runner = await import('../combat-sim/combat-sim-runner.js');
+        workers = runner.getMaxWorkers;
+        workers.mockReturnValue(3);
+        pending = [];
+        spy = vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(
+            (_hrid, lvl) =>
+                new Promise((resolve) => {
+                    pending.push({ lvl, resolve });
+                })
+        );
+    });
+
+    afterEach(() => {
+        workers.mockReturnValue(1);
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate.combatCache.clear();
+        labyrinthClearRate.tileCalcRunning = false;
+        labyrinthClearRate._tileResults?.clear();
+        labyrinthClearRate._simCancelRequested = false;
+    });
+
+    test('starts up to the worker cap at once and badges every room', async () => {
+        const parent = mount([100, 110, 120, 130]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        expect(spy).toHaveBeenCalledTimes(3);
+
+        // One lands; the freed lane picks up the fourth room
+        pending[1].resolve({ clearChance: 0.5, expectedSeconds: 10 });
+        await vi.waitFor(() => expect(pending).toHaveLength(4));
+        for (const entry of pending) entry.resolve({ clearChance: entry.lvl / 200, expectedSeconds: 10 });
+        await pass;
+
+        const badges = [...parent.children].map((cell) => cell.querySelector('.mwi-labyrinth-tile-badge'));
+        expect(badges.every(Boolean)).toBe(true);
+        expect(labyrinthClearRate._tileResults.size).toBe(4);
+        expect(labyrinthClearRate._tileResults.get('3,0').clearChance).toBe(0.65);
+        expect(labyrinthClearRate.tileCalcRunning).toBe(false);
+    });
+
+    test('two rooms of one fight are simmed once', async () => {
+        mount([100, 100, 110]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(2));
+        for (const entry of pending) entry.resolve({ clearChance: 0.7, expectedSeconds: 10 });
+        await pass;
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(labyrinthClearRate._tileResults.size).toBe(3);
+    });
+
+    test('a cancel starts no new sim and writes nothing after it', async () => {
+        const parent = mount([100, 110, 120, 130, 140]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+
+        labyrinthClearRate.cancelTileCalculation();
+        for (const entry of pending) entry.resolve({ clearChance: 0.9, expectedSeconds: 10 });
+        await pass;
+
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(labyrinthClearRate._tileResults.size).toBe(0);
+        expect(parent.querySelector('.mwi-labyrinth-tile-badge')).toBeNull();
+        expect(labyrinthClearRate.tileCalcRunning).toBe(false);
+    });
+
+    test('sims still pending when the floor changes cannot write the old floor back', async () => {
+        const parent = mount([100, 110, 120, 130]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+
+        labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 4, roomData: [[null]] } });
+        for (const entry of pending) entry.resolve({ clearChance: 0.9, expectedSeconds: 10 });
+        await pass;
+
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(labyrinthClearRate._tileResults.size).toBe(0);
+        expect(labyrinthClearRate.calculatedTileKeys.size).toBe(0);
+        expect(parent.querySelector('.mwi-labyrinth-tile-badge')).toBeNull();
+    });
+
+    test('a failed room does not stop its neighbours and is left for a retry', async () => {
+        const parent = mount([100, 110]);
+        const pass = labyrinthClearRate.runTileCalculation({ auto: true });
+        await vi.waitFor(() => expect(pending).toHaveLength(2));
+        pending[0].resolve({ failed: true, clearChance: 0, expectedSeconds: Infinity });
+        pending[1].resolve({ clearChance: 0.8, expectedSeconds: 10 });
+        await pass;
+        expect(parent.querySelectorAll('.mwi-labyrinth-tile-badge')).toHaveLength(1);
+        expect(labyrinthClearRate.calculatedTileKeys.has('1,0')).toBe(true);
+        expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(false);
+        clearTimeout(labyrinthClearRate.autoTileTimer);
+        labyrinthClearRate.autoTileTimer = null;
     });
 });
