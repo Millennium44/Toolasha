@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim: a unit's own reapplied debuff replaces its old one
+
+The Combat Sim now follows the game's rule for buffs and debuffs: each unit keeps one instance per target, so a weaker reapply replaces its own stronger one, while applications from different units still use the strongest. This mainly affects a bulwark's Expose on the test server.
+
 ### Guild idle week as a table
 
 The guild Overview's "This week" idle list is now a table in two columns side by side: member, idle count with a bar, and last idle time, instead of a centered sentence per member, so far more fits before it scrolls.
