@@ -28,6 +28,12 @@ export const ALL_ZONES_SNAPSHOT_KEY = 'allZonesSnapshot';
 export const ALL_ZONES_SNAPSHOT_STORE = 'combatExport';
 
 /**
+ * The `dataManager` event the combat sim emits once it has stored a new all-zones snapshot (a finished sweep, or
+ * a re-price that was written). Readers that stay open on screen redraw from storage when they hear it.
+ */
+export const ALL_ZONES_SNAPSHOT_SAVED_EVENT = 'all_zones_snapshot_saved';
+
+/**
  * Write a snapshot out, immediately.
  *
  * Immediate rather than debounced: a run people wait ten minutes for is exactly

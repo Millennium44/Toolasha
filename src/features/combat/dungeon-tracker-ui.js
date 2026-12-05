@@ -30,7 +30,11 @@ import {
 import { estimateKeyRunway, entryKeysPerClear } from './dungeon-key-runway.js';
 import dataManager from '../../core/data-manager.js';
 import config from '../../core/config.js';
-import { ALL_ZONES_SNAPSHOT_KEY, ALL_ZONES_SNAPSHOT_STORE } from '../../utils/all-zones-snapshot.js';
+import {
+    ALL_ZONES_SNAPSHOT_KEY,
+    ALL_ZONES_SNAPSHOT_STORE,
+    ALL_ZONES_SNAPSHOT_SAVED_EVENT,
+} from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { isClearRun, summarizeAttempts, runsForDungeonTier } from '../../utils/dungeon-run-result.js';
@@ -143,6 +147,13 @@ class DungeonTrackerUI {
                 return this.updateRoiBoard();
             })
         );
+
+        // The same for a snapshot this page's own combat sim just stored: nothing else tells an open board
+        // that a "Sim All Dungeons" pass finished, so it kept its dashes until it was collapsed and reopened.
+        // updateRoiBoard() draws nothing while the section is collapsed, and cleanup() removes this listener.
+        const onSnapshotSaved = () => this.updateRoiBoard();
+        dataManager.on(ALL_ZONES_SNAPSHOT_SAVED_EVENT, onSnapshotSaved);
+        this.pricingChangeUnregisters.push(() => dataManager.off(ALL_ZONES_SNAPSHOT_SAVED_EVENT, onSnapshotSaved));
 
         // Set up history delete/import callbacks — both change the stored
         // history out from under whatever is on screen, so both redraw it.

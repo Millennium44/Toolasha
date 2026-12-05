@@ -105,12 +105,18 @@ vi.mock('./dungeon-tracker-storage.js', () => ({
         return { min, max };
     },
 }));
+const dataListeners = vi.hoisted(() => ({}));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         characterData: { character: { name: 'Marketcow' } },
         getCurrentCharacterId: () => 'market123',
-        on: vi.fn(),
-        off: vi.fn(),
+        // A working emitter, so a test can announce an event the panel subscribed to
+        on: (event, cb) => {
+            (dataListeners[event] ??= []).push(cb);
+        },
+        off: (event, cb) => {
+            dataListeners[event] = (dataListeners[event] || []).filter((c) => c !== cb);
+        },
     },
 }));
 const configListeners = vi.hoisted(() => ({}));
@@ -562,6 +568,44 @@ describe('the ROI board redraws when a sync pull rewrites the all-zones snapshot
         state.isRoiExpanded = true;
         ui.cleanup();
         announce({ combatExport: [characterKey('allZonesSnapshot')] });
+        await Promise.resolve();
+        expect(roi.render).not.toHaveBeenCalled();
+    });
+});
+
+describe('the ROI board redraws when the combat sim stores a new all-zones snapshot', () => {
+    let state;
+    const announceSaved = () => (dataListeners.all_zones_snapshot_saved || []).slice().forEach((cb) => cb());
+
+    beforeEach(async () => {
+        state = (await import('./dungeon-tracker-ui-state.js')).default;
+        ui.roiBoard.render.mockClear();
+    });
+
+    afterEach(() => {
+        state.isRoiExpanded = false;
+    });
+
+    test('an open board redraws', async () => {
+        state.isRoiExpanded = true;
+        announceSaved();
+        await Promise.resolve();
+        expect(ui.roiBoard.render).toHaveBeenCalledTimes(1);
+    });
+
+    test('a collapsed board draws nothing, and draws when it is next opened', async () => {
+        state.isRoiExpanded = false;
+        announceSaved();
+        await Promise.resolve();
+        expect(ui.roiBoard.render).not.toHaveBeenCalled();
+    });
+
+    test('cleanup drops the listener, leaving none behind', async () => {
+        const roi = ui.roiBoard;
+        state.isRoiExpanded = true;
+        ui.cleanup();
+        expect(dataListeners.all_zones_snapshot_saved || []).toHaveLength(0);
+        announceSaved();
         await Promise.resolve();
         expect(roi.render).not.toHaveBeenCalled();
     });

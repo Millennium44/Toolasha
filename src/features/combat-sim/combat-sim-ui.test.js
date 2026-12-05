@@ -404,6 +404,10 @@ vi.mock('../../core/data-manager.js', () => ({
             mocks.dataListeners.set(event, handler);
         },
         off: (event) => mocks.dataListeners?.delete(event),
+        // Recorded so a test can see what the panel announced to the rest of the page
+        emit: (event) => {
+            (mocks.dataEmits = mocks.dataEmits || []).push(event);
+        },
     },
 }));
 
@@ -5728,6 +5732,7 @@ describe('the all-zones table', () => {
                 };
                 mocks.store.set(key, { version: 1, savedAt: 1000, zones: [] });
 
+                mocks.dataEmits = [];
                 // Issued before the first resave settles, so `saved.savedAt` is still 1000 for the second
                 const now = vi.spyOn(Date, 'now');
                 now.mockReturnValue(2000);
@@ -5740,6 +5745,8 @@ describe('the all-zones table', () => {
 
                 expect(mocks.store.get(key).savedAt).toBe(3000);
                 expect(mocks.store.get(key).zones[0].profitPerHour).toBe(222);
+                // A re-price that was written is a new snapshot for the readers left open, once each
+                expect(mocks.dataEmits.filter((e) => e === 'all_zones_snapshot_saved')).toHaveLength(2);
                 expect(ui._allZonesSnapshotMeta.savedAt).toBe(3000);
                 ui._allZonesSnapshotMeta = null;
             });
@@ -6360,6 +6367,26 @@ describe('the all-zones table', () => {
 
             expect(mocks.allZonesArgs.playerDTOs[0].food[0].hrid).toBe('/items/cheese');
             expect((await loadAllZonesSnapshot()).maxTierFood).toBe(false);
+        });
+
+        test('a finished sweep tells the page its snapshot is stored, after the write has landed', async () => {
+            mocks.dataEmits = [];
+            const key = 'combatExport:allZonesSnapshot_' + mocks.characterId;
+            const seenAtEmit = [];
+            const realEmit = (await import('../../core/data-manager.js')).default.emit;
+            const dm = (await import('../../core/data-manager.js')).default;
+            dm.emit = (event) => {
+                seenAtEmit.push(mocks.store.has(key));
+                return realEmit(event);
+            };
+            try {
+                await ui._onSimulateAllZones();
+            } finally {
+                dm.emit = realEmit;
+            }
+
+            expect(mocks.dataEmits).toEqual(['all_zones_snapshot_saved']);
+            expect(seenAtEmit).toEqual([true]);
         });
 
         test('with it on, the run gets the best food of that kind — and the real loadout does not change', async () => {

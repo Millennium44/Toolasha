@@ -78,6 +78,7 @@ import { scriptVersion } from '../../utils/script-version.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
     ALL_ZONES_SNAPSHOT_STORE,
+    ALL_ZONES_SNAPSHOT_SAVED_EVENT,
     SIM_CONSUMABLE_RATES_BY_ZONE_KEY,
     saveAllZonesSnapshot,
     saveSimConsumableRateForZone,
@@ -9063,7 +9064,8 @@ class CombatSimUI {
                 const snapshot = buildAllZonesSnapshot(snapshotRows, snapshotMeta);
                 // `savedAt` is what a later re-price compares the stored snapshot against
                 this._allZonesSnapshotMeta = { ownerId, meta: snapshotMeta, savedAt: snapshot.savedAt };
-                await saveAllZonesSnapshot(snapshot);
+                // Tells the readers that stay open (the dungeon ROI board) to redraw from what was just stored
+                if (await saveAllZonesSnapshot(snapshot)) dataManager.emit(ALL_ZONES_SNAPSHOT_SAVED_EVENT);
             }
 
             if (!this._isCurrentRun(ownerId, startToken)) return;
@@ -9327,6 +9329,7 @@ class CombatSimUI {
             .then(async () => {
                 if (this._allZonesSnapshotMeta !== saved || !this._stillSameCharacter(saved.ownerId)) return;
                 const stored = await resaveAllZonesSnapshot(snapshot, saved.savedAt ?? null);
+                if (stored) dataManager.emit(ALL_ZONES_SNAPSHOT_SAVED_EVENT);
                 if (stored && this._allZonesSnapshotMeta === saved) saved.savedAt = snapshot.savedAt;
             })
             .catch((error) => {
