@@ -6472,6 +6472,16 @@ class LabyrinthClearRate {
         // against what is held once the plan comes back.
         const supplies = this.getSupplyCounts();
         const budget = requested > 0 ? clampToOwned(requested, supplies.beacon, supplies.known) : null;
+        // What a set count was clamped against, so a later change in the beacons held can re-plan it
+        this._beaconDrawBudget =
+            budget && supplies.known
+                ? {
+                      floor: this.currentFloor,
+                      characterId: dataManager.getCurrentCharacterId() ?? null,
+                      clamped: budget.clamped,
+                      owned: budget.owned,
+                  }
+                : null;
         const count = budget ? budget.effective : 0;
 
         const revealed = flat.map((room, i) => i === 0 || isRoomRevealed(room));
@@ -7156,6 +7166,7 @@ class LabyrinthClearRate {
         return {
             key: `${this.currentFloor}:${dataManager.getCurrentCharacterId() ?? null}`,
             sig: `${!!supplies.known}:${supplies.torch}:${supplies.shroud}:${supplies.beacon}`,
+            beacon: supplies.known ? supplies.beacon : null,
         };
     }
 
@@ -7197,9 +7208,30 @@ class LabyrinthClearRate {
         const last = this._supplySig;
         this._supplySig = now;
         if (!last || last.key !== now.key || last.sig === now.sig) return;
+        if (now.beacon !== last.beacon && this.beaconChangeMatters(supplies)) this.rerunBeaconPlanIfShown();
         const mark = this._planSupplyMark;
         if (!mark || mark.floor !== this.currentFloor || mark.characterId !== characterId) return;
         if (this.supplyChangeMatters(mark, supplies)) this.scheduleAutoPath('supply');
+    }
+
+    /**
+     * Whether a change in the beacons held makes the Beacons plan on screen out of date: a set count
+     * was clamped to what was held and more is held now, or fewer are held than the plan still has to
+     * place. A beacon placed as planned never re-plans: its marker goes as the count drops. Under the
+     * same switches as the supply re-path.
+     * @param {Object} supplies - getSupplyCounts() result now
+     * @returns {boolean}
+     */
+    beaconChangeMatters(supplies) {
+        if (!config.getSetting('labyrinthAutoPath') || !config.getSetting('labyrinthAutoPathOnReveal')) return false;
+        const drawn = this._beaconDrawBudget;
+        const cells = this._beaconPlanCells;
+        if (!drawn || !cells || !supplies.known) return false;
+        if (drawn.floor !== this.currentFloor || drawn.characterId !== (dataManager.getCurrentCharacterId() ?? null)) {
+            return false;
+        }
+        const toPlace = cells.centers.filter((c) => !c.later).length;
+        return supplies.beacon < toPlace || (drawn.clamped && supplies.beacon > drawn.owned);
     }
 
     /**

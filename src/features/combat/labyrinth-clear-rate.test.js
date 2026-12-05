@@ -2142,6 +2142,90 @@ describe('planning against the supplies actually held', () => {
         });
     });
 
+    describe('the Beacons plan follows the beacons held', () => {
+        /** A labyrinth_updated for the 6×6 floor, carrying the run's beacon stock */
+        const message = (beacon) => ({
+            labyrinth: {
+                currentFloor: 5,
+                roomData: Array.from({ length: 6 }, () => new Array(6).fill(null)),
+                beaconItemHrid: '/items/advanced_beacon',
+                beaconCount: beacon,
+            },
+        });
+        const centers = () => document.querySelectorAll('[data-beacon-center="1"]').length;
+
+        /** The count set in the calculator's own toolbar, which the first labyrinth message puts up */
+        function planWith(beacon, count = 5) {
+            buildGrid(6);
+            labyrinthClearRate.onLabyrinthUpdated(message(beacon));
+            const input = document.querySelector('.mwi-labyrinth-tile-controls-beacon-count');
+            input.value = String(count);
+            labyrinthClearRate.markBeaconCountManual(input);
+            labyrinthClearRate.runBeaconCalculation();
+            return document.querySelector('.mwi-labyrinth-tile-controls-status');
+        }
+
+        beforeEach(() => {
+            configMock.getSetting.mockImplementation((key) => key !== 'labyrinthAutoCalcTiles');
+            labyrinthClearRate._supplySig = null;
+            labyrinthClearRate._planSupplyMark = null;
+        });
+
+        afterEach(() => {
+            labyrinthClearRate.cancelAutoPath();
+            labyrinthClearRate.clearStepHold();
+            labyrinthClearRate._labyrinth = null;
+            labyrinthClearRate._stagedBeaconPlan = null;
+            labyrinthClearRate._beaconPlanCells = null;
+            configMock.getSetting.mockImplementation(() => true);
+        });
+
+        test('five set with four held plans four, as before', () => {
+            const status = planWith(4);
+            expect(centers()).toBe(4);
+            expect(status.textContent).toContain('(5 set / 4 left this run)');
+        });
+
+        test('fewer held than the plan still has to place re-plans it down', () => {
+            planWith(4);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2));
+
+            expect(centers()).toBe(2);
+        });
+
+        test('more held than a clamped plan had re-plans it up to the count set', () => {
+            planWith(4);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(6));
+
+            expect(centers()).toBe(5);
+        });
+
+        test('with re-path on reveal off the plan is left as drawn', () => {
+            planWith(4);
+            configMock.getSetting.mockImplementation(
+                (key) => key !== 'labyrinthAutoCalcTiles' && key !== 'labyrinthAutoPathOnReveal'
+            );
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2));
+
+            expect(centers()).toBe(4);
+        });
+
+        test('a plan that was not clamped stays put when more are held', () => {
+            planWith(4, 3);
+            const before = [...document.querySelectorAll('[data-beacon-center="1"]')].map((el) => el.textContent);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(9));
+
+            expect(centers()).toBe(3);
+            expect([...document.querySelectorAll('[data-beacon-center="1"]')].map((el) => el.textContent)).toEqual(
+                before
+            );
+        });
+    });
+
     describe('planning for more beacons than are placed now', () => {
         const planForInput = (value) => {
             const input = document.createElement('input');
