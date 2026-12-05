@@ -148,6 +148,18 @@ const PINNED_PREVIOUS_DEFAULTS = [
     { batch: 'p6', id: 'sync_splitGist', previous: false },
 ];
 
+/**
+ * Settings a player chooses only by setting them, one at a time: a write that lands a whole map (an import, a
+ * copy to other characters, Reset to defaults, a full-backup restore, a save with no dirty tracking) stamps a
+ * value it changes for these as a system write, never as a choice.
+ *
+ * `sync_splitGist` chosen means "write the split layout over any gist", which locks out every device on a build
+ * older than 3.97.0; left unchosen, sync follows the layout the gist already has (sync-manager `_writeLayout`).
+ * Its default is on for new installs, so a map from a new install, landed whole, would otherwise read as that
+ * choice made.
+ */
+const CHOSEN_BY_HAND_ONLY = ['sync_splitGist'];
+
 /** The batch an entry belongs to when it does not name one */
 const DEFAULT_REWRITE_BATCH = 'v2';
 
@@ -647,6 +659,8 @@ class SettingsStorage {
         this._loadReadability = new WeakMap();
         /** See SAVE_ALL_KEYS — carried on the instance so it crosses bundles */
         this.SAVE_ALL_KEYS = SAVE_ALL_KEYS;
+        /** See CHOSEN_BY_HAND_ONLY — on the instance so another bundle (the sync restore) reads the same list */
+        this.CHOSEN_BY_HAND_ONLY = CHOSEN_BY_HAND_ONLY;
         /** The account-wide settings map's storage key */
         this.SHARED_SETTINGS_KEY = SHARED_SETTINGS_KEY;
     }
@@ -1106,10 +1120,11 @@ class SettingsStorage {
      * @param {Iterable<string>} settingIds - Shared ids this save is carrying
      * @param {Iterable<string>|null} [userIds] - The ids the player asked to change, for the stamps; every
      *   carried id when omitted. Null: only ids already stored whose value moved (see `_planStamps`).
+     * @param {boolean} [wholeMap=false] - The save writes every id (Reset to defaults), not a person's picks
      * @returns {Promise<boolean>} Whether every requested shared entry was written
      * @private
      */
-    async _writeSharedEntries(settings, settingIds, userIds = undefined) {
+    async _writeSharedEntries(settings, settingIds, userIds = undefined, wholeMap = false) {
         const ids = [...settingIds].filter((id) => settings?.[id]);
         if (ids.length === 0) return true;
         const sharedRead = await this._readSharedSettings();
@@ -1123,6 +1138,7 @@ class SettingsStorage {
         const stampIds = userIds === undefined ? ids : userIds;
         return this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {
             ids: stampIds ? new Set(stampIds) : null,
+            wholeMap,
         });
     }
 
@@ -1617,7 +1633,8 @@ class SettingsStorage {
         // Without dirty tracking the save says nothing about intent, so only ids already stored whose value
         // moved count.
         const userIds = this._userIds(settings, dirtyKeys);
-        const stampOptions = { ids: userIds, fill: true };
+        const wholeMap = dirtyKeys === SAVE_ALL_KEYS;
+        const stampOptions = { ids: userIds, fill: true, wholeMap };
         // A scoped save is rebased onto what is stored when it writes: the base above was read before the stamp
         // planning and the queue's other awaits, and a sync pull may have landed in between
         let landed = null;
@@ -1639,7 +1656,7 @@ class SettingsStorage {
         const sharedToWrite = scopedSave
             ? sharedIds.filter((id) => (dirtyKeys instanceof Set ? dirtyKeys : new Set(dirtyKeys)).has(id))
             : sharedIds;
-        return this._writeSharedEntries(settings, sharedToWrite, userIds ? sharedToWrite : null);
+        return this._writeSharedEntries(settings, sharedToWrite, userIds ? sharedToWrite : null, wholeMap);
     }
 
     /**
@@ -1781,8 +1798,10 @@ class SettingsStorage {
      * @param {string} mapKey - The settings map's storage key
      * @param {Object|null} before - The map as stored before the write
      * @param {Object|null} after - The map as written
+     * `wholeMap` says `ids` names every id (Reset to defaults), not a person's picks: see CHOSEN_BY_HAND_ONLY.
+     *
      * @param {{system?: boolean, pin?: boolean, ids?: Set<string>|null, absentIsChange?: boolean, fill?: boolean,
-     *   carryFrom?: string|null}} [options] - What may count
+     *   carryFrom?: string|null, wholeMap?: boolean}} [options] - What may count
      * @returns {Promise<Object|null>} The new stamp map, or null when nothing about the stamps changes
      * @private
      */
@@ -1790,7 +1809,15 @@ class SettingsStorage {
         mapKey,
         before,
         after,
-        { system = false, pin = false, ids = null, absentIsChange = false, fill = false, carryFrom = null } = {}
+        {
+            system = false,
+            pin = false,
+            ids = null,
+            absentIsChange = false,
+            fill = false,
+            carryFrom = null,
+            wholeMap = false,
+        } = {}
     ) {
         const old = before && typeof before === 'object' ? before : {};
         const next = after && typeof after === 'object' ? after : {};
@@ -1799,6 +1826,10 @@ class SettingsStorage {
         const changed = candidates.filter((id) =>
             Object.hasOwn(old, id) ? canonical(valueOf(old[id])) !== canonical(valueOf(next[id])) : absentCounts
         );
+        // A write that lands a whole map (an import, a copy, a reset, a save with no dirty tracking) does not choose
+        // the settings that must only ever be chosen by hand: their changed values are stamped as system writes
+        const byHand = Boolean(ids) && !wholeMap && !absentIsChange;
+        const unchosen = system || byHand ? [] : changed.filter((id) => CHOSEN_BY_HAND_ONLY.includes(id));
         const removed = Object.keys(old).filter((id) => !Object.hasOwn(next, id));
         const filled = fill ? Object.keys(next).filter((id) => !Object.hasOwn(old, id) && !ids?.has(id)) : [];
         if (changed.length === 0 && removed.length === 0 && filled.length === 0 && !carryFrom) return null;
@@ -1821,6 +1852,7 @@ class SettingsStorage {
                 stamp = { at: Date.now(), seq };
             }
             for (const id of changed) stamps[id] = { ...stamp };
+            for (const id of unchosen) stamps[id] = { at: 0, seq: null, system: true };
         }
         for (const id of removed) delete stamps[id];
         for (const id of filled) {

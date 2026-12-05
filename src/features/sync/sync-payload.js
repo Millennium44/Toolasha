@@ -2519,8 +2519,13 @@ export function restampRestoredSettings(payload, now = Date.now()) {
         }
         if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
         const stamps = {};
+        // A setting chosen only by hand (the split sync layout) is landed by a restore, never chosen by one
+        const byHandOnly = settingsStorage.CHOSEN_BY_HAND_ONLY ?? [];
         for (const settingId of Object.keys(map)) {
-            if (!LOCAL_ONLY_SETTING_IDS.includes(settingId)) stamps[settingId] = { at: now, seq: null };
+            if (LOCAL_ONLY_SETTING_IDS.includes(settingId)) continue;
+            stamps[settingId] = byHandOnly.includes(settingId)
+                ? { at: 0, seq: null, system: true }
+                : { at: now, seq: null };
         }
         settings[`${SETTING_STAMPS_PREFIX}${key}`] = stamps;
     }

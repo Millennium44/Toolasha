@@ -108,7 +108,8 @@ vi.mock('../../core/storage.js', () => ({
 // which does not stub the methods that bookkeeping needs.
 const reconcileKeyMigrationState = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../../core/settings-storage.js', () => ({
-    default: { reconcileKeyMigrationState },
+    // The list the real instance carries (settings-storage.test.js checks it holds the split sync layout)
+    default: { reconcileKeyMigrationState, CHOSEN_BY_HAND_ONLY: ['sync_splitGist'] },
 }));
 
 const importedPayloads = vi.hoisted(() => []);
@@ -3849,5 +3850,25 @@ describe('a full-backup restore of curated lists that keep deletion tombstones',
         expect(settings.watchlist_c1.entries[0].addedAt).toBe(9_000);
         expect(settings.overlayLayouts.Combat.savedAt).toBe(9_000);
         expect(settings.watchlistPanel).toBe(other);
+    });
+
+    test('a restored split sync layout is landed, not chosen: it is stamped as a system write', () => {
+        const payload = {
+            stores: {
+                settings: {
+                    script_settingsMap_shared: {
+                        sync_splitGist: { isTrue: true },
+                        sync_scope: { value: 'everything' },
+                    },
+                },
+            },
+        };
+
+        restampRestoredSettings(payload, 9_000);
+
+        expect(payload.stores.settings.settings_changedAt_script_settingsMap_shared).toEqual({
+            sync_splitGist: { at: 0, seq: null, system: true },
+            sync_scope: { at: 9_000, seq: null },
+        });
     });
 });

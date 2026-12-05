@@ -2262,6 +2262,62 @@ describe('settings change stamps, for the sync merge', () => {
         expect(Object.keys(stored.get(STAMPS)).sort()).toEqual(['chatCommands', 'whatsNew_showPopup']);
     });
 
+    describe('the split sync layout is chosen only by setting it', () => {
+        // Chosen, it writes the split layout over any gist (devices older than 3.97.0 stop reading); unchosen,
+        // sync follows the gist. A whole map landed from a new install (default on) must not read as chosen
+        const SHARED_STAMPS = 'json:settings_changedAt_script_settingsMap_shared';
+        const chosen = async () => (await settingsStorage.tryPlayerChangedSettingIds()).ids.has('sync_splitGist');
+        const existing = () => {
+            stored.set('json:script_settingsMap_alice', {
+                sync_splitGist: { isTrue: false },
+                chatCommands: { isTrue: true },
+            });
+            stored.set('json:script_settingsMap_shared', { sync_splitGist: { isTrue: false } });
+        };
+
+        test('the instance names it for the other bundles (the sync restore reads the list there)', () => {
+            expect(settingsStorage.CHOSEN_BY_HAND_ONLY).toContain('sync_splitGist');
+        });
+
+        test('a toggle of it alone is a choice, here and in the device-wide map', async () => {
+            existing();
+            await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, new Set(['sync_splitGist']));
+            expect(stored.get(SHARED_STAMPS).sync_splitGist).toEqual({ at: NOW, seq: null });
+            expect(await chosen()).toBe(true);
+        });
+
+        test('Reset to defaults lands it on but does not choose it', async () => {
+            existing();
+            await settingsStorage.saveSettings(
+                { sync_splitGist: { isTrue: true }, chatCommands: { isTrue: false } },
+                settingsStorage.SAVE_ALL_KEYS
+            );
+            expect(stored.get('json:script_settingsMap_shared').sync_splitGist.isTrue).toBe(true);
+            expect(stored.get(STAMPS).chatCommands.at).toBe(NOW);
+            expect(stored.get(STAMPS).sync_splitGist).toEqual({ at: 0, seq: null, system: true });
+            expect(await chosen()).toBe(false);
+        });
+
+        test('an imported map from a new install lands it on but does not choose it', async () => {
+            existing();
+            await settingsStorage.importSettings(
+                JSON.stringify({
+                    script_settingsMap_alice: { sync_splitGist: { isTrue: true }, chatCommands: { isTrue: false } },
+                    script_settingsMap_shared: { sync_splitGist: { isTrue: true } },
+                })
+            );
+            expect(stored.get(STAMPS).chatCommands.at).toBe(NOW);
+            expect(await chosen()).toBe(false);
+        });
+
+        test('an earlier choice is not left standing over a value a whole-map write changed', async () => {
+            existing();
+            stored.set(SHARED_STAMPS, { sync_splitGist: { at: 5, seq: null } });
+            await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, settingsStorage.SAVE_ALL_KEYS);
+            expect(await chosen()).toBe(false);
+        });
+    });
+
     test('the first scoped save stamps what it filled as fill and the dirty id as real', async () => {
         await settingsStorage.saveSettings(
             { chatCommands: { isTrue: true }, whatsNew_showPopup: { isTrue: true } },
