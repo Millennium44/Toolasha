@@ -199,6 +199,8 @@ const BEACON_PLANNER_SETTINGS = [
 const PATH_OVERLAY_CLASS = 'mwi-labyrinth-path-overlay';
 /** Wait after a beacon reveal before re-pathing, so the reveal's burst of updates (and the auto-calc it schedules) lands first */
 const AUTO_PATH_DELAY_MS = 900;
+/** A step hold that has outlasted this gives the buttons back, whatever the re-path is doing */
+const STEP_HOLD_MAX_MS = 120000;
 
 /** The room tooltips' headline row: one label, so the combat and skilling cards match */
 const CLEAR_CHANCE_LABEL = 'Clear Chance';
@@ -332,7 +334,10 @@ class LabyrinthClearRate {
             // Editable from the Settings page as well as the panel button
             config.onSettingChange('labyrinthAutoPathOnReveal', (value) => {
                 if (!value) this.withdrawRevealAutoPath();
+                // The step hold follows both Auto-path switches: let go of it the moment either goes off
+                this.settleStepHold();
             }),
+            config.onSettingChange('labyrinthAutoPath', () => this.settleStepHold()),
             // Editable from the Settings page too: dots follow the setting, no replan
             config.onSettingChange('labyrinthBeaconDots', () => {
                 this.syncBeaconDots();
@@ -4074,7 +4079,11 @@ class LabyrinthClearRate {
         if (!this._stepper) {
             this._stepper = createPathStepper({
                 // The Route step reads the same plan as the Shroud step: its rooms and which of them need a shroud
-                getPlan: (kind) => (kind === 'beacon' ? this.currentBeaconStepPlan() : this._shroudStepPlan || null),
+                getPlan: (kind) => {
+                    if (kind === 'beacon') return this.currentBeaconStepPlan();
+                    // Held for the re-path a reveal set off: a press already under way finds no plan and stops
+                    return this.stepHoldActive() ? null : this._shroudStepPlan || null;
+                },
                 getCharacterId: () => dataManager.getCurrentCharacterId() ?? null,
                 setStatus: (text, warn) => this.setTileStatus(text, !!warn),
                 clearStatus: (text) => {
@@ -4098,6 +4107,7 @@ class LabyrinthClearRate {
         this._revealBeaconPlan = null;
         this._exitBeaconsTried = null;
         this._exitStage = null;
+        this.clearStepHold();
         this.clearStepTarget();
         document
             .querySelectorAll(
@@ -4413,6 +4423,11 @@ class LabyrinthClearRate {
 
     /** One Next press: carry out `describeNextStep()` and, on the beacon stage, re-run Path once the beacons are in */
     async pressNextStep() {
+        // Held for the re-path a reveal set off: the stored plan is from before the reveal, so nothing is queued
+        if (this.stepHoldActive()) {
+            this.refreshStepButtons();
+            return;
+        }
         const stepper = this.getStepper();
         const d = this.describeNextStep();
         if (d.kind === 'descend') {
@@ -4480,11 +4495,86 @@ class LabyrinthClearRate {
     }
 
     /**
+     * Whether a re-path set off by a reveal is on its way (a timer pending, a run in flight, or a path waiting
+     * behind a room calculation).
+     * @returns {boolean}
+     */
+    repathPending() {
+        return !!(this.autoPathTimer || this.pathCalcRunning || this._pathQueued);
+    }
+
+    /**
+     * Whether the Next step is held until the re-path after a reveal finishes. True only while a mark from
+     * `markStepPlanStale` is on the floor and character it was made for, both Auto-path switches are on and a
+     * re-path really is coming, so nothing here can outlive the wait it stands for.
+     * @returns {boolean}
+     */
+    stepHoldActive() {
+        const stale = this._stepPlanStale;
+        if (!stale) return false;
+        if (!config.getSetting('labyrinthAutoPath') || !config.getSetting('labyrinthAutoPathOnReveal')) return false;
+        if (stale.floor !== this.currentFloor) return false;
+        if (stale.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return false;
+        return this.repathPending();
+    }
+
+    /** The Next step while held: greyed, pressing it does nothing */
+    heldNextStep() {
+        return {
+            kind: null,
+            action: 'none',
+            code: 'pathing',
+            label: 'Next (pathing…)',
+            reason: 'Waiting for the path to finish after the reveal; the route drawn before it is out of date.',
+        };
+    }
+
+    /** A reveal changed the floor and a re-path is coming: hold the Next step until it ends */
+    markStepPlanStale() {
+        const mark = { floor: this.currentFloor, characterId: dataManager.getCurrentCharacterId() ?? null };
+        const gaveUp = this._stepHoldExpired;
+        // A wait that already timed out stays given up until its re-path really ends
+        if (gaveUp && gaveUp.floor === mark.floor && gaveUp.characterId === mark.characterId) return;
+        const prior = this._stepPlanStale;
+        const sameWait = prior && prior.floor === mark.floor && prior.characterId === mark.characterId;
+        this._stepPlanStale = mark;
+        // A wait that somehow never ends gives the buttons back rather than leaving them held. A later reveal
+        // or a rescheduled path joins the same wait: the limit counts from the first mark, never restarts
+        if (!sameWait || !this._stepHoldTimer) {
+            if (this._stepHoldTimer) clearTimeout(this._stepHoldTimer);
+            this._stepHoldTimer = setTimeout(() => {
+                this._stepHoldTimer = null;
+                this._stepHoldExpired = this._stepPlanStale;
+                this._stepPlanStale = null;
+                this.refreshStepButtons();
+            }, STEP_HOLD_MAX_MS);
+        }
+        this.refreshStepButtons();
+    }
+
+    /** Drop the mark when nothing is coming to clear it (re-path done, withdrawn, failed, floor or switch changed) */
+    settleStepHold() {
+        if (this._stepHoldExpired && !this.repathPending()) this._stepHoldExpired = null;
+        if (!this._stepPlanStale || this.stepHoldActive()) return;
+        this.clearStepHold();
+        this.refreshStepButtons();
+    }
+
+    /** Forget the mark and its time limit without repainting */
+    clearStepHold() {
+        this._stepPlanStale = null;
+        this._stepHoldExpired = null;
+        if (this._stepHoldTimer) clearTimeout(this._stepHoldTimer);
+        this._stepHoldTimer = null;
+    }
+
+    /**
      * The one step the Next button carries out: the underlying step plus the `kind` to press ('route', 'shroud'
      * or 'beacon'; null when nothing can be pressed) and its own `label`. A supply already armed finishes first.
      * @returns {Object}
      */
     describeNextStep() {
+        if (this.stepHoldActive()) return this.heldNextStep();
         const stepper = this.getStepper();
         const at = (step) => `${step.x + 1},${step.y + 1}`;
         const mode = findLabyrinthPanel()?.state?.supplyMode;
@@ -4665,6 +4755,7 @@ class LabyrinthClearRate {
             this._revealBeaconPlan = null;
             this._exitBeaconsTried = null;
             this._exitStage = null;
+            this.clearStepHold();
             this.clearStepTarget();
         } else if (!this._stepShieldOff) {
             this._stepShieldOff = installPointerShield();
@@ -5756,6 +5847,7 @@ class LabyrinthClearRate {
         this.refreshRoomDataFromLive();
         if (!this.roomData) {
             this.setTileStatus('No labyrinth data');
+            this.settleStepHold();
             return;
         }
 
@@ -5768,6 +5860,7 @@ class LabyrinthClearRate {
         // then; this is only to refuse the press when there is nothing to draw on
         if (!cols || this.findRoomGridCells(flat.length).length !== flat.length) {
             this.setTileStatus('Grid not found');
+            this.settleStepHold();
             return;
         }
 
@@ -6051,6 +6144,8 @@ class LabyrinthClearRate {
                 this.pathCalcRunning = false;
                 this.setPathButtonRunning(false);
             }
+            // An ended run no longer owns the flag, but its end may still be the last thing the hold waited on
+            this.settleStepHold();
         }
     }
 
@@ -6871,6 +6966,7 @@ class LabyrinthClearRate {
         if (this.autoPathTimer) {
             // A beacon landing on a pending reveal makes it a beacon's: the reveal switch no longer gates it
             if (reason === 'beacon') this._autoPathReason = 'beacon';
+            this.markStepPlanStale();
             return;
         }
         this._autoPathReason = reason;
@@ -6879,11 +6975,18 @@ class LabyrinthClearRate {
         this.autoPathTimer = setTimeout(() => {
             this.autoPathTimer = null;
             const firedFor = this._autoPathReason || 'beacon';
-            if (!config.getSetting('labyrinthAutoPath')) return;
-            if (firedFor === 'reveal' && !config.getSetting('labyrinthAutoPathOnReveal')) return;
-            // The floor and the character still the ones the reveal was about
-            if (this.currentFloor !== floor || dataManager.getCurrentCharacterId() !== characterId) return;
-            if (!this.roomData) return;
+            // Every way out below that starts no path gives the held step buttons back
+            if (
+                !config.getSetting('labyrinthAutoPath') ||
+                (firedFor === 'reveal' && !config.getSetting('labyrinthAutoPathOnReveal')) ||
+                // The floor and the character still the ones the reveal was about
+                this.currentFloor !== floor ||
+                dataManager.getCurrentCharacterId() !== characterId ||
+                !this.roomData
+            ) {
+                this.settleStepHold();
+                return;
+            }
             if (this.pathCalcRunning) {
                 // The path in flight read the grid from before the reveal
                 this.scheduleAutoPath(firedFor);
@@ -6906,6 +7009,7 @@ class LabyrinthClearRate {
             }
             this.runPathCalculation();
         }, AUTO_PATH_DELAY_MS);
+        this.markStepPlanStale();
     }
 
     /**
@@ -6940,6 +7044,7 @@ class LabyrinthClearRate {
             this._pathQueued = false;
             this.setPathButtonRunning(!!this.pathCalcRunning);
         }
+        this.settleStepHold();
     }
 
     /**
@@ -6960,6 +7065,7 @@ class LabyrinthClearRate {
                 : btn.dataset.baseTitle;
             btn.style.opacity = running || queued ? '0.75' : '1';
         }
+        this.settleStepHold();
     }
 
     /**
