@@ -115,6 +115,7 @@ vi.mock('./labyrinth-room-distribution.js', async (importOriginal) => {
 
 const cancelSpy = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({
+    getMaxWorkers: vi.fn(() => 1),
     runLabyrinthSimulation: vi.fn(),
     runBlindBuffProbe: vi.fn(),
     runPlayerStatProbe: vi.fn(),
@@ -1866,6 +1867,488 @@ describe('planning against the supplies actually held', () => {
         expect(document.querySelectorAll('[data-beacon-center="1"]')).toHaveLength(4);
     });
 
+    describe('the route is planned within the torches held', () => {
+        const OPEN = { roomType: '/labyrinth_room_types/rest' };
+        /** E U U / . . F, with ? rooms costed as shrouds: the shroud-free way out is 3, 4, 5 (three torches) */
+        function buildFloor() {
+            const status = buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            labyrinthClearRate.roomData = [
+                [{ isCleared: true }, null, null],
+                [OPEN, OPEN, null],
+            ];
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            return status;
+        }
+        const routeCells = () =>
+            [...document.querySelectorAll('.mwi-labyrinth-path-overlay[data-tile-index]')]
+                .map((el) => Number(el.dataset.tileIndex))
+                .sort((a, b) => a - b);
+        /** The run's own stock, as labyrinth_updated carries it (null leaves that kind out of the payload) */
+        const stock = (torch, shroud) => {
+            labyrinthClearRate._labyrinth = {
+                roomData: labyrinthClearRate.roomData,
+                ...(torch === null ? {} : { torchItemHrid: '/items/expert_torch', torchCount: torch }),
+                ...(shroud === null ? {} : { shroudItemHrid: '/items/expert_shroud', shroudCount: shroud }),
+            };
+        };
+
+        afterEach(() => {
+            labyrinthClearRate._labyrinth = null;
+        });
+
+        test('exactly enough torches draws today’s route with no note', async () => {
+            const status = buildFloor();
+            stock(3, 5);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).not.toContain('fitted');
+            expect(status.style.color).toBe('');
+        });
+
+        test('one torch short spends a held shroud instead and says the way out was reshaped', async () => {
+            const status = buildFloor();
+            stock(2, 1);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([1, 4, 5]);
+            expect(status.textContent).toContain('fitted to 2 torches left this run: way out reshaped');
+            expect(status.textContent).not.toContain('only 2 torches');
+            expect(status.style.color).toBe('#ff8a80');
+            expect(labyrinthClearRate._shroudStepPlan.targets.map((t) => t.idx)).toEqual([1]);
+        });
+
+        test('no torches left draws nothing and stores no step plan', async () => {
+            const status = buildFloor();
+            stock(0, 5);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([]);
+            expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+            expect(status.textContent).toBe('No route to the exit with 0 torches left this run — the way out needs 1');
+            expect(status.style.color).toBe('#ff8a80');
+        });
+
+        test('out of reach of the exit, the torch held opens the chest beside the start instead', async () => {
+            // E . . / T U F: the way out without a shroud is 1, 2, 5 (three torches); the chest at 3 is one
+            const status = buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            labyrinthClearRate.roomData = [
+                [{ isCleared: true }, OPEN, OPEN],
+                [{ roomType: '/labyrinth_room_types/treasure' }, null, null],
+            ];
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            stock(1, 0);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3]);
+            expect(status.textContent).toBe(
+                'Exit out of reach this run (1 torch left this run, the way out needs 3) · chests only: 1 chest, 1 room'
+            );
+            expect(status.style.color).toBe('#ff8a80');
+            expect(labyrinthClearRate._shroudStepPlan).toMatchObject({ route: [3], exit: null });
+        });
+
+        test('between two equal routes the one with the quicker expected clear time is drawn', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 9)];
+            buildGrid(2);
+            const room = (recommendedLevel) => ({
+                roomType: '/labyrinth_room_types/skilling',
+                skillHrid: '/skills/woodcutting',
+                recommendedLevel,
+            });
+            labyrinthClearRate.roomData = [
+                [{ isCleared: true }, room(10)],
+                [room(20), null],
+            ];
+            // The badge's seconds: the room at level 10 takes twice as long as the one at 20
+            const spy = vi
+                .spyOn(labyrinthClearRate, 'computeSkillingRoomClear')
+                .mockImplementation((skill, level) => ({ clearChance: 1, expectedSeconds: level === 10 ? 100 : 50 }));
+            onTestFinished(() => spy.mockRestore());
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([2, 3]);
+        });
+
+        test('an unreadable bag plans as today, whatever it would have read', async () => {
+            bag.items = null;
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).not.toContain('fitted');
+        });
+
+        test('the bag standing in for an unread run stock is never a limit: today’s route, today’s warning', async () => {
+            // No stock in the payload: the reading falls back to the bag, flagged stale, which reads no torches
+            bag.items = [supplyItem('/items/expert_shroud', 5)];
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).toContain('only 0 torches for 3 entries');
+            expect(status.textContent).not.toContain('fitted');
+        });
+
+        test('a kind the payload does not name is not read as none held', async () => {
+            // The payload names shrouds only: its torches read 0 without being 0
+            const status = buildFloor();
+            stock(null, 5);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).not.toContain('No route');
+        });
+    });
+
+    describe('re-pathing when the held supplies change', () => {
+        const OPEN = { roomType: '/labyrinth_room_types/rest' };
+        /** E U U / . . F with ? rooms costed as shrouds: the shroud-free way out is 3, 4, 5 */
+        const floorRooms = (cleared = []) => {
+            const rooms = [
+                [{ isCleared: true }, null, null],
+                [{ ...OPEN }, { ...OPEN }, null],
+            ];
+            for (const idx of cleared) rooms[Math.floor(idx / 3)][idx % 3] = { ...OPEN, isCleared: true };
+            return rooms;
+        };
+        /** A labyrinth_updated for this floor, carrying the run's own stock the way the server does */
+        const message = (torch, shroud, rooms = floorRooms()) => ({
+            labyrinth: {
+                currentFloor: 5,
+                roomData: rooms,
+                torchItemHrid: '/items/expert_torch',
+                torchCount: torch,
+                shroudItemHrid: '/items/expert_shroud',
+                shroudCount: shroud,
+            },
+        });
+        const switches = { off: new Set() };
+
+        async function drawWith(torch, shroud) {
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            labyrinthClearRate.roomData = floorRooms();
+            labyrinthClearRate.onLabyrinthUpdated(message(torch, shroud));
+            await labyrinthClearRate.runPathCalculation();
+        }
+        const repathPending = () => !!labyrinthClearRate.autoPathTimer;
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            switches.off = new Set(['labyrinthAutoCalcTiles']);
+            configMock.getSetting.mockImplementation((key) => !switches.off.has(key));
+            // A plan, a baseline or a re-path an earlier suite left behind is not this suite's
+            labyrinthClearRate.cancelAutoPath();
+            labyrinthClearRate._supplySig = null;
+            labyrinthClearRate._planSupplyMark = null;
+        });
+
+        afterEach(() => {
+            labyrinthClearRate.cancelAutoPath();
+            labyrinthClearRate.clearStepHold();
+            labyrinthClearRate._labyrinth = null;
+            labyrinthClearRate._supplySig = null;
+            labyrinthClearRate._planSupplyMark = null;
+            configMock.getSetting.mockImplementation(() => true);
+            vi.useRealTimers();
+        });
+
+        test('a torch lost that the plan counted on re-paths, and Next waits for it', async () => {
+            await drawWith(3, 5);
+            expect(repathPending()).toBe(false);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 5));
+
+            expect(repathPending()).toBe(true);
+            expect(labyrinthClearRate.stepHoldActive()).toBe(true);
+            expect(labyrinthClearRate.describeNextStep().code).toBe('pathing');
+        });
+
+        test('the torch the plan itself spends on its next room does not re-path', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 5, floorRooms([3])));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('an unchanged count does not re-path, so a re-path cannot set off another', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(3, 5));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('more torches than a cut-down plan had re-paths it', async () => {
+            // Two torches and a shroud: the way out was reshaped through a shroud
+            await drawWith(2, 1);
+            expect(labyrinthClearRate._planSupplyMark.limited).toBe(true);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(5, 1));
+
+            expect(repathPending()).toBe(true);
+        });
+
+        test('more held than a plan that already fitted changes nothing', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(9, 5));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('nothing drawn because the exit was out of reach: a torch more re-paths', async () => {
+            await drawWith(0, 5);
+            expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(1, 5));
+
+            expect(repathPending()).toBe(true);
+        });
+
+        test('with re-path on reveal off, a supply change does not re-path either', async () => {
+            await drawWith(3, 5);
+            switches.off.add('labyrinthAutoPathOnReveal');
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 5));
+
+            expect(repathPending()).toBe(false);
+            expect(labyrinthClearRate.stepHoldActive()).toBe(false);
+        });
+
+        test('a torch spent entering the next room of an exactly-fitted plan neither re-paths nor leaves a stale count', async () => {
+            // Two torches and a shroud: shroud 1, then rooms 4 and the exit (5) for the two torches
+            await drawWith(2, 1);
+            const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
+            expect(status.textContent).toContain('fitted to 2 torches left this run');
+
+            // Room 4 entered (the torch goes on entry) and still being fought
+            labyrinthClearRate.onLabyrinthUpdated({
+                labyrinth: { ...message(1, 1).labyrinth, pathData: '[{"x":1,"y":1}]' },
+            });
+
+            expect(repathPending()).toBe(false);
+            expect(status.textContent).toContain('fitted to 1 torch left this run');
+        });
+
+        test('a torch spent on a fully funded plan does not read as a shortage (Codex #1259)', async () => {
+            // Five shrouds: the route needs no cut, two torches for its two entries
+            await drawWith(2, 5);
+            const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
+            expect(status.textContent).not.toContain('only');
+
+            // The first planned room entered: one torch left for the one entry still to make
+            labyrinthClearRate.onLabyrinthUpdated({
+                labyrinth: { ...message(1, 5).labyrinth, pathData: '[{"x":1,"y":1}]' },
+            });
+
+            expect(status.textContent).not.toContain('only 1 torches');
+            expect(status.textContent).not.toContain('only');
+        });
+
+        test('a chests-only plan whose rooms now cost more torches than held re-paths', async () => {
+            // E . . / T U F with one torch: the exit is out of reach, the chest at 3 is the plan
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            const rooms = () => [
+                [{ isCleared: true }, { ...OPEN }, { ...OPEN }],
+                [{ roomType: '/labyrinth_room_types/treasure' }, null, null],
+            ];
+            labyrinthClearRate.roomData = rooms();
+            labyrinthClearRate.onLabyrinthUpdated(message(1, 0, rooms()));
+            await labyrinthClearRate.runPathCalculation();
+            expect(labyrinthClearRate._shroudStepPlan).toMatchObject({ route: [3], exit: null });
+
+            // The torch goes elsewhere (the chest is not the room being run): the plan cannot be finished
+            labyrinthClearRate.onLabyrinthUpdated(message(0, 0, rooms()));
+
+            expect(repathPending()).toBe(true);
+        });
+
+        test('the next floor has no plan of its own yet, so its first count change does not re-path', async () => {
+            await drawWith(3, 5);
+
+            const next = (torch) => ({ labyrinth: { ...message(torch, 5).labyrinth, currentFloor: 6 } });
+            labyrinthClearRate.onLabyrinthUpdated(next(3));
+            labyrinthClearRate.onLabyrinthUpdated(next(1));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('a run ending mid-floor does not re-path, whatever the bag then reads', async () => {
+            await drawWith(3, 5);
+
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { isActive: false, currentFloor: 0 } });
+            bag.items = [supplyItem('/items/expert_torch', 1)];
+            labyrinthClearRate.onSupplyCountsMaybeChanged();
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('a bag that only stands in for the run’s unread stock never re-paths', async () => {
+            // No stock in the payload: the plan was drawn against the bag, flagged stale, so not held to it
+            bag.items = [supplyItem('/items/expert_torch', 9)];
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            labyrinthClearRate.roomData = floorRooms();
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 5, roomData: floorRooms() } });
+            await labyrinthClearRate.runPathCalculation();
+            expect(labyrinthClearRate._planSupplyMark.known).toBe(false);
+
+            bag.items = [supplyItem('/items/expert_torch', 1)];
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 5, roomData: floorRooms() } });
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('the run’s stock appearing in the payload after a stale reading re-paths', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 9)];
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            labyrinthClearRate.roomData = floorRooms();
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 5, roomData: floorRooms() } });
+            await labyrinthClearRate.runPathCalculation();
+
+            labyrinthClearRate.onLabyrinthUpdated(message(1, 5));
+
+            expect(repathPending()).toBe(true);
+        });
+    });
+
+    describe('the Beacons plan follows the beacons held', () => {
+        /** A labyrinth_updated for the 6×6 floor, carrying the run's beacon stock */
+        const message = (beacon) => ({
+            labyrinth: {
+                currentFloor: 5,
+                roomData: Array.from({ length: 6 }, () => new Array(6).fill(null)),
+                beaconItemHrid: '/items/advanced_beacon',
+                beaconCount: beacon,
+            },
+        });
+        const centers = () => document.querySelectorAll('[data-beacon-center="1"]').length;
+
+        /** The count set in the calculator's own toolbar, which the first labyrinth message puts up */
+        function planWith(beacon, count = 5) {
+            buildGrid(6);
+            labyrinthClearRate.onLabyrinthUpdated(message(beacon));
+            const input = document.querySelector('.mwi-labyrinth-tile-controls-beacon-count');
+            input.value = String(count);
+            labyrinthClearRate.markBeaconCountManual(input);
+            labyrinthClearRate.runBeaconCalculation();
+            return document.querySelector('.mwi-labyrinth-tile-controls-status');
+        }
+
+        beforeEach(() => {
+            configMock.getSetting.mockImplementation((key) => key !== 'labyrinthAutoCalcTiles');
+            labyrinthClearRate._supplySig = null;
+            labyrinthClearRate._planSupplyMark = null;
+        });
+
+        afterEach(() => {
+            labyrinthClearRate.cancelAutoPath();
+            labyrinthClearRate.clearStepHold();
+            labyrinthClearRate._labyrinth = null;
+            labyrinthClearRate._stagedBeaconPlan = null;
+            labyrinthClearRate._beaconPlanCells = null;
+            configMock.getSetting.mockImplementation(() => true);
+        });
+
+        test('five set with four held plans four, as before', () => {
+            const status = planWith(4);
+            expect(centers()).toBe(4);
+            expect(status.textContent).toContain('(5 set / 4 left this run)');
+        });
+
+        test('fewer held than the plan still has to place re-plans it down', () => {
+            planWith(4);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2));
+
+            expect(centers()).toBe(2);
+        });
+
+        test('more held than a clamped plan had re-plans it up to the count set', () => {
+            planWith(4);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(6));
+
+            expect(centers()).toBe(5);
+        });
+
+        test('a beacon placed as planned does not re-plan the rest', () => {
+            planWith(4);
+            const plan = labyrinthClearRate._beaconPlanCells;
+            const [first, ...rest] = plan.centers.map((c) => ({ idx: c.idx, watch: [...c.watch] }));
+            // The first beacon goes down: its rooms are revealed and one beacon fewer is held
+            const rooms = Array.from({ length: 6 }, () => new Array(6).fill(null));
+            for (const idx of first.watch)
+                rooms[Math.floor(idx / 6)][idx % 6] = { roomType: '/labyrinth_room_types/rest' };
+
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { ...message(3).labyrinth, roomData: rooms } });
+
+            expect(labyrinthClearRate._beaconPlanCells).toBe(plan);
+            expect(labyrinthClearRate._beaconPlanCells.centers.map((c) => c.idx)).toEqual(rest.map((c) => c.idx));
+        });
+
+        test('beacons planned for later do not count as ones to place now', () => {
+            // Four set and held, eight planned for: four now, four later. Six held covers the four now.
+            buildGrid(6);
+            labyrinthClearRate.onLabyrinthUpdated(message(4));
+            const input = document.querySelector('.mwi-labyrinth-tile-controls-beacon-count');
+            input.value = '4';
+            labyrinthClearRate.markBeaconCountManual(input);
+            settings.map.set('labyrinthBeaconPlanFor', 8);
+            const planFor = document.querySelector('.mwi-labyrinth-tile-controls-beacon-plan-for');
+            if (planFor) planFor.value = '8';
+            labyrinthClearRate.runBeaconCalculation();
+            const plan = labyrinthClearRate._beaconPlanCells;
+            expect(plan.centers.some((c) => c.later)).toBe(true);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(6));
+
+            expect(labyrinthClearRate._beaconPlanCells).toBe(plan);
+        });
+
+        test('with re-path on reveal off the plan is left as drawn', () => {
+            planWith(4);
+            configMock.getSetting.mockImplementation(
+                (key) => key !== 'labyrinthAutoCalcTiles' && key !== 'labyrinthAutoPathOnReveal'
+            );
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2));
+
+            expect(centers()).toBe(4);
+        });
+
+        test('a plan that was not clamped stays put when more are held', () => {
+            planWith(4, 3);
+            const before = [...document.querySelectorAll('[data-beacon-center="1"]')].map((el) => el.textContent);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(9));
+
+            expect(centers()).toBe(3);
+            expect([...document.querySelectorAll('[data-beacon-center="1"]')].map((el) => el.textContent)).toEqual(
+                before
+            );
+        });
+    });
+
     describe('planning for more beacons than are placed now', () => {
         const planForInput = (value) => {
             const input = document.createElement('input');
@@ -3363,6 +3846,19 @@ describe('re-planning a route after shrouds have been spent', () => {
         expect(first.text).toBe('Path: 6 rooms · 5 shrouds · 0 chests');
     });
 
+    test('a room already judged 0% is read from the cache, not simmed again, and plans the same route', async () => {
+        const { status } = buildBoard(unbeatableFloor());
+        // computeCombatClear is what would sim it; the cached 0% from beforeEach must answer first
+        const spy = vi.spyOn(labyrinthClearRate, 'computeCombatClear');
+
+        await labyrinthClearRate.runPathCalculation();
+        const simmed = spy.mock.calls.length;
+        spy.mockRestore();
+
+        expect(simmed).toBe(0);
+        expect(status.textContent).toBe('Path: 6 rooms · 5 shrouds · 0 chests');
+    });
+
     test('a fight the sims could not run is unjudged, not a 0% clear', async () => {
         // Press Path before the loadout snapshots are back from storage and
         // every combat sim reports `failed`. Filing that as a 0% clear chance
@@ -3471,6 +3967,8 @@ describe('re-planning a route after shrouds have been spent', () => {
     });
 
     test('a shroud spent while the sims are still running is not planned for either', async () => {
+        // Sims that are still running: nothing cached for the fight
+        labyrinthClearRate.combatCache.clear();
         const { status, parent } = buildBoard(unbeatableFloor());
 
         // The run does not stop for the sims: the player shrouds the first two
@@ -3519,6 +4017,8 @@ describe('re-planning a route after shrouds have been spent', () => {
     });
 
     test('a floor that changes shape mid-sim is refused rather than drawn stale', async () => {
+        // Sims that are still running: nothing cached for the fight
+        labyrinthClearRate.combatCache.clear();
         const { status } = buildBoard(unbeatableFloor());
 
         const spy = vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(async () => {
@@ -6471,7 +6971,7 @@ describe('floor calculation progress bar across a retry', () => {
         vi.restoreAllMocks();
     });
 
-    test('a cached 0% an auto pass will retry is not counted done up front', async () => {
+    test('a cached 0% is counted done up front like any cached room, and the bar only climbs', async () => {
         const parent = document.createElement('div');
         const cell = document.createElement('div');
         cell.className = 'LabyrinthPanel_roomCell_abc';
@@ -6495,7 +6995,7 @@ describe('floor calculation progress bar across a retry', () => {
 
         await labyrinthClearRate.runTileCalculation({ auto: true });
 
-        expect(seq).not.toContain(1);
+        expect(seq[0]).toBe(1);
         for (let i = 1; i < seq.length; i++) expect(seq[i]).toBeGreaterThanOrEqual(seq[i - 1]);
     });
 
@@ -6561,11 +7061,10 @@ describe('floor calculation progress bar across a retry', () => {
 });
 
 /**
- * A genuine 0% room is never cached (a 0% right after load is often a sim of
- * gear that had not arrived yet), so an auto pass retries it — three times. Once
- * those are spent the floor has to count as settled, or every grid re-render
- * and every labyrinth_updated re-sims every 0% room and refills the bar for as
- * long as the floor map is open.
+ * A genuine 0% room is cached like any result (a sim off incomplete inputs reports
+ * `failed` instead, see computeCombatClear), so the floor has to count as settled
+ * once it is judged, or every grid re-render and every labyrinth_updated re-sims
+ * every 0% room and refills the bar for as long as the floor map is open.
  */
 describe('a floor with a 0% room settles once its retries are spent', () => {
     const IMP = '/monsters/imp';
@@ -6927,10 +7426,9 @@ describe('a floor with a 0% room settles once its retries are spent', () => {
         }
     });
 
-    test('an auto 0% on a cell repainted mid-sim is never settled, even with the retries spent', async () => {
-        // The two settle rules have to agree: a 0% whose cell the game repainted
-        // under the pass is one the repaint rule retries rather than paints, so
-        // it must not count as judged, or the floor would settle over a bare tile
+    test('an auto 0% on a cell repainted mid-sim is judged and settled like any result', async () => {
+        // A 0% is a result like any other now (it is cached, see computeCombatClear), so a
+        // repainted cell keeps it for the restore to paint and the tile counts as judged
         const parent = mountFloor();
         labyrinthClearRate.autoTileRetryCount = 3;
         vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(async (_hrid, lvl) => {
@@ -6944,8 +7442,8 @@ describe('a floor with a 0% room settles once its retries are spent', () => {
 
         await labyrinthClearRate.runTileCalculation({ auto: true });
 
-        expect(labyrinthClearRate._autoCalcFingerprint).toBeNull();
-        expect(labyrinthClearRate.calculatedTileKeys.has('1,0')).toBe(false);
+        expect(labyrinthClearRate._tileResults.has('1,0')).toBe(true);
+        expect(labyrinthClearRate.calculatedTileKeys.has('1,0')).toBe(true);
         expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(true);
     });
 
@@ -7224,7 +7722,7 @@ describe('floor calculation and rooms revealed mid-pass', () => {
         expect(live.querySelector('.mwi-labyrinth-tile-badge')).not.toBeNull();
     });
 
-    test('an auto 0% for a repainted cell is retried, not cached, painted, or settled', async () => {
+    test('an auto 0% for a repainted cell is kept for the restore and settled, not retried', async () => {
         const [cell] = makeCells(1);
         labyrinthClearRate.roomData = [[{ monsterHrid: IMP, recommendedLevel: 100, isCleared: false }]];
         labyrinthClearRate._autoCalcFingerprint = null;
@@ -7239,10 +7737,9 @@ describe('floor calculation and rooms revealed mid-pass', () => {
 
         await labyrinthClearRate.runTileCalculation({ auto: true });
 
-        expect(document.querySelector('.mwi-labyrinth-tile-badge')).toBeNull();
-        expect(labyrinthClearRate._tileResults.size).toBe(0);
-        expect(labyrinthClearRate._autoCalcFingerprint).toBeNull();
-        expect(labyrinthClearRate.autoTileRetryCount).toBe(1);
+        expect(labyrinthClearRate._tileResults.size).toBe(1);
+        expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(true);
+        expect(labyrinthClearRate.autoTileRetryCount).toBe(0);
     });
 
     test('a Path queued during a pass waits for the deferred pass instead of pathing at once', async () => {
@@ -8423,6 +8920,249 @@ describe('auto-path after a beacon reveal', () => {
     });
 });
 
+/**
+ * The Next step waits for the re-path a reveal sets off, instead of offering the plan drawn before the reveal.
+ * Every way the wait can end must give the button back.
+ */
+describe('Next step holds for the re-path after a reveal', () => {
+    const revealedRoom = { roomType: '/labyrinth_room_types/combat' };
+    const HELD = 'Next (pathing…)';
+    let pathSpy;
+    let tileSpy;
+    let onReveal;
+
+    const setSettings = ({ autoPath = true, reveal = true } = {}) => {
+        onReveal = reveal;
+        configMock.getSetting.mockImplementation((key) => {
+            if (key === 'labyrinthAutoPath') return autoPath;
+            if (key === 'labyrinthAutoPathOnReveal') return reveal;
+            if (key === 'labyrinthPathStepper') return true;
+            return false;
+        });
+    };
+
+    const update = (revealed, floor = 3) => {
+        const flat = Array.from({ length: 16 }, (_, i) => (i < revealed ? revealedRoom : null));
+        const roomData = [flat.slice(0, 4), flat.slice(4, 8), flat.slice(8, 12), flat.slice(12, 16)];
+        return { labyrinth: { ...buildLabyrinthUpdated('entry').labyrinth, currentFloor: floor, roomData } };
+    };
+
+    const nextButton = () => document.querySelector('.mwi-labyrinth-step-next');
+    const beaconButton = () => document.querySelector('.mwi-labyrinth-step-beacon');
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        document.body.innerHTML =
+            '<button class="mwi-labyrinth-tile-controls-path-button">Path</button>' +
+            '<button class="mwi-labyrinth-tile-controls-beacon-button">Beacons</button>';
+        setSettings();
+        pathSpy = vi.spyOn(labyrinthClearRate, 'runPathCalculation').mockResolvedValue(undefined);
+        tileSpy = vi.spyOn(labyrinthClearRate, 'runTileCalculation').mockResolvedValue(undefined);
+        labyrinthClearRate.tileCalcRunning = false;
+        labyrinthClearRate.pathCalcRunning = false;
+        labyrinthClearRate._pathQueued = false;
+        labyrinthClearRate._pathQueuedAuto = false;
+        labyrinthClearRate.currentFloor = 3;
+        labyrinthClearRate.syncStepButtons();
+        labyrinthClearRate.onLabyrinthUpdated(update(1));
+        // The plan drawn before the reveal
+        labyrinthClearRate.storeShroudStepPlan(4, [1], [0, 1, 2]);
+    });
+
+    afterEach(() => {
+        labyrinthClearRate.cancelAutoPath();
+        labyrinthClearRate.clearStepHold();
+        clearTimeout(labyrinthClearRate.pruneTileTimer);
+        clearTimeout(labyrinthClearRate.autoTileTimer);
+        labyrinthClearRate.pruneTileTimer = null;
+        labyrinthClearRate.autoTileTimer = null;
+        labyrinthClearRate.disposeStepper();
+        pathSpy.mockRestore();
+        tileSpy.mockRestore();
+        vi.useRealTimers();
+        configMock.getSetting.mockImplementation(() => true);
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('me');
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate._labyrinth = null;
+        labyrinthClearRate.pathCalcRunning = false;
+        labyrinthClearRate._pathQueued = false;
+        labyrinthClearRate._pathQueuedAuto = false;
+        document.body.innerHTML = '';
+    });
+
+    const reveal = () => labyrinthClearRate.onLabyrinthUpdated(update(5));
+
+    test('before any reveal the button is not held', () => {
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('a reveal greys Next, names the wait and a press queues nothing', async () => {
+        const press = vi.spyOn(labyrinthClearRate.getStepper(), 'press');
+        reveal();
+
+        expect(nextButton().textContent).toBe(HELD);
+        expect(nextButton().style.opacity).toBe('0.6');
+        expect(nextButton().dataset.stepAction).toBe('none');
+        expect(nextButton().title).toMatch(/waiting for the path/i);
+
+        nextButton().click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(press).not.toHaveBeenCalled();
+        expect(pathSpy).not.toHaveBeenCalled();
+        // The stepper itself finds no plan while held, so a press already under way stops too
+        expect(labyrinthClearRate.getStepper().describe('route').action).toBe('none');
+    });
+
+    test('the Beacon button is not held', () => {
+        const before = beaconButton().textContent;
+        reveal();
+        expect(beaconButton().textContent).toBe(before);
+        expect(beaconButton().textContent).not.toBe(HELD);
+    });
+
+    test('a re-path that stores its plan gives Next back', async () => {
+        pathSpy.mockImplementation(async () => {
+            labyrinthClearRate.pathCalcRunning = true;
+            labyrinthClearRate.setPathButtonRunning(true);
+            await Promise.resolve();
+            // Still held while the run is in flight, with the new plan stored
+            labyrinthClearRate.storeShroudStepPlan(4, [2], [0, 2, 3]);
+            expect(nextButton().textContent).toBe(HELD);
+            labyrinthClearRate.pathCalcRunning = false;
+            labyrinthClearRate.setPathButtonRunning(false);
+        });
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(pathSpy).toHaveBeenCalledTimes(1);
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('a real Path run that ends with no route (no grid on screen) gives Next back', async () => {
+        pathSpy.mockRestore();
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('a reveal landing while a re-path runs keeps the hold until the next one ends', async () => {
+        pathSpy.mockImplementation(async () => {
+            labyrinthClearRate.pathCalcRunning = true;
+            labyrinthClearRate.setPathButtonRunning(true);
+            // Another reveal arrives while the run is out simulating
+            labyrinthClearRate.onLabyrinthUpdated(update(9));
+            labyrinthClearRate.storeShroudStepPlan(4, [2], [0, 2]);
+            labyrinthClearRate.pathCalcRunning = false;
+            labyrinthClearRate.setPathButtonRunning(false);
+        });
+        reveal();
+        await vi.advanceTimersByTimeAsync(900);
+        expect(pathSpy).toHaveBeenCalledTimes(1);
+        // The second reveal's re-path is still to come
+        expect(nextButton().textContent).toBe(HELD);
+
+        pathSpy.mockImplementation(async () => {});
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(pathSpy).toHaveBeenCalledTimes(2);
+    });
+
+    test('cancelling the pending re-path gives Next back on the old plan', () => {
+        reveal();
+        labyrinthClearRate.cancelAutoPath();
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
+    });
+
+    test('a floor change drops the hold', () => {
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        labyrinthClearRate.onLabyrinthUpdated(update(2, 4));
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('a character swap drops the hold', () => {
+        reveal();
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('other');
+        expect(labyrinthClearRate.describeNextStep().label).not.toBe(HELD);
+        // And the timer finding the swap clears the mark and repaints
+        vi.advanceTimersByTime(2000);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('turning Path on reveal off mid-wait gives Next back at once', () => {
+        reveal();
+        expect(nextButton().textContent).toBe(HELD);
+        setSettings({ reveal: false });
+        // What the setting watcher runs
+        labyrinthClearRate.withdrawRevealAutoPath();
+        labyrinthClearRate.settleStepHold();
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        vi.advanceTimersByTime(2000);
+        expect(pathSpy).not.toHaveBeenCalled();
+    });
+
+    test('turning Auto-path off before the timer fires gives Next back', () => {
+        reveal();
+        setSettings({ autoPath: false });
+        vi.advanceTimersByTime(2000);
+
+        expect(pathSpy).not.toHaveBeenCalled();
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('with Path on reveal off nothing is held', () => {
+        setSettings({ reveal: false });
+        reveal();
+
+        expect(onReveal).toBe(false);
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('a re-path waiting behind a room calculation holds until Path is pressed again to withdraw it', async () => {
+        pathSpy.mockRestore();
+        labyrinthClearRate.tileCalcRunning = true;
+        reveal();
+        vi.advanceTimersByTime(900);
+        expect(labyrinthClearRate._pathQueued).toBe(true);
+        expect(nextButton().textContent).toBe(HELD);
+
+        // The first press makes the automatic wait the press's own, the second withdraws it
+        await labyrinthClearRate.runPathCalculation();
+        expect(nextButton().textContent).toBe(HELD);
+        await labyrinthClearRate.runPathCalculation();
+        expect(labyrinthClearRate._pathQueued).toBe(false);
+        expect(nextButton().textContent).not.toBe(HELD);
+    });
+
+    test('a hold whose re-path never finishes lets go after the time limit', async () => {
+        reveal();
+        labyrinthClearRate.pathCalcRunning = true; // a run that never ends
+        vi.advanceTimersByTime(900);
+        expect(nextButton().textContent).toBe(HELD);
+        await vi.advanceTimersByTimeAsync(120000);
+
+        expect(nextButton().textContent).not.toBe(HELD);
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+    });
+
+    test('turning the stepper off drops the hold with the rest of its state', () => {
+        reveal();
+        labyrinthClearRate.disposeStepper();
+        expect(labyrinthClearRate._stepPlanStale).toBeNull();
+        expect(labyrinthClearRate._stepHoldTimer).toBeNull();
+    });
+});
+
 describe('labyrinth toolbar layout', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
@@ -8772,11 +9512,12 @@ describe('labyrinth toolbar layout', () => {
             expect(labyrinthClearRate._shroudStepPlan.route).toEqual([10, 20, 30, 40]);
         });
 
-        test('the exit is the last room the Route step queues, however near it is', () => {
+        test('the Route step queues the exit where the walking order puts it, before a chest branch', () => {
             labyrinthClearRate.currentFloor = 4;
-            // Standing beside the exit (15) with a chest branch (3, 2) farther away: walking order has the exit first
+            // Standing beside the exit (15) with a chest branch (3, 2) farther away: walking order has the exit
+            // first, and clearing it no longer leaves the floor, so it is queued first
             labyrinthClearRate.storeShroudStepPlan(4, [], [15, 3, 2], 15);
-            expect(labyrinthClearRate._shroudStepPlan.route).toEqual([3, 2, 15]);
+            expect(labyrinthClearRate._shroudStepPlan.route).toEqual([15, 3, 2]);
             // The shroud order map is the walking order, untouched
             expect([...labyrinthClearRate._shroudStepPlan.order.keys()]).toEqual([15, 3, 2]);
             // An exit that is not on the route is not added to it
@@ -10385,5 +11126,132 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
             dataManagerMock.characterData = null;
             worn.map.clear();
         }
+    });
+});
+
+/**
+ * The floor calculation runs up to the sim worker cap of room sims at once. What
+ * has to hold is the same as when it ran one at a time: results land on their own
+ * rooms, a cancel starts nothing new and writes nothing after it, and a floor
+ * change never writes the old floor onto the new one.
+ */
+describe('floor calculation runs room sims side by side', () => {
+    const IMP = '/monsters/imp';
+    let workers;
+    let spy;
+    let pending;
+
+    const mount = (levels) => {
+        const parent = document.createElement('div');
+        for (let i = 0; i < levels.length; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'LabyrinthPanel_roomCell_abc';
+            parent.appendChild(cell);
+        }
+        document.body.appendChild(parent);
+        labyrinthClearRate.roomData = [
+            levels.map((lvl) => ({ monsterHrid: IMP, recommendedLevel: lvl, isCleared: false })),
+        ];
+        labyrinthClearRate.currentFloor = 3;
+        labyrinthClearRate._autoCalcFingerprint = null;
+        labyrinthClearRate.calculatedTileKeys = null;
+        return parent;
+    };
+
+    beforeEach(async () => {
+        const runner = await import('../combat-sim/combat-sim-runner.js');
+        workers = runner.getMaxWorkers;
+        workers.mockReturnValue(3);
+        pending = [];
+        spy = vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(
+            (_hrid, lvl) =>
+                new Promise((resolve) => {
+                    pending.push({ lvl, resolve });
+                })
+        );
+    });
+
+    afterEach(() => {
+        workers.mockReturnValue(1);
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate.combatCache.clear();
+        labyrinthClearRate.tileCalcRunning = false;
+        labyrinthClearRate._tileResults?.clear();
+        labyrinthClearRate._simCancelRequested = false;
+    });
+
+    test('starts up to the worker cap at once and badges every room', async () => {
+        const parent = mount([100, 110, 120, 130]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        expect(spy).toHaveBeenCalledTimes(3);
+
+        // One lands; the freed lane picks up the fourth room
+        pending[1].resolve({ clearChance: 0.5, expectedSeconds: 10 });
+        await vi.waitFor(() => expect(pending).toHaveLength(4));
+        for (const entry of pending) entry.resolve({ clearChance: entry.lvl / 200, expectedSeconds: 10 });
+        await pass;
+
+        const badges = [...parent.children].map((cell) => cell.querySelector('.mwi-labyrinth-tile-badge'));
+        expect(badges.every(Boolean)).toBe(true);
+        expect(labyrinthClearRate._tileResults.size).toBe(4);
+        expect(labyrinthClearRate._tileResults.get('3,0').clearChance).toBe(0.65);
+        expect(labyrinthClearRate.tileCalcRunning).toBe(false);
+    });
+
+    test('two rooms of one fight are simmed once', async () => {
+        mount([100, 100, 110]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(2));
+        for (const entry of pending) entry.resolve({ clearChance: 0.7, expectedSeconds: 10 });
+        await pass;
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(labyrinthClearRate._tileResults.size).toBe(3);
+    });
+
+    test('a cancel starts no new sim and writes nothing after it', async () => {
+        const parent = mount([100, 110, 120, 130, 140]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+
+        labyrinthClearRate.cancelTileCalculation();
+        for (const entry of pending) entry.resolve({ clearChance: 0.9, expectedSeconds: 10 });
+        await pass;
+
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(labyrinthClearRate._tileResults.size).toBe(0);
+        expect(parent.querySelector('.mwi-labyrinth-tile-badge')).toBeNull();
+        expect(labyrinthClearRate.tileCalcRunning).toBe(false);
+    });
+
+    test('sims still pending when the floor changes cannot write the old floor back', async () => {
+        const parent = mount([100, 110, 120, 130]);
+        const pass = labyrinthClearRate.runTileCalculation();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+
+        labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 4, roomData: [[null]] } });
+        for (const entry of pending) entry.resolve({ clearChance: 0.9, expectedSeconds: 10 });
+        await pass;
+
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(labyrinthClearRate._tileResults.size).toBe(0);
+        expect(labyrinthClearRate.calculatedTileKeys.size).toBe(0);
+        expect(parent.querySelector('.mwi-labyrinth-tile-badge')).toBeNull();
+    });
+
+    test('a failed room does not stop its neighbours and is left for a retry', async () => {
+        const parent = mount([100, 110]);
+        const pass = labyrinthClearRate.runTileCalculation({ auto: true });
+        await vi.waitFor(() => expect(pending).toHaveLength(2));
+        pending[0].resolve({ failed: true, clearChance: 0, expectedSeconds: Infinity });
+        pending[1].resolve({ clearChance: 0.8, expectedSeconds: 10 });
+        await pass;
+        expect(parent.querySelectorAll('.mwi-labyrinth-tile-badge')).toHaveLength(1);
+        expect(labyrinthClearRate.calculatedTileKeys.has('1,0')).toBe(true);
+        expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(false);
+        clearTimeout(labyrinthClearRate.autoTileTimer);
+        labyrinthClearRate.autoTileTimer = null;
     });
 });

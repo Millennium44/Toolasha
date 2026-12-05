@@ -89,6 +89,7 @@ const {
 } = await import('./labyrinth-sim-cache.js');
 const { buildAccuracyExport } = await import('./labyrinth-accuracy-export.js');
 const { default: loadoutSnapshot } = await import('./loadout-snapshot.js');
+const { default: dataManager } = await import('../../core/data-manager.js');
 const { default: labFightRecorder } = await import('./labyrinth-fight-recorder.js');
 const { FINGERPRINT_VERSION } = await import('./labyrinth-fingerprint.js');
 
@@ -1111,6 +1112,98 @@ describe('a sim that finishes after an input change is not cached', () => {
 
         await ctx.computeCombatClear('/monsters/imp', 200);
 
+        expect(ctx.combatCache.size).toBe(1);
+    });
+});
+
+/**
+ * A 0% clear chance is a result like any other once the sim ran on complete
+ * inputs: cached, so an auto tile pass and Path stop re-simming a room they have
+ * already judged unclearable. A sim whose inputs were only partly loaded (no skill
+ * levels, no worn gear, loadout store not ready) or that finished no fight is not a
+ * judgement: it is `failed`, uncached, and retried, never a 0% that would stick.
+ */
+describe('a 0% result is cached only when its inputs were complete', () => {
+    const COMBAT_LEVELS = { stamina: 1, intelligence: 1, attack: 1, defense: 1, melee: 1, ranged: 1, magic: 1 };
+    const wasReady = loadoutSnapshot.snapshotsReady;
+    const wasSnapshots = loadoutSnapshot.snapshots;
+    let ctx;
+
+    const context = (overrides = {}) => ({
+        ...simCacheMethods,
+        combatCache: new Map(),
+        _combatCacheMeta: new Map(),
+        _snapshotContentFingerprint: () => 'fp',
+        getLabyrinthLoadoutId: () => 0,
+        buildLabyrinthPlayerDTO: () => ({ hrid: 'player1' }),
+        getLabyrinthCombatBuffs: () => [],
+        getCombatExperienceBonus: () => 0,
+        _combatSkillLevels: () => COMBAT_LEVELS,
+        ...overrides,
+    });
+
+    beforeEach(() => {
+        simRuns.list.length = 0;
+        simRuns.result = { encounters: 0, labyAttemptCount: 200, simulatedTime: 4000e9 };
+        dataManager.characterData = { characterItems: [] };
+        dataManager.getInitClientData = () => ({});
+        dataManager.characterEquipment = new Map([['/item_locations/main_hand', { itemHrid: '/items/sword' }]]);
+        loadoutSnapshot.snapshotsReady = true;
+        ctx = context();
+    });
+
+    afterEach(() => {
+        dataManager.characterData = null;
+        dataManager.getInitClientData = () => null;
+        delete dataManager.characterEquipment;
+        loadoutSnapshot.snapshotsReady = wasReady;
+        loadoutSnapshot.snapshots = wasSnapshots;
+        simRuns.result = {};
+    });
+
+    test('a 0% off complete inputs is cached and answers the next ask without a sim', async () => {
+        const first = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(first).toMatchObject({ clearChance: 0 });
+        expect(first.failed).toBeUndefined();
+        expect(ctx.combatCache.size).toBe(1);
+
+        const second = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(second.clearChance).toBe(0);
+        expect(simRuns.list).toHaveLength(1);
+    });
+
+    test('a 0% while the loadout store is still loading is failed and not cached', async () => {
+        loadoutSnapshot.snapshotsReady = false;
+        const result = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(result).toMatchObject({ failed: true, clearChance: 0 });
+        expect(ctx.combatCache.size).toBe(0);
+    });
+
+    test('a 0% with no combat skill levels loaded is failed and not cached', async () => {
+        ctx = context({ _combatSkillLevels: () => null });
+        const result = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(result.failed).toBe(true);
+        expect(ctx.combatCache.size).toBe(0);
+    });
+
+    test('a 0% of a worn-gear room with nothing worn yet is failed and not cached', async () => {
+        dataManager.characterEquipment = new Map();
+        const result = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(result.failed).toBe(true);
+        expect(ctx.combatCache.size).toBe(0);
+    });
+
+    test('a run that finished no fight is failed, not a 0% of one attempt', async () => {
+        simRuns.result = { encounters: 0, simulatedTime: 0 };
+        const result = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(result.failed).toBe(true);
+        expect(ctx.combatCache.size).toBe(0);
+    });
+
+    test('a positive result is cached as before', async () => {
+        simRuns.result = { encounters: 50, labyAttemptCount: 100, simulatedTime: 2000e9 };
+        const result = await ctx.computeCombatClear('/monsters/imp', 200);
+        expect(result.clearChance).toBe(0.5);
         expect(ctx.combatCache.size).toBe(1);
     });
 });

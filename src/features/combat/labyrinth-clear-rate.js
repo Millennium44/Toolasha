@@ -25,7 +25,7 @@ import {
     getGuildBuffDetailMap,
     applyGuildBuffLevel,
 } from '../combat-sim/combat-sim-adapter.js';
-import { runLabyrinthSimulation } from '../combat-sim/combat-sim-runner.js';
+import { runLabyrinthSimulation, getMaxWorkers } from '../combat-sim/combat-sim-runner.js';
 import { buildCommunityBuffsForSkill } from '../combat-sim/skilling-sim-helpers.js';
 import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 import Monster from '../combat-sim/engine/monster.js';
@@ -65,6 +65,7 @@ import {
     LABYRINTH_ENTRANCE,
     isRoomRevealed,
     computeLabyrinthPath,
+    computeLabyrinthPathWithin,
     computeApproachPath,
     orderRouteFromStart,
     countDisjointRoutes,
@@ -199,6 +200,8 @@ const BEACON_PLANNER_SETTINGS = [
 const PATH_OVERLAY_CLASS = 'mwi-labyrinth-path-overlay';
 /** Wait after a beacon reveal before re-pathing, so the reveal's burst of updates (and the auto-calc it schedules) lands first */
 const AUTO_PATH_DELAY_MS = 900;
+/** A step hold that has outlasted this gives the buttons back, whatever the re-path is doing */
+const STEP_HOLD_MAX_MS = 120000;
 
 /** The room tooltips' headline row: one label, so the combat and skilling cards match */
 const CLEAR_CHANCE_LABEL = 'Clear Chance';
@@ -332,7 +335,10 @@ class LabyrinthClearRate {
             // Editable from the Settings page as well as the panel button
             config.onSettingChange('labyrinthAutoPathOnReveal', (value) => {
                 if (!value) this.withdrawRevealAutoPath();
+                // The step hold follows both Auto-path switches: let go of it the moment either goes off
+                this.settleStepHold();
             }),
+            config.onSettingChange('labyrinthAutoPath', () => this.settleStepHold()),
             // Editable from the Settings page too: dots follow the setting, no replan
             config.onSettingChange('labyrinthBeaconDots', () => {
                 this.syncBeaconDots();
@@ -786,6 +792,9 @@ class LabyrinthClearRate {
                 this._actionCompletedHandler = null;
             }
 
+            this._supplySig = null;
+            this._planSupplyMark = null;
+
             if (this.snapshotUpdateHandler) {
                 loadoutSnapshot.offUpdate(this.snapshotUpdateHandler);
                 this.snapshotUpdateHandler = null;
@@ -1138,6 +1147,8 @@ class LabyrinthClearRate {
                         this.scheduleAutoPath('reveal');
                     }
                 }
+                // The run's own stock rides this message: a count the plan on screen no longer fits
+                this.onSupplyCountsMaybeChanged();
             } finally {
                 this._gridMemo = null;
             }
@@ -4045,10 +4056,10 @@ class LabyrinthClearRate {
     storeShroudStepPlan(cols, indexes, route = indexes, exit = null) {
         this._shroudStepPlan = {
             order: new Map([...route].map((idx, n) => [idx, n])),
-            // Every room of the route in walking order: what the Route step queues, one room per press.
-            // The exit goes last whatever its distance: the game enters queued rooms in order, and entering
-            // the exit leaves the floor with any chest branch queued after it still uncollected.
-            route: [...route].filter((idx) => idx !== exit).concat([...route].includes(exit) ? [exit] : []),
+            // Every room of the route in walking order: what the Route step queues, one room per press. The
+            // walking order already takes the exit as soon as it can (clearing it does not leave the floor, so the
+            // chests can follow it; maintainer 2026-12-05).
+            route: [...route],
             // The game sends no room data for the exit until it is reached; it is still a known room
             exit: Number.isInteger(exit) ? exit : null,
             floor: this.currentFloor,
@@ -4074,7 +4085,11 @@ class LabyrinthClearRate {
         if (!this._stepper) {
             this._stepper = createPathStepper({
                 // The Route step reads the same plan as the Shroud step: its rooms and which of them need a shroud
-                getPlan: (kind) => (kind === 'beacon' ? this.currentBeaconStepPlan() : this._shroudStepPlan || null),
+                getPlan: (kind) => {
+                    if (kind === 'beacon') return this.currentBeaconStepPlan();
+                    // Held for the re-path a reveal set off: a press already under way finds no plan and stops
+                    return this.stepHoldActive() ? null : this._shroudStepPlan || null;
+                },
                 getCharacterId: () => dataManager.getCurrentCharacterId() ?? null,
                 setStatus: (text, warn) => this.setTileStatus(text, !!warn),
                 clearStatus: (text) => {
@@ -4098,6 +4113,7 @@ class LabyrinthClearRate {
         this._revealBeaconPlan = null;
         this._exitBeaconsTried = null;
         this._exitStage = null;
+        this.clearStepHold();
         this.clearStepTarget();
         document
             .querySelectorAll(
@@ -4413,6 +4429,11 @@ class LabyrinthClearRate {
 
     /** One Next press: carry out `describeNextStep()` and, on the beacon stage, re-run Path once the beacons are in */
     async pressNextStep() {
+        // Held for the re-path a reveal set off: the stored plan is from before the reveal, so nothing is queued
+        if (this.stepHoldActive()) {
+            this.refreshStepButtons();
+            return;
+        }
         const stepper = this.getStepper();
         const d = this.describeNextStep();
         if (d.kind === 'descend') {
@@ -4480,11 +4501,86 @@ class LabyrinthClearRate {
     }
 
     /**
+     * Whether a re-path set off by a reveal is on its way (a timer pending, a run in flight, or a path waiting
+     * behind a room calculation).
+     * @returns {boolean}
+     */
+    repathPending() {
+        return !!(this.autoPathTimer || this.pathCalcRunning || this._pathQueued);
+    }
+
+    /**
+     * Whether the Next step is held until the re-path after a reveal finishes. True only while a mark from
+     * `markStepPlanStale` is on the floor and character it was made for, both Auto-path switches are on and a
+     * re-path really is coming, so nothing here can outlive the wait it stands for.
+     * @returns {boolean}
+     */
+    stepHoldActive() {
+        const stale = this._stepPlanStale;
+        if (!stale) return false;
+        if (!config.getSetting('labyrinthAutoPath') || !config.getSetting('labyrinthAutoPathOnReveal')) return false;
+        if (stale.floor !== this.currentFloor) return false;
+        if (stale.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return false;
+        return this.repathPending();
+    }
+
+    /** The Next step while held: greyed, pressing it does nothing */
+    heldNextStep() {
+        return {
+            kind: null,
+            action: 'none',
+            code: 'pathing',
+            label: 'Next (pathing…)',
+            reason: 'Waiting for the path to finish after the reveal; the route drawn before it is out of date.',
+        };
+    }
+
+    /** A reveal changed the floor and a re-path is coming: hold the Next step until it ends */
+    markStepPlanStale() {
+        const mark = { floor: this.currentFloor, characterId: dataManager.getCurrentCharacterId() ?? null };
+        const gaveUp = this._stepHoldExpired;
+        // A wait that already timed out stays given up until its re-path really ends
+        if (gaveUp && gaveUp.floor === mark.floor && gaveUp.characterId === mark.characterId) return;
+        const prior = this._stepPlanStale;
+        const sameWait = prior && prior.floor === mark.floor && prior.characterId === mark.characterId;
+        this._stepPlanStale = mark;
+        // A wait that somehow never ends gives the buttons back rather than leaving them held. A later reveal
+        // or a rescheduled path joins the same wait: the limit counts from the first mark, never restarts
+        if (!sameWait || !this._stepHoldTimer) {
+            if (this._stepHoldTimer) clearTimeout(this._stepHoldTimer);
+            this._stepHoldTimer = setTimeout(() => {
+                this._stepHoldTimer = null;
+                this._stepHoldExpired = this._stepPlanStale;
+                this._stepPlanStale = null;
+                this.refreshStepButtons();
+            }, STEP_HOLD_MAX_MS);
+        }
+        this.refreshStepButtons();
+    }
+
+    /** Drop the mark when nothing is coming to clear it (re-path done, withdrawn, failed, floor or switch changed) */
+    settleStepHold() {
+        if (this._stepHoldExpired && !this.repathPending()) this._stepHoldExpired = null;
+        if (!this._stepPlanStale || this.stepHoldActive()) return;
+        this.clearStepHold();
+        this.refreshStepButtons();
+    }
+
+    /** Forget the mark and its time limit without repainting */
+    clearStepHold() {
+        this._stepPlanStale = null;
+        this._stepHoldExpired = null;
+        if (this._stepHoldTimer) clearTimeout(this._stepHoldTimer);
+        this._stepHoldTimer = null;
+    }
+
+    /**
      * The one step the Next button carries out: the underlying step plus the `kind` to press ('route', 'shroud'
      * or 'beacon'; null when nothing can be pressed) and its own `label`. A supply already armed finishes first.
      * @returns {Object}
      */
     describeNextStep() {
+        if (this.stepHoldActive()) return this.heldNextStep();
         const stepper = this.getStepper();
         const at = (step) => `${step.x + 1},${step.y + 1}`;
         const mode = findLabyrinthPanel()?.state?.supplyMode;
@@ -4665,6 +4761,7 @@ class LabyrinthClearRate {
             this._revealBeaconPlan = null;
             this._exitBeaconsTried = null;
             this._exitStage = null;
+            this.clearStepHold();
             this.clearStepTarget();
         } else if (!this._stepShieldOff) {
             this._stepShieldOff = installPointerShield();
@@ -5086,6 +5183,16 @@ class LabyrinthClearRate {
     }
 
     /**
+     * How many tile sims one pass runs at once: the sim worker cap, never below one.
+     * @private
+     * @returns {number}
+     */
+    _tileSimConcurrency() {
+        const workers = Math.floor(Number(getMaxWorkers()));
+        return Number.isFinite(workers) && workers > 1 ? workers : 1;
+    }
+
+    /**
      * Compute and overlay clear chances on every calculable tile of the run grid
      */
     async runTileCalculation(options = {}) {
@@ -5149,7 +5256,7 @@ class LabyrinthClearRate {
         }
         // What each calculated tile was calculated FROM. A tile counts as done
         // only while its own inputs (see _tileInputsReader) are the ones it
-        // was judged under: a settled 0% room, which is never cached,
+        // was judged under: a settled room
         // would otherwise keep its old badge through a gear or precision change
         // that the floor fingerprint correctly let a new pass run for.
         if (!this._calculatedTileInputs) {
@@ -5238,10 +5345,8 @@ class LabyrinthClearRate {
                 doneUpFront++;
             } else {
                 const hit = this.peekCombatClear(room.monsterHrid, roomLevel, { uncapped });
-                // Served from the cache, so finished before the first sim starts —
-                // unless it is a 0% an auto pass treats as suspicious and retries,
-                // which counted up front and then subtracted walked the bar back
-                const cached = !!hit && !(auto && !(hit.clearChance > 0));
+                // Served from the cache, so finished before the first sim starts
+                const cached = !!hit;
                 combatTargets.push({ room, cell, roomLevel, tileKey, cached, inputs });
                 if (cached) doneUpFront++;
             }
@@ -5302,18 +5407,18 @@ class LabyrinthClearRate {
             // failed last room otherwise touched 100% and dropped back when the
             // retry was scheduled
             const step = () => this.setTileProgress(barFraction(combatRetryNeeded));
+            // The rooms to sim, one entry per monster at a level: two rooms of the same
+            // fight share one sim (the second used to be a cache hit behind the first),
+            // and running them at once would sim it twice
+            const groups = new Map();
             for (const target of combatTargets) {
-                // Between rooms as well as during one: cancelling an uncapped
-                // batch has to stop the queue, not just the fight in flight
-                if (this.simCancelled(batch) || epochGone() || floorGone()) {
-                    cancelled = true;
-                    break;
-                }
-                const result = await this.computeCombatClear(target.room.monsterHrid, target.roomLevel, { uncapped });
-                if (result?.cancelled || this.simCancelled(batch) || epochGone() || floorGone()) {
-                    cancelled = true;
-                    break;
-                }
+                const key = `${target.room.monsterHrid}:${target.roomLevel}`;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(target);
+            }
+            const queue = [...groups.values()];
+            let nextGroup = 0;
+            const settle = (target, result) => {
                 completed++;
                 // A cached room was counted done up front; only a sim advances the bar
                 if (!target.cached) simmed++;
@@ -5325,42 +5430,58 @@ class LabyrinthClearRate {
                     combatRetryNeeded++;
                     unjudged++;
                     step();
-                    continue;
+                    return;
                 }
                 if (!target.cell.isConnected) {
                     // The game repainted the grid under the pass. Keep the result
                     // so the restore below paints it onto the fresh cell instead
                     // of leaving the tile bare under a "settled" fingerprint.
-                    // The same retry rule as a connected cell: an auto 0% may just
-                    // be loadout snapshots still loading, so it is neither cached
-                    // nor painted as final, and the pass is not settled over it —
-                    // it counts as unjudged, so even once the retries are spent
-                    // the floor fingerprint stays open for a later trigger.
-                    if (auto && !(result.clearChance > 0)) {
-                        combatRetryNeeded++;
-                        unjudged++;
-                    } else {
-                        this._tileResults.set(target.tileKey, result);
-                        // Judged: settled under the inputs it was simmed with, so
-                        // the restore's repaint is not mistaken for a stale tile
-                        markCalculated(target);
-                        sawDisconnected = true;
-                    }
+                    this._tileResults.set(target.tileKey, result);
+                    // Judged: settled under the inputs it was simmed with, so
+                    // the restore's repaint is not mistaken for a stale tile
+                    markCalculated(target);
+                    sawDisconnected = true;
                     step();
-                    continue;
+                    return;
                 }
 
                 this.appendTileBadge(target.cell, result);
                 this._tileResults.set(target.tileKey, result);
                 judgedKeys.push(target);
-                if (result.clearChance > 0 || !auto) {
-                    markCalculated(target);
-                } else {
-                    // A 0% right after load is suspicious — keep the key unmarked
-                    // so the next auto pass re-sims it with loaded snapshots
-                    combatRetryNeeded++;
-                }
+                markCalculated(target);
                 step();
+            };
+            // Up to the sim worker cap at once. Each sim has its own worker and labyrinth
+            // sims never preempt each other (see runLabyrinthSimulation), so they overlap
+            // safely; results are applied as they land, each one re-checking that the pass
+            // is still wanted, so a cancel or a floor change writes nothing afterwards.
+            const runLane = async () => {
+                while (!cancelled) {
+                    // Between rooms as well as during one: cancelling an uncapped
+                    // batch has to stop the queue, not just the fights in flight
+                    if (this.simCancelled(batch) || epochGone() || floorGone()) {
+                        cancelled = true;
+                        return;
+                    }
+                    const group = queue[nextGroup++];
+                    if (!group) return;
+                    const result = await this.computeCombatClear(group[0].room.monsterHrid, group[0].roomLevel, {
+                        uncapped,
+                    });
+                    if (cancelled || result?.cancelled || this.simCancelled(batch) || epochGone() || floorGone()) {
+                        cancelled = true;
+                        return;
+                    }
+                    for (const target of group) settle(target, result);
+                }
+            };
+            const lanes = Math.max(1, Math.min(this._tileSimConcurrency(), queue.length));
+            const outcomes = await Promise.allSettled(Array.from({ length: lanes }, runLane));
+            const crashed = outcomes.find((outcome) => outcome.status === 'rejected');
+            if (crashed) {
+                // Stop the other lanes writing under a pass that is about to report failure
+                cancelled = true;
+                throw crashed.reason;
             }
 
             if (sawDisconnected && !cancelled && !epochGone() && !floorGone()) this.restoreTileBadgesFromCache();
@@ -5396,8 +5517,8 @@ class LabyrinthClearRate {
                     this.runTileCalculation({ auto: true });
                 }, 2500);
             } else if (combatRetryNeeded === 0 || auto) {
-                // Retries spent (or none needed). A genuine 0% (never cached,
-                // see computeCombatClear) is settled here: its tile is marked
+                // Retries spent (or none needed). A genuine 0% (cached like any
+                // result, see computeCombatClear) is settled here: its tile is marked
                 // calculated so no later auto pass sims it again. Without this a
                 // floor holding a single 0% room re-simmed it, and refilled the
                 // bar, on every grid re-render and every labyrinth_updated for as
@@ -5676,11 +5797,13 @@ class LabyrinthClearRate {
      * @param {Object} options
      * @param {number} options.threshold - Clear chance below which a room costs a shroud
      * @param {string} options.unknownMode - 'clearable' | 'shroud' | 'avoid'
+     * @param {Function} [options.secondsOf] - (room, roomLevel) => expected clear seconds, or null when
+     *   there is none yet; the route's last tie-break
      * @param {Function} options.chanceOf - (room, roomLevel) => clear chance, or
      *   null when the room has not been judged
      * @returns {{tiles: Array<Object|null>, unjudged: Array<Object>}}
      */
-    buildPathTiles(flat, { threshold, unknownMode, chanceOf }) {
+    buildPathTiles(flat, { threshold, unknownMode, chanceOf, secondsOf = null }) {
         const tiles = new Array(flat.length).fill(null);
         const unjudged = [];
 
@@ -5710,6 +5833,8 @@ class LabyrinthClearRate {
                 continue;
             }
             tile.clearChance = chance;
+            const seconds = secondsOf?.(room, roomLevel);
+            if (Number.isFinite(seconds) && seconds >= 0) tile.seconds = seconds;
             tile.needsShroud = chance < threshold;
         }
 
@@ -5756,6 +5881,7 @@ class LabyrinthClearRate {
         this.refreshRoomDataFromLive();
         if (!this.roomData) {
             this.setTileStatus('No labyrinth data');
+            this.settleStepHold();
             return;
         }
 
@@ -5768,6 +5894,7 @@ class LabyrinthClearRate {
         // then; this is only to refuse the press when there is nothing to draw on
         if (!cols || this.findRoomGridCells(flat.length).length !== flat.length) {
             this.setTileStatus('Grid not found');
+            this.settleStepHold();
             return;
         }
 
@@ -5801,6 +5928,14 @@ class LabyrinthClearRate {
             // Treasure rooms, the exit and the entrance are freely enterable
             // and are never asked about.
             const chances = new Map();
+            // The expected clear time beside each chance, keyed the same way: the tile badge's seconds,
+            // which only break ties between otherwise equal routes. A room without one is left unset.
+            const seconds = new Map();
+            const timeOf = (result) => result?.expectedSeconds ?? result?.avgFightSeconds;
+            const secondsOf = (room, roomLevel) => {
+                const kind = room.skillHrid || room.monsterHrid;
+                return seconds.get(`${kind}:${roomLevel}`) ?? null;
+            };
             // The whole result, not just its chance: the floor badges are
             // brought up to date from these same objects below, so a badge and
             // the plan drawn beside it can never quote two different figures
@@ -5812,6 +5947,7 @@ class LabyrinthClearRate {
                         const result = this.computeSkillingRoomClear(room.skillHrid, roomLevel);
                         if (result) skillingResults.set(key, result);
                         chances.set(key, result ? result.clearChance : 1);
+                        seconds.set(key, timeOf(result));
                     }
                     return chances.get(key);
                 }
@@ -5844,9 +5980,21 @@ class LabyrinthClearRate {
             // the room keeps the ? posture the mode selector asks for, exactly as
             // the tile-badge pass already does with the same result.
             let unsimmed = 0;
-            for (let i = 0; i < combatToSim.length; i++) {
-                const { monsterHrid, roomLevel, key } = combatToSim[i];
-                this.setTileStatus(`Pathing: fight sims ${i + 1}/${combatToSim.length}`);
+            // Rooms already judged under these exact inputs come straight from the sim cache
+            // (the same capped-precision slot the sim below reads, so a manual Uncapped result
+            // in it is used too) and are not simmed or counted. The cache key carries every
+            // input, which the tile results do not, so it is the one source consulted.
+            const pending = [];
+            for (const entry of combatToSim) {
+                const hit = this.peekCombatClear(entry.monsterHrid, entry.roomLevel);
+                if (hit && !hit.failed) {
+                    chances.set(entry.key, hit.clearChance);
+                    seconds.set(entry.key, timeOf(hit));
+                } else pending.push(entry);
+            }
+            for (let i = 0; i < pending.length; i++) {
+                const { monsterHrid, roomLevel, key } = pending[i];
+                this.setTileStatus(`Pathing: fight sims ${i + 1}/${pending.length}`);
                 const result = await this.computeCombatClear(monsterHrid, roomLevel);
                 // A cancelled sim, a torn-down run or a different floor stops the whole pass: the
                 // result is not an unsimmed fight and the route would be drawn for a board that
@@ -5866,6 +6014,7 @@ class LabyrinthClearRate {
                     continue;
                 }
                 chances.set(key, result.clearChance);
+                seconds.set(key, timeOf(result));
             }
 
             // Second pass, against the board as it stands now. The sims take
@@ -5890,18 +6039,50 @@ class LabyrinthClearRate {
             // sims; a buff or level event during them leaves those figures stale,
             // and the badge sync below would overwrite a fresher auto-pass badge
             // with them and record the current inputs against it. Score them again.
-            for (const key of skillingResults.keys()) chances.delete(key);
+            for (const key of skillingResults.keys()) {
+                chances.delete(key);
+                seconds.delete(key);
+            }
             skillingResults.clear();
-            const { tiles } = this.buildPathTiles(fresh, { threshold, unknownMode, chanceOf });
+            const { tiles } = this.buildPathTiles(fresh, { threshold, unknownMode, chanceOf, secondsOf });
             this._pathThreshold = threshold;
             this.syncSkillingTileBadges(fresh, cells, cols, skillingResults);
 
-            const path = computeLabyrinthPath(tiles, cols);
+            // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
+            // instead. The route is planned within what is held (unchanged when that is enough or unknown).
+            const supplies = this.getSupplyCounts();
+            // The room being run now has had its torch spent on entry: the plan does not charge it again
+            const held = { ...this.planningSupplies(supplies), paid: this.paidRoomIndex(cols) };
+            const path = computeLabyrinthPathWithin(tiles, cols, held);
             if (!path) {
                 this.setTileStatus(
                     unknownMode === 'avoid'
                         ? 'No route through revealed rooms — reveal more or change the ? mode'
                         : 'No route to the floor exit'
+                );
+                return;
+            }
+            const word = remainingWord(supplies.runActive);
+            // Worded from a count passed in, so the line can be redrawn as the torches held change
+            const torchesHeld = (n) => `${n} torch${n === 1 ? '' : 'es'} ${word}`;
+            // The way out the torches held cannot reach, said once for both outcomes below
+            const outOfReach = path.budget?.exitOutOfReach
+                ? Number.isFinite(path.budget.exitTorches)
+                    ? `the way out needs ${path.budget.exitTorches}`
+                    : `no way out within ${supplies.shroud} shrouds`
+                : '';
+            if (path.budget?.exitOutOfReach && !path.route.size) {
+                // Nothing drawn: no route the torches held can finish, and no chest within them either
+                this.markPlanSupplies(held, true);
+                const unsimmedText = unsimmed
+                    ? ` · ${unsimmed} fight${unsimmed === 1 ? '' : 's'} could not be simmed — press Path again`
+                    : '';
+                this.showPathStatus(
+                    (n) => ({
+                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unsimmedText}`,
+                        warn: true,
+                    }),
+                    supplies.torch
                 );
                 return;
             }
@@ -5993,10 +6174,16 @@ class LabyrinthClearRate {
             const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
             const unknownText = unknownCount ? ` · ${plural(unknownCount, 'unrevealed room')}` : '';
 
-            // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
-            // instead. The route's length is `rooms`, its torch bill `torches`.
-            const supplies = this.getSupplyCounts();
-            const torches = describeSupplyNeed(path.torches, supplies.torch, 'room', supplies.known);
+            // The route's length is `rooms`, its torch bill `torches` (less the room being run, already paid)
+            const bill = path.torchBill ?? path.torches;
+            // What is left of the bill when the line is redrawn with a later count: a torch spent since the
+            // draw went on a planned room, so it comes off both sides (a run's torches are fixed at its start)
+            const heldAtDraw = supplies.torch;
+            const billAt = (n) =>
+                Number.isFinite(heldAtDraw) && Number.isFinite(n)
+                    ? Math.max(0, bill - Math.max(0, heldAtDraw - n))
+                    : bill;
+            const torchesOver = (n) => describeSupplyNeed(billAt(n), n, 'room', supplies.known).over;
             const shrouds = describeSupplyNeed(
                 path.shrouds,
                 supplies.shroud,
@@ -6024,7 +6211,14 @@ class LabyrinthClearRate {
                     shroudNote = buyNote ? ` · ${buyNote}` : '';
                 }
             }
-            const torchNote = torches.over ? ` · only ${supplies.torch} torches for ${path.torches} entries` : '';
+            const torchNote = (n) => (torchesOver(n) ? ` · only ${n} torches for ${billAt(n)} entries` : '');
+            // A route planned down to the torches held says what it gave up for them
+            const budget = path.budget;
+            const given = [];
+            if (budget?.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
+            if (budget?.reshaped) given.push('way out reshaped');
+            const budgetNote = (n) =>
+                budget?.limited ? ` · fitted to ${torchesHeld(n)}${given.length ? `: ${given.join(', ')}` : ''}` : '';
 
             // Rooms walked through cost nothing and are nothing to do, so they
             // are counted beside the plan's own rooms rather than inside them
@@ -6037,10 +6231,36 @@ class LabyrinthClearRate {
                 ? ` · ${plural(unsimmed, 'fight')} could not be simmed — press Path again`
                 : '';
 
-            this.setTileStatus(
-                `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
-                    `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote}${unsimmedNote}`,
-                shrouds.over || torches.over || unsimmed > 0
+            // What the plan was drawn against, so a later count change re-paths only when it matters
+            this.markPlanSupplies(
+                held,
+                !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torchesOver(supplies.torch)
+            );
+
+            if (budget?.exitOutOfReach) {
+                // The route drawn opens the chests the supplies held still reach; the exit is not on it
+                this.showPathStatus(
+                    (n) => ({
+                        text:
+                            `Exit out of reach this run (${torchesHeld(n)}, ${outOfReach}) · ` +
+                            `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}` +
+                            `${walkedNote}${unsimmedNote}`,
+                        warn: true,
+                    }),
+                    supplies.torch
+                );
+                return;
+            }
+
+            this.showPathStatus(
+                (n) => ({
+                    text:
+                        `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
+                        `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote(n)}` +
+                        `${budgetNote(n)}${unsimmedNote}`,
+                    warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,
+                }),
+                supplies.torch
             );
         } catch (error) {
             console.error('[LabyrinthClearRate] Path calculation failed:', error);
@@ -6051,6 +6271,8 @@ class LabyrinthClearRate {
                 this.pathCalcRunning = false;
                 this.setPathButtonRunning(false);
             }
+            // An ended run no longer owns the flag, but its end may still be the last thing the hold waited on
+            this.settleStepHold();
         }
     }
 
@@ -6111,6 +6333,9 @@ class LabyrinthClearRate {
 
     clearPathOverlays() {
         this._shroudStepPlan = null;
+        // The supplies a plan was drawn against go with it: a supply change re-paths only a plan on screen
+        this._planSupplyMark = null;
+        this._pathStatus = null;
         this.refreshStepButtons();
         document.querySelectorAll(`.${PATH_OVERLAY_CLASS}`).forEach((el) => el.remove());
     }
@@ -6268,6 +6493,17 @@ class LabyrinthClearRate {
         // against what is held once the plan comes back.
         const supplies = this.getSupplyCounts();
         const budget = requested > 0 ? clampToOwned(requested, supplies.beacon, supplies.known) : null;
+        // What a set count was clamped against, so a later change in the beacons held can re-plan it
+        const heldBeacons = this.planningSupplies(supplies).beacon;
+        this._beaconDrawBudget =
+            budget && heldBeacons !== null
+                ? {
+                      floor: this.currentFloor,
+                      characterId: dataManager.getCurrentCharacterId() ?? null,
+                      clamped: budget.clamped,
+                      owned: budget.owned,
+                  }
+                : null;
         const count = budget ? budget.effective : 0;
 
         const revealed = flat.map((room, i) => i === 0 || isRoomRevealed(room));
@@ -6866,11 +7102,13 @@ class LabyrinthClearRate {
      */
     scheduleAutoPath(reason = 'beacon') {
         if (!config.getSetting('labyrinthAutoPath')) return;
-        // A room clear's reveal has its own switch, under the Auto-path one
-        if (reason === 'reveal' && !config.getSetting('labyrinthAutoPathOnReveal')) return;
+        // A room clear's reveal has its own switch, under the Auto-path one; a supply count change
+        // (mostly the torch a room clear spends) follows the same switch
+        if (reason !== 'beacon' && !config.getSetting('labyrinthAutoPathOnReveal')) return;
         if (this.autoPathTimer) {
             // A beacon landing on a pending reveal makes it a beacon's: the reveal switch no longer gates it
             if (reason === 'beacon') this._autoPathReason = 'beacon';
+            this.markStepPlanStale();
             return;
         }
         this._autoPathReason = reason;
@@ -6879,11 +7117,18 @@ class LabyrinthClearRate {
         this.autoPathTimer = setTimeout(() => {
             this.autoPathTimer = null;
             const firedFor = this._autoPathReason || 'beacon';
-            if (!config.getSetting('labyrinthAutoPath')) return;
-            if (firedFor === 'reveal' && !config.getSetting('labyrinthAutoPathOnReveal')) return;
-            // The floor and the character still the ones the reveal was about
-            if (this.currentFloor !== floor || dataManager.getCurrentCharacterId() !== characterId) return;
-            if (!this.roomData) return;
+            // Every way out below that starts no path gives the held step buttons back
+            if (
+                !config.getSetting('labyrinthAutoPath') ||
+                (firedFor !== 'beacon' && !config.getSetting('labyrinthAutoPathOnReveal')) ||
+                // The floor and the character still the ones the reveal was about
+                this.currentFloor !== floor ||
+                dataManager.getCurrentCharacterId() !== characterId ||
+                !this.roomData
+            ) {
+                this.settleStepHold();
+                return;
+            }
             if (this.pathCalcRunning) {
                 // The path in flight read the grid from before the reveal
                 this.scheduleAutoPath(firedFor);
@@ -6906,6 +7151,201 @@ class LabyrinthClearRate {
             }
             this.runPathCalculation();
         }, AUTO_PATH_DELAY_MS);
+        this.markStepPlanStale();
+    }
+
+    /**
+     * The counts a plan may be held to: only a reading of the run's own stock (or, between runs, the bag),
+     * and only the kinds it actually saw. A bag standing in for a run's unread stock (`stale`) and a kind
+     * the payload or Supplies row did not name come back null: not a limit, so the plan is today's and
+     * only the warning speaks, as before.
+     * @param {Object} supplies - getSupplyCounts() result
+     * @returns {{known: boolean, torch: number|null, shroud: number|null, beacon: number|null}}
+     */
+    planningSupplies(supplies) {
+        const known = !!supplies?.known && !supplies.stale;
+        const pick = (kind) => (known && supplies.named?.[kind] !== false ? supplies[kind] : null);
+        return { known, torch: pick('torch'), shroud: pick('shroud'), beacon: pick('beacon') };
+    }
+
+    /**
+     * Torches and shrouds held beyond what the stored plan still needs (negative when short): the
+     * plan's uncleared rooms, the Shroud step's rooms costing a shroud and the rest a torch.
+     * Null when no plan for this floor and character is stored; a kind with no count is null.
+     * @param {Object} supplies - planningSupplies() result
+     * @returns {{torch: number|null, shroud: number|null}|null}
+     */
+    planSupplySlack(supplies) {
+        const plan = this._shroudStepPlan;
+        if (!plan || !this.roomData) return null;
+        if (plan.floor !== this.currentFloor || plan.characterId !== (dataManager.getCurrentCharacterId() ?? null)) {
+            return null;
+        }
+        const flat = this.roomData.flat();
+        const shrouded = new Set(plan.targets.map((t) => t.idx));
+        // The room being run now was paid for on entry: a torch spent there is not a torch short
+        const paid = this.paidRoomIndex(plan.cols);
+        let torch = 0;
+        let shroud = 0;
+        for (const idx of plan.route) {
+            if (idx === LABYRINTH_ENTRANCE || flat[idx]?.isCleared) continue;
+            if (idx === paid && !shrouded.has(idx)) continue;
+            if (shrouded.has(idx)) shroud++;
+            else torch++;
+        }
+        return {
+            torch: supplies.torch === null ? null : supplies.torch - torch,
+            shroud: supplies.shroud === null ? null : supplies.shroud - shroud,
+        };
+    }
+
+    /**
+     * The room being run now, while it is still uncleared: its torch was spent on entry, so neither the
+     * plan nor the supply check charges it again. -1 when no room is being run.
+     * @param {number} cols - Grid width
+     * @returns {number}
+     */
+    paidRoomIndex(cols) {
+        const idx = this.currentRoomIndex(cols);
+        if (idx <= LABYRINTH_ENTRANCE) return -1;
+        return this.roomData?.flat()[idx]?.isCleared ? -1 : idx;
+    }
+
+    /**
+     * Show the Path's status line, worded for a torch count, and keep how to word it again: the count
+     * changes as rooms are entered, and a line still on screen is redrawn with the count held now.
+     * @param {Function} render - (torches held) => { text, warn }
+     * @param {number} torches - The count held now
+     */
+    showPathStatus(render, torches) {
+        const { text, warn } = render(torches);
+        this.setTileStatus(text, warn);
+        this._pathStatus = {
+            render,
+            text,
+            floor: this.currentFloor,
+            characterId: dataManager.getCurrentCharacterId() ?? null,
+        };
+    }
+
+    /** Redraw the Path's status line with the torches held now, when it is still the line on screen */
+    refreshPathStatus(torches) {
+        const shown = this._pathStatus;
+        if (!shown || shown.floor !== this.currentFloor) return;
+        if (shown.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return;
+        const status = document.querySelector(`.${TILE_CONTROLS_CLASS}-status`);
+        if (status?.textContent !== shown.text) return;
+        this.showPathStatus(shown.render, torches);
+    }
+
+    /**
+     * The held counts as one comparable value, and the floor and character they were read on.
+     * @param {Object} supplies - planningSupplies() result
+     * @returns {{key: string, sig: string}}
+     */
+    supplySignature(supplies) {
+        return {
+            key: `${this.currentFloor}:${dataManager.getCurrentCharacterId() ?? null}`,
+            sig: `${!!supplies.known}:${supplies.torch}:${supplies.shroud}:${supplies.beacon}`,
+            beacon: supplies.beacon,
+        };
+    }
+
+    /**
+     * Record what the plan just drawn was planned against.
+     * @param {Object} supplies - planningSupplies() result the plan used
+     * @param {boolean} limited - The plan was cut to, or falls short of, what is held
+     */
+    markPlanSupplies(supplies, limited) {
+        // The counts the plan used are the baseline the next change is measured from
+        this._supplySig = this.supplySignature(supplies);
+        this._planSupplyMark = {
+            floor: this.currentFloor,
+            characterId: dataManager.getCurrentCharacterId() ?? null,
+            known: !!supplies.known,
+            torch: supplies.torch,
+            shroud: supplies.shroud,
+            limited,
+            slack: supplies.known ? this.planSupplySlack(supplies) : null,
+        };
+    }
+
+    /**
+     * The held torches, shrouds or beacons may have changed (checked on every labyrinth message, which is
+     * what carries the run's own stock): when they did, and the plan on this floor no longer fits what
+     * is held, re-path as a reveal would. The bag is not watched: mid-run it only stands in for a stock
+     * the payload did not carry (`stale`, never a limit), and between runs there is no floor to plan.
+     *
+     * The plan's own spending never re-paths: a room entered spends the torch the plan counted for it,
+     * so what is held and what the plan still needs fall together. Only a change that moves the
+     * difference re-paths — the plan can no longer be finished (and was not already that short), or
+     * more is held than a plan cut down to the supplies had. A count first seen, a new floor or
+     * character, a run that has ended and a floor with no plan drawn are only recorded.
+     */
+    onSupplyCountsMaybeChanged() {
+        if (!this.currentFloor || !this.roomData) return;
+        const reading = this.getSupplyCounts();
+        if (!reading.runActive) return;
+        const supplies = this.planningSupplies(reading);
+        const characterId = dataManager.getCurrentCharacterId() ?? null;
+        const now = this.supplySignature(supplies);
+        const last = this._supplySig;
+        this._supplySig = now;
+        if (!last || last.key !== now.key || last.sig === now.sig) return;
+        if (now.beacon !== last.beacon && this.beaconChangeMatters(supplies)) this.rerunBeaconPlanIfShown();
+        const mark = this._planSupplyMark;
+        if (mark && mark.floor === this.currentFloor && mark.characterId === characterId) {
+            if (this.supplyChangeMatters(mark, supplies)) this.scheduleAutoPath('supply');
+        }
+        // No re-path coming: the plan stands, and its line says how many torches are held now
+        if (!this.repathPending() && supplies.torch !== null) this.refreshPathStatus(supplies.torch);
+    }
+
+    /**
+     * Whether a change in the beacons held makes the Beacons plan on screen out of date: a set count
+     * was clamped to what was held and more is held now, or fewer are held than the plan still has to
+     * place. A beacon placed as planned never re-plans: its marker goes as the count drops. Under the
+     * same switches as the supply re-path.
+     * @param {Object} supplies - planningSupplies() result now
+     * @returns {boolean}
+     */
+    beaconChangeMatters(supplies) {
+        if (!config.getSetting('labyrinthAutoPath') || !config.getSetting('labyrinthAutoPathOnReveal')) return false;
+        const drawn = this._beaconDrawBudget;
+        const cells = this._beaconPlanCells;
+        if (!drawn || !cells || supplies.beacon === null) return false;
+        if (drawn.floor !== this.currentFloor || drawn.characterId !== (dataManager.getCurrentCharacterId() ?? null)) {
+            return false;
+        }
+        const toPlace = cells.centers.filter((c) => !c.later).length;
+        return supplies.beacon < toPlace || (drawn.clamped && supplies.beacon > drawn.owned);
+    }
+
+    /**
+     * Whether held counts that changed make the plan drawn against `mark` out of date.
+     * @param {Object} mark - markPlanSupplies record
+     * @param {Object} supplies - planningSupplies() result now
+     * @returns {boolean}
+     */
+    supplyChangeMatters(mark, supplies) {
+        if (!!supplies.known !== mark.known) return true;
+        if (!supplies.known) return false;
+        const slack = this.planSupplySlack(supplies);
+        // A kind seen now and not before (or the reverse) changes what the plan may be held to
+        for (const kind of ['torch', 'shroud']) {
+            if ((supplies[kind] === null) !== (mark[kind] === null)) return true;
+        }
+        if (!slack || !mark.slack) {
+            // Nothing drawn for the exit (out of reach): more held may now reach it
+            const more = (kind) => supplies[kind] !== null && supplies[kind] > mark[kind];
+            return mark.limited && (more('torch') || more('shroud'));
+        }
+        for (const kind of ['torch', 'shroud']) {
+            if (slack[kind] === null || mark.slack[kind] === null) continue;
+            if (slack[kind] < 0 && slack[kind] !== mark.slack[kind]) return true;
+            if (mark.limited && slack[kind] > mark.slack[kind]) return true;
+        }
+        return false;
     }
 
     /**
@@ -6916,15 +7356,16 @@ class LabyrinthClearRate {
     revealQueueWithdrawn() {
         return (
             !!this._pathQueuedAuto &&
-            this._pathQueuedReason === 'reveal' &&
+            this._pathQueuedReason !== 'beacon' &&
             !config.getSetting('labyrinthAutoPathOnReveal')
         );
     }
 
     /** The reveal option went off: drop a pending or queued reveal-triggered path, keep beacon and manual ones */
     withdrawRevealAutoPath() {
-        const pendingReveal = this.autoPathTimer && this._autoPathReason === 'reveal';
-        const queuedReveal = this._pathQueuedAuto && this._pathQueuedReason === 'reveal';
+        // A supply change's re-path rides the same switch as a reveal's
+        const pendingReveal = this.autoPathTimer && this._autoPathReason !== 'beacon';
+        const queuedReveal = this._pathQueuedAuto && this._pathQueuedReason !== 'beacon';
         if (pendingReveal || queuedReveal) this.cancelAutoPath();
     }
 
@@ -6940,6 +7381,7 @@ class LabyrinthClearRate {
             this._pathQueued = false;
             this.setPathButtonRunning(!!this.pathCalcRunning);
         }
+        this.settleStepHold();
     }
 
     /**
@@ -6960,6 +7402,7 @@ class LabyrinthClearRate {
                 : btn.dataset.baseTitle;
             btn.style.opacity = running || queued ? '0.75' : '1';
         }
+        this.settleStepHold();
     }
 
     /**

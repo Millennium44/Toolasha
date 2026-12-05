@@ -119,6 +119,7 @@ vi.mock('./labyrinth-activity.js', async (importOriginal) => ({
 
 const cancelSpy = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({
+    getMaxWorkers: vi.fn(() => 1),
     runLabyrinthSimulation: vi.fn(),
     runBlindBuffProbe: vi.fn(),
     runPlayerStatProbe: vi.fn(),
