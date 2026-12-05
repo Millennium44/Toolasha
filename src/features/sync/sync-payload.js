@@ -85,6 +85,11 @@ export const DEVICE_LOCAL_SETTING_IDS = [
     'combatSim_maxConcurrentSims',
     'combatSim_resimMaxMinutes',
     'labSim_allFightsSimBudget',
+    // The split gist layout: each device decides its own (a choice, or the gist's layout when untouched; see
+    // sync-manager `_writeLayout`). Carried, a new install's default "on" reached 3.97 devices, which have no
+    // follow rule: their merge hands a fill-vs-fill tie to the gist (localStampWins) and a pressed Pull takes the
+    // gist's value outright, and they then wrote split over a chunk gist, locking out every older device
+    'sync_splitGist',
 ];
 
 /**
@@ -2519,13 +2524,9 @@ export function restampRestoredSettings(payload, now = Date.now()) {
         }
         if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
         const stamps = {};
-        // A setting chosen only by hand (the split sync layout) is landed by a restore, never chosen by one
-        const byHandOnly = settingsStorage.CHOSEN_BY_HAND_ONLY ?? [];
+        // Device-local ids (the split sync layout among them) get no stamp: a restore never chooses them
         for (const settingId of Object.keys(map)) {
-            if (LOCAL_ONLY_SETTING_IDS.includes(settingId)) continue;
-            stamps[settingId] = byHandOnly.includes(settingId)
-                ? { at: 0, seq: null, system: true, fill: true }
-                : { at: now, seq: null };
+            if (!LOCAL_ONLY_SETTING_IDS.includes(settingId)) stamps[settingId] = { at: now, seq: null };
         }
         settings[`${SETTING_STAMPS_PREFIX}${key}`] = stamps;
     }

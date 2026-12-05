@@ -150,8 +150,9 @@ const PINNED_PREVIOUS_DEFAULTS = [
 
 /**
  * Settings a player chooses only by setting them, one at a time: a write that lands a whole map (an import, a
- * copy to other characters, Reset to defaults, a full-backup restore, a save with no dirty tracking) stamps a
- * value it changes for these as a fill, never as a choice: a fill loses to every pin and real value in a merge.
+ * copy to other characters, Reset to defaults, a save with no dirty tracking) stamps a value it changes for these
+ * as a fill, never as a choice. (It is also device-local in sync, sync-payload DEVICE_LOCAL_SETTING_IDS, so a
+ * pull or a full-backup restore never chooses it either.)
  *
  * `sync_splitGist` chosen means "write the split layout over any gist", which locks out every device on a build
  * older than 3.97.0; left unchosen, sync follows the layout the gist already has (sync-manager `_writeLayout`).
@@ -659,8 +660,6 @@ class SettingsStorage {
         this._loadReadability = new WeakMap();
         /** See SAVE_ALL_KEYS — carried on the instance so it crosses bundles */
         this.SAVE_ALL_KEYS = SAVE_ALL_KEYS;
-        /** See CHOSEN_BY_HAND_ONLY — on the instance so another bundle (the sync restore) reads the same list */
-        this.CHOSEN_BY_HAND_ONLY = CHOSEN_BY_HAND_ONLY;
         /** The account-wide settings map's storage key */
         this.SHARED_SETTINGS_KEY = SHARED_SETTINGS_KEY;
     }

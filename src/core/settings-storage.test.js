@@ -2275,10 +2275,6 @@ describe('settings change stamps, for the sync merge', () => {
             stored.set('json:script_settingsMap_shared', { sync_splitGist: { isTrue: false } });
         };
 
-        test('the instance names it for the other bundles (the sync restore reads the list there)', () => {
-            expect(settingsStorage.CHOSEN_BY_HAND_ONLY).toContain('sync_splitGist');
-        });
-
         test('a toggle of it alone is a choice, here and in the device-wide map', async () => {
             existing();
             await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, new Set(['sync_splitGist']));
