@@ -341,18 +341,19 @@ describe('a failed repair after a write that replaced a push', () => {
 /**
  * Three devices: A writes split; D (a stale chunk writer) deletes the parts A reuses while A's write is in flight,
  * so A sends them again in a repair commit; B lists the gist between A's manifest commit and that repair, and
- * writes after it. `afterRepair` runs once the repair has landed, before B's write does.
+ * writes after it. `afterRepair` runs once the repair has landed, before B's write does; `startB`, given, starts
+ * B's push in place of a bare write.
  */
-async function repairRace({ afterRepair = null, bChunks = false } = {}) {
+async function repairRace({ afterRepair = null, bChunks = false, startB = null, server = 'live' } = {}) {
     // Patch 1: the base, A's own earlier write
     const base = payloadText('base');
-    await writeSyncGist('tok', GIST, manifestFor(base), createSplitSource(base), 0, null);
+    await writeSyncGist('tok', GIST, manifestFor(base, { server }), createSplitSource(base), 0, null);
 
     // Patch 2 (inside A's write): D's chunks, which delete every part
     const theirs = payloadText('theirs');
     gist.beforePatch = async () => {
         const chunks = chunkPayload(theirs);
-        await writeSyncGist('tok', GIST, manifestFor(theirs, { chunks: chunks.length }), chunks, 0, null);
+        await writeSyncGist('tok', GIST, manifestFor(theirs, { chunks: chunks.length, server }), chunks, 0, null);
     };
     let bWrite = null;
     gist.onRepair = async () => {
@@ -362,11 +363,13 @@ async function repairRace({ afterRepair = null, bChunks = false } = {}) {
         gist.holdManifestWrite = { arrived, released: new Promise((resolve) => (release = resolve)) };
         const bText = payloadText('b');
         const bChunkList = chunkPayload(bText);
-        bWrite = bChunks
-            ? writeSyncGist('tok', GIST, manifestFor(bText, { chunks: bChunkList.length }), bChunkList, 0, null, {
-                  unattended: true,
-              })
-            : writeSyncGist('tok', GIST, manifestFor(bText), createSplitSource(bText), 0, null, { unattended: true });
+        bWrite = startB
+            ? startB()
+            : bChunks
+              ? writeSyncGist('tok', GIST, manifestFor(bText, { chunks: bChunkList.length }), bChunkList, 0, null, {
+                    unattended: true,
+                })
+              : writeSyncGist('tok', GIST, manifestFor(bText), createSplitSource(bText), 0, null, { unattended: true });
         await reached;
         gist.afterCommit = async () => {
             if (afterRepair) await afterRepair();
@@ -375,7 +378,7 @@ async function repairRace({ afterRepair = null, bChunks = false } = {}) {
     };
     // Patch 3: A's manifest commit; patch 4: its repair; then B's write
     const mine = payloadText('mine');
-    const aWritten = await writeSyncGist('tok', GIST, manifestFor(mine), createSplitSource(mine), 0, null, {
+    const aWritten = await writeSyncGist('tok', GIST, manifestFor(mine, { server }), createSplitSource(mine), 0, null, {
         unattended: true,
     });
     const bWritten = await bWrite;
@@ -407,6 +410,34 @@ describe('a part repair another device finds between its base and its write', ()
         // A's own write still reports D's push, which it replaced
         expect(aWritten.intervening).toEqual(['v0002']);
         expect(aWritten.version).toBe('v0004');
+    });
+
+    test("B's automatic push writes once and records its own commit", async () => {
+        const { serverKind } = await import('./sync-server.js');
+        // B: split layout, unsealed, last synced at the base write
+        device.settings = { sync_enabled: true, sync_token: 'tok', sync_splitGist: true, sync_scope: 'everything' };
+        device.records.set('toolasha_sync_gistId', GIST);
+        device.records.set('toolasha_sync_lastSyncedAt', '2026-12-02T10:00:00.000Z');
+        device.records.set('toolasha_sync_lastSyncedSeq', 1);
+        device.localText = payloadText('b');
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        let outcome;
+        try {
+            await quietRepairRace({
+                server: serverKind(),
+                startB: async () => {
+                    outcome = await syncManager.push({ silent: true, unattended: true });
+                    return null;
+                },
+            });
+        } finally {
+            error.mockRestore();
+        }
+        // v1 base, v2 D, v3 A's manifest, v4 A's repair, v5 B's push, and no second write after it
+        expect(outcome).toMatchObject({ ok: true });
+        expect(gist.history).toEqual(['v0005', 'v0004', 'v0003', 'v0002', 'v0001']);
+        expect(device.records.get('toolasha_sync_lastPushedVersion')).toBe('v0005');
+        expect(JSON.parse(gist.files.get(MANIFEST_FILE).content).basedOn).toBe('v0003');
     });
 
     test('is not replaced by a device writing chunks either', async () => {
