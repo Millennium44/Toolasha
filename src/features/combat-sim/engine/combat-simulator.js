@@ -182,6 +182,8 @@ const ENEMY_RESPAWN_INTERVAL = 3.0369 * ONE_SECOND;
 // (`respawnTime` on the wire, 3 live deaths, all 15 s). The live server is believed unchanged, and the
 // test-server sim is also used to model live characters, so this stays 150 s whatever dragonPlanetRules()
 // says. A test-server run therefore under-counts battles, XP and drops by about 4-6% when the player dies.
+// The default only: a caller comparing the sim against test-server fights (Sim Accuracy) sets the run's
+// `playerRespawnInterval` to the 15 s it measured there.
 const PLAYER_RESPAWN_INTERVAL = 150 * ONE_SECOND;
 // Left flat, unlike ENEMY_RESPAWN_INTERVAL above: the dungeon-wipe restart is
 // measured as an even 3.0 s on the same page.
@@ -224,6 +226,12 @@ class CombatSimulator {
         this.zone = zone;
         this.labyrinth = labyrinth || null;
         this.taskDamageMode = normalizeTaskDamageMode(taskDamageMode);
+        /**
+         * How long a dead player waits to respawn in an open zone, in ns. The live server's 150 s unless the
+         * caller sets otherwise (see PLAYER_RESPAWN_INTERVAL).
+         * @type {number}
+         */
+        this.playerRespawnInterval = PLAYER_RESPAWN_INTERVAL;
         this.onProgress = onProgress;
         this.eventQueue = new EventQueue();
         this.simResult = new SimResult(zone, players.length);
@@ -1472,7 +1480,7 @@ class CombatSimulator {
             ) {
                 if (!this.zone.isDungeon && !this.labyrinth) {
                     const playerRespawnEvent = new PlayerRespawnEvent(
-                        this.simulationTime + PLAYER_RESPAWN_INTERVAL,
+                        this.simulationTime + this.playerRespawnInterval,
                         player.hrid
                     );
                     this.eventQueue.addEvent(playerRespawnEvent);

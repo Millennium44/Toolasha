@@ -120,11 +120,13 @@ class CombatUtilities {
      * Defense level, the normal accuracy curve: (10 + Atk)^1.4 / ((10 + Atk)^1.4 + (10 + Def)^1.4), levels as
      * buffed, no style accuracy or evasion (the game's description: "Hit chance and damage use the caster's Attack
      * level against the target's Defense level"). Damage at most
-     * ratio x (10 + Atk) x 100 / (100 + target Overall Resistance + Dragonbreath Resistance), ratio being
-     * 4 x (1 + 0.01(L-1)) from the data; a hit rolls uniformly on [0.5, 1] of that, rounded up. Fitted on the
-     * test server (Frostfire, Atk 270, 5 cells); no crit was seen.
+     * ratio x (10 + Atk) x 100 / (100 + target Overall Resistance + Dragonbreath Resistance) x (1 + the target's
+     * damage taken), ratio being 4 x (1 + 0.01(L-1)) from the data; a hit rolls uniformly on [0.5, 1] of that,
+     * rounded up. Fitted on the test server (Frostfire, Atk 270, 5 cells); no crit was seen. Damage taken was
+     * measured on the Elder Dragon: with its Maim L40 (+11.1%) on the player, breaths reached 537 against a 485
+     * ceiling, and no breath without a debuff passed it.
      *
-     * Not known, so left out: crits, damage taken, thorns, retaliation, life drain and Echo on a breath.
+     * Not known, so left out: crits, thorns, retaliation, life drain and Echo on a breath.
      *
      * @param {Object} source - The caster
      * @param {Object} target - The unit breathed on
@@ -144,6 +146,7 @@ class CombatUtilities {
         const resistance = CombatUtilities.overallResistance(target) + CombatUtilities.dragonbreathResistance(target);
         const takenRatio = resistance >= 0 ? 100 / (100 + resistance) : (100 - resistance) / 100;
         let maxDamage = abilityEffect.damageRatio * (10 + source.combatDetails.attackLevel) * takenRatio;
+        maxDamage *= 1 + target.combatDetails.combatStats.damageTaken;
         if (options?.damageScale) maxDamage *= options.damageScale;
         const damage = Math.ceil(maxDamage * (0.5 + 0.5 * random()));
 
