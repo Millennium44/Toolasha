@@ -1581,7 +1581,8 @@ describe('applyPayload writes only what it changes', () => {
         }
     });
 
-    test('a tombstone kept by the write goes up with the next push, the gist unmoved since the pull', () => {
+    // Characterization (passes before #1248 too): pins the upload rule the write-time fold relies on
+    test('characterization: local tombstones moved since the exchange go up whole while the gist is unmoved', () => {
         const RECORD = 'enhancementTracker_sessions';
         const GRAVES = 'enhancementTracker_sessionTombstones';
         const gist = payloadOf({ settings: { [RECORD]: { s1: 1 }, [GRAVES]: { s0: 5 } } });

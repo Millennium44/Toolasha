@@ -997,6 +997,16 @@ describe('a restore re-reads the tombstones it writes (#1248)', () => {
         expect(db.get('settings').get(GRAVES)).toEqual({ old: 100, b: 200 });
     });
 
+    test('tombstones written without their record: one another tab adds mid-pull survives', async () => {
+        db.set('settings', new Map([[GRAVES, { old: 100 }]]));
+        writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), b: 200 }));
+
+        // No sessions record in the write, so nothing is cleared
+        await pull({ [GRAVES]: { old: 100, g: 50 } }, { old: 100 });
+
+        expect(db.get('settings').get(GRAVES)).toEqual({ old: 100, g: 50, b: 200 });
+    });
+
     test('the pull reports its own copy as written, so the kept tombstone reads as this device moving', async () => {
         db.set('settings', new Map([[GRAVES, { old: 100 }]]));
         writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), b: 200 }));
