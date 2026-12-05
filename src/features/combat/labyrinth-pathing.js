@@ -652,18 +652,25 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
  *
  * @param {Array<Object|null>} tiles - Flat grid, as `computeLabyrinthPath` takes
  * @param {number} cols - Grid width
- * @param {{torch: number, shroud: number, known: boolean}|null} supplies - The counts held
+ * @param {{torch: number|null, shroud: number|null, known: boolean}|null} supplies - The counts held; a
+ *   null count (a kind the reading did not see) is not capped
  * @returns {Object|null} `computeLabyrinthPath`'s shape; a re-planned route adds `budget`:
  *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort }
  */
 export function computeLabyrinthPathWithin(tiles, cols, supplies) {
     const path = computeLabyrinthPath(tiles, cols);
     if (!path || !supplies?.known) return path;
-    const shrouds = Math.max(0, Math.floor(Number(supplies.shroud) || 0));
-    const torches = Math.max(0, Math.floor(Number(supplies.torch) || 0));
-    if (path.shrouds > shrouds) return { ...path, budget: { limited: false, shroudsShort: true } };
-    if (path.torches <= torches) return path;
-    const capped = computeLabyrinthPath(tiles, cols, { cap: { torches, shrouds } });
+    // A count left null is one the reading could not see: that kind is not capped
+    const limitOf = (value) =>
+        value === null || value === undefined || !Number.isFinite(Number(value))
+            ? null
+            : Math.max(0, Math.floor(Number(value)));
+    const shrouds = limitOf(supplies.shroud);
+    const torches = limitOf(supplies.torch);
+    if (shrouds !== null && path.shrouds > shrouds) return { ...path, budget: { limited: false, shroudsShort: true } };
+    if (torches === null || path.torches <= torches) return path;
+    // No shroud cap: as many as the floor has rooms, which no route can exceed
+    const capped = computeLabyrinthPath(tiles, cols, { cap: { torches, shrouds: shrouds ?? tiles.length } });
     if (!capped) return path;
     capped.budget.droppedChests = Math.max(0, path.chests.size - capped.chests.size);
     capped.budget.shroudsShort = false;

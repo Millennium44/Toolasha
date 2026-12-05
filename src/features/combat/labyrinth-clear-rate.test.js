@@ -1884,10 +1884,22 @@ describe('planning against the supplies actually held', () => {
             [...document.querySelectorAll('.mwi-labyrinth-path-overlay[data-tile-index]')]
                 .map((el) => Number(el.dataset.tileIndex))
                 .sort((a, b) => a - b);
+        /** The run's own stock, as labyrinth_updated carries it (null leaves that kind out of the payload) */
+        const stock = (torch, shroud) => {
+            labyrinthClearRate._labyrinth = {
+                roomData: labyrinthClearRate.roomData,
+                ...(torch === null ? {} : { torchItemHrid: '/items/expert_torch', torchCount: torch }),
+                ...(shroud === null ? {} : { shroudItemHrid: '/items/expert_shroud', shroudCount: shroud }),
+            };
+        };
+
+        afterEach(() => {
+            labyrinthClearRate._labyrinth = null;
+        });
 
         test('exactly enough torches draws today’s route with no note', async () => {
-            bag.items = [supplyItem('/items/expert_torch', 3), supplyItem('/items/expert_shroud', 5)];
             const status = buildFloor();
+            stock(3, 5);
 
             await labyrinthClearRate.runPathCalculation();
 
@@ -1897,8 +1909,8 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('one torch short spends a held shroud instead and says the way out was reshaped', async () => {
-            bag.items = [supplyItem('/items/expert_torch', 2), supplyItem('/items/expert_shroud', 1)];
             const status = buildFloor();
+            stock(2, 1);
 
             await labyrinthClearRate.runPathCalculation();
 
@@ -1910,8 +1922,8 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('no torches left draws nothing and stores no step plan', async () => {
-            bag.items = [supplyItem('/items/expert_shroud', 5)];
             const status = buildFloor();
+            stock(0, 5);
 
             await labyrinthClearRate.runPathCalculation();
 
@@ -1923,7 +1935,6 @@ describe('planning against the supplies actually held', () => {
 
         test('out of reach of the exit, the torch held opens the chest beside the start instead', async () => {
             // E . . / T U F: the way out without a shroud is 1, 2, 5 (three torches); the chest at 3 is one
-            bag.items = [supplyItem('/items/expert_torch', 1)];
             const status = buildGrid(3);
             document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
             labyrinthClearRate.roomData = [
@@ -1931,6 +1942,7 @@ describe('planning against the supplies actually held', () => {
                 [{ roomType: '/labyrinth_room_types/treasure' }, null, null],
             ];
             settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            stock(1, 0);
 
             await labyrinthClearRate.runPathCalculation();
 
@@ -1973,6 +1985,29 @@ describe('planning against the supplies actually held', () => {
 
             expect(routeCells()).toEqual([3, 4, 5]);
             expect(status.textContent).not.toContain('fitted');
+        });
+
+        test('the bag standing in for an unread run stock is never a limit: today’s route, today’s warning', async () => {
+            // No stock in the payload: the reading falls back to the bag, flagged stale, which reads no torches
+            bag.items = [supplyItem('/items/expert_shroud', 5)];
+            const status = buildFloor();
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).toContain('only 0 torches for 3 entries');
+            expect(status.textContent).not.toContain('fitted');
+        });
+
+        test('a kind the payload does not name is not read as none held', async () => {
+            // The payload names shrouds only: its torches read 0 without being 0
+            const status = buildFloor();
+            stock(null, 5);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).not.toContain('No route');
         });
     });
 
@@ -2114,9 +2149,9 @@ describe('planning against the supplies actually held', () => {
             expect(repathPending()).toBe(false);
         });
 
-        test('an inventory update that makes unknown counts known re-paths through the items_updated handler', async () => {
-            // No stock in the payload and an unreadable bag: the plan was drawn against unknown counts
-            bag.items = null;
+        test('a bag that only stands in for the run’s unread stock never re-paths', async () => {
+            // No stock in the payload: the plan was drawn against the bag, flagged stale, so not held to it
+            bag.items = [supplyItem('/items/expert_torch', 9)];
             buildGrid(3);
             document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
             settings.map.set('labyrinthPathUnknownMode', 'shroud');
@@ -2125,18 +2160,22 @@ describe('planning against the supplies actually held', () => {
             await labyrinthClearRate.runPathCalculation();
             expect(labyrinthClearRate._planSupplyMark.known).toBe(false);
 
-            dataManagerMock.on.mockClear();
-            labyrinthClearRate.isInitialized = false;
-            labyrinthClearRate.initializeClearRate();
-            onTestFinished(() => {
-                labyrinthClearRate.unregisterHandlers = [];
-                labyrinthClearRate.disable();
-                labyrinthClearRate.isInitialized = false;
-            });
-            const handler = dataManagerMock.on.mock.calls.filter((c) => c[0] === 'items_updated').at(-1)[1];
-
             bag.items = [supplyItem('/items/expert_torch', 1)];
-            handler({});
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 5, roomData: floorRooms() } });
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('the run’s stock appearing in the payload after a stale reading re-paths', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 9)];
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            labyrinthClearRate.roomData = floorRooms();
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { currentFloor: 5, roomData: floorRooms() } });
+            await labyrinthClearRate.runPathCalculation();
+
+            labyrinthClearRate.onLabyrinthUpdated(message(1, 5));
 
             expect(repathPending()).toBe(true);
         });
@@ -2200,6 +2239,40 @@ describe('planning against the supplies actually held', () => {
             labyrinthClearRate.onLabyrinthUpdated(message(6));
 
             expect(centers()).toBe(5);
+        });
+
+        test('a beacon placed as planned does not re-plan the rest', () => {
+            planWith(4);
+            const plan = labyrinthClearRate._beaconPlanCells;
+            const [first, ...rest] = plan.centers.map((c) => ({ idx: c.idx, watch: [...c.watch] }));
+            // The first beacon goes down: its rooms are revealed and one beacon fewer is held
+            const rooms = Array.from({ length: 6 }, () => new Array(6).fill(null));
+            for (const idx of first.watch)
+                rooms[Math.floor(idx / 6)][idx % 6] = { roomType: '/labyrinth_room_types/rest' };
+
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { ...message(3).labyrinth, roomData: rooms } });
+
+            expect(labyrinthClearRate._beaconPlanCells).toBe(plan);
+            expect(labyrinthClearRate._beaconPlanCells.centers.map((c) => c.idx)).toEqual(rest.map((c) => c.idx));
+        });
+
+        test('beacons planned for later do not count as ones to place now', () => {
+            // Four set and held, eight planned for: four now, four later. Six held covers the four now.
+            buildGrid(6);
+            labyrinthClearRate.onLabyrinthUpdated(message(4));
+            const input = document.querySelector('.mwi-labyrinth-tile-controls-beacon-count');
+            input.value = '4';
+            labyrinthClearRate.markBeaconCountManual(input);
+            settings.map.set('labyrinthBeaconPlanFor', 8);
+            const planFor = document.querySelector('.mwi-labyrinth-tile-controls-beacon-plan-for');
+            if (planFor) planFor.value = '8';
+            labyrinthClearRate.runBeaconCalculation();
+            const plan = labyrinthClearRate._beaconPlanCells;
+            expect(plan.centers.some((c) => c.later)).toBe(true);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(6));
+
+            expect(labyrinthClearRate._beaconPlanCells).toBe(plan);
         });
 
         test('with re-path on reveal off the plan is left as drawn', () => {

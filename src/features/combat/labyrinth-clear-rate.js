@@ -524,10 +524,6 @@ class LabyrinthClearRate {
             this._onBuffInputsChanged();
         };
         dataManager.on('action_completed', this._actionCompletedHandler);
-        // Between labyrinth messages the held supplies change only in the bag (a purchase, or the bag
-        // standing in for a run whose stock the payload does not carry)
-        this._suppliesItemsHandler = () => this.onSupplyCountsMaybeChanged();
-        dataManager.on('items_updated', this._suppliesItemsHandler);
 
         // The room log shows fights beside the rate that was predicted for them,
         // and owns none of that: the sims and the fight record both live here.
@@ -796,10 +792,6 @@ class LabyrinthClearRate {
                 this._actionCompletedHandler = null;
             }
 
-            if (this._suppliesItemsHandler) {
-                dataManager.off('items_updated', this._suppliesItemsHandler);
-                this._suppliesItemsHandler = null;
-            }
             this._supplySig = null;
             this._planSupplyMark = null;
 
@@ -6059,7 +6051,8 @@ class LabyrinthClearRate {
             // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
             // instead. The route is planned within what is held (unchanged when that is enough or unknown).
             const supplies = this.getSupplyCounts();
-            const path = computeLabyrinthPathWithin(tiles, cols, supplies);
+            const held = this.planningSupplies(supplies);
+            const path = computeLabyrinthPathWithin(tiles, cols, held);
             if (!path) {
                 this.setTileStatus(
                     unknownMode === 'avoid'
@@ -6078,8 +6071,11 @@ class LabyrinthClearRate {
                 : '';
             if (path.budget?.exitOutOfReach && !path.route.size) {
                 // Nothing drawn: no route the torches held can finish, and no chest within them either
-                this.markPlanSupplies(supplies, true);
-                this.setTileStatus(`No route to the exit with ${heldTorches} — ${outOfReach}`, true);
+                this.markPlanSupplies(held, true);
+                const unsimmedText = unsimmed
+                    ? ` · ${unsimmed} fight${unsimmed === 1 ? '' : 's'} could not be simmed — press Path again`
+                    : '';
+                this.setTileStatus(`No route to the exit with ${heldTorches} — ${outOfReach}${unsimmedText}`, true);
                 return;
             }
 
@@ -6222,16 +6218,14 @@ class LabyrinthClearRate {
                 : '';
 
             // What the plan was drawn against, so a later count change re-paths only when it matters
-            this.markPlanSupplies(
-                supplies,
-                !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torches.over
-            );
+            this.markPlanSupplies(held, !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torches.over);
 
             if (budget?.exitOutOfReach) {
                 // The route drawn opens the chests the supplies held still reach; the exit is not on it
                 this.setTileStatus(
                     `Exit out of reach this run (${heldTorches}, ${outOfReach}) · ` +
-                        `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}${walkedNote}`,
+                        `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}${walkedNote}` +
+                        unsimmedNote,
                     true
                 );
                 return;
@@ -6473,8 +6467,9 @@ class LabyrinthClearRate {
         const supplies = this.getSupplyCounts();
         const budget = requested > 0 ? clampToOwned(requested, supplies.beacon, supplies.known) : null;
         // What a set count was clamped against, so a later change in the beacons held can re-plan it
+        const heldBeacons = this.planningSupplies(supplies).beacon;
         this._beaconDrawBudget =
-            budget && supplies.known
+            budget && heldBeacons !== null
                 ? {
                       floor: this.currentFloor,
                       characterId: dataManager.getCurrentCharacterId() ?? null,
@@ -7133,11 +7128,25 @@ class LabyrinthClearRate {
     }
 
     /**
+     * The counts a plan may be held to: only a reading of the run's own stock (or, between runs, the bag),
+     * and only the kinds it actually saw. A bag standing in for a run's unread stock (`stale`) and a kind
+     * the payload or Supplies row did not name come back null: not a limit, so the plan is today's and
+     * only the warning speaks, as before.
+     * @param {Object} supplies - getSupplyCounts() result
+     * @returns {{known: boolean, torch: number|null, shroud: number|null, beacon: number|null}}
+     */
+    planningSupplies(supplies) {
+        const known = !!supplies?.known && !supplies.stale;
+        const pick = (kind) => (known && supplies.named?.[kind] !== false ? supplies[kind] : null);
+        return { known, torch: pick('torch'), shroud: pick('shroud'), beacon: pick('beacon') };
+    }
+
+    /**
      * Torches and shrouds held beyond what the stored plan still needs (negative when short): the
      * plan's uncleared rooms, the Shroud step's rooms costing a shroud and the rest a torch.
-     * Null when no plan for this floor and character is stored.
-     * @param {Object} supplies - getSupplyCounts() result
-     * @returns {{torch: number, shroud: number}|null}
+     * Null when no plan for this floor and character is stored; a kind with no count is null.
+     * @param {Object} supplies - planningSupplies() result
+     * @returns {{torch: number|null, shroud: number|null}|null}
      */
     planSupplySlack(supplies) {
         const plan = this._shroudStepPlan;
@@ -7154,25 +7163,28 @@ class LabyrinthClearRate {
             if (shrouded.has(idx)) shroud++;
             else torch++;
         }
-        return { torch: supplies.torch - torch, shroud: supplies.shroud - shroud };
+        return {
+            torch: supplies.torch === null ? null : supplies.torch - torch,
+            shroud: supplies.shroud === null ? null : supplies.shroud - shroud,
+        };
     }
 
     /**
      * The held counts as one comparable value, and the floor and character they were read on.
-     * @param {Object} supplies - getSupplyCounts() result
+     * @param {Object} supplies - planningSupplies() result
      * @returns {{key: string, sig: string}}
      */
     supplySignature(supplies) {
         return {
             key: `${this.currentFloor}:${dataManager.getCurrentCharacterId() ?? null}`,
             sig: `${!!supplies.known}:${supplies.torch}:${supplies.shroud}:${supplies.beacon}`,
-            beacon: supplies.known ? supplies.beacon : null,
+            beacon: supplies.beacon,
         };
     }
 
     /**
      * Record what the plan just drawn was planned against.
-     * @param {Object} supplies - getSupplyCounts() result the plan used
+     * @param {Object} supplies - planningSupplies() result the plan used
      * @param {boolean} limited - The plan was cut to, or falls short of, what is held
      */
     markPlanSupplies(supplies, limited) {
@@ -7190,8 +7202,10 @@ class LabyrinthClearRate {
     }
 
     /**
-     * The held torches, shrouds or beacons may have changed (a labyrinth message, an inventory update):
-     * when they did, and the plan on this floor no longer fits what is held, re-path as a reveal would.
+     * The held torches, shrouds or beacons may have changed (checked on every labyrinth message, which is
+     * what carries the run's own stock): when they did, and the plan on this floor no longer fits what
+     * is held, re-path as a reveal would. The bag is not watched: mid-run it only stands in for a stock
+     * the payload did not carry (`stale`, never a limit), and between runs there is no floor to plan.
      *
      * The plan's own spending never re-paths: a room entered spends the torch the plan counted for it,
      * so what is held and what the plan still needs fall together. Only a change that moves the
@@ -7201,8 +7215,9 @@ class LabyrinthClearRate {
      */
     onSupplyCountsMaybeChanged() {
         if (!this.currentFloor || !this.roomData) return;
-        const supplies = this.getSupplyCounts();
-        if (!supplies.runActive) return;
+        const reading = this.getSupplyCounts();
+        if (!reading.runActive) return;
+        const supplies = this.planningSupplies(reading);
         const characterId = dataManager.getCurrentCharacterId() ?? null;
         const now = this.supplySignature(supplies);
         const last = this._supplySig;
@@ -7219,14 +7234,14 @@ class LabyrinthClearRate {
      * was clamped to what was held and more is held now, or fewer are held than the plan still has to
      * place. A beacon placed as planned never re-plans: its marker goes as the count drops. Under the
      * same switches as the supply re-path.
-     * @param {Object} supplies - getSupplyCounts() result now
+     * @param {Object} supplies - planningSupplies() result now
      * @returns {boolean}
      */
     beaconChangeMatters(supplies) {
         if (!config.getSetting('labyrinthAutoPath') || !config.getSetting('labyrinthAutoPathOnReveal')) return false;
         const drawn = this._beaconDrawBudget;
         const cells = this._beaconPlanCells;
-        if (!drawn || !cells || !supplies.known) return false;
+        if (!drawn || !cells || supplies.beacon === null) return false;
         if (drawn.floor !== this.currentFloor || drawn.characterId !== (dataManager.getCurrentCharacterId() ?? null)) {
             return false;
         }
@@ -7237,18 +7252,24 @@ class LabyrinthClearRate {
     /**
      * Whether held counts that changed make the plan drawn against `mark` out of date.
      * @param {Object} mark - markPlanSupplies record
-     * @param {Object} supplies - getSupplyCounts() result now
+     * @param {Object} supplies - planningSupplies() result now
      * @returns {boolean}
      */
     supplyChangeMatters(mark, supplies) {
         if (!!supplies.known !== mark.known) return true;
         if (!supplies.known) return false;
         const slack = this.planSupplySlack(supplies);
+        // A kind seen now and not before (or the reverse) changes what the plan may be held to
+        for (const kind of ['torch', 'shroud']) {
+            if ((supplies[kind] === null) !== (mark[kind] === null)) return true;
+        }
         if (!slack || !mark.slack) {
             // Nothing drawn for the exit (out of reach): more held may now reach it
-            return mark.limited && (supplies.torch > mark.torch || supplies.shroud > mark.shroud);
+            const more = (kind) => supplies[kind] !== null && supplies[kind] > mark[kind];
+            return mark.limited && (more('torch') || more('shroud'));
         }
         for (const kind of ['torch', 'shroud']) {
+            if (slack[kind] === null || mark.slack[kind] === null) continue;
             if (slack[kind] < 0 && slack[kind] !== mark.slack[kind]) return true;
             if (mark.limited && slack[kind] > mark.slack[kind]) return true;
         }

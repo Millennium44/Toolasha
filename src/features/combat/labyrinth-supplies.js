@@ -79,6 +79,9 @@ function emptyCounts(source, hrids) {
         beacon: 0,
         byTier: { torch: {}, shroud: {}, beacon: {} },
         known: false,
+        // Which kinds the reading actually saw. A run payload or Supplies row that names one kind says nothing
+        // about the others, which read 0 without being 0; the bag names every kind once it can be read.
+        named: { torch: false, shroud: false, beacon: false },
         source,
     };
     for (const kind of SUPPLY_KINDS) {
@@ -120,6 +123,7 @@ function applyTally(counts, tally, kindOf) {
         const n = Math.max(0, Math.floor(Number(value) || 0));
         counts.byTier[kind][hrid] = n;
         counts[kind] += n;
+        counts.named[kind] = true;
     }
 }
 
@@ -181,6 +185,7 @@ export function readSupplyCounts(inventory, hrids = SUPPLY_HRIDS) {
     const counts = emptyCounts(SUPPLY_SOURCE.inventory, hrids);
     if (!Array.isArray(inventory)) return counts;
     counts.known = true;
+    counts.named = { torch: true, shroud: true, beacon: true };
 
     const kindOf = kindByHrid(hrids);
     for (const item of inventory) {
