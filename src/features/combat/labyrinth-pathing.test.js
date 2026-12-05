@@ -394,6 +394,16 @@ describe('computeLabyrinthPath', () => {
             }
         });
 
+        test('the paid room beside unknown and isolated cleared rooms makes no cycle (Codex #1259, froze the tab)', () => {
+            // 4x4: entrance 0, cleared 5 (apart from the entrance), the room being fought 1, exit 15,
+            // shroud rooms 4 7 9 12 13 14, unknown rooms 2 4 11; two torches and four shrouds held
+            const { tiles, cols } = grid(['E.?.', 'US.X', '.X.?', 'XXXF']);
+            const within = computeLabyrinthPathWithin(tiles, cols, { torch: 2, shroud: 4, beacon: 0, known: true, paid: 1 });
+            const rooms = within?.route ? [...within.route] : [];
+            expect(new Set(rooms).size).toBe(rooms.length);
+            expect(rooms.length).toBeLessThan(tiles.length);
+        });
+
         test('unknown counts plan today’s route, however short the numbers read', () => {
             const { tiles, cols } = grid(CHEST);
             const within = computeLabyrinthPathWithin(tiles, cols, { torch: 0, shroud: 0, known: false });

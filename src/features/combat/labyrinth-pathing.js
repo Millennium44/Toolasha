@@ -377,7 +377,10 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                         if (t.isUnknown || t.unjudged) cost = guessStep;
                     } else {
                         torch = v === paid ? 0 : 1;
-                        cost = torch + tieScale * (timeCost(v) - revealEpsilon * revealScore(v));
+                        // Never below zero: the paid room costs no torch, so its reveal discount alone would make
+                        // the edge negative, and beside an isolated cleared room that is a negative cycle that
+                        // never settles (the trace below then loops for ever and freezes the tab)
+                        cost = Math.max(0, torch + tieScale * (timeCost(v) - revealEpsilon * revealScore(v)));
                     }
                 }
                 const next = v * width + sv;
@@ -395,8 +398,12 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                 const state = goal * width + s;
                 if (!Number.isFinite(dist[state]) || torchCount[state] > maxTorches) continue;
                 const rooms = [];
+                const seen = new Set();
                 let cur = state;
                 while (cur >= 0 && !stop.has(Math.floor(cur / width))) {
+                    // A predecessor cycle can only come from a cost bug; never trace it for ever
+                    if (seen.has(cur)) return null;
+                    seen.add(cur);
                     rooms.push(Math.floor(cur / width));
                     cur = prev[cur];
                 }
