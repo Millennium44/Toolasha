@@ -402,4 +402,25 @@ describe('the worker handler', () => {
         // The second solve sent a heartbeat after each slice
         expect(replies.filter((reply) => reply.id === 2 && reply.progress).length).toBeGreaterThan(0);
     });
+
+    test('a request that throws answers with its error and the next request still runs', async () => {
+        const replies = [];
+        const handle = createOrbWorkerHandler((reply) => replies.push(reply), { yieldNow: async () => {} });
+        handle({ type: 'init', tables: { info: TALISMAN_INFO, modifierDetailMap: REROLL_MODIFIERS, weights } });
+        handle({ type: 'cost', id: 1, op: 'fresh', typeHrid: COMBAT, n: 4, targets: 'not a list' });
+        handle({
+            type: 'cost',
+            id: 2,
+            op: 'fresh',
+            typeHrid: COMBAT,
+            n: 4,
+            targets: [{ hrid: H('armor'), minGrade: 3 }],
+        });
+        const answers = () => replies.filter((reply) => !reply.progress);
+        await vi.waitFor(() => expect(answers()).toHaveLength(2));
+        expect(answers()[0]).toEqual({ id: 1, error: expect.any(String) });
+        const expected = await solver().freshCost(COMBAT, [{ hrid: H('armor'), minGrade: 3 }]);
+        expect(answers()[1].id).toBe(2);
+        expect(answers()[1].result.value / 300000).toBeCloseTo(expected.orbs, 12);
+    });
 });

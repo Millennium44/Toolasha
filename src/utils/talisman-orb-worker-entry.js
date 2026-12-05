@@ -95,6 +95,17 @@ export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow 
         return post({ id, result: costFromSolution(op, renamed(solution, sorted), { talisman, targets }) });
     };
 
+    // One request at a time, in arrival order. A failed request answers with its error and never stops the next one,
+    // since serveAfter itself never rejects.
+    const serveAfter = async (previous, message) => {
+        await previous;
+        try {
+            await serve(message);
+        } catch (error) {
+            post({ id: message.id, error: String(error?.message || error) });
+        }
+    };
+
     return (message) => {
         if (message?.type === 'init') {
             tables = message.tables || null;
@@ -102,9 +113,7 @@ export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow 
         } else if (message?.type === 'cancel') {
             cancelled.add(message.id);
         } else if (message?.type === 'cost') {
-            queue = queue
-                .then(() => serve(message))
-                .catch((error) => post({ id: message.id, error: String(error?.message || error) }));
+            queue = serveAfter(queue, message);
         }
     };
 }
