@@ -16,6 +16,7 @@ import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { openPlayerProfile } from '../../utils/profile-command.js';
 import storage from '../../core/storage.js';
+import { saveCollapsed, wasCollapsed } from '../../utils/panel-geometry.js';
 
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { fNum, rankBadge, addColumn, makeColumnSortable, readMemberName } from '../../utils/table-columns.js';
@@ -41,6 +42,25 @@ function hydrateTrialSignupsCollapsed() {
 }
 
 const CSS_PREFIX = 'mwi-guild-xp';
+
+/**
+ * The Overview blocks a player can fold, each remembered on this device (panel-geometry's collapsed flag, under
+ * `guildOverview:<key>`). `idleWeek` is the This week table inside the Idle members block.
+ */
+export const OVERVIEW_FOLD_KEYS = ['lastHour', 'lastDay', 'week', 'archives', 'idle', 'idleWeek'];
+const foldStoreKey = (key) => `guildOverview:${key}`;
+
+/**
+ * A block's label as a fold header: a chevron, the label, and a summary shown only while folded.
+ * @param {string} key - One of OVERVIEW_FOLD_KEYS
+ * @param {string} labelHTML - The label, as HTML
+ * @param {string} [summary] - Text shown after the label while folded (the block's headline figure)
+ * @returns {string} HTML
+ */
+function foldHeaderHTML(key, labelHTML, summary = '') {
+    const summaryHTML = summary ? `<span data-fold-summary style="display: none;"> · ${summary}</span>` : '';
+    return `<div class="GuildPanel_label__-A63g" data-fold-key="${key}" style="cursor: pointer; user-select: none;"><span data-fold-chevron style="display: inline-block; width: 1em;">▾</span>${labelHTML}${summaryHTML}</div>`;
+}
 
 // ─── Formatting helpers ─────────────────────────────────────────────────────
 
@@ -208,6 +228,78 @@ class GuildXPDisplay {
         this.unregisterObservers = [];
         this.timerRegistry = createTimerRegistry();
         this._activityCellCache = {};
+        /** Overview blocks folded on this device; read once at initialize, so a redraw can apply them at once */
+        this._folded = new Set();
+    }
+
+    /** Read which Overview blocks were left folded, then redraw an open Overview to match. */
+    async _loadFolds() {
+        const folded = new Set();
+        for (const key of OVERVIEW_FOLD_KEYS) {
+            if (await wasCollapsed(foldStoreKey(key))) folded.add(key);
+        }
+        if (!this.initialized) return;
+        this._folded = folded;
+        if (folded.size > 0) this._refreshOverviewIfVisible();
+    }
+
+    /**
+     * Show or hide each fold body under `root` to match the saved state, and wire its header to toggle it.
+     * @param {HTMLElement} root - Element holding fold headers
+     */
+    _applyFolds(root) {
+        root.querySelectorAll('[data-fold-key]').forEach((header) => {
+            this._showFold(header);
+            if (header.dataset.foldWired) return;
+            header.dataset.foldWired = '1';
+            header.addEventListener('click', (event) => {
+                // A name inside a header would be a profile link; only the header itself folds
+                if (event.target.closest('[data-profile-link]')) return;
+                const key = header.dataset.foldKey;
+                const folded = !this._folded.has(key);
+                if (folded) this._folded.add(key);
+                else this._folded.delete(key);
+                this._showFold(header);
+                void this._saveFold(key, folded);
+            });
+        });
+    }
+
+    /**
+     * Remember one block's fold on this device. A failed write only loses the memory of it, not the fold on screen.
+     * @param {string} key - One of OVERVIEW_FOLD_KEYS
+     * @param {boolean} folded - Whether it is now folded
+     */
+    async _saveFold(key, folded) {
+        try {
+            await saveCollapsed(foldStoreKey(key), folded);
+        } catch (error) {
+            console.error('[GuildXPDisplay] Saving a fold failed:', error);
+        }
+    }
+
+    /** @param {HTMLElement} header - A fold header; its body is the sibling marked with the same key */
+    _showFold(header) {
+        const key = header.dataset.foldKey;
+        const folded = this._folded.has(key);
+        const body = header.parentElement?.querySelector(`[data-fold-body="${key}"]`);
+        if (body) {
+            // Back to the body's own display when opened, not '' (the This week columns are a flex row)
+            if (body.dataset.foldDisplay === undefined) body.dataset.foldDisplay = body.style.display;
+            body.style.display = folded ? 'none' : body.dataset.foldDisplay;
+        }
+        const chevron = header.querySelector('[data-fold-chevron]');
+        if (chevron) chevron.textContent = folded ? '▸' : '▾';
+        const summary = header.querySelector('[data-fold-summary]');
+        if (summary) summary.style.display = folded ? '' : 'none';
+        header.title = folded ? 'Click to show' : 'Click to fold away (remembered on this device)';
+        // A whole block shrinks to its header; the This week table folds inside the idle block instead
+        if (key === 'idleWeek') return;
+        const block = header.closest('.GuildPanel_dataBlock__3qVhK');
+        if (!block) return;
+        if (block.dataset.foldHeight === undefined) block.dataset.foldHeight = block.style.height || '';
+        block.style.height = folded ? 'auto' : block.dataset.foldHeight;
+        block.style.minHeight = folded ? '0' : '';
     }
 
     initialize() {
@@ -224,6 +316,7 @@ class GuildXPDisplay {
             this._renderOverview(el)
         );
         this.unregisterObservers.push(unregOverview);
+        void this._loadFolds();
 
         // The tally is saved after the roster arrives (storage debounces the write), so a block drawn on that
         // message read the record before it; draw it again once the write commits
@@ -362,12 +455,12 @@ class GuildXPDisplay {
             statsHTML = `
             <div class="GuildPanel_dataBlockGroup__1d2rR ${CSS_PREFIX}">
                 <div class="GuildPanel_dataBlock__3qVhK">
-                    <div class="GuildPanel_label__-A63g">${rateLabel}</div>
-                    <div class="GuildPanel_value__Hm2I9">${fNum(rateValue)}</div>
+                    ${foldHeaderHTML('lastHour', rateLabel, fNum(rateValue))}
+                    <div class="GuildPanel_value__Hm2I9" data-fold-body="lastHour">${fNum(rateValue)}</div>
                 </div>
                 <div class="GuildPanel_dataBlock__3qVhK">
-                    <div class="GuildPanel_label__-A63g">Last day XP/h</div>
-                    <div class="GuildPanel_value__Hm2I9">${fNum(stats.lastDayXPH)}</div>
+                    ${foldHeaderHTML('lastDay', 'Last day XP/h', fNum(stats.lastDayXPH))}
+                    <div class="GuildPanel_value__Hm2I9" data-fold-body="lastDay">${fNum(stats.lastDayXPH)}</div>
                 </div>
             </div>`;
 
@@ -375,8 +468,8 @@ class GuildXPDisplay {
             chartHTML = `
             <div class="GuildPanel_dataBlockGroup__1d2rR ${CSS_PREFIX}" style="grid-column: 1 / 3; max-width: none;">
                 <div class="GuildPanel_dataBlock__3qVhK" style="height: 240px;">
-                    <div class="GuildPanel_label__-A63g">Last week XP/h</div>
-                    ${buildChart(stats.chart)}
+                    ${foldHeaderHTML('week', 'Last week XP/h')}
+                    <div data-fold-body="week">${buildChart(stats.chart)}</div>
                 </div>
             </div>`;
 
@@ -385,6 +478,7 @@ class GuildXPDisplay {
 
         const idleHTML = this._buildIdleHTML();
         dataGridEl.insertAdjacentHTML('beforeend', statsHTML + archivesHTML + idleHTML + chartHTML);
+        this._applyFolds(dataGridEl);
 
         void this._fillIdleWeek(dataGridEl);
 
@@ -492,8 +586,8 @@ class GuildXPDisplay {
             return `
             <div class="GuildPanel_dataBlockGroup__1d2rR ${CSS_PREFIX}" style="grid-column: 1 / 3; max-width: none;">
                 <div class="GuildPanel_dataBlock__3qVhK" style="padding: 8px 12px; height: auto; min-height: 0;">
-                    <div class="GuildPanel_label__-A63g">Archives Lv.${archives.level} · +${current}% guild XP</div>
-                    <div style="font-size: 12px; line-height: 1.6; color: var(--color-space-300);">
+                    ${foldHeaderHTML('archives', `Archives Lv.${archives.level} · +${current}% guild XP`)}
+                    <div data-fold-body="archives" style="font-size: 12px; line-height: 1.6; color: var(--color-space-300);">
                         Already included in the figures above — the game reports the experience it has awarded,
                         bonus and all${detail} (+${next}% total).
                     </div>
@@ -535,9 +629,11 @@ class GuildXPDisplay {
         return `
             <div class="GuildPanel_dataBlockGroup__1d2rR ${CSS_PREFIX}" style="grid-column: 1 / 3; max-width: none;">
                 <div class="GuildPanel_dataBlock__3qVhK" style="padding: 8px 12px; height: auto; min-height: 0;">
-                    <div class="GuildPanel_label__-A63g">Idle members (${idleMembers.length})</div>
+                    ${foldHeaderHTML('idle', `Idle members (${idleMembers.length})`)}
+                    <div data-fold-body="idle">
                     <div style="font-size: 13px; line-height: 1.6; max-height: 120px; overflow-y: auto;">${namesStr}</div>
-                    ${idleWeekEnabled() ? '<div data-idle-week style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--color-space-300); overflow-wrap: anywhere; max-height: 120px; overflow-y: auto;"></div>' : ''}
+                    ${idleWeekEnabled() ? '<div data-idle-week style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--color-space-300); overflow-wrap: anywhere; max-height: 240px; overflow-y: auto;"></div>' : ''}
+                    </div>
                 </div>
             </div>`;
     }
@@ -586,30 +682,84 @@ class GuildXPDisplay {
             return;
         }
         const head = document.createElement('div');
-        head.textContent = `This week (${checks} check${checks === 1 ? '' : 's'}):`;
+        head.dataset.foldKey = 'idleWeek';
+        head.style.cssText =
+            'font-weight: 600; color: var(--color-space-200, #c8cbe0); cursor: pointer; user-select: none;';
+        const chevron = document.createElement('span');
+        chevron.dataset.foldChevron = '';
+        chevron.style.cssText = 'display: inline-block; width: 1em;';
+        head.append(chevron, `This week · ${checks} check${checks === 1 ? '' : 's'}`);
         host.appendChild(head);
         if (members.length === 0) {
             const none = document.createElement('div');
+            none.dataset.foldBody = 'idleWeek';
             none.textContent = 'Nobody was idle.';
             host.appendChild(none);
+            this._applyFolds(host);
             return;
         }
-        for (const row of members) {
-            const last = new Date(row.lastIdleAt).toLocaleString(undefined, {
-                weekday: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-                hour12: false,
-            });
-            const line = document.createElement('div');
-            const name = names.get(row.id);
-            const who = document.createElement('span');
-            who.textContent = name || row.id;
-            // Same profile link as the idle names above (a member no longer in the roster has no name to open)
-            if (name) markAsProfileLink(who, name);
-            line.append(who, `: idle in ${row.idle} of ${row.seen} checks, last idle ${last}`);
-            host.appendChild(line);
-        }
+        // A table rather than a sentence per member: name, count and time each in a column of their own, so the
+        // eye can run down any one of them. Split into two tables side by side (read down the left, then the
+        // right) so a long list takes half the height; on a narrow panel the second wraps under the first.
+        const cell = (text, extra = '') => {
+            const el = document.createElement('span');
+            el.textContent = text;
+            if (extra) el.style.cssText = extra;
+            return el;
+        };
+        const headStyle = 'font-size: 11px; color: var(--color-space-400, #8a90a5);';
+        const buildTable = (rows) => {
+            const table = document.createElement('div');
+            table.dataset.idleWeekTable = '';
+            table.style.cssText =
+                'display: grid; grid-template-columns: auto auto auto auto; column-gap: 10px; row-gap: 1px; ' +
+                'width: max-content; max-width: 100%; text-align: left; align-items: center;';
+            table.append(
+                cell('Member', headStyle),
+                cell('Idle', `${headStyle} grid-column: span 2;`),
+                cell('Last idle', headStyle)
+            );
+            for (const row of rows) {
+                const last = new Date(row.lastIdleAt).toLocaleString(undefined, {
+                    weekday: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                });
+                const name = names.get(row.id);
+                const who = cell(name || row.id, 'overflow-wrap: anywhere;');
+                who.dataset.idleRow = '';
+                // Same profile link as the idle names above (a member no longer in the roster has no name to open)
+                if (name) markAsProfileLink(who, name);
+                const count = cell(
+                    `${row.idle} / ${row.seen}`,
+                    'text-align: right; font-variant-numeric: tabular-nums;'
+                );
+                count.title = `Idle in ${row.idle} of the ${row.seen} checks taken while they were in the guild`;
+                const bar = document.createElement('span');
+                bar.style.cssText =
+                    'display: inline-block; width: 36px; height: 6px; border-radius: 3px; ' +
+                    'background: rgba(255, 255, 255, 0.12); overflow: hidden;';
+                const fill = document.createElement('span');
+                const share = row.seen > 0 ? Math.min(1, row.idle / row.seen) : 0;
+                fill.style.cssText = `display: block; height: 100%; width: ${Math.round(share * 100)}%; background: #f0a830;`;
+                bar.appendChild(fill);
+                table.append(who, count, bar, cell(last, 'font-variant-numeric: tabular-nums;'));
+            }
+            return table;
+        };
+        const wrap = document.createElement('div');
+        wrap.dataset.idleWeekColumns = '';
+        wrap.dataset.foldBody = 'idleWeek';
+        wrap.style.cssText =
+            'display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; ' +
+            'column-gap: 32px; row-gap: 6px; margin-top: 4px;';
+        // A short list stays one table; two halves of two rows each would only scatter it
+        const half = members.length > 4 ? Math.ceil(members.length / 2) : members.length;
+        wrap.appendChild(buildTable(members.slice(0, half)));
+        if (half < members.length) wrap.appendChild(buildTable(members.slice(half)));
+        host.appendChild(wrap);
+        this._applyFolds(host);
     }
 
     _refreshOverviewIfVisible() {

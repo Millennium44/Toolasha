@@ -10,6 +10,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 On the test server's Dragon Planet, the simulated breath now grows with any damage-taken debuff on its target, such as the Elder Dragon's Maim, as the game's breaths were measured to do.
 
+### Guild idle week as a table
+
+The guild Overview's "This week" idle list is now a table in two columns side by side: member, idle count with a bar, and last idle time, instead of a centered sentence per member, so far more fits before it scrolls.
+
+### Fold the guild Overview blocks
+
+Toolasha's guild Overview blocks (XP/h figures, Archives, Idle members, This week and the weekly chart) now fold away with a click on their header, showing just the headline figure, and stay folded on this device.
+
 ### Dragonbreath mana in the Combat Sim
 
 On the test server's Dragon Planet rules, a dragon now pays Dragonbreath's 100 mana when the breath lands, so a stunned or silenced breath costs it nothing, as measured in game.
