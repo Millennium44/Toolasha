@@ -10,6 +10,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A session deleted in one tab while another tab was pulling from sync could come back once. The pull now keeps a delete made while it runs unless it is also bringing that session's list down from sync, and a session you restore is still never deleted again.
 
+### Dungeon ROI board fills in after Sim All Dungeons
+
+An open ROI board now redraws as soon as a Sim All Dungeons pass finishes, instead of showing dashes until it was collapsed and reopened.
+
+### Trade history and queue lengths come back when switched on
+
+Turning Trade History or the queue length display back on with an order book open now draws it straight away, instead of waiting for the order book to be refreshed.
+
 ### Faster labyrinth tile sims
 
 Labyrinth room sims now run several at once, remember rooms that came out at 0% instead of re-simming them on every pass, and Path reuses the results it already has, so the badges and the route arrive much sooner. The numbers shown are unchanged.
