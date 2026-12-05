@@ -1,0 +1,113 @@
+/**
+ * Talisman orb-cost worker
+ *
+ * Runs the orb-cost solves (`solveSteps`) off the page's thread, so building a Budget set no longer slices them
+ * between the game's own work. Bundled into a string by rollup's worker plugin (`?worker`) and started from a Blob
+ * by talisman-orb-worker.js.
+ *
+ * The solutions stay here: they hold closures and a state index that would cost the page a long clone to receive.
+ * Each request is priced here through the same `costFromSolution` the in-page path uses, and only that small answer
+ * goes back.
+ *
+ * Messages in:
+ * - `{type: 'init', tables: {info, modifierDetailMap, weights}}`: the game's talisman tables; clears the cache
+ * - `{type: 'cost', id, op, typeHrid, n, targets, talisman}`: one request, answered in order
+ * - `{type: 'cancel', id}`: stop that request (queued or solving)
+ *
+ * Messages out: `{id, result}`, `{id, result: null, unsolvable: true}`, `{id, cancelled: true}` or `{id, error}`.
+ */
+
+import { solveShape, renamed, costFromSolution } from './talisman-orb-costs.js';
+import { buildProblem, solveSteps } from './talisman-reroll-solver.js';
+
+/** How long a solve runs before the worker reads its messages (a cancel) */
+const SLICE_MS = 50;
+
+/**
+ * Let the worker read its message queue.
+ * @returns {Promise<void>}
+ */
+function macrotaskYield() {
+    if (typeof MessageChannel === 'undefined') return new Promise((resolve) => setTimeout(resolve, 0));
+    return new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+            channel.port1.close();
+            resolve();
+        };
+        channel.port2.postMessage(null);
+    });
+}
+
+/**
+ * The worker's message handler, apart from the worker global so a test can drive it.
+ * @param {Function} post - Sends one reply
+ * @param {Object} [options]
+ * @param {Function} [options.now]
+ * @param {Function} [options.yieldNow]
+ * @returns {Function} Takes one message's data
+ */
+export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow = macrotaskYield } = {}) {
+    let tables = null;
+    /** Solutions by `typeHrid|shape`; null for a shape with nothing to solve */
+    const cache = new Map();
+    const cancelled = new Set();
+    let queue = Promise.resolve();
+
+    const serve = async (message) => {
+        const { id, op, typeHrid, n, targets, talisman } = message;
+        if (cancelled.delete(id)) return post({ id, cancelled: true });
+        if (!tables) return post({ id, error: 'The orb worker has no talisman tables.' });
+        const { key, sorted } = solveShape(n, targets, tables.modifierDetailMap);
+        const fullKey = `${typeHrid}|${key}`;
+        if (!cache.has(fullKey)) {
+            const built = buildProblem({
+                talismanTypeHrid: typeHrid,
+                lineCount: n,
+                targets: sorted,
+                info: tables.info,
+                modifierDetailMap: tables.modifierDetailMap,
+                weights: tables.weights,
+            });
+            if (built.status !== 'ok') {
+                cache.set(fullKey, null);
+            } else {
+                const runner = solveSteps(built.problem);
+                let step = runner.next();
+                let sliceStart = now();
+                while (!step.done) {
+                    if (now() - sliceStart > SLICE_MS) {
+                        await yieldNow();
+                        if (cancelled.delete(id)) return post({ id, cancelled: true });
+                        sliceStart = now();
+                    }
+                    step = runner.next();
+                }
+                cache.set(fullKey, step.value);
+            }
+        }
+        cancelled.delete(id);
+        const solution = cache.get(fullKey);
+        if (!solution) return post({ id, result: null, unsolvable: true });
+        return post({ id, result: costFromSolution(op, renamed(solution, sorted), { talisman, targets }) });
+    };
+
+    return (message) => {
+        if (message?.type === 'init') {
+            tables = message.tables || null;
+            cache.clear();
+        } else if (message?.type === 'cancel') {
+            cancelled.add(message.id);
+        } else if (message?.type === 'cost') {
+            queue = queue
+                .then(() => serve(message))
+                .catch((error) => post({ id: message.id, error: String(error?.message || error) }));
+        }
+    };
+}
+
+// In a worker (no window): answer the page
+if (typeof window === 'undefined' && typeof self !== 'undefined' && typeof self.postMessage === 'function') {
+    const handle = createOrbWorkerHandler((reply) => self.postMessage(reply));
+    self.onmessage = (event) => handle(event.data);
+}
