@@ -2531,6 +2531,22 @@ describe('Stop or failure after the roster changed, and a slot replaced under a 
         expect(ui._upgradeResultsData).toBeNull();
     });
 
+    test('the held slot replaced during a stopped run: back on the owner roster the saved record shows again', async () => {
+        // The first run is the owner's, so it is also what is saved
+        await run(1, 'Partner gear');
+        mocks.onRun = () => {
+            ui._upgradeAborted = true;
+            mocks.editorOptions.onPlayerReplaced('player2', false);
+        };
+        await run(0, null);
+        expect(rows().textContent).toBe('');
+        mocks.onRun = null;
+        mocks.editorOptions.onRosterReloaded();
+        await settle();
+        expect(rows().textContent).toContain('Showing results remembered');
+        expect(rows().textContent).toContain('Partner gear');
+    });
+
     test('a different slot replaced during a stopped run: the held table still comes back', async () => {
         await run(0, 'My gear');
         mocks.onRun = () => {

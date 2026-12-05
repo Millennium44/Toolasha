@@ -17760,6 +17760,9 @@ class CombatSimUI {
             // player: it must not come back over the new build
             else if (this._runPrevView?.hrids?.has(hrid)) {
                 this._runPrevView.data = null;
+                // As a roster replacement does: back on the owner's roster the saved record is shown again only
+                // when what was dropped came from a run that drew a table (see `_dropStrangersUpgradeResults`)
+                this._tableDroppedByRoster = Boolean(this._upgradeRunStarted);
                 this._clearUpgradeResultsView();
             }
             return;
