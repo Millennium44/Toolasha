@@ -1260,7 +1260,9 @@ class SettingsStorage {
      * older install may never have written it to. While a character switch empties the loaded settings, or for
      * a new character with no map yet, the reader then falls back to the schema default, the new players' value.
      * So an existing player's value (this character's stored one, else the previous default) is written there
-     * too, once, as a pin, when the device-wide map lacks it. A stored device-wide value is never touched.
+     * too, once, as a pin, when the device-wide map lacks it and the value differs from the schema default (the
+     * value that fallback already gives needs no write). Only that id is written; a stored device-wide value is
+     * never touched.
      * @param {Object} characterMap - This character's stored map, pins applied
      * @param {Object|null} sharedMap - The device-wide map as this load read it (readable), or null for none
      * @returns {Promise<Object|null>} The device-wide map to overlay: with the pins when they were written
@@ -1273,13 +1275,16 @@ class SettingsStorage {
         try {
             const stored = sharedMap ?? {};
             const next = { ...stored };
+            const defaults = this.buildDefaults();
             for (const entry of pinned) {
                 if (stored[entry.id]) continue;
                 const own = characterMap?.[entry.id];
-                next[entry.id] =
+                const value =
                     own && typeof own === 'object'
                         ? { ...own }
                         : { id: entry.id, type: 'checkbox', isTrue: entry.previous };
+                if (valueOf(value) === valueOf(defaults[entry.id])) continue;
+                next[entry.id] = value;
             }
             if (Object.keys(next).length === Object.keys(stored).length) return sharedMap;
             const written = await this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {

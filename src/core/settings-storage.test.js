@@ -1370,14 +1370,21 @@ describe('flipped checkbox defaults reach new players only', () => {
             expect(entry.isTrue).toBe(false);
         });
 
-        test('a player whose map holds it carries that value there; a stored device-wide value is untouched', async () => {
+        test('a value equal to the default is not written there: the fallback already gives it', async () => {
             stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', true) });
             await settingsStorage.loadSettings();
-            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(true);
+            expect(stored.get(SHARED)?.sync_splitGist).toBeUndefined();
+        });
 
+        test('a player whose map holds off carries it there; a stored device-wide value is untouched', async () => {
             stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', false) });
             await settingsStorage.loadSettings();
-            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(true);
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(false);
+
+            stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', true) });
+            stored.set(SHARED, { sync_splitGist: box('sync_splitGist', false) });
+            await settingsStorage.loadSettings();
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(false);
         });
     });
 
