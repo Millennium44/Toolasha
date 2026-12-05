@@ -469,3 +469,117 @@ describe('a part repair another device finds between its base and its write', ()
         expect(bWritten.intervening).toEqual(['v0004']);
     });
 });
+
+/**
+ * The race above, then A's next pull. A's bookkeeping is what its push records from its write (the push's
+ * `extra`): its last pushed version is the repair, and the commit that carried its manifest is recorded with it.
+ * @param {Object} [options] - `foreignBase`: commit a copy of B's write based on that version instead, as a device
+ *   that never saw A's push would have written it
+ * @returns {Promise<{aWritten: Object}>} A's write
+ */
+async function raceThenPrepareA({ foreignBase = null } = {}) {
+    const { serverKind } = await import('./sync-server.js');
+    // B's data differs from A's (a payload's fingerprint leaves its stamp out), so nothing settles as in step
+    const bText = payloadText('b').replace('"index":0}', '"index":0,"editedOnB":true}');
+    const { aWritten } = await quietRepairRace({
+        server: serverKind(),
+        startB: () =>
+            writeSyncGist(
+                'tok',
+                GIST,
+                manifestFor(bText, { server: serverKind() }),
+                createSplitSource(bText),
+                0,
+                null,
+                {
+                    unattended: true,
+                }
+            ),
+    });
+    if (foreignBase) {
+        const manifest = JSON.parse(gist.files.get(MANIFEST_FILE).content);
+        await commit({ [MANIFEST_FILE]: { content: JSON.stringify({ ...manifest, basedOn: foreignBase }, null, 2) } });
+    }
+    const mine = payloadText('mine');
+    device.settings = { sync_enabled: true, sync_token: 'tok', sync_splitGist: true, sync_scope: 'everything' };
+    device.localText = mine;
+    for (const [key, value] of Object.entries({
+        toolasha_sync_gistId: GIST,
+        toolasha_sync_lastSyncedAt: aWritten.manifest.exportedAt,
+        toolasha_sync_lastSyncedSeq: aWritten.syncSeq,
+        toolasha_sync_lastHash: contentHash(mine),
+        toolasha_sync_lastPushedAt: aWritten.manifest.exportedAt,
+        toolasha_sync_lastPushedVersion: aWritten.version ?? null,
+        toolasha_sync_lastPushedManifestVersion: aWritten.manifestVersion ?? null,
+    })) {
+        device.records.set(key, value);
+    }
+    return { aWritten };
+}
+
+/**
+ * A's pull, with console noise muted and any dialog it raises recorded (and declined).
+ * @param {Object} options - For `syncManager.pull`
+ * @returns {Promise<{outcome: Object, asked: Array<string>, replaced: Array<boolean>}>} The pull's outcome, the
+ *   dialogs' titles, and what its replaced-push check answered
+ */
+async function pullAsA(options) {
+    const asked = [];
+    const ask = vi.spyOn(syncManager, '_ask').mockImplementation(async (_token, question) => {
+        asked.push(question?.title);
+        return null;
+    });
+    const check = vi.spyOn(syncManager, '_pushWasReplaced');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+        const outcome = await syncManager.pull(options);
+        return { outcome, asked, replaced: check.mock.results.map((result) => result.value) };
+    } finally {
+        check.mockRestore();
+        ask.mockRestore();
+        warn.mockRestore();
+        error.mockRestore();
+    }
+}
+
+describe("the device whose part repair another device's write was based under", () => {
+    test('A records the commit that carried its manifest, proven by reading it back', async () => {
+        const { aWritten } = await raceThenPrepareA();
+        expect(aWritten.version).toBe('v0004');
+        expect(aWritten.manifestVersion).toBe('v0003');
+    });
+
+    test("A's silent pull does not read B's write as replacing its push", async () => {
+        await raceThenPrepareA();
+        const { outcome, replaced } = await pullAsA({ silent: true });
+        expect(replaced).toEqual([false]);
+        // Past the stand-down into the fast-forward apply (which this harness's storage double cannot finish)
+        expect(outcome?.reason).not.toBe('conflict');
+        expect(device.records.get('toolasha_sync_unapplied') ?? null).toBeNull();
+    });
+
+    test("A's pressed pull raises no conflict dialog", async () => {
+        await raceThenPrepareA();
+        const { asked, replaced } = await pullAsA({ silent: false });
+        expect(replaced).toEqual([false]);
+        expect(asked).not.toContain('Sync conflict');
+    });
+
+    test('a push based under A’s manifest commit is still a replacement (silent and pressed)', async () => {
+        await raceThenPrepareA({ foreignBase: 'v0002' });
+        const silent = await pullAsA({ silent: true });
+        expect(silent.replaced).toEqual([true]);
+        expect(silent.outcome?.reason).toBe('conflict');
+        const pressed = await pullAsA({ silent: false });
+        expect(pressed.replaced).toEqual([true]);
+        expect(pressed.asked).toContain('Sync conflict');
+    });
+
+    test('a push record without the manifest commit (an older build) reads as before', async () => {
+        await raceThenPrepareA();
+        device.records.delete('toolasha_sync_lastPushedManifestVersion');
+        const { replaced } = await pullAsA({ silent: true });
+        expect(replaced).toEqual([true]);
+    });
+});

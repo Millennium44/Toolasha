@@ -1004,6 +1004,25 @@ async function versionManifest(token, gistId, version) {
 }
 
 /**
+ * Whether a gist version holds exactly the manifest a write sent: read whole and equal, else no.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @param {string|null} version - The version
+ * @param {string} manifestText - The manifest as the write sent it
+ * @returns {Promise<boolean>} True only when proven
+ */
+async function holdsManifest(token, gistId, version, manifestText) {
+    if (typeof version !== 'string' || !version) return false;
+    const manifest = await versionManifest(token, gistId, version);
+    if (!manifest) return false;
+    try {
+        return JSON.stringify(manifest) === JSON.stringify(JSON.parse(manifestText));
+    } catch {
+        return false;
+    }
+}
+
+/**
  * A write's replaced versions without the part repairs that sit right on its base.
  *
  * A split write that finds parts missing after it lands sends them again in a commit of their own, the manifest
@@ -1854,6 +1873,7 @@ export async function writeSyncGist(
             let answer = updated;
             let version = history?.[0] ?? null;
             let unproven = false;
+            let manifestVersion = null;
             let repairFailed = false;
             if (splitWrite) {
                 // Every part the new manifest names must be in the gist the write left. One can be missing when
@@ -1880,7 +1900,15 @@ export async function writeSyncGist(
                     // Otherwise no ETag, so the next write lists the gist afresh
                     const onThisWrite = typeof repairHistory?.[0] === 'string' && repairHistory[1] === version;
                     ownVersion = ownVersion && onThisWrite;
-                    if (onThisWrite) version = repairHistory[0];
+                    if (onThisWrite) {
+                        // The commit under the repair carried this write's manifest only if it holds it byte for
+                        // byte (another device's commit can top the write's answer); then a device that listed
+                        // the gist there saw this write. Not proven, it is not recorded
+                        if (await holdsManifest(token, gistId, version, serialized.manifestText)) {
+                            manifestVersion = version;
+                        }
+                        version = repairHistory[0];
+                    }
                     if (!ownVersion) unproven = true;
                 }
                 if (ownVersion) rememberManifest(gistId, version, JSON.parse(serialized.manifestText));
@@ -1901,6 +1929,8 @@ export async function writeSyncGist(
                 // The version is provably this write's (see `ownVersion`). One read back by a second listing,
                 // or a response showing another write, may be another device's
                 versionFromWrite: ownVersion,
+                // Set only when a part repair moved `version` one above a commit proven to hold this write's manifest
+                ...(manifestVersion ? { manifestVersion } : {}),
                 // The manifest as it now sits in the gist (counter raised, `basedOn` added), as a read parses it
                 manifest: JSON.parse(serialized.manifestText),
                 basedOn: serialized.basedOn,

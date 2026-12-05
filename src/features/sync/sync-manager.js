@@ -213,6 +213,15 @@ const KEY_UNAPPLIED = 'toolasha_sync_unapplied';
  */
 const KEY_LAST_PUSHED_VERSION = 'toolasha_sync_lastPushedVersion';
 
+/**
+ * The commit that carried this device's last push's manifest, when a part repair landed right on it and so
+ * moved {@link KEY_LAST_PUSHED_VERSION} one above (see gist-client `repairMissingParts`); null otherwise. Recorded
+ * only when that commit was read back holding the manifest the push sent. A device that listed the gist between
+ * the two is based on it and has seen the push. Written with KEY_LAST_PUSHED_VERSION on every push; a build that
+ * does not know it ignores it, and without it the check reads as it always did.
+ */
+const KEY_LAST_PUSHED_MANIFEST_VERSION = 'toolasha_sync_lastPushedManifestVersion';
+
 /** Re-merges one push makes after finding its write replaced someone else's, before it gives up */
 const MAX_RACE_ROUNDS = 2;
 
@@ -1018,6 +1027,7 @@ class SyncManager {
             extra: {
                 [KEY_LAST_PUSHED_AT]: exportedAt,
                 [KEY_LAST_PUSHED_VERSION]: written.version ?? null,
+                [KEY_LAST_PUSHED_MANIFEST_VERSION]: written.manifestVersion ?? null,
                 // A merged upload records both what went up and what this device
                 // holds (see exchangeBaseline); a plain one, where they are the
                 // same, records the one
@@ -1828,18 +1838,27 @@ class SyncManager {
      * `basedOn` (a write from before it was recorded), or a history that still
      * lists both.
      *
+     * A push whose part repair landed right on the commit that carried its manifest counts from that commit: a
+     * write based on it saw the push (the repair holds the same manifest, so the same data).
+     *
      * @param {{manifest?: Object, history?: Array<string>|null}} remote - What a pull downloaded
      * @param {string|null} lastPushed - KEY_LAST_PUSHED_VERSION
+     * @param {string|null} [manifestCommit] - KEY_LAST_PUSHED_MANIFEST_VERSION
      * @returns {boolean} True when this device's push is not in the gist
      * @private
      */
-    _pushWasReplaced(remote, lastPushed) {
+    _pushWasReplaced(remote, lastPushed, manifestCommit = null) {
         const basedOn = remote?.manifest?.basedOn;
         const history = remote?.history;
         if (!lastPushed || !basedOn || !Array.isArray(history)) return false;
         const mine = history.indexOf(lastPushed);
         const base = history.indexOf(basedOn);
-        return mine > 0 && base > mine;
+        // Only the commit right under the recorded push, as the push recorded it: a stale value is ignored
+        const pushedAt =
+            mine > 0 && typeof manifestCommit === 'string' && manifestCommit && history[mine + 1] === manifestCommit
+                ? mine + 1
+                : mine;
+        return mine > 0 && base > pushedAt;
     }
 
     /**
@@ -2146,7 +2165,11 @@ class SyncManager {
         // fast-forward of this device, whatever the fingerprint says — and not
         // old news either: that write took the counter under this device's
         // push, so it carries the same one, and its stamp is from before it
-        const replaced = this._pushWasReplaced(remote, await readBookkeeping(KEY_LAST_PUSHED_VERSION, null));
+        const replaced = this._pushWasReplaced(
+            remote,
+            await readBookkeeping(KEY_LAST_PUSHED_VERSION, null),
+            await readBookkeeping(KEY_LAST_PUSHED_MANIFEST_VERSION, null)
+        );
 
         if (!retryHeld && !takeUnapplied && !replaced && !isNewer(remoteAt, lastSyncedAt, remoteSeq, lastSeq)) {
             // Settled: nothing in this version is news to this device. Deletes an earlier pull could not
@@ -4155,6 +4178,7 @@ function forgottenGistEntries() {
         [KEY_UNAPPLIED]: null,
         [KEY_BASELINE]: null,
         [KEY_LAST_PUSHED_VERSION]: null,
+        [KEY_LAST_PUSHED_MANIFEST_VERSION]: null,
         [KEY_MERGE_ON_TRIM]: null,
     };
 }
