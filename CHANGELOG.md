@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Faster labyrinth tile sims
+
+Labyrinth room sims now run several at once, remember rooms that came out at 0% instead of re-simming them on every pass, and Path reuses the results it already has, so the badges and the route arrive much sooner. The numbers shown are unchanged.
+
+### Labyrinth Next waits for the new path after a reveal
+
+After a beacon, a step or anything else reveals rooms, the Next step button shows "Next (pathing…)" until the re-path finishes, instead of offering the route drawn before the reveal. It never stays held: a cancelled or failed re-path brings the old plan back.
+
+### Labyrinth routes fit the supplies you hold
+
+The route planner now plans within the torches and beacons the run holds: short on torches it drops chest detours first, then reshapes the way out, and if the exit is out of reach it plans the chests you can still collect. It re-plans when your supply counts change, and among equal routes it takes the quicker one.
+
 ### Labyrinth steps queue the flag before the chests
 
 The Next step buttons now queue the floor exit as soon as it can be reached, before any chest detour. Clearing the flag room no longer takes you off the floor, so the chests can still be collected after it.
