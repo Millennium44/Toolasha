@@ -495,6 +495,64 @@ describe('computeLabyrinthPath', () => {
                 expect(sorted(exit.route)).toEqual([1, 2, 3]);
             });
         });
+        test('the room being run now is already paid for and is not charged again', () => {
+            const { tiles, cols } = grid(['S..F']);
+            // Two torches left after entering room 1: rooms 2 and the exit are what is left to pay
+            const path = computeLabyrinthPathWithin(tiles, cols, { ...held(2, 0), paid: 1 });
+            expect(sorted(path.route)).toEqual([1, 2, 3]);
+            expect(path.budget).toBeUndefined();
+            expect(path.torchBill).toBe(2);
+            // Without it the same count reads one short
+            expect(computeLabyrinthPathWithin(tiles, cols, held(2, 0)).budget.exitOutOfReach).toBe(true);
+        });
+
+        describe('a shroud the budget spends goes where it is known to be needed', () => {
+            test('the live floor 4: a shroud-free way out of the same torches beats one through a guessed room', () => {
+                // 7×7, entrance row and row 1 cols 0-4 cleared, one unrevealed (? = Shroud) room at (5,3),
+                // two chests off the way out so today's route overruns seven torches and is trimmed
+                const { tiles, cols } = grid([
+                    'ESSSS..',
+                    'SSSSS..',
+                    '.......',
+                    '.......',
+                    'T......',
+                    'T..U...',
+                    '......F',
+                ]);
+                const path = computeLabyrinthPathWithin(tiles, cols, held(7, 3));
+                expect(path.budget).toMatchObject({ reshaped: false, exitOutOfReach: false });
+                expect(path).toMatchObject({ shrouds: 0, torches: 7 });
+                expect(path.route.has(5 * 7 + 3)).toBe(false);
+            });
+
+            test('two one-shroud ways out of equal torches: the revealed unclearable room, not the guessed one', () => {
+                // Column 0 passes a known-unclearable room, column 2 an unrevealed one costed as a shroud;
+                // the shroud-free column 4 costs a torch more than the seven held
+                const { tiles, cols } = grid(['S....', '.#.#.', 'X#U#.', '.#.#.', '....F']);
+                const path = computeLabyrinthPathWithin(tiles, cols, held(7, 1));
+                expect(sorted(path.route)).toEqual([5, 10, 15, 20, 21, 22, 23, 24]);
+                expect(path).toMatchObject({ shrouds: 1, torches: 7 });
+                // With the eighth torch no shroud is spent at all
+                const eight = computeLabyrinthPathWithin(tiles, cols, held(8, 1));
+                expect(eight).toMatchObject({ shrouds: 0, torches: 8 });
+            });
+
+            test('chests only: the chest behind a revealed unclearable room before one behind a guessed one', () => {
+                const { tiles, cols } = grid(['SXT', 'U##', 'T##', '.##', '..F']);
+                const path = computeLabyrinthPathWithin(tiles, cols, held(1, 1));
+                expect(path.budget.exitOutOfReach).toBe(true);
+                expect(sorted(path.route)).toEqual([1, 2]);
+            });
+
+            test('a chest behind a guessed room is not bought with a shroud on a route that fits', () => {
+                const { tiles, cols } = grid(['S.F', 'U##', 'T##']);
+                const today = computeLabyrinthPath(tiles, cols);
+                const path = computeLabyrinthPathWithin(tiles, cols, held(2, 1));
+                expect(path.exitRoute).toEqual(today.exitRoute);
+                expect(path.shrouds).toBe(0);
+            });
+        });
+
         test('the reshaped way out is the fewest-shroud one that fits, against every simple path', () => {
             // Every 3×3 floor of clearable and unclearable rooms, start top-left and exit bottom-right,
             // under every small budget: the planner reaches the exit exactly when some simple path fits

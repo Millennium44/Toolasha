@@ -2129,6 +2129,41 @@ describe('planning against the supplies actually held', () => {
             expect(labyrinthClearRate.stepHoldActive()).toBe(false);
         });
 
+        test('a torch spent entering the next room of an exactly-fitted plan neither re-paths nor leaves a stale count', async () => {
+            // Two torches and a shroud: shroud 1, then rooms 4 and the exit (5) for the two torches
+            await drawWith(2, 1);
+            const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
+            expect(status.textContent).toContain('fitted to 2 torches left this run');
+
+            // Room 4 entered (the torch goes on entry) and still being fought
+            labyrinthClearRate.onLabyrinthUpdated({
+                labyrinth: { ...message(1, 1).labyrinth, pathData: '[{"x":1,"y":1}]' },
+            });
+
+            expect(repathPending()).toBe(false);
+            expect(status.textContent).toContain('fitted to 1 torch left this run');
+        });
+
+        test('a chests-only plan whose rooms now cost more torches than held re-paths', async () => {
+            // E . . / T U F with one torch: the exit is out of reach, the chest at 3 is the plan
+            buildGrid(3);
+            document.querySelectorAll('.LabyrinthPanel_roomCell_abc').forEach((cell, i) => i >= 6 && cell.remove());
+            settings.map.set('labyrinthPathUnknownMode', 'shroud');
+            const rooms = () => [
+                [{ isCleared: true }, { ...OPEN }, { ...OPEN }],
+                [{ roomType: '/labyrinth_room_types/treasure' }, null, null],
+            ];
+            labyrinthClearRate.roomData = rooms();
+            labyrinthClearRate.onLabyrinthUpdated(message(1, 0, rooms()));
+            await labyrinthClearRate.runPathCalculation();
+            expect(labyrinthClearRate._shroudStepPlan).toMatchObject({ route: [3], exit: null });
+
+            // The torch goes elsewhere (the chest is not the room being run): the plan cannot be finished
+            labyrinthClearRate.onLabyrinthUpdated(message(0, 0, rooms()));
+
+            expect(repathPending()).toBe(true);
+        });
+
         test('the next floor has no plan of its own yet, so its first count change does not re-path', async () => {
             await drawWith(3, 5);
 

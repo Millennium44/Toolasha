@@ -143,6 +143,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // Supply caps, only when the caller already knows today's route does not fit them (see
     // computeLabyrinthPathWithin); without them every line below behaves exactly as it always has
     const cap = options.cap || null;
+    // The room being run now, its torch already spent: under a cap it costs nothing more to finish
+    const paid = cap && Number.isInteger(options.paid) ? options.paid : -1;
     const target = tiles.findIndex((t) => t?.isExit && !t.cleared);
     const targetIdx = target >= 0 ? target : tiles.findIndex((t) => t?.isExit);
     if (targetIdx < 0) return null;
@@ -308,6 +310,12 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // same sub-torch tie-breaks the base search uses), so for every shroud count up to the cap it
     // knows the fewest torches that reach each room — the exact (shrouds, torches) frontier the
     // combined budget is checked against.
+    // Inside one shroud count the search ranks fewest torches, then fewest shrouds spent on a guessed
+    // room (unrevealed, or revealed but not judged — the ? posture) over a revealed unclearable one, then
+    // the reveal and clear-time tie-breaks. Scaled so each key outweighs everything below it in total:
+    // guessed shrouds add at most half a torch, the tie-breaks less than one guessed shroud.
+    const guessStep = 1 / (2 * (tiles.length + 1));
+    const tieScale = guessStep / 2;
     const budgetSearch = (sourceIndices, onRoute, maxShrouds) => {
         const width = maxShrouds + 1;
         const size = tiles.length * width;
@@ -365,9 +373,11 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                     if (t.needsShroud) {
                         sv = su + 1;
                         if (sv > maxShrouds) continue;
+                        // A shroud spent on a room only guessed to need one, rather than one seen to
+                        if (t.isUnknown || t.unjudged) cost = guessStep;
                     } else {
-                        cost = 1 - revealEpsilon * revealScore(v) + timeCost(v);
-                        torch = 1;
+                        torch = v === paid ? 0 : 1;
+                        cost = torch + tieScale * (timeCost(v) - revealEpsilon * revealScore(v));
                     }
                 }
                 const next = v * width + sv;
@@ -446,7 +456,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const baseTorches = torchesOf(routeSet);
 
     // Torches a route spends: the rooms it enters, so not the ones it shrouds
-    const entriesOf = (set) => torchesOf(set) - shroudsOf(set);
+    const paidIn = (set) => (paid >= 0 && set.has(paid) && !tiles[paid]?.needsShroud && !tiles[paid]?.cleared ? 1 : 0);
+    const entriesOf = (set) => torchesOf(set) - shroudsOf(set) - paidIn(set);
 
     // Under a torch cap the way out itself may not fit. Then the way out becomes the one with the
     // fewest shrouds (within the shroud cap) whose torches fit — a shroud spent on a room the plan
@@ -493,7 +504,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
             for (const idx of routeSet) {
                 if (tiles[idx].cleared || tiles[idx].isEntrance) continue;
                 if (tiles[idx].needsShroud) shrouds++;
-                else torches++;
+                else if (idx !== paid) torches++;
             }
             const chestBranch = new Set([...routeSet].filter((idx) => !tiles[idx].isTreasure));
             return {
@@ -623,7 +634,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         if (!t || t.cleared || t.isEntrance) continue;
         rooms++;
         if (t.needsShroud) shrouds++;
-        else torches++;
+        else if (idx !== paid) torches++;
     }
 
     // Rooms the plan enters only to reach a chest — on the route but not on the
@@ -655,10 +666,12 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
  *
  * @param {Array<Object|null>} tiles - Flat grid, as `computeLabyrinthPath` takes
  * @param {number} cols - Grid width
- * @param {{torch: number|null, shroud: number|null, known: boolean}|null} supplies - The counts held; a
- *   null count (a kind the reading did not see) is not capped
+ * @param {{torch: number|null, shroud: number|null, known: boolean, paid?: number}|null} supplies - The
+ *   counts held; a null count (a kind the reading did not see) is not capped. `paid` is the room being
+ *   run now, whose torch is already spent: it is not charged again.
  * @returns {Object|null} `computeLabyrinthPath`'s shape; a re-planned route adds `budget`:
- *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort }
+ *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort }. `torchBill`, when
+ *   set, is the torches still to spend (`torches` less the paid room).
  */
 export function computeLabyrinthPathWithin(tiles, cols, supplies) {
     const path = computeLabyrinthPath(tiles, cols);
@@ -671,10 +684,18 @@ export function computeLabyrinthPathWithin(tiles, cols, supplies) {
     const shrouds = limitOf(supplies.shroud);
     const torches = limitOf(supplies.torch);
     if (shrouds !== null && path.shrouds > shrouds) return { ...path, budget: { limited: false, shroudsShort: true } };
-    if (torches === null || path.torches <= torches) return path;
+    const paid = Number.isInteger(supplies.paid) ? supplies.paid : -1;
+    const room = tiles[paid];
+    const paidOn = paid >= 0 && path.route.has(paid) && room && !room.needsShroud && !room.cleared ? 1 : 0;
+    const today = paidOn ? { ...path, torchBill: path.torches - paidOn } : path;
+    if (torches === null || path.torches - paidOn <= torches) return today;
     // No shroud cap: as many as the floor has rooms, which no route can exceed
-    const capped = computeLabyrinthPath(tiles, cols, { cap: { torches, shrouds: shrouds ?? tiles.length } });
-    if (!capped) return path;
+    const capped = computeLabyrinthPath(tiles, cols, {
+        cap: { torches, shrouds: shrouds ?? tiles.length },
+        paid,
+    });
+    if (!capped) return today;
+    capped.torchBill = capped.torches;
     capped.budget.droppedChests = Math.max(0, path.chests.size - capped.chests.size);
     capped.budget.shroudsShort = false;
     return capped;

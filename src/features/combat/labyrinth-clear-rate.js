@@ -6051,7 +6051,8 @@ class LabyrinthClearRate {
             // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
             // instead. The route is planned within what is held (unchanged when that is enough or unknown).
             const supplies = this.getSupplyCounts();
-            const held = this.planningSupplies(supplies);
+            // The room being run now has had its torch spent on entry: the plan does not charge it again
+            const held = { ...this.planningSupplies(supplies), paid: this.paidRoomIndex(cols) };
             const path = computeLabyrinthPathWithin(tiles, cols, held);
             if (!path) {
                 this.setTileStatus(
@@ -6062,7 +6063,8 @@ class LabyrinthClearRate {
                 return;
             }
             const word = remainingWord(supplies.runActive);
-            const heldTorches = `${supplies.torch} torch${supplies.torch === 1 ? '' : 'es'} ${word}`;
+            // Worded from a count passed in, so the line can be redrawn as the torches held change
+            const torchesHeld = (n) => `${n} torch${n === 1 ? '' : 'es'} ${word}`;
             // The way out the torches held cannot reach, said once for both outcomes below
             const outOfReach = path.budget?.exitOutOfReach
                 ? Number.isFinite(path.budget.exitTorches)
@@ -6075,7 +6077,13 @@ class LabyrinthClearRate {
                 const unsimmedText = unsimmed
                     ? ` · ${unsimmed} fight${unsimmed === 1 ? '' : 's'} could not be simmed — press Path again`
                     : '';
-                this.setTileStatus(`No route to the exit with ${heldTorches} — ${outOfReach}${unsimmedText}`, true);
+                this.showPathStatus(
+                    (n) => ({
+                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unsimmedText}`,
+                        warn: true,
+                    }),
+                    supplies.torch
+                );
                 return;
             }
 
@@ -6166,8 +6174,9 @@ class LabyrinthClearRate {
             const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
             const unknownText = unknownCount ? ` · ${plural(unknownCount, 'unrevealed room')}` : '';
 
-            // The route's length is `rooms`, its torch bill `torches`
-            const torches = describeSupplyNeed(path.torches, supplies.torch, 'room', supplies.known);
+            // The route's length is `rooms`, its torch bill `torches` (less the room being run, already paid)
+            const bill = path.torchBill ?? path.torches;
+            const torchesOver = (n) => describeSupplyNeed(bill, n, 'room', supplies.known).over;
             const shrouds = describeSupplyNeed(
                 path.shrouds,
                 supplies.shroud,
@@ -6195,16 +6204,14 @@ class LabyrinthClearRate {
                     shroudNote = buyNote ? ` · ${buyNote}` : '';
                 }
             }
-            const torchNote = torches.over ? ` · only ${supplies.torch} torches for ${path.torches} entries` : '';
+            const torchNote = (n) => (torchesOver(n) ? ` · only ${n} torches for ${bill} entries` : '');
             // A route planned down to the torches held says what it gave up for them
             const budget = path.budget;
-            let budgetNote = '';
-            if (budget?.limited) {
-                const given = [];
-                if (budget.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
-                if (budget.reshaped) given.push('way out reshaped');
-                budgetNote = ` · fitted to ${heldTorches}${given.length ? `: ${given.join(', ')}` : ''}`;
-            }
+            const given = [];
+            if (budget?.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
+            if (budget?.reshaped) given.push('way out reshaped');
+            const budgetNote = (n) =>
+                budget?.limited ? ` · fitted to ${torchesHeld(n)}${given.length ? `: ${given.join(', ')}` : ''}` : '';
 
             // Rooms walked through cost nothing and are nothing to do, so they
             // are counted beside the plan's own rooms rather than inside them
@@ -6218,23 +6225,35 @@ class LabyrinthClearRate {
                 : '';
 
             // What the plan was drawn against, so a later count change re-paths only when it matters
-            this.markPlanSupplies(held, !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torches.over);
+            this.markPlanSupplies(
+                held,
+                !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torchesOver(supplies.torch)
+            );
 
             if (budget?.exitOutOfReach) {
                 // The route drawn opens the chests the supplies held still reach; the exit is not on it
-                this.setTileStatus(
-                    `Exit out of reach this run (${heldTorches}, ${outOfReach}) · ` +
-                        `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}${walkedNote}` +
-                        unsimmedNote,
-                    true
+                this.showPathStatus(
+                    (n) => ({
+                        text:
+                            `Exit out of reach this run (${torchesHeld(n)}, ${outOfReach}) · ` +
+                            `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}` +
+                            `${walkedNote}${unsimmedNote}`,
+                        warn: true,
+                    }),
+                    supplies.torch
                 );
                 return;
             }
 
-            this.setTileStatus(
-                `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
-                    `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote}${budgetNote}${unsimmedNote}`,
-                shrouds.over || torches.over || unsimmed > 0 || !!budget?.limited
+            this.showPathStatus(
+                (n) => ({
+                    text:
+                        `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
+                        `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote(n)}` +
+                        `${budgetNote(n)}${unsimmedNote}`,
+                    warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,
+                }),
+                supplies.torch
             );
         } catch (error) {
             console.error('[LabyrinthClearRate] Path calculation failed:', error);
@@ -6309,6 +6328,7 @@ class LabyrinthClearRate {
         this._shroudStepPlan = null;
         // The supplies a plan was drawn against go with it: a supply change re-paths only a plan on screen
         this._planSupplyMark = null;
+        this._pathStatus = null;
         this.refreshStepButtons();
         document.querySelectorAll(`.${PATH_OVERLAY_CLASS}`).forEach((el) => el.remove());
     }
@@ -7156,10 +7176,13 @@ class LabyrinthClearRate {
         }
         const flat = this.roomData.flat();
         const shrouded = new Set(plan.targets.map((t) => t.idx));
+        // The room being run now was paid for on entry: a torch spent there is not a torch short
+        const paid = this.paidRoomIndex(plan.cols);
         let torch = 0;
         let shroud = 0;
         for (const idx of plan.route) {
             if (idx === LABYRINTH_ENTRANCE || flat[idx]?.isCleared) continue;
+            if (idx === paid && !shrouded.has(idx)) continue;
             if (shrouded.has(idx)) shroud++;
             else torch++;
         }
@@ -7167,6 +7190,45 @@ class LabyrinthClearRate {
             torch: supplies.torch === null ? null : supplies.torch - torch,
             shroud: supplies.shroud === null ? null : supplies.shroud - shroud,
         };
+    }
+
+    /**
+     * The room being run now, while it is still uncleared: its torch was spent on entry, so neither the
+     * plan nor the supply check charges it again. -1 when no room is being run.
+     * @param {number} cols - Grid width
+     * @returns {number}
+     */
+    paidRoomIndex(cols) {
+        const idx = this.currentRoomIndex(cols);
+        if (idx <= LABYRINTH_ENTRANCE) return -1;
+        return this.roomData?.flat()[idx]?.isCleared ? -1 : idx;
+    }
+
+    /**
+     * Show the Path's status line, worded for a torch count, and keep how to word it again: the count
+     * changes as rooms are entered, and a line still on screen is redrawn with the count held now.
+     * @param {Function} render - (torches held) => { text, warn }
+     * @param {number} torches - The count held now
+     */
+    showPathStatus(render, torches) {
+        const { text, warn } = render(torches);
+        this.setTileStatus(text, warn);
+        this._pathStatus = {
+            render,
+            text,
+            floor: this.currentFloor,
+            characterId: dataManager.getCurrentCharacterId() ?? null,
+        };
+    }
+
+    /** Redraw the Path's status line with the torches held now, when it is still the line on screen */
+    refreshPathStatus(torches) {
+        const shown = this._pathStatus;
+        if (!shown || shown.floor !== this.currentFloor) return;
+        if (shown.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return;
+        const status = document.querySelector(`.${TILE_CONTROLS_CLASS}-status`);
+        if (status?.textContent !== shown.text) return;
+        this.showPathStatus(shown.render, torches);
     }
 
     /**
@@ -7225,8 +7287,11 @@ class LabyrinthClearRate {
         if (!last || last.key !== now.key || last.sig === now.sig) return;
         if (now.beacon !== last.beacon && this.beaconChangeMatters(supplies)) this.rerunBeaconPlanIfShown();
         const mark = this._planSupplyMark;
-        if (!mark || mark.floor !== this.currentFloor || mark.characterId !== characterId) return;
-        if (this.supplyChangeMatters(mark, supplies)) this.scheduleAutoPath('supply');
+        if (mark && mark.floor === this.currentFloor && mark.characterId === characterId) {
+            if (this.supplyChangeMatters(mark, supplies)) this.scheduleAutoPath('supply');
+        }
+        // No re-path coming: the plan stands, and its line says how many torches are held now
+        if (!this.repathPending() && supplies.torch !== null) this.refreshPathStatus(supplies.torch);
     }
 
     /**
