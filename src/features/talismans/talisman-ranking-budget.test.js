@@ -10,6 +10,17 @@ const mocks = vi.hoisted(() => ({
     overrides: {},
     owned: [],
     calculatorCalls: 0,
+    /** Every orb worker the view asked for, in order */
+    remotes: [],
+}));
+
+// The view hands each solver an orb worker; under test none can run, so a stand-in records the hand-off
+vi.mock('../../utils/talisman-orb-worker.js', () => ({
+    createOrbCostWorker: () => {
+        const remote = { init: vi.fn(), request: vi.fn(), dispose: vi.fn(), onReset: null };
+        mocks.remotes.push(remote);
+        return remote;
+    },
 }));
 
 function gameData() {
@@ -151,6 +162,24 @@ beforeEach(() => {
 afterEach(() => {
     section?.detach();
     document.body.innerHTML = '';
+});
+
+describe('the orb worker', () => {
+    test('a ranking solves in a worker, let go by the next ranking and by detach', async () => {
+        pick('set-mode', 'budget');
+        await section._onRun();
+        const first = section._orbs.remote;
+        expect(first).toBe(mocks.remotes.at(-1));
+        expect(first.init).toHaveBeenCalledWith(
+            expect.objectContaining({ info: TALISMAN_INFO, modifierDetailMap: FULL_MODIFIER_DETAILS })
+        );
+        await section._onRun();
+        expect(first.dispose).toHaveBeenCalledTimes(1);
+        const second = section._orbs.remote;
+        expect(second).not.toBe(first);
+        section.detach();
+        expect(second.dispose).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('parsing the budget', () => {

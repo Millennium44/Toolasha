@@ -84,6 +84,21 @@ const REQUESTS = [
     ['owned', [{ hrid: H('critical_damage'), minGrade: 3 }], JUNK],
     ['owned', [{ hrid: H('armor'), minGrade: 3 }], talismanRow(2, [line('armor', 4)])],
     ['owned', [{ hrid: H('critical_damage'), minGrade: 3 }], talismanRow(3, [line('armor', 2), line('smite', 1)])],
+    // A locked line, and a pending roll the advice weighs against the current lines (both cross to the worker)
+    [
+        'owned',
+        [{ hrid: H('critical_damage'), minGrade: 3 }],
+        talismanRow(4, [line('critical_damage', 2), line('armor', 1), line('tenacity', 1), line('hp_regen', 1)], {
+            lockedModifierHrid: H('critical_damage'),
+        }),
+    ],
+    [
+        'owned',
+        [{ hrid: H('critical_damage'), minGrade: 3 }],
+        talismanRow(5, [line('critical_damage', 2), line('armor', 1), line('tenacity', 1), line('hp_regen', 1)], {
+            pendingModifiers: [line('critical_damage', 1), line('armor', 2), line('tenacity', 1), line('hp_regen', 1)],
+        }),
+    ],
     ['fresh', FOUR_AT_G3],
     ['owned', FOUR_AT_G3, JUNK],
 ];
@@ -114,6 +129,9 @@ describe('orb costs solved in the worker', () => {
         expect(remote.requests.length).toBe(REQUESTS.length);
         expect(expected.some((cost) => cost?.upperBound)).toBe(true);
         expect(expected.some((cost) => cost?.status === 'met')).toBe(true);
+        // The locked-line and pending-roll talismans were really priced (not two nulls agreeing)
+        expect(expected[8]).not.toBeNull();
+        expect(expected[9]?.status).toMatch(/accept|discard/);
         // The four-line target is solved twice (page, then worker): about 3 s alone, more beside other suites
     }, 30_000);
 
@@ -231,6 +249,18 @@ describe('the worker manager', () => {
         vi.advanceTimersByTime(2_000);
         expect(worker.terminated).toBe(true);
         expect(remote.onReset).toHaveBeenCalledTimes(1);
+    });
+
+    test('by default the worker and its solutions stay while the solver lives (a long sim between costs)', async () => {
+        vi.useFakeTimers();
+        const remote = createOrbCostWorker({ script: '//', WorkerClass: FakeWorker });
+        remote.onReset = vi.fn();
+        const pending = remote.request({ op: 'fresh' }, () => false);
+        FakeWorker.made[0].reply({ id: 1, result: { value: 3 } });
+        await pending;
+        vi.advanceTimersByTime(60 * 60_000);
+        expect(FakeWorker.made[0].terminated).toBe(false);
+        expect(remote.onReset).not.toHaveBeenCalled();
     });
 
     test('Stop while a solve runs: the request settles cancelled and the worker is told', async () => {

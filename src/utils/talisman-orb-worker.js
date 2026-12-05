@@ -3,8 +3,10 @@
  *
  * `createOrbCostWorker()` returns the `remote` an `OrbCostSolver` solves in, or null where a worker cannot run (no
  * Worker, no Blob URLs, no bundled script: the solver then solves in the page, sliced, as before). The worker starts on
- * the first request, keeps its solutions while requests keep coming, and is let go after a minute idle or on
- * `dispose()`; either way the solver is told (`onReset`) so it forgets the shapes the worker held.
+ * the first request and keeps its solutions for as long as the solver lives, as the in-page cache did: a run that
+ * simulates for minutes between two orb costs must not find its solves gone (they would solve again and count again
+ * toward the solve limit). It is let go on `dispose()` (the ranking view's next ranking or detach), or on a failure,
+ * when the solver is told (`onReset`) so it forgets the shapes the worker held. `idleMs` reaps it earlier (tests).
  *
  * A request settles with the worker's reply: `{result}`, `{result: null, unsolvable: true}`, `{cancelled: true}`
  * (the stop test turned true while it ran, or the remote was disposed) or `{error}` (the worker could not start or
@@ -13,9 +15,6 @@
 
 // The ?worker suffix is handled by rollup's workerBundlePlugin at build time
 import WORKER_SCRIPT from './talisman-orb-worker-entry.js?worker';
-
-/** How long an unused worker (and the solutions it holds) is kept */
-const IDLE_MS = 60 * 1000;
 
 /** How often a running request reads its stop test */
 const POLL_MS = 50;
@@ -42,14 +41,14 @@ function workerSupported(script, WorkerClass) {
  * @param {Object} [options] - For tests
  * @param {string} [options.script]
  * @param {Function} [options.WorkerClass]
- * @param {number} [options.idleMs]
+ * @param {number|null} [options.idleMs] - Let an unused worker go after this long; null (the default) keeps it
  * @param {number} [options.pollMs]
  * @returns {{init: Function, request: Function, dispose: Function, onReset: Function|null}|null}
  */
 export function createOrbCostWorker({
     script = WORKER_SCRIPT,
     WorkerClass = globalThis.Worker,
-    idleMs = IDLE_MS,
+    idleMs = null,
     pollMs = POLL_MS,
 } = {}) {
     if (!workerSupported(script, WorkerClass)) return null;
@@ -93,7 +92,7 @@ export function createOrbCostWorker({
     function armIdle() {
         clearTimeout(idleTimer);
         idleTimer = null;
-        if (!worker || pending.size > 0) return;
+        if (!(idleMs > 0) || !worker || pending.size > 0) return;
         idleTimer = setTimeout(() => {
             if (!worker || pending.size > 0) return;
             stopWorker();

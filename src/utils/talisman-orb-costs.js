@@ -324,8 +324,9 @@ export class OrbCostSolver {
                           }
                         : null,
                 },
-                // A shape already solved is answered as the in-page cache answers it: whatever the stop test says
-                solving ? () => this.stopped() : () => false
+                // Read for a shape already solved too: Stop must end a request whose worker has gone quiet (every
+                // caller reads `stopped()` after each cost, so an answer lost to Stop changes nothing it shows)
+                () => this.stopped()
             );
             if (reply && !reply.error) {
                 if (reply.cancelled) return null;
