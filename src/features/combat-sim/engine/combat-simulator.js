@@ -1209,7 +1209,7 @@ class CombatSimulator {
                     startTime: '0001-01-01T00:00:00Z',
                     duration: curseExpireTime,
                 };
-                target.addBuff(curseBuff, this.simulationTime);
+                target.addBuff(curseBuff, this.simulationTime, source);
                 this.eventQueue.addEvent(curseExpirationEvent);
             }
 
@@ -1238,7 +1238,7 @@ class CombatSimulator {
                     startTime: '0001-01-01T00:00:00Z',
                     duration: weakenExpireTime,
                 };
-                source.addBuff(weakenBuff, this.simulationTime);
+                source.addBuff(weakenBuff, this.simulationTime, target);
                 this.eventQueue.addEvent(weakenExpirationEvent);
             }
 
@@ -1919,8 +1919,8 @@ class CombatSimulator {
                     startTime: '0001-01-01T00:00:00Z',
                     duration: ENRAGE_TICK_INTERVAL,
                 };
-                enemy.addBuff(enrageDamageBuff, this.simulationTime);
-                enemy.addBuff(enrageAccuracyBuff, this.simulationTime);
+                enemy.addBuff(enrageDamageBuff, this.simulationTime, enemy);
+                enemy.addBuff(enrageAccuracyBuff, this.simulationTime, enemy);
 
                 this.simResult.maxEnrageStack = Math.max(this.simResult.maxEnrageStack, nowStack);
             });
@@ -2045,7 +2045,7 @@ class CombatSimulator {
                 currentBuff.flatBoost *= 1 + source.combatDetails.combatStats.drinkConcentration;
                 currentBuff.duration = currentBuff.duration / (1 + source.combatDetails.combatStats.drinkConcentration);
             }
-            source.addBuff(currentBuff, this.simulationTime);
+            source.addBuff(currentBuff, this.simulationTime, source);
             const checkBuffExpirationEvent = new CheckBuffExpirationEvent(
                 this.simulationTime + currentBuff.duration,
                 source
@@ -2297,7 +2297,7 @@ class CombatSimulator {
                 for (const definition of abilityEffect.buffs) {
                     const buff = perDamageBuff(definition, castDamage);
                     if (!buff) continue;
-                    target.addBuff(this.scaledBuff(source, ability, buff), this.simulationTime);
+                    target.addBuff(this.scaledBuff(source, ability, buff), this.simulationTime, source);
                     const checkBuffExpirationEvent = new CheckBuffExpirationEvent(
                         this.simulationTime + buff.duration,
                         target
@@ -2316,7 +2316,7 @@ class CombatSimulator {
         for (const definition of abilityEffect.buffs) {
             const buff = perDamageBuff(definition, castDamage);
             if (!buff) continue;
-            source.addBuff(this.scaledBuff(source, ability, buff), this.simulationTime);
+            source.addBuff(this.scaledBuff(source, ability, buff), this.simulationTime, source);
             const checkBuffExpirationEvent = new CheckBuffExpirationEvent(this.simulationTime + buff.duration, source);
             this.eventQueue.addEvent(checkBuffExpirationEvent);
         }
@@ -2451,7 +2451,7 @@ class CombatSimulator {
 
                 if (attackResult.didHit && abilityEffect.buffs) {
                     for (const buff of abilityEffect.buffs) {
-                        target.addBuff(buff, this.simulationTime);
+                        target.addBuff(buff, this.simulationTime, source);
                         const checkBuffExpirationEvent = new CheckBuffExpirationEvent(
                             this.simulationTime + buff.duration,
                             target
@@ -2553,7 +2553,7 @@ class CombatSimulator {
                         startTime: '0001-01-01T00:00:00Z',
                         duration: curseExpireTime,
                     };
-                    target.addBuff(curseBuff, this.simulationTime);
+                    target.addBuff(curseBuff, this.simulationTime, source);
                     this.eventQueue.addEvent(curseExpirationEvent);
                 }
 
@@ -2578,7 +2578,7 @@ class CombatSimulator {
                         startTime: '0001-01-01T00:00:00Z',
                         duration: weakenExpireTime,
                     };
-                    source.addBuff(weakenBuff, this.simulationTime);
+                    source.addBuff(weakenBuff, this.simulationTime, target);
                     this.eventQueue.addEvent(weakenExpirationEvent);
                 }
 
@@ -2705,7 +2705,8 @@ class CombatSimulator {
      * every elemental resistance cut by min(cap, buff ratio x the holder's Overall Resistance / 100) for 6 s. The
      * ratio is the data's 0.04 + 0.0004 per level, the cap its ratioBoostCap (0.5). Measured at the cap only.
      * Applied after the attack resolves, on a miss as well as a hit ("when attacked"); neither choice is measured.
-     * The strongest current expose on an attacker wins, as for any buff.
+     * Each holder keeps one expose on an attacker: a new one (weaker after the holder's OR dropped) replaces its own
+     * previous one at once, while exposes from different holders coexist and the strongest applies (see addBuff).
      *
      * @private
      * @param {Object} attacker - The unit that attacked
@@ -2730,7 +2731,8 @@ class CombatSimulator {
                     flatBoostLevelBonus: 0,
                     duration: EXPOSE_DURATION,
                 },
-                this.simulationTime
+                this.simulationTime,
+                holder
             );
             this.eventQueue.addEvent(new CheckBuffExpirationEvent(this.simulationTime + EXPOSE_DURATION, attacker));
         }
