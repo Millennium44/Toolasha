@@ -15,6 +15,10 @@ const game = vi.hoisted(() => ({
     guildId: 'g1',
 }));
 
+vi.mock('../../utils/panel-geometry.js', () => ({
+    saveCollapsed: async () => {},
+    wasCollapsed: async () => false,
+}));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback),
@@ -131,6 +135,32 @@ describe('the This week line', () => {
         expect(line.title).toContain('not continuously');
     });
 
+    test('a long list splits into two tables, left half first; a short one stays one table', async () => {
+        const ids = ['1', '2', '3', '4', '5'];
+        game.members = ids.map((id) => ({ characterID: id, name: `M${id}`, actionType: '' }));
+        // Idle counts 5..1 so the order is M1..M5
+        const b = bucketOf(MONDAY + 24 * 60 * MIN);
+        const buckets = {};
+        for (let k = 0; k < 5; k++) buckets[b + k] = { s: ids, i: ids.slice(0, 5 - k) };
+        seed(buckets);
+        const line = await draw(grid());
+        const tables = [...line.querySelectorAll('[data-idle-week-table]')].map((t) =>
+            [...t.querySelectorAll('[data-idle-row]')].map((el) => el.textContent)
+        );
+        expect(tables).toEqual([
+            ['M1', 'M2', 'M3'],
+            ['M4', 'M5'],
+        ]);
+        // Side by side: the columns stay a flex row, also after the This week fold is closed and opened again
+        const columns = line.querySelector('[data-idle-week-columns]');
+        expect(columns.style.display).toBe('flex');
+        const head = line.querySelector('[data-fold-key="idleWeek"]');
+        head.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(columns.style.display).toBe('none');
+        head.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(columns.style.display).toBe('flex');
+    });
+
     test('each listed name opens the member profile', async () => {
         const b = bucketOf(MONDAY + 24 * 60 * MIN);
         seed({ [b]: { s: ['1', '2'], i: ['1', '2'] } });
@@ -147,7 +177,7 @@ describe('the This week line', () => {
 
     test('the list is height-capped like the idle list above it', async () => {
         const line = await draw(grid());
-        expect(line.getAttribute('style')).toContain('max-height: 120px');
+        expect(line.getAttribute('style')).toContain('max-height: 240px');
         expect(line.getAttribute('style')).toContain('overflow-y: auto');
     });
 
