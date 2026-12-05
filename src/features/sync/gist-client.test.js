@@ -10,6 +10,7 @@ import {
     findSyncGist,
     httpRequest,
     inspectSyncGist,
+    listedLayout,
     rawCacheForTests,
     readSyncGist,
     readSyncGistRevision,
@@ -2423,5 +2424,38 @@ describe('the server marker file', () => {
         await expect(
             writeSyncGist('tok', 'abc', { chunks: 1 }, ['x'.repeat(1000)], 0, null, { server: 'live' })
         ).resolves.toMatchObject({ id: 'abc' });
+    });
+});
+
+describe('listedLayout: the layout a write finds the gist in', () => {
+    const split = {
+        toolashaSync: 1,
+        chunks: 0,
+        layout: 2,
+        parts: [{ f: 'toolasha-vol-head-0123456789abcdef0123.json', h: 'a'.repeat(64), n: 3 }],
+    };
+
+    test('a gist holding nothing of this sync has none, whatever else lives in it', () => {
+        expect(listedLayout(null)).toBeNull();
+        expect(listedLayout({ files: {} })).toBeNull();
+        expect(listedLayout({ files: { 'notes.md': 40 }, manifest: null })).toBeNull();
+    });
+
+    test('split only when its manifest was read and is a split manifest', () => {
+        const files = { [MANIFEST_FILE]: 300, [split.parts[0].f]: 90 };
+        expect(listedLayout({ files, manifest: split })).toBe('split');
+        // Part files but the manifest unread (left out of a large answer): counted as chunks, the safe side
+        expect(listedLayout({ files, manifest: null, manifestUnknown: true })).toBe('chunks');
+    });
+
+    test('a chunk manifest, an unread one, a damaged one, or chunks with no manifest are chunks', () => {
+        const chunkFiles = { [MANIFEST_FILE]: 200, [chunkFileName(0)]: 9000, [chunkFileName(1)]: 9000 };
+        expect(listedLayout({ files: chunkFiles, manifest: { toolashaSync: 1, chunks: 2 } })).toBe('chunks');
+        expect(listedLayout({ files: chunkFiles, manifest: null, manifestUnknown: true })).toBe('chunks');
+        expect(listedLayout({ files: { [MANIFEST_FILE]: 20 }, manifest: null })).toBe('chunks');
+        expect(listedLayout({ files: { [chunkFileName(0)]: 9000 }, manifest: null })).toBe('chunks');
+        // An older build's chunk manifest over a split gist's leftover parts
+        const leftover = { ...chunkFiles, [split.parts[0].f]: 90 };
+        expect(listedLayout({ files: leftover, manifest: { toolashaSync: 1, chunks: 2 } })).toBe('chunks');
     });
 });

@@ -84,7 +84,7 @@ const API_ROOT = 'https://api.github.com';
 export class GistError extends Error {
     /**
      * @param {'auth'|'rate-limit'|'offline'|'not-found'|'too-large'|'conflict'|'http'|'parse'|'ambiguous'|
-     *   'wrong-server'} kind - What went wrong
+     *   'wrong-server'|'layout'} kind - What went wrong
      * @param {string} message - Human-readable, safe to show in a toast
      * @param {Object} [details] - Extra context, e.g. `{ resetAt }` for a rate limit
      */
@@ -1557,6 +1557,9 @@ async function readFileContent(token, file, name = 'a gist file', { remember = t
  *   marker is written in place of the other's. Falls back to the manifest's own `server`; none leaves markers alone.
  * @param {((gistServer: 'live'|'test') => Promise<boolean>)|null} [options.confirmServer=null] - For a pressed
  *   push: asked before writing over the other server's gist. False cancels the write.
+ * @param {boolean} [options.followGist=false] - The writer never chose a layout: a gist already written in the
+ *   other one (see {@link listedLayout}) stops the write with a `layout` GistError naming it, before anything
+ *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed.
  * @returns {Promise<{id: string, updatedAt: string, etag: string|null, files: Record<string, number>|null,
  *   syncSeq: number|undefined, version: string|null, basedOn: string|null, intervening: Array<string>,
  *   interveningTruncated: boolean}>} The
@@ -1578,6 +1581,7 @@ export async function writeSyncGist(
         server = null,
         confirmServer = null,
         markerServer: restoredServer = null,
+        followGist = false,
     } = {}
 ) {
     let listing = known && gistId && known.gistId === gistId && known.etag && known.files ? known : null;
@@ -1650,6 +1654,15 @@ export async function writeSyncGist(
                             : "Couldn't read the gist's current state, so nothing was pushed. Try again."
                     );
                 }
+            }
+        }
+        // A device that never chose a layout writes the one the gist already has (see `listedLayout`): a split
+        // write over a chunk gist would lock out every device on a build from before the split layout. Checked
+        // against the listing this attempt is held to, so a gist another device rewrote in between is seen
+        if (followGist && gistId) {
+            const wanted = listedLayout(listing);
+            if (wanted && wanted !== (split ? 'split' : 'chunks')) {
+                throw new GistError('layout', `The sync gist is written in the ${wanted} layout.`, { layout: wanted });
             }
         }
         const existingFiles = listing?.files ?? null;
@@ -1973,6 +1986,24 @@ export async function writeSyncGist(
             await new Promise((resolve) => setTimeout(resolve, 800 + Math.random() * 1200));
         }
     }
+}
+
+/**
+ * The layout a gist is written in, judged from a write's listing: `split` only when its manifest was read and is
+ * a usable split manifest, null for a gist that holds no sync files at all (new, or emptied by hand), and
+ * `chunks` for everything else. A manifest that went unread (a large gist's answer leaves it out, a 304 this tab
+ * holds no copy for) or does not parse counts as chunks: a chunk write over a split gist costs one full upload,
+ * while a split write over a chunk gist locks out every device on a build older than the split layout.
+ * @param {{files?: Record<string, number>|null, manifest?: Object|null}|null} listing - The write's listing
+ * @returns {'split'|'chunks'|null} The layout, or null when the gist holds nothing of this sync's
+ */
+export function listedLayout(listing) {
+    const names = listing?.files ? Object.keys(listing.files) : [];
+    const holdsSync = names.some(
+        (name) => name === MANIFEST_FILE || chunkIndexFromName(name) !== null || isPartFileName(name)
+    );
+    if (!holdsSync) return null;
+    return isSplitManifest(listing?.manifest) ? 'split' : 'chunks';
 }
 
 /**

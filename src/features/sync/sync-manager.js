@@ -809,7 +809,14 @@ class SyncManager {
         //
         // In the split layout (see `sync-split.js`) each part is packed on its own, by the write, once it knows
         // which parts the gist already holds; `chunks` is then the split source.
-        const { chunks, compressed, encrypted } = await this._packForWrite(payload);
+        // Packed by the write below, in the layout it settles on (see `_writeInLayout`). A rewrite after this
+        // device replaced a push in chunks (an older build's, maybe) puts it back in chunks whatever the gist's
+        // head (this device's own write) says, unless the layout was chosen
+        let layout = await this._writeLayout();
+        if (layout.follows && merged?.replacedChunks) layout = { split: false, follows: false };
+        // The first guess packed here, before the last ownership checks, as it always was
+        const firstPacking = await this._packForWrite(payload, layout.split);
+        let chunks = firstPacking.chunks;
         const previousChunks = Number(await readBookkeeping(KEY_CHUNK_COUNT, 0)) || 0;
 
         const exportedAt = new Date().toISOString();
@@ -821,7 +828,7 @@ class SyncManager {
         const lastSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
         const lastSyncedAt = await readBookkeeping(KEY_LAST_SYNCED_AT, null);
         const syncSeq = (lastSeq ?? 0) + 1;
-        const manifest = {
+        const manifestFor = ({ chunks: packedChunks, compressed, encrypted }) => ({
             toolashaSync: 1,
             scope,
             exportedAt,
@@ -835,12 +842,13 @@ class SyncManager {
             // Which game server pushed it, so the other one's automatic syncs refuse it
             server: serverKind(),
             // A split write replaces this and the encoding fields with its own (`chunks: 0`, see sync-layout.js)
-            chunks: Array.isArray(chunks) ? chunks.length : 0,
+            chunks: Array.isArray(packedChunks) ? packedChunks.length : 0,
             bytes: payload.length,
             hash,
             ...(compressed ? { compressed } : {}),
             ...(encrypted ? { encrypted } : {}),
-        };
+        });
+        let manifest = null;
 
         // Before the write: these are pure functions of the two texts, and hashed after it they were a long
         // gap between a write landing and the record of it, for a page close or a takeover to fall into
@@ -883,36 +891,49 @@ class SyncManager {
         this._dropHeldUpload();
         let written;
         try {
-            written = await writeSyncGist(token, gistId, manifest, chunks, previousChunks, usableKnown, {
-                unattended,
-                // Someone pressed Push on a device with no passphrase, over a gist
-                // that is encrypted. That may be meant, but it removes the
-                // encryption for every device, so it is asked rather than done
-                confirmPlaintext: unattended ? null : () => this._confirmPlaintextPush(opToken),
-                // A gist tagged for the other game server: an automatic push is refused
-                // (`wrong-server`, toasted once by `_run`), a pressed one asks
-                server: serverKind(),
-                confirmServer: unattended ? null : (gistServer) => this._confirmOtherServerPush(gistServer, opToken),
-                // An automatic push never overwrites an exchange this device has
-                // not taken: that is how a setting changed on the other device
-                // was lost on both. It merges first (below). A pressed Push
-                // still means "this device's copy", and overwrites.
-                // A changed gist whose manifest gives no order at all — damaged, or
-                // edited by hand — may hold a newer exchange, so it counts as ahead:
-                // the merge then either folds it in or, unable to read it, holds
-                // automatic pushes until someone presses Push
-                // A pressed Push whose gist was read for the trim check, or whose merge was built from a
-                // download, still overwrites that version on purpose, and only that one: a gist that moved
-                // since holds history the answer was never about
-                isAhead: unattended
-                    ? (listed) =>
-                          (!merged && Boolean(unapplied)) ||
-                          (Boolean(listed.unordered) && listingMoved(listed, known)) ||
-                          isNewer(listed.exportedAt, aheadOf.at, listed.syncSeq, aheadOf.seq)
-                    : heldTo
-                      ? (listed) => listingMoved(listed, heldTo)
-                      : null,
-            });
+            ({ written } = await this._writeInLayout(
+                payload,
+                layout,
+                async (packed, followGist) => {
+                    // The manifest and chunks of the packing that went up, for the records below
+                    manifest = manifestFor(packed);
+                    chunks = packed.chunks;
+                    return writeSyncGist(token, gistId, manifest, chunks, previousChunks, usableKnown, {
+                        followGist,
+                        unattended,
+                        // Someone pressed Push on a device with no passphrase, over a gist
+                        // that is encrypted. That may be meant, but it removes the
+                        // encryption for every device, so it is asked rather than done
+                        confirmPlaintext: unattended ? null : () => this._confirmPlaintextPush(opToken),
+                        // A gist tagged for the other game server: an automatic push is refused
+                        // (`wrong-server`, toasted once by `_run`), a pressed one asks
+                        server: serverKind(),
+                        confirmServer: unattended
+                            ? null
+                            : (gistServer) => this._confirmOtherServerPush(gistServer, opToken),
+                        // An automatic push never overwrites an exchange this device has
+                        // not taken: that is how a setting changed on the other device
+                        // was lost on both. It merges first (below). A pressed Push
+                        // still means "this device's copy", and overwrites.
+                        // A changed gist whose manifest gives no order at all — damaged, or
+                        // edited by hand — may hold a newer exchange, so it counts as ahead:
+                        // the merge then either folds it in or, unable to read it, holds
+                        // automatic pushes until someone presses Push
+                        // A pressed Push whose gist was read for the trim check, or whose merge was built from a
+                        // download, still overwrites that version on purpose, and only that one: a gist that moved
+                        // since holds history the answer was never about
+                        isAhead: unattended
+                            ? (listed) =>
+                                  (!merged && Boolean(unapplied)) ||
+                                  (Boolean(listed.unordered) && listingMoved(listed, known)) ||
+                                  isNewer(listed.exportedAt, aheadOf.at, listed.syncSeq, aheadOf.seq)
+                            : heldTo
+                              ? (listed) => listingMoved(listed, heldTo)
+                              : null,
+                    });
+                },
+                firstPacking
+            ));
         } catch (error) {
             if (error instanceof GistError && error.kind === 'cancelled') {
                 return { ok: true, skipped: true, reason: 'cancelled' };
@@ -1329,6 +1350,8 @@ class SyncManager {
         let text = uploadedText;
         let remoteAdds = Boolean(merged?.remoteAdds);
         let mergeFailed = Boolean(merged?.mergeFailed);
+        // Carried across nested rounds: once a replaced push was in chunks, every rewrite of this push stays in them
+        let replacedChunks = Boolean(merged?.replacedChunks);
         for (const version of written.intervening) {
             try {
                 // A replaced write from the other game server (a confirmed pressed Push there) is never
@@ -1338,6 +1361,8 @@ class SyncManager {
                 });
                 const folded = await mergeForUploadSliced(text, replaced.payload, baseline);
                 text = folded.text;
+                // A replaced push in chunks may be an older build's: the rewrite puts it back readable to it
+                if (!isSplitManifest(replaced.manifest)) replacedChunks = true;
                 if (folded.mergeFailed?.length) mergeFailed = true;
             } catch (error) {
                 // The gist goes back to the newest replaced write as it was, which for the usual race is
@@ -1405,6 +1430,7 @@ class SyncManager {
                 remoteAt: exportedAt,
                 remoteSeq: Number.isSafeInteger(written.syncSeq) ? written.syncSeq : null,
                 raceRound: round,
+                replacedChunks,
             });
         } catch (error) {
             // A record that became unreadable between the first pass and the rewrite: the first pass has
@@ -1435,16 +1461,23 @@ class SyncManager {
     }
 
     /**
-     * Whether this device's writes use the split layout: the setting, and the SubtleCrypto every part's hash
-     * needs. Decided at each write from the stored device-wide value, read now: another tab that switched it
-     * wrote the shared map, while this tab's config keeps what it loaded until a reload, and a leader on that
-     * stale copy would rewrite the gist in the other layout every time leadership moved. A stored value that
-     * cannot be read (or is not stored) leaves the in-memory one, never "off".
-     * @returns {Promise<boolean>} True to write split
+     * The layout this device's writes use: the setting, and the SubtleCrypto every part's hash needs. The stored
+     * value is read at each write from the device-wide map: another tab that switched it wrote the shared map,
+     * while this tab's config keeps what it loaded until a reload, and a leader on that stale copy would rewrite
+     * the gist in the other layout every time leadership moved. A stored value that cannot be read (or is not
+     * stored) leaves the in-memory one, never "off".
+     *
+     * Only a value a player chose (here, or on a device whose change a pull brought: a change stamp that is
+     * neither a filled default nor a system write) is followed as given. Left at its default, the write follows
+     * the gist instead (`followGist`, see gist-client `listedLayout`), since a split write over a chunk gist
+     * locks out every device on a build older than the split layout. The stored value is then only the first
+     * guess, and the layout of a gist that holds nothing yet. Stamps that cannot be read count as no choice.
+     * @returns {Promise<{split: boolean, follows: boolean}>} Whether to write split, and whether the gist's own
+     *   layout overrides that
      * @private
      */
-    async _writesSplit() {
-        if (!globalThis.crypto?.subtle) return false;
+    async _writeLayout() {
+        if (!globalThis.crypto?.subtle) return { split: false, follows: false };
         let on = Boolean(config.getSetting('sync_splitGist', false));
         try {
             const { readable, entry } = await settingsStorage.readSharedSetting('sync_splitGist');
@@ -1452,18 +1485,55 @@ class SyncManager {
         } catch (error) {
             console.warn('[Sync] Could not read the stored split-layout setting; using this tab’s:', error);
         }
-        return on;
+        let chosen = false;
+        try {
+            const { readable, ids } = await settingsStorage.tryPlayerChangedSettingIds();
+            chosen = readable && ids.has('sync_splitGist');
+        } catch (error) {
+            console.warn('[Sync] Could not read whether the split layout was chosen; following the gist:', error);
+        }
+        return { split: on, follows: !chosen };
     }
 
     /**
-     * What `writeSyncGist` takes for a payload in the layout this device writes: the packed chunks with their
-     * manifest flags, or a split source that packs each part itself (no flags: the write records its own).
+     * Pack and write a payload in this device's layout, packing again when the gist turns out to be written in
+     * the other one (a `layout` GistError, only for a device following the gist). A gist found in chunks is
+     * then written in chunks with no further check, since chunks lock nobody out; one found split is followed
+     * again, so a gist rewritten in chunks between the two listings is still seen. At most three packs.
      * @param {string} payload - Plaintext payload
+     * @param {{split: boolean, follows: boolean}} layout - From `_writeLayout`
+     * @param {(packed: {chunks: Array<string>|Object, compressed: ?string, encrypted: ?Object},
+     *   followGist: boolean) => Promise<Object>} write - Writes one packing, as `writeSyncGist` would
+     * @param {Object|null} [firstPacking] - The first guess, already packed in `layout.split`
+     * @returns {Promise<{written: Object, packed: Object}>} What the write returned, and the packing it sent
+     * @private
+     */
+    async _writeInLayout(payload, layout, write, firstPacking = null) {
+        let current = layout;
+        let ready = firstPacking;
+        for (;;) {
+            const packed = ready ?? (await this._packForWrite(payload, current.split));
+            ready = null;
+            try {
+                return { written: await write(packed, current.follows), packed };
+            } catch (error) {
+                if (!(error instanceof GistError) || error.kind !== 'layout' || !current.follows) throw error;
+                const split = error.layout === 'split';
+                current = { split, follows: split };
+            }
+        }
+    }
+
+    /**
+     * What `writeSyncGist` takes for a payload in a layout: the packed chunks with their manifest flags, or a
+     * split source that packs each part itself (no flags: the write records its own).
+     * @param {string} payload - Plaintext payload
+     * @param {boolean} split - Write the split layout
      * @returns {Promise<{chunks: Array<string>|Object, compressed: ?string, encrypted: ?Object}>} What to write
      * @private
      */
-    async _packForWrite(payload) {
-        if (await this._writesSplit()) {
+    async _packForWrite(payload, split) {
+        if (split) {
             return {
                 chunks: createSplitSource(payload, { passphrase: this._passphrase() }),
                 compressed: null,
@@ -1526,6 +1596,8 @@ class SyncManager {
             // that round, and the result carries the newest revision's scope whatever the older ones synced
             const scope = JSON.parse(newest.payload)?.syncScope ?? 'settings';
             const payloads = [];
+            // Whether every replaced push was split: one in chunks may be an older build's, which must still read it
+            let allSplit = isSplitManifest(newest.manifest);
             for (const olderVersion of older) {
                 const revision = await this._readRemote(token, gistId, null, null, olderVersion);
                 // Two game servers' writes are never folded together: the newest goes back as it was
@@ -1534,6 +1606,7 @@ class SyncManager {
                     console.warn('[Sync] The replaced pushes came from both game servers; not folding them.');
                     return false;
                 }
+                if (!isSplitManifest(revision.manifest)) allSplit = false;
                 payloads.push(revision.payload);
             }
             payloads.push(newest.payload);
@@ -1541,8 +1614,13 @@ class SyncManager {
             for (const incoming of payloads.slice(1)) {
                 text = (await mergeForUploadSliced(text, incoming, null, { revisionFold: true, scope })).text;
             }
-            // Repacked in the layout this device writes
-            const { chunks, compressed, encrypted } = await this._packForWrite(text);
+            // Repacked in the layout this device writes. One that never chose a layout puts the pushes back in
+            // theirs, not in its own write's (the gist's head now): chunks unless every replaced push was split
+            const layout = await this._writeLayout();
+            const { chunks, compressed, encrypted } = await this._packForWrite(
+                text,
+                layout.follows ? allSplit : layout.split
+            );
             // The manifest is the newest revision's, repacked: its size, hash and encoding describe the new body
             const { basedOn: _basedOn, ...manifest } = withoutLayoutFields(newest.manifest);
             await writeSyncGist(
