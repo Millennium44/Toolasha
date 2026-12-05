@@ -715,10 +715,11 @@ describe('a device that never chose a layout follows the gist', () => {
     test('a chosen layout wins over the gist, on or off', async () => {
         joinedAt(await olderBuildPush(textOf('older build')), true);
         device.records.set(SHARED_STAMPS, { sync_splitGist: { at: 5, seq: null } });
+        device.records.set('script_settingsMap_shared', { sync_splitGist: { isTrue: true } });
         expect(await pushQuietly()).toMatchObject({ ok: true });
         expect(headManifest().layout).toBe(2);
 
-        device.settings.sync_splitGist = false;
+        device.records.set('script_settingsMap_shared', { sync_splitGist: { isTrue: false } });
         device.localText = textOf('mine, off');
         expect(await pushQuietly()).toMatchObject({ ok: true });
         expect(await headPayload()).toContain('"actionSortMode_mine, off"');

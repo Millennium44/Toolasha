@@ -1494,8 +1494,8 @@ class SyncManager {
      * the gist in the other layout every time leadership moved. A stored value that cannot be read (or is not
      * stored) leaves the in-memory one, never "off".
      *
-     * Only a value a player chose (here, or on a device whose change a pull brought: a change stamp that is
-     * neither a filled default nor a system write) is followed as given. Left at its default, the write follows
+     * Only a value a player chose on this device (the device-wide map's own change stamp for it, neither a
+     * fill nor a system write; the setting does not sync) is followed as given. Left at its default, the write follows
      * the gist instead (`followGist`, see gist-client `listedLayout`), since a split write over a chunk gist
      * locks out every device on a build older than the split layout. The stored value is then only the first
      * guess, and the layout of a gist that holds nothing yet. Stamps that cannot be read count as no choice.
@@ -1506,18 +1506,18 @@ class SyncManager {
     async _writeLayout() {
         if (!globalThis.crypto?.subtle) return { split: false, follows: false };
         let on = Boolean(config.getSetting('sync_splitGist', false));
-        try {
-            const { readable, entry } = await settingsStorage.readSharedSetting('sync_splitGist');
-            if (readable && typeof entry?.isTrue === 'boolean') on = entry.isTrue;
-        } catch (error) {
-            console.warn('[Sync] Could not read the stored split-layout setting; using this tab’s:', error);
-        }
+        // The value and whether it was chosen, from one place: the device-wide map and its own stamps. A
+        // character map's stamp may describe a value since replaced there (another character's Reset), and
+        // pairing it with that value would turn a stale choice of off into a split write nobody chose
         let chosen = false;
         try {
-            const { readable, ids } = await settingsStorage.tryPlayerChangedSettingIds();
-            chosen = readable && ids.has('sync_splitGist');
+            const { entry, chosen: picked } = await settingsStorage.readSharedSettingChoice('sync_splitGist');
+            if (typeof entry?.isTrue === 'boolean') {
+                on = entry.isTrue;
+                chosen = picked;
+            }
         } catch (error) {
-            console.warn('[Sync] Could not read whether the split layout was chosen; following the gist:', error);
+            console.warn('[Sync] Could not read the stored split-layout setting; following the gist:', error);
         }
         return { split: on, follows: !chosen };
     }

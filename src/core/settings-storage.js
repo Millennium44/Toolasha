@@ -950,6 +950,28 @@ class SettingsStorage {
     }
 
     /**
+     * One device-wide setting's stored entry and whether a person chose it, both read from the device-wide map
+     * and its own change stamps, now. A character map's stamp is not consulted: it can describe a value the
+     * device-wide map has since replaced (another character's Reset to defaults), and a choice must describe
+     * the value it is read with. A stamp that is a fill, a pin or another system write is not a choice; no
+     * stored entry is no choice. A read that fails answers `readable: false`, never "not chosen" silently.
+     * @param {string} settingId - A shared setting id
+     * @returns {Promise<{readable: boolean, entry: Object|null, chosen: boolean}>} The entry, and whether it
+     *   was chosen
+     */
+    async readSharedSettingChoice(settingId) {
+        const { readable, entry } = await this.readSharedSetting(settingId);
+        if (!readable) return { readable: false, entry: null, chosen: false };
+        const stampKey = `${SETTING_STAMPS_PREFIX}${SHARED_SETTINGS_KEY}`;
+        const probed = await storage.tryGet(stampKey, this.storageArea);
+        if (probed === null) return { readable: false, entry, chosen: false };
+        const stamps = probed.found ? storage.parseJSON(probed.value, stampKey, null) : null;
+        const stamp = stamps && typeof stamps === 'object' ? stamps[settingId] : null;
+        const chosen = Boolean(entry) && Boolean(stamp) && typeof stamp === 'object' && !stamp.system && !stamp.fill;
+        return { readable: true, entry, chosen };
+    }
+
+    /**
      * Carry the account-wide settings out of the per-character maps, once.
      *
      * Before this, every alt needed its own GitHub token pasted in by hand.
@@ -1272,26 +1294,37 @@ class SettingsStorage {
         const sharedIds = new Set(this.sharedSettingIds());
         const pinned = PINNED_PREVIOUS_DEFAULTS.filter((entry) => sharedIds.has(entry.id));
         if (pinned.length === 0) return sharedMap;
+        // What to pin, decided on the map this load read; written under the settings-write lock, on the map as it
+        // stands then, adding only a pin still missing: another tab's device-wide save in between (a token, a
+        // passphrase, a layout chosen by hand) is kept, never put back to what this load read
+        const defaults = this.buildDefaults();
+        const pins = {};
+        for (const entry of pinned) {
+            if (sharedMap?.[entry.id]) continue;
+            const own = characterMap?.[entry.id];
+            const value =
+                own && typeof own === 'object'
+                    ? { ...own }
+                    : { id: entry.id, type: 'checkbox', isTrue: entry.previous };
+            if (valueOf(value) === valueOf(defaults[entry.id])) continue;
+            pins[entry.id] = value;
+        }
+        if (Object.keys(pins).length === 0) return sharedMap;
         try {
-            const stored = sharedMap ?? {};
-            const next = { ...stored };
-            const defaults = this.buildDefaults();
-            for (const entry of pinned) {
-                if (stored[entry.id]) continue;
-                const own = characterMap?.[entry.id];
-                const value =
-                    own && typeof own === 'object'
-                        ? { ...own }
-                        : { id: entry.id, type: 'checkbox', isTrue: entry.previous };
-                if (valueOf(value) === valueOf(defaults[entry.id])) continue;
-                next[entry.id] = value;
-            }
-            if (Object.keys(next).length === Object.keys(stored).length) return sharedMap;
-            const written = await this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {
-                system: true,
-                pin: true,
+            return await this._serializeWrite(async () => {
+                const { readable, map } = await this._readSharedSettings();
+                if (!readable) return sharedMap;
+                const stored = map ?? {};
+                const missing = Object.keys(pins).filter((id) => !stored[id]);
+                if (missing.length === 0) return stored;
+                const next = { ...stored };
+                for (const id of missing) next[id] = pins[id];
+                const written = await this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, stored, {
+                    system: true,
+                    pin: true,
+                });
+                return written ? next : stored;
             });
-            return written ? next : sharedMap;
         } catch (error) {
             console.error('[SettingsStorage] Pinning previous defaults in the device-wide map failed:', error);
             return sharedMap;

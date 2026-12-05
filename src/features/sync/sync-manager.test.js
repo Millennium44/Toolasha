@@ -1604,6 +1604,8 @@ describe('passphrase encryption', () => {
 describe('the split layout, through the manager', () => {
     /** The device-wide map's change stamps: a stamp here is a layout a player chose */
     const SPLIT_CHOSEN = 'settings_changedAt_script_settingsMap_shared';
+    /** The device-wide map: the value a choice stamped there describes */
+    const SHARED_MAP = 'script_settingsMap_shared';
 
     /** A split gist's manifest and part files for a payload, as a read returns them */
     async function splitGist(text, passphrase = '') {
@@ -1701,15 +1703,35 @@ describe('the split layout, through the manager', () => {
 
         test('a chosen layout is written as chosen, on or off', async () => {
             stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 1, seq: null } };
-            settings.values.sync_splitGist = true;
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: true } };
             expect((await syncManager.push()).ok).toBe(true);
             expect(gist.writes[0].chunks.layout).toBe(2);
             expect(gist.writes[0].options.followGist).toBe(false);
-            settings.values.sync_splitGist = false;
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: false } };
             stored.map.toolasha_sync_lastHash = null;
             expect((await syncManager.push()).ok).toBe(true);
             expect(Array.isArray(gist.writes[1].chunks)).toBe(true);
             expect(gist.writes[1].options.followGist).toBe(false);
+        });
+
+        test('a choice of off stamped on a character map never pairs with an "on" the device-wide map landed', async () => {
+            // Alice chose off on her character; Bob's Reset to defaults then landed "on" device-wide as a fill
+            stored.map['settings_changedAt_script_settingsMap'] = { sync_splitGist: { at: 5, seq: null } };
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: true } };
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 0, seq: null, system: true, fill: true } };
+            settings.values.sync_splitGist = false;
+            expect((await syncManager.push()).ok).toBe(true);
+            // Not "chosen on": the write follows the gist, which an existing chunk gist keeps in chunks
+            expect(gist.writes[0].options.followGist).toBe(true);
+        });
+
+        test('a choice of off made device-wide is chunks with no following, whatever the tab holds', async () => {
+            stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 5, seq: null } };
+            stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: false } };
+            settings.values.sync_splitGist = true;
+            expect((await syncManager.push()).ok).toBe(true);
+            expect(Array.isArray(gist.writes[0].chunks)).toBe(true);
+            expect(gist.writes[0].options.followGist).toBe(false);
         });
 
         test('a gist found in chunks is written in chunks, with the manifest and records of that packing', async () => {
@@ -1838,7 +1860,7 @@ describe('the split layout, through the manager', () => {
     });
 
     test('a folded restore on a device that chose split is repacked split', async () => {
-        settings.values.sync_splitGist = true;
+        stored.map[SHARED_MAP] = { sync_splitGist: { isTrue: true } };
         stored.map[SPLIT_CHOSEN] = { sync_splitGist: { at: 1, seq: null } };
         stored.map.toolasha_sync_gistId = 'abc';
         const chunkRevision = (text) => ({

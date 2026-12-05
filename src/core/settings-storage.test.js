@@ -1370,6 +1370,26 @@ describe('flipped checkbox defaults reach new players only', () => {
             expect(entry.isTrue).toBe(false);
         });
 
+        test('a device-wide save landing between the load’s read and the pin is kept, and a chosen value wins', async () => {
+            stored.set('settings_shared_scope_v3', true);
+            stored.set(SHARED, { color_profit: { id: 'color_profit', value: '#123456' } });
+            stored.set(`json:${KEY}`, { someOther: box('someOther', true) });
+            // Another tab saves a token and chooses the layout after this load read the device-wide map
+            const real = settingsStorage._serializeWrite.bind(settingsStorage);
+            const spy = vi.spyOn(settingsStorage, '_serializeWrite').mockImplementationOnce((write) => {
+                stored.set(SHARED, {
+                    color_profit: { id: 'color_profit', value: '#123456' },
+                    sync_token: { id: 'sync_token', value: 'ghp_other_tab' },
+                    sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: true },
+                });
+                return real(write);
+            });
+            await settingsStorage.loadSettings();
+            spy.mockRestore();
+            expect(stored.get(SHARED).sync_token.value).toBe('ghp_other_tab');
+            expect(stored.get(SHARED).sync_splitGist.isTrue).toBe(true);
+        });
+
         test('a value equal to the default is not written there: the fallback already gives it', async () => {
             stored.set(`json:${KEY}`, { sync_splitGist: box('sync_splitGist', true) });
             await settingsStorage.loadSettings();
