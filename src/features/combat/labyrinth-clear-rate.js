@@ -25,7 +25,7 @@ import {
     getGuildBuffDetailMap,
     applyGuildBuffLevel,
 } from '../combat-sim/combat-sim-adapter.js';
-import { runLabyrinthSimulation } from '../combat-sim/combat-sim-runner.js';
+import { runLabyrinthSimulation, getMaxWorkers } from '../combat-sim/combat-sim-runner.js';
 import { buildCommunityBuffsForSkill } from '../combat-sim/skilling-sim-helpers.js';
 import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 import Monster from '../combat-sim/engine/monster.js';
@@ -5086,6 +5086,16 @@ class LabyrinthClearRate {
     }
 
     /**
+     * How many tile sims one pass runs at once: the sim worker cap, never below one.
+     * @private
+     * @returns {number}
+     */
+    _tileSimConcurrency() {
+        const workers = Math.floor(Number(getMaxWorkers()));
+        return Number.isFinite(workers) && workers > 1 ? workers : 1;
+    }
+
+    /**
      * Compute and overlay clear chances on every calculable tile of the run grid
      */
     async runTileCalculation(options = {}) {
@@ -5149,7 +5159,7 @@ class LabyrinthClearRate {
         }
         // What each calculated tile was calculated FROM. A tile counts as done
         // only while its own inputs (see _tileInputsReader) are the ones it
-        // was judged under: a settled 0% room, which is never cached,
+        // was judged under: a settled room
         // would otherwise keep its old badge through a gear or precision change
         // that the floor fingerprint correctly let a new pass run for.
         if (!this._calculatedTileInputs) {
@@ -5238,10 +5248,8 @@ class LabyrinthClearRate {
                 doneUpFront++;
             } else {
                 const hit = this.peekCombatClear(room.monsterHrid, roomLevel, { uncapped });
-                // Served from the cache, so finished before the first sim starts —
-                // unless it is a 0% an auto pass treats as suspicious and retries,
-                // which counted up front and then subtracted walked the bar back
-                const cached = !!hit && !(auto && !(hit.clearChance > 0));
+                // Served from the cache, so finished before the first sim starts
+                const cached = !!hit;
                 combatTargets.push({ room, cell, roomLevel, tileKey, cached, inputs });
                 if (cached) doneUpFront++;
             }
@@ -5302,18 +5310,18 @@ class LabyrinthClearRate {
             // failed last room otherwise touched 100% and dropped back when the
             // retry was scheduled
             const step = () => this.setTileProgress(barFraction(combatRetryNeeded));
+            // The rooms to sim, one entry per monster at a level: two rooms of the same
+            // fight share one sim (the second used to be a cache hit behind the first),
+            // and running them at once would sim it twice
+            const groups = new Map();
             for (const target of combatTargets) {
-                // Between rooms as well as during one: cancelling an uncapped
-                // batch has to stop the queue, not just the fight in flight
-                if (this.simCancelled(batch) || epochGone() || floorGone()) {
-                    cancelled = true;
-                    break;
-                }
-                const result = await this.computeCombatClear(target.room.monsterHrid, target.roomLevel, { uncapped });
-                if (result?.cancelled || this.simCancelled(batch) || epochGone() || floorGone()) {
-                    cancelled = true;
-                    break;
-                }
+                const key = `${target.room.monsterHrid}:${target.roomLevel}`;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(target);
+            }
+            const queue = [...groups.values()];
+            let nextGroup = 0;
+            const settle = (target, result) => {
                 completed++;
                 // A cached room was counted done up front; only a sim advances the bar
                 if (!target.cached) simmed++;
@@ -5325,42 +5333,58 @@ class LabyrinthClearRate {
                     combatRetryNeeded++;
                     unjudged++;
                     step();
-                    continue;
+                    return;
                 }
                 if (!target.cell.isConnected) {
                     // The game repainted the grid under the pass. Keep the result
                     // so the restore below paints it onto the fresh cell instead
                     // of leaving the tile bare under a "settled" fingerprint.
-                    // The same retry rule as a connected cell: an auto 0% may just
-                    // be loadout snapshots still loading, so it is neither cached
-                    // nor painted as final, and the pass is not settled over it —
-                    // it counts as unjudged, so even once the retries are spent
-                    // the floor fingerprint stays open for a later trigger.
-                    if (auto && !(result.clearChance > 0)) {
-                        combatRetryNeeded++;
-                        unjudged++;
-                    } else {
-                        this._tileResults.set(target.tileKey, result);
-                        // Judged: settled under the inputs it was simmed with, so
-                        // the restore's repaint is not mistaken for a stale tile
-                        markCalculated(target);
-                        sawDisconnected = true;
-                    }
+                    this._tileResults.set(target.tileKey, result);
+                    // Judged: settled under the inputs it was simmed with, so
+                    // the restore's repaint is not mistaken for a stale tile
+                    markCalculated(target);
+                    sawDisconnected = true;
                     step();
-                    continue;
+                    return;
                 }
 
                 this.appendTileBadge(target.cell, result);
                 this._tileResults.set(target.tileKey, result);
                 judgedKeys.push(target);
-                if (result.clearChance > 0 || !auto) {
-                    markCalculated(target);
-                } else {
-                    // A 0% right after load is suspicious — keep the key unmarked
-                    // so the next auto pass re-sims it with loaded snapshots
-                    combatRetryNeeded++;
-                }
+                markCalculated(target);
                 step();
+            };
+            // Up to the sim worker cap at once. Each sim has its own worker and labyrinth
+            // sims never preempt each other (see runLabyrinthSimulation), so they overlap
+            // safely; results are applied as they land, each one re-checking that the pass
+            // is still wanted, so a cancel or a floor change writes nothing afterwards.
+            const runLane = async () => {
+                while (!cancelled) {
+                    // Between rooms as well as during one: cancelling an uncapped
+                    // batch has to stop the queue, not just the fights in flight
+                    if (this.simCancelled(batch) || epochGone() || floorGone()) {
+                        cancelled = true;
+                        return;
+                    }
+                    const group = queue[nextGroup++];
+                    if (!group) return;
+                    const result = await this.computeCombatClear(group[0].room.monsterHrid, group[0].roomLevel, {
+                        uncapped,
+                    });
+                    if (cancelled || result?.cancelled || this.simCancelled(batch) || epochGone() || floorGone()) {
+                        cancelled = true;
+                        return;
+                    }
+                    for (const target of group) settle(target, result);
+                }
+            };
+            const lanes = Math.max(1, Math.min(this._tileSimConcurrency(), queue.length));
+            const outcomes = await Promise.allSettled(Array.from({ length: lanes }, runLane));
+            const crashed = outcomes.find((outcome) => outcome.status === 'rejected');
+            if (crashed) {
+                // Stop the other lanes writing under a pass that is about to report failure
+                cancelled = true;
+                throw crashed.reason;
             }
 
             if (sawDisconnected && !cancelled && !epochGone() && !floorGone()) this.restoreTileBadgesFromCache();
@@ -5396,8 +5420,8 @@ class LabyrinthClearRate {
                     this.runTileCalculation({ auto: true });
                 }, 2500);
             } else if (combatRetryNeeded === 0 || auto) {
-                // Retries spent (or none needed). A genuine 0% (never cached,
-                // see computeCombatClear) is settled here: its tile is marked
+                // Retries spent (or none needed). A genuine 0% (cached like any
+                // result, see computeCombatClear) is settled here: its tile is marked
                 // calculated so no later auto pass sims it again. Without this a
                 // floor holding a single 0% room re-simmed it, and refilled the
                 // bar, on every grid re-render and every labyrinth_updated for as
@@ -5844,9 +5868,19 @@ class LabyrinthClearRate {
             // the room keeps the ? posture the mode selector asks for, exactly as
             // the tile-badge pass already does with the same result.
             let unsimmed = 0;
-            for (let i = 0; i < combatToSim.length; i++) {
-                const { monsterHrid, roomLevel, key } = combatToSim[i];
-                this.setTileStatus(`Pathing: fight sims ${i + 1}/${combatToSim.length}`);
+            // Rooms already judged under these exact inputs come straight from the sim cache
+            // (the same capped-precision slot the sim below reads, so a manual Uncapped result
+            // in it is used too) and are not simmed or counted. The cache key carries every
+            // input, which the tile results do not, so it is the one source consulted.
+            const pending = [];
+            for (const entry of combatToSim) {
+                const hit = this.peekCombatClear(entry.monsterHrid, entry.roomLevel);
+                if (hit && !hit.failed) chances.set(entry.key, hit.clearChance);
+                else pending.push(entry);
+            }
+            for (let i = 0; i < pending.length; i++) {
+                const { monsterHrid, roomLevel, key } = pending[i];
+                this.setTileStatus(`Pathing: fight sims ${i + 1}/${pending.length}`);
                 const result = await this.computeCombatClear(monsterHrid, roomLevel);
                 // A cancelled sim, a torn-down run or a different floor stops the whole pass: the
                 // result is not an unsimmed fight and the route would be drawn for a board that

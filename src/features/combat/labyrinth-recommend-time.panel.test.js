@@ -57,6 +57,7 @@ vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
     applyGuildBuffLevel: (buffs) => buffs,
 }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({
+    getMaxWorkers: vi.fn(() => 1),
     runLabyrinthSimulation: vi.fn(),
     runBlindBuffProbe: vi.fn(),
     runPlayerStatProbe: vi.fn(),

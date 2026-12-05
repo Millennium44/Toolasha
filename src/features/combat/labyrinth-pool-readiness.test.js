@@ -67,6 +67,7 @@ vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
     getCommunityBuffs: () => ({}),
 }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({
+    getMaxWorkers: vi.fn(() => 1),
     runLabyrinthSimulation: async (options) => {
         world.runs.push(options);
         return { simulatedTime: 20e9, labyAttemptCount: 1, encounters: 1 };
