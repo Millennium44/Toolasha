@@ -349,6 +349,16 @@ describe('computeLabyrinthPath', () => {
             expect(sorted(computeLabyrinthPath(other.tiles, other.cols).route)).toEqual([1, 3]);
         });
 
+        test('a shrouded room’s time does not drown out the rooms that are fought', () => {
+            // A room far below the threshold can carry an enormous expected time; it is shrouded, never
+            // fought, so it must not set the scale the fought rooms are compared on
+            const { tiles, cols } = grid(['S.', '.F', 'X#']);
+            tiles[1].seconds = 100;
+            tiles[2].seconds = 50;
+            tiles[4].seconds = 1e17;
+            expect(sorted(computeLabyrinthPath(tiles, cols).route)).toEqual([2, 3]);
+        });
+
         test('never trades a torch for speed', () => {
             // The way through 1, 2 is slow; the six-room way round is quick. Torches win.
             const { tiles, cols } = grid(['S.F', '.#.', '...']);

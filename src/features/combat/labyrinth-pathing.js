@@ -223,12 +223,15 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // no time yet (not simmed, unrevealed, unjudged) counts as the slowest timed room on the floor,
     // never as fast; a floor with no times at all adds nothing, which is today's order. Rooms that
     // involve no fight (shrouded, treasure, the exit) count nothing.
-    const knownSeconds = tiles.map((t) => (t && Number.isFinite(t.seconds) && t.seconds >= 0 ? t.seconds : null));
+    const addsTime = (t) => t && !t.needsShroud && !t.isTreasure && !t.isExit && !t.cleared && !t.isEntrance;
+    const knownSeconds = tiles.map((t) =>
+        addsTime(t) && Number.isFinite(t.seconds) && t.seconds >= 0 ? t.seconds : null
+    );
     const slowest = Math.max(0, ...knownSeconds.filter((v) => v !== null));
     const timeEpsilon = slowest > 0 ? revealEpsilon / (2 * (slowest * tiles.length + 1)) : 0;
     const timeCost = (idx) => {
         const t = tiles[idx];
-        if (!timeEpsilon || !t || t.isTreasure || t.isExit) return 0;
+        if (!timeEpsilon || !addsTime(t)) return 0;
         return timeEpsilon * (knownSeconds[idx] ?? slowest);
     };
 
