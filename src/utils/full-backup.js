@@ -373,6 +373,136 @@ async function reconcileKeyedTombstones(storeName, entries, { strict = false, ke
 }
 
 /**
+ * The tombstone keys (of {@link TOMBSTONE_COMPANIONS}) a restore of `entries` may write: the ones it carries, and
+ * the companions of the records it carries, which {@link reconcileKeyedTombstones} may add.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the restore is about to write
+ * @returns {Set<string>} Tombstone keys
+ */
+function keyedTombstoneKeys(storeName, entries) {
+    const keys = new Set();
+    if (!TOMBSTONE_COMPANIONS[storeName]) return keys;
+    for (const key of Object.keys(entries || {})) {
+        const companion = tombstoneCompanionKey(storeName, key);
+        if (!companion) continue;
+        // A record answers its tombstones key; a tombstones key answers its record
+        keys.add(tombstoneCompanionKey(storeName, key, { recordOnly: true }) ? companion : key);
+    }
+    return keys;
+}
+
+/**
+ * What this device held of each tombstone key a restore may write, when the restore's write was decided: the
+ * value the write-time fold ({@link tombstoneWriteFold}) tells what landed since from. Taken from `given` (a
+ * sync pull's read of the store, made before it weighed the download) where it names the key, else read now.
+ * A key whose read failed is left out: with nothing to compare against, the fold adds nothing.
+ * @param {string} storeName - Object store
+ * @param {Set<string>} keys - Tombstone keys
+ * @param {Record<string, *>|undefined} given - Key to the value read (null or undefined: nothing was stored)
+ * @returns {Promise<Map<string, Object>>} Key to the tombstones map read (empty for a key nothing held)
+ */
+async function readTombstoneBases(storeName, keys, given) {
+    const bases = new Map();
+    for (const key of keys) {
+        if (given && Object.hasOwn(given, key)) {
+            bases.set(key, isRecordMap(given[key]) ? given[key] : {});
+            continue;
+        }
+        const probed = typeof storage.tryGet === 'function' ? await storage.tryGet(key, storeName) : null;
+        if (!probed) continue;
+        bases.set(key, probed.found && isRecordMap(probed.value) ? probed.value : {});
+    }
+    return bases;
+}
+
+/**
+ * The fold a restore's write of a record's tombstones redoes in its own transaction.
+ *
+ * The restore decides the tombstones well before it writes them (a pull reads, folds and weighs every store
+ * first), and the key is not one a sync merge owns, so it used to land whole: a removal another tab of this
+ * browser committed in between was written over, and that tab, which drops a tombstone it has seen stored and
+ * then finds missing (`features/enhancement/enhancement-storage.js`), accepted the loss. So the write reads the
+ * key once more and keeps what changed there since `base`, the copy the decision was made from:
+ *
+ * - a tombstone added since (or stamped later than `base` has it) is kept;
+ * - one taken off since (another tab's pull or gist repair clearing it) stays off, unless the restore's own copy
+ *   carries a later removal of that id;
+ * - then the restore's clearing is applied again, last: no id the restored record holds keeps a tombstone, so a
+ *   restored session is never hidden again by what the fold kept. A removal of such an id made during the restore
+ *   is lost with it, the mild side.
+ *
+ * A plain union would be wrong in both directions: it puts back what the restore cleared (the restored session
+ * then deleted again for every device), and keeps what another tab cleared. Never throws: a fold that cannot
+ * read its inputs writes the restore's copy, as the restore always did.
+ * @param {{base: Object|undefined, restoredIds: Set<string>, then?: Function|null,
+ *   onChanged?: (pullValue: *) => void}} options - `base`: the tombstones the decision read (undefined: unknown,
+ *   nothing kept); `restoredIds`: the ids the restored record holds; `then`: a caller's fold for the key, run
+ *   first; `onChanged`: told the restore's own value when the fold wrote something else
+ * @returns {(stored: *, value: *) => *} A storage fold
+ */
+function tombstoneWriteFold({ base, restoredIds, then = null, onChanged = null }) {
+    return (stored, value) => {
+        const own = then ? then(stored, value) : value;
+        try {
+            if (!isRecordMap(own)) return own;
+            let out = null;
+            const edit = () => (out ??= { ...own });
+            if (base) {
+                const now = isRecordMap(stored) ? stored : {};
+                for (const [id, at] of Object.entries(base)) {
+                    if (Object.hasOwn(now, id) || !Object.hasOwn(own, id)) continue;
+                    if (!(Number(own[id]) > Number(at))) delete edit()[id];
+                }
+                for (const [id, at] of Object.entries(now)) {
+                    if (!Number.isFinite(at)) continue;
+                    if (Object.hasOwn(base, id) && !(at > Number(base[id]))) continue;
+                    if (Number(own[id]) >= at) continue;
+                    edit()[id] = at;
+                }
+            }
+            for (const id of restoredIds) {
+                if (Object.hasOwn(out ?? own, id)) delete edit()[id];
+            }
+            if (out && onChanged) onChanged(own);
+            return out ?? own;
+        } catch (error) {
+            console.error(
+                '[FullBackup] Re-reading the tombstones at write time failed; writing the restored copy:',
+                error
+            );
+            return own;
+        }
+    };
+}
+
+/**
+ * The write-time folds for the tombstone keys a restore writes (see {@link tombstoneWriteFold}), each run after
+ * any fold the caller gave for that key.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the restore writes, reconciled
+ * @param {Map<string, Object>} bases - From {@link readTombstoneBases}
+ * @param {Record<string, Function>|undefined} folds - The caller's folds for this store
+ * @param {Map<string, *>} changed - Filled, per key, with the restore's own value when a fold wrote something else
+ * @returns {Record<string, Function>|undefined} The store's folds, tombstone folds included
+ */
+function withTombstoneFolds(storeName, entries, bases, folds, changed) {
+    let out = folds;
+    for (const key of keyedTombstoneKeys(storeName, entries)) {
+        if (!Object.hasOwn(entries, key)) continue;
+        const record = tombstoneCompanionKey(storeName, key);
+        const restored = record && isRecordMap(entries[record]) ? entries[record] : {};
+        out = { ...(out || {}) };
+        out[key] = tombstoneWriteFold({
+            base: bases.get(key),
+            restoredIds: new Set(Object.keys(restored)),
+            then: typeof folds?.[key] === 'function' ? folds[key] : null,
+            onChanged: (own) => changed.set(key, own),
+        });
+    }
+    return out;
+}
+
+/**
  * Drop every key in `entries` whose store excludes it.
  * @param {string} storeName
  * @param {Record<string, *>} entries
@@ -530,6 +660,10 @@ export async function exportEverything() {
  *   stored copy in its own transaction and writes `fold(stored, value)` (see `storage.set`'s `fold`): a sync
  *   pull's folds, redone against a save that landed after the pull read its base, a base it read as absent included
  * @param {boolean} [options.strictFolds] - Sync only: abort a store on fold failure and report committed values
+ *   (a tombstone key's as the restore wrote it, without what another tab added under it; see tombstoneWriteFold)
+ * @param {Record<string, Record<string, *>>} [options.tombstoneBase] - Per store, this device's tombstone keys as
+ *   the caller read them when it decided the write (a sync pull's read before weighing): what the write-time fold
+ *   keeps changes made since from. A key not named is read when the restore starts
  * @returns {Promise<{restored: Record<string, number>, expected: Record<string, number>,
  *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean}>}
  *   What landed, what was meant to, and whether every store wrote its full count
@@ -596,15 +730,27 @@ export async function importEverything(payload, options = {}) {
             // exclusion list, can still carry one of these, and writing it here
             // would plant it on this device exactly as if it had been recorded
             // locally.
-            const entries = await reconcileRestoredTombstones(
+            const stripped = stripExcludedKeys(storeName, payloadStores[storeName]);
+            // Before the reconcile reads them: the copy a tombstone landing since is told apart from
+            const tombstoneBases = await readTombstoneBases(
                 storeName,
-                stripExcludedKeys(storeName, payloadStores[storeName])
+                keyedTombstoneKeys(storeName, stripped),
+                options.tombstoneBase?.[storeName]
             );
+            const entries = await reconcileRestoredTombstones(storeName, stripped);
             const want = Object.keys(entries).length;
             // The restore is the one writer the latch is not protecting against
             // — it is what the latch is protecting. A second pull in the same
             // session would otherwise be refused by the first one's latch.
-            const folds = options.folds?.[storeName];
+            /** Tombstone keys a write-time fold changed, to the value the restore itself meant to write */
+            const tombstonesChanged = new Map();
+            const folds = withTombstoneFolds(
+                storeName,
+                entries,
+                tombstoneBases,
+                options.folds?.[storeName],
+                tombstonesChanged
+            );
             const writeReport = options.strictFolds ? { values: {}, failedFolds: [] } : null;
             const count = await storage.putAll(storeName, entries, {
                 bypassRestoreLatch: true,
@@ -615,6 +761,12 @@ export async function importEverything(payload, options = {}) {
             expected[storeName] = want;
             writtenKeys[storeName] = count === want ? Object.keys(entries) : [];
             if (writeReport) {
+                // What the pull wrote, not what another tab added under it: the pull's fingerprint then differs
+                // from this device's next rebuild, so the tombstone kept here reads as this device's own change and
+                // goes up with the next push rather than being taken for part of what the gist already holds
+                for (const [key, own] of tombstonesChanged) {
+                    if (Object.hasOwn(writeReport.values, key)) writeReport.values[key] = own;
+                }
                 // A timed-out write has an uncertain outcome; do not claim its later completion here.
                 writtenValues[storeName] = count === want ? writeReport.values : {};
                 for (const key of writeReport.failedFolds) foldFailed.push({ store: storeName, key });

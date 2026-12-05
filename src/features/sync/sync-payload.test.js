@@ -1545,6 +1545,55 @@ describe('applyPayload writes only what it changes', () => {
         expect(Object.keys(importedPayloads[0].stores.settings)).not.toContain(RECORD);
     });
 
+    test('the import is handed the tombstones as this device held them when the pull weighed the download', async () => {
+        const RECORD = 'enhancementTracker_sessions';
+        const GRAVES = 'enhancementTracker_sessionTombstones';
+        storeState.stores.settings[RECORD] = { s1: 1 };
+        storeState.stores.settings[GRAVES] = { s0: 5 };
+
+        await applyPayload(payloadOf({ settings: { [RECORD]: { s1: 1, s2: 1 }, [GRAVES]: { s0: 5 } } }));
+
+        expect(importedOptions.at(-1).tombstoneBase).toEqual({ settings: { [GRAVES]: { s0: 5 } } });
+    });
+
+    test('a record whose tombstones this device has none of hands the import an absent base', async () => {
+        const RECORD = 'enhancementTracker_sessions';
+        const GRAVES = 'enhancementTracker_sessionTombstones';
+        storeState.stores.settings[RECORD] = { s1: 1 };
+
+        await applyPayload(payloadOf({ settings: { [RECORD]: { s1: 1, s2: 1 } } }));
+
+        expect(importedOptions.at(-1).tombstoneBase).toEqual({ settings: { [GRAVES]: null } });
+    });
+
+    test('a store that could not be read whole hands the import no base, so it reads its own', async () => {
+        const RECORD = 'enhancementTracker_sessions';
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        // The settings maps' read goes through; the weighing read is cut short
+        storeState.shortRead = { store: 'settings', keep: 0, skip: 1 };
+        try {
+            await applyPayload(payloadOf({ settings: { [RECORD]: { s1: 1 } } }));
+
+            expect(importedOptions.at(-1).tombstoneBase).toEqual({});
+        } finally {
+            storeState.shortRead = null;
+            warn.mockRestore();
+        }
+    });
+
+    test('a tombstone kept by the write goes up with the next push, the gist unmoved since the pull', () => {
+        const RECORD = 'enhancementTracker_sessions';
+        const GRAVES = 'enhancementTracker_sessionTombstones';
+        const gist = payloadOf({ settings: { [RECORD]: { s1: 1 }, [GRAVES]: { s0: 5 } } });
+        // The pull records the download as the exchange; the write kept another tab's s9 beside it
+        const baseline = wholeKeyHashes(gist);
+        const local = payloadOf({ settings: { [RECORD]: { s1: 1 }, [GRAVES]: { s0: 5, s9: 9 } } });
+
+        const { text } = mergeForUpload(local, gist, baseline);
+
+        expect(JSON.parse(text).stores.settings[GRAVES]).toEqual({ s0: 5, s9: 9 });
+    });
+
     test('a settings map that comes down unchanged is not handed over as landing', async () => {
         storeState.stores.settings.script_settingsMap_abc = { chatCommands: { isTrue: true } };
 

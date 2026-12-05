@@ -1629,7 +1629,7 @@ export async function applyPayload(
         // One store read at a time, each let go before the next: what this
         // device moved since the last exchange is kept (merge mode), and what it
         // already holds is noted, to be left out once `applied` is taken below
-        const { sameByStore, retentionDropped, displaced } = await phase('weigh', () =>
+        const { sameByStore, retentionDropped, displaced, tombstoneBase } = await phase('weigh', () =>
             weighAgainstLocal(payload, mode === 'merge' ? baseline : null, histories.same)
         );
 
@@ -1690,6 +1690,7 @@ export async function applyPayload(
                     liveSafeMerge: true,
                     folds: withSettingsFolds(histories.refolds, settingsFolds),
                     strictFolds: true,
+                    tombstoneBase,
                 })
             );
         } catch (error) {
@@ -2579,14 +2580,18 @@ function comparableLocalValue(storeName, key, value) {
  * @param {Record<string, string>|null} baseline - Hashes at the last exchange, or null outside merge mode
  * @param {Set<string>} [foldsSame] - `baselineId`s of folds that added nothing to their base
  * @returns {Promise<{sameByStore: Map<string, Set<string>>, retentionDropped: boolean,
- *   displaced: Array<{store: string, key: string}>}>} Per store, the keys that hold this device's value already;
- *   whether a retention rule took any key out of the download; and local keys the download pushed out of a window
+ *   displaced: Array<{store: string, key: string}>, tombstoneBase: Record<string, Record<string, *>>}>} Per store,
+ *   the keys that hold this device's value already; whether a retention rule took any key out of the download;
+ *   local keys the download pushed out of a window; and, per store read whole, this device's tombstones for the
+ *   records the download carries, as read here (null: none stored), for the import's write-time fold
  */
 async function weighAgainstLocal(payload, baseline, foldsSame = new Set()) {
     const slice = createSlicer();
     const sameByStore = new Map();
     let retentionDropped = false;
     const displaced = [];
+    /** Per store, this device's tombstone keys as read here (null: nothing stored) */
+    const tombstoneBase = {};
     const dropOutsideRetention = (storeName, entries, localKeys, localValues = {}) => {
         const ownDrops = new Set(retentionDrops(storeName, localKeys));
         // Value-aware rules (a key superseded by what else is in play) read the download's copy, else this device's
@@ -2650,6 +2655,16 @@ async function weighAgainstLocal(payload, baseline, foldsSame = new Set()) {
             }
             continue;
         }
+        // This device's tombstones as the write is decided on them: the import's write-time fold keeps what
+        // another tab adds or clears after this read (see `importEverything`'s `tombstoneBase`)
+        if (!Array.isArray(entries) && local && typeof local === 'object' && !Array.isArray(local)) {
+            for (const key of carried) {
+                const companion = tombstoneCompanionKey(storeName, key);
+                if (!companion) continue;
+                const graves = tombstoneCompanionKey(storeName, key, { recordOnly: true }) ? companion : key;
+                (tombstoneBase[storeName] ||= {})[graves] = Object.hasOwn(local, graves) ? local[graves] : null;
+            }
+        }
         if (!Array.isArray(entries)) {
             const localKeys = local && typeof local === 'object' && !Array.isArray(local) ? Object.keys(local) : [];
             dropOutsideRetention(storeName, entries, localKeys, local);
@@ -2705,7 +2720,7 @@ async function weighAgainstLocal(payload, baseline, foldsSame = new Set()) {
         }
         if (same.size > 0) sameByStore.set(storeName, same);
     }
-    return { sameByStore, retentionDropped, displaced };
+    return { sameByStore, retentionDropped, displaced, tombstoneBase };
 }
 
 /**

@@ -956,6 +956,185 @@ describe('importEverything reports what did not land', () => {
     });
 });
 
+describe('a restore re-reads the tombstones it writes (#1248)', () => {
+    const RECORD = 'enhancementTracker_sessions_abc';
+    const GRAVES = 'enhancementTracker_sessionTombstones_abc';
+
+    /**
+     * A `putAll` that redoes each fold in its write, as the real one does, after `between` has run: another tab's
+     * commit landing between the restore's read and its write.
+     * @param {(settings: Map<string, *>) => void} between - Writes into the settings store before the folds run
+     */
+    function writeWithFolds(between) {
+        storageMock.putAll.mockImplementation((storeName, entries, options = {}) => {
+            const store = db.get(storeName) || new Map();
+            db.set(storeName, store);
+            if (storeName === 'settings') between(store);
+            for (const [key, value] of Object.entries(entries)) {
+                const fold = options.folds?.[key];
+                const next = fold ? fold(store.get(key), value) : value;
+                store.set(key, next);
+                if (options.writeReport) options.writeReport.values[key] = next;
+            }
+            return Promise.resolve(Object.keys(entries).length);
+        });
+    }
+
+    /** A pull's import: a record and its tombstones from the gist, this device's read handed in */
+    function pull(settings, base) {
+        return importEverything(
+            { formatVersion: 1, stores: { settings } },
+            { liveSafeMerge: true, strictFolds: true, tombstoneBase: { settings: { [GRAVES]: base } } }
+        );
+    }
+
+    test('a tombstone another tab commits mid-pull survives the write', async () => {
+        db.set('settings', new Map([[GRAVES, { old: 100 }]]));
+        writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), b: 200 }));
+
+        await pull({ [RECORD]: { s1: { id: 's1' } }, [GRAVES]: { old: 100 } }, { old: 100 });
+
+        expect(db.get('settings').get(GRAVES)).toEqual({ old: 100, b: 200 });
+    });
+
+    test('the pull reports its own copy as written, so the kept tombstone reads as this device moving', async () => {
+        db.set('settings', new Map([[GRAVES, { old: 100 }]]));
+        writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), b: 200 }));
+
+        const result = await pull({ [RECORD]: { s1: { id: 's1' } }, [GRAVES]: { old: 100 } }, { old: 100 });
+
+        expect(result.writtenValues.settings[GRAVES]).toEqual({ old: 100 });
+        // A key no fold changed reports what it wrote
+        expect(result.writtenValues.settings[RECORD]).toEqual({ s1: { id: 's1' } });
+    });
+
+    test("the restore's clearing is not undone by the write-time fold", async () => {
+        // This device hides s1; the gist's sessions hold it and carry no tombstones
+        db.set('settings', new Map([[GRAVES, { s1: 50, old: 100 }]]));
+        storageMock.tryGet = vi.fn(async (key) => ({ found: true, value: db.get('settings').get(key) }));
+        try {
+            writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), b: 200 }));
+
+            await pull({ [RECORD]: { s1: { id: 's1' } } }, { s1: 50, old: 100 });
+
+            expect(db.get('settings').get(GRAVES)).toEqual({ old: 100, b: 200 });
+        } finally {
+            delete storageMock.tryGet;
+        }
+    });
+
+    test('a removal of a restored id made during the pull is cleared too (the mild side)', async () => {
+        db.set('settings', new Map([[GRAVES, { old: 100 }]]));
+        writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), s1: 300 }));
+
+        await pull({ [RECORD]: { s1: { id: 's1' } }, [GRAVES]: { old: 100 } }, { old: 100 });
+
+        expect(db.get('settings').get(GRAVES)).toEqual({ old: 100 });
+    });
+
+    test('a tombstone another tab cleared mid-pull stays cleared, unless the download removes it later', async () => {
+        db.set('settings', new Map([[GRAVES, { x: 10, y: 10, old: 100 }]]));
+        writeWithFolds((store) => store.set(GRAVES, { old: 100 }));
+
+        await pull(
+            { [RECORD]: { s1: { id: 's1' } }, [GRAVES]: { x: 10, y: 20, old: 100 } },
+            { x: 10, y: 10, old: 100 }
+        );
+
+        // x: the same removal another tab took off. y: the gist's is a later removal than the one taken off
+        expect(db.get('settings').get(GRAVES)).toEqual({ y: 20, old: 100 });
+    });
+
+    test('a tombstone re-stamped since the read is kept at its later stamp', async () => {
+        db.set('settings', new Map([[GRAVES, { x: 10 }]]));
+        writeWithFolds((store) => store.set(GRAVES, { x: 40 }));
+
+        await pull({ [RECORD]: {}, [GRAVES]: { x: 10 } }, { x: 10 });
+
+        expect(db.get('settings').get(GRAVES)).toEqual({ x: 40 });
+    });
+
+    test('tombstones the pull read as absent: everything stored by the write is new', async () => {
+        db.set('settings', new Map());
+        writeWithFolds((store) => store.set(GRAVES, { b: 200 }));
+
+        await pull({ [RECORD]: { s1: { id: 's1' } }, [GRAVES]: { g: 1 } }, null);
+
+        expect(db.get('settings').get(GRAVES)).toEqual({ g: 1, b: 200 });
+    });
+
+    test('no readable base: nothing is kept from the write-time read, and the clearing still applies', async () => {
+        db.set('settings', new Map([[GRAVES, { s1: 50 }]]));
+        storageMock.tryGet = vi.fn(async () => null);
+        try {
+            writeWithFolds((store) => store.set(GRAVES, { s1: 50, b: 200 }));
+
+            await importEverything(
+                { formatVersion: 1, stores: { settings: { [RECORD]: { s1: { id: 's1' } }, [GRAVES]: { s1: 50 } } } },
+                { liveSafeMerge: true, strictFolds: true }
+            );
+
+            expect(db.get('settings').get(GRAVES)).toEqual({});
+        } finally {
+            delete storageMock.tryGet;
+        }
+    });
+
+    test('a backup restore with no base given reads one when it starts', async () => {
+        db.set('settings', new Map([[GRAVES, { old: 100 }]]));
+        storageMock.tryGet = vi.fn(async (key, storeName) => {
+            const store = db.get(storeName);
+            return store?.has(key) ? { found: true, value: store.get(key) } : { found: false, value: null };
+        });
+        try {
+            writeWithFolds((store) => store.set(GRAVES, { ...store.get(GRAVES), b: 200 }));
+
+            await importEverything({ formatVersion: 1, stores: { settings: { [RECORD]: { s1: { id: 's1' } } } } });
+
+            expect(db.get('settings').get(GRAVES)).toEqual({ old: 100, b: 200 });
+        } finally {
+            delete storageMock.tryGet;
+        }
+    });
+
+    test('shapes it cannot read never throw: the restore writes its own copy', async () => {
+        db.set('settings', new Map([[GRAVES, 'damaged']]));
+        writeWithFolds((store) => store.set(GRAVES, 7));
+
+        // A record that is not a map holds no ids to clear; a stored value that is not a map adds nothing
+        const result = await pull({ [RECORD]: [1, 2], [GRAVES]: { g: 1 } }, 'damaged');
+
+        expect(db.get('settings').get(GRAVES)).toEqual({ g: 1 });
+        expect(result.foldFailed).toEqual([]);
+    });
+
+    test("a caller's fold for the key runs first, and the clearing after it", async () => {
+        db.set('settings', new Map([[GRAVES, {}]]));
+        writeWithFolds(() => {});
+        const callerFold = vi.fn(() => ({ s1: 5, c: 6 }));
+
+        await importEverything(
+            { formatVersion: 1, stores: { settings: { [RECORD]: { s1: {} }, [GRAVES]: {} } } },
+            {
+                liveSafeMerge: true,
+                folds: { settings: { [GRAVES]: callerFold } },
+                tombstoneBase: { settings: { [GRAVES]: {} } },
+            }
+        );
+
+        expect(callerFold).toHaveBeenCalledOnce();
+        expect(db.get('settings').get(GRAVES)).toEqual({ c: 6 });
+    });
+
+    test('a store with no tombstone pair gets no fold', async () => {
+        writeWithFolds(() => {});
+
+        await importEverything({ formatVersion: 1, stores: { settings: { theme: 'light' } } });
+
+        expect(storageMock.putAll.mock.calls[0][2]).toEqual({ bypassRestoreLatch: true });
+    });
+});
+
 describe('latchKeysFor', () => {
     test('a replaced record latches with its tombstone companion, and a live-safe record latches nothing', async () => {
         expect(Array.from(latchKeysFor('settings', 'enhancementTracker_sessions'))).toEqual([
