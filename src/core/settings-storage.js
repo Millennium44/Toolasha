@@ -151,7 +151,7 @@ const PINNED_PREVIOUS_DEFAULTS = [
 /**
  * Settings a player chooses only by setting them, one at a time: a write that lands a whole map (an import, a
  * copy to other characters, Reset to defaults, a full-backup restore, a save with no dirty tracking) stamps a
- * value it changes for these as a system write, never as a choice.
+ * value it changes for these as a fill, never as a choice: a fill loses to every pin and real value in a merge.
  *
  * `sync_splitGist` chosen means "write the split layout over any gist", which locks out every device on a build
  * older than 3.97.0; left unchosen, sync follows the layout the gist already has (sync-manager `_writeLayout`).
@@ -1120,7 +1120,8 @@ class SettingsStorage {
      * @param {Iterable<string>} settingIds - Shared ids this save is carrying
      * @param {Iterable<string>|null} [userIds] - The ids the player asked to change, for the stamps; every
      *   carried id when omitted. Null: only ids already stored whose value moved (see `_planStamps`).
-     * @param {boolean} [wholeMap=false] - The save writes every id (Reset to defaults), not a person's picks
+     * @param {boolean} [wholeMap=false] - The save writes every id (Reset to defaults) or copies them, not a
+     *   person's picks: see CHOSEN_BY_HAND_ONLY
      * @returns {Promise<boolean>} Whether every requested shared entry was written
      * @private
      */
@@ -1798,7 +1799,8 @@ class SettingsStorage {
      * @param {string} mapKey - The settings map's storage key
      * @param {Object|null} before - The map as stored before the write
      * @param {Object|null} after - The map as written
-     * `wholeMap` says `ids` names every id (Reset to defaults), not a person's picks: see CHOSEN_BY_HAND_ONLY.
+     * `wholeMap` says `ids` names every id (Reset to defaults) or a copy, not a person's picks: see
+     * CHOSEN_BY_HAND_ONLY.
      *
      * @param {{system?: boolean, pin?: boolean, ids?: Set<string>|null, absentIsChange?: boolean, fill?: boolean,
      *   carryFrom?: string|null, wholeMap?: boolean}} [options] - What may count
@@ -1827,7 +1829,8 @@ class SettingsStorage {
             Object.hasOwn(old, id) ? canonical(valueOf(old[id])) !== canonical(valueOf(next[id])) : absentCounts
         );
         // A write that lands a whole map (an import, a copy, a reset, a save with no dirty tracking) does not choose
-        // the settings that must only ever be chosen by hand: their changed values are stamped as system writes
+        // the settings that must only ever be chosen by hand: their changed values are stamped as fills, which lose
+        // to every pin and real value in a sync merge (see sync-payload `localStampWins`)
         const byHand = Boolean(ids) && !wholeMap && !absentIsChange;
         const unchosen = system || byHand ? [] : changed.filter((id) => CHOSEN_BY_HAND_ONLY.includes(id));
         const removed = Object.keys(old).filter((id) => !Object.hasOwn(next, id));
@@ -1852,7 +1855,7 @@ class SettingsStorage {
                 stamp = { at: Date.now(), seq };
             }
             for (const id of changed) stamps[id] = { ...stamp };
-            for (const id of unchosen) stamps[id] = { at: 0, seq: null, system: true };
+            for (const id of unchosen) stamps[id] = { at: 0, seq: null, system: true, fill: true };
         }
         for (const id of removed) delete stamps[id];
         for (const id of filled) {
@@ -2123,9 +2126,13 @@ class SettingsStorage {
         // Account-wide ids among them go to the shared map as well, which is
         // where every character reads them from — this is how the player
         // resolves a carry-over that could not decide for itself.
+        // A copy carries this tab's values, not a person's pick of each: a setting chosen only by hand
+        // (CHOSEN_BY_HAND_ONLY) is landed as a fill, here and in the character maps below
         const sharedWritten = await this._writeSharedEntries(
             entries,
-            this.sharedSettingIds().filter((id) => ids.includes(id))
+            this.sharedSettingIds().filter((id) => ids.includes(id)),
+            undefined,
+            true
         );
         if (!sharedWritten) throw new Error('The device-wide settings could not be written');
 
@@ -2144,7 +2151,10 @@ class SettingsStorage {
             }
             const merged = { ...stored };
             for (const id of ids) merged[id] = { ...entries[id] };
-            const written = await this._writeMapWithStamps(characterKey, merged, stored, { ids: new Set(ids) });
+            const written = await this._writeMapWithStamps(characterKey, merged, stored, {
+                ids: new Set(ids),
+                wholeMap: true,
+            });
             if (written) copied.push(character);
             else skipped.push(character);
         }

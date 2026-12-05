@@ -2524,7 +2524,7 @@ export function restampRestoredSettings(payload, now = Date.now()) {
         for (const settingId of Object.keys(map)) {
             if (LOCAL_ONLY_SETTING_IDS.includes(settingId)) continue;
             stamps[settingId] = byHandOnly.includes(settingId)
-                ? { at: 0, seq: null, system: true }
+                ? { at: 0, seq: null, system: true, fill: true }
                 : { at: now, seq: null };
         }
         settings[`${SETTING_STAMPS_PREFIX}${key}`] = stamps;

@@ -1569,7 +1569,8 @@ class SyncManager {
                 return { written: await write(packed, current.follows), packed };
             } catch (error) {
                 if (!(error instanceof GistError) || error.kind !== 'layout' || !current.follows) throw error;
-                const split = error.layout === 'split';
+                // Split needs the SubtleCrypto every part's hash uses, as `_writeLayout` checks; without it, chunks
+                const split = error.layout === 'split' && Boolean(globalThis.crypto?.subtle);
                 current = { split, follows: split };
             }
         }

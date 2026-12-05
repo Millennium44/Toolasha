@@ -2294,7 +2294,7 @@ describe('settings change stamps, for the sync merge', () => {
             );
             expect(stored.get('json:script_settingsMap_shared').sync_splitGist.isTrue).toBe(true);
             expect(stored.get(STAMPS).chatCommands.at).toBe(NOW);
-            expect(stored.get(STAMPS).sync_splitGist).toEqual({ at: 0, seq: null, system: true });
+            expect(stored.get(STAMPS).sync_splitGist).toEqual({ at: 0, seq: null, system: true, fill: true });
             expect(await chosen()).toBe(false);
         });
 
@@ -2314,6 +2314,33 @@ describe('settings change stamps, for the sync merge', () => {
             existing();
             stored.set(SHARED_STAMPS, { sync_splitGist: { at: 5, seq: null } });
             await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, settingsStorage.SAVE_ALL_KEYS);
+            expect(await chosen()).toBe(false);
+        });
+
+        test('a landed value loses a sync merge to a pin, an unstamped value and a real choice', async () => {
+            // The same rule as v3.97.0's localStampWins (unchanged since): fill 0, pin 1, anything else 2
+            const { localStampWins } = await import('../features/sync/sync-payload.js');
+            existing();
+            await settingsStorage.saveSettings({ sync_splitGist: { isTrue: true } }, settingsStorage.SAVE_ALL_KEYS);
+            const landed = stored.get(STAMPS).sync_splitGist;
+            const pin = { at: 0, seq: null, system: true, pin: true };
+            expect(localStampWins(pin, landed)).toBe(true);
+            expect(localStampWins(undefined, landed)).toBe(true);
+            expect(localStampWins({ at: 3, seq: null }, landed)).toBe(true);
+        });
+
+        test('copying the sync setup to other characters lands it but does not choose it', async () => {
+            existing();
+            stored.set('json:script_settingsMap_bob', { chatCommands: { isTrue: true } });
+            stored.set('json:toolasha_known_characters', [
+                { id: 'alice', name: 'Alice' },
+                { id: 'bob', name: 'Bob' },
+            ]);
+            await settingsStorage.copySettingEntriesToOtherCharacters({
+                sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: true },
+            });
+            expect(stored.get('json:script_settingsMap_shared').sync_splitGist.isTrue).toBe(true);
+            expect(stored.get(SHARED_STAMPS).sync_splitGist).toEqual({ at: 0, seq: null, system: true, fill: true });
             expect(await chosen()).toBe(false);
         });
     });

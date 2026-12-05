@@ -3852,7 +3852,7 @@ describe('a full-backup restore of curated lists that keep deletion tombstones',
         expect(settings.watchlistPanel).toBe(other);
     });
 
-    test('a restored split sync layout is landed, not chosen: it is stamped as a system write', () => {
+    test('a restored split sync layout is landed, not chosen: it is stamped as a fill', () => {
         const payload = {
             stores: {
                 settings: {
@@ -3867,7 +3867,7 @@ describe('a full-backup restore of curated lists that keep deletion tombstones',
         restampRestoredSettings(payload, 9_000);
 
         expect(payload.stores.settings.settings_changedAt_script_settingsMap_shared).toEqual({
-            sync_splitGist: { at: 0, seq: null, system: true },
+            sync_splitGist: { at: 0, seq: null, system: true, fill: true },
             sync_scope: { at: 9_000, seq: null },
         });
     });

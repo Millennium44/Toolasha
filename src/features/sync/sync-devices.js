@@ -118,6 +118,11 @@ export function compareVersions(a, b) {
  * @param {Object} [options] - Options
  * @param {number} [options.now] - The time to judge at
  * @param {number} [options.windowMs] - How long the record must have run
+ *
+ * Known limits, for the release that acts on this: a put-back by a 3.96 or 3.97 build (a restore of a revision)
+ * carries the revision's manifest forward, record included, so a record can survive an older build's write; and
+ * every rewrite after a replaced push resets the record (`reset`), so a gist with frequent races restarts
+ * `devicesSince` often and may rarely reach the window.
  * @returns {boolean} True only when every recorded device is known to be at or above `version`
  */
 export function allDevicesAtLeast(manifest, version, { now = Date.now(), windowMs = DEVICE_SEEN_WINDOW_MS } = {}) {
