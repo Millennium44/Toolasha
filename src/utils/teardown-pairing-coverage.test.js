@@ -279,6 +279,10 @@ export function scanForUnpairedStarts(original) {
  * Keyed `<path from repo root>#<binding name>`.
  */
 const KNOWN_SAFE = {
+    'src/features/market/trade-history-display.js#tradeHistory':
+        'A registered feature the registry already owns (`tradeHistory` in entrypoint.js) that starts and stops ' +
+        'itself on its own setting listener; the display only awaits its idempotent `initialize()` so the history ' +
+        'is loaded before a draw, and stopping it from the display would end the recorder for every reader.',
     'src/features/combat/dps-graph.js#persister':
         'Started in `startDpsSampler()` and stopped in `stopDpsSampler()`, a teardown this scan does not know by ' +
         'name; `combat-dps-panel.js` calls `stopDpsSampler()` from its own cleanup on every switch and toggle.',
