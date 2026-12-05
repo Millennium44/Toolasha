@@ -30,6 +30,8 @@ const game = vi.hoisted(() => ({
     dto: {},
     zone: { zoneHrid: '/actions/combat/fly', difficultyTier: 0 },
     lastRun: null,
+    /** Keys the game-data payload carries (`dragonPlanetRules`), as buildGameDataPayload sets them */
+    gameDataFlags: {},
     simResult: {},
     /** Set to a pending promise to park `runSimulation` mid-flight */
     runGate: null,
@@ -104,7 +106,7 @@ vi.mock('../../core/websocket.js', () => ({
 vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
     seedSimPriceCache: (cache) => cache,
 
-    buildGameDataPayload: () => ({}),
+    buildGameDataPayload: () => ({ ...game.gameDataFlags }),
     // A fresh copy each time, as the real one builds: a test that mutated the
     // snapshot would otherwise be mutating what the adapter is pretending to read
     buildPlayerDTO: () => (game.dto ? structuredClone(game.dto) : null),
@@ -228,6 +230,7 @@ beforeEach(() => {
     game.dto = loadout();
     game.zone = { zoneHrid: '/actions/combat/fly', difficultyTier: 0 };
     game.lastRun = null;
+    game.gameDataFlags = {};
     game.simResult = {};
     game.runGate = null;
     replayCheck.observations = [];
@@ -1603,6 +1606,30 @@ describe('what the check simulates', () => {
             // so rather than guessing — and the export carries the answer
             expect(replayCheck.uptime).toEqual({ empty: true });
             expect(replayCheck.exportFile().uptime).toEqual({ empty: true });
+        });
+    });
+
+    test('on the test server, the sim respawns a dead player in 15 s, as the recorded fights did', () => {
+        // The engine keeps the live 150 s for modelling live characters; against test-server fights that
+        // counted ~135 s of extra dead time per death and read as the real run hitting 7% harder (live, 12-05)
+        game.simResult = simResult;
+        game.gameDataFlags = { dragonPlanetRules: true };
+        replayCheck.observations = [evenObservation({ fights: 6 })];
+
+        return replayCheck.check().then(() => {
+            expect(game.lastRun.playerRespawnSeconds).toBe(15);
+            expect(game.lastRun.gameData.dragonPlanetRules).toBe(true);
+        });
+    });
+
+    test('on the live server, the sim keeps its own respawn', () => {
+        game.simResult = simResult;
+        game.gameDataFlags = { dragonPlanetRules: false };
+        replayCheck.observations = [evenObservation({ fights: 6 })];
+
+        return replayCheck.check().then(() => {
+            expect(game.lastRun).not.toBe(null);
+            expect('playerRespawnSeconds' in game.lastRun).toBe(false);
         });
     });
 

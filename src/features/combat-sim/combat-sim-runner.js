@@ -730,6 +730,8 @@ export function splitTaskRemaining(playerDTOs, taskDamageMode, chunks, index) {
  *   engine/task-damage-mode.js.
  * @param {boolean} [params.isTaskFight] - The old boolean form of the above;
  *   `true` still means `everyFight`.
+ * @param {number} [params.playerRespawnSeconds] - How long a dead player waits to
+ *   respawn in an open zone. Omit for the engine's own (the live server's 150 s).
  * @param {Function} [onProgress] - Called with (percent: 0-100)
  * @returns {Promise<Object>} Merged SimResult
  */
@@ -807,6 +809,7 @@ export async function runSimulation(params, onProgress, { preempt = true, worker
             simulationTimeLimit: chunkHours * ONE_HOUR_NS,
             extraBuffs,
             taskDamageMode,
+            playerRespawnSeconds: params.playerRespawnSeconds,
             // Each chunk needs its own stream or all four would replay the same
             // fights, but chunk N must match across compared runs — so the
             // per-chunk seed is derived from (seed, index), not randomized.

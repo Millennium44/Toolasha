@@ -279,6 +279,12 @@ export const SIM_NOISE_FLOOR_PCT = 2;
 export const SIM_HOURS = 12;
 
 /**
+ * A dead player's wait on the test server since the 2026-12-04 Dragon Planet patch: 15 s, inside the same
+ * battle (`respawnTime` on the wire, every death seen). The sim's own default stays the live 150 s.
+ */
+export const TEST_SERVER_PLAYER_RESPAWN_SECONDS = 15;
+
+/**
  * The denominator every observed rate is over.
  *
  * Written once and quoted in the tooltips, because the one way a decomposition
@@ -2716,9 +2722,10 @@ class ReplayCheck {
                 taskMonsterRemaining: {},
             };
 
+            const gameData = buildGameDataPayload();
             const simResult = await runSimulation(
                 {
-                    gameData: buildGameDataPayload(),
+                    gameData,
                     playerDTOs: [dto],
                     zoneHrid: observed.zoneHrid,
                     difficultyTier: observed.difficultyTier || 0,
@@ -2735,6 +2742,13 @@ class ReplayCheck {
                     // what this measures. The override off and the DTO's tasks
                     // emptied above are the two halves of the same decision.
                     taskDamageMode: TASK_DAMAGE_OFF,
+                    // The fights being replayed respawned a dead player in 15 s (the test server since the
+                    // Dragon Planet patch). The engine's 150 s is the live rule, kept for modelling live
+                    // characters; here it would count about 135 s of extra dead time per death against the
+                    // sim and read as the real run hitting harder.
+                    ...(gameData?.dragonPlanetRules === true
+                        ? { playerRespawnSeconds: TEST_SERVER_PLAYER_RESPAWN_SECONDS }
+                        : {}),
                 },
                 (percent) => {
                     this.progress = percent;
