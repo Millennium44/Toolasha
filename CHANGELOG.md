@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim: a unit's own reapplied debuff replaces its old one
+
+The Combat Sim now follows the game's rule for buffs and debuffs: each unit keeps one instance per target, so a weaker reapply replaces its own stronger one, while applications from different units still use the strongest. This mainly affects a bulwark's Expose on the test server.
+
 ### Sim Accuracy uses the test server's 15 s respawn
 
 On the test server, the Sim Accuracy check now simulates a dead player coming back in 15 s, as the recorded fights do, instead of the live server's 150 s. The long wait had made real fights look about 7% stronger than the sim. The Combat Sim itself keeps 150 s.

@@ -134,6 +134,118 @@ describe('CombatUnit.removeExpiredBuffs fallback', () => {
     });
 });
 
+// Developer, 2026-12-05, for every buff and debuff: one instance per (applying unit, target, buff unique). A unit's
+// new application replaces its own, even a weaker one; different units' instances coexist and the strongest applies.
+describe('CombatUnit.addBuff keeps one instance per applier', () => {
+    const HRID = '/buff_uniques/speed_aura';
+    const ratio = (unit) => unit.combatBuffs[HRID]?.ratioBoost;
+    const count = (unit) => unit.buffSources.get(HRID)?.length ?? 0;
+
+    test('a weaker reapply from the same applier replaces its stronger one at once', () => {
+        const unit = makeUnit();
+        const a = makeUnit();
+        unit.addBuff(auraBuff(0.3, 60 * NS), 0, a);
+        unit.addBuff(auraBuff(0.1, 60 * NS), 5 * NS, a);
+        expect(ratio(unit)).toBe(0.1);
+        expect(count(unit)).toBe(1);
+        unit.removeExpiredBuffs(65 * NS - 1);
+        expect(ratio(unit)).toBe(0.1);
+        unit.removeExpiredBuffs(65 * NS);
+        expect(ratio(unit)).toBeUndefined();
+    });
+
+    test('a stronger reapply from the same applier replaces its weaker one', () => {
+        const unit = makeUnit();
+        const a = makeUnit();
+        unit.addBuff(auraBuff(0.1, 120 * NS), 0, a);
+        unit.addBuff(auraBuff(0.3, 30 * NS), 5 * NS, a);
+        expect(ratio(unit)).toBe(0.3);
+        expect(count(unit)).toBe(1);
+        // The weaker one is gone, not waiting underneath
+        unit.removeExpiredBuffs(35 * NS);
+        expect(ratio(unit)).toBeUndefined();
+    });
+
+    test('the same applier at the same strength refreshes', () => {
+        const unit = makeUnit();
+        const a = makeUnit();
+        unit.addBuff(auraBuff(0.2, 60 * NS), 0, a);
+        unit.addBuff(auraBuff(0.2, 60 * NS), 30 * NS, a);
+        expect(count(unit)).toBe(1);
+        unit.removeExpiredBuffs(89 * NS);
+        expect(ratio(unit)).toBe(0.2);
+        unit.removeExpiredBuffs(90 * NS);
+        expect(ratio(unit)).toBeUndefined();
+    });
+
+    test('two appliers: the strongest applies, and the weaker holds for its own time after it lapses', () => {
+        const unit = makeUnit();
+        const a = makeUnit();
+        const b = makeUnit();
+        unit.addBuff(auraBuff(0.3, 30 * NS), 0, a);
+        unit.addBuff(auraBuff(0.1, 30 * NS), 10 * NS, b);
+        expect(ratio(unit)).toBe(0.3);
+        expect(count(unit)).toBe(2);
+        unit.removeExpiredBuffs(30 * NS);
+        expect(ratio(unit)).toBe(0.1);
+        unit.removeExpiredBuffs(40 * NS);
+        expect(ratio(unit)).toBeUndefined();
+    });
+
+    test("three appliers: one's weaker reapply replaces only its own", () => {
+        const unit = makeUnit();
+        const [a, b, c] = [makeUnit(), makeUnit(), makeUnit()];
+        unit.addBuff(auraBuff(0.3, 60 * NS), 0, a);
+        unit.addBuff(auraBuff(0.2, 60 * NS), 0, b);
+        unit.addBuff(auraBuff(0.1, 60 * NS), 0, c);
+        expect(ratio(unit)).toBe(0.3);
+        unit.addBuff(auraBuff(0.05, 60 * NS), 5 * NS, a);
+        expect(ratio(unit)).toBe(0.2);
+        expect(count(unit)).toBe(3);
+        unit.addBuff(auraBuff(0.25, 60 * NS), 6 * NS, c);
+        expect(ratio(unit)).toBe(0.25);
+        expect(count(unit)).toBe(3);
+    });
+
+    test('two appliers at the same strength count once, and the effective one is the latest to expire', () => {
+        const unit = makeUnit();
+        const a = makeUnit();
+        const b = makeUnit();
+        unit.addBuff(auraBuff(0.2, 60 * NS), 0, a);
+        unit.addBuff(auraBuff(0.2, 60 * NS), 20 * NS, b);
+        expect(Object.keys(unit.combatBuffs)).toEqual([HRID]);
+        expect(unit.combatBuffs[HRID].startTime).toBe(20 * NS);
+        unit.removeExpiredBuffs(60 * NS);
+        expect(ratio(unit)).toBe(0.2);
+        unit.removeExpiredBuffs(80 * NS);
+        expect(ratio(unit)).toBeUndefined();
+    });
+
+    test('no applier keeps the old rule: same strength refreshes, a weaker one waits underneath', () => {
+        const unit = makeUnit();
+        unit.addBuff(auraBuff(0.3, 30 * NS), 0);
+        unit.addBuff(auraBuff(0.1, 60 * NS), 5 * NS);
+        expect(ratio(unit)).toBe(0.3);
+        expect(count(unit)).toBe(2);
+        unit.addBuff(auraBuff(0.3, 30 * NS), 10 * NS);
+        expect(count(unit)).toBe(2);
+        unit.removeExpiredBuffs(40 * NS);
+        expect(ratio(unit)).toBe(0.1);
+        // An applier's instance never replaces a sourceless one
+        unit.addBuff(auraBuff(0.05, 60 * NS), 41 * NS, makeUnit());
+        expect(count(unit)).toBe(2);
+        expect(ratio(unit)).toBe(0.1);
+    });
+
+    test('the applier is not serialized with the buff', () => {
+        const unit = makeUnit();
+        unit.addBuff(auraBuff(0.2, 60 * NS), 0, makeUnit());
+        expect(Object.keys(unit.combatBuffs[HRID])).not.toContain('applier');
+        expect(() => JSON.stringify(unit.combatBuffs)).not.toThrow();
+        expect(structuredClone(unit.combatBuffs)[HRID].ratioBoost).toBe(0.2);
+    });
+});
+
 describe('CombatUnit.updateCombatDetails max HP/MP buffs', () => {
     // The guild shrine's max-HP/MP bonus arrives as these buff types; the engine
     // used to ignore them, computing HP/MP on the equipment ratio alone.
