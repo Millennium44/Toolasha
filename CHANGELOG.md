@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Lookup can retransmute an output
 
-In Alchemy Best Items → Lookup, each output now has a Retransmute button beside Keep, Sell and Ignore, worth what transmuting it again earns at the lookup's gold rate. Outputs start on whichever of Sell and Retransmute pays more; it follows the Retransmute figure setting.
+In Alchemy Best Items → Lookup, each output now has a Retransmute button beside Keep, Sell and Ignore, worth what transmuting it again earns at the lookup's gold rate. Outputs start on whichever of Sell and Retransmute pays more unless you marked them to keep, and an All rows line sets or resets every row at once.
 
 ### Combat Sim follows the 2026-12-06 test-server patch
 
