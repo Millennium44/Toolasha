@@ -318,7 +318,8 @@ function bookSetupKey(result) {
 /**
  * Work out, in slices that yield to the page, the per-attempt terms of every book a lookup's outputs reach, so the
  * synchronous {@link retransmuteBookValue} that follows only does arithmetic. The terms are the only costly part
- * (one calculator run per book and setup); this fills the same cache `retransmuteBookValue` reads.
+ * (one calculator run per book and setup); this fills the caches `retransmuteBookValue` reads, the terms and then
+ * each book's figure.
  * @param {string[]} hrids - Output items to warm (those without a transmute table are skipped)
  * @param {Object} result - The run's calculator result (its setup)
  * @param {Object} options
@@ -346,6 +347,17 @@ export async function warmBookTerms(hrids, result, options) {
         if (sellValueOf(hrid, true) === null || !table) continue;
         termsOf(hrid, setup.calcSetup, setup.setupKey);
         for (const drop of table) queue.push(drop.itemHrid);
+        if (Date.now() - sliceStart >= sliceMs) {
+            await yieldFn();
+            if (!isCurrent()) return false;
+            sliceStart = Date.now();
+        }
+    }
+    // The terms are all in: solving each book is arithmetic. Fill the figure cache too, so a row that only reads
+    // what has been worked out (`cachedOnly`) finds its book
+    for (const hrid of hrids) {
+        if (!tableOf(hrid)) continue;
+        retransmuteBookValue(hrid, result, { goldRate, maxNodes });
         if (Date.now() - sliceStart >= sliceMs) {
             await yieldFn();
             if (!isCurrent()) return false;

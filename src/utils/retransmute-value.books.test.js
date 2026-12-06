@@ -336,6 +336,16 @@ describe('the terms are warmed in slices', () => {
         expect(engine.termsCalls).toHaveLength(1);
     });
 
+    test('after the warm-up a cachedOnly read finds the book, and still asks the calculator for nothing', async () => {
+        chain();
+        await warmBookTerms([A], RESULT, { goldRate: 10_000, yieldFn: async () => {} });
+        const asked = engine.termsCalls.length;
+        const figure = retransmuteBookValue(A, RESULT, { goldRate: 10_000, cachedOnly: true });
+        expect(figure).not.toBeNull();
+        expect(figure.retransmute).toBeCloseTo(retransmuteBookValue(A, RESULT, { goldRate: 10_000 }).retransmute, 9);
+        expect(engine.termsCalls).toHaveLength(asked);
+    });
+
     test('cachedOnly never solves: it answers only what was worked out', async () => {
         chain();
         expect(retransmuteBookValue(A, RESULT, { goldRate: 10_000, cachedOnly: true })).toBeNull();

@@ -57,7 +57,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 }));
 
 const { computeGetIt, computeUseIt } = await import('./alchemy-lookup.js');
-const { clearRetransmuteCaches, retransmuteBookValue } = await import('../../utils/retransmute-value.js');
+const { clearRetransmuteCaches, warmBookTerms } = await import('../../utils/retransmute-value.js');
 
 const SRC = '/items/source_book';
 const TARGET = '/items/target_item';
@@ -156,26 +156,34 @@ describe('what an output starts on and how it is valued', () => {
     });
 
     // A row on Keep or Ignore never solves on its own: it reads what the lookup's sliced warm-up worked out
-    const warm = (hrid = BOOK, goldRate = 10_000) => retransmuteBookValue(hrid, run(SRC), { goldRate });
+    // The lookup's own warm-up (what `lookup()` runs before the sums), not a direct solve
+    const warm = async (hrid = BOOK, goldRate = 10_000) => {
+        await warmBookTerms([hrid], run(SRC), { goldRate, yieldFn: async () => {} });
+    };
 
-    test('a row on Sell or Keep never solves on its own: it offers Retransmute only once the warm-up has run', () => {
-        const cold = lineOf(
-            use(() => 'sell'),
-            BOOK
-        );
-        expect(cold.retransmutable).toBeUndefined();
-        expect(engine.termsCalls).toBe(0);
-        warm();
-        expect(
+    test('a row on Sell or Keep never solves on its own: it offers Retransmute once the warm-up has run', async () => {
+        const sellRow = () =>
             lineOf(
                 use(() => 'sell'),
                 BOOK
-            ).retransmutable
-        ).toBe(true);
+            );
+        const keepRow = () =>
+            lineOf(
+                use((hrid) => (hrid === BOOK ? 'keep' : 'auto')),
+                BOOK
+            );
+        expect(sellRow().retransmutable).toBeUndefined();
+        expect(engine.termsCalls).toBe(0);
+        await warm();
+        // Rows explicitly on Sell and on Keep both offer it, and the read asks the calculator for nothing new
+        const asked = engine.termsCalls;
+        expect(sellRow().retransmutable).toBe(true);
+        expect(keepRow().retransmutable).toBe(true);
+        expect(engine.termsCalls).toBe(asked);
     });
 
-    test('a saved Keep still wins by default, and Retransmute is still on offer', () => {
-        warm();
+    test('a saved Keep still wins by default, and Retransmute is still on offer', async () => {
+        await warm();
         const book = lineOf(
             use((hrid) => (hrid === BOOK ? 'keep' : 'auto')),
             BOOK
@@ -186,8 +194,8 @@ describe('what an output starts on and how it is valued', () => {
         expect(book.unit).toBeCloseTo(980 * 1.1, 6);
     });
 
-    test('Ignore is never a default and stays 0 with Retransmute still offered', () => {
-        warm();
+    test('Ignore is never a default and stays 0 with Retransmute still offered', async () => {
+        await warm();
         const book = lineOf(
             use((hrid) => (hrid === BOOK ? 'ignore' : 'auto')),
             BOOK
