@@ -1841,7 +1841,7 @@ class SettingsUI {
         if (!confirmed) return;
 
         const owner = captureBulkOwner();
-        const applied = await applyPresets(presetIds);
+        const applied = await applyPresets(presetIds, owner, { record: false });
         // Applied for a character that is no longer on screen: applyPreset wrote nothing, so say nothing
         if (!isBulkOwnerCurrent(owner)) return;
         if (!applied) {

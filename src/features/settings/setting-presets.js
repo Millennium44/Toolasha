@@ -680,25 +680,52 @@ export async function saveBulkSnapshot(owner = captureBulkOwner()) {
         typeof after === 'object' &&
         Object.keys(after).length > 0 &&
         Object.entries(after).every(([id, value]) => !(id in current) || current[id] === value);
-    const snapshot = untouched ? { ...current, ...withoutAfter(existing) } : current;
+    // A kept copy is cut to today's switch list: one an older build owned may no longer be a checkbox
+    const kept = untouched
+        ? Object.fromEntries(Object.entries(withoutAfter(existing)).filter(([id]) => id in current))
+        : {};
+    const snapshot = { ...current, ...kept };
     const saved = await storage.setJSON(bulkSnapshotKey(owner.characterId), snapshot, 'settings', true);
     if (saved === false) throw new Error('The undo snapshot could not be saved');
+    // Stamp the copy this write owns, so its later recordBulkAfter can tell it was not replaced or cleared since
+    owner.bulkGeneration = bumpBulkGeneration(owner);
     return snapshot;
+}
+
+/** Per snapshot key: bumped by every save and clear in this tab */
+const bulkGenerations = new Map();
+
+/**
+ * @param {{characterId: (string|undefined)}} owner
+ * @returns {number} The key's new generation
+ */
+function bumpBulkGeneration(owner) {
+    const key = bulkSnapshotKey(owner.characterId);
+    const generation = (bulkGenerations.get(key) || 0) + 1;
+    bulkGenerations.set(key, generation);
+    return generation;
 }
 
 /**
  * Note the switches a bulk write left, so the next bulk write can tell whether anything changed in between.
- * Call once the write (and any mode re-apply) is done. A failure only costs the keep-the-older-copy rule.
- * @param {{characterId: (string|undefined)}} [owner] - Captured owner; defaults to the current character
+ * Call once the write (and any mode re-apply) is done, with no await in between: the values are read at the call,
+ * so a sync pull or a click landing while this saves is never counted as part of the bulk write. Writes nothing
+ * once the copy this owner saved has been replaced or cleared (a Restore pressed meanwhile), so a used-up
+ * copy never comes back. A failure only costs the keep-the-older-copy rule.
+ * @param {{characterId: (string|undefined), bulkGeneration?: number}} owner - The owner saveBulkSnapshot stamped
  * @returns {Promise<void>}
  */
-export async function recordBulkAfter(owner = captureBulkOwner()) {
+export async function recordBulkAfter(owner) {
+    const after = currentBulkValues();
+    const generation = owner?.bulkGeneration;
+    if (generation === undefined) return;
     try {
         const record = await loadBulkRecord(owner);
         if (!record || !isBulkOwnerCurrent(owner)) return;
+        if (bulkGenerations.get(bulkSnapshotKey(owner.characterId)) !== generation) return;
         await storage.setJSON(
             bulkSnapshotKey(owner.characterId),
-            { ...withoutAfter(record), [BULK_AFTER_FIELD]: currentBulkValues() },
+            { ...withoutAfter(record), [BULK_AFTER_FIELD]: after },
             'settings',
             true
         );
@@ -754,6 +781,8 @@ function currentBulkValues() {
  * @returns {Promise<void>}
  */
 export async function clearBulkSnapshot(owner = captureBulkOwner()) {
+    // Before the await: a recordBulkAfter in flight checks this and must not write the copy back
+    bumpBulkGeneration(owner);
     // null, not a delete: sync carries whole keys, so a deleted snapshot comes back from the gist on the next pull
     // and the Restore button with it. A null is a newer value the whole-key rule carries; readers treat it as absent.
     await storage.set(bulkSnapshotKey(owner.characterId), null, 'settings', true);
@@ -789,10 +818,14 @@ export function writeCheckboxValues(values) {
  * the base), everything in none of them off. Restore undoes the whole combined apply.
  *
  * @param {string[]} presetIds - Ids from `SETTING_PRESETS`; Defaults only on its own
+ * @param {{characterId: (string|undefined)}} [owner] - Captured owner; a caller that records the result again
+ *   after its own mode re-apply passes its owner, so that record is checked against this write's copy
+ * @param {{record?: boolean}} [options] - `record: false` leaves the after-record to that caller, which then makes it
+ *   with no await between this write and its own read of the switches
  * @returns {Promise<Object<string, boolean>|null>} The values written, or null when an id is unknown, Defaults was
  *   mixed with others, the undo snapshot could not be saved, or the character changed mid-write (nothing is written)
  */
-export async function applyPresets(presetIds) {
+export async function applyPresets(presetIds, owner = captureBulkOwner(), { record = true } = {}) {
     try {
         const presets = presetsForSelection(presetIds);
         if (!presets) {
@@ -800,7 +833,6 @@ export async function applyPresets(presetIds) {
             return null;
         }
 
-        const owner = captureBulkOwner();
         const values = resolvePresetValues(presets);
         await saveBulkSnapshot(owner);
         if (!isBulkOwnerCurrent(owner)) {
@@ -809,7 +841,7 @@ export async function applyPresets(presetIds) {
             return null;
         }
         writeCheckboxValues(values);
-        await recordBulkAfter(owner);
+        if (record) await recordBulkAfter(owner);
         return values;
     } catch (error) {
         console.error('[SettingPresets] Applying a preset failed:', error);

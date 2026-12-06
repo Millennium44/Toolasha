@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     snapshotWrite: true,
     snapshotGate: null,
     persist: false,
+    loadGate: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -48,7 +49,12 @@ vi.mock('../../core/storage.js', () => ({
             if (mocks.persist) mocks.stored.set(key, value);
             return true;
         },
-        getJSON: async (key) => mocks.stored.get(key) ?? null,
+        getJSON: async (key) => {
+            // The value is read when the read starts, as IndexedDB does; a held read only delivers it late
+            const value = mocks.stored.get(key) ?? null;
+            if (mocks.loadGate) await mocks.loadGate;
+            return value;
+        },
         set: async (key, value) => {
             mocks.stored.set(key, value);
         },
@@ -75,6 +81,9 @@ const {
     bulkSnapshotKey,
     loadBulkSnapshot,
     clearBulkSnapshot,
+    saveBulkSnapshot,
+    recordBulkAfter,
+    captureBulkOwner,
 } = await import('./setting-presets.js');
 
 const BOOLEAN_TYPES = new Set(['checkbox', 'checkboxWithButton']);
@@ -555,6 +564,59 @@ describe('a bulk write on top of an untouched one keeps the older undo copy', ()
 
     afterEach(() => {
         mocks.persist = false;
+        mocks.loadGate = null;
+    });
+
+    /** Hold every storage read until the returned release is called. @returns {Function} */
+    function holdLoads() {
+        let release;
+        mocks.loadGate = new Promise((resolve) => {
+            release = () => {
+                mocks.loadGate = null;
+                resolve();
+            };
+        });
+        return release;
+    }
+
+    test('a Restore pressed while the result is being recorded is not undone by that record', async () => {
+        const owner = captureBulkOwner();
+        await saveBulkSnapshot(owner);
+        const release = holdLoads();
+        const recording = recordBulkAfter(owner);
+        await clearBulkSnapshot(); // Restore used the copy up
+        release();
+        await recording;
+        expect(mocks.stored.get(bulkSnapshotKey())).toBeNull();
+    });
+
+    test('a switch changed while the result is being recorded is not counted as part of the bulk write', async () => {
+        const owner = captureBulkOwner();
+        await saveBulkSnapshot(owner);
+        const release = holdLoads();
+        const recording = recordBulkAfter(owner);
+        mocks.settingsMap.actionBar_enabled.isTrue = !mocks.settingsMap.actionBar_enabled.isTrue; // a sync pull lands
+        const changedTo = mocks.settingsMap.actionBar_enabled.isTrue;
+        release();
+        await recording;
+        expect(mocks.stored.get(bulkSnapshotKey()).__after.actionBar_enabled).toBe(!changedTo);
+    });
+
+    test('a record for a copy a newer bulk write replaced writes nothing', async () => {
+        const first = captureBulkOwner();
+        await saveBulkSnapshot(first);
+        const second = captureBulkOwner();
+        await saveBulkSnapshot(second);
+        await recordBulkAfter(first);
+        expect(mocks.stored.get(bulkSnapshotKey())).not.toHaveProperty('__after');
+    });
+
+    test('a kept copy drops ids the current build no longer owns', async () => {
+        await applyPresets(['essentials']);
+        const record = mocks.stored.get(bulkSnapshotKey());
+        mocks.stored.set(bulkSnapshotKey(), { ...record, retiredSetting: true });
+        await applyPresets(['essentials']);
+        expect(await loadBulkSnapshot()).not.toHaveProperty('retiredSetting');
     });
 
     test('Essentials pressed three times still restores the switches from before the first press', async () => {
