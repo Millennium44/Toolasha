@@ -121,6 +121,25 @@ describe('a book valued alone, by hand', () => {
         expect(figure.value).toBeCloseTo(40 / 0.75, 6);
     });
 
+    test('a forced retransmute is one attempt with a returned copy at its value, not a continuation', () => {
+        engine.itemDetails[C] = book([row(C, 0.5), row(D, 0.5)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        // Selling the copy (100) pays more than retransmuting it (53.33), so the copy comes back at 100:
+        // 0.5 x (0.5 x 100 + 0.5 x 200) - 10 = 65. The continuation formula would say 53.33
+        engine.sells = { [C]: 100, [D]: 200 };
+        const loses = retransmuteBookValue(C, RESULT, { goldRate: 10_000 });
+        expect(loses.retransmute).toBeCloseTo(65, 6);
+        expect(loses.value).toBeCloseTo(100, 6);
+
+        // Where retransmuting the copy does pay (sell 30), it is worth 53.33 and so is the single attempt
+        clearRetransmuteCaches();
+        engine.sells = { [C]: 30, [D]: 200 };
+        const pays = retransmuteBookValue(C, RESULT, { goldRate: 10_000 });
+        expect(pays.retransmute).toBeCloseTo(40 / 0.75, 6);
+        expect(pays.value).toBeCloseTo(40 / 0.75, 6);
+    });
+
     test('a chain with a book that has no real sell order is a lower bound, never counted as worth something', () => {
         engine.itemDetails[E] = book([row(F, 0.5), row(D, 0.5)]);
         engine.itemDetails[F] = book([row(D, 1)]);

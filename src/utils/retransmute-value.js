@@ -422,9 +422,26 @@ export function retransmuteBookValue(hrid, result, options = {}) {
         node.retransmuteValue !== null &&
         Number.isFinite(node.retransmuteValue)
     ) {
+        // One forced attempt, every output (a self-return too) at its settled value V: not the self-drop
+        // continuation `node.retransmuteValue` solves, which retransmutes each returned copy again even where selling
+        // it pays more
+        const { successRate, actionsPerHour, catalystCostPerAttempt, coinCost, teaCostPerAttempt, bulkMultiplier } =
+            node.terms;
+        const cost =
+            ((catalystCostPerAttempt || 0) +
+                (coinCost || 0) +
+                (teaCostPerAttempt || 0) +
+                (actionsPerHour > 0 ? goldRate / actionsPerHour : 0)) /
+            (bulkMultiplier || 1);
+        let returned = 0;
+        for (const drop of node.table) {
+            const out = solved.nodes.get(drop.itemHrid);
+            if (!out || out.value === null) continue;
+            returned += drop.dropRate * ((drop.minCount + drop.maxCount) / 2) * out.value;
+        }
         figure = {
             sell: node.sell,
-            retransmute: node.retransmuteValue,
+            retransmute: successRate * returned - cost,
             value: node.value,
             partial: solved.partialItems.size > 0 || solved.nodeCapHit,
             partialItems: [...solved.partialItems],
