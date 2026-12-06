@@ -48,6 +48,7 @@ const CACHE_BUCKET_MS = 60 * 1000;
 let cacheSignature = null;
 const resultCache = new Map();
 const termsCache = new Map();
+const bookCache = new Map();
 
 /**
  * Forget every memoised figure and per-book term.
@@ -57,6 +58,7 @@ export function clearRetransmuteCaches() {
     cacheSignature = null;
     resultCache.clear();
     termsCache.clear();
+    bookCache.clear();
 }
 
 /**
@@ -245,23 +247,101 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
 }
 
 /**
- * The walk and the iteration of {@link retransmuteValue}, uncached.
- * @param {Object} plain
- * @param {Object} calcSetup
- * @param {string} setupKey
- * @param {number} goldRate
- * @param {{rootHrid: string, rootTable: Array, buyPrice: number, bulk: number, maxNodes: number}} root
- * @returns {Object}
+ * What one more transmute of a single book is worth, for a caller that holds a book's value apart from any root (the
+ * Alchemy Lookup's Retransmute choice). The book is solved inside its whole drop graph, so a cycle (A drops B, B drops
+ * A), a self-drop and a deep chain are valued as {@link retransmuteValue} values them.
+ *
+ * `retransmute` is T, the value of one more attempt on the book with each of its outputs at V = max(sell, T): the
+ * forced figure, which can sit below `sell` (retransmuting loses). `value` is V itself.
+ *
+ * The gold rate is the caller's, never read from the setting: the Lookup has its own override. Every figure is
+ * charged at it and the caches are keyed on it.
+ *
+ * @param {string} hrid - A base item (enhancement level 0)
+ * @param {Object} result - The calculator result the book was an output of; only its winning catalyst and tea matter
+ *   (the setup the book would be retransmuted under)
+ * @param {{goldRate: number, maxNodes?: number}} options
+ * @returns {{sell: number, retransmute: number, value: number, partial: boolean, partialItems: string[],
+ *   nodeCapHit: boolean}|null} Null when there is no figure: gold rate 0, no table, no real sell order for the book,
+ *   terms that cannot be priced, a self-drop that never ends, or values that did not settle. `partial` marks a
+ *   lower bound (some book of the chain has no real sell order, or the walk hit the node cap)
  */
-function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPrice, bulk, maxNodes }) {
+export function retransmuteBookValue(hrid, result, options = {}) {
+    const goldRate = Number(options.goldRate);
+    if (!(goldRate > 0) || !hrid || !tableOf(hrid)) return null;
+    const signature = pricingSignature();
+    if (signature !== cacheSignature) {
+        clearRetransmuteCaches();
+        cacheSignature = signature;
+    }
+    const calcSetup = setupFor(result ?? {});
+    // The terms of a book depend on the catalyst and drinks it runs under and the character, never on the root's own
+    // rates, so one set of terms is shared by every source that uses the same setup
+    const setupKey = JSON.stringify([
+        calcSetup,
+        result?.catalystCost?.itemHrid ?? result?.winningCatalystHrid ?? null,
+        Boolean(result?.winningTeaUsed),
+        (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid).filter(Boolean),
+    ]);
+    const maxNodes = options.maxNodes ?? MAX_NODES;
+    const key = [hrid, goldRate, setupKey, alchemyLevel(), maxNodes, Math.floor(Date.now() / CACHE_BUCKET_MS)].join(
+        '|'
+    );
+    if (bookCache.has(key)) return bookCache.get(key);
+
+    const solved = solveBooks({
+        seeds: [hrid],
+        rootOutputHrids: new Set(),
+        estimatedByPlain: new Set(),
+        calcSetup,
+        setupKey,
+        goldRate,
+        maxNodes,
+    });
+    const node = solved.nodes.get(hrid);
+    let figure = null;
+    if (
+        solved.converged &&
+        node &&
+        node.sell !== null &&
+        node.terms &&
+        node.retransmuteValue !== null &&
+        Number.isFinite(node.retransmuteValue)
+    ) {
+        figure = {
+            sell: node.sell,
+            retransmute: node.retransmuteValue,
+            value: node.value,
+            partial: solved.partialItems.size > 0 || solved.nodeCapHit,
+            partialItems: [...solved.partialItems],
+            nodeCapHit: solved.nodeCapHit,
+        };
+    }
+    bookCache.set(key, figure);
+    return figure;
+}
+
+/**
+ * The walk and the iteration shared by {@link retransmuteValue} and {@link retransmuteBookValue}: every book
+ * reachable from the seeds through the drop tables, each valued as V = max(sell, retransmute), uncached.
+ * @param {Object} args
+ * @param {string[]} args.seeds - Where the walk starts (a root's outputs, or the one book being valued)
+ * @param {Set<string>} args.rootOutputHrids - Outputs of a root the plain figure counts (empty for one book)
+ * @param {Set<string>} args.estimatedByPlain - Root outputs the plain figure counts at an estimate
+ * @param {Object} args.calcSetup
+ * @param {string} args.setupKey
+ * @param {number} args.goldRate
+ * @param {number} args.maxNodes
+ * @returns {{nodes: Map<string, Object>, partialItems: Set<string>, estimatedItems: Set<string>,
+ *   nodeCapHit: boolean, converged: boolean}}
+ */
+function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setupKey, goldRate, maxNodes }) {
     // Every book reachable through the drop tables, breadth first, up to the cap
     const nodes = new Map();
     const partialItems = new Set();
     const estimatedItems = new Set();
-    const rootOutputHrids = new Set(rootTable.map((drop) => drop.itemHrid));
-    const estimatedByPlain = new Set(Array.isArray(plain.estimatedOutputs) ? plain.estimatedOutputs : []);
     let nodeCapHit = false;
-    const queue = rootTable.map((drop) => drop.itemHrid);
+    const queue = [...seeds];
     while (queue.length > 0) {
         const hrid = queue.shift();
         if (nodes.has(hrid)) continue;
@@ -291,10 +371,6 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
     }
 
     const priced = [...nodes.values()].filter((node) => node.sell !== null);
-    const rootOutputs = rootTable.map((drop) => nodes.get(drop.itemHrid)).filter(Boolean);
-    if (!rootOutputs.some((node) => node.sell !== null)) {
-        return { status: 'noFigure', reason: 'every output is unpriced', partial: true };
-    }
 
     // The value of a drop table's contents, leaving out the book being valued itself and any left-out book
     const restOf = (node) => {
@@ -335,6 +411,33 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
             node.value = next;
         }
         converged = change < TOLERANCE;
+    }
+    return { nodes, partialItems, estimatedItems, nodeCapHit, converged };
+}
+
+/**
+ * The walk and the iteration of {@link retransmuteValue}, uncached.
+ * @param {Object} plain
+ * @param {Object} calcSetup
+ * @param {string} setupKey
+ * @param {number} goldRate
+ * @param {{rootHrid: string, rootTable: Array, buyPrice: number, bulk: number, maxNodes: number}} root
+ * @returns {Object}
+ */
+function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPrice, bulk, maxNodes }) {
+    const solved = solveBooks({
+        seeds: rootTable.map((drop) => drop.itemHrid),
+        rootOutputHrids: new Set(rootTable.map((drop) => drop.itemHrid)),
+        estimatedByPlain: new Set(Array.isArray(plain.estimatedOutputs) ? plain.estimatedOutputs : []),
+        calcSetup,
+        setupKey,
+        goldRate,
+        maxNodes,
+    });
+    const { nodes, partialItems, estimatedItems, nodeCapHit, converged } = solved;
+    const rootOutputs = rootTable.map((drop) => nodes.get(drop.itemHrid)).filter(Boolean);
+    if (!rootOutputs.some((node) => node.sell !== null)) {
+        return { status: 'noFigure', reason: 'every output is unpriced', partial: true };
     }
     // A cycle whose books each return more than they cost grows without bound; its "value" is no figure
     if (!converged) return { status: 'noFigure', reason: 'did not settle', partial: true };

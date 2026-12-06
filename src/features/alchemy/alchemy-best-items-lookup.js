@@ -23,11 +23,15 @@ export const LOOKUP_DEBOUNCE_MS = 300;
 const RESALE_DAYS_FLAG = 1;
 
 const ACTION_LABELS = { decompose: 'Decompose', transmute: 'Transmute', coinify: 'Coinify' };
-const MODE_LABELS = { keep: 'Keep', sell: 'Sell', ignore: 'Ignore' };
+const MODE_LABELS = { keep: 'Keep', sell: 'Sell', ignore: 'Ignore', retransmute: 'Retransmute' };
 const MODE_TITLES = {
     keep: 'Keep: worth what you would pay for it (buy side, no tax). This lookup only.',
     sell: "Sell: worth what selling it pays (sell side, after your character's tax). This lookup only.",
     ignore: 'Ignore: counted as worth nothing, and marked so. This lookup only.',
+    retransmute:
+        'Retransmute: worth what transmuting it again earns, its outputs sold or retransmuted whichever pays ' +
+        "more, each extra attempt's time charged at this lookup's gold rate. Can be less than selling it. " +
+        'This lookup only.',
 };
 
 /**
@@ -118,7 +122,7 @@ export class AlchemyLookupPanel {
         this.itemHrid = null;
         this.want = 1;
         this.goldOverride = null;
-        /** This lookup's what-ifs, by output hrid: 'keep', 'sell' or 'ignore'. Never saved */
+        /** This lookup's own choices, by output hrid: 'keep', 'sell', 'ignore' or 'retransmute'. Never saved */
         this.modes = new Map();
         this.expanded = new Set();
         this.result = null;
@@ -262,12 +266,27 @@ export class AlchemyLookupPanel {
     }
 
     /**
-     * One output's what-if mode: this lookup's choice, else the saved keep list's.
+     * One output's what-if mode: this lookup's choice, else Keep when the saved keep list marks it, else
+     * `auto` (the better of Sell and Retransmute, where retransmuting is offered; Sell elsewhere).
      * @param {string} hrid
      * @returns {string}
      */
     modeOf(hrid) {
-        return this.modes.get(hrid) ?? alchemyLookup.initialModeOf(hrid);
+        return this.modes.get(hrid) ?? (alchemyLookup.initialModeOf(hrid) === 'keep' ? 'keep' : 'auto');
+    }
+
+    /**
+     * The mode a line was valued under: what the figure shows, which for an output still on `auto` is
+     * the one it resolved to.
+     * @param {Object} line - The merged output line
+     * @returns {string}
+     */
+    shownMode(line = {}) {
+        if (line.ignored) return 'ignore';
+        if (line.retransmuted) return 'retransmute';
+        if (line.kept) return 'keep';
+        // Anything else was sold, a Retransmute this row cannot offer (or no gold rate) included
+        return 'sell';
     }
 
     /**
@@ -358,7 +377,13 @@ export class AlchemyLookupPanel {
         const items = [];
         for (const row of rows) {
             for (const line of row.lines) {
-                if (line.role === 'output' && !line.kept && !line.ignored && line.value !== null) {
+                if (
+                    line.role === 'output' &&
+                    !line.kept &&
+                    !line.ignored &&
+                    !line.retransmuted &&
+                    line.value !== null
+                ) {
                     items.push({ itemHrid: line.itemHrid, enhancementLevel: 0 });
                 }
             }
@@ -385,7 +410,9 @@ export class AlchemyLookupPanel {
      * @returns {{text: string, flagged: boolean}|null} Null when not sold
      */
     resaleNote(line) {
-        if (line.role !== 'output' || line.kept || line.ignored || line.value === null) return null;
+        // A retransmuted output is not sold, so there is no sale to compare with the market's volume
+        if (line.role !== 'output' || line.kept || line.ignored || line.retransmuted || line.value === null)
+            return null;
         const volume = cachedItemVolume(line.itemHrid, 0);
         if (!volume || volume.known !== true) return { text: 'volume unknown', flagged: false };
         if (!(volume.unitsPerDay > 0)) return { text: 'no recent trades', flagged: true };
@@ -473,7 +500,9 @@ export class AlchemyLookupPanel {
         const notes = el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`);
         notes.textContent =
             `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
-            'Every output marked Keep, Sell or Ignore below counts that way here only, never in your saved list.';
+            'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
+            'saved list. An output starts on whichever of Sell and Retransmute pays more.' +
+            (result.goldPerHour > 0 ? '' : ' Retransmute needs a gold rate.');
         host.appendChild(notes);
 
         if (getIt.rows.length === 0) {
@@ -524,7 +553,7 @@ export class AlchemyLookupPanel {
             const key = `${row.actionType}|${row.sourceHrid}`;
             const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
             tr.setAttribute('data-mwi-lookup-source', key);
-            tr.title = 'Show every output, the spend, and the Keep / Sell / Ignore choices';
+            tr.title = 'Show every output, the spend, and the Keep / Sell / Retransmute / Ignore choices';
             const bound = row.partlyUnpriced ? '≤' : '';
             const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
             const cells = [
@@ -538,8 +567,8 @@ export class AlchemyLookupPanel {
                 ],
                 [qtyText(Math.ceil(row.runs)), CELL],
                 [timeReadable(row.seconds), CELL],
-                [`${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
-                [row.netSaved === null ? '—' : signed(row.netSaved), CELL],
+                [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
+                [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
             ];
             for (const [text, css] of cells) tr.appendChild(el('td', css, text));
             const net = tr.lastChild;
@@ -603,10 +632,15 @@ export class AlchemyLookupPanel {
                 how.textContent = 'coins';
                 worth.textContent = signed(line.value);
             } else {
-                how.appendChild(this.modeButtons(line.itemHrid));
+                how.appendChild(this.modeButtons(line.itemHrid, line));
                 if (line.ignored) worth.textContent = 'ignored (0)';
                 else if (line.value === null) worth.textContent = 'no price';
-                else {
+                else if (line.retransmuted) {
+                    // A partial retransmute figure leaves some book of the chain out: a lower bound
+                    worth.textContent =
+                        `↻ ${line.partial ? '≥' : ''}${money(line.unit)} retransmute → ` +
+                        `${line.partial ? '≥' : ''}${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
+                } else {
                     const side = line.kept ? 'buy' : 'sell, after tax';
                     worth.textContent = `${money(line.unit)} ${side} → ${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
                 }
@@ -645,14 +679,18 @@ export class AlchemyLookupPanel {
     }
 
     /**
-     * The Keep / Sell / Ignore buttons of one output.
+     * The Keep / Sell / Retransmute / Ignore buttons of one output. The pressed one is how the figure on
+     * this line was worked out (an output on `auto` shows the one it resolved to). Retransmute is offered
+     * only where the line says it can be (a book with a transmute table, a gold rate, a priceable chain).
      * @param {string} hrid
+     * @param {Object} [line] - The merged output line
      * @returns {HTMLElement}
      */
-    modeButtons(hrid) {
+    modeButtons(hrid, line = {}) {
         const group = el('span', 'display: inline-flex; gap: 2px;');
-        const current = this.modeOf(hrid);
+        const current = this.shownMode(line);
         for (const mode of alchemyLookup.MODES) {
+            if (mode === 'retransmute' && !line.retransmutable) continue;
             const button = el('button', '', MODE_LABELS[mode]);
             button.type = 'button';
             button.title = MODE_TITLES[mode];
@@ -663,7 +701,7 @@ export class AlchemyLookupPanel {
             setButtonVariant(button, mode === current ? 'primary' : 'quiet');
             button.addEventListener('click', (event) => {
                 event.stopPropagation();
-                if (this.modeOf(hrid) !== mode) this.setMode(hrid, mode);
+                if (this.shownMode(line) !== mode) this.setMode(hrid, mode);
             });
             group.appendChild(button);
         }

@@ -1,0 +1,216 @@
+/**
+ * `retransmuteBookValue`: what one more transmute of a single book is worth, with the books it drops valued as
+ * V = max(sell, T) around it. Same fixtures and stubs as `retransmute-value.test.js` (game field names, the
+ * calculator's per-attempt terms supplied by a stub); every expected figure is worked out by hand in the test.
+ */
+
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+
+const engine = vi.hoisted(() => ({
+    itemDetails: {},
+    /** hrid -> sell price before tax; absent = no order */
+    sells: {},
+    settings: {},
+    signature: 'a',
+    /** hrid -> terms the calculator would give; absent = null */
+    terms: {},
+    termsCalls: [],
+}));
+
+vi.mock('../core/config.js', () => ({ default: { getSetting: (key) => engine.settings[key] ?? null } }));
+vi.mock('../core/data-manager.js', () => ({
+    default: {
+        getItemDetails: (hrid) => engine.itemDetails[hrid] ?? null,
+        getSkills: () => [{ skillHrid: '/skills/alchemy', level: 100 }],
+    },
+}));
+vi.mock('./bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    alchemyProfitCalculator: () => ({
+        calculateTransmuteAttemptTerms: (hrid, setup) => {
+            engine.termsCalls.push([hrid, setup]);
+            return engine.terms[hrid] ?? null;
+        },
+    }),
+}));
+vi.mock('./market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getItemPriceInfo: (hrid) => ({
+        price: engine.sells[hrid] ?? null,
+        source: engine.sells[hrid] == null ? null : 'book',
+        estimated: false,
+    }),
+}));
+vi.mock('./profit-helpers.js', () => ({ calculatePriceAfterTax: (price) => price }));
+vi.mock('./decompose-chain-value.js', () => ({ pricingSignature: () => engine.signature }));
+
+const { retransmuteBookValue, clearRetransmuteCaches } = await import('./retransmute-value.js');
+
+const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
+const A = '/items/book_a';
+const B = '/items/book_b';
+const C = '/items/book_c';
+const D = '/items/plain_d';
+const E = '/items/book_e';
+const F = '/items/unpriced_f';
+
+const row = (itemHrid, dropRate, count = 1) => ({ itemHrid, dropRate, minCount: count, maxCount: count });
+const book = (table, success = 0.5) => ({
+    alchemyDetail: { transmuteSuccessRate: success, transmuteDropTable: table },
+});
+/** 1000 attempts an hour, success 0.5, nothing else to pay: at 10,000 gold/hr an attempt's time costs 10 */
+const terms = (over = {}) => ({
+    successRate: 0.5,
+    actionsPerHour: 1000,
+    catalystCostPerAttempt: 0,
+    coinCost: 0,
+    bulkMultiplier: 1,
+    ...over,
+});
+const RESULT = { winningCatalystHrid: null, winningTeaUsed: false };
+
+beforeEach(() => {
+    engine.itemDetails = {};
+    engine.sells = {};
+    engine.settings = { [GOLD_RATE]: 10_000 };
+    engine.signature = 'a';
+    engine.terms = {};
+    engine.termsCalls = [];
+    clearRetransmuteCaches();
+});
+
+describe('a book valued alone, by hand', () => {
+    test('a two-book cycle: the cheap book is worth retransmuting, the dear one is not', () => {
+        // A drops B (0.5 x1), B drops A (0.5 x1... rate 1). Time costs 10 an attempt, success 0.5
+        engine.itemDetails[A] = book([row(B, 0.5)]);
+        engine.itemDetails[B] = book([row(A, 1)]);
+        engine.terms = { [A]: terms(), [B]: terms() };
+        engine.sells = { [A]: 1000, [B]: 100 };
+
+        // V_A = 1000 (T_A = 0.5 x 0.5 x V_B - 10 is far below). T_B = 0.5 x 1 x V_A - 10 = 490 > 100, so V_B = 490
+        // and T_A = 0.25 x 490 - 10 = 112.5, which loses to selling A: a forced retransmute of A is below its sell
+        const dear = retransmuteBookValue(A, RESULT, { goldRate: 10_000 });
+        expect(dear.sell).toBe(1000);
+        expect(dear.retransmute).toBeCloseTo(112.5, 6);
+        expect(dear.retransmute).toBeLessThan(dear.sell);
+        expect(dear.value).toBeCloseTo(1000, 6);
+        expect(dear.partial).toBe(false);
+
+        const cheap = retransmuteBookValue(B, RESULT, { goldRate: 10_000 });
+        expect(cheap.sell).toBe(100);
+        expect(cheap.retransmute).toBeCloseTo(490, 6);
+        expect(cheap.retransmute).toBeGreaterThan(cheap.sell);
+        expect(cheap.value).toBeCloseTo(490, 6);
+    });
+
+    test('a book that drops itself is solved as a continuation', () => {
+        engine.itemDetails[C] = book([row(C, 0.5), row(D, 0.5)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        // rest = 0.5 x 200 = 100, self = 0.5: T = (0.5 x 100 - 10) / (1 - 0.5 x 0.5) = 40 / 0.75
+        const figure = retransmuteBookValue(C, RESULT, { goldRate: 10_000 });
+        expect(figure.retransmute).toBeCloseTo(40 / 0.75, 6);
+        expect(figure.value).toBeCloseTo(40 / 0.75, 6);
+    });
+
+    test('a chain with a book that has no real sell order is a lower bound, never counted as worth something', () => {
+        engine.itemDetails[E] = book([row(F, 0.5), row(D, 0.5)]);
+        engine.itemDetails[F] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [E]: terms(), [F]: terms() };
+        engine.sells = { [E]: 10, [D]: 200 };
+
+        // F has no order: it is left out of the sum (0), so T = 0.5 x (0.5 x 200) - 10 = 40, and flagged partial
+        const figure = retransmuteBookValue(E, RESULT, { goldRate: 10_000 });
+        expect(figure.retransmute).toBeCloseTo(40, 6);
+        expect(figure.partial).toBe(true);
+        expect(figure.partialItems).toEqual([F]);
+    });
+
+    test('a book at a negative figure keeps it: retransmuting it costs more than it returns', () => {
+        engine.itemDetails[C] = book([row(D, 0.01)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        // T = 0.5 x 0.01 x 200 - 10 = -9
+        expect(retransmuteBookValue(C, RESULT, { goldRate: 10_000 }).retransmute).toBeCloseTo(-9, 6);
+    });
+});
+
+describe('no figure, said as null', () => {
+    test('no gold rate, no table, no real sell order, unpriceable terms', () => {
+        engine.itemDetails[C] = book([row(D, 0.5)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        expect(retransmuteBookValue(C, RESULT, { goldRate: 0 })).toBeNull();
+        expect(retransmuteBookValue(C, RESULT, {})).toBeNull();
+        expect(retransmuteBookValue(D, RESULT, { goldRate: 10_000 })).toBeNull();
+        engine.sells[C] = undefined;
+        clearRetransmuteCaches();
+        expect(retransmuteBookValue(C, RESULT, { goldRate: 10_000 })).toBeNull();
+        engine.sells[C] = 30;
+        engine.terms = {};
+        clearRetransmuteCaches();
+        expect(retransmuteBookValue(C, RESULT, { goldRate: 10_000 })).toBeNull();
+    });
+
+    test('a cycle that returns more than it costs has no figure, never a huge one', () => {
+        engine.itemDetails[A] = book([row(B, 1, 4)], 1);
+        engine.itemDetails[B] = book([row(A, 1, 4)], 1);
+        engine.terms = { [A]: terms({ successRate: 1 }), [B]: terms({ successRate: 1 }) };
+        engine.sells = { [A]: 100, [B]: 100 };
+
+        expect(retransmuteBookValue(A, RESULT, { goldRate: 10_000 })).toBeNull();
+    });
+});
+
+describe("the gold rate is the caller's, and the cache is keyed on it", () => {
+    test('the setting is never read: a different rate gives a different figure', () => {
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        // The setting says 10,000, the callers say 10,000 and 30,000: an attempt costs 10 and 30
+        const low = retransmuteBookValue(C, RESULT, { goldRate: 10_000 });
+        const high = retransmuteBookValue(C, RESULT, { goldRate: 30_000 });
+        expect(low.retransmute).toBeCloseTo(0.5 * 200 - 10, 6);
+        expect(high.retransmute).toBeCloseTo(0.5 * 200 - 30, 6);
+        // And the first is not served again under the second's rate, nor the second under the first's
+        expect(retransmuteBookValue(C, RESULT, { goldRate: 10_000 }).retransmute).toBeCloseTo(90, 6);
+    });
+
+    test('the same inputs are worked out once; a new pricing signature works them out again', () => {
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        retransmuteBookValue(C, RESULT, { goldRate: 10_000 });
+        retransmuteBookValue(C, RESULT, { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(1);
+
+        engine.signature = 'b';
+        engine.sells[D] = 400;
+        expect(retransmuteBookValue(C, RESULT, { goldRate: 10_000 }).retransmute).toBeCloseTo(0.5 * 400 - 10, 6);
+    });
+
+    test("the book is asked for under the run's own catalyst and tea", () => {
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        retransmuteBookValue(
+            C,
+            { winningCatalystHrid: '/items/prime_catalyst', winningTeaUsed: true },
+            { goldRate: 1 }
+        );
+        expect(engine.termsCalls[0]).toEqual([C, { catalystHrid: '/items/prime_catalyst', usesTea: true }]);
+    });
+});

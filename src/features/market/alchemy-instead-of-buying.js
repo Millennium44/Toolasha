@@ -261,7 +261,7 @@ export function bonusRankCost(targetHrid, { sourceHrid, actionType }, { getItemD
  * @param {string} targetHrid
  * @param {{sourceHrid: string, actionType: string}} source
  * @param {Object} deps - `getItemDetails`, `askOf` (the source's real buy price), `candidatesOf`, the
- *   output pricing {@link alchemySourceUnitCost} reads (`priceOf`, `sellOf`, `isWanted`, `isIgnored`,
+ *   output pricing {@link alchemySourceUnitCost} reads (`priceOf`, `sellOf`, `isWanted`, `isIgnored`, `retransmuteOf`,
  *   `containerValue`, `sellContainerValue`), `goldPerHour`, and optionally `inputPriceOf` to price the
  *   source some other way than `askOf`
  * @returns {{pick: Object, evaluation: Object, inputPrice: number, timeCostPerUnit: number,
@@ -282,6 +282,7 @@ export function costSource(targetHrid, { sourceHrid, actionType }, deps) {
         sellOf: deps.sellOf,
         sellContainerValue: deps.sellContainerValue,
         isIgnored: deps.isIgnored,
+        retransmuteOf: deps.retransmuteOf,
     };
     const pick = bestSelfUseCandidate(
         candidatesOf(actionType, sourceHrid),

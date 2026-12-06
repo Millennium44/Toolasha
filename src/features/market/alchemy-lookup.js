@@ -9,9 +9,11 @@
  *   market and with the player's own choices (a held copy at its bid after tax, outputs kept,
  *   sold or ignored).
  *
- * Every output can be set to Keep (untaxed buy side), Sell (sell side after the character's tax)
- * or Ignore (a flagged 0) for this lookup alone. The modes start from the saved keep list
- * (`isKeptForSelfUse`) and are never written back to it.
+ * Every output can be set to Keep (untaxed buy side), Sell (sell side after the character's tax),
+ * Retransmute (what transmuting it again is worth, at this lookup's gold rate) or Ignore (a flagged 0)
+ * for this lookup alone. An output with no choice yet (`auto`) takes whichever of Sell and Retransmute
+ * pays more, unless the saved keep list (`isKeptForSelfUse`) marks it Keep. The modes are never written
+ * back to the list.
  *
  * Lives in the market bundle beside the instead-of-buying module whose caches it shares, and is
  * reached from the Best Items modal (actions bundle) through `Toolasha.Market.alchemyLookup`, so
@@ -22,6 +24,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { retransmuteBookValue } from '../../utils/retransmute-value.js';
 import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
@@ -36,8 +39,8 @@ import {
     bonusSourcesOf,
 } from './alchemy-instead-of-buying.js';
 
-/** The three what-if modes of one output */
-export const MODES = ['keep', 'sell', 'ignore'];
+/** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
+export const MODES = ['keep', 'sell', 'ignore', 'retransmute'];
 
 /** Most suggestions the item box offers */
 const MAX_SUGGESTIONS = 12;
@@ -70,6 +73,8 @@ export function mergeLines(lines, actions) {
             bonus: false,
             priced: false,
         };
+        if (line.retransmuted) entry.retransmuted = true;
+        if (line.retransmutable) entry.retransmutable = true;
         entry.qty += line.units * actions;
         if (line.value === null || line.value === undefined) {
             if (line.role === 'output') entry.unpriced = true;
@@ -115,15 +120,30 @@ export function spendBreakdown(result, actions, inputPrice) {
 }
 
 /**
- * The output pricing of one lookup: each output's what-if mode turned into the keep test and the
- * ignore test {@link alchemySourceUnitCost} reads.
- * @param {(hrid: string) => string} modeOf - 'keep', 'sell' or 'ignore'
- * @returns {{isWanted: Function, isIgnored: Function}}
+ * The output pricing of one lookup: each output's what-if mode turned into the keep test, the
+ * ignore test and the retransmute figure {@link alchemySourceUnitCost} reads.
+ *
+ * Retransmute is worth T, what one more transmute of the output earns ({@link retransmuteBookValue}),
+ * in the setup of the run the output came from and at THIS lookup's gold rate. It is offered only with
+ * a gold rate above 0 and a book that has a real sell order and priceable terms; `auto` takes it when
+ * T beats the after-tax sell value, a forced `retransmute` takes it even when it loses.
+ * @param {(hrid: string) => string} modeOf - 'keep', 'sell', 'ignore', 'retransmute' or 'auto'
+ * @param {number} [goldPerHour=0] - The lookup's gold rate
+ * @returns {{isWanted: Function, isIgnored: Function, retransmuteOf: Function}}
  */
-function modePricing(modeOf) {
+function modePricing(modeOf, goldPerHour = 0) {
+    const goldRate = Math.max(0, Number(goldPerHour) || 0);
     return {
         isWanted: (hrid) => modeOf(hrid) === 'keep',
         isIgnored: (hrid) => modeOf(hrid) === 'ignore',
+        retransmuteOf: (hrid, result) => {
+            if (!(goldRate > 0)) return null;
+            const book = retransmuteBookValue(hrid, result, { goldRate });
+            if (!book) return null;
+            const mode = modeOf(hrid);
+            const chosen = mode === 'retransmute' || (mode === 'auto' && book.retransmute > book.sell);
+            return { value: book.retransmute, partial: book.partial, chosen };
+        },
     };
 }
 
@@ -216,7 +236,7 @@ export function computeGetIt(targetHrid, deps) {
             ignored: evaluation.ignored ?? [],
         };
     };
-    const costDeps = { ...deps, priceOf: askOf, ...modePricing(modeOf), goldPerHour };
+    const costDeps = { ...deps, priceOf: askOf, ...modePricing(modeOf, goldPerHour), goldPerHour };
     for (const source of sources) {
         // Each setup is costed the tooltip's way (costSource), then the lookup picks by the total for the
         // amount wanted: held copies make a failed run cheaper, which can turn a catalyst from a saving
@@ -292,7 +312,7 @@ export function computeUseIt(itemHrid, deps) {
             itemAsk === null
                 ? null
                 : bestRun(candidates, run(itemAsk, { isWanted: () => false, isIgnored: () => false }));
-        const choices = ownBasis === null ? null : bestRun(candidates, run(ownPrice, modePricing(modeOf)));
+        const choices = ownBasis === null ? null : bestRun(candidates, run(ownPrice, modePricing(modeOf, goldPerHour)));
         const shape = (pick, inputPrice) =>
             pick
                 ? {

@@ -156,18 +156,46 @@ function bonusDrops(result) {
  * @param {(hrid: string) => number|null} [opts.sellOf] - What selling one unit realizes, after tax
  * @param {Function} [opts.sellContainerValue] - A crate's opened value with its contents sold after tax
  * @param {(hrid: string) => boolean} [opts.isIgnored] - Outputs a what-if leaves out: valued at a flagged 0
+ * @param {(hrid: string, result: Object) => ({value: number, partial: boolean, chosen: boolean}|null)} [opts.retransmuteOf]
+ *   - A what-if "retransmute this output": null when the output cannot be retransmuted under the run's setup
+ *   (`result`), else its figure (`value` per copy, may be negative; `partial` a lower bound) and whether this
+ *   output is valued at it (`chosen`). An output not chosen is priced as usual and only flagged `retransmutable`
+ * @param {Object} [opts.result] - The calculator result of the run the output belongs to (its setup)
  * @returns {{priceOf: (hrid: string) => number|null, containerValue: Function|undefined, kept: boolean,
- *   marked: boolean, ignored?: boolean}} `marked` is true only for an output a keep list names (never for the
- *   keep-everything default)
+ *   marked: boolean, ignored?: boolean, retransmuted?: boolean, retransmutable?: boolean, partial?: boolean}}
+ *   `marked` is true only for an output a keep list names (never for the keep-everything default)
  */
-export function outputPricing(hrid, { priceOf, containerValue, isWanted, sellOf, sellContainerValue, isIgnored }) {
+export function outputPricing(
+    hrid,
+    { priceOf, containerValue, isWanted, sellOf, sellContainerValue, isIgnored, retransmuteOf, result }
+) {
+    const retransmute = typeof retransmuteOf === 'function' ? retransmuteOf(hrid, result) : null;
+    const offered = retransmute ? { retransmutable: true } : {};
     // A what-if "ignore this output": a deliberate zero, never an unpriced gap
     if (typeof isIgnored === 'function' && isIgnored(hrid)) {
-        return { priceOf: () => 0, containerValue: () => 0, kept: false, marked: false, ignored: true };
+        return { priceOf: () => 0, containerValue: () => 0, kept: false, marked: false, ignored: true, ...offered };
     }
-    if (typeof isWanted !== 'function') return { priceOf, containerValue, kept: true, marked: false };
-    if (isWanted(hrid)) return { priceOf, containerValue, kept: true, marked: true };
-    return { priceOf: sellOf ?? (() => null), containerValue: sellContainerValue, kept: false, marked: false };
+    // A what-if "retransmute this output": what transmuting it again is worth, a lower bound when partial
+    if (retransmute?.chosen) {
+        return {
+            priceOf: () => retransmute.value,
+            containerValue: () => null,
+            kept: false,
+            marked: false,
+            retransmuted: true,
+            partial: Boolean(retransmute.partial),
+            ...offered,
+        };
+    }
+    if (typeof isWanted !== 'function') return { priceOf, containerValue, kept: true, marked: false, ...offered };
+    if (isWanted(hrid)) return { priceOf, containerValue, kept: true, marked: true, ...offered };
+    return {
+        priceOf: sellOf ?? (() => null),
+        containerValue: sellContainerValue,
+        kept: false,
+        marked: false,
+        ...offered,
+    };
 }
 
 /**
@@ -606,6 +634,32 @@ export function selfUseTransmuteHeld(result, itemDetails, opts) {
 }
 
 /**
+ * A finite number, or null: a retransmute figure is allowed to be negative, where a price is not.
+ * @param {*} value
+ * @returns {number|null}
+ */
+function finiteOrNull(value) {
+    if (value === null || value === undefined) return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * The retransmute marks of one output line: set only when the what-if offers retransmuting it.
+ * @param {{retransmuted?: boolean, retransmutable?: boolean, partial?: boolean}} pricing
+ * @returns {Object}
+ */
+function retransmuteFlags(pricing) {
+    const flags = {};
+    if (pricing.retransmutable) flags.retransmutable = true;
+    if (pricing.retransmuted) {
+        flags.retransmuted = true;
+        flags.partial = Boolean(pricing.partial);
+    }
+    return flags;
+}
+
+/**
  * Every output of one alchemy run per action, valued: the shared core of
  * {@link alchemySourceUnitCost} and {@link alchemyRunValue}. Base outputs come from the
  * game's tables (the calculator drops an output it has no sell price for), bonus drops
@@ -674,12 +728,16 @@ function valueRunOutputs(result, sourceDetails, opts) {
             lines.push({ itemHrid, units, role: 'coin', bonus: false, unit: 1, value: units });
             continue;
         }
-        const pricing = outputPricing(itemHrid, opts);
+        const pricing = outputPricing(itemHrid, { ...opts, result });
         if (pricing.marked) kept.add(itemHrid);
         if (pricing.ignored) ignored.add(itemHrid);
-        const unit = usablePrice(pricing.priceOf(itemHrid));
+        // A retransmute figure can be negative (the attempt costs more than it returns), which is still a figure
+        const unit = pricing.retransmuted
+            ? finiteOrNull(pricing.priceOf(itemHrid))
+            : usablePrice(pricing.priceOf(itemHrid));
         if (unit === null) unpriced.push(itemHrid);
         else creditPerAction += units * unit;
+        partlyUnpriced ||= Boolean(pricing.partial) && unit !== null;
         lines.push({
             itemHrid,
             units,
@@ -689,6 +747,7 @@ function valueRunOutputs(result, sourceDetails, opts) {
             ignored: Boolean(pricing.ignored),
             unit,
             value: unit === null ? null : units * unit,
+            ...retransmuteFlags(pricing),
         });
     }
     for (const drop of bonusDrops(result)) {
@@ -699,10 +758,12 @@ function valueRunOutputs(result, sourceDetails, opts) {
             lines.push({ itemHrid: drop.itemHrid, units, role: 'target', bonus: true, unit: null, value: null });
             continue;
         }
-        const pricing = outputPricing(drop.itemHrid, opts);
+        const pricing = outputPricing(drop.itemHrid, { ...opts, result });
         if (pricing.marked) kept.add(drop.itemHrid);
         if (pricing.ignored) ignored.add(drop.itemHrid);
-        const unit = bonusUnitPrice(drop, pricing.priceOf, pricing.containerValue);
+        const unit = pricing.retransmuted
+            ? { value: finiteOrNull(pricing.priceOf(drop.itemHrid)), partlyUnpriced: Boolean(pricing.partial) }
+            : bonusUnitPrice(drop, pricing.priceOf, pricing.containerValue);
         if (unit.value === null) unpriced.push(drop.itemHrid);
         else creditPerAction += units * unit.value;
         if (unit.partlyUnpriced && unit.value !== null) unpriced.push(drop.itemHrid);
@@ -717,6 +778,7 @@ function valueRunOutputs(result, sourceDetails, opts) {
             unit: unit.value,
             value: unit.value === null ? null : units * unit.value,
             partial: Boolean(unit.partlyUnpriced),
+            ...retransmuteFlags(pricing),
         });
     }
     return {

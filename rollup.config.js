@@ -495,6 +495,9 @@ const marketExternalGlobals = new Map([
     // (market bundle) and the Best Items tab (actions bundle) rank by it, and two copies
     // would be two sets of caches priced separately.
     [normalize(join(__dirname, 'src/utils/decompose-chain-value.js')), 'Toolasha.Market.decomposeChainValue'],
+    // The retransmute figure and its per-snapshot caches: the Best Items tab (actions bundle) ranks by it, and the
+    // Alchemy Lookup (market bundle) values an output by it, so two copies would be two sets of caches
+    [normalize(join(__dirname, 'src/utils/retransmute-value.js')), 'Toolasha.Market.retransmuteValue'],
     [normalize(join(__dirname, 'src/features/actions/gathering-profit.js')), 'Toolasha.Market.gatheringProfit'],
     [normalize(join(__dirname, 'src/features/actions/production-profit.js')), 'Toolasha.Market.productionProfit'],
     // A stateful singleton holding the chest tally, reached by the settings
