@@ -80,9 +80,10 @@ class Monster extends CombatUnit {
             levelMultiplier * (gameMonster.combatDetails.rangedLevel + levelBonus) * labyrinthScaleFactor;
         this.magicLevel = levelMultiplier * (gameMonster.combatDetails.magicLevel + levelBonus) * labyrinthScaleFactor;
 
-        // New: (1 + 0.5t + 0.125t(t-1)) * (xp + 5t), the client's getScaledExperience
+        // New: (1 + 0.6t + 0.15t(t-1)) * (xp + 5t), the client's getScaledExperience since the 2026-12-06 test
+        // patch (x1.6 / 2.5 / 3.7 / 5.2 / 7 at T1-T5; the 12-04 patch had 0.5 and 0.125)
         const tier = this.difficultyTier;
-        const expMultiplier = newRules ? 1.0 + 0.5 * tier + 0.125 * tier * (tier - 1) : 1.0 + 0.5 * tier;
+        const expMultiplier = newRules ? 1.0 + 0.6 * tier + 0.15 * tier * (tier - 1) : 1.0 + 0.5 * tier;
         const expBonus = 5.0 * this.difficultyTier;
 
         this.experience = expMultiplier * (gameMonster.experience + expBonus);

@@ -4,6 +4,9 @@ import { getGameData } from './game-data.js';
 /**
  * Whether the 2026-12-04 combat patch ("Dragon Planet") applies to this run:
  * tier scaling of stamina and experience, and the monsters' first ability use.
+ * The 2026-12-06 minor test patch rides on the same flag (new experience
+ * multipliers, Fortify on every enemy attack, three stacks): both are test
+ * server only and will reach live together.
  *
  * The engine runs in a worker, where the page host is not visible, so the main
  * thread decides and ships the answer in the game-data payload

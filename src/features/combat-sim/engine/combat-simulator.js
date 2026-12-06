@@ -151,8 +151,12 @@ function snapshotPlayerBuild(player) {
 const ONE_SECOND = 1e9;
 const HOT_TICK_INTERVAL = 5 * ONE_SECOND;
 const DOT_TICK_INTERVAL = 3 * ONE_SECOND;
-/** Fortify (talisman): up to this many stacks, each hit restarting this window for all of them */
+/**
+ * Fortify (talisman): up to this many stacks, each one restarting this window for all of them. Four before the
+ * 2026-12-06 test patch, three under it (dragonPlanetRules()).
+ */
 const FORTIFY_MAX_STACKS = 4;
+const FORTIFY_MAX_STACKS_NEW = 3;
 const FORTIFY_DURATION = 5 * ONE_SECOND;
 /** Echo (talisman): the repeat hit deals this share of the damage */
 const ECHO_DAMAGE_SCALE = 0.5;
@@ -2680,8 +2684,9 @@ class CombatSimulator {
     }
 
     /**
-     * One attack, plus the talisman state a landed hit sets off: Fortify stacks on a player who was hit. The only
-     * way the engine resolves an auto attack, a parry or an ability hit.
+     * One attack, plus the talisman state it sets off: Fortify stacks on the player attacked (on a landed hit under
+     * the old rule; on every enemy attack, hit or miss, under the 2026-12-06 test patch). The only way the engine
+     * resolves an auto attack, a parry or an ability hit.
      *
      * @private
      * @param {Object} source - Attacking unit
@@ -2695,8 +2700,11 @@ class CombatSimulator {
             target.removeExpiredBuffs(this.simulationTime);
         }
         const attackResult = CombatUtilities.processAttack(source, target, abilityEffect, this.taskDamageMode);
-        if (attackResult.didHit && target.isPlayer) this._applyFortify(target);
-        if (dragonPlanetRules()) this._applyExpose(source, target);
+        const newRules = dragonPlanetRules();
+        // 2026-12-06 test patch: "gains a stack every time an enemy attacks you, instead of when taking damage"
+        const fortifies = newRules ? !source.isPlayer : attackResult.didHit;
+        if (fortifies && target.isPlayer) this._applyFortify(target, newRules);
+        if (newRules) this._applyExpose(source, target);
         return attackResult;
     }
 
@@ -2740,17 +2748,21 @@ class CombatSimulator {
 
     /**
      * Fortify (talisman): a landed hit on the wearer adds a stack (up to 4) and restarts the 5 s window; every stack
-     * expires together. Each stack adds the scaled value to armor and the three elemental resistances.
+     * expires together. Each stack adds the scaled value to armor and the three elemental resistances. Under the
+     * 2026-12-06 test patch any enemy attack adds the stack and the cap is 3; the stack still lands after the
+     * attack resolves, so it never mitigates the attack that raised it.
      *
      * @private
-     * @param {Object} target - The player who was hit
+     * @param {Object} target - The player who was attacked
+     * @param {boolean} [newRules] - dragonPlanetRules(), read by the caller
      */
-    _applyFortify(target) {
+    _applyFortify(target, newRules = dragonPlanetRules()) {
         const value = target.talismanMechanics?.fortify;
         if (!(value > 0) || target.combatDetails.currentHitpoints <= 0) return;
         const now = this.simulationTime;
         const live = target.fortifyStacks > 0 && target.fortifyExpireTime > now;
-        target.fortifyStacks = Math.min(FORTIFY_MAX_STACKS, (live ? target.fortifyStacks : 0) + 1);
+        const cap = newRules ? FORTIFY_MAX_STACKS_NEW : FORTIFY_MAX_STACKS;
+        target.fortifyStacks = Math.min(cap, (live ? target.fortifyStacks : 0) + 1);
         target.fortifyExpireTime = now + FORTIFY_DURATION;
         target.setFortifyBuffs(target.fortifyStacks, value, now, FORTIFY_DURATION);
         this.eventQueue.addEvent(new CheckBuffExpirationEvent(target.fortifyExpireTime, target));
