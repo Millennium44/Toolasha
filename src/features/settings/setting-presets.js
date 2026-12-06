@@ -30,6 +30,8 @@ import storage from '../../core/storage.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 
 const SNAPSHOT_KEY_PREFIX = 'toolasha_allOffSnapshot';
+/** Field in the snapshot record holding the switches the last bulk write left (never a setting id) */
+const BULK_AFTER_FIELD = '__after';
 
 /**
  * Settings a bulk write must never touch.
@@ -668,15 +670,41 @@ export function isBulkOwnerCurrent(owner) {
  *   to change anything it could not then undo
  */
 export async function saveBulkSnapshot(owner = captureBulkOwner()) {
-    const snapshot = {};
-    for (const id of presetTargetIds()) {
-        const entry = config.getSettingEntry?.(id) ?? config.settingsMap[id];
-        if (!entry) continue;
-        snapshot[id] = entry.isTrue ?? false;
-    }
+    const current = currentBulkValues();
+    // A bulk write on top of an untouched one keeps the older way back: three presses of a preset must not leave
+    // Restore able to reach only the first press's result. Any switch changed since (by hand, a sync) starts afresh.
+    const existing = await loadBulkRecord(owner);
+    const after = existing?.[BULK_AFTER_FIELD];
+    const untouched =
+        after &&
+        typeof after === 'object' &&
+        Object.keys(after).length > 0 &&
+        Object.entries(after).every(([id, value]) => !(id in current) || current[id] === value);
+    const snapshot = untouched ? { ...current, ...withoutAfter(existing) } : current;
     const saved = await storage.setJSON(bulkSnapshotKey(owner.characterId), snapshot, 'settings', true);
     if (saved === false) throw new Error('The undo snapshot could not be saved');
     return snapshot;
+}
+
+/**
+ * Note the switches a bulk write left, so the next bulk write can tell whether anything changed in between.
+ * Call once the write (and any mode re-apply) is done. A failure only costs the keep-the-older-copy rule.
+ * @param {{characterId: (string|undefined)}} [owner] - Captured owner; defaults to the current character
+ * @returns {Promise<void>}
+ */
+export async function recordBulkAfter(owner = captureBulkOwner()) {
+    try {
+        const record = await loadBulkRecord(owner);
+        if (!record || !isBulkOwnerCurrent(owner)) return;
+        await storage.setJSON(
+            bulkSnapshotKey(owner.characterId),
+            { ...withoutAfter(record), [BULK_AFTER_FIELD]: currentBulkValues() },
+            'settings',
+            true
+        );
+    } catch (error) {
+        console.error('[SettingPresets] Recording the bulk-write result failed:', error);
+    }
 }
 
 /**
@@ -685,7 +713,39 @@ export async function saveBulkSnapshot(owner = captureBulkOwner()) {
  * @returns {Promise<Object<string, boolean>|null>}
  */
 export async function loadBulkSnapshot(owner = captureBulkOwner()) {
-    return storage.getJSON(bulkSnapshotKey(owner.characterId), 'settings', null);
+    const record = await loadBulkRecord(owner);
+    return record ? withoutAfter(record) : null;
+}
+
+/**
+ * The stored record as is, `after` field included. An older build reads that field as an unknown setting id
+ * and skips it, so the shape is safe both ways.
+ * @param {{characterId: (string|undefined)}} owner
+ * @returns {Promise<Object|null>}
+ */
+async function loadBulkRecord(owner) {
+    const record = await storage.getJSON(bulkSnapshotKey(owner.characterId), 'settings', null);
+    return record && typeof record === 'object' ? record : null;
+}
+
+/**
+ * @param {Object} record
+ * @returns {Object<string, boolean>} The before-values alone
+ */
+function withoutAfter(record) {
+    const { [BULK_AFTER_FIELD]: _after, ...before } = record;
+    return before;
+}
+
+/** @returns {Object<string, boolean>} Every bulk-writable setting's current value */
+function currentBulkValues() {
+    const values = {};
+    for (const id of presetTargetIds()) {
+        const entry = config.getSettingEntry?.(id) ?? config.settingsMap[id];
+        if (!entry) continue;
+        values[id] = entry.isTrue ?? false;
+    }
+    return values;
 }
 
 /**
@@ -749,6 +809,7 @@ export async function applyPresets(presetIds) {
             return null;
         }
         writeCheckboxValues(values);
+        await recordBulkAfter(owner);
         return values;
     } catch (error) {
         console.error('[SettingPresets] Applying a preset failed:', error);

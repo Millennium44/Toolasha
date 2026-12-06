@@ -7,7 +7,7 @@
  * file is here.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     settingsMap: {},
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     characterId: 'char-1',
     snapshotWrite: true,
     snapshotGate: null,
+    persist: false,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -44,6 +45,7 @@ vi.mock('../../core/storage.js', () => ({
             if (mocks.snapshotWrite === 'throw') throw new Error('disk full');
             if (mocks.snapshotWrite === false) return false;
             mocks.storageWrites.push([key, value]);
+            if (mocks.persist) mocks.stored.set(key, value);
             return true;
         },
         getJSON: async (key) => mocks.stored.get(key) ?? null,
@@ -526,6 +528,74 @@ describe('combining presets', () => {
     test('applyPreset is a wrapper over a one-preset combination', async () => {
         const viaWrapper = await applyPreset('combat');
         expect(viaWrapper).toEqual(resolvePresetValues(presetsForSelection(['combat'])));
+    });
+});
+
+describe('a bulk write on top of an untouched one keeps the older undo copy', () => {
+    beforeEach(() => {
+        mocks.written = [];
+        mocks.storageWrites = [];
+        mocks.stored = new Map();
+        mocks.characterId = 'char-1';
+        mocks.snapshotWrite = true;
+        mocks.snapshotGate = null;
+        mocks.persist = true;
+        mocks.settingsMap = {};
+        for (const group of Object.values(settingsGroups)) {
+            for (const [id, definition] of Object.entries(group.settings)) {
+                const type = definition.type || 'checkbox';
+                mocks.settingsMap[id] = BOOLEAN_TYPES.has(type)
+                    ? { id, type, isTrue: definition.default ?? false }
+                    : { id, type, value: definition.default ?? '' };
+            }
+        }
+        // A switch Essentials turns off, on before any preset: the value Restore must bring back
+        mocks.settingsMap.combatSim.isTrue = true;
+    });
+
+    afterEach(() => {
+        mocks.persist = false;
+    });
+
+    test('Essentials pressed three times still restores the switches from before the first press', async () => {
+        await applyPresets(['essentials']);
+        await applyPresets(['essentials']);
+        await applyPresets(['essentials']);
+        expect(mocks.settingsMap.combatSim.isTrue).toBe(false);
+        const snapshot = await loadBulkSnapshot();
+        expect(snapshot.combatSim).toBe(true);
+        expect(snapshot).not.toHaveProperty('__after');
+    });
+
+    test('a different preset on top of an untouched one also keeps the older copy', async () => {
+        await applyPresets(['essentials']);
+        await applyPresets(['market']);
+        expect((await loadBulkSnapshot()).combatSim).toBe(true);
+    });
+
+    test('a switch changed by hand in between starts a fresh copy, so Restore never undoes the edit', async () => {
+        await applyPresets(['essentials']);
+        mocks.settingsMap.combatSim.isTrue = true; // the player turns it back on by hand
+        await applyPresets(['essentials']);
+        expect((await loadBulkSnapshot()).combatSim).toBe(true);
+        mocks.settingsMap.actionBar_enabled.isTrue = false; // a hand edit to a switch Essentials keeps on
+        await applyPresets(['essentials']);
+        expect((await loadBulkSnapshot()).actionBar_enabled).toBe(false);
+    });
+
+    test('a record written by an older build (no after field) is replaced, as before', async () => {
+        mocks.stored.set(bulkSnapshotKey(), { combatSim: false });
+        await applyPresets(['essentials']);
+        expect((await loadBulkSnapshot()).combatSim).toBe(true);
+    });
+
+    test('after Restore clears the copy, the next apply takes a fresh one', async () => {
+        await applyPresets(['essentials']);
+        await clearBulkSnapshot();
+        mocks.settingsMap.combatSim.isTrue = true;
+        mocks.settingsMap.actionBar_enabled.isTrue = false;
+        await applyPresets(['essentials']);
+        expect((await loadBulkSnapshot()).actionBar_enabled).toBe(false);
     });
 });
 

@@ -837,6 +837,25 @@ describe('presets combine', () => {
         expect(mocks.settingsMap.itemTooltip_profit.isTrue).toBe(true);
     });
 
+    test('a Restore beside the presets appears after an apply and undoes it, hiding both Restores', async () => {
+        mocks.settingsMap.combatSim.isTrue = true;
+        drawPanel();
+        const presetRestore = document.querySelector('.toolasha-preset-restore');
+        expect(presetRestore.style.display).toBe('none');
+
+        applyTicked();
+        await settle();
+        expect(mocks.settingsMap.combatSim.isTrue).toBe(false);
+        expect(presetRestore.style.display).toBe('');
+        expect(settingsUI.restoreButton.style.display).toBe('');
+
+        presetRestore.click();
+        await settle();
+        expect(mocks.settingsMap.combatSim.isTrue).toBe(true);
+        expect(presetRestore.style.display).toBe('none');
+        expect(settingsUI.restoreButton.style.display).toBe('none');
+    });
+
     test('Apply ticked with nothing ticked applies Essentials only', async () => {
         drawPanel();
         applyTicked();

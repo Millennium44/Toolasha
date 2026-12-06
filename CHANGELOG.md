@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Restore sits beside the presets and survives repeat presses
+
+The settings Restore button now also appears in the Presets row, next to Apply ticked. Pressing a preset several times in a row no longer loses the way back: Restore returns to the switches from before the first press, unless you changed a switch in between.
+
 ### Lookup can retransmute an output
 
 In Alchemy Best Items → Lookup, each output now has a Retransmute button beside Keep, Sell and Ignore, worth what transmuting it again earns at the lookup's gold rate. Outputs start on whichever of Sell and Retransmute pays more unless you marked them to keep, and an All rows line sets or resets every row at once.

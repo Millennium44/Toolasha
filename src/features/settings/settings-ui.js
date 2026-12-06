@@ -57,6 +57,7 @@ import {
     presetTargetIds,
     saveBulkSnapshot,
     loadBulkSnapshot,
+    recordBulkAfter,
     clearBulkSnapshot,
     captureBulkOwner,
     isBulkOwnerCurrent,
@@ -178,6 +179,7 @@ class SettingsUI {
         this.changedOnly = false;
         this.searchFilterTimer = null; // Pending debounced search filter pass
         this.restoreButton = null;
+        this.presetRestoreButton = null; // The same Restore, beside the preset chips that make it appear
         this.diagnosticsSection = null; // The Diagnostics group, built lazily on open
         this.pricingRowUnsubscribes = []; // Settings listeners keeping the Buy/Sell rows in step
     }
@@ -1688,6 +1690,17 @@ class SettingsUI {
         });
         row.appendChild(applyTicked);
 
+        // The apply confirm promises Restore; the utility row's copy is a page further down, so one sits here too
+        const presetRestore = document.createElement('button');
+        presetRestore.textContent = 'Restore';
+        presetRestore.className = 'toolasha-utility-button toolasha-preset-restore';
+        presetRestore.title = 'Put back the switches from before the last preset or All Off.';
+        presetRestore.style.display = 'none';
+        presetRestore.addEventListener('click', () => this.handleRestore());
+        this.presetRestoreButton = presetRestore;
+        this._showRestoreIfSnapshot(presetRestore);
+        row.appendChild(presetRestore);
+
         for (const mode of MODE_PRESETS) {
             row.appendChild(this.createModeChip(mode));
         }
@@ -1852,7 +1865,33 @@ class SettingsUI {
         this._refreshModeChips();
         this.applyDisabledByState();
         this.applySettingsFilter();
-        if (this.restoreButton) this.restoreButton.style.display = '';
+        this._setRestoreVisible(true);
+        // After the mode re-apply, so a mode-forced switch does not read as a change made since
+        await recordBulkAfter(owner);
+    }
+
+    /**
+     * Show or hide every Restore button (the utility row's and the presets row's) as one.
+     * @param {boolean} visible
+     * @param {HTMLElement} [extra] - A button a caller passed in, if it is neither of the two
+     */
+    _setRestoreVisible(visible, extra = null) {
+        for (const btn of new Set([this.restoreButton, this.presetRestoreButton, extra])) {
+            if (btn) btn.style.display = visible ? '' : 'none';
+        }
+    }
+
+    /**
+     * Reveal a freshly built Restore button when an undo snapshot already exists from a prior bulk write.
+     * @param {HTMLElement} btn
+     */
+    async _showRestoreIfSnapshot(btn) {
+        try {
+            const snap = await loadBulkSnapshot();
+            if (snap) btn.style.display = '';
+        } catch (error) {
+            console.error('[SettingsUI] Failed to check bulk-write snapshot:', error);
+        }
     }
 
     /**
@@ -2501,14 +2540,7 @@ class SettingsUI {
         this.restoreButton = restoreBtn;
 
         // Show restore immediately if a snapshot already exists from a prior bulk write
-        (async () => {
-            try {
-                const snap = await loadBulkSnapshot();
-                if (snap) restoreBtn.style.display = '';
-            } catch (error) {
-                console.error('[SettingsUI] Failed to check bulk-write snapshot:', error);
-            }
-        })();
+        this._showRestoreIfSnapshot(restoreBtn);
 
         buttonsDiv.appendChild(syncBtn);
         buttonsDiv.appendChild(syncIronCowBtn);
@@ -3536,7 +3568,8 @@ class SettingsUI {
         this._refreshModeChips();
         this.applyDisabledByState();
         this.applySettingsFilter();
-        if (restoreBtn) restoreBtn.style.display = '';
+        this._setRestoreVisible(true, restoreBtn);
+        await recordBulkAfter(owner);
     }
 
     /**
@@ -3561,7 +3594,7 @@ class SettingsUI {
         this._refreshModeChips();
         this.applyDisabledByState();
         this.applySettingsFilter();
-        if (restoreBtn) restoreBtn.style.display = 'none';
+        this._setRestoreVisible(false, restoreBtn);
     }
 
     /**
