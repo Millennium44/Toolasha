@@ -701,7 +701,8 @@ export class AlchemyLookupPanel {
             setButtonVariant(button, mode === current ? 'primary' : 'quiet');
             button.addEventListener('click', (event) => {
                 event.stopPropagation();
-                if (this.shownMode(line) !== mode) this.setMode(hrid, mode);
+                // The pressed button of an output still on `auto` pins that choice; one already pinned is left alone
+                if (this.shownMode(line) !== mode || this.modes.get(hrid) !== mode) this.setMode(hrid, mode);
             });
             group.appendChild(button);
         }

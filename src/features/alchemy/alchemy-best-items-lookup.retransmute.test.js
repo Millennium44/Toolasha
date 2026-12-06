@@ -415,6 +415,21 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(buttons(FRENZY)).toContain('retransmute');
     });
 
+    test('a Retransmute pinned before the gold rate went to 0 shows Sell, and pressing Sell takes it back', async () => {
+        openLookup();
+        await pick('Provoke');
+        sourceRow().click();
+        await press(FRENZY, 'retransmute');
+        expect(bestItems.lookupPanel.modes.get(FRENZY)).toBe('retransmute');
+
+        await typeGold('0');
+        expand();
+        expect(buttons(FRENZY)).toEqual(['keep', 'sell', 'ignore']);
+        expect(pressed(FRENZY)).toBe('sell');
+        await press(FRENZY, 'sell');
+        expect(bestItems.lookupPanel.modes.get(FRENZY)).toBe('sell');
+    });
+
     test('a retransmute figure that leaves a book out is a lower bound, marked wherever it shows', async () => {
         books.figures[FRENZY] = (goldRate) => ({ sell: 1620, retransmute: 1800 - goldRate / 100, partial: true });
         openLookup();

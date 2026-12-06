@@ -72,11 +72,19 @@ export function retransmuteGoldRate() {
 /**
  * The after-tax sell value of a book: a real order on the mode's sell side, never a value-map estimate.
  * @param {string} hrid
+ * @param {boolean} [bookOnly=false] - Read the order book as the Alchemy Lookup's own prices do (an Iron Cow
+ *   character's vendor figure, a custom price and an estimate are no order), so a figure compared with those
+ *   prices never counts a book they call unpriced
  * @returns {number|null}
  */
-function sellValueOf(hrid) {
-    const info = getItemPriceInfo(hrid, { context: 'profit', side: 'sell' });
+function sellValueOf(hrid, bookOnly = false) {
+    const info = getItemPriceInfo(hrid, {
+        context: 'profit',
+        side: 'sell',
+        ...(bookOnly ? { marketQuote: true } : {}),
+    });
     if (info.price === null || info.price === undefined || info.estimated) return null;
+    if (bookOnly && info.source !== 'book') return null;
     return calculatePriceAfterTax(info.price);
 }
 
@@ -148,6 +156,25 @@ function setupFor(plain, setup = {}) {
         return { useLiveSetup: Boolean(setup.useLiveSetup), catalystChoice: setup.catalystChoice ?? null };
     }
     return { catalystHrid: plain.winningCatalystHrid || null, usesTea: Boolean(plain.winningTeaUsed) };
+}
+
+/** The type-specific catalysts of the other alchemy actions: a book is retransmuted under the transmutation one */
+const OTHER_ACTION_CATALYSTS = new Set(['/items/catalyst_of_decomposition', '/items/catalyst_of_coinification']);
+const TRANSMUTE_CATALYST = '/items/catalyst_of_transmutation';
+
+/**
+ * How a book is retransmuted under the setup of the run it came from. A transmute run's catalyst and tea carry over;
+ * a decompose or coinify run's type-specific catalyst does not fit a transmute (the calculator would find no such
+ * combination), so the transmutation catalyst stands in for it.
+ * @param {Object} result - The run's calculator result
+ * @returns {Object}
+ */
+function bookSetupFor(result) {
+    const setup = setupFor(result ?? {});
+    if (setup.catalystHrid && OTHER_ACTION_CATALYSTS.has(setup.catalystHrid)) {
+        return { ...setup, catalystHrid: TRANSMUTE_CATALYST };
+    }
+    return setup;
 }
 
 /**
@@ -255,7 +282,8 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
  * forced figure, which can sit below `sell` (retransmuting loses). `value` is V itself.
  *
  * The gold rate is the caller's, never read from the setting: the Lookup has its own override. Every figure is
- * charged at it and the caches are keyed on it.
+ * charged at it and the caches are keyed on it. Sell values come from real order-book prices only, the Lookup's own
+ * reading of a price, so a book the Lookup calls unpriced is left out here too (and the figure marked partial).
  *
  * @param {string} hrid - A base item (enhancement level 0)
  * @param {Object} result - The calculator result the book was an output of; only its winning catalyst and tea matter
@@ -274,13 +302,11 @@ export function retransmuteBookValue(hrid, result, options = {}) {
         clearRetransmuteCaches();
         cacheSignature = signature;
     }
-    const calcSetup = setupFor(result ?? {});
+    const calcSetup = bookSetupFor(result);
     // The terms of a book depend on the catalyst and drinks it runs under and the character, never on the root's own
     // rates, so one set of terms is shared by every source that uses the same setup
     const setupKey = JSON.stringify([
         calcSetup,
-        result?.catalystCost?.itemHrid ?? result?.winningCatalystHrid ?? null,
-        Boolean(result?.winningTeaUsed),
         (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid).filter(Boolean),
     ]);
     const maxNodes = options.maxNodes ?? MAX_NODES;
@@ -297,6 +323,7 @@ export function retransmuteBookValue(hrid, result, options = {}) {
         setupKey,
         goldRate,
         maxNodes,
+        bookOnly: true,
     });
     const node = solved.nodes.get(hrid);
     let figure = null;
@@ -332,10 +359,11 @@ export function retransmuteBookValue(hrid, result, options = {}) {
  * @param {string} args.setupKey
  * @param {number} args.goldRate
  * @param {number} args.maxNodes
+ * @param {boolean} [args.bookOnly=false] - Sell values from real orders only ({@link sellValueOf})
  * @returns {{nodes: Map<string, Object>, partialItems: Set<string>, estimatedItems: Set<string>,
  *   nodeCapHit: boolean, converged: boolean}}
  */
-function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setupKey, goldRate, maxNodes }) {
+function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setupKey, goldRate, maxNodes, bookOnly }) {
     // Every book reachable through the drop tables, breadth first, up to the cap
     const nodes = new Map();
     const partialItems = new Set();
@@ -351,7 +379,7 @@ function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setup
             continue;
         }
         const table = tableOf(hrid);
-        const sell = sellValueOf(hrid);
+        const sell = sellValueOf(hrid, bookOnly);
         const node = { hrid, table, sell, terms: null, value: sell, retransmute: false, retransmuteValue: null };
         nodes.set(hrid, node);
         // A book with no price cannot be sold, and one with neither price nor table is nothing to value

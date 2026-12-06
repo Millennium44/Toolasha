@@ -10,6 +10,8 @@ const engine = vi.hoisted(() => ({
     itemDetails: {},
     /** hrid -> sell price before tax; absent = no order */
     sells: {},
+    /** hrid -> where the price came from, when not the order book */
+    sources: {},
     settings: {},
     signature: 'a',
     /** hrid -> terms the calculator would give; absent = null */
@@ -37,7 +39,7 @@ vi.mock('./market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid) => ({
         price: engine.sells[hrid] ?? null,
-        source: engine.sells[hrid] == null ? null : 'book',
+        source: engine.sells[hrid] == null ? null : (engine.sources[hrid] ?? 'book'),
         estimated: false,
     }),
 }));
@@ -72,6 +74,7 @@ const RESULT = { winningCatalystHrid: null, winningTeaUsed: false };
 beforeEach(() => {
     engine.itemDetails = {};
     engine.sells = {};
+    engine.sources = {};
     engine.settings = { [GOLD_RATE]: 10_000 };
     engine.signature = 'a';
     engine.terms = {};
@@ -212,5 +215,47 @@ describe("the gold rate is the caller's, and the cache is keyed on it", () => {
             { goldRate: 1 }
         );
         expect(engine.termsCalls[0]).toEqual([C, { catalystHrid: '/items/prime_catalyst', usesTea: true }]);
+    });
+});
+
+describe('prices are read the way the Lookup reads them', () => {
+    test('a custom or vendor price is no order: the book is left out, never counted as worth something', () => {
+        engine.itemDetails[E] = book([row(F, 0.5), row(D, 0.5)]);
+        engine.itemDetails[F] = {};
+        engine.itemDetails[D] = {};
+        engine.terms = { [E]: terms() };
+        engine.sells = { [E]: 10, [F]: 5000, [D]: 200 };
+
+        // F has a price, but a custom one: the Lookup calls it unpriced, so here it adds nothing and says so
+        engine.sources[F] = 'custom';
+        const figure = retransmuteBookValue(E, RESULT, { goldRate: 10_000 });
+        expect(figure.retransmute).toBeCloseTo(0.5 * (0.5 * 200) - 10, 6);
+        expect(figure.partial).toBe(true);
+        expect(figure.partialItems).toEqual([F]);
+
+        // The book itself on a vendor figure has no real sell order: no figure
+        clearRetransmuteCaches();
+        engine.sources = { [E]: 'vendor' };
+        expect(retransmuteBookValue(E, RESULT, { goldRate: 10_000 })).toBeNull();
+    });
+});
+
+describe('a book of another action run', () => {
+    test('a decompose or coinify run catalyst is replaced by the transmutation one', () => {
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        const decomposeRun = { winningCatalystHrid: '/items/catalyst_of_decomposition', winningTeaUsed: false };
+        expect(retransmuteBookValue(C, decomposeRun, { goldRate: 10_000 })).not.toBeNull();
+        expect(engine.termsCalls.at(-1)).toEqual([
+            C,
+            { catalystHrid: '/items/catalyst_of_transmutation', usesTea: false },
+        ]);
+        // A prime catalyst, which fits every action, is kept
+        clearRetransmuteCaches();
+        retransmuteBookValue(C, { winningCatalystHrid: '/items/prime_catalyst' }, { goldRate: 10_000 });
+        expect(engine.termsCalls.at(-1)[1].catalystHrid).toBe('/items/prime_catalyst');
     });
 });
