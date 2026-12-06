@@ -58,6 +58,17 @@ vi.mock('../../core/storage.js', () => ({
         set: async (key, value) => {
             mocks.stored.set(key, value);
         },
+        // One readwrite transaction: queued behind a held read, then reads and writes with nothing in between
+        update: async (key, mutate) => {
+            if (mocks.loadGate) await mocks.loadGate;
+            const current = mocks.stored.get(key);
+            const next = mutate(current, current !== undefined);
+            if (next === undefined) return { written: false, value: current };
+            mocks.storageWrites.push([key, next]);
+            if (mocks.persist) mocks.stored.set(key, next);
+            return { written: true, value: next };
+        },
+        parseJSON: (raw, _key, fallback) => raw ?? fallback,
         delete: async () => {},
     },
 }));
@@ -495,7 +506,10 @@ describe('combining presets', () => {
 
         await applyPresets(['combat', 'market']);
         expect(mocks.storageWrites.length).toBe(1);
-        const [, snapshot] = mocks.storageWrites[0];
+        const [, stored] = mocks.storageWrites[0];
+        // The record also names the save that wrote it; the rest is the before-values
+        const { __id: savedBy, ...snapshot } = stored;
+        expect(typeof savedBy).toBe('string');
         expect(snapshot).toEqual(before);
         expect(mocks.settingsMap.guildRoster.isTrue).toBe(false);
 
@@ -600,6 +614,27 @@ describe('a bulk write on top of an untouched one keeps the older undo copy', ()
         release();
         await recording;
         expect(mocks.stored.get(bulkSnapshotKey()).__after.actionBar_enabled).toBe(!changedTo);
+    });
+
+    test('a copy another tab replaced or cleared while the result was recording is left alone', async () => {
+        const owner = captureBulkOwner();
+        await saveBulkSnapshot(owner);
+        const release = holdLoads();
+        const recording = recordBulkAfter(owner);
+        const othersCopy = { combatSim: false, __id: 'other-tab' };
+        mocks.stored.set(bulkSnapshotKey(), othersCopy); // another tab's bulk write, unseen by this tab's state
+        release();
+        await recording;
+        expect(mocks.stored.get(bulkSnapshotKey())).toBe(othersCopy);
+
+        const second = captureBulkOwner();
+        await saveBulkSnapshot(second);
+        const releaseAgain = holdLoads();
+        const recordingAgain = recordBulkAfter(second);
+        mocks.stored.set(bulkSnapshotKey(), null); // another tab's Restore
+        releaseAgain();
+        await recordingAgain;
+        expect(mocks.stored.get(bulkSnapshotKey())).toBeNull();
     });
 
     test('a record for a copy a newer bulk write replaced writes nothing', async () => {

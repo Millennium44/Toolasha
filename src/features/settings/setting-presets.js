@@ -32,6 +32,8 @@ import { settingsGroups } from '../../core/settings-schema.js';
 const SNAPSHOT_KEY_PREFIX = 'toolasha_allOffSnapshot';
 /** Field in the snapshot record holding the switches the last bulk write left (never a setting id) */
 const BULK_AFTER_FIELD = '__after';
+/** Field naming which save wrote the copy, so a later after-record (any tab) can tell it was replaced or cleared */
+const BULK_ID_FIELD = '__id';
 
 /**
  * Settings a bulk write must never touch.
@@ -685,25 +687,17 @@ export async function saveBulkSnapshot(owner = captureBulkOwner()) {
         ? Object.fromEntries(Object.entries(withoutAfter(existing)).filter(([id]) => id in current))
         : {};
     const snapshot = { ...current, ...kept };
-    const saved = await storage.setJSON(bulkSnapshotKey(owner.characterId), snapshot, 'settings', true);
+    // Stored in the record, so a later recordBulkAfter in any tab can tell this copy was not replaced or cleared
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const saved = await storage.setJSON(
+        bulkSnapshotKey(owner.characterId),
+        { ...snapshot, [BULK_ID_FIELD]: id },
+        'settings',
+        true
+    );
     if (saved === false) throw new Error('The undo snapshot could not be saved');
-    // Stamp the copy this write owns, so its later recordBulkAfter can tell it was not replaced or cleared since
-    owner.bulkGeneration = bumpBulkGeneration(owner);
+    owner.bulkId = id;
     return snapshot;
-}
-
-/** Per snapshot key: bumped by every save and clear in this tab */
-const bulkGenerations = new Map();
-
-/**
- * @param {{characterId: (string|undefined)}} owner
- * @returns {number} The key's new generation
- */
-function bumpBulkGeneration(owner) {
-    const key = bulkSnapshotKey(owner.characterId);
-    const generation = (bulkGenerations.get(key) || 0) + 1;
-    bulkGenerations.set(key, generation);
-    return generation;
 }
 
 /**
@@ -712,23 +706,22 @@ function bumpBulkGeneration(owner) {
  * so a sync pull or a click landing while this saves is never counted as part of the bulk write. Writes nothing
  * once the copy this owner saved has been replaced or cleared (a Restore pressed meanwhile), so a used-up
  * copy never comes back. A failure only costs the keep-the-older-copy rule.
- * @param {{characterId: (string|undefined), bulkGeneration?: number}} owner - The owner saveBulkSnapshot stamped
+ * @param {{characterId: (string|undefined), bulkId?: string}} owner - The owner saveBulkSnapshot stamped
  * @returns {Promise<void>}
  */
 export async function recordBulkAfter(owner) {
     const after = currentBulkValues();
-    const generation = owner?.bulkGeneration;
-    if (generation === undefined) return;
+    const id = owner?.bulkId;
+    if (!id || !isBulkOwnerCurrent(owner)) return;
     try {
-        const record = await loadBulkRecord(owner);
-        if (!record || !isBulkOwnerCurrent(owner)) return;
-        if (bulkGenerations.get(bulkSnapshotKey(owner.characterId)) !== generation) return;
-        await storage.setJSON(
-            bulkSnapshotKey(owner.characterId),
-            { ...withoutAfter(record), [BULK_AFTER_FIELD]: after },
-            'settings',
-            true
-        );
+        // Read and write in one readwrite transaction, which IndexedDB runs alone across every tab, and only
+        // while the stored copy is still the one this owner saved: a Restore or another bulk write in any tab
+        // changed or cleared it, and the record then writes nothing.
+        await storage.update(bulkSnapshotKey(owner.characterId), (stored) => {
+            const record = storage.parseJSON(stored, bulkSnapshotKey(owner.characterId), null);
+            if (!record || typeof record !== 'object' || record[BULK_ID_FIELD] !== id) return undefined;
+            return { ...record, [BULK_AFTER_FIELD]: after };
+        });
     } catch (error) {
         console.error('[SettingPresets] Recording the bulk-write result failed:', error);
     }
@@ -760,7 +753,7 @@ async function loadBulkRecord(owner) {
  * @returns {Object<string, boolean>} The before-values alone
  */
 function withoutAfter(record) {
-    const { [BULK_AFTER_FIELD]: _after, ...before } = record;
+    const { [BULK_AFTER_FIELD]: _after, [BULK_ID_FIELD]: _id, ...before } = record;
     return before;
 }
 
@@ -781,8 +774,6 @@ function currentBulkValues() {
  * @returns {Promise<void>}
  */
 export async function clearBulkSnapshot(owner = captureBulkOwner()) {
-    // Before the await: a recordBulkAfter in flight checks this and must not write the copy back
-    bumpBulkGeneration(owner);
     // null, not a delete: sync carries whole keys, so a deleted snapshot comes back from the gist on the next pull
     // and the Restore button with it. A null is a newer value the whole-key rule carries; readers treat it as absent.
     await storage.set(bulkSnapshotKey(owner.characterId), null, 'settings', true);
