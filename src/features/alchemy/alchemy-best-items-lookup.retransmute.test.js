@@ -467,6 +467,23 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(panelText()).not.toContain('turned off in settings');
     });
 
+    test('leaving the Lookup tab stops the setting listener; coming back re-arms it', async () => {
+        openLookup();
+        await pick('Provoke');
+        expect(settings.listeners.alchemy_retransmute).toHaveLength(1);
+        q('[data-mwi-type-tab="coinify"]').click();
+        expect(settings.listeners.alchemy_retransmute).toHaveLength(0);
+
+        const before = fakes.lookups.length;
+        settings.values.alchemy_retransmute = false;
+        for (const cb of settings.listeners.alchemy_retransmute ?? []) cb();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        expect(fakes.lookups.length).toBe(before);
+
+        q('[data-mwi-panel-tab="lookup"]').click();
+        expect(settings.listeners.alchemy_retransmute).toHaveLength(1);
+    });
+
     test('closing the tab drops the setting listener', async () => {
         openLookup();
         expect(settings.listeners.alchemy_retransmute).toHaveLength(1);

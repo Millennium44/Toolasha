@@ -13,6 +13,7 @@ const engine = vi.hoisted(() => ({
     /** hrid -> where the price came from, when not the order book */
     sources: {},
     settings: {},
+    buffVersion: 0,
     signature: 'a',
     /** hrid -> terms the calculator would give; absent = null */
     terms: {},
@@ -24,6 +25,7 @@ vi.mock('../core/data-manager.js', () => ({
     default: {
         getItemDetails: (hrid) => engine.itemDetails[hrid] ?? null,
         getSkills: () => [{ skillHrid: '/skills/alchemy', level: 100 }],
+        getBuffStateVersion: () => engine.buffVersion,
     },
 }));
 vi.mock('./bundle-bridge.js', async (importOriginal) => ({
@@ -75,6 +77,7 @@ beforeEach(() => {
     engine.itemDetails = {};
     engine.sells = {};
     engine.sources = {};
+    engine.buffVersion = 0;
     engine.settings = { [GOLD_RATE]: 10_000 };
     engine.signature = 'a';
     engine.terms = {};
@@ -245,7 +248,7 @@ describe('a book of another action run', () => {
         engine.itemDetails[C] = book([row(D, 1)]);
         engine.itemDetails[D] = {};
         engine.terms = { [C]: terms() };
-        engine.sells = { [C]: 30, [D]: 200 };
+        engine.sells = { [C]: 30, [D]: 200, '/items/catalyst_of_transmutation': 500 };
 
         const decomposeRun = { winningCatalystHrid: '/items/catalyst_of_decomposition', winningTeaUsed: false };
         expect(retransmuteBookValue(C, decomposeRun, { goldRate: 10_000 })).not.toBeNull();
@@ -253,9 +256,38 @@ describe('a book of another action run', () => {
             C,
             { catalystHrid: '/items/catalyst_of_transmutation', usesTea: false },
         ]);
+        // A stand-in catalyst with only a custom or vendor price is no real ask: no terms, no figure
+        clearRetransmuteCaches();
+        engine.sources['/items/catalyst_of_transmutation'] = 'custom';
+        expect(retransmuteBookValue(C, decomposeRun, { goldRate: 10_000 })).toBeNull();
+        delete engine.sources['/items/catalyst_of_transmutation'];
+        delete engine.sells['/items/catalyst_of_transmutation'];
+        clearRetransmuteCaches();
+        expect(retransmuteBookValue(C, decomposeRun, { goldRate: 10_000 })).toBeNull();
         // A prime catalyst, which fits every action, is kept
         clearRetransmuteCaches();
         retransmuteBookValue(C, { winningCatalystHrid: '/items/prime_catalyst' }, { goldRate: 10_000 });
         expect(engine.termsCalls.at(-1)[1].catalystHrid).toBe('/items/prime_catalyst');
+    });
+});
+
+describe('terms follow the character within the minute', () => {
+    test('a gear or buff change is not served the old terms', () => {
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+
+        retransmuteBookValue(C, { ...RESULT, efficiency: 0.1, actionsPerHour: 1000 }, { goldRate: 10_000 });
+        retransmuteBookValue(C, { ...RESULT, efficiency: 0.1, actionsPerHour: 1000 }, { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(1);
+        // Gear that moves efficiency, then speed, then anything that bumps the buff state: each asks again
+        retransmuteBookValue(C, { ...RESULT, efficiency: 0.2, actionsPerHour: 1000 }, { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(2);
+        retransmuteBookValue(C, { ...RESULT, efficiency: 0.2, actionsPerHour: 1200 }, { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(3);
+        engine.buffVersion = 1;
+        retransmuteBookValue(C, { ...RESULT, efficiency: 0.2, actionsPerHour: 1200 }, { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(4);
     });
 });

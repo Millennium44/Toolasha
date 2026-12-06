@@ -200,8 +200,7 @@ export class AlchemyLookupPanel {
         this.itemInput = itemInput;
         this.datalist = datalist;
         // The Retransmute choice follows its setting while the tab is open
-        this.unsubscribeSetting?.();
-        this.unsubscribeSetting = config.onSettingChange(RETRANSMUTE_SETTING, () => this.refresh());
+        this.arm();
         this.render();
     }
 
@@ -354,9 +353,19 @@ export class AlchemyLookupPanel {
     }
 
     /**
-     * Stop everything: timers, a lookup in flight and the volume line.
+     * Listen for the Retransmute setting while the tab is on screen (idempotent).
+     */
+    arm() {
+        if (this.unsubscribeSetting) return;
+        this.unsubscribeSetting = config.onSettingChange(RETRANSMUTE_SETTING, () => this.refresh());
+    }
+
+    /**
+     * Stop everything: timers, a lookup in flight, the setting listener and the volume line.
      */
     dispose() {
+        this.unsubscribeSetting?.();
+        this.unsubscribeSetting = null;
         clearTimeout(this.timer);
         this.timer = null;
         this.token++;

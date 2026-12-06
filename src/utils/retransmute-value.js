@@ -178,6 +178,16 @@ function bookSetupFor(result) {
 }
 
 /**
+ * Whether an item has a real order-book ask (the Lookup's own test of a buyable catalyst).
+ * @param {string} hrid
+ * @returns {boolean}
+ */
+function hasRealAsk(hrid) {
+    const info = getItemPriceInfo(hrid, { context: 'profit', side: 'buy', marketQuote: true });
+    return info.price !== null && info.price !== undefined && info.source === 'book';
+}
+
+/**
  * The character's alchemy level, which moves every book's success rate.
  * @returns {number}
  */
@@ -303,11 +313,21 @@ export function retransmuteBookValue(hrid, result, options = {}) {
         cacheSignature = signature;
     }
     const calcSetup = bookSetupFor(result);
-    // The terms of a book depend on the catalyst and drinks it runs under and the character, never on the root's own
-    // rates, so one set of terms is shared by every source that uses the same setup
+    // A stand-in catalyst is held to the Lookup's own rule for a setup's catalyst: a real order-book ask, never a
+    // custom or Iron Cow price. Without one the book has no terms, so no figure (the button is hidden)
+    if (calcSetup.catalystHrid !== (result?.winningCatalystHrid ?? null) && !hasRealAsk(calcSetup.catalystHrid)) {
+        return null;
+    }
+    // The terms of a book depend on the catalyst and drinks it runs under and on the character (gear, drinks and
+    // level move every success rate and speed): the run's efficiency and attempt rate and the buff state stand for
+    // them, so a gear change inside the minute is not served the old terms. Never the root's own success rate, so
+    // one set of terms is shared by every source that uses the same setup
     const setupKey = JSON.stringify([
         calcSetup,
         (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid).filter(Boolean),
+        result?.efficiency ?? null,
+        result?.actionsPerHour ?? null,
+        dataManager.getBuffStateVersion?.() ?? null,
     ]);
     const maxNodes = options.maxNodes ?? MAX_NODES;
     const key = [hrid, goldRate, setupKey, alchemyLevel(), maxNodes, Math.floor(Date.now() / CACHE_BUCKET_MS)].join(

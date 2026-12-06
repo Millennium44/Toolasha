@@ -1220,6 +1220,7 @@ class AlchemyBestItems {
             }
             if (!this.lookupPanel.root || !host.contains(this.lookupPanel.root)) this.lookupPanel.mount(host);
             this.lookupPanel.root.style.display = '';
+            this.lookupPanel.arm();
         } else if (this.panel === 'keeplist') {
             if (!this.keepListPanel) {
                 this.keepListPanel = new AlchemyKeepListPanel({ heldOf: (hrid) => this.heldCount(hrid) });
