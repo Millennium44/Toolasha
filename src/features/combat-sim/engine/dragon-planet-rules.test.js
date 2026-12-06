@@ -4,8 +4,10 @@
  * rule, by the game-data flag the main thread ships to the worker and by the host fallback.
  *
  * Live numbers (Golem Cave, `new_battle` checked 2026-12-04): granite golem (stamina 170,
- * experience 330) T1 HP 2950 / MP 2475 / XP 502.5, T5 HP 9550 / MP 6175 / XP 2130; stalactite
- * (stamina 150, experience 280) T2 XP 652.5, T3 XP 958.75.
+ * experience 330) T1 HP 2950 / MP 2475, T5 HP 9550 / MP 6175. Experience follows the client's
+ * getScaledExperience as of the 2026-12-06 test patch (bundle main.0f8b5657):
+ * (1 + 0.6t + 0.15t(t-1)) * (xp + 5t), so golem T1 536 / T5 2485 and stalactite (stamina 150,
+ * experience 280) T2 725 / T3 1091.5.
  */
 
 import { describe, test, expect, afterEach, vi } from 'vitest';
@@ -87,15 +89,15 @@ describe('tier scaling of monster stamina and experience (2026-12-04)', () => {
         const t1 = monsterAt(GOLEM, 1);
         expect(t1.combatDetails.maxHitpoints).toBe(2950);
         expect(t1.combatDetails.maxManapoints).toBe(2475);
-        expect(t1.experience).toBeCloseTo(502.5, 9);
+        expect(t1.experience).toBeCloseTo(536, 9);
 
         const t5 = monsterAt(GOLEM, 5);
         expect(t5.combatDetails.maxHitpoints).toBe(9550);
         expect(t5.combatDetails.maxManapoints).toBe(6175);
-        expect(t5.experience).toBeCloseTo(2130, 9);
+        expect(t5.experience).toBeCloseTo(2485, 9);
 
-        expect(monsterAt(STALACTITE, 2).experience).toBeCloseTo(652.5, 9);
-        expect(monsterAt(STALACTITE, 3).experience).toBeCloseTo(958.75, 9);
+        expect(monsterAt(STALACTITE, 2).experience).toBeCloseTo(725, 9);
+        expect(monsterAt(STALACTITE, 3).experience).toBeCloseTo(1091.5, 9);
     });
 
     test('new rule: tier 0 is untouched', () => {

@@ -354,8 +354,10 @@ function plainPlayer(extra = {}) {
 }
 
 /** A simulator with one player and `count` dummies, mid-fight at one second */
-function fightSim({ mechanics = {}, count = 1, hp = 1e9 } = {}) {
+function fightSim({ mechanics = {}, count = 1, hp = 1e9, rules = false } = {}) {
     installGameData();
+    // The payload flag the main thread ships (see patch-rules.js): false is the live server's rules
+    getGameData().dragonPlanetRules = rules;
     const zone = new Zone(ZONE_HRID, 0);
     const player = plainPlayer();
     player.zoneBuffs = zone.buffs;
@@ -717,6 +719,60 @@ describe('Fortify', () => {
         expect(plain.fortifyStacks).toBe(0);
         expect(bases(plain)).toEqual(before);
         expect(plainSim.eventQueue.size ?? plainSim.eventQueue.length).toBe(queued);
+    });
+
+    describe('2026-12-06 test patch: every enemy attack adds a stack, up to three', () => {
+        function miss(sim, player) {
+            const monster = sim.enemies[0];
+            monster.combatDetails.smashAccuracyRating = 1;
+            player.combatDetails.smashEvasionRating = 1e9;
+            return sim._processAttack(monster, player, null);
+        }
+
+        test('hits and misses alike add a stack, and the cap is three', () => {
+            const { sim, player } = fightSim({ mechanics: { fortify: VALUE }, rules: true });
+            const base = bases(player);
+            const seen = [];
+            const hits = [];
+            for (const attack of [miss, hit, miss, hit, miss]) {
+                hits.push(attack(sim, player).didHit);
+                seen.push(player.fortifyStacks);
+            }
+            expect(hits).toEqual([false, true, false, true, false]);
+            expect(seen).toEqual([1, 2, 3, 3, 3]);
+            bases(player).forEach((value, i) => expect(value).toBeCloseTo(base[i] * (1 + VALUE * 3), 9));
+        });
+
+        test('a miss restarts the five-second window for every stack', () => {
+            const { sim, player } = fightSim({ mechanics: { fortify: VALUE }, rules: true });
+            hit(sim, player);
+            sim.simulationTime += 4 * ONE_SECOND;
+            miss(sim, player);
+            sim.simulationTime += 4 * ONE_SECOND;
+            sim.processCheckBuffExpirationEvent(new CheckBuffExpirationEvent(sim.simulationTime, player));
+            expect(player.fortifyStacks).toBe(2);
+        });
+
+        test('the attack that raises a stack is not mitigated by it', () => {
+            const { sim, player } = fightSim({ mechanics: { fortify: VALUE }, rules: true });
+            const base = bases(player);
+            const seenArmor = [];
+            const real = CombatUtilities.processAttack;
+            vi.spyOn(CombatUtilities, 'processAttack').mockImplementation((...args) => {
+                seenArmor.push(player.combatDetails.totalArmor);
+                return real(...args);
+            });
+            hit(sim, player);
+            hit(sim, player);
+            expect(seenArmor[0]).toBeCloseTo(base[0], 9);
+            expect(seenArmor[1]).toBeCloseTo(base[0] * (1 + VALUE), 9);
+        });
+
+        test("the player's own attacks on a monster add nothing", () => {
+            const { sim, player } = fightSim({ mechanics: { fortify: VALUE }, rules: true });
+            sim._processAttack(player, sim.enemies[0], null);
+            expect(player.fortifyStacks).toBe(0);
+        });
     });
 
     test('the stacks and the Overkill store end with the player and with a run reset', () => {
