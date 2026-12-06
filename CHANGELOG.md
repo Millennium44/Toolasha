@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 On the test server, tier experience now uses the new ×1.6 / 2.5 / 3.7 / 5.2 / 7 multipliers, and Fortify gains a stack whenever an enemy attacks you, hit or miss, up to 3 stacks. Live-server results are unchanged.
 
+### "Instead of" tooltip lines read at a glance
+
+Each "Instead of buying/selling" line on an item tooltip is now wholly green when alchemy wins and red when buying or selling does, instead of only its number. The "selling wins" hover now shows the time charged at your gold rate, which is often why alchemy falls short.
+
 ### Sync uploads only what changed for new players
 
 "Upload only what changed" is now on for new installs and set per device. A device you have not switched keeps the layout your gist already has, so it can never move a gist to a layout an older Toolasha on your other devices cannot read. Existing players keep their current choice.

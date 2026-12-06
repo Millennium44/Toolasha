@@ -903,8 +903,8 @@ export const settingsGroups = {
                 default: 0,
                 min: 0,
                 help:
-                    'Your time value: what an hour of your time earns elsewhere, in gold. The crafting plan, "Instead ' +
-                    'of buying" alchemy routes and the retransmute figure charge time at it. Use your typical hourly ' +
+                    'Your time value: what an hour of your time earns elsewhere, in gold. The crafting plan, the ' +
+                    '"Instead of buying/selling" alchemy lines and the retransmute figure charge time at it. Use your typical hourly ' +
                     'profit (3m, 500k, 1.5b). At 0 time is free, and there is no retransmute figure.',
             },
             actionPanel_craftingPlanThinMarket: {

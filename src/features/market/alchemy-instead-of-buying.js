@@ -521,6 +521,8 @@ export function findAlchemySellRoutes(itemHrid, deps) {
                     valuePerUnit: sellValue + evaluation.margin,
                     sellValue,
                     margin: evaluation.margin,
+                    secondsPerUnit: evaluation.secondsPerUnit,
+                    timeCostPerUnit: evaluation.timeCostPerUnit,
                     partlyUnpriced: evaluation.partlyUnpriced,
                     unpriced: evaluation.unpriced,
                 };
@@ -541,7 +543,8 @@ export function findAlchemySellRoutes(itemHrid, deps) {
     }
     routes.sort((a, b) => b.margin - a.margin);
     const found = { sellValue, routes: routes.slice(0, deps.limit ?? MAX_ALTERNATIVES) };
-    // Only when no route wins: the best one that lost, `{actionType, valuePerUnit, sellValue, margin, partlyUnpriced}`
+    // Only when no route wins: the best one that lost,
+    // `{actionType, valuePerUnit, sellValue, margin, secondsPerUnit, timeCostPerUnit, partlyUnpriced, unpriced}`
     if (!found.routes.length && bestLoser) found.bestLoser = bestLoser;
     return found;
 }
