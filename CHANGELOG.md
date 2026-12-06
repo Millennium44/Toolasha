@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Lookup can retransmute an output
+
+In Alchemy Best Items → Lookup, each output now has a Retransmute button beside Keep, Sell and Ignore, worth what transmuting it again earns at the lookup's gold rate. Outputs start on whichever of Sell and Retransmute pays more; it follows the Retransmute figure setting.
+
 ### Combat Sim follows the 2026-12-06 test-server patch
 
 On the test server, tier experience now uses the new ×1.6 / 2.5 / 3.7 / 5.2 / 7 multipliers, and Fortify gains a stack whenever an enemy attacks you, hit or miss, up to 3 stacks. Live-server results are unchanged.
