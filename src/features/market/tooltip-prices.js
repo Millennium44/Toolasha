@@ -1307,7 +1307,7 @@ class TooltipPrices {
     buildNoCheaperRouteHTML(uncertain = false) {
         return (
             '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' +
-            `<div style="color: ${config.COLOR_TOOLTIP_INFO}; opacity: 0.7;" title="${escapeAttribute(insteadTitle())}">` +
+            `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${escapeAttribute(insteadTitle())}">` +
             `Instead of buying: no alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div></div>`
         );
     }
@@ -1387,7 +1387,9 @@ class TooltipPrices {
             const caveat = alt.partlyUnpriced
                 ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
                 : '';
-            html += `<div style="color: ${config.COLOR_TOOLTIP_INFO};" title="${hover}">`;
+            // The whole line carries the answer's color, so it reads at a glance: green when the route saves
+            const lineColor = alt.saving < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;
+            html += `<div style="color: ${lineColor};" title="${hover}">`;
             html += `Instead of buying: ${verb} ${nameOf(alt.sourceHrid)}${headline}${caveat}`;
             html += '</div>';
         }
@@ -1455,7 +1457,7 @@ class TooltipPrices {
             const missing = unpricedNote(route.unpriced, nameOf, isCrate);
             if (missing) parts.push(missing);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
-            html += `<div style="color: ${config.COLOR_TOOLTIP_INFO};" title="${hover}">`;
+            html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
             html += `Instead of selling: ${route.actionType} — `;
             html += `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${figure}</span>`;
             html += ` vs ${formatKMB(sellValue)} after tax${hourly}${caveat}</div>`;
@@ -1464,8 +1466,25 @@ class TooltipPrices {
             const atLeast = bestLoser.partlyUnpriced ? '≥' : '';
             const caveat = bestLoser.partlyUnpriced ? ' (an output unpriced)' : '';
             const missing = unpricedNote(bestLoser.unpriced, nameOf, isCrate);
-            const hover = escapeAttribute(missing ? `${sellingTitle()}\n${missing}` : sellingTitle());
-            html += `<div style="opacity: 0.7;" title="${hover}">`;
+            // The working, as a winning line shows it: the time charged at the gold rate is often the gap
+            const parts = [];
+            if (bestLoser.timeCostPerUnit > 0) {
+                parts.push(
+                    `${atLeast}${formatKMB(bestLoser.valuePerUnit + bestLoser.timeCostPerUnit)}/unit before ` +
+                        `${formatKMB(bestLoser.timeCostPerUnit)} time at your gold rate`
+                );
+            }
+            if (bestLoser.secondsPerUnit > 0) {
+                parts.push(
+                    bestLoser.secondsPerUnit < 9.95
+                        ? `${bestLoser.secondsPerUnit.toFixed(1)}s/unit`
+                        : `${timeReadable(bestLoser.secondsPerUnit)}/unit`
+                );
+            }
+            if (missing) parts.push(missing);
+            const hover = escapeAttribute(parts.length ? `${sellingTitle()}\n${parts.join(' · ')}` : sellingTitle());
+            // Red: selling beats every alchemy action, so the line reads at a glance like the winning ones
+            html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${hover}">`;
             html += `Instead of selling: selling wins — ${formatKMB(sellValue)} after tax vs best alchemy `;
             html += `${atLeast}${formatKMB(bestLoser.valuePerUnit)}/unit (${bestLoser.actionType})${caveat}</div>`;
         }

@@ -2002,8 +2002,9 @@ describe('instead of selling', () => {
         expect(title).toContain('52/unit more than selling');
         expect(title).toContain('36s/unit');
         expect(title).toContain('5.2K/hr of alchemy more than selling');
-        // The headline figure takes the profit color
+        // The headline figure takes the profit color, and so does the whole line
         expect(line.innerHTML).toContain('color: #0f0; font-weight: bold;">97/unit');
+        expect(line.querySelector('[title^="Instead of selling"]').getAttribute('style')).toContain('color: #0f0');
     });
 
     test('with a gold rate the hourly figure is what is left over it', async () => {
@@ -2034,16 +2035,32 @@ describe('instead of selling', () => {
         expect(section(await hover('Cheese Sword +3'))).toBeNull();
     });
 
-    test('a loss to selling draws one muted line with both figures', async () => {
+    test('a loss to selling draws one red line with both figures', async () => {
         // 10.8 cheese at a bid of 9 = 97.2 less a 60 catalyst spend: worth 37 an action against a bid of 45
         alchemyState.candidates['decompose|/items/cheese_sword'] = [swordDecompose({ catalystCostPerHour: 6000 })];
         const line = section(await hover());
         expect(line.textContent).toMatch(
             /^Instead of selling: selling wins — 45 after tax vs best alchemy \d+\/unit \(decompose\)$/
         );
-        expect(line.innerHTML).toContain('opacity: 0.7;');
+        // The whole line is the loss color, so it reads without reading it
+        expect(line.querySelector('[title^="Instead of selling"]').getAttribute('style')).toContain('color: #f00');
+        expect(line.innerHTML).not.toContain('opacity: 0.7;');
         expect(line.innerHTML).not.toContain('#0f0');
-        expect(line.querySelector('[title^="Instead of selling"]')).not.toBeNull();
+        // No gold rate: time is free, so the hover names no time charge
+        expect(line.querySelector('[title^="Instead of selling"]').title).not.toContain('time at your gold rate');
+        expect(line.querySelector('[title^="Instead of selling"]').title).toContain('36s/unit');
+    });
+
+    test('a loss to selling shows the time charged at the gold rate in its hover', async () => {
+        // 36 s at 1,000 an hour is 10 a unit: the alchemy figure before it is 10 more than the line's
+        settings.goldRate = 1000;
+        alchemyState.candidates['decompose|/items/cheese_sword'] = [swordDecompose({ catalystCostPerHour: 6000 })];
+        const line = section(await hover());
+        const shown = Number(line.textContent.match(/best alchemy (\d+)\/unit/)[1]);
+        const title = line.querySelector('[title^="Instead of selling"]').title;
+        const before = Number(title.match(/(\d+)\/unit before 10 time at your gold rate/)[1]);
+        expect(before - shown).toBeGreaterThanOrEqual(9);
+        expect(before - shown).toBeLessThanOrEqual(11);
     });
 
     test('a losing route with an unpriced output keeps the lower-bound form', async () => {
@@ -2147,6 +2164,8 @@ describe('instead of buying', () => {
         // 100 actions an hour at 60% × 18 cheese: 1,080 cheese an hour
         expect(section.textContent).toContain('5.8K per hour of alchemy if you use ~1.1K/hr');
         expect(section.textContent).not.toContain('gold rate');
+        // A route that saves colors its whole line, not only the figure
+        expect(section.querySelector('[title]').getAttribute('style')).toContain('color: #0f0');
     });
 
     test('a gold rate says the hourly figure is over it, with the units an hour', async () => {
@@ -2419,6 +2438,10 @@ describe('instead of buying', () => {
             const div = document.createElement('div');
             div.innerHTML = tooltipPrices.buildNoCheaperRouteHTML(true);
             expect(div.textContent).toBe('Instead of buying: no alchemy route beats the ask (some outputs unpriced)');
+            // Buying wins: the whole line is the loss color, not dimmed
+            const line = div.querySelector('[title]');
+            expect(line.getAttribute('style')).toContain('color: #f00');
+            expect(line.getAttribute('style')).not.toContain('opacity');
         });
 
         test('the no-route line names the buy side the routes were compared against', () => {
