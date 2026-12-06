@@ -157,6 +157,7 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                     sourceCount: sources.length,
                     bonusSourceCount: 0,
                     goldPerHour,
+                    retransmuteEnabled: settings.values.alchemy_retransmute !== false,
                 };
             },
         },
@@ -295,6 +296,7 @@ beforeEach(() => {
         totalTeaCostPerHour: 0,
         dropRevenues: [],
     });
+    settings.values = {};
     books.settingGold = 10_000;
     books.asked = [];
     // Frenzy sells for 1,800 x 0.9 = 1,620; transmuted again it is worth 1,800 less the gold rate / 100 (1,700 at
@@ -428,6 +430,48 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(pressed(FRENZY)).toBe('sell');
         await press(FRENZY, 'sell');
         expect(bestItems.lookupPanel.modes.get(FRENZY)).toBe('sell');
+    });
+
+    test('with the setting off there is no Retransmute: defaults as before, a stored choice is a sale, the note says why', async () => {
+        openLookup();
+        await pick('Provoke');
+        sourceRow().click();
+        await press(FRENZY, 'retransmute');
+        expect(bestItems.lookupPanel.modes.get(FRENZY)).toBe('retransmute');
+
+        // Turned off from the settings while the tab is open: the lookup runs again by itself
+        settings.values.alchemy_retransmute = false;
+        for (const cb of settings.listeners.alchemy_retransmute ?? []) cb();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await settle();
+        expand();
+        expect(buttons(FRENZY)).toEqual(['keep', 'sell', 'ignore']);
+        expect(pressed(FRENZY)).toBe('sell');
+        expect(line(FRENZY).textContent).not.toContain('↻');
+        expect(panelText()).toContain('Retransmute is turned off in settings (Alchemy panel: Retransmute figure');
+
+        // And a fresh lookup defaults exactly as it did before: Sell
+        await pick('Vampirism');
+        await pick('Provoke');
+        sourceRow().click();
+        expect(pressed(FRENZY)).toBe('sell');
+
+        // Flipped on again mid-lookup: the button comes back and Frenzy starts on Retransmute
+        settings.values.alchemy_retransmute = true;
+        for (const cb of settings.listeners.alchemy_retransmute ?? []) cb();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await settle();
+        expand();
+        expect(buttons(FRENZY)).toContain('retransmute');
+        expect(pressed(FRENZY)).toBe('retransmute');
+        expect(panelText()).not.toContain('turned off in settings');
+    });
+
+    test('closing the tab drops the setting listener', async () => {
+        openLookup();
+        expect(settings.listeners.alchemy_retransmute).toHaveLength(1);
+        bestItems.lookupPanel.unmount();
+        expect(settings.listeners.alchemy_retransmute).toHaveLength(0);
     });
 
     test('a retransmute figure that leaves a book out is a lower bound, marked wherever it shows', async () => {

@@ -10,7 +10,9 @@
  * English name, or an item hrid pasted in.
  */
 
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import { RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
@@ -129,6 +131,7 @@ export class AlchemyLookupPanel {
         this.token = 0;
         this.timer = null;
         this.volumeOwner = null;
+        this.unsubscribeSetting = null;
     }
 
     /**
@@ -196,6 +199,9 @@ export class AlchemyLookupPanel {
         container.appendChild(this.root);
         this.itemInput = itemInput;
         this.datalist = datalist;
+        // The Retransmute choice follows its setting while the tab is open
+        this.unsubscribeSetting?.();
+        this.unsubscribeSetting = config.onSettingChange(RETRANSMUTE_SETTING, () => this.refresh());
         this.render();
     }
 
@@ -363,6 +369,8 @@ export class AlchemyLookupPanel {
      */
     unmount() {
         this.dispose();
+        this.unsubscribeSetting?.();
+        this.unsubscribeSetting = null;
         this.root?.remove();
         this.root = null;
     }
@@ -502,7 +510,11 @@ export class AlchemyLookupPanel {
             `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on whichever of Sell and Retransmute pays more.' +
-            (result.goldPerHour > 0 ? '' : ' Retransmute needs a gold rate.');
+            (result.retransmuteEnabled === false
+                ? ' Retransmute is turned off in settings (Alchemy panel: Retransmute figure for Transmute).'
+                : result.goldPerHour > 0
+                  ? ''
+                  : ' Retransmute needs a gold rate.');
         host.appendChild(notes);
 
         if (getIt.rows.length === 0) {

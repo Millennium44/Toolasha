@@ -627,9 +627,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Under Net Profit, shows what a Transmute earns if you transmute the outputs worth more ' +
-                    'transmuted again than sold and sell the rest. Shown only when it differs from Net Profit. Time ' +
-                    'is charged at your gold rate; at 0 there is no figure. Adds a Retransmute/hr sort to Best Items.',
+                    'Under Net Profit, shows what a Transmute earns if you retransmute outputs worth more ' +
+                    'transmuted again than sold. Time is charged at your gold rate (0 = no figure). Adds a ' +
+                    'Retransmute/hr sort to Best Items and a Retransmute choice to its Lookup.',
             },
             alchemy_bestItems: {
                 id: 'alchemy_bestItems',

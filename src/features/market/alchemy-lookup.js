@@ -24,7 +24,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
-import { retransmuteBookValue } from '../../utils/retransmute-value.js';
+import { RETRANSMUTE_SETTING, retransmuteBookValue } from '../../utils/retransmute-value.js';
 import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
@@ -120,6 +120,14 @@ export function spendBreakdown(result, actions, inputPrice) {
 }
 
 /**
+ * Whether the Retransmute figure is switched on (the Alchemy panel's setting, shared with the Lookup).
+ * @returns {boolean}
+ */
+function retransmuteEnabled() {
+    return Boolean(config.getSetting(RETRANSMUTE_SETTING));
+}
+
+/**
  * The output pricing of one lookup: each output's what-if mode turned into the keep test, the
  * ignore test and the retransmute figure {@link alchemySourceUnitCost} reads.
  *
@@ -137,7 +145,8 @@ function modePricing(modeOf, goldPerHour = 0) {
         isWanted: (hrid) => modeOf(hrid) === 'keep',
         isIgnored: (hrid) => modeOf(hrid) === 'ignore',
         retransmuteOf: (hrid, result) => {
-            if (!(goldRate > 0)) return null;
+            // Off in settings: nothing is offered, `auto` never resolves to it and a stored choice is a sale
+            if (!(goldRate > 0) || !retransmuteEnabled()) return null;
             const book = retransmuteBookValue(hrid, result, { goldRate });
             if (!book) return null;
             const mode = modeOf(hrid);
@@ -492,6 +501,7 @@ async function lookup(itemHrid, options = {}) {
         sourceCount: prepared.sources.length,
         bonusSourceCount: prepared.bonusSourceCount,
         goldPerHour,
+        retransmuteEnabled: retransmuteEnabled(),
     };
 }
 
