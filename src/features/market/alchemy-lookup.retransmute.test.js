@@ -13,6 +13,7 @@ const engine = vi.hoisted(() => ({
     /** hrid -> per-attempt terms the calculator would give */
     terms: {},
     settingGold: 10_000,
+    termsCalls: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -31,7 +32,12 @@ vi.mock('./alchemy-profit-calculator.js', () => ({ default: {} }));
 vi.mock('./expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    alchemyProfitCalculator: () => ({ calculateTransmuteAttemptTerms: (hrid) => engine.terms[hrid] ?? null }),
+    alchemyProfitCalculator: () => ({
+        calculateTransmuteAttemptTerms: (hrid) => {
+            engine.termsCalls += 1;
+            return engine.terms[hrid] ?? null;
+        },
+    }),
 }));
 vi.mock('../../utils/decompose-chain-value.js', () => ({ pricingSignature: () => 'sig' }));
 vi.mock('../../utils/market-data.js', () => ({
@@ -51,7 +57,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 }));
 
 const { computeGetIt, computeUseIt } = await import('./alchemy-lookup.js');
-const { clearRetransmuteCaches } = await import('../../utils/retransmute-value.js');
+const { clearRetransmuteCaches, retransmuteBookValue } = await import('../../utils/retransmute-value.js');
 
 const SRC = '/items/source_book';
 const TARGET = '/items/target_item';
@@ -86,6 +92,7 @@ const run = (itemHrid) => ({
 
 beforeEach(() => {
     clearRetransmuteCaches();
+    engine.termsCalls = 0;
     engine.settingGold = 10_000;
     // The source drops the cheap book, a plain item (no transmute table), the target and itself
     engine.items = {
@@ -148,7 +155,27 @@ describe('what an output starts on and how it is valued', () => {
         expect(book.unit).toBeLessThan(882);
     });
 
+    // A row on Keep or Ignore never solves on its own: it reads what the lookup's sliced warm-up worked out
+    const warm = (hrid = BOOK, goldRate = 10_000) => retransmuteBookValue(hrid, run(SRC), { goldRate });
+
+    test('a row on Sell or Keep never solves on its own: it offers Retransmute only once the warm-up has run', () => {
+        const cold = lineOf(
+            use(() => 'sell'),
+            BOOK
+        );
+        expect(cold.retransmutable).toBeUndefined();
+        expect(engine.termsCalls).toBe(0);
+        warm();
+        expect(
+            lineOf(
+                use(() => 'sell'),
+                BOOK
+            ).retransmutable
+        ).toBe(true);
+    });
+
     test('a saved Keep still wins by default, and Retransmute is still on offer', () => {
+        warm();
         const book = lineOf(
             use((hrid) => (hrid === BOOK ? 'keep' : 'auto')),
             BOOK
@@ -160,6 +187,7 @@ describe('what an output starts on and how it is valued', () => {
     });
 
     test('Ignore is never a default and stays 0 with Retransmute still offered', () => {
+        warm();
         const book = lineOf(
             use((hrid) => (hrid === BOOK ? 'ignore' : 'auto')),
             BOOK

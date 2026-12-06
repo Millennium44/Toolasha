@@ -79,7 +79,7 @@ vi.mock('../market/self-use-wanted.js', () => ({
             fakes.keepListWrites += 1;
             return null;
         },
-        isMarked: () => false,
+        isMarked: (hrid) => fakes.keptByList.has(hrid),
     },
     isKeptForSelfUse: (hrid) => fakes.keptByList.has(hrid),
     keptSignature: () => '',

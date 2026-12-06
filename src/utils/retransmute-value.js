@@ -284,6 +284,78 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
 }
 
 /**
+ * The setup a book is retransmuted under for one run, and the key its terms are cached on. Also settles the cache
+ * signature. Null when the stand-in catalyst has no real ask.
+ * @param {Object} result - The run's calculator result
+ * @returns {{calcSetup: Object, setupKey: string}|null}
+ */
+function bookSetupKey(result) {
+    const signature = pricingSignature();
+    if (signature !== cacheSignature) {
+        clearRetransmuteCaches();
+        cacheSignature = signature;
+    }
+    const calcSetup = bookSetupFor(result);
+    // A stand-in catalyst is held to the Lookup's own rule for a setup's catalyst: a real order-book ask, never a
+    // custom or Iron Cow price. Without one the book has no terms, so no figure (the button is hidden)
+    if (calcSetup.catalystHrid !== (result?.winningCatalystHrid ?? null) && !hasRealAsk(calcSetup.catalystHrid)) {
+        return null;
+    }
+    // The terms of a book depend on the catalyst and drinks it runs under and on the character (gear, drinks and
+    // level move every success rate and speed): the run's efficiency and attempt rate and the buff state stand for
+    // them, so a gear change inside the minute is not served the old terms. Never the root's own success rate, so
+    // one set of terms is shared by every source that uses the same setup
+    const setupKey = JSON.stringify([
+        calcSetup,
+        (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid).filter(Boolean),
+        result?.efficiency ?? null,
+        result?.actionsPerHour ?? null,
+        dataManager.getBuffStateVersion?.() ?? null,
+    ]);
+    return { calcSetup, setupKey };
+}
+
+/**
+ * Work out, in slices that yield to the page, the per-attempt terms of every book a lookup's outputs reach, so the
+ * synchronous {@link retransmuteBookValue} that follows only does arithmetic. The terms are the only costly part
+ * (one calculator run per book and setup); this fills the same cache `retransmuteBookValue` reads.
+ * @param {string[]} hrids - Output items to warm (those without a transmute table are skipped)
+ * @param {Object} result - The run's calculator result (its setup)
+ * @param {Object} options
+ * @param {number} options.goldRate - The caller's gold rate; nothing is done at 0
+ * @param {() => Promise<void>} options.yieldFn - Gives the page a turn
+ * @param {() => boolean} [options.isCurrent] - False once the caller moved on: the work stops at the next slice
+ * @param {number} [options.sliceMs=8] - Longest stretch of work between yields
+ * @param {number} [options.maxNodes]
+ * @returns {Promise<boolean>} False when stopped because the caller moved on
+ */
+export async function warmBookTerms(hrids, result, options) {
+    const { goldRate, yieldFn, isCurrent = () => true, sliceMs = 8, maxNodes = MAX_NODES } = options;
+    if (!(Number(goldRate) > 0)) return true;
+    const setup = bookSetupKey(result);
+    if (!setup) return true;
+    const seen = new Set();
+    const queue = hrids.filter((hrid) => tableOf(hrid));
+    let sliceStart = Date.now();
+    while (queue.length > 0) {
+        const hrid = queue.shift();
+        if (seen.has(hrid)) continue;
+        if (seen.size >= maxNodes) break;
+        seen.add(hrid);
+        const table = tableOf(hrid);
+        if (sellValueOf(hrid, true) === null || !table) continue;
+        termsOf(hrid, setup.calcSetup, setup.setupKey);
+        for (const drop of table) queue.push(drop.itemHrid);
+        if (Date.now() - sliceStart >= sliceMs) {
+            await yieldFn();
+            if (!isCurrent()) return false;
+            sliceStart = Date.now();
+        }
+    }
+    return isCurrent();
+}
+
+/**
  * What one more transmute of a single book is worth, for a caller that holds a book's value apart from any root (the
  * Alchemy Lookup's Retransmute choice). The book is solved inside its whole drop graph, so a cycle (A drops B, B drops
  * A), a self-drop and a deep chain are valued as {@link retransmuteValue} values them.
@@ -307,33 +379,16 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
 export function retransmuteBookValue(hrid, result, options = {}) {
     const goldRate = Number(options.goldRate);
     if (!(goldRate > 0) || !hrid || !tableOf(hrid)) return null;
-    const signature = pricingSignature();
-    if (signature !== cacheSignature) {
-        clearRetransmuteCaches();
-        cacheSignature = signature;
-    }
-    const calcSetup = bookSetupFor(result);
-    // A stand-in catalyst is held to the Lookup's own rule for a setup's catalyst: a real order-book ask, never a
-    // custom or Iron Cow price. Without one the book has no terms, so no figure (the button is hidden)
-    if (calcSetup.catalystHrid !== (result?.winningCatalystHrid ?? null) && !hasRealAsk(calcSetup.catalystHrid)) {
-        return null;
-    }
-    // The terms of a book depend on the catalyst and drinks it runs under and on the character (gear, drinks and
-    // level move every success rate and speed): the run's efficiency and attempt rate and the buff state stand for
-    // them, so a gear change inside the minute is not served the old terms. Never the root's own success rate, so
-    // one set of terms is shared by every source that uses the same setup
-    const setupKey = JSON.stringify([
-        calcSetup,
-        (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid).filter(Boolean),
-        result?.efficiency ?? null,
-        result?.actionsPerHour ?? null,
-        dataManager.getBuffStateVersion?.() ?? null,
-    ]);
+    const setup = bookSetupKey(result);
+    if (!setup) return null;
+    const { calcSetup, setupKey } = setup;
     const maxNodes = options.maxNodes ?? MAX_NODES;
     const key = [hrid, goldRate, setupKey, alchemyLevel(), maxNodes, Math.floor(Date.now() / CACHE_BUCKET_MS)].join(
         '|'
     );
     if (bookCache.has(key)) return bookCache.get(key);
+    // A caller that only asks what has been worked out (a row that cannot use the figure) never solves here
+    if (options.cachedOnly) return null;
 
     const solved = solveBooks({
         seeds: [hrid],

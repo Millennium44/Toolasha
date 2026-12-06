@@ -48,7 +48,7 @@ vi.mock('./market-data.js', () => ({
 vi.mock('./profit-helpers.js', () => ({ calculatePriceAfterTax: (price) => price }));
 vi.mock('./decompose-chain-value.js', () => ({ pricingSignature: () => engine.signature }));
 
-const { retransmuteBookValue, clearRetransmuteCaches } = await import('./retransmute-value.js');
+const { retransmuteBookValue, warmBookTerms, clearRetransmuteCaches } = await import('./retransmute-value.js');
 
 const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
 const A = '/items/book_a';
@@ -289,5 +289,58 @@ describe('terms follow the character within the minute', () => {
         engine.buffVersion = 1;
         retransmuteBookValue(C, { ...RESULT, efficiency: 0.2, actionsPerHour: 1200 }, { goldRate: 10_000 });
         expect(engine.termsCalls).toHaveLength(4);
+    });
+});
+
+describe('the terms are warmed in slices', () => {
+    /** A chain of three books, each dropping the next, ending on a plain item */
+    const chain = () => {
+        engine.itemDetails[A] = book([row(B, 1)]);
+        engine.itemDetails[B] = book([row(C, 1)]);
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [A]: terms(), [B]: terms(), [C]: terms() };
+        engine.sells = { [A]: 10, [B]: 10, [C]: 10, [D]: 200 };
+    };
+
+    test('it yields between books, and the figure that follows needs no further terms', async () => {
+        chain();
+        let yields = 0;
+        const done = await warmBookTerms([A], RESULT, {
+            goldRate: 10_000,
+            sliceMs: 0,
+            yieldFn: async () => {
+                yields += 1;
+            },
+        });
+        expect(done).toBe(true);
+        expect(yields).toBeGreaterThanOrEqual(3);
+        const asked = engine.termsCalls.length;
+        expect(asked).toBe(3);
+        expect(retransmuteBookValue(A, RESULT, { goldRate: 10_000 })).not.toBeNull();
+        expect(engine.termsCalls).toHaveLength(asked);
+    });
+
+    test('a lookup that was superseded stops asking', async () => {
+        chain();
+        let current = true;
+        const done = await warmBookTerms([A], RESULT, {
+            goldRate: 10_000,
+            sliceMs: 0,
+            isCurrent: () => current,
+            yieldFn: async () => {
+                current = false;
+            },
+        });
+        expect(done).toBe(false);
+        expect(engine.termsCalls).toHaveLength(1);
+    });
+
+    test('cachedOnly never solves: it answers only what was worked out', async () => {
+        chain();
+        expect(retransmuteBookValue(A, RESULT, { goldRate: 10_000, cachedOnly: true })).toBeNull();
+        expect(engine.termsCalls).toHaveLength(0);
+        const solved = retransmuteBookValue(A, RESULT, { goldRate: 10_000 });
+        expect(retransmuteBookValue(A, RESULT, { goldRate: 10_000, cachedOnly: true })).toEqual(solved);
     });
 });

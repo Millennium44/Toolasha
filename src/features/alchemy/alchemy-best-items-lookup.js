@@ -126,6 +126,8 @@ export class AlchemyLookupPanel {
         this.goldOverride = null;
         /** This lookup's own choices, by output hrid: 'keep', 'sell', 'ignore' or 'retransmute'. Never saved */
         this.modes = new Map();
+        /** The All rows choice every row starts from: 'best', 'sell', 'retransmute' or 'keep'. Never saved */
+        this.allRows = 'best';
         this.expanded = new Set();
         this.result = null;
         this.token = 0;
@@ -179,6 +181,7 @@ export class AlchemyLookupPanel {
         const goldInput = el('input', `${inputCss} width: 80px;`);
         goldInput.type = 'text';
         goldInput.setAttribute('data-mwi-lookup-gold', 'true');
+        this.goldInput = goldInput;
         goldInput.placeholder = formatKMB(alchemyLookup.defaultGoldRate()) || '0';
         goldInput.addEventListener('input', () => {
             this.goldOverride = parseAmount(goldInput.value);
@@ -256,6 +259,7 @@ export class AlchemyLookupPanel {
     setItem(hrid, debounce = false) {
         this.itemHrid = hrid;
         this.modes = new Map();
+        this.allRows = 'best';
         this.expanded = new Set();
         if (debounce) this.schedule();
         else this.run();
@@ -271,13 +275,43 @@ export class AlchemyLookupPanel {
     }
 
     /**
-     * One output's what-if mode: this lookup's choice, else Keep when the saved keep list marks it, else
-     * `auto` (the better of Sell and Retransmute, where retransmuting is offered; Sell elsewhere).
+     * One output's what-if mode: its own press if it has one, else where the All rows choice starts it. Best is the
+     * default start: Keep only for an output explicitly marked to keep, Sell for one marked to sell, and `auto` (the
+     * better of Sell and Retransmute, Sell where retransmuting is not offered) for the rest.
      * @param {string} hrid
      * @returns {string}
      */
     modeOf(hrid) {
-        return this.modes.get(hrid) ?? (alchemyLookup.initialModeOf(hrid) === 'keep' ? 'keep' : 'auto');
+        const own = this.modes.get(hrid);
+        if (own) return own;
+        const best = alchemyLookup.startModeOf(hrid);
+        if (this.allRows === 'sell' || this.allRows === 'keep') return this.allRows;
+        // Retransmute where a row offers it, else that row's own start
+        if (this.allRows === 'retransmute') return `${alchemyLookup.RETRANSMUTE_ELSE}${best}`;
+        return best;
+    }
+
+    /**
+     * Set every row's starting choice for this lookup and drop the rows' own presses.
+     * @param {'best'|'sell'|'retransmute'|'keep'} choice
+     * @returns {Promise<void>}
+     */
+    setAllRows(choice) {
+        this.allRows = choice;
+        this.modes.clear();
+        return this.run();
+    }
+
+    /**
+     * Put the whole lookup back to its defaults: row presses, the All rows choice and the gold-rate box.
+     * @returns {Promise<void>}
+     */
+    resetAll() {
+        this.allRows = 'best';
+        this.modes.clear();
+        this.goldOverride = null;
+        if (this.goldInput) this.goldInput.value = '';
+        return this.run();
     }
 
     /**
@@ -518,7 +552,8 @@ export class AlchemyLookupPanel {
         notes.textContent =
             `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
-            'saved list. An output starts on whichever of Sell and Retransmute pays more.' +
+            'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
+            'and Retransmute pays more (Sell where retransmuting is not offered).' +
             (result.retransmuteEnabled === false
                 ? ' Retransmute is turned off in settings (Alchemy panel: Retransmute figure for Transmute).'
                 : result.goldPerHour > 0
@@ -731,6 +766,59 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * The All rows line: one press sets every row's starting choice (GET IT's outputs too) and drops the rows' own
+     * presses; Reset puts the whole lookup back to its defaults.
+     * @param {Object} result
+     * @returns {HTMLElement}
+     */
+    allRowsBar(result) {
+        const bar = el('div', 'display: flex; gap: 4px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;');
+        bar.setAttribute('data-mwi-lookup-allrows', 'true');
+        bar.appendChild(el('span', `color: ${GAME_COLORS.textDim}; margin-right: 2px;`, 'All rows:'));
+        const canRetransmute = result.retransmuteEnabled !== false && result.goldPerHour > 0;
+        const choices = [
+            [
+                'best',
+                'Best',
+                'Best: each output starts as it would on opening: Keep only if you marked it to keep, else the better of Sell and Retransmute.',
+            ],
+            ['sell', 'Sell', 'Sell: every output is worth its sale after tax. This lookup only.'],
+            [
+                'retransmute',
+                'Retransmute',
+                'Retransmute: every output that offers it is worth transmuting again; the rest start as in Best. This lookup only.',
+            ],
+            ['keep', 'Keep', 'Keep: every output is worth its buy price. This lookup only.'],
+        ];
+        for (const [choice, label, title] of choices) {
+            if (choice === 'retransmute' && !canRetransmute) continue;
+            const button = el('button', '', label);
+            button.type = 'button';
+            button.title = title;
+            button.setAttribute('data-mwi-lookup-allrows-choice', choice);
+            button.setAttribute('aria-pressed', String(this.allRows === choice));
+            styleGameButton(button, 'quiet', true);
+            button.style.padding = '1px 6px';
+            setButtonVariant(button, this.allRows === choice ? 'primary' : 'quiet');
+            button.addEventListener('click', () => {
+                this.setAllRows(choice);
+            });
+            bar.appendChild(button);
+        }
+        const reset = el('button', 'margin-left: 8px;', 'Reset');
+        reset.type = 'button';
+        reset.title = 'Back to the defaults: row choices cleared, All rows on Best, gold rate from your setting.';
+        reset.setAttribute('data-mwi-lookup-reset', 'true');
+        styleGameButton(reset, 'quiet', true);
+        reset.style.padding = '1px 6px';
+        reset.addEventListener('click', () => {
+            this.resetAll();
+        });
+        bar.appendChild(reset);
+        return bar;
+    }
+
+    /**
      * The USE IT part: each alchemy action on the item.
      * @param {Object} result
      */
@@ -751,6 +839,7 @@ export class AlchemyLookupPanel {
                   ? `Your choices: bought at ${money(useIt.itemAsk)}.`
                   : 'No real price for the item: nothing can be worked out.';
         host.appendChild(el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`, basis));
+        host.appendChild(this.allRowsBar(result));
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
         const head = el('tr', `color: ${GAME_COLORS.textDim};`);
         for (const label of ['Action', 'Buy & sell /action', '/hr', 'Your choices /action', '/hr']) {

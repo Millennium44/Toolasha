@@ -87,7 +87,7 @@ vi.mock('../market/self-use-wanted.js', () => ({
             fakes.keepListWrites += 1;
             return null;
         },
-        isMarked: () => false,
+        isMarked: (hrid) => fakes.keptByList.has(hrid) || Boolean(fakes.markedSell?.has(hrid)),
     },
     isKeptForSelfUse: (hrid) => fakes.keptByList.has(hrid),
     keptSignature: () => '',
@@ -281,6 +281,7 @@ beforeEach(() => {
     fakes.lookups = [];
     fakes.keepListWrites = 0;
     fakes.keptByList = new Set();
+    fakes.markedSell = new Set();
     fakes.held = {};
     fakes.inventoryListeners = [];
     fakes.reservationListeners = [];
@@ -489,6 +490,102 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(settings.listeners.alchemy_retransmute).toHaveLength(1);
         bestItems.lookupPanel.unmount();
         expect(settings.listeners.alchemy_retransmute).toHaveLength(0);
+    });
+
+    test('only an explicit Keep wins: a mark that means sell starts on Sell, an unmarked output on the better of the two', async () => {
+        fakes.markedSell = new Set([FRENZY]);
+        openLookup();
+        await pick('Provoke');
+        sourceRow().click();
+        // Retransmuting pays more, but the player marked Frenzy to sell
+        expect(pressed(FRENZY)).toBe('sell');
+        expect(buttons(FRENZY)).toContain('retransmute');
+        expect(panelText()).toContain('starts on Keep only if you marked it to keep');
+    });
+
+    const allRows = (choice) => q(`[data-mwi-lookup-allrows-choice="${choice}"]`);
+    const allRowsPressed = () =>
+        q('[data-mwi-lookup-allrows] [aria-pressed="true"]').getAttribute('data-mwi-lookup-allrows-choice');
+    const pressAll = async (choice) => {
+        allRows(choice).click();
+        await settle();
+        expand();
+    };
+
+    test('All rows sets every row to Sell, Retransmute, Keep or Best, clears row presses and reaches GET IT', async () => {
+        openLookup();
+        await pick('Provoke');
+        sourceRow().click();
+        expect(allRowsPressed()).toBe('best');
+        const best = sourceRow().children[8].textContent;
+        await press(FRENZY, 'keep');
+        expect(bestItems.lookupPanel.modes.size).toBe(1);
+
+        await pressAll('sell');
+        expect(allRowsPressed()).toBe('sell');
+        expect(bestItems.lookupPanel.modes.size).toBe(0);
+        expect(pressed(FRENZY)).toBe('sell');
+        expect(pressed(SHELL)).toBe('sell');
+        const sold = sourceRow().children[8].textContent;
+        expect(sold).not.toBe(best);
+
+        await pressAll('retransmute');
+        expect(pressed(FRENZY)).toBe('retransmute');
+        // A row that does not offer it falls back to Best (Sell here)
+        expect(pressed(SHELL)).toBe('sell');
+        expect(sourceRow().children[8].textContent).toBe(best);
+
+        await pressAll('keep');
+        expect(pressed(FRENZY)).toBe('keep');
+        expect(pressed(SHELL)).toBe('keep');
+        expect(sourceRow().children[8].textContent).not.toBe(best);
+
+        await pressAll('best');
+        expect(allRowsPressed()).toBe('best');
+        expect(pressed(FRENZY)).toBe('retransmute');
+        expect(sourceRow().children[8].textContent).toBe(best);
+        expect(fakes.keepListWrites).toBe(0);
+    });
+
+    test('All rows Retransmute keeps a row marked Keep on Keep when it cannot retransmute, and an item change resets it', async () => {
+        fakes.keptByList = new Set([SHELL]);
+        openLookup();
+        await pick('Provoke');
+        sourceRow().click();
+        await pressAll('retransmute');
+        expect(pressed(SHELL)).toBe('keep');
+        expect(pressed(FRENZY)).toBe('retransmute');
+        await pick('Vampirism');
+        expect(bestItems.lookupPanel.allRows).toBe('best');
+    });
+
+    test('Reset puts row presses, the All rows choice and the gold-rate box back', async () => {
+        openLookup();
+        await pick('Provoke');
+        await typeGold('30k');
+        expand();
+        await pressAll('sell');
+        await press(FRENZY, 'retransmute');
+        expect(q('[data-mwi-lookup-gold]').value).toBe('30k');
+
+        q('[data-mwi-lookup-reset]').click();
+        await settle();
+        expand();
+        expect(q('[data-mwi-lookup-gold]').value).toBe('');
+        expect(bestItems.lookupPanel.goldOverride).toBeNull();
+        expect(bestItems.lookupPanel.modes.size).toBe(0);
+        expect(allRowsPressed()).toBe('best');
+        // Back at the setting's 10k/hr, retransmuting wins again by default
+        expect(pressed(FRENZY)).toBe('retransmute');
+        expect(books.asked.at(-1)[1]).toBe(10_000);
+    });
+
+    test('with no gold rate All rows offers no Retransmute', async () => {
+        books.settingGold = 0;
+        openLookup();
+        await pick('Provoke');
+        expect(allRows('retransmute')).toBeNull();
+        expect(allRows('sell')).not.toBeNull();
     });
 
     test('a retransmute figure that leaves a book out is a lower bound, marked wherever it shows', async () => {

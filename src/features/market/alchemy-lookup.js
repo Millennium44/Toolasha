@@ -24,7 +24,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
-import { RETRANSMUTE_SETTING, retransmuteBookValue } from '../../utils/retransmute-value.js';
+import { RETRANSMUTE_SETTING, retransmuteBookValue, warmBookTerms } from '../../utils/retransmute-value.js';
 import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
@@ -41,6 +41,12 @@ import {
 
 /** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
 export const MODES = ['keep', 'sell', 'ignore', 'retransmute'];
+
+/**
+ * The what-if of an All rows Retransmute press: retransmute where the row offers it, else the row's own start
+ * (`retransmute-else:keep`, `retransmute-else:sell` or `retransmute-else:auto`).
+ */
+export const RETRANSMUTE_ELSE = 'retransmute-else:';
 
 /** Most suggestions the item box offers */
 const MAX_SUGGESTIONS = 12;
@@ -142,15 +148,24 @@ function retransmuteEnabled() {
 function modePricing(modeOf, goldPerHour = 0) {
     const goldRate = Math.max(0, Number(goldPerHour) || 0);
     return {
-        isWanted: (hrid) => modeOf(hrid) === 'keep',
+        isWanted: (hrid) => {
+            const mode = modeOf(hrid);
+            return mode === 'keep' || mode === `${RETRANSMUTE_ELSE}keep`;
+        },
         isIgnored: (hrid) => modeOf(hrid) === 'ignore',
         retransmuteOf: (hrid, result) => {
             // Off in settings: nothing is offered, `auto` never resolves to it and a stored choice is a sale
             if (!(goldRate > 0) || !retransmuteEnabled()) return null;
-            const book = retransmuteBookValue(hrid, result, { goldRate });
-            if (!book) return null;
             const mode = modeOf(hrid);
-            const chosen = mode === 'retransmute' || (mode === 'auto' && book.retransmute > book.sell);
+            // Only a row that can use the figure solves for it here; the others take what the sliced warm-up
+            // (`warmRetransmute`) already worked out, so no unsliced solve is ever done for a Sell or Keep row
+            const usesIt = mode === 'auto' || mode === 'retransmute' || mode.startsWith(RETRANSMUTE_ELSE);
+            const book = retransmuteBookValue(hrid, result, { goldRate, cachedOnly: !usesIt });
+            if (!book) return null;
+            const chosen =
+                mode === 'retransmute' ||
+                mode.startsWith(RETRANSMUTE_ELSE) ||
+                (mode === 'auto' && book.retransmute > book.sell);
             return { value: book.retransmute, partial: book.partial, chosen };
         },
     };
@@ -432,11 +447,74 @@ function initialModeOf(hrid) {
 }
 
 /**
+ * Where an output starts in the Lookup panel: Keep only when the player explicitly marked it to keep; a marked
+ * output in `sell` meaning starts on Sell; an unmarked one starts on `auto` (the better of Sell and Retransmute,
+ * Sell where nothing can be retransmuted). `initialModeOf` and `isKeptForSelfUse` stay as they are for every other
+ * reader: in `sell` meaning they call every unmarked output kept.
+ * @param {string} hrid
+ * @returns {'keep'|'sell'|'auto'}
+ */
+function startModeOf(hrid) {
+    try {
+        if (!selfUseWanted.isMarked(hrid)) return 'auto';
+        return isKeptForSelfUse(hrid) ? 'keep' : 'sell';
+    } catch (error) {
+        console.error('[AlchemyLookup] Reading the keep list failed:', error);
+        return 'auto';
+    }
+}
+
+/**
  * The gold rate the tooltip lines charge alchemy time at.
  * @returns {number}
  */
 function defaultGoldRate() {
     return Math.max(0, Number(config.getSetting(GOLD_RATE_SETTING)) || 0);
+}
+
+/**
+ * Work out the per-attempt terms of every book a lookup's outputs can reach, in slices that yield to the page, so the
+ * figures that follow (`computeGetIt`, `computeUseIt`) only do arithmetic and a first lookup never holds the page.
+ * Each setup (catalyst and tea) of each source and action is warmed once, over the union of its outputs.
+ * @param {string} itemHrid
+ * @param {{sources: Array<{sourceHrid: string, actionType: string}>}} prepared
+ * @param {number} goldPerHour
+ * @param {() => boolean} isCurrent
+ * @param {Object} [timing] - `{yieldFn, sliceMs}`, for a test
+ * @returns {Promise<boolean>} False when a newer lookup took over
+ */
+export async function warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent, timing = {}) {
+    const yieldFn = timing.yieldFn ?? (() => new Promise((resolve) => setTimeout(resolve, 0)));
+    const outputsOf = (hrid) => {
+        const alchemy = dataManager.getItemDetails(hrid)?.alchemyDetail;
+        return [
+            ...(alchemy?.transmuteDropTable ?? []).map((drop) => drop?.itemHrid),
+            ...(alchemy?.decomposeItems ?? []).map((output) => output?.itemHrid),
+        ].filter(Boolean);
+    };
+    const groups = new Map();
+    const add = (sourceHrid, candidates) => {
+        for (const result of Array.isArray(candidates) ? candidates : []) {
+            const key = JSON.stringify([
+                result?.winningCatalystHrid ?? null,
+                Boolean(result?.winningTeaUsed),
+                (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid),
+                result?.efficiency ?? null,
+                result?.actionsPerHour ?? null,
+            ]);
+            if (!groups.has(key)) groups.set(key, { result, hrids: new Set() });
+            for (const hrid of outputsOf(sourceHrid)) groups.get(key).hrids.add(hrid);
+        }
+    };
+    for (const source of prepared.sources ?? [])
+        add(source.sourceHrid, sourceCandidates(source.actionType, source.sourceHrid));
+    for (const actionType of itemAlchemyActions(itemHrid)) add(itemHrid, itemCandidates(actionType, itemHrid));
+    for (const { result, hrids } of groups.values()) {
+        if (!isCurrent()) return false;
+        const done = await warmBookTerms([...hrids], result, { goldRate: goldPerHour, isCurrent, yieldFn, ...timing });
+        if (!done) return false;
+    }
+    return isCurrent();
 }
 
 /**
@@ -470,6 +548,14 @@ async function lookup(itemHrid, options = {}) {
     if (!prepared || !isCurrent()) return null;
     const goldPerHour =
         options.goldPerHour === null || options.goldPerHour === undefined ? defaultGoldRate() : options.goldPerHour;
+    // The costly part of every retransmute figure, done in slices before the sums that read it
+    if (
+        retransmuteEnabled() &&
+        goldPerHour > 0 &&
+        !(await warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent))
+    ) {
+        return null;
+    }
     const { askOf, sellOf, containerValue, sellContainerValue } = lookupMarketPricing();
     const base = {
         getItemDetails: (hrid) => dataManager.getItemDetails(hrid),
@@ -536,9 +622,11 @@ function keepListRows() {
 
 const alchemyLookup = {
     MODES,
+    RETRANSMUTE_ELSE,
     searchItems,
     resolveItem,
     initialModeOf,
+    startModeOf,
     defaultGoldRate,
     lookup,
     bookPrice,
