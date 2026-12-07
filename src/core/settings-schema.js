@@ -5039,7 +5039,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 requires: 'guildIdleDisplay',
-                help: 'Each time the guild roster loads, notes who had no action running, then shows who was idle most this week under the idle list. It counts snapshots at most every 10 minutes, not hours. Syncs between your devices like other guild records.',
+                help: 'Each time the guild roster loads, notes who had no action running, then shows who was idle most over the last 7 days under the idle list. It counts snapshots at most every 10 minutes, not hours. Syncs between your devices like other guild records.',
             },
             guildTrialSignupDisplay: {
                 id: 'guildTrialSignupDisplay',

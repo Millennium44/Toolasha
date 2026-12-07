@@ -273,17 +273,19 @@ export async function readIdleWeek(guildId) {
 }
 
 /**
- * The week's tally.
+ * The tally over the last 7 days (a rolling window ending at `now`, not the calendar week).
  * @param {Object} record - A guild's record
- * @param {number} now - Epoch ms; picks the week (Monday 00:00 UTC to the next Monday)
+ * @param {number} now - Epoch ms; the window is the 7 days up to and including its bucket
  * @param {string[]} [roster] - Character ids still in the guild; others are left out
  * @returns {{checks: number, members: Array<{id: string, idle: number, seen: number, lastIdleAt: number}>}}
  *   Members idle at least once, most idle first
  */
 export function summarizeWeek(record, now, roster) {
     // An empty roster is "not loaded", not "nobody": it filters nothing
-    const start = bucketOf(weekStartOf(now));
-    const end = start + WEEK_MS / BUCKET_MS;
+    // The 7 x 24 x 6 buckets ending with the one holding `now`; a bucket a few minutes ahead (another device's
+    // clock within the skew tolerance) still counts as now
+    const end = bucketOf(now + SKEW_TOLERANCE_MS) + 1;
+    const start = bucketOf(now) + 1 - WEEK_MS / BUCKET_MS;
     const allowed = roster && roster.length > 0 ? new Set(roster.map(String)) : null;
     const tally = new Map();
     let checks = 0;

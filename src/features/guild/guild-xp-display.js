@@ -674,11 +674,10 @@ class GuildXPDisplay {
         const names = new Map(roster.map((m) => [String(m.characterID), m.name]));
         host.title =
             'Checks are taken when a guild roster arrives (your page load or a synced device), at most one per ' +
-            '10 minutes, not continuously, so this counts snapshots, not hours. The week runs from Monday 00:00 UTC ' +
-            'to the next Monday.';
+            '10 minutes, not continuously, so this counts snapshots, not hours. It covers the last 7 days, up to now.';
         host.textContent = '';
         if (checks === 0) {
-            host.textContent = 'This week: no idle checks yet.';
+            host.textContent = 'Last 7 days: no idle checks yet.';
             return;
         }
         const head = document.createElement('div');
@@ -688,7 +687,7 @@ class GuildXPDisplay {
         const chevron = document.createElement('span');
         chevron.dataset.foldChevron = '';
         chevron.style.cssText = 'display: inline-block; width: 1em;';
-        head.append(chevron, `This week · ${checks} check${checks === 1 ? '' : 's'}`);
+        head.append(chevron, `Last 7 days · ${checks} check${checks === 1 ? '' : 's'}`);
         host.appendChild(head);
         if (members.length === 0) {
             const none = document.createElement('div');
@@ -720,12 +719,14 @@ class GuildXPDisplay {
                 cell('Last idle', headStyle)
             );
             for (const row of rows) {
-                const last = new Date(row.lastIdleAt).toLocaleString(undefined, {
-                    weekday: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                });
+                // A rolling week can hold today's weekday twice (today, and the same day last week), so today is
+                // named as such
+                const lastDate = new Date(row.lastIdleAt);
+                const time = lastDate.toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+                const last =
+                    lastDate.toDateString() === new Date(now).toDateString()
+                        ? `Today ${time}`
+                        : `${lastDate.toLocaleString(undefined, { weekday: 'short' })} ${time}`;
                 const name = names.get(row.id);
                 const who = cell(name || row.id, 'overflow-wrap: anywhere;');
                 who.dataset.idleRow = '';

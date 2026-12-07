@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Guild idle tally covers the last 7 days
+
+The idle-members tally on the Guild Overview now counts a rolling 7 days up to now instead of the calendar week from Monday, so it never empties out on a Monday morning. A last-idle time from today reads "Today".
+
 ### Combat Sim follows the game developer's combat rules
 
 The sim now follows several server rules the game's developer spelled out:

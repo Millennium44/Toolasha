@@ -285,7 +285,8 @@ describe('the week summary', () => {
             resetIdleWeekState();
             await recordIdleCheck({ guildId: 'g1', ...maps('g1', members(off)) });
         }
-        vi.setSystemTime(start);
+        // Read the tally as of the last check, so every seeded check lies inside the rolling window
+        vi.setSystemTime(start + Math.max(0, ...offsetsMin) * MIN);
     };
 
     test('counts idle in X of Y checks, most idle first, never-idle members unlisted', async () => {
@@ -302,7 +303,7 @@ describe('the week summary', () => {
             ['4', 2, 2], // ties: the more recently idle first
             ['1', 2, 4],
         ]);
-        expect(summary.members[2].lastIdleAt).toBe((bucketOf(Date.now()) + 1) * BUCKET_MS);
+        expect(summary.members[2].lastIdleAt).toBe((bucketOf(Date.now()) - 2) * BUCKET_MS); // idle until 10 min in
     });
 
     test('a member who left (not in the roster) is not listed', async () => {
@@ -310,15 +311,32 @@ describe('the week summary', () => {
         expect(summarizeWeek(await readIdleWeek('g1'), Date.now(), ['1']).members.map((m) => m.id)).toEqual(['1']);
     });
 
-    test('the week boundary: last week’s checks are not this week’s', async () => {
-        vi.setSystemTime(MONDAY - 30 * MIN);
+    test('the window rolls: the last 7 days count, not the calendar week', async () => {
+        // A check 7 days and 10 minutes ago is out; one 6 days ago is in, though it lies in last calendar week
+        vi.setSystemTime(MONDAY - 7 * 24 * 60 * MIN + 2 * 60 * MIN);
         await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: '' }) });
         resetIdleWeekState();
+        vi.setSystemTime(MONDAY - 24 * 60 * MIN);
+        await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 2: '' }) });
+        resetIdleWeekState();
         vi.setSystemTime(MONDAY + 5 * MIN);
-        await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: 'combat' }) });
+        await recordIdleCheck({ guildId: 'g1', ...maps('g1', { 1: 'combat', 2: 'combat' }) });
         const record = await readIdleWeek('g1');
-        expect(summarizeWeek(record, Date.now())).toEqual({ checks: 1, members: [] });
-        expect(summarizeWeek(record, MONDAY - 1).members.map((m) => m.id)).toEqual(['1']);
+        const now = MONDAY + 2 * 60 * MIN + 10 * MIN;
+        expect(summarizeWeek(record, now)).toEqual({
+            checks: 2,
+            members: [{ id: '2', idle: 1, seen: 2, lastIdleAt: bucketOf(MONDAY - 24 * 60 * MIN) * BUCKET_MS }],
+        });
+        // Read earlier, the oldest check is still inside the window
+        expect(summarizeWeek(record, MONDAY).checks).toBe(3);
+    });
+
+    test('a check further ahead than the clock tolerance is not counted yet', async () => {
+        const now = MONDAY + 60 * MIN;
+        const ahead = { v: 1, buckets: { [bucketOf(now + 30 * MIN)]: { s: ['1'], i: ['1'] } } };
+        expect(summarizeWeek(ahead, now).checks).toBe(0);
+        const near = { v: 1, buckets: { [bucketOf(now + 4 * MIN)]: { s: ['1'], i: ['1'] } } };
+        expect(summarizeWeek(near, now).checks).toBe(1);
     });
 
     test('an empty roster means not loaded: it filters nobody out', async () => {
@@ -326,7 +344,7 @@ describe('the week summary', () => {
         expect(summarizeWeek(await readIdleWeek('g1'), Date.now(), []).members.map((m) => m.id)).toEqual(['1']);
     });
 
-    test('no checks this week reads as zero checks', () => {
+    test('no checks in the last 7 days reads as zero checks', () => {
         expect(summarizeWeek({ v: 1, buckets: {} }, Date.now())).toEqual({ checks: 0, members: [] });
     });
 });

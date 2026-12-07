@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 
 /**
- * The "This week" line under the Overview's idle list: counts, the no-checks line, the hover, and the setting.
+ * The "Last 7 days" line under the Overview's idle list: counts, the no-checks line, the hover, and the setting.
  * Fixtures are the roster shape the tracker reads (not captured wire).
  */
 
@@ -105,7 +105,7 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-describe('the This week line', () => {
+describe('the Last 7 days line', () => {
     test('lists members idle at least once with their counts, and explains itself on hover', async () => {
         const b = bucketOf(MONDAY + 24 * 60 * MIN);
         seed({
@@ -114,7 +114,7 @@ describe('the This week line', () => {
             [b + 2]: { s: ['1', '2'], i: [] },
         });
         const line = await draw(grid());
-        expect(line.textContent).toContain('This week · 3 checks');
+        expect(line.textContent).toContain('Last 7 days · 3 checks');
         // One row per member, its cells in order: name, count, bar, last idle
         const rows = [...line.querySelectorAll('[data-idle-row]')].map((who) => {
             const count = who.nextElementSibling;
@@ -131,7 +131,7 @@ describe('the This week line', () => {
             ['Bo', '1 / 3', '33%'],
         ]);
         expect(rows[0][3]).not.toBe('');
-        expect(line.title).toContain('Monday 00:00 UTC');
+        expect(line.title).toContain('last 7 days');
         expect(line.title).toContain('not continuously');
     });
 
@@ -151,7 +151,7 @@ describe('the This week line', () => {
             ['M1', 'M2', 'M3'],
             ['M4', 'M5'],
         ]);
-        // Side by side: the columns stay a flex row, also after the This week fold is closed and opened again
+        // Side by side: the columns stay a flex row, also after the Last 7 days fold is closed and opened again
         const columns = line.querySelector('[data-idle-week-columns]');
         expect(columns.style.display).toBe('flex');
         const head = line.querySelector('[data-fold-key="idleWeek"]');
@@ -187,14 +187,14 @@ describe('the This week line', () => {
         noteServerTime(new Date(MONDAY + 30 * MIN).toISOString());
         seed({ [bucketOf(MONDAY + 10 * MIN)]: { s: ['1'], i: ['1'] } });
         const line = await draw(grid());
-        expect(line.textContent).toContain('This week · 1 check');
+        expect(line.textContent).toContain('Last 7 days · 1 check');
     });
 
     test('a check committed after the draw redraws the block (the write is debounced)', async () => {
         const el = grid();
         el.className = 'GuildPanel_dataGrid__x';
         const line = await draw(el);
-        expect(line.textContent).toBe('This week: no idle checks yet.');
+        expect(line.textContent).toBe('Last 7 days: no idle checks yet.');
         await recordIdleCheck({
             guildId: 'g1',
             guildCharacterMap: { 1: { guildID: 'g1' }, 2: { guildID: 'g1' } },
@@ -205,7 +205,7 @@ describe('the This week line', () => {
 
     test('no checks this week says so in one line', async () => {
         const line = await draw(grid());
-        expect(line.textContent).toBe('This week: no idle checks yet.');
+        expect(line.textContent).toBe('Last 7 days: no idle checks yet.');
     });
 
     test('checks with nobody idle say so, and never-idle members are not listed', async () => {
