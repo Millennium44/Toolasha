@@ -171,6 +171,22 @@ const PARRY_MAX_ROLLS = 5;
 function stackedDebuffValue(existing, perHit, maxStacks) {
     return Math.max(existing, Math.min(existing + perHit, perHit * maxStacks));
 }
+/**
+ * The value a curse or weaken hit leaves. With no previous event, or every earlier hit from the same per-hit
+ * value, it is perHit * count (the old multiplication, so no last-bit drift); otherwise the stacking formula.
+ *
+ * @param {Object|null} previous - The unit's expiry event before this hit
+ * @param {number} perHit - This hit's per-hit value
+ * @param {number} count - The stack count the new event holds (1-5)
+ * @param {number} maxStacks - The stack cap
+ * @param {string} key - The event field holding the accumulated value
+ * @returns {{value: number, uniform: boolean}} The value and whether all hits so far shared one per-hit value
+ */
+function stackedDebuff(previous, perHit, count, maxStacks, key) {
+    const uniform = !previous || (previous.stackUniform === true && previous.stackPerHit === perHit);
+    const value = uniform ? perHit * count : stackedDebuffValue(previous[key] ?? 0, perHit, maxStacks);
+    return { value, uniform };
+}
 const FORTIFY_DURATION = 5 * ONE_SECOND;
 /** Echo (talisman): the repeat hit deals this share of the damage */
 const ECHO_DAMAGE_SCALE = 0.5;
@@ -329,7 +345,8 @@ class CombatSimulator {
         if (finished.has(unit)) return false;
         finished.add(unit);
         this.recordDeath(unit);
-        if (unit.isPlayer) unit.clearTalismanFightState?.();
+        // Whoever dies carries no stored Overkill (or Fortify) into the next life
+        unit.clearTalismanFightState?.();
         if (!unit.isPlayer) {
             this.simResult.updateTimeSpentAlive(unit.hrid, false, this.simulationTime);
         }
@@ -1839,9 +1856,9 @@ class CombatSimulator {
     }
 
     /**
-     * The curse a hit leaves on its target. Before the 2026-12-06 dev rule the stack count is shared and the value
-     * is this source's per-hit curse times it; under it the accumulated value is stored and sources with different
-     * per-hit values combine as max(existing, min(existing + perHit, perHit * 5)).
+     * The curse a hit leaves on its target. Sources with different per-hit values combine as
+     * max(existing, min(existing + perHit, perHit * 5)) (dev rule, 2026-12-06); while every hit so far came
+     * from one per-hit value the value is perHit times the stack count, bit for bit what it always was.
      *
      * @private
      * @param {Object} source - The attacker applying the curse
@@ -1851,12 +1868,17 @@ class CombatSimulator {
      */
     _curseValue(source, previousEvent, event) {
         const perHit = source.combatDetails.combatStats.curse;
-        event.curseValue = stackedDebuffValue(
-            previousEvent?.curseValue ?? 0,
+        const { value, uniform } = stackedDebuff(
+            previousEvent,
             perHit,
-            CurseExpirationEvent.maxCurseStacks
+            event.curseAmount,
+            CurseExpirationEvent.maxCurseStacks,
+            'curseValue'
         );
-        return event.curseValue;
+        event.curseValue = value;
+        event.stackUniform = uniform;
+        event.stackPerHit = perHit;
+        return value;
     }
 
     /**
@@ -1870,12 +1892,17 @@ class CombatSimulator {
      */
     _weakenValue(target, previousEvent, event) {
         const perHit = target.combatDetails.combatStats.weaken;
-        event.weakenValue = stackedDebuffValue(
-            previousEvent?.weakenValue ?? 0,
+        const { value, uniform } = stackedDebuff(
+            previousEvent,
             perHit,
-            WeakenExpirationEvent.maxWeakenStacks
+            event.weakenAmount,
+            WeakenExpirationEvent.maxWeakenStacks,
+            'weakenValue'
         );
-        return event.weakenValue;
+        event.weakenValue = value;
+        event.stackUniform = uniform;
+        event.stackPerHit = perHit;
+        return value;
     }
 
     processCurseExpirationEvent(event) {

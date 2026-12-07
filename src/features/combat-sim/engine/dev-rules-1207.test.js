@@ -594,3 +594,123 @@ describe('the attack interval never falls below half a second', () => {
         expect(player.combatDetails.combatStats.attackInterval).toBe(0.5 * ONE_SECOND);
     });
 });
+
+describe('review follow-ups', () => {
+    test('a unit put down by thorns on its own pierced swing keeps no stored Overkill', () => {
+        const { sim, player } = fightSim({ count: 2, hp: 1e9 });
+        player.talismanMechanics = { overkill: 1 };
+        player.combatDetails.combatStats.pierce = 1;
+        player.combatDetails.currentHitpoints = 1;
+        sim.enemies[0].combatDetails.currentHitpoints = 1;
+        sim.enemies[0].combatDetails.combatStats.physicalThorns = 50;
+        sim.enemies[0].combatDetails.defensiveMaxDamage = 1e6;
+        seedSimRng(14);
+        swing(sim, player);
+        expect(player.combatDetails.currentHitpoints).toBe(0);
+        expect(player.overkillStore).toBe(0);
+    });
+
+    test('a monster killed by thorns on its own killing blow keeps no stored Overkill', () => {
+        const { sim, player } = fightSim({ hp: 1e9 });
+        const enemy = sim.enemies[0];
+        enemy.talismanMechanics = { overkill: 1 };
+        enemy.combatDetails.smashAccuracyRating = 1e9;
+        enemy.combatDetails.currentHitpoints = 5;
+        player.combatDetails.smashEvasionRating = 1;
+        player.combatDetails.currentHitpoints = 1;
+        player.combatDetails.combatStats.physicalThorns = 50;
+        player.combatDetails.defensiveMaxDamage = 1e6;
+        seedSimRng(14);
+        swing(sim, enemy);
+        expect(enemy.combatDetails.currentHitpoints).toBe(0);
+        expect(enemy.overkillStore).toBe(0);
+    });
+
+    test('a single source stacking one per-hit value equals perHit times the count, to the bit', () => {
+        for (const perHit of [0.1, 0.07, 0.0173, 0.3]) {
+            const { sim, player } = fightSim({ hp: 1e9 });
+            player.combatDetails.combatStats.curse = perHit;
+            seedSimRng(6);
+            for (let n = 1; n <= 7; n++) {
+                swing(sim, player);
+                expect(sim.enemies[0].combatDetails.combatStats.damageTaken).toBe(perHit * Math.min(n, 5));
+            }
+        }
+    });
+
+    test('curse expiry resets the accumulated value: the next hit starts fresh, whatever the old strength', () => {
+        const { sim, player } = fightSim({ hp: 1e9 });
+        const enemy = sim.enemies[0];
+        player.combatDetails.combatStats.curse = 0.1;
+        seedSimRng(6);
+        for (let i = 0; i < 3; i++) swing(sim, player);
+        const event = sim.eventQueue.getByTypeAndSource('curseExpiration', enemy);
+        sim.simulationTime = event.time;
+        sim.eventQueue.clearByTypeAndSource('curseExpiration', enemy);
+        sim.processCurseExpirationEvent(event);
+        expect(enemy.combatDetails.combatStats.damageTaken).toBe(0);
+        player.combatDetails.combatStats.curse = 0.02;
+        swing(sim, player);
+        expect(enemy.combatDetails.combatStats.damageTaken).toBe(0.02);
+    });
+
+    test('weaken expiry resets the accumulated value', () => {
+        const { sim, player } = fightSim({ hp: 1e9 });
+        const enemy = sim.enemies[0];
+        enemy.combatDetails.smashAccuracyRating = 1e9;
+        player.combatDetails.smashEvasionRating = 1;
+        player.combatDetails.combatStats.weaken = 0.1;
+        seedSimRng(6);
+        for (let i = 0; i < 3; i++) swing(sim, enemy);
+        const event = sim.eventQueue.getByTypeAndSource('weakenExpiration', enemy);
+        sim.simulationTime = event.time;
+        sim.eventQueue.clearByTypeAndSource('weakenExpiration', enemy);
+        sim.processWeakenExpirationEvent(event);
+        expect(enemy.combatBuffs['/buff_uniques/weaken']).toBeUndefined();
+        player.combatDetails.combatStats.weaken = 0.02;
+        swing(sim, enemy);
+        expect(enemy.combatBuffs['/buff_uniques/weaken'].ratioBoost).toBe(-0.02);
+    });
+
+    test('a cleared and respawned unit starts its curse fresh', () => {
+        const { sim, player } = fightSim({ hp: 1e9 });
+        const enemy = sim.enemies[0];
+        player.combatDetails.combatStats.curse = 0.1;
+        seedSimRng(6);
+        for (let i = 0; i < 3; i++) swing(sim, player);
+        sim.eventQueue.clearEventsForUnit(enemy);
+        enemy.reset(sim.simulationTime);
+        enemy.combatDetails.currentHitpoints = 1e9;
+        enemy.combatDetails.maxHitpoints = 1e9;
+        enemy.combatDetails.smashEvasionRating = 1;
+        swing(sim, player);
+        expect(enemy.combatDetails.combatStats.damageTaken).toBe(0.1);
+    });
+
+    test('a pawn at 0 hitpoints cannot promote, so nothing replaces it', () => {
+        const { sim } = fightSim({ hp: 1000 });
+        const pawn = sim.enemies[0];
+        pawn.combatDetails.currentHitpoints = 0;
+        pawn.combatDetails.maxHitpoints = 1000;
+        const cast = new Ability(PROMOTE);
+        cast.lastUsed = Number.MIN_SAFE_INTEGER;
+        seedSimRng(5);
+        expect(sim.tryUseAbility(pawn, cast)).toBe(false);
+        expect(sim.enemies[0]).toBe(pawn);
+    });
+
+    test('current reading: a cast whose first target is missed leaves its Overkill to the first hit that lands', () => {
+        const { sim, player } = fightSim({ count: 2, hp: 1e9 });
+        player.talismanMechanics = { overkill: 1 };
+        player.overkillStore = 500;
+        player.combatDetails.combatStats.criticalRate = 0;
+        sim.enemies[0].combatDetails.smashEvasionRating = 1e15;
+        seedSimRng(3);
+        const calls = spyProcessAttack();
+        sim.processAbilityDamageEffect(player, ABILITY, { ...DAMAGE_EFFECT, targetType: 'allEnemies' });
+        expect(calls[0].result.didHit).toBe(false);
+        expect(calls[1].result.didHit).toBe(true);
+        expect(calls[1].result.damageDone).toBeGreaterThanOrEqual(500);
+        expect(player.overkillStore).toBe(0);
+    });
+});
