@@ -10089,6 +10089,34 @@ describe('labyrinth toolbar layout', () => {
                     expect(next()).toMatchObject({ kind: 'route', label: 'Next ▸ queue 3,4' });
                 });
 
+                test('the route waits on a hidden shroud room: Next waits for it, never shrouds a room beyond it', () => {
+                    // Floor 12 as reported: route room 4,8 (idx 59) hidden, planned shroud room 5,8 (idx 60) revealed
+                    setArmed(null);
+                    const roomData = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => ({})));
+                    roomData[7][3] = null;
+                    gamePanel.props = { characterLabyrinth: { roomData, currentFloor: 12 } };
+                    steps.route = { ...waits, idx: 59, x: 3, y: 7 };
+                    const asked = [];
+                    labyrinthClearRate._stepper.describe = (kind, options) => {
+                        if (kind === 'route') return steps.route;
+                        if (kind === 'beacon') return none;
+                        asked.push(options);
+                        // Unrestricted, the stepper would offer the revealed room beyond
+                        return options?.onlyIdx === 59 ? none : at({ idx: 60, x: 4, y: 7 });
+                    };
+                    expect(next()).toMatchObject({ kind: null, code: 'wait-reveal', label: 'Next ▸ wait for 4,8' });
+                    expect(asked).toEqual([{ onlyIdx: 59 }]);
+                    // Once 4,8 is revealed, Next shrouds it
+                    roomData[7][3] = {};
+                    labyrinthClearRate._stepper.describe = (kind, options) =>
+                        kind === 'route' ? steps.route : options?.onlyIdx === 59 ? at({ idx: 59, x: 3, y: 7 }) : none;
+                    expect(next()).toMatchObject({
+                        kind: 'shroud',
+                        label: 'Next ▸ shroud 4,8',
+                        pressOptions: { onlyIdx: 59 },
+                    });
+                });
+
                 test("a shroud needed, none held and no beacon applies: blocked, with the shroud step's reason", () => {
                     steps.route = { ...waits, idx: 9, x: 4, y: 4 };
                     steps.shroud = { ...none, code: 'none-held', reason: 'You have no shrouds' };
@@ -10157,11 +10185,12 @@ describe('labyrinth toolbar layout', () => {
                     btn('next').click();
                     expect(press).toHaveBeenCalledTimes(1);
                     expect(press).toHaveBeenLastCalledWith('route');
-                    steps.route = waits;
+                    steps.route = { ...waits, idx: 5 };
                     steps.shroud = at();
                     btn('next').click();
                     expect(press).toHaveBeenCalledTimes(2);
-                    expect(press).toHaveBeenLastCalledWith('shroud');
+                    // Only the route's own room: the press re-checks the same restricted step
+                    expect(press).toHaveBeenLastCalledWith('shroud', { onlyIdx: 5 });
                     steps.shroud = none;
                     steps.beacon = at({ forShroud: 3 });
                     btn('next').click();

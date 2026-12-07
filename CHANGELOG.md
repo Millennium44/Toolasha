@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth Next shrouds rooms in walking order
+
+When the route's next room needs a shroud but is not revealed yet, Next now places a beacon to reveal it or waits for it ("Next ▸ wait for 4,8") instead of shrouding a room further along, which a changed route after the reveal could skip.
+
 ### Guild idle tally covers the last 7 days
 
 The idle-members tally on the Guild Overview now counts a rolling 7 days up to now instead of the calendar week from Monday, so it never empties out on a Monday morning. A last-idle time from today reads "Today".

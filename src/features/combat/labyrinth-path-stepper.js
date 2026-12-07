@@ -178,10 +178,11 @@ function targetCheck(panel, kind, x, y, lab) {
  * @param {Object|null} args.plan - { floor, characterId, cols, targets: [{ idx }], placed?: Set<number> }
  * @param {Object|null} args.panel - The game's panel instance
  * @param {number|null} args.characterId - Current character
+ * @param {number} [args.onlyIdx] - Consider only this planned room (the route's next room), never a later one
  * @returns {{ action: 'use'|'room'|'none', label: string, reason: string, idx?: number, x?: number, y?: number,
  *   code: string }}
  */
-export function describeStep({ kind, plan, panel, characterId }) {
+export function describeStep({ kind, plan, panel, characterId, onlyIdx }) {
     const noun = kind === 'shroud' ? 'Shroud' : 'Beacon';
     const none = (code, label, reason = label) => ({ action: 'none', code, label, reason });
     if (!plan)
@@ -208,6 +209,7 @@ export function describeStep({ kind, plan, panel, characterId }) {
     const seen = new Set();
     const remaining = plan.targets.filter((t) => {
         if (placed.has(t.idx) || seen.has(t.idx)) return false;
+        if (Number.isInteger(onlyIdx) && t.idx !== onlyIdx) return false;
         seen.add(t.idx);
         const x = t.idx % cols;
         const y = Math.floor(t.idx / cols);
@@ -499,10 +501,17 @@ export function createPathStepper({ getPlan, getCharacterId, setStatus, clearSta
         return false;
     };
 
-    const describe = (kind) =>
+    /** @param {{onlyIdx?: number}} [options] - `onlyIdx`: a shroud or beacon step for this planned room only */
+    const describe = (kind, { onlyIdx } = {}) =>
         kind === 'route'
             ? describeRouteStep({ plan: getPlan('route'), panel: findLabyrinthPanel(), characterId: getCharacterId() })
-            : describeStep({ kind, plan: getPlan(kind), panel: findLabyrinthPanel(), characterId: getCharacterId() });
+            : describeStep({
+                  kind,
+                  plan: getPlan(kind),
+                  panel: findLabyrinthPanel(),
+                  characterId: getCharacterId(),
+                  onlyIdx,
+              });
 
     /** One Route press: add the next route room to the game's path, then wait for the game to show it there */
     const pressRoute = async () => {
@@ -634,7 +643,8 @@ export function createPathStepper({ getPlan, getCharacterId, setStatus, clearSta
         for (const w of waiters) w();
     };
 
-    const press = async (kind) => {
+    /** @param {{onlyIdx?: number}} [options] - See `describe`: the press re-checks the same restricted step */
+    const press = async (kind, options = {}) => {
         if (disposed) return;
         if (busy) {
             setStatus('Still working on the last press');
@@ -644,7 +654,7 @@ export function createPathStepper({ getPlan, getCharacterId, setStatus, clearSta
             await pressRoute();
             return;
         }
-        const step = describe(kind);
+        const step = describe(kind, options);
         if (step.action === 'none') {
             setStatus(step.reason, !['done', 'later', 'nothing-needed', 'exhausted'].includes(step.code));
             onChange();
@@ -659,7 +669,7 @@ export function createPathStepper({ getPlan, getCharacterId, setStatus, clearSta
             // After Toolasha's own click handler has returned
             await sleep(0);
             if (disposed || myGeneration !== generation) return;
-            const again = describe(kind);
+            const again = describe(kind, options);
             if (again.action !== step.action || again.idx !== step.idx || getPlan(kind) !== plan) {
                 setStatus('The map changed since the last step, press again', true);
                 return;

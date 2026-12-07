@@ -129,6 +129,24 @@ describe('describeStep: every ending', () => {
         expect(base(makePanel(), shroudPlan([0]))).toMatchObject({ action: 'none', code: 'done' });
     });
 
+    it('onlyIdx keeps the step on that room: a later revealed shroud room is never taken ahead of a hidden one', () => {
+        // Room 2,2 (idx 4) is the route's next shroud room and still hidden; room 3,2 (idx 5) beyond it is revealed
+        const rooms = [
+            [room({ isCleared: true }), room(), room()],
+            [room(), null, room()],
+            [room(), room(), room()],
+        ];
+        const valid = (x, y) => !(x === 1 && y === 1);
+        const plan = shroudPlan([4, 5]);
+        const step = (onlyIdx) =>
+            describeStep({ kind: 'shroud', plan, panel: makePanel({ rooms, valid }), characterId: 7, onlyIdx });
+        // Unrestricted, the stepper skips the hidden room (the Shroud button's own behavior)
+        expect(step()).toMatchObject({ action: 'use', idx: 5 });
+        // Restricted to the route's room, it waits for the reveal instead of jumping ahead
+        expect(step(4)).toMatchObject({ action: 'none', code: 'invalid' });
+        expect(step(5)).toMatchObject({ action: 'use', idx: 5 });
+    });
+
     it('stops with no shrouds in the bag', () => {
         expect(base(makePanel({ shroudCount: 0 }), shroudPlan([1]))).toMatchObject({ code: 'out-of-stock' });
     });

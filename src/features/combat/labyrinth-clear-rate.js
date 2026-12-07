@@ -4471,7 +4471,8 @@ class LabyrinthClearRate {
             this._exitStage = { floor, characterId, pathRun: this._pathRunId || 0 };
         }
         const plan = d.kind === 'beacon' ? this.currentBeaconStepPlan() : null;
-        await stepper.press(d.kind);
+        if (d.pressOptions) await stepper.press(d.kind, d.pressOptions);
+        else await stepper.press(d.kind);
         if (d.kind === 'beacon' && d.action === 'room')
             this.repathAfterExitBeacon({ stepper, floor, characterId, plan, idx: d.idx });
     }
@@ -4603,12 +4604,33 @@ class LabyrinthClearRate {
         const r = stepper.describe('route');
         if (r.action === 'path') return this.withDescentHint({ ...r, kind: 'route', label: `Next ▸ queue ${at(r)}` });
         if (r.code === 'shroud-first') {
-            const s = stepper.describe('shroud');
+            // Only the route's own next room is shrouded: a later planned shroud is never taken ahead of it, or a
+            // reveal that changes the route would leave that shroud spent on a room the new route skips
+            const only = { onlyIdx: r.idx };
+            const s = stepper.describe('shroud', only);
             if (s.action !== 'none')
-                return this.withDescentHint({ ...s, kind: 'shroud', label: `Next ▸ shroud ${at(s)}` });
+                return this.withDescentHint({
+                    ...s,
+                    kind: 'shroud',
+                    pressOptions: only,
+                    label: `Next ▸ shroud ${at(s)}`,
+                });
             const b = stepper.describe('beacon');
             if (b.action !== 'none' && Number.isInteger(b.forShroud)) {
                 return this.withDescentHint({ ...b, kind: 'beacon', label: `Next ▸ beacon ${at(b)}` });
+            }
+            const lab = findLabyrinthPanel()?.props?.characterLabyrinth;
+            if (lab?.roomData && Number.isInteger(r.x) && !isRoomRevealed(lab.roomData[r.y]?.[r.x])) {
+                return {
+                    ...r,
+                    kind: null,
+                    action: 'none',
+                    code: 'wait-reveal',
+                    label: `Next ▸ wait for ${at(r)}`,
+                    reason:
+                        `Room ${at(r)} needs a shroud but is not revealed yet. It is revealed once the room before it ` +
+                        'is cleared, then Next shrouds it.',
+                };
             }
             return { ...r, kind: null, action: 'none', label: 'Next ▸ blocked', reason: s.reason };
         }
