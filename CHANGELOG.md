@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim follows the game developer's combat rules
+
+The sim now follows several server rules the game's developer spelled out:
+
+- Promote's new piece keeps the pawn's HP and mana share.
+- Fireball, Water Strike and Entangle cast only when nothing else is ready.
+- Blaze gets no Ability Damage bonus and can't be parried.
+- Parry takes at most 5 rolls, and a parry counter adds no curse, fury or weaken.
+- Overkill chains through auto-attack hits.
+- Curse and weaken from different sources stack additively.
+- Revive heals its full amount.
+
 <!-- shipped in 3.98.0 -->
 
 ### Restore sits beside the presets and survives repeat presses
