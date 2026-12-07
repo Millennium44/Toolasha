@@ -6,6 +6,12 @@ get their visible recognition, per their licences and plain courtesy.
 
 ---
 
+> **Already installed under the old name "Toolasha (Millennium44)"?** Since 3.98.0 the script is called
+> "Toollennium (Toolasha fork)", so this page shows **Install** instead of Update. Don't click it — that adds
+> a second copy. Update the one you have instead: click the Tampermonkey icon and choose **Check for userscript
+> updates** (or wait for its automatic check; in Violentmonkey, use the update button on the script). Your settings and data stay with it. If you already installed a
+> second copy, disable or delete the new one and keep the old.
+
 ## What this fork adds
 
 This is **Toollennium**, the **Millennium44 fork of Toolasha** (itself a rewrite of MWITools).
