@@ -202,12 +202,12 @@ describe('one buff instance per applying unit, through the engine (developer, 20
         };
 
         autoAttackOn(a); // stack 1: a's weaken 0.05 x 1
-        autoAttackOn(b); // stack 2: b's weaken 0.1 x 2
+        autoAttackOn(b); // stack 2: max(0.05, min(0.05 + 0.1, 0.1 x 5)) = 0.15 (dev rule 2026-12-06)
         let instances = attacker.buffSources.get(WEAKEN);
         expect(instances).toHaveLength(2);
-        expect(attacker.combatBuffs[WEAKEN].ratioBoost).toBeCloseTo(-0.2, 9);
+        expect(attacker.combatBuffs[WEAKEN].ratioBoost).toBeCloseTo(-0.15, 9);
 
-        autoAttackOn(a); // stack 3: a's weaken 0.05 x 3 replaces a's 0.05, b's 0.2 stays
+        autoAttackOn(a); // stack 3: max(0.15, min(0.15 + 0.05, 0.25)) = 0.2 replaces a's 0.05, b's 0.15 stays
         instances = attacker.buffSources.get(WEAKEN);
         expect(instances.map((buff) => buff.ratioBoost).sort((x, y) => x - y)).toEqual([
             expect.closeTo(-0.2, 9),

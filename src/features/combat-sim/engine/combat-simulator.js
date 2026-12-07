@@ -157,6 +157,20 @@ const DOT_TICK_INTERVAL = 3 * ONE_SECOND;
  */
 const FORTIFY_MAX_STACKS = 4;
 const FORTIFY_MAX_STACKS_NEW = 3;
+// Parry rolls per incoming attack (2026-12-06 dev rule: at most five holders roll)
+const PARRY_MAX_ROLLS = 5;
+/**
+ * Curse and weaken from sources with different per-hit values (2026-12-06 dev rule): the new value is
+ * max(existing, min(existing + perHit, perHit * maxStacks)). One source alone climbs perHit, 2 perHit ... 5 perHit.
+ *
+ * @param {number} existing - The value now on the unit (0 for none)
+ * @param {number} perHit - The per-hit value of the source landing the hit
+ * @param {number} maxStacks - The stack cap (5)
+ * @returns {number} The value after the hit
+ */
+function stackedDebuffValue(existing, perHit, maxStacks) {
+    return Math.max(existing, Math.min(existing + perHit, perHit * maxStacks));
+}
 const FORTIFY_DURATION = 5 * ONE_SECOND;
 /** Echo (talisman): the repeat hit deals this share of the damage */
 const ECHO_DAMAGE_SCALE = 0.5;
@@ -1060,10 +1074,10 @@ class CombatSimulator {
      * parries (and retaliates). Two 8% holders therefore parry 1 - 0.92^2, not 8%.
      *
      * @param {Array} targets - Units that could parry the attack
-     * @param {number} [maxAttempts=Infinity] - Cap on distinct units that may roll (guild trials use 5)
+     * @param {number} [maxAttempts] - Cap on distinct units that may roll: five (the game's rule)
      * @returns {Object|undefined} The parrying unit, or undefined
      */
-    checkParry(targets, maxAttempts = Infinity) {
+    checkParry(targets, maxAttempts = PARRY_MAX_ROLLS) {
         const eligible = targets.filter(
             (unit) => unit && unit.combatDetails.currentHitpoints > 0 && unit.combatDetails.combatStats.parry > 0
         );
@@ -1130,7 +1144,9 @@ class CombatSimulator {
 
         const aliveTargets = targets.filter((unit) => unit && unit.combatDetails.currentHitpoints > 0);
         const attackedTargets = new Set();
-        const overkillPool = this._openOverkillPool(event.source);
+        // Dev rule (2026-12-06): every auto hit can spend stored overkill, so an auto banks what it carries past a
+        // kill at once (no pool, so a pierce's next hit spends what the first stored). Ability casts keep their
+        // pool: only the first target of a cast spends.
 
         for (let i = 0; i < aliveTargets.length; i++) {
             let target = aliveTargets[i];
@@ -1191,7 +1207,10 @@ class CombatSimulator {
 
             const mayhem = source.combatDetails.combatStats.mayhem > random();
 
-            if (attackResult.didHit && source.combatDetails.combatStats.curse > 0) {
+            // 2026-12-06 dev rule: a parry's counterattack adds no curse, fury or weaken stacks
+            const parryStacksBlocked = Boolean(parryTarget);
+
+            if (!parryStacksBlocked && attackResult.didHit && source.combatDetails.combatStats.curse > 0) {
                 const curseExpireTime = 15000000000;
                 const currentCurseEvent = this.eventQueue.getByTypeAndSource(CurseExpirationEvent.type, target);
                 let currentCurseAmount = 0;
@@ -1208,7 +1227,7 @@ class CombatSimulator {
                     typeHrid: '/buff_types/damage_taken',
                     ratioBoost: 0,
                     ratioBoostLevelBonus: 0,
-                    flatBoost: source.combatDetails.combatStats.curse * curseExpirationEvent.curseAmount,
+                    flatBoost: this._curseValue(source, currentCurseEvent, curseExpirationEvent),
                     flatBoostLevelBonus: 0,
                     startTime: '0001-01-01T00:00:00Z',
                     duration: curseExpireTime,
@@ -1217,11 +1236,11 @@ class CombatSimulator {
                 this.eventQueue.addEvent(curseExpirationEvent);
             }
 
-            if (source.combatDetails.combatStats.fury > 0) {
+            if (!parryStacksBlocked && source.combatDetails.combatStats.fury > 0) {
                 this._processFuryUpdate(source, attackResult.didHit);
             }
 
-            if (target.combatDetails.combatStats.weaken > 0) {
+            if (!parryStacksBlocked && target.combatDetails.combatStats.weaken > 0) {
                 const weakenExpireTime = 15000000000;
                 const currentWeakenEvent = this.eventQueue.getByTypeAndSource(WeakenExpirationEvent.type, source);
                 let weakenAmount = 0;
@@ -1235,7 +1254,7 @@ class CombatSimulator {
                 const weakenBuff = {
                     uniqueHrid: '/buff_uniques/weaken',
                     typeHrid: '/buff_types/damage',
-                    ratioBoost: -1 * target.combatDetails.combatStats.weaken * weakenExpirationEvent.weakenAmount,
+                    ratioBoost: -1 * this._weakenValue(target, currentWeakenEvent, weakenExpirationEvent),
                     ratioBoostLevelBonus: 0,
                     flatBoost: 0,
                     flatBoostLevelBonus: 0,
@@ -1318,7 +1337,6 @@ class CombatSimulator {
 
         // Auto attacks do not echo: 0 echoes in 101 non-kill autos at Echo 0.168 (test server, 2026-11-18, issue
         // #1036), though the game's dev said they do. Echo fires on ability casts only (`_processEcho` below).
-        this._closeOverkillPool(event.source, overkillPool);
 
         // Re-arm BEFORE the encounter is torn down, exactly as `tryUseAbility`
         // already does. Two reasons, in order of importance:
@@ -1601,34 +1619,41 @@ class CombatSimulator {
         let usedAbility = false;
         let skipNextAbility = false;
 
-        source.abilities
-            .filter((ability) => ability != null)
-            .forEach((ability) => {
-                if (
-                    !usedAbility &&
-                    !skipNextAbility &&
-                    ability.shouldTrigger(this.simulationTime, source, target, friendlies, enemies)
-                ) {
-                    if (!this.canUseAbility(source, ability, true)) {
-                        skipNextAbility = true;
-                    }
-
-                    if (!skipNextAbility) {
-                        let castDuration = ability.castDuration;
-                        castDuration /= 1 + source.combatDetails.combatStats.castSpeed;
-                        const abilityCastEndEvent = new AbilityCastEndEvent(
-                            this.simulationTime + castDuration,
-                            source,
-                            ability
-                        );
-                        if (ability.isCharged && dragonPlanetRules()) {
-                            this._beginCharge(source, ability, abilityCastEndEvent);
-                        }
-                        this.eventQueue.addEvent(abilityCastEndEvent);
-                        usedAbility = true;
-                    }
+        let castOrder = source.abilities.filter((ability) => ability != null);
+        if (source.isPlayer) {
+            // Dev rule (2026-12-06): a player's abilities with no cooldown (Fireball, Water Strike, Entangle) sit at
+            // the end of the cast priority, whatever slot they are in; the order is otherwise kept
+            castOrder = [
+                ...castOrder.filter((ability) => ability.cooldownDuration !== 0),
+                ...castOrder.filter((ability) => ability.cooldownDuration === 0),
+            ];
+        }
+        castOrder.forEach((ability) => {
+            if (
+                !usedAbility &&
+                !skipNextAbility &&
+                ability.shouldTrigger(this.simulationTime, source, target, friendlies, enemies)
+            ) {
+                if (!this.canUseAbility(source, ability, true)) {
+                    skipNextAbility = true;
                 }
-            });
+
+                if (!skipNextAbility) {
+                    let castDuration = ability.castDuration;
+                    castDuration /= 1 + source.combatDetails.combatStats.castSpeed;
+                    const abilityCastEndEvent = new AbilityCastEndEvent(
+                        this.simulationTime + castDuration,
+                        source,
+                        ability
+                    );
+                    if (ability.isCharged && dragonPlanetRules()) {
+                        this._beginCharge(source, ability, abilityCastEndEvent);
+                    }
+                    this.eventQueue.addEvent(abilityCastEndEvent);
+                    usedAbility = true;
+                }
+            }
+        });
 
         if (usedAbility) {
             source.isOutOfMana = false;
@@ -1811,6 +1836,46 @@ class CombatSimulator {
 
     processSilenceExpirationEvent(event) {
         event.source.isSilenced = false;
+    }
+
+    /**
+     * The curse a hit leaves on its target. Before the 2026-12-06 dev rule the stack count is shared and the value
+     * is this source's per-hit curse times it; under it the accumulated value is stored and sources with different
+     * per-hit values combine as max(existing, min(existing + perHit, perHit * 5)).
+     *
+     * @private
+     * @param {Object} source - The attacker applying the curse
+     * @param {Object|null} previousEvent - The target's curse event before this hit
+     * @param {Object} event - The new curse event, which carries the accumulated value
+     * @returns {number} The curse buff's flat boost
+     */
+    _curseValue(source, previousEvent, event) {
+        const perHit = source.combatDetails.combatStats.curse;
+        event.curseValue = stackedDebuffValue(
+            previousEvent?.curseValue ?? 0,
+            perHit,
+            CurseExpirationEvent.maxCurseStacks
+        );
+        return event.curseValue;
+    }
+
+    /**
+     * The weaken a hit leaves on its attacker; same rule as `_curseValue`.
+     *
+     * @private
+     * @param {Object} target - The defender whose Weaken stat applies
+     * @param {Object|null} previousEvent - The attacker's weaken event before this hit
+     * @param {Object} event - The new weaken event, which carries the accumulated value
+     * @returns {number} The weaken (a share, to be negated into the damage ratio)
+     */
+    _weakenValue(target, previousEvent, event) {
+        const perHit = target.combatDetails.combatStats.weaken;
+        event.weakenValue = stackedDebuffValue(
+            previousEvent?.weakenValue ?? 0,
+            perHit,
+            WeakenExpirationEvent.maxWeakenStacks
+        );
+        return event.weakenValue;
     }
 
     processCurseExpirationEvent(event) {
@@ -2167,7 +2232,10 @@ class CombatSimulator {
         const todoAbilities = [ability];
 
         if (source.combatDetails.combatStats.blaze > 0 && random() < source.combatDetails.combatStats.blaze) {
-            todoAbilities.push(new Ability('blaze'));
+            const blaze = new Ability('blaze');
+            // Dev rule (2026-12-06): Blaze gets no Ability Damage bonus and cannot be parried
+            for (const effect of blaze.abilityEffects) effect.isBlaze = true;
+            todoAbilities.push(blaze);
         }
 
         if (source.combatDetails.combatStats.bloom > 0 && random() < source.combatDetails.combatStats.bloom) {
@@ -2199,6 +2267,16 @@ class CombatSimulator {
                         this.eventQueue.clearEventsForUnit(source);
                         const promotedMonster = this.processAbilityPromoteEffect(source, todoAbility, abilityEffect);
                         promotedMonster.reset(this.simulationTime);
+                        // Dev rule (2026-12-06): the replacement starts with the pawn's HP% and MP% (floored;
+                        // reset() already gave it fresh cooldowns). A living pawn keeps 1 HP at least.
+                        {
+                            const pawn = source.combatDetails;
+                            const promoted = promotedMonster.combatDetails;
+                            const hpFraction = pawn.maxHitpoints > 0 ? pawn.currentHitpoints / pawn.maxHitpoints : 1;
+                            const mpFraction = pawn.maxManapoints > 0 ? pawn.currentManapoints / pawn.maxManapoints : 1;
+                            promoted.currentHitpoints = Math.max(1, Math.floor(hpFraction * promoted.maxHitpoints));
+                            promoted.currentManapoints = Math.floor(mpFraction * promoted.maxManapoints);
+                        }
                         const enemyIndex = this.enemies.indexOf(source);
                         if (enemyIndex !== -1) {
                             this.enemies[enemyIndex] = promotedMonster;
@@ -2351,7 +2429,8 @@ class CombatSimulator {
         const hitTargets = [];
         let wasParried = false;
 
-        let isSkipParry = false;
+        // Blaze cannot be parried (2026-12-06 dev rule)
+        let isSkipParry = Boolean(abilityEffect.isBlaze);
 
         for (let target of targets.filter((unit) => unit && unit.combatDetails.currentHitpoints > 0)) {
             let parryTarget;
@@ -2552,7 +2631,7 @@ class CombatSimulator {
                         typeHrid: '/buff_types/damage_taken',
                         ratioBoost: 0,
                         ratioBoostLevelBonus: 0,
-                        flatBoost: source.combatDetails.combatStats.curse * curseExpirationEvent.curseAmount,
+                        flatBoost: this._curseValue(source, currentCurseEvent, curseExpirationEvent),
                         flatBoostLevelBonus: 0,
                         startTime: '0001-01-01T00:00:00Z',
                         duration: curseExpireTime,
@@ -2575,7 +2654,7 @@ class CombatSimulator {
                     const weakenBuff = {
                         uniqueHrid: '/buff_uniques/weaken',
                         typeHrid: '/buff_types/damage',
-                        ratioBoost: -1 * target.combatDetails.combatStats.weaken * weakenExpirationEvent.weakenAmount,
+                        ratioBoost: -1 * this._weakenValue(target, currentWeakenEvent, weakenExpirationEvent),
                         ratioBoostLevelBonus: 0,
                         flatBoost: 0,
                         flatBoostLevelBonus: 0,

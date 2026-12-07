@@ -2,6 +2,9 @@
 import { randomSetup } from './rng.js';
 import { dragonPlanetRules } from './patch-rules.js';
 
+/** The shortest attack interval, in nanoseconds (half a second) */
+const MIN_ATTACK_INTERVAL = 0.5e9;
+
 /** Stand-in for a buff type nothing is currently applying */
 const EMPTY_BOOST = { ratioBoost: 0, flatBoost: 0, boosts: [] };
 
@@ -428,6 +431,11 @@ class CombatUnit {
             .map((boost) => boost.ratioBoost)
             .reduce((prev, cur) => prev + cur, 0);
         this.combatDetails.combatStats.attackInterval /= 1 + attackIntervalRatioBoost;
+        // The game never lets an attack interval fall below half a second (2026-12-06 dev rule, all servers)
+        this.combatDetails.combatStats.attackInterval = Math.max(
+            this.combatDetails.combatStats.attackInterval,
+            MIN_ATTACK_INTERVAL
+        );
 
         const baseArmor = 0.2 * this.combatDetails.defenseLevel + this.combatDetails.combatStats.armor;
         this.combatDetails.totalArmor = baseArmor;

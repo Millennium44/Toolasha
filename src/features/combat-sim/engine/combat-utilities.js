@@ -458,7 +458,8 @@ class CombatUtilities {
         damageRoll *= 1 + target.combatDetails.combatStats.damageTaken;
         if (!abilityEffect) {
             damageRoll += damageRoll * source.combatDetails.combatStats.autoAttackDamage;
-        } else {
+        } else if (!abilityEffect.isBlaze) {
+            // Blaze gets no Ability Damage bonus (2026-12-06 dev rule)
             damageRoll *= 1 + source.combatDetails.combatStats.abilityDamage;
         }
         if (options?.damageScale) damageRoll *= options.damageScale;
@@ -694,7 +695,8 @@ class CombatUtilities {
         const minHeal = healingAmplify * (1 + baseHealFlat);
         const maxHeal = healingAmplify * (baseHealRatio * magicMaxDamage + baseHealFlat);
 
-        const heal = this.randomInt(minHeal, maxHeal);
+        // Dev rule (2026-12-06): a revive heals its maximum amount, with no roll (and so no random draw)
+        const heal = Math.floor(Math.max(minHeal, maxHeal));
         const amountHealed = target.addHitpoints(heal);
         target.combatDetails.currentManapoints = target.combatDetails.maxManapoints;
         // A revive lifts crowd control, but the target keeps timed buffs.

@@ -181,7 +181,7 @@ export class GuildCombatSimulator extends CombatSimulator {
 
     /** At most five distinct eligible allies can try to parry an incoming attack. */
     checkParry(targets) {
-        return super.checkParry(targets, targets.some((target) => target?.isPlayer) ? 5 : Infinity);
+        return super.checkParry(targets, targets.some((target) => target?.isPlayer) ? 5 : undefined);
     }
 
     checkTriggers() {
