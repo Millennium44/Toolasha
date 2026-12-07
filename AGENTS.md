@@ -125,7 +125,9 @@ push to `main` or merge.
 - **Every diff, before the PR, answers these** — the recurring themes of 1,441 past Codex comments, most
   frequent first. Answer each about the diff with file:line, and fix the "yes" ones first:
     1. If a write fails, is cancelled or loses a race (another tab, a pull), what state is left? Is a new
-       storage key registered in `sync-ownership.js`?
+       storage key registered in `sync-ownership.js`? A guard kept in module memory is invisible to other tabs:
+       a read-check-write on a record several tabs write is one `storage.update`, checking an identity stored
+       in the record.
     2. Is a missing or fallback price ever treated as 0, or summed without a flag? Is a partial subtotal (some
        contents unpriced) ever shown as the whole value? Is tax applied once, and does bid vs ask follow the
        pricing mode? Does a path refuse to run for want of a side it never uses?
