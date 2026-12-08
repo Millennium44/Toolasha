@@ -884,9 +884,14 @@ class CombatSimulator {
         // not have. A debuff that lowered the max inverted it: the player came
         // back short of full.
         this._beginLife(respawningPlayer);
-        // Kept buffs still lapse on schedule: those that ran out while the player was down go now
-        if (this.keepBuffsOnRespawn) respawningPlayer.removeExpiredBuffs(this.simulationTime);
-        else respawningPlayer.clearBuffs();
+        // Kept buffs still lapse on schedule: those that ran out while the player was down go now,
+        // and the rest get their expiry checks back, which the death swept off the queue
+        if (this.keepBuffsOnRespawn) {
+            respawningPlayer.removeExpiredBuffs(this.simulationTime);
+            this._rescheduleBuffExpirations(respawningPlayer);
+        } else {
+            respawningPlayer.clearBuffs();
+        }
         respawningPlayer.clearCCs();
         respawningPlayer.combatDetails.currentHitpoints = respawningPlayer.combatDetails.maxHitpoints;
         respawningPlayer.combatDetails.currentManapoints = respawningPlayer.combatDetails.maxManapoints;

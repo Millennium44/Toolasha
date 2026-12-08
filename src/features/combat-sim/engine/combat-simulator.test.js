@@ -24,6 +24,7 @@ import AutoAttackEvent from './events/auto-attack-event.js';
 import AwaitCooldownEvent from './events/await-cooldown-event.js';
 import BlindExpirationEvent from './events/blind-expiration-event.js';
 import CombatStartEvent from './events/combat-start-event.js';
+import CheckBuffExpirationEvent from './events/check-buff-expiration-event.js';
 import DamageOverTimeEvent from './events/damage-over-time-event.js';
 import EnemyRespawnEvent from './events/enemy-respawn-event.js';
 import PlayerRespawnEvent from './events/player-respawn-event.js';
@@ -2847,6 +2848,24 @@ describe('a respawn fills the pools the build actually has', () => {
             expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeUndefined();
             expect(player.combatDetails.maxHitpoints).toBeLessThan(buffedMax);
             expect(player.combatDetails.currentHitpoints).toBe(player.combatDetails.maxHitpoints);
+        });
+
+        test('a kept buff still lapses on time: dying swept its expiry check, the respawn re-arms it', () => {
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5, 200 * ONE_SECOND);
+            sim.keepBuffsOnRespawn = true;
+            // What the death did: every queued event of the player's is gone
+            sim.eventQueue.clearEventsForUnit(player);
+
+            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
+
+            const check = sim.eventQueue.getMatching(
+                (event) => event.type === CheckBuffExpirationEvent.type && event.source === player
+            );
+            expect(check).not.toBe(null);
+            expect(check.time).toBe(200 * ONE_SECOND);
+            sim.simulationTime = check.time;
+            sim.processCheckBuffExpirationEvent(check);
+            expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeUndefined();
         });
 
         test("off by default: the live server's respawn clears the buff", () => {
