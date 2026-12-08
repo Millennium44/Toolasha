@@ -22,6 +22,8 @@ import listingArchive, { listingTime, listingRevision } from './listing-archive.
 
 /** Store both halves of the old shared key live in */
 const LISTINGS_STORE = 'marketListings';
+/** The game's status for a listing still open; any other status says how it ended */
+const ACTIVE_LISTING_STATUS = '/market_listing_status/active';
 
 /**
  * The log of *your* listings — full records, one set per character.
@@ -1762,7 +1764,7 @@ class EstimatedListingAge {
      * @returns {Object} A copy carrying `_toolashaStatus`
      */
     _classify(listing) {
-        if (listing.status === '/market_listing_status/active') {
+        if (listing.status === ACTIVE_LISTING_STATUS) {
             // New listing being created - mark as unknown (history viewer will set to active)
             return this._stamped(listing, 'unknown');
         }
@@ -1787,13 +1789,27 @@ class EstimatedListingAge {
     }
 
     /**
+     * A full "my listings" snapshot, ready to record. The snapshot holds every listing still on the player's list,
+     * and that includes ones that filled, were cancelled or expired while nobody was watching and wait to be
+     * collected. Those carry their outcome in the game's status, so they are classified like an ending listing;
+     * an open one is passed as is and keeps the status already tracked.
+     * @param {Array<Object>} listings - The snapshot's listings (not modified)
+     * @returns {Array<Object>} Listings for `recordListings`
+     */
+    _fromSnapshot(listings) {
+        return listings.map((listing) =>
+            listing?.status && listing.status !== ACTIVE_LISTING_STATUS ? this._classify(listing) : listing
+        );
+    }
+
+    /**
      * Setup WebSocket listeners to collect your listing IDs and order book data
      */
     setupWebSocketListeners() {
         // Handle initial character data
         const initHandler = (data) => {
             if (data.myMarketListings) {
-                this.recordListings(data.myMarketListings);
+                this.recordListings(this._fromSnapshot(data.myMarketListings));
                 // Reconcile: any previously-active listing absent from this snapshot is no longer active
                 this._reconcileActiveListings(data.myMarketListings);
             }
@@ -1810,8 +1826,9 @@ class EstimatedListingAge {
 
             // Update all active listings (if provided)
             if (data.myMarketListings) {
-                // Active listings - record them but don't set status (let history viewer handle it)
-                this.recordListings(data.myMarketListings);
+                // Open listings keep their tracked status (the history viewer marks them active); settled ones
+                // waiting to be collected take the game's
+                this.recordListings(this._fromSnapshot(data.myMarketListings));
                 // Reconcile: any previously-active listing absent from this snapshot is no longer active
                 this._reconcileActiveListings(data.myMarketListings);
             }

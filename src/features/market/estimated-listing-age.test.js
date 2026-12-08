@@ -1355,6 +1355,60 @@ describe('the wire payload is never written on', () => {
 
         estimatedListingAge.unregisterWebSocket();
     });
+
+    describe('a snapshot takes the outcome of a settled listing still waiting to be collected', () => {
+        // Shape as captured live 2026-12-07 (test server, 30404): an order that filled while nobody watched stays
+        // in myMarketListings with the game's filled status until it is collected. Recorded with its tracked status
+        // kept, it stayed 'unknown' (or was marked 'active' by the history view) and read "Unknown" once collected.
+        const settled = (id, extra) =>
+            wire(id, { isSell: false, unclaimedItemCount: 1, unclaimedCoinCount: 0, ...extra });
+
+        test.each([
+            ['the login data', 'character_initialized'],
+            ['a market update', 'market_listings_updated'],
+        ])('from %s: filled, cancelled, part-filled-cancelled and expired', (_label, event) => {
+            estimatedListingAge.setupWebSocketListeners();
+            dataManagerMock.handlers.market_listings_updated({
+                newMarketListings: [wire(21), wire(22), wire(23), wire(24)],
+            });
+            estimatedListingAge.knownListings.find((l) => l.id === 22).status = 'active';
+            const filled = settled(21, { status: '/market_listing_status/filled', filledQuantity: 100 });
+            const payloads = [
+                filled,
+                settled(22, { status: '/market_listing_status/cancelled', filledQuantity: 0 }),
+                settled(23, { status: '/market_listing_status/cancelled', filledQuantity: 40 }),
+                settled(24, { status: '/market_listing_status/expired', filledQuantity: 5 }),
+            ];
+
+            dataManagerMock.handlers[event]({ myMarketListings: payloads });
+
+            const row = (id) => estimatedListingAge.knownListings.find((l) => l.id === id);
+            expect([21, 22, 23, 24].map((id) => row(id).status)).toEqual(['filled', 'canceled', 'filled', 'expired']);
+            expect(row(21).filledQuantity).toBe(100);
+            // A part-filled cancel is recorded for what it got, on the copy only
+            expect(row(23).orderQuantity).toBe(40);
+            expect(payloads[2].orderQuantity).toBe(100);
+            expect(filled._toolashaStatus).toBeUndefined();
+
+            estimatedListingAge.unregisterWebSocket();
+        });
+
+        test('an open listing in the snapshot keeps the status already tracked', () => {
+            estimatedListingAge.setupWebSocketListeners();
+            dataManagerMock.handlers.market_listings_updated({ newMarketListings: [wire(31)] });
+            estimatedListingAge.knownListings.find((l) => l.id === 31).status = 'active';
+
+            dataManagerMock.handlers.market_listings_updated({
+                myMarketListings: [wire(31, { status: '/market_listing_status/active', filledQuantity: 12 })],
+            });
+
+            const row = estimatedListingAge.knownListings.find((l) => l.id === 31);
+            expect(row.status).toBe('active');
+            expect(row.filledQuantity).toBe(12);
+
+            estimatedListingAge.unregisterWebSocket();
+        });
+    });
 });
 
 describe('disable drops what is keyed to the character', () => {

@@ -28,6 +28,9 @@ import tradeLedgerStore from './trade-ledger-store.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { styleGameButton, BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
 
+/** The game's status for a listing still open (the list also holds settled ones waiting to be collected) */
+const ACTIVE_LISTING_STATUS = '/market_listing_status/active';
+
 /** Statuses a listing is recorded with; anything else in an imported file reads as unknown */
 const KNOWN_STATUSES = new Set(['active', 'filled', 'canceled', 'expired', 'unknown']);
 
@@ -397,7 +400,11 @@ class MarketHistoryViewer {
      */
     async updateListingStatuses() {
         // Get current active listings from dataManager
-        const activeListings = dataManager.getMarketListings() || [];
+        // Only listings the game calls open: the list also holds settled ones waiting to be collected, and marking
+        // those active is what later left them "Unknown" once collected
+        const activeListings = (dataManager.getMarketListings() || []).filter(
+            (l) => !l.status || l.status === ACTIVE_LISTING_STATUS
+        );
         const activeListingIds = new Set(activeListings.map((l) => l.id));
 
         // Update active status (but don't overwrite expired/canceled/filled statuses)

@@ -856,3 +856,28 @@ describe('the fill-date control and the Trade Ledger setting', () => {
         expect(container.querySelector(NOTE)).toBeNull();
     });
 });
+
+describe('the active check reads the game status', () => {
+    test('a settled listing still waiting to be collected is not marked active', async () => {
+        // The game's list also holds filled, cancelled and expired listings until they are collected (captured
+        // live 2026-12-07); counting them as open marked them active, and later "Unknown" once collected
+        const prior = dataManagerMock.getMarketListings;
+        dataManagerMock.getMarketListings = () => [
+            { id: 1, status: '/market_listing_status/active' },
+            { id: 2, status: '/market_listing_status/filled' },
+            { id: 3, status: '/market_listing_status/cancelled' },
+            { id: 4 },
+        ];
+        const viewer = marketHistoryViewer;
+        viewer.listings = [1, 2, 3, 4].map((id) => ({ id, status: 'unknown', itemHrid: '/items/a' }));
+        try {
+            await viewer.updateListingStatuses();
+            expect(viewer.listings.map((l) => l.status)).toEqual(['active', 'unknown', 'unknown', 'active']);
+            const ids = estimatedListingAgeMock.markActiveListings.mock.calls.at(-1)[0];
+            expect([...ids].sort()).toEqual([1, 4]);
+        } finally {
+            dataManagerMock.getMarketListings = prior;
+            viewer.listings = [];
+        }
+    });
+});
