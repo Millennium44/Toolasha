@@ -981,7 +981,8 @@ class EstimatedListingAge {
      */
     loadInitialListings() {
         const listings = dataManager.getMarketListings();
-        this.recordListings(listings.filter((listing) => listing.id && listing.createdTimestamp));
+        // The login list, the usual way an order settled while away is first seen: classified like any snapshot
+        this.recordListings(this._fromSnapshot(listings.filter((listing) => listing.id && listing.createdTimestamp)));
     }
 
     /**

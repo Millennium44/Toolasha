@@ -1393,6 +1393,26 @@ describe('the wire payload is never written on', () => {
             estimatedListingAge.unregisterWebSocket();
         });
 
+        test('the list read at startup (loadInitialListings) is classified the same way', () => {
+            // The login data has usually fired before the listeners exist, so this read is the real login path
+            estimatedListingAge.knownListings = [
+                { id: 41, timestamp: 41000, createdTimestamp: wire(41).createdTimestamp, status: 'unknown' },
+            ];
+            const prior = dataManagerMock.getMarketListings;
+            dataManagerMock.getMarketListings = () => [
+                settled(41, { status: '/market_listing_status/filled', filledQuantity: 100 }),
+                wire(42, { status: '/market_listing_status/active' }),
+            ];
+            try {
+                estimatedListingAge.loadInitialListings();
+            } finally {
+                dataManagerMock.getMarketListings = prior;
+            }
+            const row = (id) => estimatedListingAge.knownListings.find((l) => l.id === id);
+            expect(row(41).status).toBe('filled');
+            expect(row(42).status).toBe('unknown');
+        });
+
         test('an open listing in the snapshot keeps the status already tracked', () => {
             estimatedListingAge.setupWebSocketListeners();
             dataManagerMock.handlers.market_listings_updated({ newMarketListings: [wire(31)] });
