@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sim Accuracy keeps buffs through a test-server respawn
+
+On the test server's 15 s respawn, the simulated player now keeps the buffs it died with until they run out, as the game's developer described. HP and MP still come back full, and cooldowns carry over, both measured live.
+
 ### Labyrinth Next shrouds rooms in walking order
 
 When the route's next room needs a shroud but is not revealed yet, Next now places a beacon to reveal it or waits for it ("Next ▸ wait for 4,8") instead of shrouding a room further along, which a changed route after the reveal could skip.

@@ -731,7 +731,8 @@ export function splitTaskRemaining(playerDTOs, taskDamageMode, chunks, index) {
  * @param {boolean} [params.isTaskFight] - The old boolean form of the above;
  *   `true` still means `everyFight`.
  * @param {number} [params.playerRespawnSeconds] - How long a dead player waits to
- *   respawn in an open zone. Omit for the engine's own (the live server's 150 s).
+ *   respawn in an open zone. Omit for the engine's own (the live server's 150 s). When given, the respawn
+ *   also keeps the player's buffs (the test server's rule).
  * @param {Function} [onProgress] - Called with (percent: 0-100)
  * @returns {Promise<Object>} Merged SimResult
  */

@@ -266,6 +266,14 @@ class CombatSimulator {
          * @type {number}
          */
         this.playerRespawnInterval = PLAYER_RESPAWN_INTERVAL;
+        /**
+         * Whether a respawning player keeps the buffs it died with, each running out on its own timer. The game
+         * developer's rule for the test server's 15 s respawn (2026-12-06 list, point 19); a live probe on
+         * 2026-12-07 confirmed full HP/MP and carried-over cooldowns there but could not see buffs. Off by
+         * default: the live server's 150 s wait outlasts every buff but a coffee, and its rule is unknown.
+         * @type {boolean}
+         */
+        this.keepBuffsOnRespawn = false;
         this.onProgress = onProgress;
         this.eventQueue = new EventQueue();
         this.simResult = new SimResult(zone, players.length);
@@ -876,7 +884,9 @@ class CombatSimulator {
         // not have. A debuff that lowered the max inverted it: the player came
         // back short of full.
         this._beginLife(respawningPlayer);
-        respawningPlayer.clearBuffs();
+        // Kept buffs still lapse on schedule: those that ran out while the player was down go now
+        if (this.keepBuffsOnRespawn) respawningPlayer.removeExpiredBuffs(this.simulationTime);
+        else respawningPlayer.clearBuffs();
         respawningPlayer.clearCCs();
         respawningPlayer.combatDetails.currentHitpoints = respawningPlayer.combatDetails.maxHitpoints;
         respawningPlayer.combatDetails.currentManapoints = respawningPlayer.combatDetails.maxManapoints;

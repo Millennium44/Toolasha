@@ -2753,9 +2753,10 @@ describe('a respawn fills the pools the build actually has', () => {
      * of the given type still on the books.
      * @param {string} typeHrid - The buff type to apply
      * @param {number} ratioBoost - Its ratio boost
+     * @param {number} [duration] - Its duration in ns, from time 0 (the respawn comes at 150 s)
      * @returns {Object} The simulator and its player
      */
-    function downedWithBuff(typeHrid, ratioBoost) {
+    function downedWithBuff(typeHrid, ratioBoost, duration = 600 * ONE_SECOND) {
         installGameData();
         const zone = new Zone(ZONE_HRID, 0);
         const player = fixturePlayer();
@@ -2774,7 +2775,7 @@ describe('a respawn fills the pools the build actually has', () => {
                 flatBoost: 0,
                 flatBoostLevelBonus: 0,
                 startTime: 0,
-                duration: 600 * ONE_SECOND,
+                duration,
             },
             0
         );
@@ -2821,6 +2822,39 @@ describe('a respawn fills the pools the build actually has', () => {
 
         expect(player.combatDetails.maxHitpoints).toBeGreaterThan(debuffedMax);
         expect(player.combatDetails.currentHitpoints).toBe(player.combatDetails.maxHitpoints);
+    });
+
+    describe("the test server's respawn keeps buffs (keepBuffsOnRespawn)", () => {
+        test('a buff still running comes back with the player, and the pool fills to the buffed max', () => {
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5);
+            const buffedMax = player.combatDetails.maxHitpoints;
+            sim.keepBuffsOnRespawn = true;
+
+            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
+
+            expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeDefined();
+            expect(player.combatDetails.maxHitpoints).toBe(buffedMax);
+            expect(player.combatDetails.currentHitpoints).toBe(buffedMax);
+        });
+
+        test('a buff that ran out while the player was down is gone at the respawn', () => {
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5, 100 * ONE_SECOND);
+            const buffedMax = player.combatDetails.maxHitpoints;
+            sim.keepBuffsOnRespawn = true;
+
+            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
+
+            expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeUndefined();
+            expect(player.combatDetails.maxHitpoints).toBeLessThan(buffedMax);
+            expect(player.combatDetails.currentHitpoints).toBe(player.combatDetails.maxHitpoints);
+        });
+
+        test("off by default: the live server's respawn clears the buff", () => {
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5);
+            expect(sim.keepBuffsOnRespawn).toBe(false);
+            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
+            expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeUndefined();
+        });
     });
 });
 

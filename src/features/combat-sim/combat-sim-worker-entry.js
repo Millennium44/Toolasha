@@ -128,9 +128,11 @@ onmessage = function (event) {
             // still means 'everyFight' when true.
             taskDamageMode ?? isTaskFight
         );
-        // A caller replaying test-server fights asks for that server's respawn; absent, the engine keeps its own
+        // A caller replaying test-server fights asks for that server's respawn; absent, the engine keeps its own.
+        // That server's respawn also keeps the player's buffs (the game developer's rule).
         if (Number.isFinite(playerRespawnSeconds) && playerRespawnSeconds > 0) {
             combatSimulator.playerRespawnInterval = playerRespawnSeconds * 1e9;
+            combatSimulator.keepBuffsOnRespawn = true;
         }
 
         // The blind-buff probe turns on capture around the run and reads back the
