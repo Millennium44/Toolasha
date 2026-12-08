@@ -24,6 +24,12 @@ import listingArchive, { listingTime, listingRevision } from './listing-archive.
 const LISTINGS_STORE = 'marketListings';
 /** The game's status for a listing still open; any other status says how it ended */
 const ACTIVE_LISTING_STATUS = '/market_listing_status/active';
+/** The game's statuses for a listing that ended (filled, cancelled, expired) */
+const ENDED_LISTING_STATUSES = new Set([
+    '/market_listing_status/filled',
+    '/market_listing_status/cancelled',
+    '/market_listing_status/expired',
+]);
 
 /**
  * The log of *your* listings — full records, one set per character.
@@ -1798,8 +1804,10 @@ class EstimatedListingAge {
      * @returns {Array<Object>} Listings for `recordListings`
      */
     _fromSnapshot(listings) {
+        // Only the endings the game is known to send: a status it adds later passes untouched rather than reading
+        // an open listing as ended
         return listings.map((listing) =>
-            listing?.status && listing.status !== ACTIVE_LISTING_STATUS ? this._classify(listing) : listing
+            ENDED_LISTING_STATUSES.has(listing?.status) ? this._classify(listing) : listing
         );
     }
 

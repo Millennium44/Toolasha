@@ -1360,8 +1360,20 @@ describe('the wire payload is never written on', () => {
         // Shape as captured live 2026-12-07 (test server, 30404): an order that filled while nobody watched stays
         // in myMarketListings with the game's filled status until it is collected. Recorded with its tracked status
         // kept, it stayed 'unknown' (or was marked 'active' by the history view) and read "Unknown" once collected.
+        // The full row as the game sends it (a filled buy waiting for its items; extra overrides per case)
         const settled = (id, extra) =>
-            wire(id, { isSell: false, unclaimedItemCount: 1, unclaimedCoinCount: 0, ...extra });
+            wire(id, {
+                characterID: 30404,
+                isSell: false,
+                enhancementLevel: 0,
+                price: 6,
+                coinsAvailable: 0,
+                taxTaken: 0,
+                unclaimedItemCount: extra.filledQuantity || 0,
+                unclaimedCoinCount: (100 - (extra.filledQuantity || 0)) * 6,
+                expirationTimestamp: '2027-01-07T04:23:19.486Z',
+                ...extra,
+            });
 
         test.each([
             ['the login data', 'character_initialized'],
@@ -1411,6 +1423,19 @@ describe('the wire payload is never written on', () => {
             const row = (id) => estimatedListingAge.knownListings.find((l) => l.id === id);
             expect(row(41).status).toBe('filled');
             expect(row(42).status).toBe('unknown');
+        });
+
+        test('a status the game has not been seen to send is left alone, not read as an ending', () => {
+            estimatedListingAge.setupWebSocketListeners();
+            dataManagerMock.handlers.market_listings_updated({ newMarketListings: [wire(51)] });
+            estimatedListingAge.knownListings.find((l) => l.id === 51).status = 'active';
+
+            dataManagerMock.handlers.market_listings_updated({
+                myMarketListings: [settled(51, { status: '/market_listing_status/paused', filledQuantity: 0 })],
+            });
+
+            expect(estimatedListingAge.knownListings.find((l) => l.id === 51).status).toBe('active');
+            estimatedListingAge.unregisterWebSocket();
         });
 
         test('an open listing in the snapshot keeps the status already tracked', () => {
