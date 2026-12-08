@@ -180,6 +180,10 @@ class Ability {
             }
         }
 
+        this.castBuffs = buildCastBuffs(this.abilityEffects);
+        // conditionHrid -> the castBuffs entries that condition names (null for none); filled on first read
+        this.castBuffsByCondition = null;
+
         this.lastUsed = Number.MIN_SAFE_INTEGER;
         // How many times this slot's trigger rows were read (it was ready and not stunned); see SimResult.setTriggerChecks
         this.triggerChecks = 0;
@@ -218,13 +222,75 @@ class Ability {
         this.triggerChecks++;
         let shouldTrigger = true;
         for (const trigger of this.triggers) {
-            if (!trigger.isActive(source, target, friendlies, enemies, currentTime)) {
+            // The ability itself rides along so an "is inactive" row on a buff this cast applies can ask whether the
+            // buff already there is weaker than what the cast would give (see Trigger.isActive)
+            if (!trigger.isActive(source, target, friendlies, enemies, currentTime, this)) {
                 shouldTrigger = false;
             }
         }
 
         return shouldTrigger;
     }
+
+    /**
+     * The buffs this cast applies whose unique hrid a trigger condition names: the exact unique for a condition that
+     * reads one buff (berserk -> /buff_uniques/berserk), every unique sharing the prefix for one that reads a family
+     * (toughness -> /buff_uniques/toughness_*). Built once per condition and kept, so a trigger check allocates
+     * nothing.
+     *
+     * @param {string} conditionHrid - The trigger's condition
+     * @param {{key: string, prefix: boolean}|null} buffKey - What the condition reads (Trigger's buffConditionKey)
+     * @returns {Array<{uniqueHrid: string, buff: Object, scaled: boolean}>|null} The entries, or null for none
+     */
+    castBuffsFor(conditionHrid, buffKey) {
+        if (!this.castBuffs || !buffKey) return null;
+        if (!this.castBuffsByCondition) this.castBuffsByCondition = new Map();
+        if (this.castBuffsByCondition.has(conditionHrid)) return this.castBuffsByCondition.get(conditionHrid);
+        const entries = [];
+        for (const [uniqueHrid, entry] of this.castBuffs) {
+            if (!entry) continue;
+            if (buffKey.prefix ? uniqueHrid.startsWith(buffKey.key) : uniqueHrid === buffKey.key) entries.push(entry);
+        }
+        const result = entries.length > 0 ? entries : null;
+        this.castBuffsByCondition.set(conditionHrid, result);
+        return result;
+    }
+}
+
+/**
+ * The buffs an ability's cast stores, by unique hrid, in the form the "is inactive" trigger compares against.
+ *
+ * Only buffs whose stored value the trigger can reproduce exactly are kept:
+ * - a buff effect on `self` or `allAllies` stores the level-scaled definition, times the caster's skill-level
+ *   multiplier for a special ability (`scaled: true`, CombatSimulator.scaledBuff);
+ * - a damage effect's buff stores the level-scaled definition as is, on each target it hits (`scaled: false`).
+ *
+ * A unique is excluded (kept as null, so the trigger falls back to presence) when its value depends on the cast
+ * itself (`isPerDamageDealt`: per point of the cast's damage), when the effect would not store it (any other effect
+ * type or buff target), or when the cast applies it more than once. Curse, weaken, fury and the Provoke expose on an
+ * attacker are built by the simulator from stats, never from these lists, so no ability names them.
+ *
+ * @param {Array<Object>} abilityEffects - The ability's built effects (buffs already level-scaled)
+ * @returns {Map<string, Object|null>|null} uniqueHrid -> entry (null = excluded), or null for an ability with none
+ */
+function buildCastBuffs(abilityEffects) {
+    let map = null;
+    for (const effect of abilityEffects) {
+        if (!effect.buffs) continue;
+        const isBuffEffect =
+            effect.effectType === '/ability_effect_types/buff' &&
+            (effect.targetType === 'self' || effect.targetType === 'allAllies');
+        const isDamageEffect = effect.effectType === '/ability_effect_types/damage';
+        for (const buff of effect.buffs) {
+            if (!map) map = new Map();
+            const usable = (isBuffEffect || isDamageEffect) && !buff.isPerDamageDealt;
+            map.set(
+                buff.uniqueHrid,
+                usable && !map.has(buff.uniqueHrid) ? { uniqueHrid: buff.uniqueHrid, buff, scaled: isBuffEffect } : null
+            );
+        }
+    }
+    return map;
 }
 
 export default Ability;

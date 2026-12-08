@@ -1,6 +1,7 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import { getGameData } from './game-data.js';
 import { recordUnknown } from './sim-warnings.js';
+import { compareBuffStrength, skillLevelMultiplier } from './buff.js';
 
 /**
  * What a condition the engine has never heard of reads as.
@@ -11,6 +12,123 @@ import { recordUnknown } from './sim-warnings.js';
  * before any comparator sees it.
  */
 const UNKNOWN = Symbol('unknown trigger reading');
+
+const IS_INACTIVE = '/combat_trigger_comparators/is_inactive';
+
+/** Buff conditions that read one buff: `/buff_uniques/<condition name>` */
+const EXACT_BUFF_CONDITIONS = new Set([
+    '/combat_trigger_conditions/berserk',
+    '/combat_trigger_conditions/frenzy',
+    '/combat_trigger_conditions/precision',
+    '/combat_trigger_conditions/vampirism',
+    '/combat_trigger_conditions/attack_coffee',
+    '/combat_trigger_conditions/defense_coffee',
+    '/combat_trigger_conditions/lucky_coffee',
+    '/combat_trigger_conditions/magic_coffee',
+    '/combat_trigger_conditions/melee_coffee',
+    '/combat_trigger_conditions/ranged_coffee',
+    '/combat_trigger_conditions/swiftness_coffee',
+    '/combat_trigger_conditions/wisdom_coffee',
+    '/combat_trigger_conditions/ice_spear',
+    '/combat_trigger_conditions/puncture',
+    '/combat_trigger_conditions/frost_surge',
+    '/combat_trigger_conditions/elusiveness',
+    '/combat_trigger_conditions/channeling_coffee',
+    '/combat_trigger_conditions/dragon_scale_coffee', // 2026-12-04: /buff_uniques/dragon_scale_coffee
+    '/combat_trigger_conditions/fierce_aura',
+    '/combat_trigger_conditions/invincible_armor',
+    '/combat_trigger_conditions/invincible_fire_resistance',
+    '/combat_trigger_conditions/invincible_nature_resistance',
+    '/combat_trigger_conditions/invincible_water_resistance',
+    '/combat_trigger_conditions/provoke',
+    '/combat_trigger_conditions/taunt',
+    '/combat_trigger_conditions/crippling_slash',
+    '/combat_trigger_conditions/mana_spring',
+    '/combat_trigger_conditions/retribution',
+    '/combat_trigger_conditions/fracturing_impact',
+    '/combat_trigger_conditions/maim',
+    '/combat_trigger_conditions/curse',
+    '/combat_trigger_conditions/weaken',
+]);
+
+/** Buff conditions that read a family of buffs: the first `/buff_uniques/<condition name>*` the unit holds */
+const PREFIX_BUFF_CONDITIONS = new Set([
+    '/combat_trigger_conditions/critical_aura',
+    '/combat_trigger_conditions/critical_coffee',
+    '/combat_trigger_conditions/intelligence_coffee',
+    '/combat_trigger_conditions/stamina_coffee',
+    '/combat_trigger_conditions/elemental_affinity',
+    '/combat_trigger_conditions/fury',
+    '/combat_trigger_conditions/guardian_aura',
+    '/combat_trigger_conditions/insanity',
+    '/combat_trigger_conditions/spike_shell',
+    '/combat_trigger_conditions/toxic_pollen',
+    '/combat_trigger_conditions/invincible',
+    '/combat_trigger_conditions/mystic_aura',
+    '/combat_trigger_conditions/pestilent_shot',
+    '/combat_trigger_conditions/smoke_burst',
+    '/combat_trigger_conditions/speed_aura',
+    '/combat_trigger_conditions/toughness',
+    '/combat_trigger_conditions/enrage',
+]);
+
+const buffKeyCache = new Map();
+
+/**
+ * What buff a condition reads: the unique hrid (exact) or the unique-hrid prefix (a family such as Toughness's
+ * four), or null for a condition that is not about a buff. Cached per condition (a fixed, small set).
+ * @param {string} conditionHrid - The trigger condition
+ * @returns {{key: string, prefix: boolean}|null}
+ */
+export function buffConditionKey(conditionHrid) {
+    let entry = buffKeyCache.get(conditionHrid);
+    if (entry === undefined) {
+        const prefix = PREFIX_BUFF_CONDITIONS.has(conditionHrid);
+        entry =
+            prefix || EXACT_BUFF_CONDITIONS.has(conditionHrid)
+                ? { key: '/buff_uniques' + conditionHrid.slice(conditionHrid.lastIndexOf('/')), prefix }
+                : null;
+        buffKeyCache.set(conditionHrid, entry);
+    }
+    return entry;
+}
+
+/**
+ * Whether a buff a unit holds is weaker than what a cast would give it (the game developer's rule, issue #1272:
+ * an "is inactive" trigger on your own buff counts as met when the buff on the target is weaker than your cast).
+ *
+ * For each buff the cast applies that the condition names, the unit's effective entry for that same unique is
+ * compared with the cast's value through `compareBuffStrength`, the ordering `strongestBuff` uses (equal is not
+ * weaker). The cast's value is what it would store: the level-scaled definition, times the caster's skill-level
+ * multiplier for a buff effect of a special ability (`skillLevelMultiplier`, as CombatSimulator.scaledBuff does).
+ * A unique the unit does not hold is left to the presence reading. A unit on which the caster has its own live
+ * instance is never weaker: its level can have moved since it cast, and that must not recast it every cooldown.
+ *
+ * @param {Object} unit - The unit the trigger's dependency reads
+ * @param {Object} caster - The unit whose ability this is
+ * @param {Object} ability - The ability (for isSpecialAbility)
+ * @param {Array<Object>} entries - Ability.castBuffsFor entries for this condition
+ * @param {number} currentTime - Simulation time in nanoseconds
+ * @returns {boolean}
+ */
+function weakerThanCast(unit, caster, ability, entries, currentTime) {
+    if (!unit?.combatBuffs || typeof unit.hasLiveBuffFrom !== 'function') return false;
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const held = unit.combatBuffs[entry.uniqueHrid];
+        if (!held) continue;
+        const multiplier = entry.scaled ? skillLevelMultiplier(caster, ability.isSpecialAbility, entry.buff) : null;
+        const ratio = multiplier === null ? entry.buff.ratioBoost : entry.buff.ratioBoost * multiplier;
+        const flat = multiplier === null ? entry.buff.flatBoost : entry.buff.flatBoost * multiplier;
+        if (
+            compareBuffStrength(held.ratioBoost, held.flatBoost, ratio, flat) < 0 &&
+            !unit.hasLiveBuffFrom(entry.uniqueHrid, caster, currentTime)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
 
 class Trigger {
     constructor(dependencyHrid, conditionHrid, comparatorHrid, value = 0) {
@@ -36,38 +154,73 @@ class Trigger {
      * ability behind it simply never fires, so the result understates rather
      * than disappearing.
      *
+     * With `ability` given (Ability.shouldTrigger passes itself), an "is inactive" row whose condition names a buff
+     * this ability applies also counts as met when the unit it reads holds that buff weaker than the cast would give
+     * (see weakerThanCast). Without it (consumables, every other caller) the reading is presence only, as before.
+     *
      * @param {Object} source - The unit whose trigger this is
      * @param {Object|null} target - Its current target, if any
      * @param {Array|null} friendlies - Its side
      * @param {Array|null} enemies - The other side
      * @param {number} currentTime - Simulation time in nanoseconds
+     * @param {Object} [ability] - The ability this trigger gates, if any
      * @returns {boolean}
      */
-    isActive(source, target, friendlies, enemies, currentTime) {
+    isActive(source, target, friendlies, enemies, currentTime, ability) {
         const combatTriggerDependencyDetailMap = getGameData().combatTriggerDependencyDetailMap;
         const dependencyDetail = combatTriggerDependencyDetailMap[this.dependencyHrid];
         if (!dependencyDetail) {
             recordUnknown('combat trigger dependency', this.dependencyHrid);
             return false;
         }
+        // The cast's buffs this row compares against: cached on the ability, so nothing is built per check
+        const entries = this.castEntries(ability);
         if (dependencyDetail.isSingleTarget) {
-            return this.isActiveSingleTarget(source, target, currentTime);
+            return this.isActiveSingleTarget(source, target, currentTime, ability, entries);
         } else {
-            return this.isActiveMultiTarget(friendlies, enemies, currentTime);
+            return this.isActiveMultiTarget(friendlies, enemies, currentTime, source, ability, entries);
         }
     }
 
-    isActiveSingleTarget(source, target, currentTime) {
+    /**
+     * The buffs of `ability` an "is inactive" row compares a held buff against: the ones this condition names.
+     * Null (presence only) for any other comparator, no ability, or a condition naming no buff the ability applies.
+     * @param {Object} [ability] - The ability this trigger gates
+     * @returns {Array<Object>|null} Ability.castBuffsFor entries
+     */
+    castEntries(ability) {
+        if (this.comparatorHrid !== IS_INACTIVE || typeof ability?.castBuffsFor !== 'function') return null;
+        return ability.castBuffsFor(this.conditionHrid, buffConditionKey(this.conditionHrid));
+    }
+
+    /**
+     * One unit's reading, with a held buff weaker than the cast's read as absent (see castEntries).
+     * @param {Object} unit - The unit to read
+     * @param {number} currentTime - Simulation time in nanoseconds
+     * @param {Object} caster - The unit whose ability this is
+     * @param {Object|null} ability - The ability, when entries is given
+     * @param {Array<Object>|null} entries - castEntries' result
+     * @returns {number|boolean|Object|symbol|undefined}
+     */
+    readUnit(unit, currentTime, caster, ability, entries) {
+        const value = this.getDependencyValue(unit, currentTime);
+        if (entries && value && value !== UNKNOWN && weakerThanCast(unit, caster, ability, entries, currentTime)) {
+            return undefined;
+        }
+        return value;
+    }
+
+    isActiveSingleTarget(source, target, currentTime, ability = null, entries = null) {
         let dependencyValue;
         switch (this.dependencyHrid) {
             case '/combat_trigger_dependencies/self':
-                dependencyValue = this.getDependencyValue(source, currentTime);
+                dependencyValue = this.readUnit(source, currentTime, source, ability, entries);
                 break;
             case '/combat_trigger_dependencies/targeted_enemy':
                 if (!target) {
                     return false;
                 }
-                dependencyValue = this.getDependencyValue(target, currentTime);
+                dependencyValue = this.readUnit(target, currentTime, source, ability, entries);
                 break;
             default:
                 recordUnknown('combat trigger dependency', this.dependencyHrid);
@@ -81,7 +234,7 @@ class Trigger {
         return this.compareValue(dependencyValue);
     }
 
-    isActiveMultiTarget(friendlies, enemies, currentTime) {
+    isActiveMultiTarget(friendlies, enemies, currentTime, caster = null, ability = null, entries = null) {
         let dependency;
         switch (this.dependencyHrid) {
             case '/combat_trigger_dependencies/all_allies':
@@ -134,7 +287,7 @@ class Trigger {
                 // >= n becomes "at least n of them have it".
                 const values = dependency
                     .filter((unit) => unit.combatDetails.currentHitpoints > 0)
-                    .map((unit) => this.getDependencyValue(unit, currentTime));
+                    .map((unit) => this.readUnit(unit, currentTime, caster, ability, entries));
                 if (values.includes(UNKNOWN)) {
                     return false;
                 }
@@ -159,63 +312,13 @@ class Trigger {
      *   sentinel for a condition this engine does not model
      */
     getDependencyValue(source, currentTime) {
+        const buffKey = buffConditionKey(this.conditionHrid);
+        if (buffKey) {
+            if (!buffKey.prefix) return source.combatBuffs[buffKey.key];
+            const buffs = Object.keys(source.combatBuffs).filter((buff) => buff.startsWith(buffKey.key));
+            return source.combatBuffs[buffs?.[0]];
+        }
         switch (this.conditionHrid) {
-            case '/combat_trigger_conditions/berserk':
-            case '/combat_trigger_conditions/frenzy':
-            case '/combat_trigger_conditions/precision':
-            case '/combat_trigger_conditions/vampirism':
-            case '/combat_trigger_conditions/attack_coffee':
-            case '/combat_trigger_conditions/defense_coffee':
-            case '/combat_trigger_conditions/lucky_coffee':
-            case '/combat_trigger_conditions/magic_coffee':
-            case '/combat_trigger_conditions/melee_coffee':
-            case '/combat_trigger_conditions/ranged_coffee':
-            case '/combat_trigger_conditions/swiftness_coffee':
-            case '/combat_trigger_conditions/wisdom_coffee':
-            case '/combat_trigger_conditions/ice_spear':
-            case '/combat_trigger_conditions/puncture':
-            case '/combat_trigger_conditions/frost_surge':
-            case '/combat_trigger_conditions/elusiveness':
-            case '/combat_trigger_conditions/channeling_coffee':
-            case '/combat_trigger_conditions/dragon_scale_coffee': // 2026-12-04: /buff_uniques/dragon_scale_coffee
-            case '/combat_trigger_conditions/fierce_aura':
-            case '/combat_trigger_conditions/invincible_armor':
-            case '/combat_trigger_conditions/invincible_fire_resistance':
-            case '/combat_trigger_conditions/invincible_nature_resistance':
-            case '/combat_trigger_conditions/invincible_water_resistance':
-            case '/combat_trigger_conditions/provoke':
-            case '/combat_trigger_conditions/taunt':
-            case '/combat_trigger_conditions/crippling_slash':
-            case '/combat_trigger_conditions/mana_spring':
-            case '/combat_trigger_conditions/retribution':
-            case '/combat_trigger_conditions/fracturing_impact':
-            case '/combat_trigger_conditions/maim':
-            case '/combat_trigger_conditions/curse':
-            case '/combat_trigger_conditions/weaken': {
-                const buffHrid = '/buff_uniques' + this.conditionHrid.slice(this.conditionHrid.lastIndexOf('/'));
-                return source.combatBuffs[buffHrid];
-            }
-            case '/combat_trigger_conditions/critical_aura':
-            case '/combat_trigger_conditions/critical_coffee':
-            case '/combat_trigger_conditions/intelligence_coffee':
-            case '/combat_trigger_conditions/stamina_coffee':
-            case '/combat_trigger_conditions/elemental_affinity':
-            case '/combat_trigger_conditions/fury':
-            case '/combat_trigger_conditions/guardian_aura':
-            case '/combat_trigger_conditions/insanity':
-            case '/combat_trigger_conditions/spike_shell':
-            case '/combat_trigger_conditions/toxic_pollen':
-            case '/combat_trigger_conditions/invincible':
-            case '/combat_trigger_conditions/mystic_aura':
-            case '/combat_trigger_conditions/pestilent_shot':
-            case '/combat_trigger_conditions/smoke_burst':
-            case '/combat_trigger_conditions/speed_aura':
-            case '/combat_trigger_conditions/toughness':
-            case '/combat_trigger_conditions/enrage': {
-                const buffPrefix = '/buff_uniques' + this.conditionHrid.slice(this.conditionHrid.lastIndexOf('/'));
-                const buffs = Object.keys(source.combatBuffs).filter((buff) => buff.startsWith(buffPrefix));
-                return source.combatBuffs[buffs?.[0]];
-            }
             case '/combat_trigger_conditions/current_hp':
                 return source.combatDetails.currentHitpoints;
             case '/combat_trigger_conditions/current_mp':

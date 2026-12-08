@@ -34,6 +34,7 @@ import AbilityCastEndEvent from './events/ability-cast-end-event.js';
 import AwaitCooldownEvent from './events/await-cooldown-event.js';
 import Monster from './monster.js';
 import Ability from './ability.js';
+import { skillLevelMultiplier } from './buff.js';
 import { EXPOSED_BUFF_TYPE } from './combat-unit.js';
 import { dragonPlanetRules } from './patch-rules.js';
 
@@ -2392,22 +2393,20 @@ class CombatSimulator {
      * @returns {Object} The scaled clone, or the original buff when no scaling applies.
      */
     scaledBuff(source, ability, buff) {
-        if (!(ability.isSpecialAbility && buff.multiplierForSkillHrid && buff.multiplierPerSkillLevel > 0)) {
-            return buff;
-        }
         // combatDetails tracks only stamina/intelligence/attack/melee/defense/
         // ranged/magic levels; a buff may still name a combat skill outside that
         // set (e.g. /skills/power, whose level combatDetails folds into melee).
         // An unresolved level is undefined, and undefined * perSkillLevel is NaN,
-        // which the multiply below smears onto flatBoost and ratioBoost and
-        // silently poisons the buffed stat for the whole fight. No resolvable
-        // level means no scaling: return the buff unchanged, exactly as the
-        // pre-scaling self branch delivered it.
-        const skillLevel = source.combatDetails[buff.multiplierForSkillHrid.split('/')[2] + 'Level'];
-        if (!Number.isFinite(skillLevel)) {
+        // which the multiply below would smear onto flatBoost and ratioBoost and
+        // silently poison the buffed stat for the whole fight. No resolvable
+        // level means no scaling (a null multiplier): return the buff unchanged,
+        // exactly as the pre-scaling self branch delivered it. The multiplier is
+        // shared with the "is inactive" trigger's comparison (Trigger), which
+        // must compute exactly what this stores.
+        const multiplier = skillLevelMultiplier(source, ability.isSpecialAbility, buff);
+        if (multiplier === null) {
             return buff;
         }
-        const multiplier = 1.0 + skillLevel * buff.multiplierPerSkillLevel;
         const currentBuff = { ...buff };
         currentBuff.flatBoost *= multiplier;
         currentBuff.ratioBoost *= multiplier;

@@ -1,6 +1,7 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import { randomSetup } from './rng.js';
 import { dragonPlanetRules } from './patch-rules.js';
+import { compareBuffStrength } from './buff.js';
 
 /** The shortest attack interval, in nanoseconds (half a second) */
 const MIN_ATTACK_INTERVAL = 0.5e9;
@@ -606,7 +607,8 @@ class CombatUnit {
 
     /**
      * Pick the strongest source of a buff (largest magnitude — debuffs like
-     * curse carry negative boosts, so compare absolute values).
+     * curse carry negative boosts, so compare absolute values). The ordering is
+     * `compareBuffStrength`, shared with the "is inactive" trigger.
      * @param {Array<Object>} sources - Active buff instances for one uniqueHrid
      * @returns {Object} The strongest buff instance
      */
@@ -614,22 +616,37 @@ class CombatUnit {
         let strongest = sources[0];
         for (let i = 1; i < sources.length; i++) {
             const b = sources[i];
-            const ratioDiff = Math.abs(b.ratioBoost) - Math.abs(strongest.ratioBoost);
-            const flatDiff = Math.abs(b.flatBoost) - Math.abs(strongest.flatBoost);
+            const order = compareBuffStrength(b.ratioBoost, b.flatBoost, strongest.ratioBoost, strongest.flatBoost);
             // Equal strength from two appliers: the one running longest. Before buffs were kept per applier, a
             // same-strength application from anyone refreshed the one instance, so this is the instance (and the
             // start time) every reader saw then.
-            if (
-                ratioDiff > 0 ||
-                (ratioDiff === 0 && flatDiff > 0) ||
-                (ratioDiff === 0 &&
-                    flatDiff === 0 &&
-                    b.startTime + b.duration > strongest.startTime + strongest.duration)
-            ) {
+            if (order > 0 || (order === 0 && b.startTime + b.duration > strongest.startTime + strongest.duration)) {
                 strongest = b;
             }
         }
         return strongest;
+    }
+
+    /**
+     * Whether `applier` has a live instance of this buff on this unit (one it applied that has not run out).
+     *
+     * An "is inactive" trigger never reads a caster's own buff as weaker than its cast: the caster's skill level can
+     * move after it cast (a level buff starting or ending), and a fresh candidate a hair stronger than its own
+     * running buff must not recast it every cooldown. No allocation: this runs on trigger checks.
+     *
+     * @param {string} uniqueHrid - The buff's unique hrid
+     * @param {Object} applier - The unit that would have applied it
+     * @param {number} currentTime - Simulation time in nanoseconds
+     * @returns {boolean}
+     */
+    hasLiveBuffFrom(uniqueHrid, applier, currentTime) {
+        const sources = this.buffSources.get(uniqueHrid);
+        if (!sources) return false;
+        for (let i = 0; i < sources.length; i++) {
+            const b = sources[i];
+            if (b[BUFF_APPLIER] === applier && b.startTime + b.duration > currentTime) return true;
+        }
+        return false;
     }
 
     /**
