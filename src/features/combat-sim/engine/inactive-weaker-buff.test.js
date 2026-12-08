@@ -3,8 +3,8 @@
  * would give (the game developer's rule, issue #1272 point 15; not observed live).
  *
  * Every check goes through `Ability.shouldTrigger`, and the buffs on the units come from the simulator's own cast
- * path (`processAbilityBuffEffect`, `processAbilityDamageEffect`'s debuff) or from `addBuff` with an applier, so the
- * value compared is the one the engine stores. The last block runs a whole seeded simulation where the only buff
+ * path (`processAbilityBuffEffect`) or, for debuffs, from `addBuff` with an applier (the call the damage path makes),
+ * so the value compared is the one the engine stores. The last block runs a whole seeded simulation where the only buff
  * source is the player's own abilities and pins its totals: the rule must never read a caster's own buff as weaker
  * and recast it every cooldown.
  */
@@ -351,11 +351,15 @@ function checksum(text) {
 }
 
 describe('a solo run, where every buff is the player own', () => {
-    function soloRun(seed) {
+    /**
+     * @param {number} seed - RNG seed
+     * @param {boolean} [testServer] - The test server's rules: Dragon Planet, a 15 s respawn that keeps buffs
+     */
+    function soloRun(seed, testServer = false) {
         const data = gameData();
         setGameData({
             ...data,
-            dragonPlanetRules: false,
+            dragonPlanetRules: testServer,
             actionDetailMap: {
                 [ZONE_HRID]: {
                     buffs: null,
@@ -432,7 +436,12 @@ describe('a solo run, where every buff is the player own', () => {
         });
         hero.zoneBuffs = zone.buffs;
         hero.extraBuffs = [];
-        const result = new CombatSimulator([hero], zone).simulate(600 * ONE_SECOND);
+        const sim = new CombatSimulator([hero], zone);
+        if (testServer) {
+            sim.keepBuffsOnRespawn = true;
+            sim.playerRespawnInterval = 15 * ONE_SECOND;
+        }
+        const result = sim.simulate(600 * ONE_SECOND);
         return {
             casts: result.abilityCasts.player1,
             manaUsed: result.manaUsed.player1,
@@ -471,6 +480,36 @@ describe('a solo run, where every buff is the player own', () => {
                 magic: 0,
             },
             attacks: 55821688,
+        });
+    });
+
+    // The same, pinned from the engine before the rule, under the test server's rules: the caster's own aura is
+    // kept through two deaths and a 15 s respawn and must still read as its own (11 aura casts without that).
+    test('on the test server rules (buffs kept through a 15 s respawn) too', () => {
+        expect(soloRun(7, true)).toEqual({
+            casts: {
+                [QUICK_AURA]: 5,
+                [FOCUS]: 66,
+                [BERSERK]: 18,
+                [PUNCTURE]: 26,
+            },
+            manaUsed: {
+                [QUICK_AURA]: 50,
+                [FOCUS]: 0,
+                [BERSERK]: 1170,
+                [PUNCTURE]: 1300,
+            },
+            deaths: { [DUMMY]: 18, player1: 2 },
+            experience: {
+                stamina: 145.71497029393362,
+                intelligence: 145.71497029393362,
+                attack: 145.71497029393362,
+                melee: 457.96133520950565,
+                defense: 145.71497029393362,
+                ranged: 0,
+                magic: 0,
+            },
+            attacks: 1540716576,
         });
     });
 });
