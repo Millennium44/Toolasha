@@ -628,23 +628,24 @@ class CombatUnit {
     }
 
     /**
-     * Whether `applier` has a live instance of this buff on this unit (one it applied that has not run out).
+     * Whether `applier` has an instance of this buff on this unit that has not been pruned yet.
      *
      * An "is inactive" trigger never reads a caster's own buff as weaker than its cast: the caster's skill level can
      * move after it cast (a level buff starting or ending), and a fresh candidate a hair stronger than its own
-     * running buff must not recast it every cooldown. No allocation: this runs on trigger checks.
+     * running buff must not recast it every cooldown. Deliberately no time check: an instance whose expiry instant
+     * has come stays in combatBuffs until its CheckBuffExpirationEvent prunes it, and triggers checked before that
+     * event (same instant) must still see it as the caster's own, exactly as the presence reading does. No
+     * allocation: this runs on trigger checks.
      *
      * @param {string} uniqueHrid - The buff's unique hrid
      * @param {Object} applier - The unit that would have applied it
-     * @param {number} currentTime - Simulation time in nanoseconds
      * @returns {boolean}
      */
-    hasLiveBuffFrom(uniqueHrid, applier, currentTime) {
+    hasLiveBuffFrom(uniqueHrid, applier) {
         const sources = this.buffSources.get(uniqueHrid);
         if (!sources) return false;
         for (let i = 0; i < sources.length; i++) {
-            const b = sources[i];
-            if (b[BUFF_APPLIER] === applier && b.startTime + b.duration > currentTime) return true;
+            if (sources[i][BUFF_APPLIER] === applier) return true;
         }
         return false;
     }

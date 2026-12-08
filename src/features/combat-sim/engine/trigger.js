@@ -101,17 +101,17 @@ export function buffConditionKey(conditionHrid) {
  * compared with the cast's value through `compareBuffStrength`, the ordering `strongestBuff` uses (equal is not
  * weaker). The cast's value is what it would store: the level-scaled definition, times the caster's skill-level
  * multiplier for a buff effect of a special ability (`skillLevelMultiplier`, as CombatSimulator.scaledBuff does).
- * A unique the unit does not hold is left to the presence reading. A unit on which the caster has its own live
- * instance is never weaker: its level can have moved since it cast, and that must not recast it every cooldown.
+ * A unique the unit does not hold is left to the presence reading. A unit on which the caster still has its own
+ * instance (not yet pruned, even at its expiry instant) is never weaker: its level can have moved since it cast, and
+ * that must not recast it every cooldown or one event early.
  *
  * @param {Object} unit - The unit the trigger's dependency reads
  * @param {Object} caster - The unit whose ability this is
  * @param {Object} ability - The ability (for isSpecialAbility)
  * @param {Array<Object>} entries - Ability.castBuffsFor entries for this condition
- * @param {number} currentTime - Simulation time in nanoseconds
  * @returns {boolean}
  */
-function weakerThanCast(unit, caster, ability, entries, currentTime) {
+function weakerThanCast(unit, caster, ability, entries) {
     if (!unit?.combatBuffs || typeof unit.hasLiveBuffFrom !== 'function') return false;
     for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
@@ -122,7 +122,7 @@ function weakerThanCast(unit, caster, ability, entries, currentTime) {
         const flat = multiplier === null ? entry.buff.flatBoost : entry.buff.flatBoost * multiplier;
         if (
             compareBuffStrength(held.ratioBoost, held.flatBoost, ratio, flat) < 0 &&
-            !unit.hasLiveBuffFrom(entry.uniqueHrid, caster, currentTime)
+            !unit.hasLiveBuffFrom(entry.uniqueHrid, caster)
         ) {
             return true;
         }
@@ -204,7 +204,7 @@ class Trigger {
      */
     readUnit(unit, currentTime, caster, ability, entries) {
         const value = this.getDependencyValue(unit, currentTime);
-        if (entries && value && value !== UNKNOWN && weakerThanCast(unit, caster, ability, entries, currentTime)) {
+        if (entries && value && value !== UNKNOWN && weakerThanCast(unit, caster, ability, entries)) {
             return undefined;
         }
         return value;

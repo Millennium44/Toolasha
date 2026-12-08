@@ -194,6 +194,23 @@ describe('Fierce Aura (all allies, scaled by the caster melee level)', () => {
         expect(mine.shouldTrigger(ONE_SECOND, me, null, [me], [])).toBe(false);
     });
 
+    test('at its expiry instant, before the expiry event prunes it, my own aura still holds it back', () => {
+        const me = player('me', 100);
+        const sim = simWith([me]);
+        const mine = ready(FIERCE_AURA, 1);
+        castBuffs(sim, me, mine);
+        const expiry = me.combatBuffs[FIERCE_UNIQUE].startTime + me.combatBuffs[FIERCE_UNIQUE].duration;
+        me.meleeLevel = 140;
+        me.updateCombatDetails();
+
+        // An earlier event at the same instant checks triggers while the aura is still in combatBuffs
+        expect(me.combatBuffs[FIERCE_UNIQUE]).toBeTruthy();
+        expect(mine.shouldTrigger(expiry, me, null, [me], [])).toBe(false);
+        // Once the expiry event has pruned it, it is inactive as before
+        me.removeExpiredBuffs(expiry);
+        expect(mine.shouldTrigger(expiry, me, null, [me], [])).toBe(true);
+    });
+
     test('a weaker aura counts only while it is the strongest one there', () => {
         const me = player('me', 100);
         const weak = player('weak', 40);
