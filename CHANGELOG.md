@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 An order that filled, was cancelled or expired while Toolasha wasn't watching now takes its real status and fill count at your next login, instead of showing "Unknown" once collected. Orders already collected before this fix stay as they were.
 
+### Combat Sim recasts over a weaker ally's buff
+
+An "is inactive" trigger on a buff now counts as met when the copy already on the target is weaker than your cast would give, per the game developer's rule; a caster never recasts over its own running buff.
+
 ### Sim Accuracy keeps buffs through a test-server respawn
 
 On the test server's 15 s respawn, the simulated player now keeps the buffs it died with until they run out, as the game's developer described. HP and MP still come back full, and cooldowns carry over, both measured live.
