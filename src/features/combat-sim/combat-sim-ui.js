@@ -17669,6 +17669,8 @@ class CombatSimUI {
                     return false;
                 }
                 this._adoptStoredBaskets(outcome.value, { marks, opsFrom: topSeq, written: dirty });
+                // A read that was out when this landed may predate it: it does not put the baskets back
+                this._basketsWrites = (this._basketsWrites || 0) + 1;
                 return false;
             })();
         }
@@ -17817,6 +17819,7 @@ class CombatSimUI {
         const epoch = this._budgetConstraintsEpoch || 0;
         const characterId = dataManager.getCurrentCharacterId?.();
         const writesBefore = this._aWrites || 0;
+        const basketWritesBefore = this._basketsWrites || 0;
         try {
             const [saved, baskets] = await Promise.all([
                 reads.scoped(BUDGET_CONSTRAINTS_KEY, 'settings', null),
@@ -17841,7 +17844,11 @@ class CombatSimUI {
             }
             // A change the player made before the read landed is written now, merged with what is stored
             let writeNow = this._aDirtyParts().length > 0;
-            if (baskets?.ok) {
+            if (baskets?.ok && (this._basketsWrites || 0) !== basketWritesBefore) {
+                // A write of ours landed while the read was out: memory already holds that merged record, newer
+                // than what was read, and its markers moved past this read's. Adopting the older record would drop
+                // the written pins, names or snapshots with nothing left to write them again
+            } else if (baskets?.ok) {
                 const value = baskets.value;
                 const record = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
                 // A later version's record is shown as far as it can be read, and never written over

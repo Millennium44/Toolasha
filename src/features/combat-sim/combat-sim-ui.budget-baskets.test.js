@@ -1571,6 +1571,34 @@ describe('budget baskets A and B (#545)', () => {
         expect(container().querySelector('[data-budget-baskets-unread]')).toBeNull();
     });
 
+    test('a restore that was out while a basket B save landed does not put the older record back', async () => {
+        const old = { v: 1, active: 'A', names: {}, B: { pins: [], excludes: [] }, saved: {}, at: {} };
+        let release;
+        const held = new Promise((resolve) => {
+            release = resolve;
+        });
+        // A sync pull's re-read, say, held open while the player works
+        const pending = ui._restoreBudgetConstraints({
+            scoped: async () => mocks.store.get(KEY_A()) ?? null,
+            checked: () => held,
+        });
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        click('pin', 'Cape');
+        await settle();
+        expect(mocks.store.get(KEY_B()).B.pins).toEqual([[idOf('Cape'), 'Cape']]);
+
+        release({ ok: true, value: old });
+        await pending;
+        await settle();
+
+        expect([...ui._budgetConstraints('B').pins.keys()]).toEqual([idOf('Cape')]);
+        expect(ui._activeBasket()).toBe('B');
+        expect(mocks.store.get(KEY_B()).B.pins).toEqual([[idOf('Cape'), 'Cape']]);
+        ui._renderUpgradeResults(analysis());
+        expect(planOf('B')).toContain('Cape');
+    });
+
     test('a basket with a partly priced shrine pick says so in the comparison, even when it is not open', () => {
         const shrine = row('Force Shrine Lv3 → Lv4', { slot: 'guild_shrine_force', cost: 300, profitGain: 60 });
         shrine.costDetail = { partialCost: 'guild tokens not priced', buys: [], credits: [], net: 300 };
