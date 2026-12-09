@@ -890,10 +890,13 @@ class CombatSimulator {
         if (this.keepBuffsOnRespawn) {
             respawningPlayer.removeExpiredBuffs(this.simulationTime);
             this._rescheduleBuffExpirations(respawningPlayer);
+            // Statuses only: `clearCCs` would also reset `damageTaken` to the talisman share and
+            // drop a kept damage-taken debuff's share until some other buff change recomputed it
+            respawningPlayer.clearCCStatuses();
         } else {
             respawningPlayer.clearBuffs();
+            respawningPlayer.clearCCs();
         }
-        respawningPlayer.clearCCs();
         respawningPlayer.combatDetails.currentHitpoints = respawningPlayer.combatDetails.maxHitpoints;
         respawningPlayer.combatDetails.currentManapoints = respawningPlayer.combatDetails.maxManapoints;
         if (this.allPlayersDead) {

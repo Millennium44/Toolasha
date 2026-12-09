@@ -795,6 +795,18 @@ describe('the Route step', () => {
             expect(s.reason).toContain('armed shroud');
         });
 
+        it('an armed shroud: the route names its own next room, which the restricted shroud step picks (#1278)', () => {
+            // Route 1 → 2 → 5 → 8 with room 1 queued; plan order puts shroud room 8 ahead of the route's room 2
+            const panel = routePanel({ mode: 'shroud', path: [{ x: 1, y: 0 }] });
+            const plan = routePlan({ targets: [{ idx: 8 }, { idx: 2 }] });
+            const r = step(panel, plan);
+            expect(r).toMatchObject({ action: 'none', code: 'armed', idx: 2, x: 2, y: 0 });
+            const shroud = (onlyIdx) => describeStep({ kind: 'shroud', plan, panel, characterId: 7, onlyIdx });
+            // Unrestricted, the armed pick would take the earlier planned room 8, off the route's next step
+            expect(shroud()).toMatchObject({ action: 'room', idx: 8 });
+            expect(shroud(r.idx)).toMatchObject({ action: 'room', idx: 2, x: 2, y: 0 });
+        });
+
         it('every room queued, every room cleared, an empty route, an unreadable path, no handler', () => {
             const queued = routePanel({
                 path: [

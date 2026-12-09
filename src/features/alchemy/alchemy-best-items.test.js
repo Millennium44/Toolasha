@@ -3262,6 +3262,24 @@ describe('the Retransmute/hr sort', () => {
             expect(reload).not.toHaveBeenCalled();
         });
 
+        test('a quote arriving for an output a row left out for want of a price re-ranks a plain table', () => {
+            const base = bestItems.cachedRankings.transmute[0];
+            bestItems.cachedRankings.transmute[0] = {
+                ...base,
+                profitData: {
+                    ...base.profitData,
+                    unpricedOutputs: ['/items/unquoted_drop'],
+                    shopValuedOutputs: [{ itemHrid: '/items/token', sourceItemHrid: '/items/shop_source' }],
+                },
+            };
+            moved('/items/unquoted_drop:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(1);
+            moved('/items/shop_source:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(2);
+        });
+
         test('a change without a key list is wide and re-ranks', () => {
             bestItems._onMarketUpdate({ full: true });
             vi.advanceTimersByTime(1000);

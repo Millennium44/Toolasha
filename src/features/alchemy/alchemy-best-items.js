@@ -381,6 +381,13 @@ class AlchemyBestItems {
                 for (const entry of list || []) priced.add(entry.itemHrid);
             }
             if (data.catalystCost?.itemHrid) priced.add(data.catalystCost.itemHrid);
+            // An output left out of the revenue for want of a price is in none of the lists above, and a quote
+            // arriving for it is exactly the update that changes the row; a shop-valued output reads the
+            // item its conversion is priced on
+            for (const hrid of data.unpricedOutputs || []) priced.add(hrid);
+            for (const shop of data.shopValuedOutputs || []) {
+                if (shop?.sourceItemHrid) priced.add(shop.sourceItemHrid);
+            }
         }
         for (const key of change.keys) {
             if (priced.has(String(key).split(':')[0])) return true;
