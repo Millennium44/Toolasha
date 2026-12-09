@@ -4907,7 +4907,7 @@ export const settingsGroups = {
                 help:
                     'Scales your side and the enemy side of the battle panel independently and chooses how they sit, so a ' +
                     'ten-monster wave and a solo fight stop getting the same slab of screen. Settings below are stored ' +
-                    'per character. Technique from Scaley Way Idle by Frotty. Turning this on or off takes a refresh.',
+                    'per character. Technique from Scaley Way Idle by Frotty.',
             },
             combatScalePlayers: {
                 id: 'combatScalePlayers',

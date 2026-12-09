@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Settings say what they do
+
+About twenty settings had help or labels that no longer matched the code: the "threshold" number format abbreviates from 10,000 (not 1,250K), Hide in enhance selector hides the whole tooltip, Equipment Savings is now named Equipment Watch everywhere, and View Card says it needs gear score or abilities on. About thirty-five options that only work under another setting are now grayed out while that setting is off.
+
+### Hide negative profit covers gathering with per-hour lines off
+
+Hide negative-profit actions now also hides losing gathering tiles when both gathering per-hour lines are switched off, and switching it off brings them back.
+
+### Ctrl+K finds the Scroll Planner and damage meters
+
+The Scroll Planner opens from Ctrl+K, and the damage meters list as "Damage per second" and "Damage taken and healing" instead of DPs and IHurt.
+
+### Presets keep off-by-default extras off
+
+Market no longer switches on the Sell-tax toggle or labyrinth and guild tokens in net worth, and Combat no longer switches on the slower labyrinth live sim; the Combat description now names the price trackers it includes. Presets also stop turning off the test-server talisman features.
+
 ### Combat Sim Budget plans hold two baskets side by side
 
 The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
