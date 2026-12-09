@@ -65,6 +65,7 @@ const ESSENTIALS = [
     'profileGuildBackButton',
     'chatHistoryExtender',
     'altClickNavigation',
+    'inventoryDoubleClickMarket',
     'collectionNavigation',
     // Action bar
     'actionBar_enabled',
@@ -421,6 +422,7 @@ export const LEFT_OUT = {
     enhancementTracker_autoCombine: 'child of the default-off Enhancement Tracker',
     tasks_rerollWalkTrashAtLimit: 'child of the default-off reroll walk',
     combatDpsHitTape: 'child of the default-off per-player damage panel',
+    combatUnitBuffBars_showAuras: 'child of the default-off buff bars',
     itemTooltip_craftCostSubMaterials: 'child of the default-off detailed profit table',
     market_bulkSellVendorCheck: 'child of the default-off Bulk Sell Assistant',
     market_bulkSellHoldFavorites: 'child of the default-off Bulk Sell Assistant',

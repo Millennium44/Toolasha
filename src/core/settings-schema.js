@@ -137,6 +137,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'Hold Alt/Option and click any item to navigate to its crafting/gathering page, or item dictionary if not craftable',
             },
+            inventoryDoubleClickMarket: {
+                id: 'inventoryDoubleClickMarket',
+                label: 'Double-click an inventory item to open it in the marketplace',
+                type: 'checkbox',
+                default: true,
+                help: 'Double-click a tradable item in your inventory to open its Marketplace page at that enhancement level. Ignored with Alt, Ctrl, Shift or Cmd held, and inside windows.',
+            },
             tokenShopShortcuts: {
                 id: 'tokenShopShortcuts',
                 label: 'Add shop buttons to token item menus',
@@ -2717,9 +2724,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Profit figures on skill pages and the action bar assume you keep what you make, so no sell tax ' +
-                    'is deducted. Use for self-used goods. Figures run higher than selling earns; a warning marker ' +
-                    'shows. Item tooltips follow it; task cards, market sort, alchemy and the planner still value ' +
+                    'Profit on skill pages, the action bar and item tooltips assumes you keep what you make: no ' +
+                    'sell tax is deducted. Use for self-used goods. Figures run higher than a sale earns; a warning ' +
+                    'marker shows. Task cards, Best Items, the planner and market and alchemy sorts still value ' +
                     'output as a sale.',
             },
             offlineProgressEconomics: {
@@ -3810,6 +3817,14 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: "A strip of the game's ability icons under each tile (yours, party members and monsters) counting down what is on them, read from the server buff maps, so a resisted debuff never appears. Drinks and community buffs show an abbreviation. Off by default.",
+            },
+            combatUnitBuffBars_showAuras: {
+                id: 'combatUnitBuffBars_showAuras',
+                label: 'Buff bars: Show aura buffs',
+                type: 'checkbox',
+                default: true,
+                help: 'Turn off to leave aura chips (Mystic Aura, Fierce Aura and the like) out of the buff bars. Auras last two minutes and sit on every unit they cover, so hiding them leaves the shorter buffs and debuffs easier to read.',
+                requires: 'combatUnitBuffBars',
             },
             combatConsumableRunway: {
                 id: 'combatConsumableRunway',
@@ -5379,6 +5394,13 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Keys on the action queue going from having actions to having none, as reported by the game over the websocket. Covers only the character you are logged in as, and only while the game page is open.',
+            },
+            notifiQueueThresholds: {
+                id: 'notifiQueueThresholds',
+                label: 'Also notify when the queue drops to these counts',
+                type: 'text',
+                default: '',
+                help: 'Comma-separated counts, e.g. 5,10. Notifies once when the queue falls from above a count to at or below it; refilling re-arms it. The running action counts. Ignores 0 (use the empty queue setting) and anything that is not a whole number. Blank is off.',
             },
             notifications_consumableLow: {
                 id: 'notifications_consumableLow',

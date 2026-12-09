@@ -49,6 +49,7 @@ describe('categories', () => {
         ['combat-consumable-low', 'consumables'],
         ['consumable-low:/action_types/cheesesmithing', 'consumables'],
         ['empty-queue', 'queue'],
+        ['queue-threshold', 'queue'],
         ['combat-death', 'combat'],
         ['party-status:123:4', 'other'],
         ['task-slots:full', 'tasks'],
