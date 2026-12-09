@@ -10061,8 +10061,102 @@ describe('labyrinth toolbar layout', () => {
                     steps.shroud = at();
                     expect(next()).toMatchObject({ kind: 'shroud', label: 'Next ▸ shroud 3,4' });
                     setArmed('shroud');
+                    // While a supply is armed the route names its next room with code 'armed'
+                    steps.route = { action: 'none', code: 'armed', label: 'Route ▸ blocked', reason: 'a', idx: 5 };
                     steps.shroud = at({ action: 'room' });
-                    expect(next()).toMatchObject({ kind: 'shroud', action: 'room', label: 'Next ▸ pick 3,4' });
+                    expect(next()).toMatchObject({
+                        kind: 'shroud',
+                        action: 'room',
+                        label: 'Next ▸ pick 3,4',
+                        pressOptions: { onlyIdx: 5 },
+                    });
+                });
+
+                describe('a shroud already armed is picked only for the route room (#1278)', () => {
+                    const armedRoute = (idx, x, y) => ({
+                        action: 'none',
+                        code: 'armed',
+                        label: 'Route ▸ blocked',
+                        reason: 'Use or cancel the armed shroud first',
+                        idx,
+                        x,
+                        y,
+                    });
+                    /** Unrestricted, the stepper offers the earlier planned room 2,2 (idx 9); restricted, `restricted` */
+                    const stepperWith = (routeStep, restricted) => {
+                        const asked = [];
+                        labyrinthClearRate._stepper.describe = (kind, options) => {
+                            if (kind === 'route') return routeStep;
+                            if (kind === 'beacon') return none;
+                            asked.push(options);
+                            if (options?.onlyIdx === undefined) return at({ action: 'room', idx: 9, x: 1, y: 1 });
+                            return restricted;
+                        };
+                        return asked;
+                    };
+
+                    test('an earlier planned room is never picked ahead of the route room', () => {
+                        setArmed('shroud');
+                        const asked = stepperWith(armedRoute(59, 3, 7), at({ action: 'room', idx: 59, x: 3, y: 7 }));
+                        expect(next()).toMatchObject({
+                            kind: 'shroud',
+                            action: 'room',
+                            idx: 59,
+                            label: 'Next ▸ pick 4,8',
+                            pressOptions: { onlyIdx: 59 },
+                        });
+                        expect(asked).toEqual([{ onlyIdx: 59 }]);
+                    });
+
+                    test('the route room cannot take it (hidden, or not a shroud room): use or cancel it', () => {
+                        setArmed('shroud');
+                        const noShroud = { ...none, code: 'invalid', reason: 'not revealed' };
+                        stepperWith(armedRoute(59, 3, 7), noShroud);
+                        expect(next()).toMatchObject({
+                            kind: null,
+                            action: 'none',
+                            code: 'armed',
+                            label: 'Next ▸ blocked',
+                            reason: 'Use or cancel the armed shroud first',
+                        });
+                    });
+
+                    test.each([
+                        ['done', 'Route done'],
+                        ['queued', 'Route queued'],
+                        ['no-plan', 'Next ▸'],
+                    ])('route %s (no route room): no pick, the route keeps its own label', (code, label) => {
+                        setArmed('shroud');
+                        const asked = stepperWith({ action: 'none', code, label, reason: 'r' }, none);
+                        const d = next();
+                        expect(d).toMatchObject({ action: 'none', kind: null });
+                        expect(d.label).toBe(label);
+                        expect(asked).toEqual([]);
+                    });
+
+                    test("a press of Next's armed pick re-checks the same restricted step", () => {
+                        const press = vi.fn(async () => {});
+                        labyrinthClearRate._stepper.press = press;
+                        setArmed('shroud');
+                        stepperWith(armedRoute(59, 3, 7), at({ action: 'room', idx: 59, x: 3, y: 7 }));
+                        btn('next').click();
+                        expect(press).toHaveBeenCalledTimes(1);
+                        expect(press).toHaveBeenLastCalledWith('shroud', { onlyIdx: 59 });
+                    });
+
+                    test('an armed shroud with no step picking it is still watched for the game disarming it', () => {
+                        setArmed('shroud');
+                        // Armed with the Shroud button for a room no step picks
+                        steps.route = armedRoute(59, 3, 7);
+                        const watch = vi.spyOn(labyrinthClearRate, 'watchArmedStep');
+                        labyrinthClearRate.refreshStepButtons();
+                        expect(watch).toHaveBeenLastCalledWith('shroud');
+                        setArmed(null);
+                        steps.route = none;
+                        labyrinthClearRate.refreshStepButtons();
+                        expect(watch).toHaveBeenLastCalledWith(null);
+                        watch.mockRestore();
+                    });
                 });
 
                 test('a hidden shroud room: arm a beacon for it, then pick the room once armed', () => {
