@@ -5388,6 +5388,13 @@ export const settingsGroups = {
                 default: false,
                 help: 'Keys on the action queue going from having actions to having none, as reported by the game over the websocket. Covers only the character you are logged in as, and only while the game page is open.',
             },
+            notifiQueueThresholds: {
+                id: 'notifiQueueThresholds',
+                label: 'Also notify when the queue drops to these counts',
+                type: 'text',
+                default: '',
+                help: 'Comma-separated counts, e.g. 5,10. Notifies once when the queue falls from above a count to at or below it; refilling re-arms it. The running action counts. Ignores 0 (use the empty queue setting) and anything that is not a whole number. Blank is off.',
+            },
             notifications_consumableLow: {
                 id: 'notifications_consumableLow',
                 label: 'Notify when drinks are running low',
