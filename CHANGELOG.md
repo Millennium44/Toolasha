@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A sync pull no longer forgets that you turned the split gist layout off on this device, so it keeps writing chunks instead of following the gist. If a pull already dropped that choice, untick the setting once more.
 
+### Combat Sim Budget plans hold two baskets side by side
+
+The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is greyed out rather than shown as current.
+
 ### Alchemy Best Items re-prices on market updates
 
 The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. An open breakdown stays open across the refresh.
