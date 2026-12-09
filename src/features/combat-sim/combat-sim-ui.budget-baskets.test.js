@@ -1209,6 +1209,73 @@ describe('budget baskets A and B (#545)', () => {
         expect(budgetText()).toContain('300 of 500');
     });
 
+    test('an upkeep with an unpriced running cost is marked, never shown as complete', async () => {
+        // On EXP/hr a row whose extra coffee nothing prices is still planned (only Profit and Score leave it out),
+        // and its upkeep counts that coffee as free
+        ui._upgradePlanMetric = 'xp';
+        const unpricedCoffee = () => {
+            const r = coffee();
+            r.metrics.xpPerHour = 1200;
+            r.costUnpriced = ['Mystery Coffee'];
+            return r;
+        };
+        ui._renderUpgradeResults(analysis({ extra: [unpricedCoffee()] }));
+        expect(picks()).toContain('Super Stamina Coffee');
+        const pickChip = container().querySelector('[data-budget-upkeep][data-budget-upkeep-partial]');
+        expect(pickChip?.textContent).toContain('≥ +85.0K/hr');
+        expect(pickChip.getAttribute('title')).toContain('Mystery Coffee');
+        const total = container().querySelector('[data-budget-upkeep-total]');
+        expect(total.hasAttribute('data-budget-upkeep-partial')).toBe(true);
+        expect(total.textContent).toContain('≥ +85.0K/hr');
+        // The comparison marks it for both baskets, the open one and the one that is not
+        expect(compareRow('A').querySelector('[data-budget-compare-upkeep-partial="A"]')?.textContent).toBe(
+            '≥ +85.0K/hr'
+        );
+        openTab('B');
+        expect(compareRow('A').querySelector('[data-budget-compare-upkeep-partial="A"]')).toBeTruthy();
+        expect(compareRow('B').querySelector('[data-budget-compare-upkeep-partial="B"]')).toBeTruthy();
+
+        // A confirmed basket whose run left the coffee unpriced: its upkeep note is marked too
+        openTab('A');
+        mocks.confirmResult = done(1080, {
+            metrics: { ...done().metrics, xpPerHour: 1200, costPerHour: BASE.costPerHour + 85_000 },
+            costUnpriced: ['Mystery Coffee'],
+        });
+        confirmOpen();
+        await settle();
+        const together = compareRow('A').querySelector('[data-budget-upkeep-partial]');
+        expect(together?.textContent).toContain('≥ +85.0K/hr');
+    });
+
+    test('an unpriced coffee with no priced upkeep change is marked, not shown as 0 or left out', () => {
+        // The usual shape: the coffee is the only new running cost, nothing prices it, so the priced change is 0
+        ui._upgradePlanMetric = 'xp';
+        const r = coffee();
+        r.metrics.xpPerHour = 1200;
+        r.metrics.costPerHour = BASE.costPerHour;
+        r.costUnpriced = ['Mystery Coffee'];
+        ui._renderUpgradeResults(analysis({ extra: [r] }));
+        expect(picks()).toContain('Super Stamina Coffee');
+        expect(container().querySelector('[data-budget-upkeep][data-budget-upkeep-partial]')?.textContent).toContain(
+            '≥ +0/hr'
+        );
+        expect(container().querySelector('[data-budget-upkeep-total]')?.textContent).toContain('≥ +0/hr');
+        expect(compareRow('A').querySelector('[data-budget-compare-upkeep-partial="A"]')?.textContent).toBe('≥ +0/hr');
+    });
+
+    test('an unpriced drink given up makes the upkeep approximate, not a floor', () => {
+        ui._upgradePlanMetric = 'xp';
+        const r = coffee();
+        r.metrics.xpPerHour = 1200;
+        r.metrics.costPerHour = BASE.costPerHour + 85_000;
+        r.costUnpriced = ['Old Tea'];
+        r.costUnpricedBaseline = ['Old Tea'];
+        ui._renderUpgradeResults(analysis({ extra: [r] }));
+        const cell = compareRow('A').querySelector('[data-budget-compare-upkeep-partial="A"]');
+        expect(cell?.textContent).toBe('~+85.0K/hr');
+        expect(cell.getAttribute('title')).toContain('Old Tea given up');
+    });
+
     test('a blocked basket shows its reason in the comparison and keeps its pins', () => {
         ui._renderUpgradeResults(
             analysis({
