@@ -1007,10 +1007,10 @@ export const settingsGroups = {
             },
             equipmentSavings_menuButton: {
                 id: 'equipmentSavings_menuButton',
-                label: 'Equipment Savings: Add a Save for button to the item menu',
+                label: 'Equipment Watch: Add a Save for button to the item menu',
                 type: 'checkbox',
                 default: false,
-                help: 'Puts a Save for / Stop saving button beside Sell when you click a piece of equipment, which is how a target gets onto the Equipment Savings list. Off by default because it changes a menu you use for other things',
+                help: 'Puts a Save for / Stop saving button beside Sell when you click a piece of equipment, which is how a target gets onto the Equipment Watch list. Off by default because it changes a menu you use for other things',
             },
             upgradeAdvisor_compareRoutes: {
                 id: 'upgradeAdvisor_compareRoutes',
@@ -1300,8 +1300,8 @@ export const settingsGroups = {
             expectedValue_respectPricingMode: {
                 id: 'expectedValue_respectPricingMode',
                 needsPrices: true,
-                label: 'Use pricing mode for dungeon token valuation',
-                help: 'Only affects how dungeon tokens (Chimerical, Sinister, Enchanted, Pirate) are valued. Ordinary drops are always priced at sell, regardless of this setting.',
+                label: 'Use pricing mode for token valuation',
+                help: 'Only affects how dungeon tokens (Chimerical, Sinister, Enchanted, Pirate), labyrinth tokens and seals, and shop token values are priced. Ordinary drops are always priced at sell, regardless of this setting.',
                 type: 'checkbox',
                 default: true,
             },
@@ -1343,7 +1343,7 @@ export const settingsGroups = {
                 label: 'Keep item tooltips off the hovered item',
                 type: 'checkbox',
                 default: true,
-                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it. Tooltips that fit stay where the game puts them. Off on phones.',
+                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it. Tooltips that fit stay where the game puts them. On phones the tooltip goes above or below instead.',
             },
             itemTooltip_wheelScroll: {
                 id: 'itemTooltip_wheelScroll',
@@ -1412,7 +1412,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 100,
                 requires: 'dungeonShopPlanner',
-                help: 'Once the best items hit their volume caps, leftover tokens used to fall through to a much worse item. This holds them for the next run instead of spending them on an item below this share of the best gold/token available. 0 turns the hold off.',
+                help: 'Once the best items hit their volume caps, leftover tokens would fall through to a much worse item. This holds them for the next run instead of spending them on an item below this share of the best gold/token available. 0 turns the hold off.',
             },
             dungeonShopPlanner_skipEssence: {
                 id: 'dungeonShopPlanner_skipEssence',
@@ -1514,10 +1514,10 @@ export const settingsGroups = {
             },
             itemTooltip_hideInEnhanceSelector: {
                 id: 'itemTooltip_hideInEnhanceSelector',
-                label: 'Hide tooltip extras in enhance item selector',
+                label: 'Hide item tooltips in enhance item selector',
                 type: 'checkbox',
                 default: false,
-                help: 'Suppresses injected tooltip content (prices, profit, milestones) when browsing items in the enhancement selector',
+                help: "Hides the whole item tooltip, the game's own text included, when browsing items in the enhancement selector",
             },
             itemDictionary_transmuteRates: {
                 id: 'itemDictionary_transmuteRates',
@@ -1904,7 +1904,7 @@ export const settingsGroups = {
                 label: 'Risk of Ruin: Show the corner launcher button',
                 type: 'checkbox',
                 default: false,
-                help: 'The "Risk of Ruin" button pinned to the bottom-right corner. Turn it off (or press its ✕) to get the corner back — the ⧉ Risk of Ruin tab beside Inventory still opens the calculator.',
+                help: 'Shows a "Risk of Ruin" button pinned to the bottom-right corner (off by default). Press its ✕ to hide it again. The ⧉ Risk of Ruin tab beside Inventory opens the calculator either way.',
                 requires: 'riskOfRuin',
             },
             riskOfRuin_trials: {
@@ -2404,7 +2404,7 @@ export const settingsGroups = {
                     { value: 'mooket2', label: 'mooket II \u2014 Q7 (q7.nainai.eu.org)' },
                     { value: 'mooket1', label: 'mooket I \u2014 IOMisaka (mooket.qi-e.top)' },
                 ],
-                help: 'Which pooled server the price history, pinned-item prices and My Listings "Mooket Refresh" read from, and the one your opened order books are sent to. mooket II (default) has ask, bid, average traded price and volume. mooket I has only ask and bid: the chart\'s third line is a computed "Mid", with no volume bars, and the goal planner\'s volume limits switch off. Both are third parties, governed by the switch above.',
+                help: 'Which pooled server the price history, pinned-item prices and My Listings "Mooket Refresh" read from, and the one your opened order books are sent to. mooket II (default) has ask, bid, average traded price and volume. mooket I has only ask and bid: the chart\'s third line is a computed "Mid", with no volume bars, and the goal planner\'s volume limits switch off. Both are third parties, governed by "Market: Price history panel".',
             },
             market_historyVolumeFromMooket2: {
                 id: 'market_historyVolumeFromMooket2',
@@ -2851,7 +2851,7 @@ export const settingsGroups = {
                 label: 'Use enhancement cost for highly enhanced items',
                 type: 'checkbox',
                 default: true,
-                help: 'Market prices are unreliable for highly enhanced items (+13 and above). Use calculated enhancement cost instead. Has no effect on items the game publishes a value for when the value source is set to the game market value.',
+                help: 'Market prices are unreliable for highly enhanced items (at or above the minimum level below). Use calculated enhancement cost instead. Has no effect on items the game publishes a value for when the value source is set to the game market value.',
             },
             networth_highEnhancementMinLevel: {
                 id: 'networth_highEnhancementMinLevel',
@@ -2896,7 +2896,6 @@ export const settingsGroups = {
                     'Values labyrinth tokens at the best gold per token the Labyrinth Shop converts them into (the figure ' +
                     'their tooltip shows), and seal scrolls at the tokens each costs there. Applies to net worth and ' +
                     'inventory values and totals. Off leaves them out.',
-                requires: 'networth',
             },
             networth_includeGuildTokens: {
                 id: 'networth_includeGuildTokens',
@@ -3287,7 +3286,7 @@ export const settingsGroups = {
                 label: 'Profile panel: Show View Card button',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a button to send the displayed character build to tib-san.gitlab.io and open its character sheet viewer.',
+                help: 'Adds a button to send the displayed character build to tib-san.gitlab.io and open its character sheet viewer. The View Card button shows only while "Profile panel: Show gear score" or "Profile panel: Show abilities & triggers" is on.',
             },
             characterCard_extraAuras: {
                 id: 'characterCard_extraAuras',
@@ -4039,7 +4038,7 @@ export const settingsGroups = {
                         ...loadouts.map((s) => ({ value: s.name, label: s.name })),
                     ];
                 },
-                help: 'Loadout to use by default for combat estimates instead of currently equipped gear',
+                help: 'Loadout the task-card combat estimates use instead of currently equipped gear. Only task cards read it.',
             },
             combatSim_autoEstimate: {
                 id: 'combatSim_autoEstimate',
@@ -4122,7 +4121,7 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Shared random seed for upgrade comparisons',
                 type: 'checkbox',
                 default: true,
-                help: 'Runs the baseline and every candidate on the same random draws, so a small difference reflects the upgrade instead of luck. Turn off to give every sim independent randomness (the old behavior).',
+                help: 'Runs the baseline and every candidate on the same random draws, so a small difference reflects the upgrade instead of luck. Turn off to give every sim independent randomness (independent runs).',
             },
             combatSim_autoVerifyCloseCalls: {
                 id: 'combatSim_autoVerifyCloseCalls',
@@ -4326,7 +4325,7 @@ export const settingsGroups = {
                 label: 'Show dungeon icons on combat tasks',
                 type: 'checkbox',
                 default: false,
-                help: 'Shows which dungeons contain the monster (requires Task Icons enabled)',
+                help: 'Shows which dungeons contain the monster (requires Task Icons enabled). The dungeon filter bar also needs Task sorter on.',
                 requires: 'taskIcons',
             },
             taskSorter: {
@@ -4623,8 +4622,8 @@ export const settingsGroups = {
                 // live and turning it off tears it down live too.
                 help:
                     'A configurable overlay. Open it from the Overlay tab beside Inventory and use the gear to choose ' +
-                    'which rows show and in what order. Its ⇲ button docks it below the character tabs so it no longer ' +
-                    'covers the game.',
+                    'which rows show and in what order. Its ⇲ button docks it below the character tabs so it ' +
+                    'stays clear of the game.',
             },
             overlayTabButton: {
                 id: 'overlayTabButton',
@@ -4698,10 +4697,10 @@ export const settingsGroups = {
                 default: 'compact',
                 options: [
                     { value: 'full', label: 'Full (1,250,000)' },
-                    { value: 'threshold', label: 'Abbreviate after 4 digits (1,250K)' },
+                    { value: 'threshold', label: 'Abbreviate from 10,000 (10.00K, 1.25M)' },
                     { value: 'compact', label: 'Always abbreviate (1.25M)' },
                 ],
-                help: 'Controls how large numbers are displayed throughout the UI',
+                help: 'Controls how large numbers are displayed throughout the UI. Abbreviate from 10,000 keeps smaller values in full.',
             },
             formatting_precision: {
                 id: 'formatting_precision',
@@ -5064,7 +5063,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Master switch for the Guild Trials features. The other Guild Trials settings need it on. Shows ' +
+                    'Master switch for the Guild Trials features. Most other Guild Trials settings need it on. Shows ' +
                     'rates, pace and payout on the In Progress tab: the ETA to clear the current tier, how many tiers ' +
                     "the hour is on pace for, the next tier's projected size, and the Guild Points and token payout.",
             },
@@ -5407,7 +5406,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Notifies the first time a target on the Equipment Savings list (gear, ability level or house ' +
+                    'Notifies the first time a target on the Equipment Watch list (gear, ability level or house ' +
                     'room) costs less than you can spend. The message states the price age. Once per goal. Re-arms ' +
                     'when you spend back below the cost or change the target. Goals reached by leveling or building ' +
                     'are skipped.',
@@ -5708,10 +5707,10 @@ export const settingsGroups = {
             },
             color_essence: {
                 id: 'color_essence',
-                label: 'Essences',
+                label: "Purple's Gift reward (task statistics)",
                 type: 'color',
                 default: '#c084fc',
-                help: 'Color used for essence drops and essence-related text',
+                help: "Color of the Purple's Gift reward row in task statistics",
             },
             color_tooltip_profit: {
                 id: 'color_tooltip_profit',
@@ -6000,9 +5999,9 @@ export const settingsGroups = {
                 default: true,
                 requires: 'sync_enabled',
                 help:
-                    'Upload only the parts of your sync data that changed, not the whole backup each time. Set per ' +
-                    'device. Left untouched, it switches once every device pushing to your gist has run this ' +
-                    'version or newer for two months. Turn it on by hand only once all devices run 3.97.0+: older ' +
+                    'Upload only the parts of your sync data that changed, not the whole backup. Set per ' +
+                    'device. New installs start with it on. Otherwise it switches once every device on your gist has run this ' +
+                    'version for two months. Turn it on by hand only once all devices run 3.97.0+: older ' +
                     'ones cannot read it.',
             },
             sync_onSwitch: {
