@@ -1624,6 +1624,50 @@ describe('budget baskets A and B (#545)', () => {
         expect(compareRow('A').textContent).not.toContain('≤');
     });
 
+    test('two tabs on one character: basket A writes from copies that never saw each other both land (#1286)', async () => {
+        const other = new ui.constructor();
+        try {
+            other.buildPanel();
+            other._upgradePlanMetric = 'profit';
+            other._upgradeBudget = 500;
+            other._upgradeBudgetText = '500';
+            await settle();
+            other._renderUpgradeResults(analysis());
+            ui._renderUpgradeResults(analysis());
+            const otherBox = () => other.panel.querySelector('#mwi-csim-upgrade-results');
+
+            // Both tabs edit basket A before either has adopted the other's write: tab 1 pins Cape, tab 2 pins
+            // Ring and excludes Amulet, each from a copy of A that never saw the other's edit
+            click('pin', 'Cape');
+            [...otherBox().querySelectorAll('[data-budget-act="pin"]')]
+                .find((b) => b.getAttribute('data-budget-label') === 'Ring')
+                .click();
+            [...otherBox().querySelectorAll('[data-budget-act="exclude"]')]
+                .find((b) => b.getAttribute('data-budget-label') === 'Amulet')
+                .click();
+            await settle();
+            await settle();
+
+            const storedA = mocks.store.get(KEY_A());
+            expect(storedA.pins.map(([id]) => id).sort()).toEqual([idOf('Cape'), idOf('Ring')].sort());
+            expect(storedA.excludes.map(([id]) => id)).toEqual([idOf('Amulet')]);
+            // Neither tab lost its own edit; the later writer already shows the other's
+            expect([...ui._budgetConstraints('A').pins.keys()]).toContain(idOf('Cape'));
+            expect([...other._budgetConstraints('A').pins.keys()].sort()).toEqual([idOf('Cape'), idOf('Ring')].sort());
+
+            // Tab 1's next edit (a new budget) puts nothing of tab 2's back out
+            container().querySelector('#mwi-csim-budget-input').value = '700';
+            container().querySelector('#mwi-csim-budget-plan').click();
+            await settle();
+            const after = mocks.store.get(KEY_A());
+            expect(after.budgetText).toBe('700');
+            expect(after.pins.map(([id]) => id).sort()).toEqual([idOf('Cape'), idOf('Ring')].sort());
+            expect(after.excludes.map(([id]) => id)).toEqual([idOf('Amulet')]);
+        } finally {
+            other.destroy();
+        }
+    });
+
     test('two tabs on one character: switching, renaming or editing B never puts back an old basket A', async () => {
         const other = new ui.constructor();
         try {
