@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Alchemy Best Items re-prices on market updates
 
-The open table now re-ranks in every sort when prices move, instead of keeping old profit/hr figures until it is reopened.
+The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. An open breakdown stays open across the refresh.
 
 ### Zone numbers show with only task numbering on
 
@@ -24,7 +24,7 @@ A milestone row with nothing priced shows a plain dash instead of a floor sign w
 
 ### Reroll protection fails safe
 
-When you have protected tasks, a reroll on a task Toollennium cannot read is now blocked. A quick second Pay click is judged at the next reroll price instead of the old one.
+When you have protected tasks, a reroll on a task Toollennium cannot read is blocked, and the next click after a reroll waits for the game to show the new task. A quick second Pay click is judged at the next reroll price instead of the old one.
 
 ### Combat Sim import and export notes
 
