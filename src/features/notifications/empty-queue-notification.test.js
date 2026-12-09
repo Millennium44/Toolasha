@@ -197,10 +197,13 @@ describe('empty queue notification', () => {
             ]);
         });
 
-        test('with both on, emptying through a threshold gives one notice of each kind', async () => {
-            await start('1', 3, true);
+        test('with both on, emptying through a threshold gives only the empty-queue notice', async () => {
+            await start('1,5', 6, true);
             update(0);
-            expect(game.notified.map((n) => n.key)).toEqual(['queue-threshold', 'empty-queue']);
+            expect(game.notified.map((n) => n.key)).toEqual(['empty-queue']);
+            update(4);
+            update(1);
+            expect(game.notified.map((n) => n.key)).toEqual(['empty-queue', 'queue-threshold']);
         });
 
         test('a login or reconnect reseeds: a shorter or longer queue is not a drop', async () => {

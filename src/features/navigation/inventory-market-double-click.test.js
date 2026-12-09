@@ -101,6 +101,17 @@ describe('inventory double-click to marketplace', () => {
         expect(state.goTo).not.toHaveBeenCalled();
     });
 
+    test('a double-click on the item menu, even inside a tile, is ignored', () => {
+        const el = tile('cheese');
+        const menu = document.createElement('div');
+        menu.className = 'Item_actionMenu__m';
+        const button = document.createElement('button');
+        menu.appendChild(button);
+        el.appendChild(menu);
+        dbl(button);
+        expect(state.goTo).not.toHaveBeenCalled();
+    });
+
     test('a tile outside the inventory panel is ignored', () => {
         dbl(tile('cheese', { container: 'MarketplacePanel_marketItems__1' }));
         expect(state.goTo).not.toHaveBeenCalled();

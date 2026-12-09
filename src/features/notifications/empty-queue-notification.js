@@ -151,7 +151,10 @@ class EmptyQueueNotification {
             return;
         }
 
-        if (thresholds.some((threshold) => previous > threshold && count <= threshold)) {
+        // An emptied queue is the empty-queue notice's to report when that is on: one notice, not two
+        const emptyNoticeCovers = count === 0 && config.getSetting('notifiEmptyAction');
+
+        if (!emptyNoticeCovers && thresholds.some((threshold) => previous > threshold && count <= threshold)) {
             const noun = count === 1 ? 'action' : 'actions';
             const result = notificationService.notify(
                 THRESHOLD_EVENT_KEY,

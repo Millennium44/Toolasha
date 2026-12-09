@@ -23,6 +23,8 @@ const ACTION_MENU_SELECTOR = '[class*="Item_actionMenu"]';
  * @returns {{itemHrid: string, enhancementLevel: number}|null}
  */
 function inventoryItemTarget(target) {
+    // A fast double press on one of the item menu's own buttons is the game's, not a request to navigate
+    if (target?.closest?.(ACTION_MENU_SELECTOR)) return null;
     const tile = target?.closest?.(TILE_SELECTOR);
     if (!tile || !tile.closest(INVENTORY_SELECTOR) || tile.closest(MODAL_SELECTOR)) return null;
     const itemHrid = getItemHridFromIconHref(getIconHref(tile, 'items_sprite'));
