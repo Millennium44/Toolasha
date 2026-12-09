@@ -1354,7 +1354,7 @@ export const settingsGroups = {
                 label: 'Keep item tooltips off the hovered item',
                 type: 'checkbox',
                 default: true,
-                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it. Tooltips that fit stay where the game puts them. On phones it sits beside the tapped item when there is room, otherwise above or below.',
+                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it; ones that fit stay put. On phones it sits beside the tapped item if there is room, else above or below.',
             },
             itemTooltip_wheelScroll: {
                 id: 'itemTooltip_wheelScroll',
