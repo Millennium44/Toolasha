@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Settings say what they do
+
+About twenty settings had help or labels that no longer matched the code: the "threshold" number format abbreviates from 10,000 (not 1,250K), Hide in enhance selector hides the whole tooltip, the Equipment Savings settings now use the panel's name, Equipment Watch, and View Card says it needs gear score or abilities on. About thirty-five options that only work under another setting are now grayed out while that setting is off.
+
+### Hide negative profit covers gathering with per-hour lines off
+
+Hide negative-profit actions now also hides losing gathering tiles when both gathering per-hour lines are switched off, and switching it off brings them back.
+
+### Ctrl+K finds the Scroll Planner and damage meters
+
+The Scroll Planner opens from Ctrl+K, and the damage meters list as "DPs: damage per second" and "IHurt: damage taken and healing", so the plain words find them too.
+
+### Presets keep off-by-default extras off
+
+Market now leaves the Sell-tax toggle and labyrinth and guild tokens in net worth off (they ship off), and Combat leaves the slower labyrinth live sim off; the Combat description now names the price trackers it includes. Presets also stop turning off the test-server talisman features.
+
 ### Combat Sim resumes an interrupted upgrade analysis
 
 An Upgrade analysis is now saved on this device as each candidate finishes, so after a reload or Stop the Upgrade tab offers Resume, which runs only the rest at the prices read when it started. It resumes only within 6 hours and when your build, the zone, the upgrade choices and the sim and pricing settings are unchanged; otherwise it says what changed.

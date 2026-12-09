@@ -79,7 +79,6 @@ describe('net worth and auto-all sub-settings name their parent', () => {
             'invWorth',
             'networth_includeCowbells',
             'networth_includeTaskTokens',
-            'networth_includeLabyrinthTokens',
             'networth_includeGuildTokens',
             'networth_abilityBooksAsInventory',
             'networth_historyChart',

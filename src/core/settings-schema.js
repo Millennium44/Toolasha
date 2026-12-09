@@ -440,12 +440,14 @@ export const settingsGroups = {
                 label: 'Action panel: Custom count presets (comma-separated, e.g. 100,1000,1000000)',
                 type: 'text',
                 default: '',
+                requires: 'actionPanel_totalTime_quickInputs',
             },
             actionPanel_quickInputs_hourPresets: {
                 id: 'actionPanel_quickInputs_hourPresets',
                 label: 'Action panel: Custom hour presets (comma-separated, e.g. 0.5,1,24,168,720)',
                 type: 'text',
                 default: '',
+                requires: 'actionPanel_totalTime_quickInputs',
             },
             actionPanel_foragingTotal: {
                 id: 'actionPanel_foragingTotal',
@@ -547,6 +549,7 @@ export const settingsGroups = {
                 label: 'Queued actions: Show profit/value for queued actions',
                 type: 'checkbox',
                 default: true,
+                requires: 'actionQueue',
             },
             actionQueue_zoneSimButton: {
                 id: 'actionQueue_zoneSimButton',
@@ -570,6 +573,7 @@ export const settingsGroups = {
                     { value: 'estimated_value', label: 'Estimated Value (revenue after tax)' },
                 ],
                 help: 'Choose how to calculate the total value for queued actions. Profit shows net earnings after materials and drinks. Estimated Value shows gross revenue after market tax (always positive).',
+                requires: 'actionQueue',
             },
             actionQueue_coinifyCashAsCowbells: {
                 id: 'actionQueue_coinifyCashAsCowbells',
@@ -600,6 +604,7 @@ export const settingsGroups = {
                     { value: 'both', label: 'Cumulative duration and clock time' },
                 ],
                 help: 'Chooses whether each reachable queue row shows when it finishes, how long it takes to reach, or both. Clock times follow the 12/24-hour and date order set under Marketplace: Time format and Date format for date/time display.',
+                requires: 'actionQueue',
             },
         },
     },
@@ -626,6 +631,7 @@ export const settingsGroups = {
                     'Adds a picker to Profitability that recomputes it as if no catalyst, the type catalyst or a ' +
                     'Prime Catalyst were slotted, even ones you do not own. Your real catalyst is unchanged. Figures ' +
                     'are marked what-if until you pick Equipped again, and Missing Mats includes the picked catalyst.',
+                requires: 'alchemy_profitDisplay',
             },
             alchemy_retransmute: {
                 id: 'alchemy_retransmute',
@@ -1014,10 +1020,10 @@ export const settingsGroups = {
             },
             equipmentSavings_menuButton: {
                 id: 'equipmentSavings_menuButton',
-                label: 'Equipment Savings: Add a Save for button to the item menu',
+                label: 'Equipment Watch: Add a Save for button to the item menu',
                 type: 'checkbox',
                 default: false,
-                help: 'Puts a Save for / Stop saving button beside Sell when you click a piece of equipment, which is how a target gets onto the Equipment Savings list. Off by default because it changes a menu you use for other things',
+                help: 'Puts a Save for / Stop saving button beside Sell when you click a piece of equipment, which is how a target gets onto the Equipment Watch list. Off by default because it changes a menu you use for other things',
             },
             upgradeAdvisor_compareRoutes: {
                 id: 'upgradeAdvisor_compareRoutes',
@@ -1106,6 +1112,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: "Places a run's drop value in the distribution of everything those actions could have paid: 50 is typical, 5 means nineteen runs in twenty do better. Only for actions with their own drop table (gathering); combat has its own verdict and production rolls nothing.",
+                requires: 'lootLogStats',
             },
             lootLogEnhancingCost: {
                 id: 'lootLogEnhancingCost',
@@ -1113,6 +1120,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Adds a summary to enhancing loot-log entries: material and protection cost vs the statistically expected cost (how lucky the run was), and the profit (finished item after-fee value minus base and spend), plus that profit per hour of the run. Assumes the cost-optimal protect level.',
+                requires: 'lootLogStats',
             },
         },
     },
@@ -1159,6 +1167,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'Adds a line to the profit section comparing buying the item at the current ask with crafting it for your own use (materials and teas at your efficiency, no sales tax on either side). The profit figures above stay seller-priced.',
+                requires: 'itemTooltip_profit',
             },
             itemTooltip_heldCraftCompare: {
                 id: 'itemTooltip_heldCraftCompare',
@@ -1171,6 +1180,7 @@ export const settingsGroups = {
                     'them and selling the result earns per item over selling the materials as they are, after tax. ' +
                     'Not shown for multi-output recipes, enhanced upgrades, Iron Cow characters, or when a price is ' +
                     'missing.',
+                requires: 'itemTooltip_profit',
             },
             itemTooltip_detailedProfit: {
                 id: 'itemTooltip_detailedProfit',
@@ -1179,6 +1189,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Shows material costs table with Ask/Bid prices, actions/hour, and profit breakdown',
+                requires: 'itemTooltip_profit',
             },
             itemTooltip_craftCostSubMaterials: {
                 id: 'itemTooltip_craftCostSubMaterials',
@@ -1307,8 +1318,8 @@ export const settingsGroups = {
             expectedValue_respectPricingMode: {
                 id: 'expectedValue_respectPricingMode',
                 needsPrices: true,
-                label: 'Use pricing mode for dungeon token valuation',
-                help: 'Only affects how dungeon tokens (Chimerical, Sinister, Enchanted, Pirate) are valued. Ordinary drops are always priced at sell, regardless of this setting.',
+                label: 'Use pricing mode for token valuation',
+                help: 'Only affects how dungeon tokens (Chimerical, Sinister, Enchanted, Pirate), labyrinth tokens and seals, and shop token values are priced. Ordinary drops are always priced at sell, regardless of this setting.',
                 type: 'checkbox',
                 default: true,
             },
@@ -1350,7 +1361,7 @@ export const settingsGroups = {
                 label: 'Keep item tooltips off the hovered item',
                 type: 'checkbox',
                 default: true,
-                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it. Tooltips that fit stay where the game puts them. Off on phones.',
+                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it; ones that fit stay put. On phones it sits beside the tapped item if there is room, else above or below.',
             },
             itemTooltip_wheelScroll: {
                 id: 'itemTooltip_wheelScroll',
@@ -1419,7 +1430,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 100,
                 requires: 'dungeonShopPlanner',
-                help: 'Once the best items hit their volume caps, leftover tokens used to fall through to a much worse item. This holds them for the next run instead of spending them on an item below this share of the best gold/token available. 0 turns the hold off.',
+                help: 'Once the best items hit their volume caps, leftover tokens would fall through to a much worse item. This holds them for the next run instead of spending them on an item below this share of the best gold/token available. 0 turns the hold off.',
             },
             dungeonShopPlanner_skipEssence: {
                 id: 'dungeonShopPlanner_skipEssence',
@@ -1521,10 +1532,10 @@ export const settingsGroups = {
             },
             itemTooltip_hideInEnhanceSelector: {
                 id: 'itemTooltip_hideInEnhanceSelector',
-                label: 'Hide tooltip extras in enhance item selector',
+                label: 'Hide item tooltips in enhance item selector',
                 type: 'checkbox',
                 default: false,
-                help: 'Suppresses injected tooltip content (prices, profit, milestones) when browsing items in the enhancement selector',
+                help: "Hides the whole item tooltip, the game's own text included, when browsing items in the enhancement selector",
             },
             itemDictionary_transmuteRates: {
                 id: 'itemDictionary_transmuteRates',
@@ -1541,6 +1552,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'When enabled, shows total probability (base rate × drop rate). When disabled, shows conditional probability (drop rate only, matching "Transmutes Into" section)',
+                requires: 'itemDictionary_transmuteRates',
             },
         },
     },
@@ -1911,7 +1923,7 @@ export const settingsGroups = {
                 label: 'Risk of Ruin: Show the corner launcher button',
                 type: 'checkbox',
                 default: false,
-                help: 'The "Risk of Ruin" button pinned to the bottom-right corner. Turn it off (or press its ✕) to get the corner back — the ⧉ Risk of Ruin tab beside Inventory still opens the calculator.',
+                help: 'Shows a "Risk of Ruin" button pinned to the bottom-right corner (off by default). Press its ✕ to hide it again. The ⧉ Risk of Ruin tab beside Inventory opens the calculator either way.',
                 requires: 'riskOfRuin',
             },
             riskOfRuin_trials: {
@@ -2359,6 +2371,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 4,
                 help: 'Decimal places for the abbreviated Top Order and Total prices on My Listings (e.g. 1.2M vs 1.23M)',
+                requires: 'market_showListingPrices',
             },
             market_listingAge: {
                 id: 'market_listingAge',
@@ -2411,7 +2424,8 @@ export const settingsGroups = {
                     { value: 'mooket2', label: 'mooket II \u2014 Q7 (q7.nainai.eu.org)' },
                     { value: 'mooket1', label: 'mooket I \u2014 IOMisaka (mooket.qi-e.top)' },
                 ],
-                help: 'Which pooled server the price history, pinned-item prices and My Listings "Mooket Refresh" read from, and the one your opened order books are sent to. mooket II (default) has ask, bid, average traded price and volume. mooket I has only ask and bid: the chart\'s third line is a computed "Mid", with no volume bars, and the goal planner\'s volume limits switch off. Both are third parties, governed by the switch above.',
+                help: 'Which pooled server the price history, pinned-item prices and My Listings "Mooket Refresh" read from, and the one your opened order books are sent to. mooket II (default) has ask, bid, average traded price and volume. mooket I has only ask and bid: the chart\'s third line is a computed "Mid", with no volume bars, and the goal planner\'s volume limits switch off. Both are third parties, governed by "Market: Price history panel".',
+                requires: 'market_pooledHistory',
             },
             market_historyVolumeFromMooket2: {
                 id: 'market_historyVolumeFromMooket2',
@@ -2858,7 +2872,7 @@ export const settingsGroups = {
                 label: 'Use enhancement cost for highly enhanced items',
                 type: 'checkbox',
                 default: true,
-                help: 'Market prices are unreliable for highly enhanced items (+13 and above). Use calculated enhancement cost instead. Has no effect on items the game publishes a value for when the value source is set to the game market value.',
+                help: 'Market prices are unreliable for highly enhanced items (at or above the minimum level below). Use calculated enhancement cost instead. Has no effect on items the game publishes a value for when the value source is set to the game market value.',
             },
             networth_highEnhancementMinLevel: {
                 id: 'networth_highEnhancementMinLevel',
@@ -2903,7 +2917,6 @@ export const settingsGroups = {
                     'Values labyrinth tokens at the best gold per token the Labyrinth Shop converts them into (the figure ' +
                     'their tooltip shows), and seal scrolls at the tokens each costs there. Applies to net worth and ' +
                     'inventory values and totals. Off leaves them out.',
-                requires: 'networth',
             },
             networth_includeGuildTokens: {
                 id: 'networth_includeGuildTokens',
@@ -2949,6 +2962,7 @@ export const settingsGroups = {
                     'Adds a collapsed Forecast section to the net worth history chart: a Monte Carlo projection as a ' +
                     'p10–p90 fan to 30, 60 or 90 days, with drift, volatility, doubling time and the odds of reaching a ' +
                     'target you set. Needs the history chart enabled.',
+                requires: 'networth_historyChart',
             },
             networth_goldSources: {
                 id: 'networth_goldSources',
@@ -3294,7 +3308,7 @@ export const settingsGroups = {
                 label: 'Profile panel: Show View Card button',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a button to send the displayed character build to tib-san.gitlab.io and open its character sheet viewer.',
+                help: 'Adds a button to send the displayed character build to tib-san.gitlab.io and open its character sheet viewer. The View Card button shows only while "Profile panel: Show gear score" or "Profile panel: Show abilities & triggers" is on.',
             },
             characterCard_extraAuras: {
                 id: 'characterCard_extraAuras',
@@ -4054,14 +4068,16 @@ export const settingsGroups = {
                         ...loadouts.map((s) => ({ value: s.name, label: s.name })),
                     ];
                 },
-                help: 'Loadout to use by default for combat estimates instead of currently equipped gear',
+                help: 'Loadout the task-card combat estimates use instead of currently equipped gear. Only task cards read it; needs "Show combat estimate on combat tasks" (Tasks).',
+                requires: 'taskCombatEstimate',
             },
             combatSim_autoEstimate: {
                 id: 'combatSim_autoEstimate',
                 label: 'Combat Simulator: Auto-run estimate on task cards',
                 type: 'checkbox',
                 default: false,
-                help: 'Automatically run combat estimates using the default loadout when task cards appear',
+                help: 'Automatically run combat estimates using the default loadout when task cards appear. Needs "Show combat estimate on combat tasks" (Tasks).',
+                requires: 'taskCombatEstimate',
             },
             combatSim_maxThreads: {
                 id: 'combatSim_maxThreads',
@@ -4137,7 +4153,7 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Shared random seed for upgrade comparisons',
                 type: 'checkbox',
                 default: true,
-                help: 'Runs the baseline and every candidate on the same random draws, so a small difference reflects the upgrade instead of luck. Turn off to give every sim independent randomness (the old behavior).',
+                help: 'Runs the baseline and every candidate on the same random draws, so a small difference reflects the upgrade instead of luck. Turn off to give every sim independent randomness (independent runs).',
             },
             combatSim_autoVerifyCloseCalls: {
                 id: 'combatSim_autoVerifyCloseCalls',
@@ -4307,6 +4323,7 @@ export const settingsGroups = {
                     { value: 'gold', label: 'Task profit per hour' },
                 ],
                 help: 'Choose whether to rate by task token payout or total profit.',
+                requires: 'taskEfficiencyRating',
             },
             taskEfficiencyGradient: {
                 id: 'taskEfficiencyGradient',
@@ -4314,6 +4331,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Colors efficiency ratings relative to visible tasks.',
+                requires: 'taskEfficiencyRating',
             },
             taskQueuedIndicator: {
                 id: 'taskQueuedIndicator',
@@ -4349,7 +4367,7 @@ export const settingsGroups = {
                 label: 'Show dungeon icons on combat tasks',
                 type: 'checkbox',
                 default: false,
-                help: 'Shows which dungeons contain the monster (requires Task Icons enabled)',
+                help: 'Shows which dungeons contain the monster (requires Task Icons enabled). The dungeon filter bar also needs Task sorter on.',
                 requires: 'taskIcons',
             },
             taskSorter: {
@@ -4392,6 +4410,7 @@ export const settingsGroups = {
                     { value: 'protection', label: 'Protection (unprotected first)' },
                 ],
                 help: 'How tasks are ordered when clicking Sort Tasks. "Time to Completion" sorts fastest tasks first; combat and completed tasks go to the bottom. "Protection" puts unprotected tasks first.',
+                requires: 'taskSorter',
             },
             taskInventoryHighlighter: {
                 id: 'taskInventoryHighlighter',
@@ -4646,8 +4665,8 @@ export const settingsGroups = {
                 // live and turning it off tears it down live too.
                 help:
                     'A configurable overlay. Open it from the Overlay tab beside Inventory and use the gear to choose ' +
-                    'which rows show and in what order. Its ⇲ button docks it below the character tabs so it no longer ' +
-                    'covers the game.',
+                    'which rows show and in what order. Its ⇲ button docks it below the character tabs so it ' +
+                    'stays clear of the game.',
             },
             overlayTabButton: {
                 id: 'overlayTabButton',
@@ -4721,10 +4740,10 @@ export const settingsGroups = {
                 default: 'compact',
                 options: [
                     { value: 'full', label: 'Full (1,250,000)' },
-                    { value: 'threshold', label: 'Abbreviate after 4 digits (1,250K)' },
+                    { value: 'threshold', label: 'Abbreviate from 10,000 (10.00K, 1.25M)' },
                     { value: 'compact', label: 'Always abbreviate (1.25M)' },
                 ],
-                help: 'Controls how large numbers are displayed throughout the UI',
+                help: 'Controls how large numbers are displayed throughout the UI. Abbreviate from 10,000 keeps smaller values in full.',
             },
             formatting_precision: {
                 id: 'formatting_precision',
@@ -4910,7 +4929,7 @@ export const settingsGroups = {
                 help:
                     'Scales your side and the enemy side of the battle panel independently and chooses how they sit, so a ' +
                     'ten-monster wave and a solo fight stop getting the same slab of screen. Settings below are stored ' +
-                    'per character. Technique from Scaley Way Idle by Frotty. Turning this on or off takes a refresh.',
+                    'per character. Technique from Scaley Way Idle by Frotty.',
             },
             combatScalePlayers: {
                 id: 'combatScalePlayers',
@@ -5087,7 +5106,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Master switch for the Guild Trials features. The other Guild Trials settings need it on. Shows ' +
+                    'Master switch for the Guild Trials features. Most other Guild Trials settings need it on. Shows ' +
                     'rates, pace and payout on the In Progress tab: the ETA to clear the current tier, how many tiers ' +
                     "the hour is on pace for, the next tier's projected size, and the Guild Points and token payout.",
             },
@@ -5416,6 +5435,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Notifies when the soonest drink to run out falls below the "Drink timer: warning threshold (hours)" setting, once per crossing; restocking re-arms it. Requires the Drink Timer feature. Covers the skill you are performing and any skill panel you have open.',
+                requires: 'drinkTimer',
             },
             notifications_marketListingFilled: {
                 id: 'notifications_marketListingFilled',
@@ -5437,7 +5457,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Notifies the first time a target on the Equipment Savings list (gear, ability level or house ' +
+                    'Notifies the first time a target on the Equipment Watch list (gear, ability level or house ' +
                     'room) costs less than you can spend. The message states the price age. Once per goal. Re-arms ' +
                     'when you spend back below the cost or change the target. Goals reached by leveling or building ' +
                     'are skipped.',
@@ -5452,6 +5472,7 @@ export const settingsGroups = {
                     'button (ask at or under, bid at or above). Needs "Market: Price history panel" on and stays ' +
                     'quiet without its pooled data. Sightings over 15 minutes old fire nothing. Once per target; ' +
                     're-arms on a move back.',
+                requires: 'market_pooledHistory',
             },
             notifications_otherCharacterIdle: {
                 id: 'notifications_otherCharacterIdle',
@@ -5598,6 +5619,7 @@ export const settingsGroups = {
                 min: 1,
                 max: 48,
                 help: 'How long before the last free task slot fills to warn you — enough notice to claim or clear something. Default: 8.',
+                requires: 'notifications_taskSlotsFull',
             },
             notifications_communityBuffExpiring: {
                 id: 'notifications_communityBuffExpiring',
@@ -5614,41 +5636,47 @@ export const settingsGroups = {
                 min: 5,
                 max: 120,
                 help: 'How many minutes before a community buff’s actual expiry to warn you — enough notice to get to the Cowbell Store and donate. Default: 15.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_experience: {
                 id: 'notifications_communityBuff_experience',
                 label: 'Community buff: Experience',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Experience community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Experience community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_gatheringQuantity: {
                 id: 'notifications_communityBuff_gatheringQuantity',
                 label: 'Community buff: Gathering Quantity',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Gathering Quantity community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Gathering Quantity community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_productionEfficiency: {
                 id: 'notifications_communityBuff_productionEfficiency',
                 label: 'Community buff: Production Efficiency',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Production Efficiency community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Production Efficiency community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_enhancingSpeed: {
                 id: 'notifications_communityBuff_enhancingSpeed',
                 label: 'Community buff: Enhancing Speed',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Enhancing Speed community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Enhancing Speed community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_combatDropQuantity: {
                 id: 'notifications_communityBuff_combatDropQuantity',
                 label: 'Community buff: Combat Drop Quantity',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Combat Drop Quantity community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Combat Drop Quantity community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_digestEnabled: {
                 id: 'notifications_digestEnabled',
@@ -5665,6 +5693,7 @@ export const settingsGroups = {
                 min: 1,
                 max: 240,
                 help: 'How long a digest collects for before it goes out. The clock starts with the first held notice rather than restarting with each one, so a steady trickle still produces a summary on schedule. Default: 15.',
+                requires: 'notifications_digestEnabled',
             },
             notifications_digestCategories: {
                 id: 'notifications_digestCategories',
@@ -5672,6 +5701,7 @@ export const settingsGroups = {
                 type: 'text',
                 default: 'market, buffs, tasks, labyrinth, guild, skills, enhancement, progress, other',
                 help: 'Which categories batch when digest mode is on. Anything not listed here keeps arriving one notice at a time. Known categories: market, buffs, consumables, queue, combat, tasks, labyrinth, guild, skills, enhancement, progress, other.',
+                requires: 'notifications_digestEnabled',
             },
             notifications_criticalCategories: {
                 id: 'notifications_criticalCategories',
@@ -5693,6 +5723,7 @@ export const settingsGroups = {
                 type: 'text',
                 default: '23:00',
                 help: 'HH:MM in your own local time, read off the wall clock rather than from elapsed time — so the window stays put across a daylight-saving change. A window that ends before it starts crosses midnight, which is the usual case.',
+                requires: 'notifications_quietHoursEnabled',
             },
             notifications_quietHoursEnd: {
                 id: 'notifications_quietHoursEnd',
@@ -5700,6 +5731,7 @@ export const settingsGroups = {
                 type: 'text',
                 default: '07:00',
                 help: 'HH:MM in your own local time. Exclusive: an end of 07:00 means the last quiet minute is 06:59. Setting it equal to the start switches the window off rather than silencing the whole day.',
+                requires: 'notifications_quietHoursEnabled',
             },
         },
     },
@@ -5738,10 +5770,10 @@ export const settingsGroups = {
             },
             color_essence: {
                 id: 'color_essence',
-                label: 'Essences',
+                label: "Purple's Gift reward (task statistics)",
                 type: 'color',
                 default: '#c084fc',
-                help: 'Color used for essence drops and essence-related text',
+                help: "Color of the Purple's Gift reward row in task statistics",
             },
             color_tooltip_profit: {
                 id: 'color_tooltip_profit',
@@ -6030,9 +6062,9 @@ export const settingsGroups = {
                 default: true,
                 requires: 'sync_enabled',
                 help:
-                    'Upload only the parts of your sync data that changed, not the whole backup each time. Set per ' +
-                    'device. Left untouched, it switches once every device pushing to your gist has run this ' +
-                    'version or newer for two months. Turn it on by hand only once all devices run 3.97.0+: older ' +
+                    'Upload only the parts of your sync data that changed, not the whole backup. Set per ' +
+                    'device. New installs start with it on. Otherwise it switches once every device on your gist has run this ' +
+                    'version for two months. Turn it on by hand only once all devices run 3.97.0+: older ' +
                     'ones cannot read it.',
             },
             sync_onSwitch: {
@@ -6044,6 +6076,7 @@ export const settingsGroups = {
                     'With sync configured, this device pushes when another login takes the session over (a phone, say), ' +
                     'so its startup pulls collect the changes. Skipped when nothing changed. Switching characters here ' +
                     'does not push; those changes go up with the next automatic push or when you press Push.',
+                requires: 'sync_enabled',
             },
             sync_auto: {
                 id: 'sync_auto',
@@ -6054,6 +6087,7 @@ export const settingsGroups = {
                     'Pulls once shortly after the page loads if the gist is newer than what this device last synced, ' +
                     'and pushes every 15 minutes if anything changed. When both sides have changed you are asked ' +
                     'which one wins rather than the older copy being overwritten quietly.',
+                requires: 'sync_enabled',
             },
         },
     },

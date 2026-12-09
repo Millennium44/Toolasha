@@ -50,6 +50,8 @@ const PANEL_SHAPES = [
     // A full-screen modal rather than a floating panel, and a panel built on the shared shell's helpers
     /\bZ_MODAL\b/,
     /simple-panel\.js/,
+    // A hand-built fixed-position window, which no helper above would name
+    /position:\s*fixed/,
 ];
 
 /**
@@ -89,6 +91,29 @@ const NOT_A_PALETTE_PANEL = {
     'networth/networth-exclusion-popup.js': 'opened from the net worth settings and tile menu that it edits',
     'profile/combat-score.js': 'the combat-score breakdown, opened from the profile card it explains',
     'settings/whats-new.js': 'shown once per update on its own and from the settings tab, not a standing panel',
+    'actions/action-filter.js':
+        'popup for the filter box on a gathering or production page; nothing to filter elsewhere',
+    'actions/budget-calculator.js': 'modal opened from an action’s own panel and about that action',
+    'alchemy/alchemy-action-protection.js': 'protection editor opened from the alchemy panel it guards',
+    'alchemy/alchemy-best-items.js':
+        'ranked table opened from the alchemy panel, built from the alchemy page’s open action',
+    'alchemy/alchemy-history-viewer.js': 'history window opened from a tab in the alchemy panel’s tab bar',
+    'combat/dungeon-tracker-ui-chart.js': 'chart popup inside the Dungeon Tracker, which has its own command',
+    'combat-sim/sim-editor.js': 'loadout editor inside the Combat and Lab simulators, reached through their commands',
+    'crafting-plan/task-crafting-train.js': 'walk prompt started from the tasks it combines, not a standing panel',
+    'inventory/custom-tabs/custom-tabs-ui.js':
+        'the Toolasha inventory tab and its editors, bound to the inventory page',
+    'inventory/inventory-tooltip-beside.js': 'positions the game’s own tooltip; not a panel',
+    'market/marketplace-shortcuts.js': 'dropdown in an inventory item’s own menu, not a panel',
+    'networth/networth-history-chart.js': 'chart opened from the net worth tile and its chart button',
+    'settings/diagnostics-section.js': 'section of the settings panel, which opens from the game’s Settings tab',
+    'settings/settings-ui.js': 'the Toolasha settings tab, reached from the game’s Settings page',
+    'skilling-optimizer/skilling-optimizer-ui.js': 'tab in the character panel next to Loadouts, bound to that page',
+    'tasks/task-auto-reroll.js': 'reroll reminder and its editor, bound to the Tasks panel',
+    'tasks/task-reroll-protection.js': 'protection editor opened from the Tasks panel it guards',
+    'tasks/task-statistics.js':
+        'opened from the Tasks panel’s Statistics button, and by the Task Tokens statistics command',
+    'ui/draggable-modals.js': 'makes the game’s own modals draggable; not a panel',
     'ui/text-appearance.js': 'applies a text size to existing panels; not a panel',
 };
 

@@ -26,6 +26,22 @@ vi.mock('../../core/settings-schema.js', () => ({
                 draggableModals: { id: 'draggableModals', label: 'Draggable modals', type: 'checkbox' },
             },
         },
+        combat: {
+            title: 'Combat',
+            settings: {
+                // Real labels that also contain "dps", for the meter ranking test
+                combatDpsGraph: {
+                    id: 'combatDpsGraph',
+                    label: 'DPS graph: Chart damage per second over time on the Per-player panel',
+                    type: 'checkbox',
+                },
+                portraitDps: {
+                    id: 'portraitDps',
+                    label: 'Portrait DPS: Show each character’s damage',
+                    type: 'checkbox',
+                },
+            },
+        },
     },
 }));
 // `registerFloatingPanel` and friends are here for the PFormance panel, which
@@ -371,6 +387,20 @@ describe('the palette in the page', () => {
         palette.open();
         type('damage per second');
         expect(drawnLabels()[0]).toBe('DPs');
+    });
+
+    test('a meter whose title leads its name outranks settings that only mention the title', () => {
+        // "dps" also opens 'DPS graph: …' and 'Portrait DPS: …' settings; the meter has to come first
+        registerCommand({
+            name: 'DPs: damage per second',
+            hint: 'Damage per second, dealt by each player and by each monster',
+            run: () => {},
+        });
+
+        palette.initialize();
+        palette.open();
+        type('dps');
+        expect(drawnLabels()[0]).toBe('DPs: damage per second');
     });
 
     test('a command its feature never registered is not offered', () => {

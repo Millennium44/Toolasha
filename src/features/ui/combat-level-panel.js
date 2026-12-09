@@ -82,17 +82,6 @@ const DEFAULT_PANEL = { width: 560, height: 720 };
 const REFRESH_MS = 5000;
 const COMBAT_ACTION_TYPE = '/action_types/combat';
 
-/**
- * The switch the background session tracker obeys.
- *
- * The panel has no entry of its own in the settings schema — it is reached from
- * the overlay and the command palette rather than switched on — so this reads
- * as on unless somebody has explicitly turned it off. Written as a setting
- * rather than as `true` so that adding the switch is all adding the switch
- * takes: nothing here has to change to be obeyed.
- */
-const TRACKING_SETTING = 'combatLevelPanel';
-
 /** How far back the rate behind each countdown is measured */
 const WINDOW_MS = 10 * 60 * 1000;
 const SAMPLE_MS = 5000;
@@ -193,7 +182,6 @@ let inCombat = false;
 function combatStarted() {
     try {
         if (inCombat) return;
-        if (!config.getSetting(TRACKING_SETTING, true)) return;
 
         const state = combatSkillState();
         if (!state?.skills.length) return;
