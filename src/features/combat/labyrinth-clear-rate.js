@@ -4594,7 +4594,21 @@ class LabyrinthClearRate {
         const stepper = this.getStepper();
         const at = (step) => `${step.x + 1},${step.y + 1}`;
         const mode = findLabyrinthPanel()?.state?.supplyMode;
-        if (mode === 'shroud' || mode === 'beacon') {
+        if (mode === 'shroud') {
+            // Only the route's own next room is picked with an armed shroud (the route names it while a supply is
+            // armed). A shroud armed with the game's own Use button for another room is the player's to finish:
+            // Next says to use or cancel it rather than spend it on a room the route does not take next.
+            const r = stepper.describe('route');
+            if (Number.isInteger(r.idx)) {
+                const only = { onlyIdx: r.idx };
+                const armed = stepper.describe('shroud', only);
+                if (armed.action === 'room') {
+                    return { ...armed, kind: 'shroud', pressOptions: only, label: `Next ▸ pick ${at(armed)}` };
+                }
+            }
+        } else if (mode === 'beacon') {
+            // Beacon rooms are not route rooms: the Beacons plan's own order (exit beacons, the one revealing a
+            // hidden shroud room) is the order Next places them in
             const armed = stepper.describe(mode);
             if (armed.action === 'room') return { ...armed, kind: mode, label: `Next ▸ pick ${at(armed)}` };
         }
@@ -4835,7 +4849,9 @@ class LabyrinthClearRate {
             if (step.action === 'room') armed = 'beacon';
             paint(beaconBtn, step, '#16806a');
         }
-        this.watchArmedStep(armed);
+        // A supply armed with no step picking it (a shroud for a room off the route) still leaves Next saying
+        // "use or cancel": watch it too, so the game disarming it redraws the buttons
+        this.watchArmedStep(armed || findLabyrinthPanel()?.state?.supplyMode || null);
         this.syncStepTarget();
     }
 

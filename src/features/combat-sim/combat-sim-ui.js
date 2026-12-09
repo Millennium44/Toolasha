@@ -448,6 +448,45 @@ export function budgetUpkeepSum(plan, baseline) {
     return (plan?.picks || []).reduce((sum, pick) => sum + budgetUpkeepOf(pick, baseline), 0);
 }
 
+/**
+ * What an upkeep figure leaves out. `added`: running costs a pick (or a confirmed basket) adds that nothing prices,
+ * counted as free, so the real upkeep is higher. `removed`: an unpriced drink it drops, whose saving is not counted,
+ * so the real upkeep may be lower.
+ * @param {Array<Object>} items - Plan picks or confirm outcomes (each may carry `costUnpriced` and
+ *   `costUnpricedBaseline`)
+ * @returns {{added: string[], removed: string[]}}
+ */
+export function budgetUpkeepGaps(items) {
+    const added = new Set();
+    const removed = new Set();
+    for (const item of items || []) {
+        const dropped = new Set(item?.costUnpricedBaseline || []);
+        for (const name of dropped) removed.add(name);
+        for (const name of item?.costUnpriced || []) if (!dropped.has(name)) added.add(name);
+    }
+    return { added: [...added], removed: [...removed] };
+}
+
+/**
+ * An upkeep figure marked for what it leaves out: "≥" when an unpriced running cost was counted as free, "~" when
+ * an unpriced drink's saving is missing too. Never shown as complete when it is not.
+ * @param {number} value - Gold per hour (from `budgetUpkeepSum` or one pick's `budgetUpkeepOf`)
+ * @param {{added: string[], removed: string[]}} gaps - From `budgetUpkeepGaps`
+ * @returns {{text: string, partial: boolean, title: string}} `partial` false: `text` is the plain figure
+ */
+export function budgetUpkeepMarked(value, gaps) {
+    const added = gaps?.added || [];
+    const removed = gaps?.removed || [];
+    if (!added.length && !removed.length) return { text: budgetUpkeepText(value), partial: false, title: '' };
+    const title = [
+        added.length ? `No price for ${added.join(', ')}: counted as free, so the real upkeep is higher.` : '',
+        removed.length ? `No price for ${removed.join(', ')} given up: its saving is not counted.` : '',
+    ]
+        .filter(Boolean)
+        .join(' ');
+    return { text: `${removed.length ? '~' : '≥ '}${budgetUpkeepText(value)}`, partial: true, title };
+}
+
 /** "+85K/hr" or "−12K/hr" */
 function budgetUpkeepText(value) {
     return `${value < 0 ? '−' : '+'}${formatKMB(Math.round(Math.abs(value)))}/hr`;
@@ -17283,8 +17322,16 @@ class CombatSimUI {
                 basketsNote: this._budgetBasketsStorageNote(),
             });
             const upkeepOf = (pick) => budgetUpkeepOf(pick, baseline);
-            const upkeepHtml = (value) =>
-                value ? `<span data-budget-upkeep style="color:#9ab;"> upkeep ${budgetUpkeepText(value)}</span>` : '';
+            // A running cost nothing prices is counted as free: the figure is marked, never shown as complete
+            const upkeepHtml = (value, gaps) => {
+                const marked = budgetUpkeepMarked(value, gaps);
+                if (!marked.partial) {
+                    return value ? `<span data-budget-upkeep style="color:#9ab;"> upkeep ${marked.text}</span>` : '';
+                }
+                return `<span data-budget-upkeep data-budget-upkeep-partial style="color:#ff9800;" title="${escapeAttribute(
+                    marked.title
+                )}"> upkeep ${marked.text}</span>`;
+            };
             const tabsHtml = this._renderBudgetTabs(plans, baseline);
             const compareHtml = this._renderBudgetCompare(plans, baseline, budget);
             // A plan from a stopped run is missing whatever the run never reached, pinned or not
@@ -17320,7 +17367,7 @@ class CombatSimUI {
                                 verdictOf(rows.find((row) => row.candidate === pick.candidate) || pick)
                             )}</span>
                             <span style="white-space:nowrap; color:#aaa;">${partialCostMarkHtml(pick, money(pick.cost))}
-                                <span style="color:${budgetGainColor(pick.marginalAttemptsSaved)};">${plan.metric.format(pick.marginalAttemptsSaved)}</span>${upkeepHtml(upkeepOf(pick))}
+                                <span style="color:${budgetGainColor(pick.marginalAttemptsSaved)};">${plan.metric.format(pick.marginalAttemptsSaved)}</span>${upkeepHtml(upkeepOf(pick), budgetUpkeepGaps([pick]))}
                                 ${this._budgetToggleButtons(pick)}
                             </span>
                         </div>`
@@ -17365,11 +17412,19 @@ class CombatSimUI {
                         <span style="color:${GAME_COLORS.textDim};"> if gains in different slots add up</span>${
                             // A running cost (a coffee's upkeep) is in the per-hour gain already; it is never
                             // added to the one-time total or taken from what the budget has left
-                            budgetUpkeepSum(plan, baseline)
-                                ? ` · <span data-budget-upkeep-total style="color:#9ab;" title="The change in running
-                                    costs per hour (drinks, keys). Already counted in Profit/hr; not part of the
-                                    one-time cost or the budget.">upkeep ${budgetUpkeepText(budgetUpkeepSum(plan, baseline))}</span>`
-                                : ''
+                            // A running cost nothing prices makes the total partial, and it says so
+                            (() => {
+                                const sum = budgetUpkeepSum(plan, baseline);
+                                const marked = budgetUpkeepMarked(sum, budgetUpkeepGaps(plan.picks));
+                                if (!sum && !marked.partial) return '';
+                                return ` · <span data-budget-upkeep-total${
+                                    marked.partial ? ' data-budget-upkeep-partial' : ''
+                                } style="color:${marked.partial ? '#ff9800' : '#9ab'};" title="${escapeAttribute(
+                                    `${marked.title ? `${marked.title} ` : ''}The change in running costs per hour ` +
+                                        '(drinks, keys). Already counted in Profit/hr; not part of the one-time ' +
+                                        'cost or the budget.'
+                                )}">upkeep ${marked.text}</span>`;
+                            })()
                         }
                     </div>${this._planVerifyButtonHtml(plan, btnStyle)}${provisional}${partialNote}${constraintsHtml}${this._renderBudgetConfirm(plan, baseline, active)}`;
             }
@@ -18435,11 +18490,17 @@ class CombatSimUI {
             }
             if (state?.status === 'done') {
                 const result = state.result;
-                const upkeep = Number(result.metrics?.costPerHour) - Number((result.baseline || baseline)?.costPerHour);
-                const upkeepNote =
-                    Number.isFinite(upkeep) && upkeep !== 0
-                        ? ` <span style="color:#9ab;">upkeep ${budgetUpkeepText(upkeep)}</span>`
-                        : '';
+                const basis = result.baseline || baseline;
+                const upkeep = Number(result.metrics?.costPerHour) - Number(basis?.costPerHour);
+                // The run's own unpriced running costs, as the open view's confirm line names them
+                const marked = budgetUpkeepMarked(Number.isFinite(upkeep) ? upkeep : 0, budgetUpkeepGaps([result]));
+                const upkeepNote = marked.partial
+                    ? ` <span data-budget-upkeep-partial style="color:#ff9800;" title="${escapeAttribute(
+                          marked.title
+                      )}">upkeep ${marked.text}</span>`
+                    : Number.isFinite(upkeep) && upkeep !== 0
+                      ? ` <span style="color:#9ab;">upkeep ${marked.text}</span>`
+                      : '';
                 if (metric.key === 'score') {
                     return `<span data-budget-together="${slot}" style="color:#888;">no confirmed score</span>${upkeepNote}`;
                 }
@@ -18470,6 +18531,16 @@ class CombatSimUI {
                     color:#e8a87c;">blocked: ${reasons}</td></tr>`;
             }
             const upkeep = budgetUpkeepSum(plan, baseline);
+            // A running cost nothing prices (counted as free) makes the upkeep partial, in this basket open or not
+            const upkeepMarked = budgetUpkeepMarked(upkeep, budgetUpkeepGaps(plan.picks));
+            const upkeepCell = upkeepMarked.partial
+                ? td(
+                      `<span data-budget-compare-upkeep-partial="${slot}" title="${escapeAttribute(
+                          upkeepMarked.title
+                      )}">${upkeepMarked.text}</span>`,
+                      ' color:#ff9800;'
+                  )
+                : td(upkeep ? upkeepMarked.text : '0', ' color:#9ab;');
             // A pick priced on part of its bill (shrine credits with no token rate) makes the cost a floor and
             // what is left an upper bound; one on a guessed rate makes both approximate. Said as the open view says it
             const partialPicks = plan.partialCostPicks || [];
@@ -18486,7 +18557,7 @@ class CombatSimUI {
                   : '~';
             return `<tr data-budget-compare-row="${slot}">${label}${td(money(plan.totalCost) + partial)}${td(
                 `${leftMark}${money(budget - plan.totalCost)}${partial}`
-            )}${td(upkeep ? budgetUpkeepText(upkeep) : '0', ' color:#9ab;')}${td(
+            )}${upkeepCell}${td(
                 plan.picks.length
                     ? `<span style="color:${budgetGainColor(plan.gainTotal)};">${metric.format(plan.gainTotal)}</span>`
                     : `<span style="color:${dim};">nothing to buy</span>`
