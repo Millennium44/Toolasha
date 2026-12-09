@@ -29,6 +29,14 @@ const STORAGE_KEY_PREFIX = 'taskProtectedHrids';
 /** The cap-block settings, in the order the batched startup read wants them. */
 const CAP_BASES = ['taskCapProtection', 'taskCapCoinThreshold', 'taskCapCowbellThreshold'];
 
+/** How long a let-through reroll counts as unanswered before the mark is dropped. */
+const IN_FLIGHT_MS = 3000;
+
+/** Coin ladder 10K doubling to 320K; cowbell 1 doubling to 32. */
+function ladderCost(kind, count) {
+    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : Math.min(10000 * Math.pow(2, count), 320000);
+}
+
 const DEFAULT_COIN_THRESHOLD = 320000;
 const DEFAULT_COWBELL_THRESHOLD = 32;
 
@@ -58,6 +66,10 @@ class TaskRerollProtection {
         this.timerRegistry = createTimerRegistry();
         this._documentInterceptorAttached = false;
         this._interceptHandler = null;
+        // card -> {kind, baseCount, pending}: paid rerolls let through whose reply
+        // (the game's quests_updated) has not landed, so the card still shows the
+        // pre-reroll price. Read by _onDocumentClick; emptied by disable().
+        this._inFlight = new Map();
     }
 
     async initialize() {
@@ -371,14 +383,33 @@ class TaskRerollProtection {
         // sight to explain why. Per-task protection still covers it: that is a
         // choice about the task, and a free reroll destroys the task just the
         // same.
-        const isCapProtected = this.capProtectionEnabled && !isFreeReroll && this._isRerollAtCap(option, quest);
+        // A paid reroll already let through on this card has not been answered
+        // yet: the card still shows the old price, so judge at the next one.
+        const pending = !isFreeReroll && this.capProtectionEnabled ? this._pendingFor(card, option.kind, quest) : null;
+        if (pending?.unpriceable) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._showWarning(card, 'Waiting for the game...');
+            this.timerRegistry.scheduleTimeout(() => this._clearWarning(card), 1500);
+            return;
+        }
+        const isCapProtected =
+            this.capProtectionEnabled &&
+            !isFreeReroll &&
+            (pending
+                ? this._isRerollAtCap({ kind: option.kind, cost: pending.cost })
+                : this._isRerollAtCap(option, quest));
 
-        if (!isPerTaskProtected && !isUnreadable && !isCapProtected) return;
+        if (!isPerTaskProtected && !isUnreadable && !isCapProtected) {
+            if (!isFreeReroll && this.capProtectionEnabled) this._markInFlight(card, option.kind, quest);
+            return;
+        }
 
         // Phase 2: confirmation window is open — allow the reroll through
         if (card.dataset.mwiRerollConfirmed === '1') {
             card.dataset.mwiRerollConfirmed = '';
             this._clearWarning(card);
+            if (!isFreeReroll && this.capProtectionEnabled) this._markInFlight(card, option.kind, quest);
             return;
         }
 
@@ -574,13 +605,60 @@ class TaskRerollProtection {
         let cost = option.cost;
         if (cost === null || cost === undefined) {
             if (!quest) return true;
-            cost =
-                option.kind === 'cowbell'
-                    ? Math.min(Math.pow(2, Number(quest.cowbellRerollCount) || 0), 32)
-                    : Math.min(10000 * Math.pow(2, Number(quest.coinRerollCount) || 0), 320000);
+            cost = ladderCost(option.kind, Number(this._countOf(option.kind, quest)) || 0);
         }
         if (option.kind === 'cowbell') return cost >= this.cowbellThreshold;
         return cost >= this.coinThreshold;
+    }
+
+    /** The quest's spent-reroll count for one currency. @private */
+    _countOf(kind, quest) {
+        return kind === 'cowbell' ? quest?.cowbellRerollCount : quest?.coinRerollCount;
+    }
+
+    /**
+     * The price of the next reroll on a card that has paid rerolls in flight, or
+     * null when none are. `unpriceable` means the ladder cannot be read, so the
+     * click has to wait for the game.
+     * @param {HTMLElement} card
+     * @param {string} kind - 'coin' or 'cowbell'
+     * @param {Object|null} quest
+     * @returns {{cost: number}|{unpriceable: true}|null}
+     * @private
+     */
+    _pendingFor(card, kind, quest) {
+        const entry = this._inFlight.get(card);
+        if (!entry || entry.kind !== kind) return null;
+        const count = Number(this._countOf(kind, quest));
+        if (!quest || !Number.isFinite(count) || entry.baseCount === null) return { unpriceable: true };
+        // The reply has landed once the card's own count moves off the one the
+        // first click saw; drop the mark and judge on what the card now says.
+        if (count !== entry.baseCount) {
+            this._inFlight.delete(card);
+            return null;
+        }
+        return { cost: ladderCost(kind, count + entry.pending) };
+    }
+
+    /**
+     * Record that a paid reroll was let through on a card. Cleared when the
+     * card's count moves, after 3 s so a dropped reply never locks the button,
+     * and by disable().
+     * @private
+     */
+    _markInFlight(card, kind, quest) {
+        const count = Number(this._countOf(kind, quest));
+        const previous = this._inFlight.get(card);
+        const sameKind = previous && previous.kind === kind;
+        const entry = {
+            kind,
+            baseCount: sameKind ? previous.baseCount : quest && Number.isFinite(count) ? count : null,
+            pending: sameKind ? previous.pending + 1 : 1,
+        };
+        this._inFlight.set(card, entry);
+        this.timerRegistry.scheduleTimeout(() => {
+            if (this._inFlight.get(card) === entry) this._inFlight.delete(card);
+        }, IN_FLIGHT_MS);
     }
 
     /**
@@ -956,6 +1034,7 @@ class TaskRerollProtection {
         // belonged to) has already left behind
         this.timerRegistry.clearAll();
         this.confirmTimers = new WeakMap();
+        this._inFlight.clear();
 
         // The click interceptor outlives everything else unless it is taken off
         // here: it is bound to the document, not to a card, so a feature that

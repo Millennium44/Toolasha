@@ -1,0 +1,85 @@
+/** @vitest-environment happy-dom */
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+const world = vi.hoisted(() => ({ options: [], quest: null }));
+vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterId: () => 'alice' } }));
+vi.mock('../../core/dom-observer.js', () => ({ default: {} }));
+vi.mock('../../core/websocket.js', () => ({ default: {} }));
+vi.mock('./task-card-state.js', () => ({
+    isCardInConfirmState: () => false,
+    armConfirmSettleWatch: () => {},
+    onConfirmFlowSettled: () => () => {},
+}));
+vi.mock('./task-reroll-options.js', () => ({ findRerollOptions: () => world.options }));
+vi.mock('./task-card-quest.js', () => ({ questForTaskCard: () => world.quest }));
+import feature from './task-reroll-protection.js';
+
+const protection = feature.protection;
+let card;
+let button;
+
+function click() {
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    button.dispatchEvent(event);
+    return event.defaultPrevented;
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<div class="RandomTask_randomTask__x"><button>Pay</button></div>';
+    card = document.querySelector('div');
+    button = card.querySelector('button');
+    world.options = [{ button, kind: 'coin', cost: 20000 }];
+    world.quest = { actionHrid: '/actions/milking/cow', coinRerollCount: 1, cowbellRerollCount: 0 };
+    protection.protectedHrids = new Set();
+    protection.capProtectionEnabled = true;
+    protection.coinThreshold = 40000;
+    protection.cowbellThreshold = 32;
+    protection._inFlight?.clear();
+    protection._wireRerollInterception(card);
+});
+
+afterEach(() => {
+    protection.disable();
+    vi.useRealTimers();
+});
+
+describe('rapid second Pay click', () => {
+    test('is judged at the next ladder price, not the stale one', () => {
+        // 20K shown; cap 40K. First click passes, the card still says count 1.
+        expect(click()).toBe(false);
+        // Next price is 40K = at cap, while the stale button still reads 20K.
+        expect(click()).toBe(true);
+    });
+
+    test('a dropped reply never locks the button: the mark expires', () => {
+        expect(click()).toBe(false);
+        vi.advanceTimersByTime(3001);
+        expect(click()).toBe(false);
+    });
+
+    test('the reply (count moved) clears the mark and the card is judged as shown', () => {
+        expect(click()).toBe(false);
+        world.quest = { ...world.quest, coinRerollCount: 2 };
+        world.options = [{ button, kind: 'coin', cost: 40000 }];
+        // 40K at a 40K cap blocks on its own merits, not via the mark
+        expect(click()).toBe(true);
+        expect(protection._inFlight.size).toBe(0);
+    });
+
+    test('an unreadable quest in flight waits for the game', () => {
+        world.quest = null;
+        world.options = [{ button, kind: 'coin', cost: 10000 }];
+        expect(click()).toBe(false);
+        expect(click()).toBe(true);
+        expect(card.querySelector('.mwi-reroll-warning').textContent).toContain('Waiting for the game');
+    });
+
+    test('disable() empties the in-flight state', () => {
+        expect(click()).toBe(false);
+        expect(protection._inFlight.size).toBe(1);
+        protection.disable();
+        expect(protection._inFlight.size).toBe(0);
+    });
+});
