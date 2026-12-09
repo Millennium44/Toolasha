@@ -155,7 +155,8 @@ const PINNED_PREVIOUS_DEFAULTS = [
  * pull or a full-backup restore never chooses it either.)
  *
  * `sync_splitGist` chosen means "write the split layout over any gist", which locks out every device on a build
- * older than 3.97.0; left unchosen, sync follows the layout the gist already has (sync-manager `_writeLayout`).
+ * older than 3.97.0; left unchosen, sync follows the layout the gist already has (sync-manager `_writeLayout`),
+ * and switches a chunk gist to split only once its manifest shows every writer reads it (sync-devices.js).
  * Its default is on for new installs, so a map from a new install, landed whole, would otherwise read as that
  * choice made.
  */

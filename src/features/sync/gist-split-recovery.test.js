@@ -1124,6 +1124,44 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(await headPayload()).toContain('"actionSortMode_older build"');
         });
 
+        test('an older build pushes between the switching write’s listing and its landing: rewritten in chunks', async () => {
+            await settledGist();
+            joinHead();
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(textOf('b')));
+            // The switching write's listing shows the settled record; the older build's chunks land before it does
+            let splitLanding = false;
+            const original = syncManager._packForWrite;
+            vi.spyOn(syncManager, '_packForWrite').mockImplementation(async function (payload, split) {
+                if (split && !splitLanding) {
+                    splitLanding = true;
+                    gist.beforePatch = async () => {
+                        await olderBuildPush(textOf('older build'), {
+                            syncSeq: 9,
+                            exportedAt: '2026-12-02T11:00:00.000Z',
+                        });
+                    };
+                }
+                return original.call(this, payload, split);
+            });
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(splitLanding).toBe(true);
+            // The split write landed over the older build's push, which it then folded back in chunks
+            const switched = [...gist.history]
+                .map((version) => gist.revisions.get(version).get(MANIFEST_FILE))
+                .filter(Boolean)
+                .map((file) => JSON.parse(file.content));
+            expect(switched.some((manifest) => manifest.layout === 2)).toBe(true);
+            const head = headManifest();
+            expect(head.chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            const folded = await headPayload();
+            expect(folded).toContain('"actionSortMode_older build"');
+            expect(folded).toContain('"actionSortMode_mine"');
+            // The record starts again with this device alone: it never saw the older build's writer
+            expect(Object.keys(head.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+        });
+
         test('a payload past the split file ceiling stays in the chunks it fits in', async () => {
             await settledGist();
             joinHead();

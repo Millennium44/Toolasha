@@ -146,7 +146,10 @@ export function compareVersions(a, b) {
  * @param {number} [options.windowMs] - How long the record must have run
  *
  * Known limits: a device on an older build that only reads (or writes less often than once a window) is never
- * seen, so the answer can be yes while it still reads the gist; and every rewrite after a replaced push resets
+ * seen, so the answer can be yes while it still reads the gist; `devicesSince` is one device's clock judged by
+ * another's, so a clock a window or more ahead can answer yes for a record just restarted; a record survives only
+ * writes by builds that stamp `devicesBasedOn`, so in practice every writer must run this build or newer, not
+ * merely `version`; and every rewrite after a replaced push resets
  * the record (`reset`), so a gist with frequent races restarts `devicesSince` often and may rarely reach the
  * window (it then stays in its layout, the mild side).
  * @returns {boolean} True only when every recorded device is known to be at or above `version`
