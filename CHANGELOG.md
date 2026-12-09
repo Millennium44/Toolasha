@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy Best Items re-prices on market updates
+
+The open table now re-ranks in every sort when prices move, instead of keeping old profit/hr figures until it is reopened.
+
+### Zone numbers show with only task numbering on
+
+Combat task cards now get their zone numbers after a reload even when the combat zone list numbering is off.
+
+### Alchemy drop lines show the after-tax price
+
+The per-item price on normal, essence and crate drop lines is now the after-tax figure each line's hourly total is built from, so price × count matches the total.
+
+### Enhancement milestones no longer show "≥—"
+
+A milestone row with nothing priced shows a plain dash instead of a floor sign with no figure.
+
+### Reroll protection fails safe
+
+When you have protected tasks, a reroll on a task Toollennium cannot read is now blocked. A quick second Pay click is judged at the next reroll price instead of the old one.
+
+### Combat Sim import and export notes
+
+An exported player whose Intelligence level was unknown stays unknown when imported again. An import now says when it brought levels inside the game's limits or cut food, drink or ability lists to fit the slots.
+
 ### Market History records orders that settled while you were away
 
 An order that filled, was cancelled or expired while Toolasha wasn't watching now takes its real status and fill count at your next login, instead of showing "Unknown" once collected. Orders already collected before this fix stay as they were.
