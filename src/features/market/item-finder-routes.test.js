@@ -21,6 +21,7 @@ const game = vi.hoisted(() => ({
     craftMultiOutput: false,
     keyPrice: 500,
     profitCalls: 0,
+    drinks: [],
 }));
 
 const ITEMS = vi.hoisted(() => ({
@@ -46,7 +47,11 @@ const ITEMS = vi.hoisted(() => ({
     '/items/mystery_crate': { name: 'Mystery Crate' },
     '/items/bound_cheese': { name: 'Bound Cheese', isTradable: false },
     '/items/nothing': { name: 'Nothing' },
+    '/items/tea': { name: 'Tea' },
 }));
+
+/** The calculators price the source themselves: no market price and no override is no result */
+const unpricedSource = vi.hoisted(() => (hrid, override) => game.noPrice.has(hrid) && !(override?.(hrid) > 0));
 
 /** The live Buy side (ask) and Sell side (bid) */
 const BUY = vi.hoisted(() => ({
@@ -55,6 +60,7 @@ const BUY = vi.hoisted(() => ({
     '/items/gem': 300,
     '/items/old_sword': 200,
     '/items/pirate_chest': 1000,
+    '/items/tea': 50,
 }));
 const SELL = vi.hoisted(() => ({ '/items/milk': 10, '/items/cheese': 90 }));
 
@@ -137,7 +143,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/action-context.js', () => ({
-    resolveActionContext: () => ({ equipment: new Map(), drinks: [] }),
+    resolveActionContext: () => ({ equipment: new Map(), drinks: game.drinks }),
     resolveLoadoutContext: () => ({ equipment: new Map(), drinks: [] }),
 }));
 vi.mock('../../utils/yield-to-browser.js', () => ({ yieldToBrowser: async () => {} }));
@@ -211,28 +217,34 @@ vi.mock('../actions/gathering-profit.js', () => ({
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
         calculateCandidateResults: () => [],
-        calculateTransmuteProfit: () => ({
-            actionsPerHour: 100,
-            successRate: 0.5,
-            requirementCosts: [
-                { itemHrid: '/items/gem', count: 1 },
-                { itemHrid: '/items/coin', costPerAction: 20 },
-            ],
-            catalystCostPerHour: 0,
-            totalTeaCostPerHour: 0,
-            dropRevenues: [],
-        }),
-        calculateDecomposeProfit: () => ({
-            actionsPerHour: 100,
-            successRate: 0.5,
-            requirementCosts: [
-                { itemHrid: '/items/old_sword', count: 1 },
-                { itemHrid: '/items/coin', costPerAction: 50 },
-            ],
-            catalystCostPerHour: 0,
-            totalTeaCostPerHour: 0,
-            dropRevenues: [],
-        }),
+        calculateTransmuteProfit: (hrid, _live, _tea, _catalyst, _context, _level, override = null) =>
+            unpricedSource(hrid, override)
+                ? null
+                : {
+                      actionsPerHour: 100,
+                      successRate: 0.5,
+                      requirementCosts: [
+                          { itemHrid: '/items/gem', count: 1 },
+                          { itemHrid: '/items/coin', costPerAction: 20 },
+                      ],
+                      catalystCostPerHour: 0,
+                      totalTeaCostPerHour: 0,
+                      dropRevenues: [],
+                  },
+        calculateDecomposeProfit: (hrid, _level, _live, _tea, _context, _catalyst, override = null) =>
+            unpricedSource(hrid, override)
+                ? null
+                : {
+                      actionsPerHour: 100,
+                      successRate: 0.5,
+                      requirementCosts: [
+                          { itemHrid: '/items/old_sword', count: 1 },
+                          { itemHrid: '/items/coin', costPerAction: 50 },
+                      ],
+                      catalystCostPerHour: 0,
+                      totalTeaCostPerHour: 0,
+                      dropRevenues: [],
+                  },
     },
 }));
 
@@ -266,6 +278,7 @@ beforeEach(() => {
     game.craftUnpriced = false;
     game.keyPrice = 500;
     game.profitCalls = 0;
+    game.drinks = [];
 });
 
 const byLabel = (rows, kind, label) => rows.find((row) => row.kind === kind && (!label || row.label === label));
@@ -463,6 +476,17 @@ describe('craftRow', () => {
         expect(row.estimate).toBe(60);
     });
 
+    test('a tea priced only by a value-map estimate is incomplete too (tea rows carry no estimate flag)', () => {
+        const teaCosts = [{ itemHrid: '/items/tea', missingPrice: false }];
+        game.estimated.add('/items/tea');
+        const row = craftRow({ ...data, teaCosts }, '/items/cheese', deps);
+        expect(row.incomplete).toMatch(/no live sell order for Tea/);
+        expect(row.perItem).toBeNull();
+        expect(row.estimate).toBe(60);
+        game.estimated.delete('/items/tea');
+        expect(craftRow({ ...data, teaCosts }, '/items/cheese', deps).perItem.net).toBe(60);
+    });
+
     test('an Iron Cow craft shows its time but no market cost', () => {
         const row = craftRow(data, '/items/cheese', { ...deps, ironCow: true });
         expect(row.incomplete).toMatch(/Iron Cow/);
@@ -500,7 +524,7 @@ describe('containerRow', () => {
         // (1000 chest + 500 key) / 1.5 cheese; credit (10 milk × 9.8 + 100 coins) / 1.5
         expect(row.perItem.gross).toBeCloseTo(1000);
         expect(row.perItem.credit).toBeCloseTo((10 * 10 * TAX + 100) / 1.5);
-        expect(row.purchase).toEqual({ hrid: '/items/pirate_chest', ask: 1000, perItem: 1 / 1.5 });
+        expect(row.purchase).toEqual({ waits: false, hrid: '/items/pirate_chest', ask: 1000, perItem: 1 / 1.5 });
         expect(row.detail).toMatch(/Pirate Chest Key/);
     });
 
@@ -573,6 +597,53 @@ describe('findItemRoutes', () => {
         const { rows } = await findItemRoutes('/items/cheese');
         expect(byLabel(rows, 'buy').secondsPerItem).toBeNull();
         expect(byLabel(rows, 'buy').purchase.waits).toBe(true);
+    });
+
+    test('a source bought on the bid waits too: alchemy and container rows are not timed or walked', async () => {
+        game.pricingBuy = 'bid';
+        const { rows } = await findItemRoutes('/items/cheese');
+        for (const row of [
+            byLabel(rows, 'alchemy', 'Transmute Gem'),
+            byLabel(rows, 'container', 'Open Pirate Chest'),
+        ]) {
+            expect(row.secondsPerItem).toBeNull();
+            expect(row.purchase.waits).toBe(true);
+            const quote = vi.fn(() => ({ feasible: false, unpriced: true }));
+            const result = evaluateRow(row, 1000, quote);
+            expect(quote).not.toHaveBeenCalled();
+            expect(result.total).toBeCloseTo(row.perItem.net * 1000);
+            expect(result.note).toMatch(/fills as sellers come/);
+        }
+    });
+
+    test('a source only the coin shop sells is priced into the alchemy calculators', async () => {
+        // A new map, as a game patch would bring: the shop index is kept per map
+        const shops = GAME_DATA.shopItemDetailMap;
+        GAME_DATA.shopItemDetailMap = {
+            ...shops,
+            '/shop_items/gem': { itemHrid: '/items/gem', costs: [{ itemHrid: '/items/coin', count: 250 }] },
+        };
+        game.noPrice.add('/items/gem');
+        try {
+            const { rows } = await findItemRoutes('/items/cheese');
+            const row = byLabel(rows, 'alchemy', 'Transmute Gem');
+            expect(row.perItem).not.toBeNull();
+            expect(row.detail).toMatch(/\(shop\)/);
+            expect(row.purchase).toBeNull();
+        } finally {
+            GAME_DATA.shopItemDetailMap = shops;
+        }
+    });
+
+    test('a drink priced only by a value-map estimate makes a gather route incomplete', async () => {
+        game.drinks = [{ itemHrid: '/items/tea' }];
+        let cow = byLabel((await findItemRoutes('/items/cheese')).rows, 'gather', 'Cow');
+        expect(cow.perItem).not.toBeNull();
+        game.estimated.add('/items/tea');
+        cow = byLabel((await findItemRoutes('/items/cheese')).rows, 'gather', 'Cow');
+        expect(cow.incomplete).toMatch(/no live sell order for Tea/);
+        expect(cow.perItem).toBeNull();
+        expect(cow.estimate).toBeCloseTo(20 - 100 * TAX);
     });
 
     test('an Iron Cow gets no market row, and bought sources are unpriced', async () => {

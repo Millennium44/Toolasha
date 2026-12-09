@@ -223,6 +223,19 @@ export function evaluateRow(row, need, quote = null) {
 }
 
 /**
+ * The player's Buy side for an item when a real order (or their own custom price) stands behind it: a
+ * value-map estimate is no order anyone can fill. `waits` is a buy order on the bid, which fills only as
+ * sellers come, so its time is unknown and it is never walked up the asks.
+ * @param {string} hrid
+ * @returns {{price: number, waits: boolean}|null}
+ */
+export function liveBuy(hrid) {
+    const info = getItemPriceInfo(hrid, { context: 'profit', side: 'buy', marketQuote: true });
+    if (!info || info.estimated || !['book', 'custom'].includes(info.source) || !(info.price > 0)) return null;
+    return { price: info.price, waits: info.source === 'book' && getPricingMode('profit', 'buy') === 'bid' };
+}
+
+/**
  * The quote a page of rows shares: each bought input's book and weekly volume read once. None for an
  * Iron Cow, which never buys.
  * @returns {Function|null}
@@ -344,12 +357,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
 
     // A source is bought at the player's Buy side, and only from a real order (or their own custom price):
     // a value-map estimate has no order behind it, and an Iron Cow never uses the market
-    const buyable = (hrid) => {
-        if (ironCow) return null;
-        const info = getItemPriceInfo(hrid, { context: 'profit', side: 'buy', marketQuote: true });
-        if (!info || info.estimated || !['book', 'custom'].includes(info.source)) return null;
-        return info.price > 0 ? info.price : null;
-    };
+    const buyable = (hrid) => (ironCow ? null : liveBuy(hrid));
     const coinOffer = (hrid) => {
         let best = null;
         for (const offer of shopOffers(gameData.shopItemDetailMap, hrid)) {
@@ -362,8 +370,9 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
     const sourcePrice = (hrid) => {
         const market = buyable(hrid);
         const shop = coinOffer(hrid);
-        if (shop !== null && (market === null || shop <= market)) return { price: shop, from: 'shop' };
-        if (market !== null) return { price: market, from: 'market' };
+        if (shop !== null && (market === null || shop <= market.price))
+            return { price: shop, from: 'shop', waits: false };
+        if (market !== null) return { price: market.price, from: 'market', waits: market.waits };
         return null;
     };
 
@@ -378,18 +387,17 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
 
     // Market
     if (!ironCow && tradable) {
-        const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
-        const live = info && !info.estimated && ['book', 'custom'].includes(info.source) && info.price > 0;
+        const live = liveBuy(itemHrid);
         // A Buy side on the bid is an order that waits for a seller: how long is not known
-        const waits = live && info.source === 'book' && getPricingMode('profit', 'buy') === 'bid';
+        const waits = Boolean(live?.waits);
         rows.push({
             kind: 'buy',
             label: 'Market',
             detail: live ? (waits ? 'buy order (bid)' : 'buy now (ask)') : null,
             incomplete: live ? null : 'no live sell order',
-            perItem: live ? { gross: info.price, credit: 0, net: info.price } : null,
+            perItem: live ? { gross: live.price, credit: 0, net: live.price } : null,
             secondsPerItem: waits ? null : 0,
-            purchase: live ? { hrid: itemHrid, ask: info.price, perItem: 1, waits } : null,
+            purchase: live ? { hrid: itemHrid, ask: live.price, perItem: 1, waits } : null,
         });
     }
 
@@ -475,12 +483,24 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
             const figures = route ? perTarget(route, itemHrid) : null;
             if (!figures) continue;
             const drinksUnpriced = (profit?.drinkCosts || []).some((drink) => drink?.missingPrice);
+            // A drink priced only by a value-map estimate has no order behind it (the drink rows carry no
+            // estimate flag, so its price is read here)
+            const drinksEstimated = (drinks || [])
+                .map((drink) => drink?.itemHrid)
+                .filter((hrid) => hrid && !liveBuy(hrid));
             // An Iron Cow buys nothing, so its drink spend and sales are not market figures
-            const incomplete = ironCow ? IRON_COW_UNPRICED : drinksUnpriced ? 'a drink has no price' : null;
+            const incomplete = ironCow
+                ? IRON_COW_UNPRICED
+                : drinksUnpriced
+                  ? 'a drink has no price'
+                  : drinksEstimated.length > 0
+                    ? `no live sell order for ${drinksEstimated.map(nameOf).join(', ')}`
+                    : null;
             rows.push({
                 ...base,
                 detail: `${formatYield(figures.yieldPerSource)} per action`,
                 incomplete,
+                estimate: !ironCow && !drinksUnpriced && drinksEstimated.length > 0 ? figures.net : undefined,
                 perItem: incomplete ? null : { gross: figures.gross, credit: figures.credit, net: figures.net },
                 partialCredit: !incomplete && creditIsPartial(route, itemHrid, sell),
                 secondsPerItem: figures.seconds,
@@ -520,10 +540,17 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 continue;
             }
             try {
+                // The calculators price the source themselves; a source only the coin shop sells has no market
+                // price there, so the price chosen here goes in with it
+                const opts = {
+                    buy: bought.price,
+                    sell,
+                    inputBuyOverride: (hrid) => (hrid === sourceHrid ? bought.price : null),
+                };
                 const routes =
                     verb === 'transmute'
-                        ? transmuteSetups(sourceHrid, alchemy.transmuteDropTable, { buy: bought.price, sell })
-                        : decomposeSetups(sourceHrid, alchemy.decomposeItems, { buy: bought.price, sell });
+                        ? transmuteSetups(sourceHrid, alchemy.transmuteDropTable, opts)
+                        : decomposeSetups(sourceHrid, alchemy.decomposeItems, opts);
                 let best = null;
                 for (const route of routes) {
                     const figures = perTarget(route, itemHrid);
@@ -531,15 +558,17 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 }
                 if (!best) continue;
                 const { route, figures } = best;
+                // A source bought on the bid waits for sellers like the Market row does: time unknown
+                const waits = bought.from === 'market' && bought.waits;
                 rows.push({
                     ...base,
                     detail: `${formatYield(figures.yieldPerSource)} per ${nameOf(sourceHrid)}${bought.from === 'shop' ? ' (shop)' : ''}`,
                     perItem: { gross: figures.gross, credit: figures.credit, net: figures.net },
                     partialCredit: creditIsPartial(route, itemHrid, sell),
-                    secondsPerItem: figures.seconds,
+                    secondsPerItem: waits ? null : figures.seconds,
                     purchase:
                         bought.from === 'market'
-                            ? { hrid: sourceHrid, ask: bought.price, perItem: 1 / figures.yieldPerSource }
+                            ? { hrid: sourceHrid, ask: bought.price, perItem: 1 / figures.yieldPerSource, waits }
                             : null,
                 });
             } catch (error) {
@@ -579,11 +608,12 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
  * @returns {Array<Object>}
  */
 function decomposeSetups(sourceHrid, outputs, opts) {
-    const listed = alchemyProfitCalculator.calculateCandidateResults?.('decompose', sourceHrid) ?? [];
+    const override = opts?.inputBuyOverride ?? null;
+    const listed = alchemyProfitCalculator.calculateCandidateResults?.('decompose', sourceHrid, override) ?? [];
     const candidates =
         listed.length > 0
             ? listed.filter(setupIsBuyable)
-            : [alchemyProfitCalculator.calculateDecomposeProfit(sourceHrid)];
+            : [alchemyProfitCalculator.calculateDecomposeProfit(sourceHrid, 0, false, null, null, null, override)];
     return candidates
         .map((result) => (result ? decomposeRoute(sourceHrid, result, outputs, opts) : null))
         .filter(Boolean);
@@ -648,9 +678,13 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
     }
     // A value-map estimate is no order anyone can fill: the row is incomplete, as the Market row is for an
     // item with only an estimate, and the estimated figure is shown only as such
-    const estimated = [...(data.materialCosts || []), ...(data.teaCosts || [])].filter(
-        (entry) => entry?.estimatedPrice
-    );
+    // Tea rows carry no estimate flag (only `missingPrice`), so a tea's price is read for where it came from
+    const estimated = [
+        ...(data.materialCosts || []).filter((entry) => entry?.estimatedPrice),
+        ...(data.teaCosts || []).filter(
+            (entry) => entry?.itemHrid && (entry.estimatedPrice || !liveBuy(entry.itemHrid))
+        ),
+    ];
     if (estimated.length > 0) {
         return {
             ...base,
@@ -720,12 +754,16 @@ export function containerRow(
         }
     }
     const gross = (bought.price + key) / perOpen;
+    // A container bought on the bid waits for sellers like the Market row does: time unknown
+    const waits = bought.from === 'market' && Boolean(bought.waits);
     return {
         ...base,
         detail: `${base.detail}${bought.from === 'shop' ? ' (shop)' : ''}`,
         perItem: { gross, credit: credit / perOpen, net: gross - credit / perOpen },
         partialCredit,
-        purchase: bought.from === 'market' ? { hrid: containerHrid, ask: bought.price, perItem: 1 / perOpen } : null,
+        secondsPerItem: waits ? null : 0,
+        purchase:
+            bought.from === 'market' ? { hrid: containerHrid, ask: bought.price, perItem: 1 / perOpen, waits } : null,
     };
 }
 
