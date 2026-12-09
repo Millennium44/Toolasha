@@ -206,6 +206,16 @@ function calculateAlchemyBonusDrops(
 
     // The container EV calculator records how many contained drops it could not price
     const containerPartlyUnpriced = (hrid) => (expectedValueCalculator.containerMissingCounts?.get(hrid) || 0) > 0;
+    // Personal-use mode: a container's expected value with untaxed contents. Worked fresh (the shared cache
+    // holds the taxed figure, and the gross pass records no missing count), so it says itself when it is partial.
+    const grossContainer = (hrid) => {
+        const result = expectedValueCalculator.calculateContainerValue(hrid, null, {
+            path: new Set([hrid]),
+            truncated: false,
+            gross: true,
+        });
+        return { value: result?.expectedValue || 0, partial: Boolean(result?.isPartial) };
+    };
 
     const bonusDrops = [];
     // Bonus drops nobody can price still ride in at 0 revenue; the caller lists them beside
@@ -225,12 +235,11 @@ function calculateAlchemyBonusDrops(
     let essenceNetPrice = 0;
     const essenceItemDetails = itemDetailMap['/items/alchemy_essence'];
     if (essenceItemDetails?.isOpenable) {
-        essencePrice =
-            (excludeSellTax
-                ? expectedValueCalculator.calculateGrossContainerValue('/items/alchemy_essence')
-                : expectedValueCalculator.getCachedValue('/items/alchemy_essence')) || 0;
+        const gross = excludeSellTax ? grossContainer('/items/alchemy_essence') : null;
+        essencePrice = gross ? gross.value : expectedValueCalculator.getCachedValue('/items/alchemy_essence') || 0;
         essenceNetPrice = essencePrice;
-        if (!(essencePrice > 0) || containerPartlyUnpriced('/items/alchemy_essence')) {
+        const partial = gross ? gross.partial : containerPartlyUnpriced('/items/alchemy_essence');
+        if (!(essencePrice > 0) || partial) {
             unpricedDrops.push('/items/alchemy_essence');
         }
     } else {
@@ -277,14 +286,16 @@ function calculateAlchemyBonusDrops(
     const crateItemDetails = itemDetailMap[crateHrid];
     if (crateItemDetails?.isOpenable) {
         // Try cached EV first, then compute on-demand if cache is empty
-        cratePrice =
-            (excludeSellTax
-                ? expectedValueCalculator.calculateGrossContainerValue(crateHrid)
-                : expectedValueCalculator.getCachedValue(crateHrid) ||
-                  expectedValueCalculator.calculateSingleContainer(crateHrid)) || 0;
+        const gross = excludeSellTax ? grossContainer(crateHrid) : null;
+        cratePrice = gross
+            ? gross.value
+            : expectedValueCalculator.getCachedValue(crateHrid) ||
+              expectedValueCalculator.calculateSingleContainer(crateHrid) ||
+              0;
         crateNetPrice = cratePrice;
         // A positive but partial value is a floor, not an estimate: some contained drop had no price
-        if (!(cratePrice > 0) || containerPartlyUnpriced(crateHrid)) unpricedDrops.push(crateHrid);
+        const partial = gross ? gross.partial : containerPartlyUnpriced(crateHrid);
+        if (!(cratePrice > 0) || partial) unpricedDrops.push(crateHrid);
     } else {
         const marketPrice = getItemPrice(crateHrid, { context: 'profit', side: 'sell' });
         if (marketPrice === null || marketPrice === undefined) unpricedDrops.push(crateHrid);

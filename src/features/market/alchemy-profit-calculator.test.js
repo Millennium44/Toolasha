@@ -52,6 +52,8 @@ const mocks = vi.hoisted(() => ({
     gameMode: 'standard',
     /** Untaxed (gross) container EVs, for the personal-use sell-tax switch */
     evGross: {},
+    /** Containers whose gross pass left a contained drop unpriced */
+    evGrossPartial: new Set(),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -127,7 +129,12 @@ vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null, on
 vi.mock('./expected-value-calculator.js', () => ({
     default: {
         getCachedValue: (hrid) => mocks.evCache[hrid] ?? null,
-        calculateGrossContainerValue: (hrid) => mocks.evGross[hrid] ?? null,
+        // Only the gross (personal-use) pass reaches here; it records no missing count of its own
+        calculateContainerValue: (hrid, _initData, ctx) => {
+            if (!ctx?.gross) throw new Error('only the gross pass is mocked');
+            const partial = mocks.evGrossPartial.has(hrid);
+            return { expectedValue: mocks.evGross[hrid] ?? null, isPartial: partial, missingCount: partial ? 1 : 0 };
+        },
         containerMissingCounts: { get: (hrid) => mocks.evMissing[hrid] },
         isInitialized: false,
     },
@@ -157,6 +164,7 @@ beforeEach(() => {
     mocks.settings = {};
     mocks.gameMode = 'standard';
     mocks.evGross = {};
+    mocks.evGrossPartial = new Set();
 });
 
 describe('calculateSuccessRateBreakdown', () => {
@@ -2199,6 +2207,16 @@ describe('the personal-use sell-tax switch (profitCalc_excludeSellTax)', () => {
         expect(bonus(off, ESSENCE).revenuePerAttempt).toBeCloseTo(bonus(off, ESSENCE).dropRate * 1000 * (1 - TAX), 10);
         expect(bonus(on, CRATE).revenuePerAttempt).toBeCloseTo(bonus(on, CRATE).dropRate * 6000, 10);
         expect(bonus(off, CRATE).revenuePerAttempt).toBeCloseTo(bonus(off, CRATE).dropRate * 5000, 10);
+    });
+
+    test('a gross crate with an unpriced content is listed as unpriced, though the taxed cache has no count', () => {
+        switchOn();
+        mocks.evMissing = {};
+        mocks.evGrossPartial = new Set([CRATE]);
+        const result = decompose();
+        expect(result.unpricedOutputs).toContain(CRATE);
+        mocks.evGrossPartial = new Set();
+        expect(decompose().unpricedOutputs).not.toContain(CRATE);
     });
 
     test('calculateAllProfits passes the request to every action, and keeps the sale value without it', () => {
