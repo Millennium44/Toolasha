@@ -26,6 +26,7 @@ import {
     COINIFY_BASE_SUCCESS_RATE,
     COINIFY_COINS_PER_SELL_PRICE,
     UNDER_LEVEL_PENALTY_NUMERATOR,
+    isIronCowCharacter,
 } from '../../utils/ironcow-valuation.js';
 import { SECONDS_PER_HOUR, MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { getAlchemySuccessBonus } from '../../utils/buff-parser.js';
@@ -48,6 +49,33 @@ import {
     calculateProfitPerDay,
     calculateTeaCostsPerHour,
 } from '../../utils/profit-helpers.js';
+
+/**
+ * Whether one calculation values its sold outputs without the market tax: the caller asked to follow the
+ * personal-use switch (`profitCalc_excludeSellTax`) and it is on. Opt-in, so every consumer that ranks or
+ * compares alchemy by what a sale earns (market sort, Best Items and the planner, decompose chains, "instead
+ * of buying", self-use lines, retransmute) keeps the sale value without asking. False for an Iron Cow, which
+ * pays no tax anyway, so the "sell tax excluded" marker never shows where it changes nothing.
+ * @param {{honorExcludeSellTax?: boolean}} [options]
+ * @returns {boolean}
+ */
+function sellTaxExcluded(options) {
+    return (
+        options?.honorExcludeSellTax === true &&
+        !isIronCowCharacter() &&
+        config.getSettingValue('profitCalc_excludeSellTax', false) === true
+    );
+}
+
+/**
+ * What one sold unit realizes: its price after market tax, or the whole price under the personal-use switch.
+ * @param {number} price
+ * @param {boolean} excludeSellTax - From {@link sellTaxExcluded}
+ * @returns {number}
+ */
+function afterSellTax(price, excludeSellTax) {
+    return excludeSellTax ? price : calculatePriceAfterTax(price);
+}
 
 /**
  * What an untradable cape is assumed to be worth where the market has no price for it, or null
@@ -134,9 +162,18 @@ function getAlchemySuccessBonusFromDrinks(drinkSlots, itemDetailMap, drinkConcen
  * @param {number} actionsPerHour - Actions per hour (with efficiency)
  * @param {Map} equipment - Character equipment map
  * @param {Object} itemDetailMap - Item details map
+ * @param {Object} [options]
+ * @param {boolean} [options.excludeSellTax=false] - Personal-use mode: a market drop keeps its whole price and a
+ *   container is valued with untaxed contents
  * @returns {Object} Bonus drop data with drops array and breakdowns
  */
-function calculateAlchemyBonusDrops(itemLevel, actionsPerHour, equipment, itemDetailMap) {
+function calculateAlchemyBonusDrops(
+    itemLevel,
+    actionsPerHour,
+    equipment,
+    itemDetailMap,
+    { excludeSellTax = false } = {}
+) {
     const essenceFindBonus = parseEssenceFindBonus(equipment, itemDetailMap, '/action_types/alchemy');
 
     const equipmentRareFindBonus = parseRareFindBonus(equipment, '/action_types/alchemy', itemDetailMap);
@@ -169,6 +206,16 @@ function calculateAlchemyBonusDrops(itemLevel, actionsPerHour, equipment, itemDe
 
     // The container EV calculator records how many contained drops it could not price
     const containerPartlyUnpriced = (hrid) => (expectedValueCalculator.containerMissingCounts?.get(hrid) || 0) > 0;
+    // Personal-use mode: a container's expected value with untaxed contents. Worked fresh (the shared cache
+    // holds the taxed figure, and the gross pass records no missing count), so it says itself when it is partial.
+    const grossContainer = (hrid) => {
+        const result = expectedValueCalculator.calculateContainerValue(hrid, null, {
+            path: new Set([hrid]),
+            truncated: false,
+            gross: true,
+        });
+        return { value: result?.expectedValue || 0, partial: Boolean(result?.isPartial) };
+    };
 
     const bonusDrops = [];
     // Bonus drops nobody can price still ride in at 0 revenue; the caller lists them beside
@@ -183,20 +230,23 @@ function calculateAlchemyBonusDrops(itemLevel, actionsPerHour, equipment, itemDe
 
     let essencePrice = 0;
     // What one drop realizes: a container's expected value has already paid its contents' market tax,
-    // a market sale pays it here, like every other sold output
+    // a market sale pays it here, like every other sold output. Under the personal-use switch neither is
+    // taxed: the container is valued gross (never cached, the shared cache holds the taxed figure).
     let essenceNetPrice = 0;
     const essenceItemDetails = itemDetailMap['/items/alchemy_essence'];
     if (essenceItemDetails?.isOpenable) {
-        essencePrice = expectedValueCalculator.getCachedValue('/items/alchemy_essence') || 0;
+        const gross = excludeSellTax ? grossContainer('/items/alchemy_essence') : null;
+        essencePrice = gross ? gross.value : expectedValueCalculator.getCachedValue('/items/alchemy_essence') || 0;
         essenceNetPrice = essencePrice;
-        if (!(essencePrice > 0) || containerPartlyUnpriced('/items/alchemy_essence')) {
+        const partial = gross ? gross.partial : containerPartlyUnpriced('/items/alchemy_essence');
+        if (!(essencePrice > 0) || partial) {
             unpricedDrops.push('/items/alchemy_essence');
         }
     } else {
         const marketPrice = getItemPrice('/items/alchemy_essence', { context: 'profit', side: 'sell' });
         if (marketPrice === null || marketPrice === undefined) unpricedDrops.push('/items/alchemy_essence');
         essencePrice = marketPrice || 0;
-        essenceNetPrice = calculatePriceAfterTax(essencePrice);
+        essenceNetPrice = afterSellTax(essencePrice, excludeSellTax);
     }
 
     const essenceRevenuePerHour = essenceDropsPerHour * essenceNetPrice;
@@ -236,18 +286,21 @@ function calculateAlchemyBonusDrops(itemLevel, actionsPerHour, equipment, itemDe
     const crateItemDetails = itemDetailMap[crateHrid];
     if (crateItemDetails?.isOpenable) {
         // Try cached EV first, then compute on-demand if cache is empty
-        cratePrice =
-            expectedValueCalculator.getCachedValue(crateHrid) ||
-            expectedValueCalculator.calculateSingleContainer(crateHrid) ||
-            0;
+        const gross = excludeSellTax ? grossContainer(crateHrid) : null;
+        cratePrice = gross
+            ? gross.value
+            : expectedValueCalculator.getCachedValue(crateHrid) ||
+              expectedValueCalculator.calculateSingleContainer(crateHrid) ||
+              0;
         crateNetPrice = cratePrice;
         // A positive but partial value is a floor, not an estimate: some contained drop had no price
-        if (!(cratePrice > 0) || containerPartlyUnpriced(crateHrid)) unpricedDrops.push(crateHrid);
+        const partial = gross ? gross.partial : containerPartlyUnpriced(crateHrid);
+        if (!(cratePrice > 0) || partial) unpricedDrops.push(crateHrid);
     } else {
         const marketPrice = getItemPrice(crateHrid, { context: 'profit', side: 'sell' });
         if (marketPrice === null || marketPrice === undefined) unpricedDrops.push(crateHrid);
         cratePrice = marketPrice || 0;
-        crateNetPrice = calculatePriceAfterTax(cratePrice);
+        crateNetPrice = afterSellTax(cratePrice, excludeSellTax);
     }
 
     const rareRevenuePerHour = rareDropsPerHour * crateNetPrice;
@@ -381,7 +434,10 @@ function buildActionSpeedStats(
     };
 }
 
-function calculateNoTeaEconomics(actionDetails, { equipment, skills, itemDetailMap, itemLevel }) {
+function calculateNoTeaEconomics(
+    actionDetails,
+    { equipment, skills, itemDetailMap, itemLevel, excludeSellTax = false }
+) {
     const actionStats = calculateActionStats(actionDetails, {
         skills,
         equipment,
@@ -402,7 +458,9 @@ function calculateNoTeaEconomics(actionDetails, { equipment, skills, itemDetailM
     });
     const efficiencyDecimal = actionStats.totalEfficiency / 100;
     const actionsPerHour = calculateActionsPerHour(actionTime) * (1 + efficiencyDecimal);
-    const alchemyBonus = calculateAlchemyBonusDrops(itemLevel, actionsPerHour, equipment, itemDetailMap);
+    const alchemyBonus = calculateAlchemyBonusDrops(itemLevel, actionsPerHour, equipment, itemDetailMap, {
+        excludeSellTax,
+    });
     return {
         actionTime,
         actionSpeedBreakdown,
@@ -1035,6 +1093,11 @@ class AlchemyProfitCalculator {
      *   (`(itemHrid) => price|null`), used when it is cheaper than the market or the market has none; a coin-priced
      *   NPC shop offer is the one caller. Asked for this one call only, never kept: null prices the input at the
      *   market alone. Base items only.
+     * @param {Object} [options]
+     * @param {boolean} [options.honorExcludeSellTax=false] - Follow the personal-use switch
+     *   (`profitCalc_excludeSellTax`): sold outputs keep their whole price and the result carries
+     *   `excludeSellTax: true` while it is on. Only the alchemy panel, the action bar and queue, and the item
+     *   tooltip's alchemy lines ask; everything else keeps the sale value.
      * @returns {Object|null} Detailed profit data or null if not coinifiable
      */
     calculateCoinifyProfit(
@@ -1044,9 +1107,11 @@ class AlchemyProfitCalculator {
         teaBonusOverride = null,
         actionContext = null,
         catalystChoice = null,
-        inputBuyOverride = null
+        inputBuyOverride = null,
+        options = {}
     ) {
         try {
+            const excludeSellTax = sellTaxExcluded(options);
             const gameData = dataManager.getInitClientData();
             const itemDetails = dataManager.getItemDetails(itemHrid);
 
@@ -1140,7 +1205,8 @@ class AlchemyProfitCalculator {
                 itemLevel,
                 actionsPerHourWithEfficiency,
                 equipment,
-                gameData.itemDetailMap
+                gameData.itemDetailMap,
+                { excludeSellTax }
             );
             const noTeaEconomics =
                 !catalystChoice &&
@@ -1152,6 +1218,7 @@ class AlchemyProfitCalculator {
                           skills,
                           itemDetailMap: gameData.itemDetailMap,
                           itemLevel,
+                          excludeSellTax,
                       })
                     : null;
 
@@ -1291,6 +1358,8 @@ class AlchemyProfitCalculator {
             return {
                 // Basic info
                 actionType: 'coinify',
+                /** True when the personal-use switch left the sell tax out of every sold output */
+                excludeSellTax,
                 itemHrid,
                 enhancementLevel,
                 /** Bonus drops left out of the revenue for want of a price */
@@ -1366,6 +1435,7 @@ class AlchemyProfitCalculator {
      *   (`(itemHrid) => price|null`), used when it is cheaper than the market or the market has none; a coin-priced
      *   NPC shop offer is the one caller. Asked for this one call only, never kept: null prices the input at the
      *   market alone. Base items only.
+     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
      * @returns {Object|null} Profit data or null if not decomposable
      */
     calculateDecomposeProfit(
@@ -1375,9 +1445,11 @@ class AlchemyProfitCalculator {
         teaBonusOverride = null,
         actionContext = null,
         catalystChoice = null,
-        inputBuyOverride = null
+        inputBuyOverride = null,
+        options = {}
     ) {
         try {
+            const excludeSellTax = sellTaxExcluded(options);
             const gameData = dataManager.getInitClientData();
             const itemDetails = dataManager.getItemDetails(itemHrid);
 
@@ -1487,9 +1559,10 @@ class AlchemyProfitCalculator {
                     });
                 } else if (shopValue) {
                     // Taxed: the shop value is the market sell price of what the shop converts the
-                    // token into, so turning it into gold is a market sale — matches the history windows
+                    // token into, so turning it into gold is a market sale — matches the history windows.
+                    // Under the personal-use switch the shop reward is kept, like every other output
                     const outputCount = output.count * bulkMultiplier;
-                    const afterTax = calculatePriceAfterTax(shopValue.valuePerUnit);
+                    const afterTax = afterSellTax(shopValue.valuePerUnit, excludeSellTax);
                     const dropValue = afterTax * outputCount;
                     outputValue += dropValue;
                     shopValuedOutputs.push({ itemHrid: output.itemHrid, ...shopValue });
@@ -1508,7 +1581,7 @@ class AlchemyProfitCalculator {
                     if (isPriceEstimated(output.itemHrid, { context: 'profit', side: 'sell' })) {
                         estimatedOutputs.push(output.itemHrid);
                     }
-                    const afterTax = calculatePriceAfterTax(outputPrice);
+                    const afterTax = afterSellTax(outputPrice, excludeSellTax);
                     const outputCount = output.count * bulkMultiplier;
                     const dropValue = afterTax * outputCount;
                     outputValue += dropValue;
@@ -1537,7 +1610,7 @@ class AlchemyProfitCalculator {
                     if (isPriceEstimated('/items/enhancing_essence', { context: 'profit', side: 'sell' })) {
                         estimatedOutputs.push('/items/enhancing_essence');
                     }
-                    const afterTax = calculatePriceAfterTax(essencePrice);
+                    const afterTax = afterSellTax(essencePrice, excludeSellTax);
                     const dropValue = afterTax * essenceAmount;
                     outputValue += dropValue;
 
@@ -1565,7 +1638,8 @@ class AlchemyProfitCalculator {
                 itemLevel,
                 actionsPerHourWithEfficiency,
                 equipment,
-                gameData.itemDetailMap
+                gameData.itemDetailMap,
+                { excludeSellTax }
             );
             const noTeaEconomics =
                 !catalystChoice &&
@@ -1577,6 +1651,7 @@ class AlchemyProfitCalculator {
                           skills,
                           itemDetailMap: gameData.itemDetailMap,
                           itemLevel,
+                          excludeSellTax,
                       })
                     : null;
 
@@ -1713,6 +1788,8 @@ class AlchemyProfitCalculator {
             return {
                 // Basic info
                 actionType: 'decompose',
+                /** True when the personal-use switch left the sell tax out of every sold output */
+                excludeSellTax,
                 itemHrid,
                 enhancementLevel,
                 /** Output hrids left out of the revenue for want of a price */
@@ -1793,6 +1870,7 @@ class AlchemyProfitCalculator {
      *   (`(itemHrid) => price|null`), used when it is cheaper than the market or the market has none; a coin-priced
      *   NPC shop offer is the one caller. Asked for this one call only, never kept: null prices the input at the
      *   market alone. Base items only.
+     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
      * @returns {Object|null} Profit data or null if not transmutable
      */
     calculateTransmuteProfit(
@@ -1802,9 +1880,11 @@ class AlchemyProfitCalculator {
         catalystChoice = null,
         actionContext = null,
         enhancementLevel = 0,
-        inputBuyOverride = null
+        inputBuyOverride = null,
+        options = {}
     ) {
         try {
+            const excludeSellTax = sellTaxExcluded(options);
             const gameData = dataManager.getInitClientData();
             const itemDetails = dataManager.getItemDetails(itemHrid);
 
@@ -1965,7 +2045,7 @@ class AlchemyProfitCalculator {
                     if (!isSelfReturn && isPriceEstimated(drop.itemHrid, { context: 'profit', side: 'sell' })) {
                         estimatedOutputs.push(drop.itemHrid);
                     }
-                    const afterTax = calculatePriceAfterTax(outputPrice);
+                    const afterTax = afterSellTax(outputPrice, excludeSellTax);
                     // Expected value: price × dropRate × averageCount × bulkMultiplier
                     const dropValue = afterTax * drop.dropRate * averageCount * bulkMultiplier;
 
@@ -2002,7 +2082,8 @@ class AlchemyProfitCalculator {
                 itemLevel,
                 actionsPerHourWithEfficiency,
                 equipment,
-                gameData.itemDetailMap
+                gameData.itemDetailMap,
+                { excludeSellTax }
             );
             const noTeaEconomics =
                 !catalystChoice &&
@@ -2014,6 +2095,7 @@ class AlchemyProfitCalculator {
                           skills,
                           itemDetailMap: gameData.itemDetailMap,
                           itemLevel,
+                          excludeSellTax,
                       })
                     : null;
 
@@ -2159,6 +2241,8 @@ class AlchemyProfitCalculator {
             return {
                 // Basic info
                 actionType: 'transmute',
+                /** True when the personal-use switch left the sell tax out of every sold output */
+                excludeSellTax,
                 itemHrid,
                 enhancementLevel,
                 /** Output hrids left out of the revenue for want of a price */
@@ -2275,6 +2359,7 @@ class AlchemyProfitCalculator {
      * @param {boolean} useLiveSetup
      * @param {number|null} teaBonusOverride
      * @param {{equipment?: Map, drinks?: Array, skills?: Array}|null} actionContext
+     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
      * @returns {Object|null}
      */
     calculateUnrefineProfit(
@@ -2282,9 +2367,11 @@ class AlchemyProfitCalculator {
         enhancementLevel = 0,
         useLiveSetup = false,
         teaBonusOverride = null,
-        actionContext = null
+        actionContext = null,
+        options = {}
     ) {
         try {
+            const excludeSellTax = sellTaxExcluded(options);
             const gameData = dataManager.getInitClientData();
             const itemDetails = dataManager.getItemDetails(itemHrid);
             const unrefineDetail = itemDetails?.alchemyDetail?.unrefineDetail;
@@ -2332,7 +2419,7 @@ class AlchemyProfitCalculator {
 
             const baseOutputAfterTax = outputQuote.assumedCape
                 ? baseOutputPrice
-                : calculatePriceAfterTax(baseOutputPrice);
+                : afterSellTax(baseOutputPrice, excludeSellTax);
             let outputValue = baseOutputAfterTax;
             const unpricedOutputs = [];
             const estimatedOutputs =
@@ -2362,7 +2449,7 @@ class AlchemyProfitCalculator {
                     if (isPriceEstimated(shard.itemHrid, { context: 'profit', side: 'sell' })) {
                         estimatedOutputs.push(shard.itemHrid);
                     }
-                    const afterTax = calculatePriceAfterTax(price);
+                    const afterTax = afterSellTax(price, excludeSellTax);
                     outputValue += afterTax * shard.count;
                     dropDetails.push({
                         itemHrid: shard.itemHrid,
@@ -2386,7 +2473,8 @@ class AlchemyProfitCalculator {
                 itemDetails.itemLevel || 1,
                 actionsPerHour,
                 equipment,
-                gameData.itemDetailMap
+                gameData.itemDetailMap,
+                { excludeSellTax }
             );
             const noTeaEconomics =
                 !useLiveSetup && !actionContext?.fixedTeaSelection && drinkSlots?.some((drink) => drink?.itemHrid)
@@ -2395,6 +2483,7 @@ class AlchemyProfitCalculator {
                           skills,
                           itemDetailMap: gameData.itemDetailMap,
                           itemLevel: itemDetails.itemLevel || 1,
+                          excludeSellTax,
                       })
                     : null;
             const teaCosts = calculateTeaCostsPerHour({
@@ -2468,6 +2557,8 @@ class AlchemyProfitCalculator {
 
             return {
                 actionType: 'unrefine',
+                /** True when the personal-use switch left the sell tax out of every sold output */
+                excludeSellTax,
                 itemHrid,
                 enhancementLevel,
                 unpricedOutputs: [...unpricedOutputs, ...alchemyBonus.unpricedDrops],
@@ -2558,32 +2649,51 @@ class AlchemyProfitCalculator {
      * Calculate all applicable profits for an item
      * @param {string} itemHrid - Item HRID
      * @param {number} enhancementLevel - Enhancement level (default 0)
+     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
      * @returns {Object} Object with all applicable profit calculations
      */
-    calculateAllProfits(itemHrid, enhancementLevel = 0) {
+    calculateAllProfits(itemHrid, enhancementLevel = 0, options = {}) {
         const results = {};
 
         // Try coinify
-        const coinifyProfit = this.calculateCoinifyProfit(itemHrid, enhancementLevel);
+        const coinifyProfit = this.calculateCoinifyProfit(
+            itemHrid,
+            enhancementLevel,
+            false,
+            null,
+            null,
+            null,
+            null,
+            options
+        );
         if (coinifyProfit) {
             results.coinify = coinifyProfit;
         }
 
         // Try decompose
-        const decomposeProfit = this.calculateDecomposeProfit(itemHrid, enhancementLevel);
+        const decomposeProfit = this.calculateDecomposeProfit(
+            itemHrid,
+            enhancementLevel,
+            false,
+            null,
+            null,
+            null,
+            null,
+            options
+        );
         if (decomposeProfit) {
             results.decompose = decomposeProfit;
         }
 
         // Try transmute (only for base items)
         if (enhancementLevel === 0) {
-            const transmuteProfit = this.calculateTransmuteProfit(itemHrid);
+            const transmuteProfit = this.calculateTransmuteProfit(itemHrid, false, null, null, null, 0, null, options);
             if (transmuteProfit) {
                 results.transmute = transmuteProfit;
             }
         }
 
-        const unrefineProfit = this.calculateUnrefineProfit(itemHrid, enhancementLevel);
+        const unrefineProfit = this.calculateUnrefineProfit(itemHrid, enhancementLevel, false, null, null, options);
         if (unrefineProfit) {
             results.unrefine = unrefineProfit;
         }

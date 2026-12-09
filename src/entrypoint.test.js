@@ -1427,7 +1427,7 @@ describe('the registry entries the entrypoint hands over', () => {
         const entry = registered.find((e) => e.key === 'emptyQueueNotification');
 
         expect(entry, 'emptyQueueNotification is no longer registered').toBeTruthy();
-        expect(entry.setting).toBe('notifiEmptyAction');
+        expect(entry.setting).toEqual(['notifiEmptyAction', 'notifiQueueThresholds']);
     });
 
     test('the overbid table is gated on its own setting and live-stopped', () => {

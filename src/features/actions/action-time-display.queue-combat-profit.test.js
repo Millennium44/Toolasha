@@ -818,7 +818,9 @@ describe('the queue value total with no priced rows', () => {
             // The October 3 item map contains Abyssal Essence with a transmute table for
             // Golem Essence, Twilight Essence, and Abyssal Essence.
             await expect(actionTimeDisplay.calculateProfitForAction(action)).resolves.toBeNull();
-            expect(game.alchemyProfitCalls).toEqual([['transmute', ABYSSAL_ESSENCE, true, null, 'none', null, 0]]);
+            expect(game.alchemyProfitCalls).toEqual([
+                ['transmute', ABYSSAL_ESSENCE, true, null, 'none', null, 0, null, { honorExcludeSellTax: true }],
+            ]);
         }
     );
 

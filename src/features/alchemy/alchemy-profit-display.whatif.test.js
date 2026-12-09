@@ -161,7 +161,9 @@ describe('the equipped catalyst', () => {
         await display.updateDisplay(container);
 
         expect(calculator.decompose).toHaveBeenCalledTimes(1);
-        expect(calculator.decompose).toHaveBeenCalledWith(EGG, 0, true);
+        expect(calculator.decompose).toHaveBeenCalledWith(EGG, 0, true, null, null, null, null, {
+            honorExcludeSellTax: true,
+        });
         expect(whatIfState.getCatalystWhatIfResult()).toBeNull();
         expect(profitSection().textContent).not.toContain('⚠ what-if');
         // The picker is there, Equipped pressed
@@ -207,7 +209,9 @@ describe('a localized client', () => {
         await display.updateDisplay(container);
 
         expect(calculator.coinify).not.toHaveBeenCalled();
-        expect(calculator.transmute).toHaveBeenCalledWith(EGG, true, null, 'prime', null, 0);
+        expect(calculator.transmute).toHaveBeenCalledWith(EGG, true, null, 'prime', null, 0, null, {
+            honorExcludeSellTax: true,
+        });
         expect(whatIfState.getCatalystWhatIfResult()?.actionType).toBe('transmute');
     });
 });
@@ -219,7 +223,9 @@ describe('a picked catalyst', () => {
         const container = mountPanel();
         await display.updateDisplay(container);
 
-        expect(calculator.decompose).toHaveBeenCalledWith(EGG, 0, true, null, null, 'prime');
+        expect(calculator.decompose).toHaveBeenCalledWith(EGG, 0, true, null, null, 'prime', null, {
+            honorExcludeSellTax: true,
+        });
         const header = profitSection().querySelector('.mwi-section-header').parentElement.textContent;
         expect(header).toContain('5.00K/hr');
         expect(header).toContain('⚠ what-if');
@@ -328,13 +334,17 @@ describe('a picked catalyst', () => {
         whatIfState.setCatalystWhatIf('prime');
         selectTab('Coinify');
         await display.updateDisplay(mountPanel());
-        expect(calculator.coinify).toHaveBeenCalledWith(EGG, 0, true, null, null, 'prime');
+        expect(calculator.coinify).toHaveBeenCalledWith(EGG, 0, true, null, null, 'prime', null, {
+            honorExcludeSellTax: true,
+        });
 
         document.body.innerHTML = '';
         selectTab('Transmute');
         panel.requirements = [{ itemHrid: EGG, enhancementLevel: 2 }];
         await display.updateDisplay(mountPanel());
-        expect(calculator.transmute).toHaveBeenCalledWith(EGG, true, null, 'prime', null, 2);
+        expect(calculator.transmute).toHaveBeenCalledWith(EGG, true, null, 'prime', null, 2, null, {
+            honorExcludeSellTax: true,
+        });
     });
 
     test('Unrefine takes no catalyst: no picker, no what-if call', async () => {

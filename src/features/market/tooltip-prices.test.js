@@ -31,7 +31,15 @@ const settings = vi.hoisted(() => ({
 /** Crafting planner stand-in and direct-material prices for the Best plan row */
 const planState = vi.hoisted(() => ({ planner: null, prices: {} }));
 const characterState = vi.hoisted(() => ({ data: null }));
-const alchemyState = vi.hoisted(() => ({ profits: {}, candidates: {}, decompose: {} }));
+const alchemyState = vi.hoisted(() => ({
+    profits: {},
+    candidates: {},
+    decompose: {},
+    /** What calculateAllProfits answers when asked to follow the sell-tax switch (null: same as `profits`) */
+    honoredProfits: null,
+    /** The options each calculateAllProfits call carried */
+    allProfitsCalls: [],
+}));
 const openableState = vi.hoisted(() => ({ drops: {} }));
 const gatheringState = vi.hoisted(() => ({ actionDetailMap: {}, profitData: null, options: [] }));
 /** Items the market cannot price, and the shop-conversion value (if any) for each */
@@ -222,7 +230,12 @@ vi.mock('./profit-calculator.js', () => ({
 }));
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
-        calculateAllProfits: () => alchemyState.profits,
+        calculateAllProfits: (_hrid, _level, options) => {
+            alchemyState.allProfitsCalls.push(options ?? null);
+            return options?.honorExcludeSellTax && alchemyState.honoredProfits
+                ? alchemyState.honoredProfits
+                : alchemyState.profits;
+        },
         calculateDecomposeProfit: (hrid) => alchemyState.decompose[hrid] ?? null,
         calculateCandidateResults: (type, hrid) => alchemyState.candidates[`${type}|${hrid}`] ?? [],
     },
@@ -405,6 +418,8 @@ beforeEach(async () => {
     alchemyState.profits = {};
     alchemyState.candidates = {};
     alchemyState.decompose = {};
+    alchemyState.honoredProfits = null;
+    alchemyState.allProfitsCalls = [];
     openableState.drops = {};
     gatheringState.actionDetailMap = {};
     gatheringState.profitData = null;
@@ -1468,6 +1483,37 @@ describe('self-use alchemy lines', () => {
         await tooltipPrices.injectMultiActionProfitDisplay(el, hrid, 0);
         return el.querySelector('.market-multi-action-injected');
     };
+
+    test('the sell-tax switch on: the profit lines show the untaxed figure, marked, beside the sale-valued source', async () => {
+        settings.multiAction = true;
+        settings.excludeSellTax = true;
+        alchemyState.profits = { decompose: cheeseSwordDecompose() };
+        alchemyState.honoredProfits = {
+            decompose: { ...cheeseSwordDecompose(), profitPerHour: 1200, profitPerAction: 12, excludeSellTax: true },
+        };
+        try {
+            const block = await blockFor('/items/cheese_sword');
+            expect(block.textContent).toContain('Decompose: 1.2K/hr ⚠');
+            expect(block.innerHTML).toContain('Sell tax excluded');
+            // The sale-valued result is still worked (the self-use lines read it), the shown one asked for the switch
+            expect(alchemyState.allProfitsCalls).toEqual([null, { honorExcludeSellTax: true }]);
+        } finally {
+            delete settings.excludeSellTax;
+        }
+    });
+
+    test('the sell-tax switch off: one sale-valued call, no marker', async () => {
+        settings.multiAction = true;
+        settings.excludeSellTax = false;
+        alchemyState.profits = { decompose: cheeseSwordDecompose() };
+        try {
+            const block = await blockFor('/items/cheese_sword');
+            expect(block.textContent).not.toContain('⚠');
+            expect(alchemyState.allProfitsCalls).toEqual([null]);
+        } finally {
+            delete settings.excludeSellTax;
+        }
+    });
 
     test('the setting off leaves the alternative actions exactly as they were', async () => {
         alchemyState.profits = { decompose: cheeseSwordDecompose() };

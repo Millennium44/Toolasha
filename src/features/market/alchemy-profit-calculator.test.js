@@ -46,9 +46,22 @@ const mocks = vi.hoisted(() => ({
     capeCalls: [],
     /** side -> pricing mode the market-data mock answers */
     pricingModes: {},
+    /** Setting values getSettingValue answers (anything else gets its fallback) */
+    settings: {},
+    /** The character's game mode, for the Iron Cow check */
+    gameMode: 'standard',
+    /** Untaxed (gross) container EVs, for the personal-use sell-tax switch */
+    evGross: {},
+    /** Containers whose gross pass left a contained drop unpriced */
+    evGrossPartial: new Set(),
 }));
 
-vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: (k, f) => f } }));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => true,
+        getSettingValue: (k, f) => (Object.hasOwn(mocks.settings, k) ? mocks.settings[k] : f),
+    },
+}));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => mocks.initClientData,
@@ -59,6 +72,7 @@ vi.mock('../../core/data-manager.js', () => ({
         characterData: {},
         getAchievementBuffFlatBoost: () => 0,
         getPersonalBuffFlatBoost: () => 0,
+        getCurrentCharacterGameMode: () => mocks.gameMode,
     },
 }));
 vi.mock('../../utils/tea-parser.js', () => ({
@@ -115,6 +129,12 @@ vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null, on
 vi.mock('./expected-value-calculator.js', () => ({
     default: {
         getCachedValue: (hrid) => mocks.evCache[hrid] ?? null,
+        // Only the gross (personal-use) pass reaches here; it records no missing count of its own
+        calculateContainerValue: (hrid, _initData, ctx) => {
+            if (!ctx?.gross) throw new Error('only the gross pass is mocked');
+            const partial = mocks.evGrossPartial.has(hrid);
+            return { expectedValue: mocks.evGross[hrid] ?? null, isPartial: partial, missingCount: partial ? 1 : 0 };
+        },
         containerMissingCounts: { get: (hrid) => mocks.evMissing[hrid] },
         isInitialized: false,
     },
@@ -141,6 +161,10 @@ beforeEach(() => {
     mocks.capeValues = {};
     mocks.capeCalls = [];
     mocks.pricingModes = {};
+    mocks.settings = {};
+    mocks.gameMode = 'standard';
+    mocks.evGross = {};
+    mocks.evGrossPartial = new Set();
 });
 
 describe('calculateSuccessRateBreakdown', () => {
@@ -1977,5 +2001,230 @@ describe('cached item map after a game patch', () => {
         expect(alchemyProfitCalculator.getItemDetailMap()['/items/dragon_scale_coffee'].name).toBe(
             'Dragon Scale Coffee'
         );
+    });
+});
+
+describe('the personal-use sell-tax switch (profitCalc_excludeSellTax)', () => {
+    const TAX = 0.04;
+    const A = '/items/output_a';
+    const B = '/items/output_b';
+    const UNPRICED = '/items/unpriced_output';
+    const TOKEN = '/items/labyrinth_token';
+    const SHARD = '/items/refinement_shard';
+    const ESSENCE = '/items/alchemy_essence';
+    const CRATE = '/items/small_artisans_crate';
+    const ENH_ESSENCE = '/items/enhancing_essence';
+    const alchemyAction = { type: '/action_types/alchemy', baseTimeCost: 20e9 };
+    const HONOR = { honorExcludeSellTax: true };
+
+    beforeEach(() => {
+        mocks.initClientData = {
+            itemDetailMap: {
+                '/items/scrap': {
+                    name: 'Scrap',
+                    itemLevel: 10,
+                    sellPrice: 5,
+                    alchemyDetail: {
+                        bulkMultiplier: 1,
+                        decomposeItems: [
+                            { itemHrid: A, count: 2 },
+                            { itemHrid: B, count: 1 },
+                            { itemHrid: UNPRICED, count: 1 },
+                            { itemHrid: TOKEN, count: 1 },
+                        ],
+                    },
+                },
+                '/items/milk': {
+                    name: 'Milk',
+                    itemLevel: 10,
+                    sellPrice: 20,
+                    alchemyDetail: {
+                        transmuteSuccessRate: 0.5,
+                        transmuteDropTable: [
+                            { itemHrid: A, dropRate: 0.5, minCount: 1, maxCount: 1 },
+                            { itemHrid: B, dropRate: 0.25, minCount: 2, maxCount: 2 },
+                            { itemHrid: UNPRICED, dropRate: 0.25, minCount: 1, maxCount: 1 },
+                        ],
+                    },
+                },
+                '/items/cheese': {
+                    name: 'Cheese',
+                    itemLevel: 10,
+                    sellPrice: 100,
+                    alchemyDetail: { isCoinifiable: true, bulkMultiplier: 1 },
+                },
+                '/items/refined_thing': {
+                    name: 'Refined Thing',
+                    itemLevel: 10,
+                    alchemyDetail: { unrefineDetail: { baseItemHrid: A, shardReturn: { itemHrid: SHARD, count: 3 } } },
+                },
+                [A]: { name: 'A' },
+                [B]: { name: 'B' },
+                [UNPRICED]: { name: 'Unpriced' },
+                [TOKEN]: { name: 'Labyrinth Token' },
+                [SHARD]: { name: 'Shard' },
+                [ENH_ESSENCE]: { name: 'Enhancing Essence' },
+                [ESSENCE]: { name: 'Alchemy Essence', isOpenable: false },
+                [CRATE]: { name: "Small Artisan's Crate", isOpenable: true },
+            },
+            actionDetailMap: {
+                '/actions/alchemy/coinify': alchemyAction,
+                '/actions/alchemy/decompose': alchemyAction,
+                '/actions/alchemy/transmute': alchemyAction,
+                '/actions/alchemy/unrefine': alchemyAction,
+            },
+        };
+        mocks.actionStats = { actionTime: 20, totalEfficiency: 0, efficiencyBreakdown: {} };
+        mocks.itemPrice = 0;
+        mocks.itemPrices = {
+            '/items/scrap': 10,
+            '/items/milk': 10,
+            '/items/cheese': 10,
+            '/items/refined_thing': 10,
+            [A]: 100,
+            [B]: 50,
+            [UNPRICED]: null,
+            [TOKEN]: null,
+            [SHARD]: 20,
+            [ENH_ESSENCE]: 40,
+            [ESSENCE]: 1000,
+        };
+        mocks.shopValues = { [TOKEN]: { valuePerUnit: 30, sourceItemName: 'Seal' } };
+        mocks.evCache = { [CRATE]: 5000 };
+        mocks.evGross = { [CRATE]: 6000 };
+        mocks.evMissing = {};
+    });
+
+    const switchOn = () => {
+        mocks.settings = { profitCalc_excludeSellTax: true };
+    };
+    const decompose = (level = 0, options = HONOR) =>
+        alchemyProfitCalculator.calculateDecomposeProfit('/items/scrap', level, false, null, null, null, null, options);
+    /** Each decompose output's value per success, keyed by hrid (bonus drops left out) */
+    const perSuccess = (result) =>
+        Object.fromEntries(
+            result.dropRevenues
+                .filter((d) => !d.isRare && d.itemHrid !== ESSENCE)
+                .map((d) => [d.itemHrid, d.revenuePerAttempt / result.successRate])
+        );
+    const bonus = (result, hrid) => result.dropRevenues.find((d) => d.itemHrid === hrid);
+
+    describe('decompose: several outputs, one unpriced, one valued through the shop', () => {
+        test('switch off: every sold output pays the tax, the flag is off', () => {
+            const result = decompose();
+            expect(result.excludeSellTax).toBe(false);
+            const v = perSuccess(result);
+            expect(v[A]).toBeCloseTo(2 * 100 * (1 - TAX), 8);
+            expect(v[B]).toBeCloseTo(50 * (1 - TAX), 8);
+            expect(v[TOKEN]).toBeCloseTo(30 * (1 - TAX), 8);
+            expect(result.unpricedOutputs).toContain(UNPRICED);
+            expect(bonus(result, CRATE).revenuePerAttempt).toBeCloseTo(bonus(result, CRATE).dropRate * 5000, 10);
+        });
+
+        test('switch on and followed: every output keeps its whole price, the unpriced one stays unpriced', () => {
+            switchOn();
+            const result = decompose();
+            expect(result.excludeSellTax).toBe(true);
+            const v = perSuccess(result);
+            expect(v[A]).toBeCloseTo(200, 8);
+            expect(v[B]).toBeCloseTo(50, 8);
+            expect(v[TOKEN]).toBeCloseTo(30, 8);
+            expect(v[UNPRICED]).toBeUndefined();
+            expect(result.unpricedOutputs).toContain(UNPRICED);
+            // Bonus drops too: the market essence untaxed, the crate at its gross expected value
+            expect(bonus(result, ESSENCE).revenuePerAttempt).toBeCloseTo(bonus(result, ESSENCE).dropRate * 1000, 10);
+            expect(bonus(result, CRATE).revenuePerAttempt).toBeCloseTo(bonus(result, CRATE).dropRate * 6000, 10);
+        });
+
+        test('an enhanced input returns its enhancing essence untaxed under the switch', () => {
+            const essenceOf = (result) => result.dropRevenues.find((d) => d.itemHrid === ENH_ESSENCE);
+            const off = decompose(2);
+            switchOn();
+            const on = decompose(2);
+            const count = essenceOf(on).count;
+            expect(count).toBeGreaterThan(0);
+            expect(essenceOf(on).revenuePerAttempt / on.successRate).toBeCloseTo(40 * count, 8);
+            expect(essenceOf(off).revenuePerAttempt / off.successRate).toBeCloseTo(40 * count * (1 - TAX), 8);
+        });
+
+        test('switch on, default call (market sort, Best Items, the planner): still the sale value', () => {
+            switchOn();
+            const result = alchemyProfitCalculator.calculateDecomposeProfit('/items/scrap', 0);
+            expect(result.excludeSellTax).toBe(false);
+            const v = perSuccess(result);
+            expect(v[A]).toBeCloseTo(2 * 100 * (1 - TAX), 8);
+            expect(v[TOKEN]).toBeCloseTo(30 * (1 - TAX), 8);
+            expect(bonus(result, CRATE).revenuePerAttempt).toBeCloseTo(bonus(result, CRATE).dropRate * 5000, 10);
+        });
+
+        test('Iron Cow with the switch on: no tax either way, and no marker', () => {
+            switchOn();
+            mocks.gameMode = 'ironcow';
+            const honored = decompose();
+            const plain = alchemyProfitCalculator.calculateDecomposeProfit('/items/scrap', 0);
+            expect(honored.excludeSellTax).toBe(false);
+            expect(honored.profitPerHour).toBeCloseTo(plain.profitPerHour, 8);
+            expect(perSuccess(honored)[A]).toBeCloseTo(200, 8);
+        });
+    });
+
+    test('transmute: priced outputs untaxed under the switch, the unpriced one still listed', () => {
+        const run = () =>
+            alchemyProfitCalculator.calculateTransmuteProfit('/items/milk', false, null, null, null, 0, null, HONOR);
+        const off = run();
+        switchOn();
+        const on = run();
+        const valueOf = (result, hrid) => result.dropRevenues.find((d) => d.itemHrid === hrid).revenuePerAttempt;
+        expect(on.excludeSellTax).toBe(true);
+        expect(off.excludeSellTax).toBe(false);
+        expect(valueOf(on, A) / on.successRate).toBeCloseTo(0.5 * 100, 8);
+        expect(valueOf(on, B) / on.successRate).toBeCloseTo(0.25 * 2 * 50, 8);
+        expect(valueOf(off, A) / off.successRate).toBeCloseTo(0.5 * 100 * (1 - TAX), 8);
+        expect(on.unpricedOutputs).toContain(UNPRICED);
+        expect(off.unpricedOutputs).toContain(UNPRICED);
+    });
+
+    test('unrefine: the base item and the shards keep their whole price under the switch', () => {
+        const run = () =>
+            alchemyProfitCalculator.calculateUnrefineProfit('/items/refined_thing', 0, false, null, null, HONOR);
+        const off = run();
+        switchOn();
+        const on = run();
+        expect(on.excludeSellTax).toBe(true);
+        expect(on.incomePerAttempt).toBeCloseTo(100 + 3 * 20, 8);
+        expect(off.incomePerAttempt).toBeCloseTo((100 + 3 * 20) * (1 - TAX), 8);
+    });
+
+    test('coinify: coins are never taxed; only the bonus drops change under the switch', () => {
+        const run = () =>
+            alchemyProfitCalculator.calculateCoinifyProfit('/items/cheese', 0, false, null, null, null, null, HONOR);
+        const off = run();
+        switchOn();
+        const on = run();
+        expect(on.excludeSellTax).toBe(true);
+        expect(on.incomePerAttempt).toBeCloseTo(off.incomePerAttempt, 8);
+        expect(bonus(on, ESSENCE).revenuePerAttempt).toBeCloseTo(bonus(on, ESSENCE).dropRate * 1000, 10);
+        expect(bonus(off, ESSENCE).revenuePerAttempt).toBeCloseTo(bonus(off, ESSENCE).dropRate * 1000 * (1 - TAX), 10);
+        expect(bonus(on, CRATE).revenuePerAttempt).toBeCloseTo(bonus(on, CRATE).dropRate * 6000, 10);
+        expect(bonus(off, CRATE).revenuePerAttempt).toBeCloseTo(bonus(off, CRATE).dropRate * 5000, 10);
+    });
+
+    test('a gross crate with an unpriced content is listed as unpriced, though the taxed cache has no count', () => {
+        switchOn();
+        mocks.evMissing = {};
+        mocks.evGrossPartial = new Set([CRATE]);
+        const result = decompose();
+        expect(result.unpricedOutputs).toContain(CRATE);
+        mocks.evGrossPartial = new Set();
+        expect(decompose().unpricedOutputs).not.toContain(CRATE);
+    });
+
+    test('calculateAllProfits passes the request to every action, and keeps the sale value without it', () => {
+        switchOn();
+        const honored = alchemyProfitCalculator.calculateAllProfits('/items/scrap', 0, HONOR);
+        const plain = alchemyProfitCalculator.calculateAllProfits('/items/scrap', 0);
+        expect(honored.decompose.excludeSellTax).toBe(true);
+        expect(plain.decompose.excludeSellTax).toBe(false);
+        expect(honored.decompose.profitPerHour).toBeGreaterThan(plain.decompose.profitPerHour);
     });
 });

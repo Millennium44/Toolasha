@@ -20,6 +20,9 @@ const game = vi.hoisted(() => ({
     itemDetails: {},
     statsCalls: [],
     calcCalls: [],
+    /** What the unrefine calculator says about the sell tax (the personal-use switch) */
+    unrefineExcludesTax: false,
+    valueMode: 'profit',
 }));
 
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
@@ -49,7 +52,7 @@ vi.mock('../../utils/action-calculator.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => key === 'actionQueue',
-        getSettingValue: (_key, fallback) => fallback,
+        getSettingValue: (key, fallback) => (key === 'actionQueue_valueMode' ? game.valueMode : fallback),
         COLOR_TOOLTIP_INFO: '#abc',
     },
 }));
@@ -109,7 +112,13 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         },
         calculateUnrefineProfit: (...args) => {
             game.calcCalls.push(['unrefine', ...args]);
-            return { profitPerHour: 36_000, actionsPerHour: 360, revenuePerHour: 72_000, successRate: 1 };
+            return {
+                profitPerHour: 36_000,
+                actionsPerHour: 360,
+                revenuePerHour: 72_000,
+                successRate: 1,
+                excludeSellTax: game.unrefineExcludesTax,
+            };
         },
     },
 }));
@@ -151,6 +160,8 @@ function queued(id, actionHrid, itemHrid, { maxCount, catalyst, enhancementLevel
 beforeEach(() => {
     game.statsCalls = [];
     game.calcCalls = [];
+    game.unrefineExcludesTax = false;
+    game.valueMode = 'profit';
     game.itemDetails = {
         [DONUT]: {
             hrid: DONUT,
@@ -217,14 +228,28 @@ describe('a queued alchemy row is timed from the item it alchemizes', () => {
 describe('a queued alchemy row is priced with its own catalyst', () => {
     test('transmute passes the queued Prime Catalyst rather than reading the open panel', () => {
         actionTimeDisplay.calculateAlchemyProfitForAction(queued(1, TRANSMUTE, CAPE, { catalyst: PRIME }));
-        expect(game.calcCalls).toEqual([['transmute', CAPE, true, null, 'prime', null, 0]]);
+        expect(game.calcCalls).toEqual([
+            ['transmute', CAPE, true, null, 'prime', null, 0, null, { honorExcludeSellTax: true }],
+        ]);
     });
 
     test('transmute also passes the enhancement level from its queued primaryItemHash', () => {
         actionTimeDisplay.calculateAlchemyProfitForAction(
             queued(1, TRANSMUTE, '/items/celestial_alembic', { catalyst: PRIME, enhancementLevel: 10 })
         );
-        expect(game.calcCalls).toEqual([['transmute', '/items/celestial_alembic', true, null, 'prime', null, 10]]);
+        expect(game.calcCalls).toEqual([
+            [
+                'transmute',
+                '/items/celestial_alembic',
+                true,
+                null,
+                'prime',
+                null,
+                10,
+                null,
+                { honorExcludeSellTax: true },
+            ],
+        ]);
     });
 
     test('a row with no catalyst says none, so an open panel’s catalyst is not borrowed', () => {
@@ -234,12 +259,37 @@ describe('a queued alchemy row is priced with its own catalyst', () => {
 
     test('coinify hands the calculator the queued catalyst as its sixth argument', () => {
         actionTimeDisplay.calculateAlchemyProfitForAction(queued(1, COINIFY, DONUT, { catalyst: PRIME }));
-        expect(game.calcCalls).toEqual([['coinify', DONUT, 0, true, null, null, 'prime']]);
+        expect(game.calcCalls).toEqual([
+            ['coinify', DONUT, 0, true, null, null, 'prime', null, { honorExcludeSellTax: true }],
+        ]);
     });
 
     test('an Unrefine row is priced instead of left blank', () => {
         const profit = actionTimeDisplay.calculateAlchemyProfitForAction(queued(1, UNREFINE, CAPE));
         expect(profit.profitPerHour).toBe(36_000);
+    });
+
+    test('an Unrefine row asks for the figure that follows the personal-use sell-tax switch', () => {
+        actionTimeDisplay.calculateAlchemyProfitForAction(queued(1, UNREFINE, CAPE));
+        expect(game.calcCalls).toEqual([['unrefine', CAPE, 0, true, null, null, { honorExcludeSellTax: true }]]);
+    });
+
+    test.each(['profit', 'estimated_value'])(
+        'an untaxed alchemy row is marked in %s mode (its revenue is net of the tax otherwise)',
+        async (mode) => {
+            game.valueMode = mode;
+            game.unrefineExcludesTax = true;
+            const action = { ...queued(1, UNREFINE, CAPE), count: 10 };
+            const value = await actionTimeDisplay.calculateProfitForAction(action);
+            expect(value).toBeCloseTo(mode === 'profit' ? 1000 : 2000, 6);
+            expect(actionTimeDisplay._sellTaxExcludedRows.has(action)).toBe(true);
+        }
+    );
+
+    test('a sale-valued alchemy row is not marked', async () => {
+        const action = { ...queued(1, UNREFINE, CAPE), count: 10 };
+        await actionTimeDisplay.calculateProfitForAction(action);
+        expect(actionTimeDisplay._sellTaxExcludedRows.has(action)).toBe(false);
     });
 
     test('an Unrefine row is priced with the same XP formula as Decompose (1.4x), not left blank', () => {
