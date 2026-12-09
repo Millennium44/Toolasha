@@ -3811,6 +3811,14 @@ export const settingsGroups = {
                 default: false,
                 help: "A strip of the game's ability icons under each tile (yours, party members and monsters) counting down what is on them, read from the server buff maps, so a resisted debuff never appears. Drinks and community buffs show an abbreviation. Off by default.",
             },
+            combatUnitBuffBars_showAuras: {
+                id: 'combatUnitBuffBars_showAuras',
+                label: 'Buff bars: Show aura buffs',
+                type: 'checkbox',
+                default: true,
+                help: 'Turn off to leave aura chips (Mystic Aura, Fierce Aura and the like) out of the buff bars. Auras last two minutes and sit on every unit they cover, so hiding them leaves the shorter buffs and debuffs easier to read.',
+                requires: 'combatUnitBuffBars',
+            },
             combatConsumableRunway: {
                 id: 'combatConsumableRunway',
                 label: 'Consumable runway: Show how long each food and drink lasts on the battle grid',

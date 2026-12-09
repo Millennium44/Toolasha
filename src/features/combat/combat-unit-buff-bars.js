@@ -113,6 +113,9 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { effectForBuff, effectLabel, effectSourceLabel, hridSlug } from '../../utils/ability-effects.js';
 import { GAME } from '../../utils/selectors.js';
 
+/** Sub-setting: draw aura chips at all (default on) */
+const AURA_SETTING = 'combatUnitBuffBars_showAuras';
+
 /** Where the party's tiles live, as opposed to the monsters' */
 const PLAYERS_AREA = '[class*="BattlePanel_playersArea"]';
 
@@ -297,6 +300,8 @@ export function readBuffMap(combatBuffMap, now, abilityDetailMap) {
                 uniqueHrids,
                 kind: anchor.kind,
                 slug: anchor.slug,
+                // Which cast it came from, for the aura filter; null when no ability names it
+                abilityHrid: anchor.abilityHrid || null,
                 label,
                 // The latest of the group, so a chip never vanishes while one
                 // of the effects it stands for is still running. A group is
@@ -306,6 +311,17 @@ export function readBuffMap(combatBuffMap, now, abilityDetailMap) {
         }
     }
     return effects;
+}
+
+/**
+ * Whether a chip belongs to an aura: an ability whose hrid ends `_aura` (Mystic Aura, Fierce Aura, ...).
+ * An aura's effects come from the ability, so this keys on the ability the module already resolves rather
+ * than on the unique hrid, whose suffix names the stat (`mystic_aura_fire_amplify`).
+ * @param {{abilityHrid?: string|null}} effect - One entry from {@link readBuffMap}
+ * @returns {boolean}
+ */
+export function isAuraEffect(effect) {
+    return typeof effect?.abilityHrid === 'string' && effect.abilityHrid.endsWith('_aura');
 }
 
 /**
@@ -476,6 +492,20 @@ class CombatUnitBuffBars {
         // attaches is invisible to the class watcher, so the catch-up waits for the
         // observer's own ready signal (immediate when it is already attached)
         this.unregisterReady = domObserver.onReady('CombatUnitBuffBarsCatchUp', () => this.draw());
+        // Effects are kept whole and filtered as drawn, so flipping this mid-fight just redraws
+        this.unregisterAuraSetting = config.onSettingChange?.(AURA_SETTING, () =>
+            this._guard('aura setting', () => this.draw())
+        );
+    }
+
+    /**
+     * What to draw for a unit: its effects, less auras when the player has hidden them.
+     * @param {Map<string, Object>|null|undefined} effects
+     * @returns {Map<string, Object>|null|undefined}
+     */
+    _shown(effects) {
+        if (!effects || config.getSetting(AURA_SETTING) !== false) return effects;
+        return new Map([...effects].filter(([, effect]) => !isAuraEffect(effect)));
     }
 
     disable() {
@@ -490,6 +520,8 @@ class CombatUnitBuffBars {
         this.unregisterClass = null;
         this.unregisterReady?.();
         this.unregisterReady = null;
+        this.unregisterAuraSetting?.();
+        this.unregisterAuraSetting = null;
 
         this._stopTicking();
         this.cleanups.cleanupAll();
@@ -576,8 +608,8 @@ class CombatUnitBuffBars {
 
     /** Whether any unit still carries something worth counting down */
     _hasEffects() {
-        for (const effects of this.players.values()) if (effects.size) return true;
-        for (const effects of this.monsters.values()) if (effects.size) return true;
+        for (const effects of this.players.values()) if (this._shown(effects).size) return true;
+        for (const effects of this.monsters.values()) if (this._shown(effects).size) return true;
         return false;
     }
 
@@ -705,10 +737,11 @@ class CombatUnitBuffBars {
      * where the panel mutates at frame rate, is nearly all of them.
      *
      * @param {HTMLElement} tile - A combat unit tile
-     * @param {Map<string, Object>|null|undefined} effects - What is on that unit
+     * @param {Map<string, Object>|null|undefined} unitEffects - What is on that unit
      * @param {number} now - `Date.now()` for this pass
      */
-    _strip(tile, effects, now) {
+    _strip(tile, unitEffects, now) {
+        const effects = this._shown(unitEffects);
         const existing = tile.querySelector(`:scope > [${STRIP_MARK}]`);
         if (!effects || effects.size === 0) {
             existing?.remove();
