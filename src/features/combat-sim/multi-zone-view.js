@@ -62,7 +62,10 @@ const STATUS_TEXT = {
  */
 function rankCell(row, dim) {
     if (row.rank != null) return `<td data-zones-rank style="padding:3px 6px; color:${dim};">${row.rank}</td>`;
-    const why = row.status === 'incomplete' ? '' : STATUS_TEXT[row.status] || '';
+    let why = STATUS_TEXT[row.status] || '';
+    if (row.status === 'incomplete') {
+        why = row.missing.length ? `not measured in ${row.missing.join(', ')}` : 'a zone with a share did not finish';
+    }
     return (
         `<td data-zones-rank style="padding:3px 6px; color:${dim};"` +
         (why ? ` title="Not ranked: ${esc(why)}"` : '') +
@@ -77,8 +80,11 @@ function rankCell(row, dim) {
  */
 export function zoneRowNotes(row) {
     let status = '';
-    if (row.status === 'incomplete') status = row.missing.length ? `not measured in ${row.missing.join(', ')}` : '';
-    else if (row.status !== 'ranked') status = STATUS_TEXT[row.status] || '';
+    if (row.status === 'incomplete') {
+        status = row.missing.length
+            ? `not measured in ${row.missing.join(', ')}`
+            : 'not ranked: a zone with a share did not finish';
+    } else if (row.status !== 'ranked') status = STATUS_TEXT[row.status] || '';
     return [
         status,
         row.regressions.length ? `loses in ${row.regressions.join(', ')}` : '',

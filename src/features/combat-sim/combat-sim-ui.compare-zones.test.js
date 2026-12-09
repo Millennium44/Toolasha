@@ -1026,6 +1026,12 @@ describe('Compare zones (#547)', () => {
         await press();
         expect(weightedOf('Sword')).toBe('—');
         expect(combined().textContent).toContain('Beta T0 did not finish');
+        // Every row says on screen why it has no rank, not only on hover
+        const sword = [...combined().querySelectorAll('[data-zones-row]')].find((tr) =>
+            tr.textContent.includes('Sword')
+        );
+        expect(sword.querySelector('[data-zones-rank]').textContent).toBe('–');
+        expect(sword.textContent).toContain('not ranked: a zone with a share did not finish');
         expect(results().querySelectorAll('[data-allp-head]').length).toBe(2);
         // A stopped zone is never reused
         mocks.onRun = null;
