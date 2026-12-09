@@ -6,6 +6,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Double-click an inventory item to open it in the marketplace
+
+Double-clicking an item in your inventory opens its marketplace page at that enhancement level; untradable items, modifier clicks and items inside dialogs are left alone. An idea from MWITools, on by default under its own setting.
+
+### Queue alerts at chosen counts
+
+A new Notifications field takes counts like "5,10" and notifies once each time your action queue drops to or below one of them, so you can top it up before it empties. From Ranged Way Idle; blank keeps it off.
+
+### Alchemy profit follows the "Exclude sell tax" setting
+
+The existing personal-use switch now also covers the alchemy panel, its action bar and queue rows, and item tooltip alchemy lines, marked ⚠. Best Items, the planner and market sorts still value a sale. Matches the upstream script.
+
+### Buff bars can hide auras
+
+A new buff-bar option turns off aura buffs (Mystic, Speed, Critical and the rest) so each unit's own buffs stand out. An idea from MWITools.
+
+### One Collapse all with custom inventory tabs
+
+While a custom inventory tab is open, the sort bar's Collapse all, which folds native headings that tab hides anyway, no longer sits beside the tabs' own button.
+
 ### Combat Sim Budget plans hold two baskets side by side
 
 The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
