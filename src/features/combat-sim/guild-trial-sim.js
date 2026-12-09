@@ -827,7 +827,11 @@ export class GuildTrialSim {
                     throw new Error('A scenario can have at most 100 members.');
                 this.combatMembers.push(...members);
                 this.participantCount = null;
-                this.notice = `${members.length} combat builds added. Food, drinks and Labyrinth scrolls are excluded when simulating.`;
+                this.notice = `${members.length} combat builds added. Food, drinks and Labyrinth scrolls are excluded when simulating.${
+                    imported.notes?.length
+                        ? ` Adjusted on import: ${imported.notes.map((n) => n.text).join(' | ')}.`
+                        : ''
+                }`;
             }
             this.inputCapture = null;
             this.changed();

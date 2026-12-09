@@ -69,6 +69,31 @@ describe('rapid second Pay click', () => {
         expect(protection._inFlight.size).toBe(0);
     });
 
+    test('one reply of two lets the third click be priced past both paid clicks still out', () => {
+        // Cap 60K: two paid clicks (20K at count 1, then 40K) both pass.
+        protection.coinThreshold = 60000;
+        expect(click()).toBe(false);
+        expect(click()).toBe(false);
+        // First reply lands: card at count 2 (price 40K), one click still out -> next is count 3 = 60K = cap.
+        world.quest = { ...world.quest, coinRerollCount: 2 };
+        world.options = [{ button, kind: 'coin', cost: 40000 }];
+        expect(click()).toBe(true);
+        expect(protection._inFlight.size).toBe(1);
+        // Second reply lands: nothing in flight, the card is judged as shown.
+        world.quest = { ...world.quest, coinRerollCount: 3 };
+        world.options = [{ button, kind: 'coin', cost: 60000 }];
+        expect(click()).toBe(true);
+        expect(protection._inFlight.size).toBe(0);
+    });
+
+    test('a count that moves backward (new task) clears the mark', () => {
+        expect(click()).toBe(false);
+        world.quest = { ...world.quest, coinRerollCount: 0 };
+        world.options = [{ button, kind: 'coin', cost: 10000 }];
+        expect(click()).toBe(false);
+        expect(protection._inFlight.size).toBe(1);
+    });
+
     test('an unreadable quest in flight waits for the game', () => {
         world.quest = null;
         world.options = [{ button, kind: 'coin', cost: 10000 }];

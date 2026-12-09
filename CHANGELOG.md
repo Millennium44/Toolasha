@@ -84,11 +84,11 @@ A milestone row with nothing priced shows a plain dash instead of a floor sign w
 
 ### Reroll protection fails safe
 
-When you have protected tasks, a reroll on a task Toollennium cannot read is blocked, and the next click after a reroll waits for the game to show the new task. A quick second Pay click is judged at the next reroll price instead of the old one.
+When you have protected tasks, a reroll on a task Toollennium cannot read is blocked, and the next click after a reroll waits for the game to show the new task. A quick second Pay click is judged at the next reroll price instead of the old one, and further clicks stay priced right while earlier ones are still being answered.
 
 ### Combat Sim import and export notes
 
-An exported player whose Intelligence level was unknown stays unknown when imported again. An import now says when it brought levels inside the game's limits or cut food, drink or ability lists to fit the slots.
+An exported player whose Intelligence level was unknown stays unknown when imported again. An import now says when it brought levels inside the game's limits or cut food, drink or ability lists to fit the slots, in the Combat Sim editor, the Party Finder roster and the Guild Trial Sim alike.
 
 ### Market History records orders that settled while you were away
 

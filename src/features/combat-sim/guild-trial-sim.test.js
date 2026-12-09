@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, afterEach, describe, expect, test, vi } from 'vitest';
 const harness = vi.hoisted(() => ({
+    imported: null,
     enabled: true,
     char: '1',
     listeners: {},
@@ -101,7 +102,7 @@ vi.mock('./combat-sim-adapter.js', () => ({
 
     buildPlayerDTO: () => build(),
     buildPlayerDTOFromLoadout: (...args) => harness.loadoutBuilder(...args),
-    parseShykaiImport: () => null,
+    parseShykaiImport: () => harness.imported ?? null,
     getCommunityBuffs: () => ({}),
     buildGameDataPayload: () => ({ combatMonsterDetailMap: {} }),
 }));
@@ -686,6 +687,19 @@ describe('trial simulator controls and ownership', () => {
         feature.importSetup('{bad');
         expect(feature.combatMembers).toEqual(before);
         expect(feature.error).toContain('Import failed');
+    });
+    test('a combat export that was clamped says what it adjusted', () => {
+        harness.imported = {
+            players: [build()],
+            names: ['Ann'],
+            skipped: [],
+            notes: [{ slot: 1, text: 'Ann: level brought inside the game limits' }],
+        };
+        feature.importSetup('{"1":"export"}');
+        expect(feature.error).toBeFalsy();
+        expect(feature.notice).toContain('1 combat builds added.');
+        expect(feature.notice).toContain('Adjusted on import: Ann: level brought inside the game limits.');
+        harness.imported = null;
     });
     test('aborts only its own request and ignores a late result after character switch', async () => {
         feature.addCurrentBuild();
