@@ -20099,8 +20099,9 @@ describe('pins and exclusions are remembered per character (#545)', () => {
         await pending;
         await settle();
 
+        // The choice stands, and the stored exclusion the player never saw is kept beside it
         expect([...ui._budgetConstraints().pins.keys()]).toEqual([idOf('Cape')]);
-        expect(ui._budgetConstraints().excludes.size).toBe(0);
+        expect([...ui._budgetConstraints().excludes.keys()]).toEqual([idOf('Amulet')]);
     });
 
     test('damaged stored data is ignored entry by entry', async () => {

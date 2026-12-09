@@ -1058,7 +1058,7 @@ describe('budget baskets A and B (#545)', () => {
         expect(tab('A').textContent).toContain('A: <b>Safe</b> build');
         expect(tab('A').querySelector('b')).toBeNull();
         expect([...ui._budgetConstraints('A').pins.keys()]).toEqual([idOf('Cape')]);
-        expect(ui._basketMeta().saved.A).toBe(savedBefore);
+        expect(ui._basketMeta().saved.A).toEqual(savedBefore);
         expect(mocks.store.get(KEY_B()).names.A).toBe('<b>Safe</b> build');
         // An empty name goes back to the default label
         container().querySelector('[data-budget-rename="A"]').click();
@@ -1273,12 +1273,7 @@ describe('budget baskets A and B (#545)', () => {
 
     test('a failed save of the baskets says so and keeps basket B in memory', async () => {
         ui._renderUpgradeResults(analysis());
-        const real = storage.set;
-        vi.spyOn(storage, 'set').mockImplementation((key, ...rest) =>
-            String(key).startsWith('combatSimBudgetBaskets')
-                ? Promise.reject(new Error('disk full'))
-                : real(key, ...rest)
-        );
+        vi.spyOn(storage, 'update').mockRejectedValue(new Error('disk full'));
         vi.spyOn(console, 'error').mockImplementation(() => {});
         openTab('B');
         click('pin', 'Cape');
@@ -1453,5 +1448,156 @@ describe('budget baskets A and B (#545)', () => {
         expect(old.analysisId).toBeUndefined();
         ui._rememberedResults = null;
         ui._restoredUpgradeAt = null;
+    });
+
+    test('two tabs on one character: a write from a tab that never saw the other tab’s pins keeps them', async () => {
+        const other = new ui.constructor();
+        try {
+            other.buildPanel();
+            other._upgradePlanMetric = 'profit';
+            other._upgradeBudget = 500;
+            other._upgradeBudgetText = '500';
+            await settle();
+            other._renderUpgradeResults(analysis());
+            const otherBox = () => other.panel.querySelector('#mwi-csim-upgrade-results');
+            const otherClick = (act, description) =>
+                [...otherBox().querySelectorAll(`[data-budget-act="${act}"]`)]
+                    .find((b) => b.getAttribute('data-budget-label') === description)
+                    .click();
+
+            // Tab 1 pins Cape into basket B
+            ui._renderUpgradeResults(analysis());
+            openTab('B');
+            click('pin', 'Cape');
+            await settle();
+            expect(mocks.store.get(KEY_B()).B.pins).toEqual([[idOf('Cape'), 'Cape']]);
+
+            // Tab 2, whose basket B is still empty in memory, pins into A, opens B and renames A
+            otherClick('pin', 'Ring');
+            otherBox().querySelector('[data-budget-basket="B"]').click();
+            otherBox().querySelector('[data-budget-rename="A"]').click();
+            const field = otherBox().querySelector('[data-budget-name-input="A"]');
+            field.value = 'Safe';
+            field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+            await settle();
+
+            const stored = mocks.store.get(KEY_B());
+            expect(stored.B.pins).toEqual([[idOf('Cape'), 'Cape']]);
+            expect(stored.names.A).toBe('Safe');
+            // Tab 2 now shows the pin tab 1 made, from the merged write
+            expect([...other._budgetConstraints('B').pins.keys()]).toEqual([idOf('Cape')]);
+
+            // And tab 2 pinning into B adds to tab 1's pin rather than replacing it
+            otherClick('pin', 'Amulet');
+            await settle();
+            expect(
+                mocks.store
+                    .get(KEY_B())
+                    .B.pins.map(([id]) => id)
+                    .sort()
+            ).toEqual([idOf('Amulet'), idOf('Cape')].sort());
+        } finally {
+            other.destroy();
+        }
+    });
+
+    test('a pin and a replan made before the first read lands never drop the stored pins', async () => {
+        ui.destroy();
+        mocks.store.set(KEY_A(), { pins: [[idOf('Cape'), 'Cape']], excludes: [], budgetText: '500', metric: 'profit' });
+        mocks.store.set(KEY_B(), {
+            v: 1,
+            active: 'A',
+            names: { B: 'Push' },
+            B: { pins: [[idOf('Amulet'), 'Amulet']] },
+        });
+        ui.buildPanel();
+        ui._upgradePlanMetric = 'profit';
+        ui._upgradeBudget = 500;
+        ui._upgradeBudgetText = '500';
+        // Before the read has landed: the tabs are not usable yet, the plan and the table buttons are
+        ui._renderUpgradeResults(analysis());
+        expect(tab('B').disabled).toBe(true);
+        click('exclude', 'Ring');
+        container().querySelector('#mwi-csim-budget-input').value = '600';
+        container().querySelector('#mwi-csim-budget-plan').click();
+        await settle();
+        await settle();
+
+        expect([...ui._budgetConstraints('A').pins.keys()]).toEqual([idOf('Cape')]);
+        expect([...ui._budgetConstraints('A').excludes.keys()]).toEqual([idOf('Ring')]);
+        expect([...ui._budgetConstraints('B').pins.keys()]).toEqual([idOf('Amulet')]);
+        expect(mocks.store.get(KEY_A())).toEqual({
+            pins: [[idOf('Cape'), 'Cape']],
+            excludes: [[idOf('Ring'), 'Ring']],
+            budgetText: '600',
+            metric: 'profit',
+        });
+        const stored = mocks.store.get(KEY_B());
+        expect(stored.B.pins).toEqual([[idOf('Amulet'), 'Amulet']]);
+        expect(stored.names.B).toBe('Push');
+        // The replan's snapshots are their own part, written over nothing but the snapshots
+        expect(stored.saved.A.budgetText).toBe('600');
+    });
+
+    test('basket B edits made after a failed read are kept and written once a later read works', async () => {
+        ui.destroy();
+        mocks.store.set(KEY_B(), { v: 1, active: 'A', names: {}, B: { pins: [['x|y', 'Kept']], excludes: [] } });
+        mocks.unreadable = true;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await rebuild();
+        mocks.unreadable = false;
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        click('pin', 'Cape');
+        await settle();
+        expect(mocks.store.get(KEY_B()).B.pins).toEqual([['x|y', 'Kept']]);
+
+        // A sync pull's re-read, say, now works
+        await ui._restoreBudgetConstraints();
+        await settle();
+
+        const both = ['x|y', idOf('Cape')].sort();
+        expect([...ui._budgetConstraints('B').pins.keys()].sort()).toEqual(both);
+        expect(
+            mocks.store
+                .get(KEY_B())
+                .B.pins.map(([id]) => id)
+                .sort()
+        ).toEqual(both);
+        expect(ui._activeBasket()).toBe('B');
+        expect(container().querySelector('[data-budget-baskets-unread]')).toBeNull();
+    });
+});
+
+describe('the budget baskets sync fold', () => {
+    test('merges part by part on the later stamp, ties to the incoming side', async () => {
+        const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
+        const local = {
+            v: 1,
+            active: 'A',
+            names: { A: 'Safe', B: '' },
+            B: { pins: [['a', 'A']], excludes: [] },
+            saved: { A: null, B: null },
+            at: { nameA: 20, B: 5 },
+        };
+        const incoming = {
+            v: 1,
+            active: 'B',
+            names: { A: '', B: 'Push' },
+            B: { pins: [['b', 'B']], excludes: [] },
+            saved: { A: null, B: null },
+            at: { B: 30, nameB: 30, active: 30 },
+        };
+        const out = mergeBudgetBaskets(local, incoming);
+        // The rename on this device and basket B from the other both survive
+        expect(out.names).toEqual({ A: 'Safe', B: 'Push' });
+        expect(out.B.pins).toEqual([['b', 'B']]);
+        expect(out.active).toBe('B');
+        expect(out.at).toMatchObject({ nameA: 20, B: 30, nameB: 30, active: 30 });
+        // A later version's record wins whole; a side that is not a record is folded as before
+        const newer = { v: 2, whatever: true };
+        expect(mergeBudgetBaskets(local, newer)).toBe(newer);
+        expect(mergeBudgetBaskets(newer, local)).toBe(newer);
+        expect(mergeBudgetBaskets(local, null)).toBe(local);
     });
 });
