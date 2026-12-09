@@ -18280,8 +18280,22 @@ class CombatSimUI {
                     color:#e8a87c;">blocked: ${reasons}</td></tr>`;
             }
             const upkeep = budgetUpkeepSum(plan, baseline);
-            return `<tr data-budget-compare-row="${slot}">${label}${td(money(plan.totalCost))}${td(
-                money(budget - plan.totalCost)
+            // A pick priced on part of its bill (shrine credits with no token rate) makes the cost a floor and
+            // what is left an upper bound; one on a guessed rate makes both approximate. Said as the open view says it
+            const partialPicks = plan.partialCostPicks || [];
+            const partial = partialPicks.length
+                ? ` <span data-budget-compare-partial="${slot}" style="color:#ff9800;" title="${escapeAttribute(
+                      partialPicks.join(', ')
+                  )}">${escapeAttribute(budgetPartialCostText(plan))}</span>`
+                : '';
+            const notes = plan.partialCostNotes || [];
+            const leftMark = !partialPicks.length
+                ? ''
+                : !notes.length || notes.some((note) => note.kind !== 'assumed')
+                  ? '≤ '
+                  : '~';
+            return `<tr data-budget-compare-row="${slot}">${label}${td(money(plan.totalCost) + partial)}${td(
+                `${leftMark}${money(budget - plan.totalCost)}${partial}`
             )}${td(upkeep ? budgetUpkeepText(upkeep) : '0', ' color:#9ab;')}${td(
                 plan.picks.length
                     ? `<span style="color:${budgetGainColor(plan.gainTotal)};">${metric.format(plan.gainTotal)}</span>`

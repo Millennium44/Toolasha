@@ -1571,6 +1571,31 @@ describe('budget baskets A and B (#545)', () => {
         expect(container().querySelector('[data-budget-baskets-unread]')).toBeNull();
     });
 
+    test('a basket with a partly priced shrine pick says so in the comparison, even when it is not open', () => {
+        const shrine = row('Force Shrine Lv3 → Lv4', { slot: 'guild_shrine_force', cost: 300, profitGain: 60 });
+        shrine.costDetail = { partialCost: 'guild tokens not priced', buys: [], credits: [], net: 300 };
+        const data = analysis({ extra: [shrine] });
+        ui._renderUpgradeResults(data);
+        openTab('B');
+        click('pin', 'Force Shrine Lv3 → Lv4');
+        openTab('A');
+        click('exclude', 'Force Shrine Lv3 → Lv4');
+
+        expect(ui._activeBasket()).toBe('A');
+        expect(planOf('B')).toContain('Force Shrine Lv3 → Lv4');
+        const cells = [...compareRow('B').querySelectorAll('td')].map((cell) => cell.textContent.replace(/\s+/g, ' '));
+        // One-time cost and what is left both carry the qualifier; what is left is an upper bound, never exact
+        expect(cells[1]).toContain('+ guild tokens not priced');
+        expect(cells[2]).toContain('+ guild tokens not priced');
+        expect(cells[2].trim().startsWith('≤')).toBe(true);
+        const marks = compareRow('B').querySelectorAll('[data-budget-compare-partial="B"]');
+        expect(marks).toHaveLength(2);
+        expect(marks[0].getAttribute('title')).toBe('Force Shrine Lv3 → Lv4');
+        // Basket A has no such pick, and says nothing of the kind
+        expect(compareRow('A').querySelector('[data-budget-compare-partial]')).toBeNull();
+        expect(compareRow('A').textContent).not.toContain('≤');
+    });
+
     test('two tabs on one character: switching, renaming or editing B never puts back an old basket A', async () => {
         const other = new ui.constructor();
         try {
