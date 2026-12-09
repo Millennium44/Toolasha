@@ -360,6 +360,9 @@ class TaskRerollProtection {
         const quest = this._getQuestFromCard(card);
         const hrid = quest?.actionHrid || quest?.monsterHrid || '';
         const isPerTaskProtected = Boolean(hrid && this.protectedHrids.has(hrid));
+        // A task that cannot be read cannot be told apart from a protected one,
+        // and a reroll destroys it. With any per-task protection set, fail closed.
+        const isUnreadable = !hrid && this.protectedHrids.size > 0;
 
         // Cap protection (320K gold / 32 cowbells) is about not overspending,
         // and the MooPass free reroll costs nothing — there is no spend for it
@@ -370,7 +373,7 @@ class TaskRerollProtection {
         // same.
         const isCapProtected = this.capProtectionEnabled && !isFreeReroll && this._isRerollAtCap(option, quest);
 
-        if (!isPerTaskProtected && !isCapProtected) return;
+        if (!isPerTaskProtected && !isUnreadable && !isCapProtected) return;
 
         // Phase 2: confirmation window is open — allow the reroll through
         if (card.dataset.mwiRerollConfirmed === '1') {
@@ -390,7 +393,11 @@ class TaskRerollProtection {
         // Phase 1: lockdown active — absorb click silently
         if (card.dataset.mwiRerollLocked === '1') return;
 
-        const warningMsg = isPerTaskProtected ? 'Protected task! Unlocks in 3s...' : 'Reroll at cap! Unlocks in 3s...';
+        const warningMsg = isPerTaskProtected
+            ? 'Protected task! Unlocks in 3s...'
+            : isUnreadable
+              ? 'Could not read this task! Unlocks in 3s...'
+              : 'Reroll at cap! Unlocks in 3s...';
 
         // Initial click — start 3s lockdown
         card.dataset.mwiRerollLocked = '1';
