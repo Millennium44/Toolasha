@@ -5968,6 +5968,9 @@ class ActionTimeDisplay {
         }
 
         if (isAlchemy) {
+            // An alchemy row's revenue is net of the tax on each sold output, so under the personal-use
+            // switch both its profit and its estimated value leave the tax out, and both are marked
+            if (profitData.excludeSellTax) this._sellTaxExcludedRows.add(action);
             const profitPerAction = profitData.profitPerHour / profitData.actionsPerHour;
             const totalProfit = profitPerAction * actionsCount;
             if (valueMode === 'estimated_value') {
@@ -6046,6 +6049,8 @@ class ActionTimeDisplay {
         // drink; the catalyst is the queued action's own. Coinify and decompose receive the
         // choice as their sixth argument, mirroring transmute's catalystChoice; a calculator
         // that does not read it falls back to the open panel's catalyst.
+        // The bar and the queue follow the personal-use sell-tax switch, as their other rows do.
+        const taxOptions = { honorExcludeSellTax: true };
         if (actionHrid === '/actions/alchemy/coinify') {
             return alchemyProfitCalculator.calculateCoinifyProfit(
                 itemHrid,
@@ -6053,7 +6058,9 @@ class ActionTimeDisplay {
                 true,
                 null,
                 null,
-                catalystChoice
+                catalystChoice,
+                null,
+                taxOptions
             );
         } else if (actionHrid === '/actions/alchemy/transmute') {
             return alchemyProfitCalculator.calculateTransmuteProfit(
@@ -6062,7 +6069,9 @@ class ActionTimeDisplay {
                 null,
                 catalystChoice,
                 null,
-                enhancementLevel || 0
+                enhancementLevel || 0,
+                null,
+                taxOptions
             );
         } else if (actionHrid === '/actions/alchemy/decompose') {
             return alchemyProfitCalculator.calculateDecomposeProfit(
@@ -6071,10 +6080,21 @@ class ActionTimeDisplay {
                 true,
                 null,
                 null,
-                catalystChoice
+                catalystChoice,
+                null,
+                taxOptions
             );
         } else if (actionHrid === '/actions/alchemy/unrefine') {
-            return alchemyProfitCalculator.calculateUnrefineProfit?.(itemHrid, enhancementLevel || 0, true) ?? null;
+            return (
+                alchemyProfitCalculator.calculateUnrefineProfit?.(
+                    itemHrid,
+                    enhancementLevel || 0,
+                    true,
+                    null,
+                    null,
+                    taxOptions
+                ) ?? null
+            );
         }
 
         return null;

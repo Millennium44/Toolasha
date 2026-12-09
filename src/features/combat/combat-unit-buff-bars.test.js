@@ -20,6 +20,8 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const opts = vi.hoisted(() => ({
     enabled: true,
+    showAuras: true,
+    settingListeners: [],
     clientData: null,
     handlers: [],
     readyHandlers: [],
@@ -30,7 +32,17 @@ const opts = vi.hoisted(() => ({
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => opts.enabled, getSettingValue: (_key, fallback) => fallback },
+    default: {
+        getSetting: (key) => (key === 'combatUnitBuffBars_showAuras' ? opts.showAuras : opts.enabled),
+        getSettingValue: (_key, fallback) => fallback,
+        onSettingChange: (key, fn) => {
+            const entry = { key, fn };
+            opts.settingListeners.push(entry);
+            return () => {
+                opts.settingListeners = opts.settingListeners.filter((e) => e !== entry);
+            };
+        },
+    },
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -373,6 +385,8 @@ beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     opts.enabled = true;
+    opts.showAuras = true;
+    opts.settingListeners = [];
     opts.domReady = true;
     opts.handlers = [];
     opts.readyHandlers = [];
@@ -995,6 +1009,59 @@ describe('a spectated guild trial draws nothing', () => {
         bars.draw();
         expect(guild.querySelectorAll(`[${STRIP_MARK}]`)).toHaveLength(0);
         expect(strips()).toHaveLength(2);
+    });
+});
+
+describe('hiding aura buffs', () => {
+    const withAuraAndDebuff = () => ({
+        players: [
+            {
+                name: 'Alice',
+                combatBuffMap: { ...mysticAura(), ...live('/buff_uniques/toughness', '/buff_types/armor', 20) },
+            },
+        ],
+        monsters: [],
+    });
+    const flip = (value) => {
+        opts.showAuras = value;
+        for (const { key, fn } of opts.settingListeners) if (key === 'combatUnitBuffBars_showAuras') fn();
+    };
+
+    test('shown by default: the aura chip and the other buff both draw', () => {
+        send('new_battle', withAuraAndDebuff());
+        expect([...chipsOn('players', 0)]).toHaveLength(2);
+    });
+
+    test('off at seed time drops the aura chip and keeps the rest', () => {
+        opts.showAuras = false;
+        send('new_battle', withAuraAndDebuff());
+        const chips = [...chipsOn('players', 0)];
+        expect(chips.map((c) => c.getAttribute(CHIP_MARK))).toEqual(['/buff_uniques/toughness']);
+    });
+
+    test('flipping it mid-fight redraws both ways without a new battle message', () => {
+        send('new_battle', withAuraAndDebuff());
+        flip(false);
+        expect([...chipsOn('players', 0)]).toHaveLength(1);
+        flip(true);
+        expect([...chipsOn('players', 0)]).toHaveLength(2);
+    });
+
+    test('a unit with only an aura loses its strip and the countdown timer stops', () => {
+        send('new_battle', { players: [{ name: 'Alice', combatBuffMap: mysticAura() }], monsters: [] });
+        expect(strips()).toHaveLength(1);
+        flip(false);
+        expect(strips()).toHaveLength(0);
+        expect(bars.ticking).toBe(false);
+        flip(true);
+        expect(strips()).toHaveLength(1);
+        expect(bars.ticking).toBe(true);
+    });
+
+    test('cleanup drops the setting listener', () => {
+        expect(opts.settingListeners).toHaveLength(1);
+        feature.cleanup();
+        expect(opts.settingListeners).toHaveLength(0);
     });
 });
 

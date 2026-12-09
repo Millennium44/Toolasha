@@ -242,7 +242,9 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.coinify).toHaveBeenCalledWith('/items/cheese', 4, true);
+        expect(calculator.coinify).toHaveBeenCalledWith('/items/cheese', 4, true, null, null, null, null, {
+            honorExcludeSellTax: true,
+        });
         expect(calculator.decompose).not.toHaveBeenCalled();
         expect(created.mock.calls[0][2]).toBe('coinify');
     });
@@ -252,7 +254,9 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.decompose).toHaveBeenCalledWith('/items/cheese', 0, true);
+        expect(calculator.decompose).toHaveBeenCalledWith('/items/cheese', 0, true, null, null, null, null, {
+            honorExcludeSellTax: true,
+        });
         expect(created.mock.calls[0][2]).toBe('decompose');
     });
 
@@ -262,7 +266,16 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.transmute).toHaveBeenCalledWith('/items/celestial_alembic', true, null, null, null, 10);
+        expect(calculator.transmute).toHaveBeenCalledWith(
+            '/items/celestial_alembic',
+            true,
+            null,
+            null,
+            null,
+            10,
+            null,
+            { honorExcludeSellTax: true }
+        );
         expect(created.mock.calls[0][2]).toBe('transmute');
     });
 
@@ -320,7 +333,9 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.unrefine).toHaveBeenCalledWith('/items/gatherer_cape_refined', 3, true);
+        expect(calculator.unrefine).toHaveBeenCalledWith('/items/gatherer_cape_refined', 3, true, null, null, {
+            honorExcludeSellTax: true,
+        });
         expect(calculator.decompose).not.toHaveBeenCalled();
         expect(created.mock.calls[0][2]).toBe('unrefine');
     });
@@ -331,7 +346,9 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.unrefine).toHaveBeenCalledWith('/items/cheese', 0, true);
+        expect(calculator.unrefine).toHaveBeenCalledWith('/items/cheese', 0, true, null, null, {
+            honorExcludeSellTax: true,
+        });
         expect(calculator.decompose).not.toHaveBeenCalled();
     });
 
@@ -341,7 +358,9 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.coinify).toHaveBeenCalledWith('/items/cheese', 0, true);
+        expect(calculator.coinify).toHaveBeenCalledWith('/items/cheese', 0, true, null, null, null, null, {
+            honorExcludeSellTax: true,
+        });
     });
 
     test('with no tab bar it falls back to the running action', async () => {
@@ -352,7 +371,9 @@ describe('updateDisplay routes to the right calculator', () => {
 
         await display.updateDisplay(document.createElement('div'));
 
-        expect(calculator.transmute).toHaveBeenCalledWith('/items/cheese', true, null, null, null, 0);
+        expect(calculator.transmute).toHaveBeenCalledWith('/items/cheese', true, null, null, null, 0, null, {
+            honorExcludeSellTax: true,
+        });
     });
 
     test('the tab overrides a running action of a different type', async () => {

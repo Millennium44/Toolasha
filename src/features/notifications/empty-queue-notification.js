@@ -23,10 +23,37 @@ import notificationService from './notification-service.js';
 
 /** One key for the whole feature, so the service's cooldown applies to it */
 const EVENT_KEY = 'empty-queue';
+/** Its own key: a threshold alert is not an empty-queue alert, and each gets its own cooldown */
+const THRESHOLD_EVENT_KEY = 'queue-threshold';
+const THRESHOLD_SETTING = 'notifiQueueThresholds';
+
+/**
+ * Parse the "5, 10" setting into the counts to alert at.
+ *
+ * Blanks, non-integers and negatives are dropped, the list is de-duplicated,
+ * and 0 is dropped too: an empty queue already has its own notification, and a
+ * 0 here would announce the same moment twice.
+ * @param {*} raw - Setting value
+ * @returns {number[]} Ascending positive integers
+ */
+export function parseQueueThresholds(raw) {
+    const seen = new Set();
+    for (const part of String(raw ?? '').split(',')) {
+        const text = part.trim();
+        if (!/^\d+$/.test(text)) continue;
+        const value = Number(text);
+        if (value > 0 && Number.isSafeInteger(value)) seen.add(value);
+    }
+    return [...seen].sort((a, b) => a - b);
+}
 
 class EmptyQueueNotification {
     constructor() {
         this.wasEmpty = false;
+        // Queue length at the last update of this session; null until a login
+        // message or an initial read has seeded it, so a queue that has not
+        // loaded is never "low"
+        this.lastCount = null;
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
     }
@@ -35,10 +62,14 @@ class EmptyQueueNotification {
      * Initialize empty queue notification
      */
     async initialize() {
-        if (!config.getSetting('notifiEmptyAction')) {
+        // The same test as the registry's gate (either setting truthy): a threshold field holding only ignored
+        // entries ("0") still wires the listeners, so fixing it to "5" later works without a reload. Each
+        // event re-reads both settings, so an inert field costs nothing.
+        if (!config.getSetting('notifiEmptyAction') && !config.getSetting(THRESHOLD_SETTING)) {
             return;
         }
 
+        this.lastCount = dataManager.getCurrentActions().length;
         this.registerWebSocketListeners();
 
         this.characterSwitchingHandler = () => {
@@ -58,8 +89,17 @@ class EmptyQueueNotification {
 
         webSocketHook.on('actions_updated', actionsHandler);
 
+        // A login or reconnect replaces the whole queue: reseed from it so the
+        // jump from the old length to the new one is not read as a drop
+        const initHandler = (data) => {
+            this.lastCount = Array.isArray(data?.characterActions) ? data.characterActions.length : null;
+        };
+
+        webSocketHook.on('init_character_data', initHandler);
+
         this.unregisterHandlers.push(() => {
             webSocketHook.off('actions_updated', actionsHandler);
+            webSocketHook.off('init_character_data', initHandler);
         });
     }
 
@@ -68,14 +108,17 @@ class EmptyQueueNotification {
      * @param {Object} _data - WebSocket data (unused, but kept for handler signature)
      */
     checkActionQueue(_data) {
+        // From dataManager rather than the payload: it is the source of truth for
+        // every queued action, and the payload is only the part that changed
+        const count = dataManager.getCurrentActions().length;
+
+        this.checkThresholds(count);
+
         if (!config.getSetting('notifiEmptyAction')) {
             return;
         }
 
-        // From dataManager rather than the payload: it is the source of truth for
-        // every queued action, and the payload is only the part that changed
-        const allActions = dataManager.getCurrentActions();
-        const isEmpty = allActions.length === 0;
+        const isEmpty = count === 0;
 
         // Only notify on transition from not-empty to empty
         if (isEmpty && !this.wasEmpty) {
@@ -93,6 +136,39 @@ class EmptyQueueNotification {
     }
 
     /**
+     * Notify once when the queue length falls from above a chosen count to at or
+     * below it. The count includes the running action, as the empty check does.
+     * Several thresholds crossed by one update give one notice. Going back up
+     * re-arms, since arming is just "was above last time".
+     * @param {number} count - Current queue length
+     */
+    checkThresholds(count) {
+        const previous = this.lastCount;
+        const thresholds = parseQueueThresholds(config.getSetting(THRESHOLD_SETTING));
+
+        if (thresholds.length === 0 || previous === null) {
+            this.lastCount = count;
+            return;
+        }
+
+        // An emptied queue is the empty-queue notice's to report when that is on: one notice, not two
+        const emptyNoticeCovers = count === 0 && config.getSetting('notifiEmptyAction');
+
+        if (!emptyNoticeCovers && thresholds.some((threshold) => previous > threshold && count <= threshold)) {
+            const noun = count === 1 ? 'action' : 'actions';
+            const result = notificationService.notify(
+                THRESHOLD_EVENT_KEY,
+                `Your action queue is down to ${count} ${noun}.`
+            );
+            // An undelivered notice leaves the old length in place, so the next
+            // update retries it, as the empty-queue notice does
+            if (result?.fired !== true) return;
+        }
+
+        this.lastCount = count;
+    }
+
+    /**
      * Cleanup
      */
     disable() {
@@ -104,6 +180,7 @@ class EmptyQueueNotification {
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
         this.wasEmpty = false;
+        this.lastCount = null;
     }
 }
 

@@ -118,7 +118,9 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // fight tick. It is one device's measurement of one stretch of play; another device's copy is a different
     // window, and a pull that applied it replaced a live record (and latched the key until a reload).
     combatStats: ['latestCombatRun', 'consumableTracker', 'partyConsumableTrackers', 'partyConsumableSnapshots'],
-    combatExport: ['spawnCensus'],
+    // `combatSimUpgradeCheckpoint_<id>`: the Upgrade analysis in progress, rewritten every few seconds while it runs
+    // (features/combat-sim/upgrade-checkpoint.js). Only this device's tab can resume it.
+    combatExport: ['spawnCensus', 'combatSimUpgradeCheckpoint'],
     // `networthMarkerState`: the valuation settings as this device last stored a reading under them, which
     // decides where a setting-change marker goes. Another device's copy would hide or double a marker.
     // The per-item maps behind the net worth chart's "what moved" view (networthMovers_<id>_<t> and the

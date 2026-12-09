@@ -13708,3 +13708,159 @@ describe('a refine of the only plain copy another row wears for free', () => {
         });
     });
 });
+
+describe('resuming an interrupted analysis (#548)', () => {
+    /** A party with a sword several enhancement steps can improve, so the run has a handful of candidates */
+    function setup() {
+        const gameData = buildGameData();
+        buildGameDataPayload.mockReturnValue(gameData);
+        calculateSimRevenue.mockReturnValue({ totalRevenue: 0, itemRevenues: [] });
+        resolveItemPrice.mockImplementation(() => ({ price: 1_000_000 }));
+        getItemPrices.mockReturnValue({ ask: 2_000_000, bid: 1_500_000 });
+        plannedWorkerCount.mockReturnValue(1);
+        runSimulation.mockClear();
+        // The same build and seed always come out the same, as the seeded engine does; a different build differs
+        runSimulation.mockImplementation(async (args) => {
+            const text = JSON.stringify(args.playerDTOs) + String(args.seed);
+            let h = 7;
+            for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) % 1_000_003;
+            return {
+                simulatedTime: 3.6e12,
+                encounters: 100,
+                totalDamageDealt: { '/players/me': 1_000_000 + h },
+                experienceGained: { '/players/me': { melee: 5000 } },
+                deaths: {},
+            };
+        });
+        return {
+            playerDTOs: [
+                {
+                    equipment: { [MAIN_HAND]: { hrid: '/items/fine_sword', enhancementLevel: 0 } },
+                    abilities: [],
+                    hrid: '/players/me',
+                },
+            ],
+            playerIndex: 0,
+            zoneHrid: '/actions/combat/fly',
+            difficultyTier: 0,
+            hours: 10,
+            communityBuffs: {},
+            upgradeMode: 'equipment',
+            enhancementSteps: 3,
+        };
+    }
+
+    /** A full run, with every checkpoint hook's output kept */
+    async function fullRun() {
+        const saved = { rows: [] };
+        const result = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: {
+                onStart: (info) => Object.assign(saved, info, { rows: [] }),
+                onBaseline: (value) => (saved.baselineDigest = value),
+                onRow: (index, row) => saved.rows.push([index, structuredClone(row)]),
+            },
+        });
+        return { saved, result };
+    }
+
+    const byCandidate = (res) =>
+        Object.fromEntries(res.results.map((r) => [candidateAssignmentKey(r.candidate), r.deltas.dps]));
+
+    test('reuses each saved row once, runs only the rest, and ends where an uninterrupted run ends', async () => {
+        const { saved, result } = await fullRun();
+        expect(saved.candidates.length).toBeGreaterThan(2);
+        expect(saved.rows).toHaveLength(saved.candidates.length);
+        // Interrupted after two candidates
+        const kept = saved.rows.slice(0, 2);
+        runSimulation.mockClear();
+        const resumed = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: { resume: { ...saved, rows: kept } },
+        });
+        // The baseline again, and one sim per candidate not saved
+        expect(runSimulation).toHaveBeenCalledTimes(1 + saved.candidates.length - kept.length);
+        expect(resumed.resumedRows).toBe(2);
+        expect(resumed.results).toHaveLength(saved.candidates.length);
+        expect(new Set(resumed.results.map((r) => candidateAssignmentKey(r.candidate))).size).toBe(
+            saved.candidates.length
+        );
+        expect(byCandidate(resumed)).toEqual(byCandidate(result));
+        // Every sim drew the saved seed
+        expect(runSimulation.mock.calls.every((call) => call[0].seed === saved.seed)).toBe(true);
+    });
+
+    test("a combat level's saved row is measured again: its time to level reads the live XP", async () => {
+        const { saved } = await fullRun();
+        const candidates = saved.candidates.map((c, i) =>
+            i === 0 ? { ...c, type: 'combat_level', skillKey: 'meleeLevel', upgradeLevel: 2 } : c
+        );
+        const resumed = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: { resume: { ...saved, candidates, rows: saved.rows.slice(0, 2) } },
+        });
+        expect(resumed.resumedRows).toBe(1);
+    });
+
+    test('a candidate list that changed refuses the saved rows before any sim', async () => {
+        const { saved } = await fullRun();
+        runSimulation.mockClear();
+        const keys = [...saved.candidateKeys];
+        keys[0] = 'equip:something-else';
+        const resumed = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: { resume: { ...saved, candidateKeys: keys } },
+        });
+        expect(resumed).toMatchObject({ resumeRejected: 'candidates', results: [] });
+        expect(runSimulation).not.toHaveBeenCalled();
+    });
+
+    test('a baseline that no longer comes out the same refuses the saved rows', async () => {
+        const { saved } = await fullRun();
+        runSimulation.mockClear();
+        const onRow = vi.fn();
+        const resumed = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: { resume: { ...saved, baselineDigest: 'not-this-one' }, onRow },
+        });
+        expect(resumed).toMatchObject({ resumeRejected: 'baseline', results: [] });
+        expect(runSimulation).toHaveBeenCalledTimes(1);
+        expect(onRow).not.toHaveBeenCalled();
+    });
+
+    test('a resumed run keeps the saved costs and price snapshot, not what is read now', async () => {
+        const { saved } = await fullRun();
+        // Prices moved since the run started
+        resolveItemPrice.mockImplementation(() => ({ price: 9_000_000 }));
+        const candidates = saved.candidates.map((c) => ({ ...c, cost: 123 }));
+        const resumed = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: {
+                resume: { ...saved, candidates, rows: [], priceEntries: [['drop|/items/x', { unitValue: 7 }]] },
+            },
+        });
+        expect(resumed.results.every((r) => r.cost === 123)).toBe(true);
+        expect(resumed.context.priceCache.get('drop|/items/x')).toEqual({ unitValue: 7 });
+    });
+
+    test('a row Stop cut short is not handed to the checkpoint', async () => {
+        const params = setup();
+        let stopped = false;
+        // Stop lands as the first candidate finishes, while the other lanes' sims are still out
+        const onRow = vi.fn(() => {
+            stopped = true;
+        });
+        const sim = runSimulation.getMockImplementation();
+        runSimulation.mockImplementation(async (args) => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return sim(args);
+        });
+        await runUpgradeAnalysis(params, null, {
+            now: () => 0,
+            abortSignal: () => stopped,
+            checkpoint: { onRow },
+        });
+        expect(runSimulation.mock.calls.length).toBeGreaterThan(2);
+        expect(onRow).toHaveBeenCalledTimes(1);
+    });
+});

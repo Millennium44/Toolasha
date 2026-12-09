@@ -2492,18 +2492,27 @@ class TooltipPrices {
         // Collect alchemy profit data (craft profit is shown separately via injectProfitDisplay)
         const allProfits = [];
 
-        // Try alchemy profits (coinify, decompose, transmute)
+        // Try alchemy profits (coinify, decompose, transmute). These sale-valued figures also feed the self-use
+        // lines, which weigh keeping an output against selling it, so they never follow the sell-tax switch
         const alchemyProfits = alchemyProfitCalculator.calculateAllProfits(itemHrid, enhancementLevel);
 
         if (config.getSetting('itemTooltip_multiActionProfit')) {
-            if (alchemyProfits.coinify) {
-                allProfits.push(alchemyProfits.coinify);
+            // The profit lines follow the personal-use switch, as the tooltip's craft profit does: worked a
+            // second time only while it is on (and an Iron Cow pays no tax, so its figures are the same)
+            const shown =
+                config.getSetting('profitCalc_excludeSellTax') && !isIronCowCharacter()
+                    ? alchemyProfitCalculator.calculateAllProfits(itemHrid, enhancementLevel, {
+                          honorExcludeSellTax: true,
+                      })
+                    : alchemyProfits;
+            if (shown.coinify) {
+                allProfits.push(shown.coinify);
             }
-            if (alchemyProfits.decompose) {
-                allProfits.push(alchemyProfits.decompose);
+            if (shown.decompose) {
+                allProfits.push(shown.decompose);
             }
-            if (alchemyProfits.transmute) {
-                allProfits.push(alchemyProfits.transmute);
+            if (shown.transmute) {
+                allProfits.push(shown.transmute);
             }
         }
 
@@ -2550,6 +2559,8 @@ class TooltipPrices {
             const profit = allProfits[i];
             const label = profit.actionType.charAt(0).toUpperCase() + profit.actionType.slice(1);
             const color = profit.profitPerHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
+            const taxMark = sellTaxMarker(profit.excludeSellTax);
+            const taxTitle = profit.excludeSellTax ? ` title="${escapeAttribute(SELL_TAX_EXCLUDED_TOOLTIP)}"` : '';
             // The per-action figure comes from the same incomplete total, so it carries the same mark
             let boundMark = '';
             if (isPartialProfit(profit)) {
@@ -2568,9 +2579,10 @@ class TooltipPrices {
                           ? ['≤ ', 'unpriced tea', 'A tea has no market price, so its cost is left out: a ceiling']
                           : ['≥ ', 'unpriced output', 'An output has no market price, so this is a floor'];
                 boundMark = mark;
-                html += `<div style="color: ${color};" title="${title}">• ${label}: ${mark}${formatKMB(profit.profitPerHour)}/hr (${note})`;
+                const fullTitle = profit.excludeSellTax ? `${title}. ${SELL_TAX_EXCLUDED_TOOLTIP}` : title;
+                html += `<div style="color: ${color};" title="${escapeAttribute(fullTitle)}">• ${label}: ${mark}${formatKMB(profit.profitPerHour)}/hr${taxMark} (${note})`;
             } else {
-                html += `<div style="color: ${color};">• ${label}: ${formatKMB(profit.profitPerHour)}/hr`;
+                html += `<div style="color: ${color};"${taxTitle}>• ${label}: ${formatKMB(profit.profitPerHour)}/hr${taxMark}`;
             }
 
             // Show profit per action for alchemy actions

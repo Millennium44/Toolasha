@@ -257,6 +257,11 @@ CC-BY-NC-SA-4.0, attributed here as the BY clause requires). **No code was copie
 
 Both were written fresh in Toolasha's idiom.
 
+From MWITools 26.4.24 (read 2026-12-09), two more ideas, also written fresh with no code copied:
+double-click an inventory item to open its marketplace page
+(`src/features/navigation/inventory-market-double-click.js`) and the option to hide aura buffs in the
+combat unit buff bars (`combatUnitBuffBars_showAuras` in `src/features/combat/combat-unit-buff-bars.js`).
+
 ## Edible Tools
 
 The loot-log statistics (`src/features/actions/loot-log-stats.js`) are ported from
@@ -287,7 +292,9 @@ licence as this project; this entry is the attribution the BY clause requires). 
 read up to version 7.33. From version 8.20, the idea of a fill time after the queue length
 (`market_showQueueFillTime`, computed from the order book Toolasha already reads, not the script's
 server) and the Tab-to-calculate chat box (`src/features/chat/chat-calculator.js`, with Toolasha's own
-parser) were re-implemented.
+parser) were re-implemented. From version 8.22, the idea of queue alerts at comma-separated counts
+(`notifiQueueThresholds` in `src/features/notifications/empty-queue-notification.js`) was
+re-implemented; no code was copied.
 
 <https://greasyfork.org/en/scripts/535671>
 

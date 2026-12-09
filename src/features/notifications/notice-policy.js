@@ -62,6 +62,7 @@ export const NOTICE_KINDS = [
     { prefix: 'combat-consumable-low', category: 'consumables', noun: { one: 'running dry', many: 'running dry' } },
     { prefix: 'consumable-low', category: 'consumables', noun: { one: 'running dry', many: 'running dry' } },
     { prefix: 'empty-queue', category: 'queue', noun: { one: 'queue empty', many: 'queue empty' } },
+    { prefix: 'queue-threshold', category: 'queue', noun: { one: 'queue low', many: 'queue low' } },
     { prefix: 'combat-death', category: 'combat', noun: { one: 'death', many: 'deaths' } },
     { prefix: 'party-status', category: 'other', noun: { one: 'party change', many: 'party changes' } },
     { prefix: 'task-slots', category: 'tasks', noun: { one: 'slot warning', many: 'slot warnings' } },

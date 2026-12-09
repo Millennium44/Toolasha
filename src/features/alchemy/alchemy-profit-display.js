@@ -47,6 +47,8 @@ import {
     clearUnlimitedEstimateCache,
 } from '../actions/unlimited-action-estimate.js';
 import { netUnitPrice } from './alchemy-drop-price.js';
+import { SELL_TAX_SETTING, sellTaxMarker } from '../../utils/sell-tax-marker.js';
+import { SELL_TAX_EXCLUDED_TOOLTIP, SELL_TAX_EXCLUDED_WARNING } from '../../utils/profit-constants.js';
 
 /** The catalyst each pickable choice slots, per tab (the calculator's own constants) */
 const TYPE_CATALYST_HRIDS = {
@@ -57,6 +59,8 @@ const TYPE_CATALYST_HRIDS = {
 const PRIME_CATALYST_HRID = '/items/prime_catalyst';
 /** The tabs a catalyst applies to; Unrefine takes none */
 const CATALYST_TABS = Object.keys(TYPE_CATALYST_HRIDS);
+/** The panel's figures follow the personal-use sell-tax switch, as the other skill pages' do */
+const PANEL_TAX_OPTIONS = Object.freeze({ honorExcludeSellTax: true });
 
 /**
  * The catalyst a what-if choice slots on a tab.
@@ -189,6 +193,7 @@ class AlchemyProfitDisplay {
             ...PATIENT_TICK_SETTING_KEYS.map((key) => config.onSettingChange(key, onPricingChange)),
             config.onSettingChange(IRONCOW_VALUATION_SETTING, onPricingChange),
             config.onSettingChange(CAPE_BASE_VALUE_SETTING, onPricingChange),
+            config.onSettingChange(SELL_TAX_SETTING, onPricingChange),
             config.onSettingsLoaded(onPricingChange),
             // The two section switches are read only when the panel is built, so a change
             // has to force a rebuild of a panel already on screen
@@ -462,7 +467,16 @@ class AlchemyProfitDisplay {
 
         let data = null;
         if (actionType === 'coinify') {
-            data = alchemyProfitCalculator.calculateCoinifyProfit(itemHrid, enhancementLevel, true, null, null, choice);
+            data = alchemyProfitCalculator.calculateCoinifyProfit(
+                itemHrid,
+                enhancementLevel,
+                true,
+                null,
+                null,
+                choice,
+                null,
+                PANEL_TAX_OPTIONS
+            );
         } else if (actionType === 'decompose') {
             data = alchemyProfitCalculator.calculateDecomposeProfit(
                 itemHrid,
@@ -470,7 +484,9 @@ class AlchemyProfitDisplay {
                 true,
                 null,
                 null,
-                choice
+                choice,
+                null,
+                PANEL_TAX_OPTIONS
             );
         } else if (actionType === 'transmute') {
             data = alchemyProfitCalculator.calculateTransmuteProfit(
@@ -479,7 +495,9 @@ class AlchemyProfitDisplay {
                 null,
                 choice,
                 null,
-                enhancementLevel
+                enhancementLevel,
+                null,
+                PANEL_TAX_OPTIONS
             );
         }
         return { choice, catalystHrid, data: data || null, sameAsEquipped: false };
@@ -563,7 +581,14 @@ class AlchemyProfitDisplay {
                 if (requirements && requirements.length > 0) {
                     const itemHrid = requirements[0].itemHrid;
                     const enhancementLevel = requirements[0].enhancementLevel || 0;
-                    profitData = alchemyProfitCalculator.calculateUnrefineProfit(itemHrid, enhancementLevel, true);
+                    profitData = alchemyProfitCalculator.calculateUnrefineProfit(
+                        itemHrid,
+                        enhancementLevel,
+                        true,
+                        null,
+                        null,
+                        PANEL_TAX_OPTIONS
+                    );
                 }
             } else if (isCoinify) {
                 // Use unified calculator for coinify
@@ -572,7 +597,16 @@ class AlchemyProfitDisplay {
                     const enhancementLevel = requirements[0].enhancementLevel || 0;
 
                     // Call unified calculator
-                    profitData = alchemyProfitCalculator.calculateCoinifyProfit(itemHrid, enhancementLevel, true);
+                    profitData = alchemyProfitCalculator.calculateCoinifyProfit(
+                        itemHrid,
+                        enhancementLevel,
+                        true,
+                        null,
+                        null,
+                        null,
+                        null,
+                        PANEL_TAX_OPTIONS
+                    );
                 }
             } else if (isTransmute) {
                 // Use unified calculator for transmute
@@ -587,7 +621,9 @@ class AlchemyProfitDisplay {
                         null,
                         null,
                         null,
-                        enhancementLevel
+                        enhancementLevel,
+                        null,
+                        PANEL_TAX_OPTIONS
                     );
                 }
             } else if ((isDecompose || (!isCoinify && !isTransmute)) && requirements && requirements.length > 0) {
@@ -596,7 +632,16 @@ class AlchemyProfitDisplay {
                 const enhancementLevel = requirements[0].enhancementLevel || 0;
 
                 // Call unified calculator
-                profitData = alchemyProfitCalculator.calculateDecomposeProfit(itemHrid, enhancementLevel, true);
+                profitData = alchemyProfitCalculator.calculateDecomposeProfit(
+                    itemHrid,
+                    enhancementLevel,
+                    true,
+                    null,
+                    null,
+                    null,
+                    null,
+                    PANEL_TAX_OPTIONS
+                );
             }
 
             if (!profitData) {
@@ -749,7 +794,21 @@ class AlchemyProfitDisplay {
     buildRetransmuteLine(profitData, whatIf) {
         if (!config.getSetting(RETRANSMUTE_SETTING)) return null;
         const choice = whatIf?.data ? whatIf.choice : null;
-        const result = retransmuteValue(profitData, { useLiveSetup: true, catalystChoice: choice });
+        // Retransmuting weighs selling an output against transmuting it again, so it starts from what the
+        // plain transmute earns by selling: under the personal-use switch the shown figure is untaxed, and
+        // the same setup is worked again at the sale value for this line
+        const saleData = profitData?.excludeSellTax
+            ? alchemyProfitCalculator.calculateTransmuteProfit(
+                  profitData.itemHrid,
+                  true,
+                  null,
+                  choice,
+                  null,
+                  profitData.enhancementLevel || 0
+              )
+            : profitData;
+        if (!saleData) return null;
+        const result = retransmuteValue(saleData, { useLiveSetup: true, catalystChoice: choice });
         const line = document.createElement('div');
         line.setAttribute('data-mwi-retransmute', result.status);
         line.style.cssText = 'margin-bottom: 8px;';
@@ -817,7 +876,9 @@ class AlchemyProfitDisplay {
         );
         const baseSummary =
             `${formatLargeNumber(profit)}/hr, ${formatLargeNumber(profitPerDay)}/day` +
-            (whatIfShown ? ' ⚠ what-if' : '');
+            (whatIfShown ? ' ⚠ what-if' : '') +
+            // The headline carries its own caveat, as the other skill pages' does: the warning is inside
+            (profitData.excludeSellTax ? ' (no sell tax)' : '');
 
         const detailsContent = document.createElement('div');
 
@@ -1300,6 +1361,13 @@ class AlchemyProfitDisplay {
 
         // Create "Detailed Breakdown" collapsible
         const topLevelContent = document.createElement('div');
+        if (profitData.excludeSellTax) {
+            const warning = document.createElement('div');
+            warning.className = 'mwi-sell-tax-excluded-warning';
+            warning.style.cssText = `color: ${config.COLOR_WARNING}; font-size: 0.85em; margin-bottom: 8px;`;
+            warning.textContent = SELL_TAX_EXCLUDED_WARNING;
+            topLevelContent.appendChild(warning);
+        }
         if (config.getSetting('alchemy_catalystWhatIf') && CATALYST_TABS.includes(actionType)) {
             topLevelContent.appendChild(this.buildCatalystPicker(actionType, getCatalystWhatIf()));
             const note = this.buildWhatIfNote(whatIf);
@@ -1318,7 +1386,8 @@ class AlchemyProfitDisplay {
             color: ${profitColor};
             margin-bottom: 8px;
         `;
-        netProfitLine.textContent = `Net Profit: ${formatLargeNumber(profit)}/hr, ${formatLargeNumber(profitPerDay)}/day`;
+        netProfitLine.textContent = `Net Profit: ${formatLargeNumber(profit)}/hr, ${formatLargeNumber(profitPerDay)}/day${sellTaxMarker(profitData.excludeSellTax)}`;
+        if (profitData.excludeSellTax) netProfitLine.title = SELL_TAX_EXCLUDED_TOOLTIP;
         // How the alchemy forecast has fared against finished runs, when measured
         appendCalibrationBadge(netProfitLine, 'alchemy', { actionHrid: `/actions/alchemy/${actionType}` });
         topLevelContent.appendChild(netProfitLine);
