@@ -1378,7 +1378,7 @@ describe('budget baskets A and B (#545)', () => {
         expect(mocks.store.get(KEY_B('char1')).B.pins).toEqual([[idOf('Cape'), 'Cape']]);
     });
 
-    test('a restored basket whose picks changed says so and greys its old confirmed figure', async () => {
+    test('a restored basket whose picks changed says so and grays its old confirmed figure', async () => {
         const data = analysis();
         ui._renderUpgradeResults(data);
         mocks.store.set(KEY_B(), {
@@ -1407,7 +1407,9 @@ describe('budget baskets A and B (#545)', () => {
         const line = container().querySelector('[data-budget-provenance="B"]').textContent.replace(/\s+/g, ' ');
         expect(line).toContain('[B: DPS push] saved');
         expect(line).toContain('picks changed since (+Amulet, −Spiked Gloves)');
-        expect(line).toContain('not current');
+        expect(line).toContain('together (not current)');
+        expect(line).not.toMatch(/greyed|grayed/);
+        expect(line.match(/not current/g)).toHaveLength(1);
         const was = compareRow('B').querySelector('[data-budget-was]');
         expect(was.textContent).toContain('was 1.2M/hr profit together');
         expect(compareRow('B').querySelector('[data-budget-together="B"]')).toBeNull();
@@ -1417,6 +1419,7 @@ describe('budget baskets A and B (#545)', () => {
         ui._renderUpgradeResults(analysis({ id: 'an-other' }));
         const older = container().querySelector('[data-budget-provenance="B"]').textContent;
         expect(older).toContain('on an older analysis');
+        expect(older.match(/not current/g)).toHaveLength(1);
     });
 
     test('a confirmation writes the basket’s saved figures, which a reload shows as "was", not current', async () => {

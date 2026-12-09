@@ -18098,7 +18098,7 @@ class CombatSimUI {
             const style = isActive
                 ? `${base} background:${GAME_COLORS.raised}; color:${ACCENT}; font-weight:700;`
                 : `${base} background:transparent; color:#aaa;`;
-            const title = ready ? (prov ? `${prov.text}${prov.was ? `; ${prov.was}, not current` : ''}` : '') : '';
+            const title = ready ? (prov ? `${prov.text}${prov.was ? `; ${prov.was} (not current)` : ''}` : '') : '';
             return `<span style="display:inline-flex; align-items:center; gap:2px;">
                 <button data-budget-basket="${slot}"${ready ? '' : ' disabled'} style="${style}"
                     title="${escapeAttribute(ready ? title || `Show basket ${slot}` : 'Reading your saved baskets…')}"
@@ -18117,7 +18117,7 @@ class CombatSimUI {
      * Both baskets side by side on the same analysis, prices and axis: one-time cost, what is left, the change in
      * running cost, the summed estimate and the together figure (or why there is none), then A − B as honestly as
      * the runs allow. A blocked basket shows its reasons instead of figures. Saved figures that no longer match are
-     * named and greyed as "was", never shown as current.
+     * named and grayed as "was", never shown as current.
      * @param {{A: Object, B: Object}} plans - Each basket's plan this render
      * @param {Object} baseline - The analysis baseline
      * @param {number} budget - The shared amount
@@ -18256,8 +18256,8 @@ class CombatSimUI {
                     `<div data-budget-provenance="${slot}" style="color:${dim}; font-size:10px;">[${slot}: ${escapeAttribute(
                         this._basketName(slot)
                     )}] ${escapeAttribute(prov.text)}${
-                        prov.was ? `; ${escapeAttribute(prov.was)}, greyed, not current` : ''
-                    }${prov.status !== 'same' ? '; old figures are not current' : ''}</div>`
+                        prov.was ? `; ${escapeAttribute(prov.was)} (not current)` : ''
+                    }${!prov.was && prov.status !== 'same' ? ' (older figures not current)' : ''}</div>`
             )
             .join('');
 
