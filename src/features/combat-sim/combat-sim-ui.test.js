@@ -20099,8 +20099,9 @@ describe('pins and exclusions are remembered per character (#545)', () => {
         await pending;
         await settle();
 
+        // The choice stands, and the stored exclusion the player never saw is kept beside it
         expect([...ui._budgetConstraints().pins.keys()]).toEqual([idOf('Cape')]);
-        expect(ui._budgetConstraints().excludes.size).toBe(0);
+        expect([...ui._budgetConstraints().excludes.keys()]).toEqual([idOf('Amulet')]);
     });
 
     test('damaged stored data is ignored entry by entry', async () => {
@@ -20133,7 +20134,7 @@ describe('pins and exclusions are remembered per character (#545)', () => {
 
     test('a failed save keeps the choice, says so, and clears the note when a save works', async () => {
         ui._renderUpgradeResults(analysis());
-        vi.spyOn(storage, 'set').mockRejectedValueOnce(new Error('disk full'));
+        vi.spyOn(storage, 'update').mockRejectedValueOnce(new Error('disk full'));
         vi.spyOn(console, 'error').mockImplementation(() => {});
 
         click('pin', 'Cape');
@@ -20165,7 +20166,7 @@ describe('pins and exclusions are remembered per character (#545)', () => {
         ui._renderUpgradeResults(analysis());
         click('pin', 'Cape');
         await settle();
-        vi.spyOn(storage, 'set').mockResolvedValueOnce(false);
+        vi.spyOn(storage, 'update').mockResolvedValueOnce(null);
         vi.spyOn(console, 'error').mockImplementation(() => {});
 
         container().querySelector('[data-budget-clear-all]').click();
@@ -20175,9 +20176,9 @@ describe('pins and exclusions are remembered per character (#545)', () => {
         expect(container().querySelector('[data-budget-save-failed]')).toBeTruthy();
     });
 
-    test('a save that resolves false (no IndexedDB, quota) counts as failed', async () => {
+    test('a save storage refuses (no IndexedDB, quota) counts as failed', async () => {
         ui._renderUpgradeResults(analysis());
-        vi.spyOn(storage, 'set').mockResolvedValueOnce(false);
+        vi.spyOn(storage, 'update').mockResolvedValueOnce(null);
         vi.spyOn(console, 'error').mockImplementation(() => {});
 
         click('pin', 'Cape');
@@ -23242,7 +23243,12 @@ describe('the panel reads what it remembers in one batch', () => {
                 'combatSimResimCloseCalls_char1',
             ])
         );
-        expect(tryMany.mock.calls[0][0]).toEqual(['combatSimUpgradeInputs_char1', 'combatSimUpgradeInputs']);
+        expect(tryMany.mock.calls[0][0]).toEqual([
+            'combatSimUpgradeInputs_char1',
+            'combatSimUpgradeInputs',
+            'combatSimBudgetBaskets_char1',
+            'combatSimBudgetBaskets',
+        ]);
         const startupKeys = new Set(asked);
         expect(single.mock.calls.map((call) => call[0]).filter((key) => startupKeys.has(key))).toEqual([]);
         // Stored values applied; the defaults kept where nothing is stored for this character

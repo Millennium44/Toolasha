@@ -10239,7 +10239,9 @@ export async function confirmUpgradeBudgetPlan(picks, context) {
         saleTaxRate,
     });
 
-    // `baseline`: the analysis baseline on the basket's own price basis, for a reader that shows the gain
+    // `baseline`: the analysis baseline on the basket's own price basis, for a reader that shows the gain.
+    // `simResult`: the basket's own run, kept in memory so two baskets confirmed on one analysis can be judged
+    // against each other by their time chunks (`compareBasketRuns`); it is never stored
     return {
         ok: true,
         metrics,
@@ -10248,9 +10250,45 @@ export async function confirmUpgradeBudgetPlan(picks, context) {
         noise,
         totalCost,
         baseline: pricedBaseline,
+        simResult: combinedResult,
         ...(costUnpriced.length ? { provisional: true, costUnpriced } : {}),
         ...(costUnpricedBaseline.length ? { costUnpricedBaseline } : {}),
     };
+}
+
+/**
+ * Two baskets confirmed on one analysis, judged against each other.
+ *
+ * Each `confirmUpgradeBudgetPlan` run is one simulation on the analysis' shared seed, so the two runs pair by time
+ * chunk exactly as a candidate pairs with its baseline: `rateDeltaNoisePct` measures the error of the difference,
+ * and `significantDeltas` says which metrics moved outside it. Basket A stands where the baseline does, so a
+ * positive delta is B above A. Both outcomes must have been priced on one price cache (the caller checks).
+ * @param {Object} a - Basket A's confirm outcome (`ok: true`, with `simResult` and `metrics`)
+ * @param {Object} b - Basket B's
+ * @param {{playerHrid: string, gameData: Object, hours: number, priceCache?: Map, saleTaxRate?: number|null}} context
+ * @returns {{deltas: Object, noise: Object, significant: Object, pairedBy: Object}|null} Null when either run is
+ *   missing (an outcome from before runs were kept)
+ */
+export function compareBasketRuns(a, b, { playerHrid, gameData, hours, priceCache = null, saleTaxRate = null } = {}) {
+    if (!a?.simResult || !b?.simResult || !a.metrics || !b.metrics) return null;
+    const noise = rateDeltaNoisePct(a.simResult, b.simResult, playerHrid, {
+        baseline: a.metrics,
+        upgraded: b.metrics,
+        gameData,
+        hours,
+        priceCache,
+        saleTaxRate,
+    });
+    const deltas = computeDeltas(a.metrics, b.metrics);
+    const significant = significantDeltas(deltas, noise, {
+        baseline: a.metrics,
+        upgraded: b.metrics,
+        deathCounts: {
+            baseline: Number(a.simResult.deaths?.[playerHrid]) || 0,
+            upgraded: Number(b.simResult.deaths?.[playerHrid]) || 0,
+        },
+    });
+    return { deltas, noise, significant, pairedBy: noise.pairedBy || {} };
 }
 
 /**

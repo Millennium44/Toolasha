@@ -55,6 +55,8 @@ export const COMBAT_SIM_KEYS = Object.freeze({
     swapAuraOnly: 'combatSimSwapAuraOnly',
     shrineCapToGuild: 'combatSimShrineCapToGuild',
     budgetConstraints: 'combatSimBudgetConstraints',
+    // Basket B, the basket names, the open tab and each basket's saved figures (basket A's pins stay above)
+    budgetBaskets: 'combatSimBudgetBaskets',
     houseNonCombatBundle: 'combatSimHouseNonCombatBundle',
     resimCloseCalls: 'combatSimResimCloseCalls',
     upgradeInputs: 'combatSimUpgradeInputs',
@@ -132,6 +134,42 @@ export function mergeFieldRecord(local, incoming) {
 }
 
 /**
+ * The fold for the Combat Sim budget baskets `{v, active, names, B, saved, at}`: part by part, each part (basket
+ * B's pins and exclusions, each name, the open tab, each basket's saved figures) from the side whose stamp in `at`
+ * is later, a tie to the incoming side. So a rename on one device and a pin in basket B on another both survive; two
+ * devices changing the same part keep the later change whole. A record from a later version wins whole over an
+ * older one (it may carry parts this fold does not know), and anything that is not a record is folded as
+ * `mergeFieldRecord` folds it.
+ * @param {*} local - This device's stored value
+ * @param {*} incoming - The other side's value
+ * @returns {*} The combined record
+ */
+export function mergeBudgetBaskets(local, incoming) {
+    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!isRecord(incoming)) return isRecord(local) ? local : incoming;
+    if (!isRecord(local)) return incoming;
+    const version = (rec) => Number(rec.v) || 0;
+    if (version(local) > 1 || version(incoming) > 1) return version(local) > version(incoming) ? local : incoming;
+    const stamp = (rec, part) => Number(rec.at?.[part]) || 0;
+    const parts = {
+        B: [(rec) => rec.B, (out, value) => (out.B = value)],
+        nameA: [(rec) => rec.names?.A, (out, value) => (out.names.A = value)],
+        nameB: [(rec) => rec.names?.B, (out, value) => (out.names.B = value)],
+        active: [(rec) => rec.active, (out, value) => (out.active = value)],
+        savedA: [(rec) => rec.saved?.A, (out, value) => (out.saved.A = value)],
+        savedB: [(rec) => rec.saved?.B, (out, value) => (out.saved.B = value)],
+    };
+    const out = { ...local, ...incoming, names: {}, saved: {}, at: {} };
+    for (const [part, [read, write]] of Object.entries(parts)) {
+        const from = stamp(local, part) > stamp(incoming, part) ? local : incoming;
+        const value = read(from);
+        if (value !== undefined) write(out, value);
+        if (stamp(from, part)) out.at[part] = stamp(from, part);
+    }
+    return out;
+}
+
+/**
  * Register one key as live-safe.
  * @param {string} store - Object store
  * @param {string} base - The key, scoped or global (`base` matches both forms)
@@ -169,6 +207,7 @@ const COMBAT_LABELS = {
     swapAuraOnly: 'Combat Sim signature swaps only',
     shrineCapToGuild: 'Combat Sim shrine cap',
     budgetConstraints: 'Combat Sim budget pins and exclusions',
+    budgetBaskets: 'Combat Sim budget baskets',
     houseNonCombatBundle: 'Combat Sim all non-combat rooms +1',
     resimCloseCalls: 'Combat Sim re-sim close calls',
     upgradeInputs: 'Combat Sim upgrade level, steps and hours boxes',
@@ -185,7 +224,9 @@ const COMBAT_LABELS = {
     bestiaryPlanMinClear: 'Bestiary plan minimum clear rate',
 };
 for (const [name, base] of Object.entries(COMBAT_SIM_KEYS)) {
-    register('settings', base, name === 'triggerChoices' ? mergeFieldRecord : incomingWins, COMBAT_LABELS[name]);
+    const merge =
+        name === 'triggerChoices' ? mergeFieldRecord : name === 'budgetBaskets' ? mergeBudgetBaskets : incomingWins;
+    register('settings', base, merge, COMBAT_LABELS[name]);
 }
 
 // `SIM_EDITOR_LOADOUT_KEY` is left unregistered on purpose: see its declaration
