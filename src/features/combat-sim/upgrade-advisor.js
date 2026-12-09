@@ -97,6 +97,7 @@ import { breakpointsFor, JEWELRY_EQUIPMENT_TYPES } from '../../utils/enhancement
 import { findMaxLabyrinthLevel, defaultThreshold } from './labyrinth-level-finder.js';
 import { measureRoomLevelGains, ROOM_LEVEL_SHORTLIST_SIZE } from './labyrinth-upgrade-levels.js';
 import { roomXpPerHour } from '../combat/labyrinth-formulas.js';
+import { baselineDigest } from './upgrade-checkpoint.js';
 
 const JEWELRY_SLOTS = JEWELRY_EQUIPMENT_TYPES;
 
@@ -5991,7 +5992,14 @@ export function estimateUpgradeSims(params) {
  *   charmEnhancement, houseTargetLevel, houseTargets, guildShrineTargetLevel, guildShrineTargets,
  *   guildShrineCapToGuild, optimizeFood, auraSwapsOnly }
  * @param {Function} onProgress - Called with { current, total, description }
- * @param {Object} [options] - { abortSignal: () => boolean }
+ * @param {Object} [options] - { abortSignal: () => boolean, checkpoint }. `checkpoint` keeps the first pass
+ *   resumable (see upgrade-checkpoint.js): `onStart({seed, priceEntries, candidates, candidateKeys, rows,
+ *   firstPassMs})` once the candidates and prices are fixed, `onBaseline(digest)` once the baseline is measured,
+ *   `onRow(index, row, firstPassMs)` per finished candidate, and `resume`: a saved `{seed, priceEntries,
+ *   candidates, candidateKeys, baselineDigest, rows, firstPassMs}` whose rows are reused only when the candidate
+ *   list regenerated now has the same keys in the same order and the baseline re-run under the saved seed and
+ *   prices reproduces the saved digest. Otherwise the run returns at once with `resumeRejected` ('candidates' or
+ *   'baseline') and no rows
  * @returns {Promise<Object>} { baseline, results: [{candidate, cost, metrics, deltas, goldPer}], food,
  *   context: { gameData, playerDTOs, playerIndex, playerHrid, zoneHrid, difficultyTier, hours, communityBuffs,
  *   seed, precision, baselineResult, baseline } } — `context` is what `confirmUpgradeBudgetPlan` needs to
@@ -6014,7 +6022,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         charmEnhancement = null,
         optimizeFood = false,
     } = params;
-    const { abortSignal, now = () => Date.now() } = options;
+    const { abortSignal, now = () => Date.now(), checkpoint = null } = options;
+    const resume = checkpoint?.resume || null;
     const gameData = buildGameDataPayload();
     if (!gameData) throw new Error('No game data available');
 
@@ -6029,19 +6038,29 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // One seed for the whole analysis: baseline and every candidate draw the same
     // random numbers, so a delta reflects the upgrade rather than the gap between
     // two independent samples. A fresh seed per analysis keeps re-runs resampling.
-    const simSeed = analysisSeed();
+    // A resumed run draws the saved seed: its saved rows were measured against a baseline drawn from it
+    const simSeed = resume ? resume.seed : analysisSeed();
     // One price snapshot for the whole analysis: every drop, consumable and key price is read once and
     // answered from here after, so a market refresh, a custom-price edit or a pricing-mode change while the
     // candidates run cannot read as an upgrade's profit gain. Handed on in `context` so a basket's
     // confirming run is valued on the same basis.
-    const priceCache = new Map();
+    // A resumed run is valued on the snapshot it started with, so its old and new rows share one price basis
+    const priceCache = new Map(resume ? resume.priceEntries : []);
 
     const { candidateModes, candidates } = buildAnalysisCandidates(params, playerDTO, gameData, isSelf);
+    // Saved rows only fit the candidate list they were measured from, position for position
+    if (resume) {
+        const keys = candidates.map(candidateAssignmentKey);
+        const savedKeys = resume.candidateKeys || [];
+        if (keys.length !== savedKeys.length || keys.some((key, i) => key !== savedKeys[i])) {
+            return { baseline: null, results: [], resumeRejected: 'candidates' };
+        }
+    }
     const skipSkillingRooms = config.getSetting('combatSim_upgradeSkipSkillingRooms') === true;
 
     // Resale is taxed as the analysed character pays it, not as the live character would
     const saleTaxRate = saleTaxRateOf(playerDTO, isSelf);
-    const candidatesWithCost = candidates.map((generated) => {
+    const costedCandidates = candidates.map((generated) => {
         const c = saleTaxRate == null ? generated : { ...generated, saleTaxRate };
         // The breakdown already knows which side of the market — or which
         // estimate — each figure came from. Reading it here is what lets a row
@@ -6059,6 +6078,14 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             costDetail,
         };
     });
+    // A resumed run keeps the costs it read when it started: a cost read now would sit beside rows ranked on those
+    const candidatesWithCost = resume ? resume.candidates : costedCandidates;
+    // Saved rows reused, by place in the candidate list. Not a combat level's: its time to level is read from the
+    // live character's XP when the row is built, which has moved since, so it is measured again
+    const savedRows = new Map(
+        (resume ? resume.rows : []).filter(([index]) => candidatesWithCost[index]?.type !== 'combat_level')
+    );
+    const priorFirstPassMs = resume ? resume.firstPassMs || 0 : 0;
 
     const combatLevelCount = candidatesWithCost.filter((c) => c.type === 'combat_level').length;
     const foodSimCount = optimizeFood ? estimateFoodSimCount(gameData, playerDTO.food) : 0;
@@ -6075,7 +6102,9 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // the pieces already done, so the estimate follows the mix still to come. See `createWorkEstimator`.
     const work = createWorkEstimator({ now, lanes });
     work.add('baseline', 1);
-    for (const candidate of candidatesWithCost) work.add(candidateWorkKind(candidate), 1);
+    candidatesWithCost.forEach((candidate, index) => {
+        if (!savedRows.has(index)) work.add(candidateWorkKind(candidate), 1);
+    });
     if (foodSimCount) work.add('food', 1, foodSimCount);
     /** Progress with the weighted time left on it (null until a piece has finished) */
     const reportProgress = (payload) => onProgress?.({ ...payload, remainingMs: work.remainingMs() });
@@ -6091,6 +6120,14 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             ...(playerDTO.drinks || []).map((item) => item?.hrid),
             ...candidatesWithCost.filter((c) => c.type === 'drink').map((c) => c.upgradeHrid),
         ],
+    });
+    checkpoint?.onStart?.({
+        seed: simSeed,
+        priceEntries: [...priceCache.entries()],
+        candidates: candidatesWithCost,
+        candidateKeys: candidatesWithCost.map(candidateAssignmentKey),
+        rows: [...savedRows.entries()],
+        firstPassMs: priorFirstPassMs,
     });
 
     // Run baseline sim
@@ -6145,6 +6182,15 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
 
     // Calculate baseline metrics
     const baselineMetrics = computeMetrics(baselineResult, gameData, playerHrid, hours, { priceCache, saleTaxRate });
+    if (checkpoint) {
+        const measured = baselineDigest(baselineMetrics);
+        // The saved rows are deltas from the saved baseline: one that no longer comes out the same (game data, the
+        // engine or an input the fingerprint missed) means none of them can stand beside a row measured now
+        if (resume && measured !== resume.baselineDigest) {
+            return { baseline: null, results: [], resumeRejected: 'baseline' };
+        }
+        checkpoint.onBaseline?.(measured);
+    }
 
     // Run sim for each candidate: one worker each, several candidates at a time.
     //
@@ -6327,11 +6373,22 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         };
     };
 
-    const evaluateCandidate = async (candidate) => {
+    const evaluateCandidate = async (candidate, index) => {
         if (abortSignal?.()) return null;
+        if (savedRows.has(index)) {
+            // Measured in an earlier session of this run, against the same baseline, seed and prices: a combat
+            // level's row stands for its XP-rate sims too
+            progress.current += candidate.type === 'combat_level' ? 3 : 1;
+            reportProgress({ current: progress.current, total, description: candidate.description });
+            return savedRows.get(index);
+        }
         const job = work.start(candidateWorkKind(candidate), 1);
         try {
-            return await evaluateCandidateRow(candidate);
+            const row = await evaluateCandidateRow(candidate);
+            if (row && !abortSignal?.()) {
+                checkpoint?.onRow?.(index, row, priorFirstPassMs + Math.max(0, now() - firstPassStartedAt));
+            }
+            return row;
         } finally {
             // A piece Stop cut short teaches nothing about how long that kind takes
             work.finish(job, !abortSignal?.());
@@ -6490,7 +6547,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     let resim = null;
     if (resimCloseCalls && !abortSignal?.() && results.length > 1) {
         resim = await resimCloseCallRows(results, {
-            firstPassMs: Math.max(0, now() - firstPassStartedAt),
+            firstPassMs: priorFirstPassMs + Math.max(0, now() - firstPassStartedAt),
             firstPassSims: candidatesWithCost.length + 1,
             hours,
             now,
@@ -6636,6 +6693,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         results,
         // How many candidates the run set out to measure, so a stopped run can say how much of it it covers
         candidateCount: candidatesWithCost.length,
+        // How many rows an earlier session of this run measured (a resumed run only)
+        ...(resume ? { resumedRows: savedRows.size } : {}),
         // What the close-call re-sims did (null when off or nothing to compare): see `resimCloseCallRows`
         resim,
         // A saved build that carries more than the character can use (see `slotWarnings`): said, not trimmed

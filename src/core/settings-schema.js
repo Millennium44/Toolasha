@@ -4176,6 +4176,14 @@ export const settingsGroups = {
                 default: false,
                 help: 'Keeps the last Upgrade-tab results (Combat Sim and Lab Sim) after a page reload, until you run a new analysis. Off by default because it stores the full result set (one blob per character per sim) in the browser database.',
             },
+            combatSim_resumeUpgradeAnalysis: {
+                id: 'combatSim_resumeUpgradeAnalysis',
+                label: 'Combat Simulator: Resume an interrupted upgrade analysis',
+                type: 'checkbox',
+                default: true,
+                requires: 'combatSim_sharedSeed',
+                help: 'Saves an Upgrade analysis as each candidate finishes, on this device only, so after a reload or Stop the Upgrade tab offers to resume it. Resumes only within 6 hours and while your build, the zone, the upgrade choices and the sim and pricing settings are unchanged. Needs the shared random seed on.',
+            },
             combatStats: {
                 id: 'combatStats',
                 label: 'Combat Statistics: Show Statistics tab in Combat panel',

@@ -2602,3 +2602,213 @@ describe('Stop or failure after the roster changed, and a slot replaced under a 
         expect(ui.panel.querySelector('#mwi-csim-status').textContent).toBe('Simulating the zone');
     });
 });
+
+/**
+ * #548: an interrupted analysis is offered for resume, through the panel's own Analyze path and its Resume button.
+ * The worst outcome is a resumed table built on other inputs shown as current, so every changed input refuses.
+ */
+describe('resuming an interrupted upgrade analysis', () => {
+    const settle = async () => {
+        for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const CP_KEY = 'combatExport:combatSimUpgradeCheckpoint_char1';
+    const me = { hrid: 'player1', name: 'Me', equipment: { '/item_locations/body': { itemHrid: '/items/a' } } };
+    const banner = () => ui.panel.querySelector('#mwi-csim-upgrade-checkpoint');
+    const button = (action) => ui.panel.querySelector(`[data-checkpoint-action="${action}"]`);
+    const candidates = ['First', 'Second', 'Third'].map((d) => ({ description: d, slot: '/equipment_types/body' }));
+
+    /** The advisor's side of a run: hooks fired as a real run fires them, stopping after `upTo` rows */
+    function advisorRun({ upTo, stop = false, resumedRows } = {}) {
+        mocks.onRun = (params, _progress, options) => {
+            const cp = options.checkpoint;
+            const saved = cp?.resume?.rows || [];
+            cp?.onStart?.({
+                seed: cp.resume?.seed ?? 77,
+                priceEntries: cp.resume?.priceEntries ?? [['drop|/items/a', { unitValue: 3 }]],
+                candidates,
+                candidateKeys: candidates.map((c) => c.description),
+                rows: saved,
+                firstPassMs: 0,
+            });
+            cp?.onBaseline?.('base-digest');
+            for (let i = saved.length; i < upTo; i++) cp?.onRow?.(i, row(candidates[i].description), i * 100);
+            if (stop) ui._upgradeAborted = true;
+        };
+        mocks.upgradeResult = {
+            baseline: BASELINE,
+            results: candidates.slice(0, upTo).map((c) => row(c.description)),
+            food: null,
+            candidateCount: 3,
+            ...(resumedRows ? { resumedRows } : {}),
+            context: { gameData: {} },
+        };
+    }
+
+    async function openPanel() {
+        ui.buildPanel();
+        await settle();
+        selectZone();
+        mocks.editedDTOs = { player1: structuredClone(me) };
+        mocks.editorSelfHrid = 'player1';
+    }
+
+    async function stoppedRun() {
+        await openPanel();
+        advisorRun({ upTo: 2, stop: true });
+        await ui._onUpgradeAnalyze();
+        await settle();
+    }
+
+    afterEach(() => {
+        ui.destroy();
+        mocks.onRun = null;
+        mocks.editedDTOs = null;
+        mocks.editorSelfHrid = null;
+        mocks.upgradeResult = { baseline: null, results: [], food: null };
+        mocks.store.clear();
+    });
+
+    test('Stop keeps what was measured and offers it back with Resume', async () => {
+        await stoppedRun();
+        const saved = mocks.store.get(CP_KEY);
+        expect(saved.rows.map(([i]) => i)).toEqual([0, 1]);
+        expect(saved.seed).toBe(77);
+        expect(banner().textContent).toContain('2 of 3 upgrades measured');
+        expect(button('resume')).not.toBeNull();
+    });
+
+    test('Resume runs the same analysis with the saved rows, then clears the checkpoint', async () => {
+        await stoppedRun();
+        let handed = null;
+        advisorRun({ upTo: 3, resumedRows: 2 });
+        const run = mocks.onRun;
+        mocks.onRun = (...args) => {
+            handed = args[2].checkpoint.resume;
+            run(...args);
+        };
+        button('resume').click();
+        await settle();
+        expect(handed).toMatchObject({ seed: 77, baselineDigest: 'base-digest' });
+        expect(handed.rows.map(([i]) => i)).toEqual([0, 1]);
+        expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });
+        expect(ui._upgradeResultsData.pricesAsOf).toBeGreaterThan(0);
+        expect(banner().textContent).toContain('Resumed analysis');
+        expect(ui.panel.querySelector('#mwi-csim-status').textContent).toContain('2 came from the interrupted run');
+    });
+
+    test('a changed build refuses: nothing runs, the reason is named, Discard forgets it', async () => {
+        await stoppedRun();
+        const runs = mocks.upgradeRuns;
+        mocks.editedDTOs = {
+            player1: { ...structuredClone(me), equipment: { '/item_locations/body': { itemHrid: '/items/b' } } },
+        };
+        button('resume').click();
+        await settle();
+        expect(mocks.upgradeRuns).toBe(runs);
+        expect(banner().textContent).toContain("Can't resume");
+        expect(banner().textContent).toContain('equipment');
+        // Said once, on the line: the status does not repeat it
+        expect(ui.panel.querySelector('#mwi-csim-status').textContent).not.toContain('equipment');
+        button('discard').click();
+        await settle();
+        expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });
+        expect(banner().style.display).toBe('none');
+    });
+
+    test('a refused build put back resumes after all', async () => {
+        await stoppedRun();
+        const runs = mocks.upgradeRuns;
+        mocks.editedDTOs = {
+            player1: { ...structuredClone(me), equipment: { '/item_locations/body': { itemHrid: '/items/b' } } },
+        };
+        button('resume').click();
+        await settle();
+        expect(mocks.upgradeRuns).toBe(runs);
+        mocks.editedDTOs = { player1: structuredClone(me) };
+        advisorRun({ upTo: 3, resumedRows: 2 });
+        button('resume').click();
+        await settle();
+        expect(mocks.upgradeRuns).toBe(runs + 1);
+        expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });
+    });
+
+    test('a resume with no saved row yet still says its prices are the old ones', async () => {
+        await openPanel();
+        advisorRun({ upTo: 0, stop: true });
+        await ui._onUpgradeAnalyze();
+        await settle();
+        expect(banner().textContent).toContain('0 of 3 upgrades measured');
+        advisorRun({ upTo: 3 });
+        button('resume').click();
+        await settle();
+        expect(ui._upgradeResultsData.pricesAsOf).toBeGreaterThan(0);
+    });
+
+    test("Discard on a stale line leaves another tab's newer run alone", async () => {
+        await stoppedRun();
+        const theirs = { ...mocks.store.get(CP_KEY), runId: 'other-tab-run' };
+        mocks.store.set(CP_KEY, theirs);
+        button('discard').click();
+        await settle();
+        expect(mocks.store.get(CP_KEY).runId).toBe('other-tab-run');
+        expect(mocks.store.get(CP_KEY).cleared).toBeUndefined();
+    });
+
+    test('a changed zone refuses too', async () => {
+        await stoppedRun();
+        const runs = mocks.upgradeRuns;
+        const zone = ui.panel.querySelector('#mwi-csim-zone');
+        zone.innerHTML = '<option value="/zones/b">B</option>';
+        zone.value = '/zones/b';
+        button('resume').click();
+        await settle();
+        expect(mocks.upgradeRuns).toBe(runs);
+        expect(banner().textContent).toContain('zone');
+    });
+
+    test('the advisor refusing the saved rows shows nothing of them and says why', async () => {
+        await stoppedRun();
+        mocks.onRun = null;
+        mocks.upgradeResult = { baseline: null, results: [], resumeRejected: 'baseline' };
+        button('resume').click();
+        await settle();
+        expect(ui._upgradeResultsData?.resumedRows).toBeUndefined();
+        expect(banner().textContent).toContain('the simulation itself');
+        expect(button('resume')).toBeNull();
+    });
+
+    test('a fresh Analyze replaces the saved run; finishing clears it', async () => {
+        await stoppedRun();
+        advisorRun({ upTo: 3 });
+        await ui._onUpgradeAnalyze();
+        await settle();
+        expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });
+        expect(banner().style.display).toBe('none');
+    });
+
+    test("another player's roster is never checkpointed", async () => {
+        await openPanel();
+        mocks.editorSelfHrid = null;
+        advisorRun({ upTo: 2, stop: true });
+        let hooks = 'unset';
+        const run = mocks.onRun;
+        mocks.onRun = (...args) => {
+            hooks = args[2].checkpoint;
+            run(...args);
+        };
+        await ui._onUpgradeAnalyze();
+        await settle();
+        expect(hooks).toBeNull();
+        expect(mocks.store.has(CP_KEY)).toBe(false);
+    });
+
+    test('after a reload the saved run is offered once the panel opens', async () => {
+        await stoppedRun();
+        ui.destroy();
+        ui.buildPanel();
+        await settle();
+        for (const job of mocks.bgJobs.splice(0)) await job();
+        await settle();
+        expect(banner().textContent).toContain('2 of 3 upgrades measured');
+    });
+});

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim resumes an interrupted upgrade analysis
+
+An Upgrade analysis is now saved on this device as each candidate finishes, so after a reload or Stop the Upgrade tab offers Resume, which runs only the rest at the prices read when it started. It resumes only within 6 hours and when your build, the zone, the upgrade choices and the sim and pricing settings are unchanged; otherwise it says what changed.
+
 ### Double-click an inventory item to open it in the marketplace
 
 Double-clicking an item in your inventory opens its marketplace page at that enhancement level; untradable items, modifier clicks and items inside dialogs are left alone. An idea from MWITools, on by default under its own setting.

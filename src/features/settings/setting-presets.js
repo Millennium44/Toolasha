@@ -211,6 +211,7 @@ const COMBAT_EXTRAS = [
     // rather than with the queue's reading settings in ESSENTIALS
     'actionQueue_zoneSimButton',
     'combatSim_sharedSeed',
+    'combatSim_resumeUpgradeAnalysis',
     'labSim_keepReplacedGear',
     // Fight and party tools
     'combatSessionRestore',
