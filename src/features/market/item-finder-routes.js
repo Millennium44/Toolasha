@@ -200,6 +200,9 @@ export function evaluateRow(row, need, quote = null) {
     let total = row.perItem.net * need;
     let note = null;
     const purchase = row.purchase;
+    // A buy order on the bid waits for sellers at its own price: every unit costs the bid, and the wait is
+    // what is unknown (the time column says so). Walking the asks would price it as a buy-now order
+    if (purchase?.waits) return { total, seconds, note: 'buy order: fills as sellers come' };
     if (quote && purchase?.hrid && purchase.ask > 0 && purchase.perItem > 0) {
         const units = purchase.perItem * need;
         const result = quote({ hrid: purchase.hrid, ask: purchase.ask }, units);
@@ -386,7 +389,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
             incomplete: live ? null : 'no live sell order',
             perItem: live ? { gross: info.price, credit: 0, net: info.price } : null,
             secondsPerItem: waits ? null : 0,
-            purchase: live ? { hrid: itemHrid, ask: info.price, perItem: 1 } : null,
+            purchase: live ? { hrid: itemHrid, ask: info.price, perItem: 1, waits } : null,
         });
     }
 
@@ -552,7 +555,15 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
             .filter((drop) => drop?.itemHrid === itemHrid)
             .reduce((sum, drop) => sum + expectedUnits(drop), 0);
         if (!(perOpen > 0)) continue;
-        rows.push(containerRow(containerHrid, drops, itemHrid, perOpen, { sourcePrice, sell, nameOf, ironCow }));
+        rows.push(
+            containerRow(containerHrid, drops, itemHrid, perOpen, {
+                sourcePrice,
+                sell,
+                nameOf,
+                ironCow,
+                keyOf: (hrid) => itemDetailMap[hrid]?.openKeyItemHrid ?? null,
+            })
+        );
     }
 
     const combat = combatZonesFor(itemHrid, gameData);
@@ -667,12 +678,20 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
  * @param {Object} deps
  * @returns {Object}
  */
-export function containerRow(containerHrid, drops, itemHrid, perOpen, { sourcePrice, sell, nameOf, ironCow }) {
+export function containerRow(
+    containerHrid,
+    drops,
+    itemHrid,
+    perOpen,
+    { sourcePrice, sell, nameOf, ironCow, keyOf = () => null }
+) {
+    // The chest's own `openKeyItemHrid` (every dungeon chest carries one), the shared table as a fallback
+    const keyHrid = keyOf(containerHrid) ?? DUNGEON_CHEST_CHEST_KEYS[containerHrid] ?? null;
     const base = {
         kind: 'container',
         label: `Open ${nameOf(containerHrid)}`,
         sourceHrid: containerHrid,
-        detail: `${formatYield(perOpen)} per open`,
+        detail: `${formatYield(perOpen)} per open${keyHrid ? ` + ${nameOf(keyHrid)}` : ''}`,
         secondsPerItem: 0,
     };
     const bought = sourcePrice(containerHrid);
@@ -683,7 +702,6 @@ export function containerRow(containerHrid, drops, itemHrid, perOpen, { sourcePr
             perItem: null,
         };
     }
-    const keyHrid = DUNGEON_CHEST_CHEST_KEYS[containerHrid] ?? null;
     const key = keyHrid ? getKeyUnitCost(keyHrid) : 0;
     if (keyHrid && !(key > 0)) return { ...base, incomplete: `no price for ${nameOf(keyHrid)}`, perItem: null };
     let credit = 0;
@@ -704,7 +722,7 @@ export function containerRow(containerHrid, drops, itemHrid, perOpen, { sourcePr
     const gross = (bought.price + key) / perOpen;
     return {
         ...base,
-        detail: `${base.detail}${keyHrid ? ` + ${nameOf(keyHrid)}` : ''}${bought.from === 'shop' ? ' (shop)' : ''}`,
+        detail: `${base.detail}${bought.from === 'shop' ? ' (shop)' : ''}`,
         perItem: { gross, credit: credit / perOpen, net: gross - credit / perOpen },
         partialCredit,
         purchase: bought.from === 'market' ? { hrid: containerHrid, ask: bought.price, perItem: 1 / perOpen } : null,

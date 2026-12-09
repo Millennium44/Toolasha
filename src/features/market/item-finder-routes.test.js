@@ -248,7 +248,9 @@ import {
     shopOffers,
     combatZonesFor,
     creditIsPartial,
+    expectedUnits,
 } from './item-finder-routes.js';
+import { DUNGEON_CRAFT_GAME_DATA } from '../../__fixtures__/wire/dungeon-craft-inputs.js';
 import { getZonesThatDropItem } from '../combat-sim/combat-sim-adapter.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 
@@ -346,6 +348,15 @@ describe('evaluateRow', () => {
         const result = evaluateRow({ ...row, purchase: { hrid: '/items/cheese', ask: 100, perItem: 1 } }, 5, quote);
         expect(result.total).toBeNull();
         expect(result.note).toMatch(/order book/);
+    });
+
+    test('a buy order on the bid is the bid for every unit, never walked up the asks', () => {
+        const quote = vi.fn(() => ({ gold: 999999, feasible: true }));
+        const bid = { ...row, purchase: { hrid: '/items/cheese', ask: 482, perItem: 1, waits: true } };
+        const result = evaluateRow({ ...bid, perItem: { gross: 482, credit: 0, net: 482 } }, 6068, quote);
+        expect(result.total).toBe(482 * 6068);
+        expect(result.note).toMatch(/buy order/);
+        expect(quote).not.toHaveBeenCalled();
     });
 
     test('a buy priced up the book adds what the deeper listings cost', () => {
@@ -499,6 +510,25 @@ describe('containerRow', () => {
         expect(containerRow('/items/pirate_chest', drops, '/items/cheese', 1.5, deps).incomplete).toMatch(/Key/);
     });
 
+    test('the chest names its own key (openKeyItemHrid) even when nobody sells the chest', () => {
+        const row = containerRow('/items/odd_chest', [], '/items/cheese', 1, {
+            ...deps,
+            keyOf: () => '/items/pirate_chest_key',
+        });
+        expect(row.incomplete).toMatch(/not for sale/);
+        expect(row.detail).toBe('1 per open + Pirate Chest Key');
+    });
+
+    test('per open on the real Chimerical Chest: both essence lines together, ~750', () => {
+        const drops = DUNGEON_CRAFT_GAME_DATA.openableLootDropMap['/items/chimerical_chest'];
+        const perOpen = (hrid) =>
+            drops.filter((drop) => drop.itemHrid === hrid).reduce((sum, drop) => sum + expectedUnits(drop), 0);
+        // 1 × avg(400, 800) + 0.05 × avg(2000, 4000)
+        expect(perOpen('/items/chimerical_essence')).toBe(750);
+        // Sunstone: 0.5 × 1
+        expect(perOpen('/items/sunstone')).toBe(0.5);
+    });
+
     test('a container nobody sells is incomplete', () => {
         const drops = GAME_DATA.openableLootDropMap['/items/mystery_crate'];
         const row = containerRow('/items/mystery_crate', drops, '/items/cheese', 1, deps);
@@ -542,6 +572,7 @@ describe('findItemRoutes', () => {
         game.pricingBuy = 'bid';
         const { rows } = await findItemRoutes('/items/cheese');
         expect(byLabel(rows, 'buy').secondsPerItem).toBeNull();
+        expect(byLabel(rows, 'buy').purchase.waits).toBe(true);
     });
 
     test('an Iron Cow gets no market row, and bought sources are unpriced', async () => {
