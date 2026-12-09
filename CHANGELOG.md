@@ -16,7 +16,7 @@ Hide negative-profit actions now also hides losing gathering tiles when both gat
 
 ### Ctrl+K finds the Scroll Planner and damage meters
 
-The Scroll Planner opens from Ctrl+K, and the damage meters list as "Damage per second" and "Damage taken and healing" instead of DPs and IHurt.
+The Scroll Planner opens from Ctrl+K, and the damage meters list as "DPs: damage per second" and "IHurt: damage taken and healing", so the plain words find them too.
 
 ### Presets keep off-by-default extras off
 
