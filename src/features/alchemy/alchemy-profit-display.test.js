@@ -815,6 +815,49 @@ describe('createDisplay names where a non-market figure came from', () => {
         expect(text).toContain('floor');
     });
 
+    test('essence and crate lines show the after-tax unit price their total is built from', () => {
+        game.initClientData = {
+            itemDetailMap: {
+                '/items/alchemy_essence': { name: 'Alchemy Essence' },
+                '/items/small_artisans_crate': { name: "Small Artisan's Crate" },
+            },
+        };
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        // A 4% market tax: the raw quote is 1000, what one drop realizes is 960
+        const drop = (itemHrid, isEssence, isRare, perHour) => ({
+            itemHrid,
+            count: 1,
+            dropRate: 0.1,
+            effectiveDropRate: 0.1,
+            price: 1000,
+            isEssence,
+            isRare,
+            revenuePerAttempt: 96,
+            revenuePerHour: perHour * 960,
+            dropsPerHour: perHour,
+        });
+
+        display.createDisplay(
+            container,
+            profitData({
+                unpricedOutputs: [],
+                dropRevenues: [
+                    drop('/items/alchemy_essence', true, false, 10),
+                    drop('/items/small_artisans_crate', false, true, 2),
+                ],
+            }),
+            'transmute',
+            '/items/cheese'
+        );
+
+        const text = container.textContent;
+        expect(text).toContain('Alchemy Essence: 10.00/hr');
+        expect(text).toContain('@ 960 → 9.60K/hr');
+        expect(text).toContain('@ 960 → 1.92K/hr');
+        expect(text).not.toContain('@ 1,000');
+    });
+
     test('a result with no assumed capes prints no cape note', () => {
         const container = document.createElement('div');
         document.body.appendChild(container);

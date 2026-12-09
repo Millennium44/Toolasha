@@ -69,6 +69,20 @@ function catalystForChoice(choice, actionType) {
     return null;
 }
 
+/**
+ * What one drop actually realizes per unit, the figure its "→ /hr" total is built from.
+ * `drop.price` is the raw quote (other readers need it that way); the total beside it is after market
+ * tax, or a container's expected value that already paid its contents' tax. Dividing the total by the
+ * drops gives the taxed unit price whichever way the drop was priced.
+ * @param {{price: number, revenuePerHour: number, dropsPerHour: number}} drop - A dropRevenues entry
+ * @returns {number} Net price per unit, or the raw price when there are no drops to divide by
+ */
+function netUnitPrice(drop) {
+    return drop.dropsPerHour > 0 && Number.isFinite(drop.revenuePerHour)
+        ? drop.revenuePerHour / drop.dropsPerHour
+        : drop.price;
+}
+
 class AlchemyProfitDisplay {
     constructor() {
         this.isActive = false;
@@ -914,7 +928,7 @@ class AlchemyProfitDisplay {
 
                 const line = document.createElement('div');
                 line.style.marginLeft = '8px';
-                line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${dropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(drop.price))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
+                line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${dropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
                 essenceContent.appendChild(line);
 
                 essenceRevenue += drop.revenuePerHour;
@@ -952,9 +966,9 @@ class AlchemyProfitDisplay {
                 // Show both base and effective drop rate (not affected by success rate)
                 if (profitData.rareFindBreakdown && profitData.rareFindBreakdown.total > 0) {
                     const rareFindBonus = `${profitData.rareFindBreakdown.total.toFixed(2)}%`;
-                    line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${baseDropRatePct} base × ${rareFindBonus} rare find = ${effectiveDropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(drop.price))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
+                    line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${baseDropRatePct} base × ${rareFindBonus} rare find = ${effectiveDropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
                 } else {
-                    line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${baseDropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(drop.price))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
+                    line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${baseDropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
                 }
 
                 rareContent.appendChild(line);
