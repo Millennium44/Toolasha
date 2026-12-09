@@ -83,7 +83,6 @@ leave_integ_clean() {
     git -C "$INTEG" merge --abort >/dev/null 2>&1 || true
     git -C "$INTEG" checkout -q -- . 2>/dev/null || git -C "$INTEG" reset -q --hard 2>/dev/null || true
 }
-trap leave_integ_clean EXIT
 
 REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 OWNER="${REPO%%/*}"
@@ -639,6 +638,12 @@ push_all() {
 }
 
 # --- main -------------------------------------------------------------------------------------------
+# One job at a time in the integration worktree (gate-branch.sh takes the same lock). The clean-up trap is set only
+# once the lock is held: set earlier, a run that waited and gave up would revert the holder's tree.
+# shellcheck source=scripts/gates-lib.sh
+. "$SCRIPT_DIR/gates-lib.sh"
+integ_lock_acquire "land-stack ${PRS[*]}" || die "the integration worktree stayed busy; run again once it is free"
+trap 'leave_integ_clean; integ_lock_release' EXIT
 setup_worktree
 git -C "$INTEG" fetch -q origin
 MAIN_OLD="$(git -C "$INTEG" rev-parse origin/main)"

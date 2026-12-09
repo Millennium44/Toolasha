@@ -89,3 +89,77 @@ describe('gates_write_stamp', () => {
         }
     });
 });
+
+describe('integ_lock_acquire / integ_lock_release', () => {
+    function repo() {
+        const dir = mkdtempSync(join(tmpdir(), 'integ-lock-')).replace(/\\/g, '/');
+        sh('git init -q', dir);
+        const lock = join(dir, '.git', 'integ-lock');
+        return { dir, lock, run: (cmd) => sh(`. "${LIB}"; ${cmd}`, dir) };
+    }
+
+    it('takes a free lock naming the job, and releases it', () => {
+        const { dir, lock, run } = repo();
+        try {
+            const r = run(
+                'integ_lock_acquire "gate-branch feat/x" 0 && cat "$INTEG_LOCK_DIR/holder"; integ_lock_release'
+            );
+            expect(r.status).toBe(0);
+            expect(r.stdout).toMatch(/^\d+ \d+ gate-branch feat\/x$/m);
+            expect(existsSync(lock)).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses while a live job holds it, naming the holder, and leaves its lock alone', () => {
+        const { dir, lock, run } = repo();
+        try {
+            const r = run(
+                '( integ_lock_acquire "land-stack 12 13" 0 && sleep 4 ) & sleep 1.5; ' +
+                    'integ_lock_acquire other 0; echo "rc=$?"; integ_lock_release; ls "$INTEG_LOCK_DIR"; wait'
+            );
+            expect(r.stdout).toContain('rc=1');
+            expect(r.stderr).toContain('land-stack 12 13');
+            expect(r.stdout).toContain('holder');
+            expect(existsSync(lock)).toBe(true);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 20_000);
+
+    it('waits for a holder that finishes, then takes the lock', () => {
+        const { dir, run } = repo();
+        try {
+            const r = run(
+                '( integ_lock_acquire first 0 && sleep 2; integ_lock_release ) & sleep 1; ' +
+                    'INTEG_LOCK_POLL=1 integ_lock_acquire second 30; echo "rc=$?"; cat "$INTEG_LOCK_DIR/holder"; wait'
+            );
+            expect(r.stdout).toContain('rc=0');
+            expect(r.stdout).toMatch(/ second$/m);
+            expect(r.stderr).toContain('waiting');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 20_000);
+
+    it('takes over a lock whose process is gone, or that is over 4 hours old', () => {
+        const { dir, lock, run } = repo();
+        try {
+            sh(`mkdir -p .git/integ-lock && echo "999999 $(date +%s) dead-job" > .git/integ-lock/holder`, dir);
+            let r = run('integ_lock_acquire fresh 0; echo "rc=$?"');
+            expect(r.stdout).toContain('rc=0');
+            expect(r.stderr).toContain('stale');
+            expect(readFileSync(join(lock, 'holder'), 'utf8')).toMatch(/ fresh\n$/);
+
+            r = run(
+                'sleep 4 & p=$!; echo "$p $(($(date +%s) - 20000)) old-job" > "$(git rev-parse --git-dir)/integ-lock/holder"; ' +
+                    'integ_lock_acquire newer 0; echo "rc=$?"; kill $p'
+            );
+            expect(r.stdout).toContain('rc=0');
+            expect(r.stderr).toContain('old-job');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 20_000);
+});
