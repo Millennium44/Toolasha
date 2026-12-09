@@ -4591,6 +4591,17 @@ describe('runs waiting for live player profiles', () => {
             .mockReturnValue([{ zoneHrid: '/actions/combat/fly', name: 'Fly', difficultyTier: 0 }]);
     };
 
+    test('openSeek fills the Seek tab for the item finder and starts nothing', () => {
+        ui._seekItems = [{ itemHrid: '/items/cheese', name: 'Cheese' }];
+        expect(ui.openSeek('/items/cheese')).toBe(true);
+        expect(ui._activeMainTab).toBe('seek');
+        expect(ui._seekSelectedItem).toEqual({ itemHrid: '/items/cheese', name: 'Cheese' });
+        expect(ui.panel.querySelector('#mwi-csim-seek-input').value).toBe('Cheese');
+        expect(mocks.simRuns).toBe(0);
+        // An item no combat zone drops is not filled in
+        expect(ui.openSeek('/items/nothing')).toBe(false);
+    });
+
     test('rapid Single Sim clicks start only one worker run', async () => {
         configureSingle();
 

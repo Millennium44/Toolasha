@@ -2432,6 +2432,16 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'itemFinder',
+            name: 'Item Finder',
+            category: 'Market',
+            module: Market.itemFinder,
+            async: false,
+            setting: 'market_itemFinder',
+            // Its disable() unregisters the command, destroys the panel and abandons any build in flight
+            liveStop: true,
+        },
+        {
             key: 'achievementFinisher',
             name: 'Achievement Hints',
             category: 'Collection',

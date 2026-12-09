@@ -12052,6 +12052,25 @@ class CombatSimUI {
     }
 
     /**
+     * Open the panel on the Seek tab with an item filled in, for the item finder's "Simulate in Seek".
+     * Nothing is simulated: the player presses Seek. A run already in flight is left alone.
+     * @param {string} itemHrid
+     * @returns {boolean} False when the panel is not built or the item drops nowhere in combat
+     */
+    openSeek(itemHrid) {
+        if (!this.panel || !itemHrid) return false;
+        this._populateSeekItems();
+        const item = this._seekItems.find((entry) => entry.itemHrid === itemHrid);
+        if (!item) return false;
+        this.show();
+        this._switchTab('seek');
+        this._seekSelectedItem = item;
+        const input = this.panel.querySelector('#mwi-csim-seek-input');
+        if (input) input.value = item.name;
+        return true;
+    }
+
+    /**
      * Reopen if the page was left with this panel up.
      *
      * The waiting is `panel-geometry.js`'s: the answer lives in IndexedDB, which
