@@ -15283,6 +15283,11 @@ class CombatSimUI {
 
         // Compare zones: the same analysis in each zone picked, combined by share of play time (#547)
         if (this._zonesCompareOn()) {
+            // A Compare zones run is never checkpointed, and the interrupted run on file was one zone's
+            if (resume) {
+                this._setStatus('The interrupted analysis was of one zone. Untick Compare zones, then Resume.');
+                return;
+            }
             if (this._upgradeAllChosen()) {
                 this._setStatus('Compare zones runs for one player: pick a player instead of All players.');
                 return;

@@ -979,6 +979,26 @@ describe('Compare zones (#547)', () => {
         expect(rankOf('Scroll of Drop').getAttribute('title')).toBe('Not ranked: no purchase price to rank on');
     });
 
+    test('a Compare zones run is never checkpointed, Resume is refused, and a single-zone run still is (#548)', async () => {
+        const hooks = [];
+        mocks.onRun = (params, _progress, options) => hooks.push(options?.checkpoint ?? null);
+        await press();
+        expect(hooks).toEqual([null, null]);
+        expect([...mocks.store.keys()].some((k) => /UpgradeCheckpoint/i.test(k))).toBe(false);
+        const runs = mocks.upgradeRuns;
+        await ui._onUpgradeAnalyze({ resume: true });
+        await settle();
+        expect(status()).toContain('The interrupted analysis was of one zone. Untick Compare zones, then Resume.');
+        expect(mocks.upgradeRuns).toBe(runs);
+        // Unticked, the same panel's single-zone Analyze gets the save-and-resume hooks again
+        const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
+        box.checked = false;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        await press();
+        expect(hooks).toHaveLength(3);
+        expect(hooks[2]).toMatchObject({ onStart: expect.any(Function), onRow: expect.any(Function) });
+    });
+
     test('a weight edit recomputes the weighted table without simulating again', async () => {
         await press();
         const runs = mocks.upgradeRuns;
