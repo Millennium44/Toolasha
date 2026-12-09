@@ -433,12 +433,14 @@ export const settingsGroups = {
                 label: 'Action panel: Custom count presets (comma-separated, e.g. 100,1000,1000000)',
                 type: 'text',
                 default: '',
+                requires: 'actionPanel_totalTime_quickInputs',
             },
             actionPanel_quickInputs_hourPresets: {
                 id: 'actionPanel_quickInputs_hourPresets',
                 label: 'Action panel: Custom hour presets (comma-separated, e.g. 0.5,1,24,168,720)',
                 type: 'text',
                 default: '',
+                requires: 'actionPanel_totalTime_quickInputs',
             },
             actionPanel_foragingTotal: {
                 id: 'actionPanel_foragingTotal',
@@ -540,6 +542,7 @@ export const settingsGroups = {
                 label: 'Queued actions: Show profit/value for queued actions',
                 type: 'checkbox',
                 default: true,
+                requires: 'actionQueue',
             },
             actionQueue_zoneSimButton: {
                 id: 'actionQueue_zoneSimButton',
@@ -563,6 +566,7 @@ export const settingsGroups = {
                     { value: 'estimated_value', label: 'Estimated Value (revenue after tax)' },
                 ],
                 help: 'Choose how to calculate the total value for queued actions. Profit shows net earnings after materials and drinks. Estimated Value shows gross revenue after market tax (always positive).',
+                requires: 'actionQueue',
             },
             actionQueue_coinifyCashAsCowbells: {
                 id: 'actionQueue_coinifyCashAsCowbells',
@@ -570,6 +574,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: "Also show a coinify row's cash as the number of Cowbells it would buy, at the market price of a Bag of 10 Cowbells ÷ 10. Omitted when that price is unavailable.",
+                requires: 'actionQueue',
             },
             actionQueue_showXp: {
                 id: 'actionQueue_showXp',
@@ -593,6 +598,7 @@ export const settingsGroups = {
                     { value: 'both', label: 'Cumulative duration and clock time' },
                 ],
                 help: 'Chooses whether each reachable queue row shows when it finishes, how long it takes to reach, or both. Clock times follow the 12/24-hour and date order set under Marketplace: Time format and Date format for date/time display.',
+                requires: 'actionQueue',
             },
         },
     },
@@ -619,6 +625,7 @@ export const settingsGroups = {
                     'Adds a picker to Profitability that recomputes it as if no catalyst, the type catalyst or a ' +
                     'Prime Catalyst were slotted, even ones you do not own. Your real catalyst is unchanged. Figures ' +
                     'are marked what-if until you pick Equipped again, and Missing Mats includes the picked catalyst.',
+                requires: 'alchemy_profitDisplay',
             },
             alchemy_retransmute: {
                 id: 'alchemy_retransmute',
@@ -1099,6 +1106,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: "Places a run's drop value in the distribution of everything those actions could have paid: 50 is typical, 5 means nineteen runs in twenty do better. Only for actions with their own drop table (gathering); combat has its own verdict and production rolls nothing.",
+                requires: 'lootLogStats',
             },
             lootLogEnhancingCost: {
                 id: 'lootLogEnhancingCost',
@@ -1106,6 +1114,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Adds a summary to enhancing loot-log entries: material and protection cost vs the statistically expected cost (how lucky the run was), and the profit (finished item after-fee value minus base and spend), plus that profit per hour of the run. Assumes the cost-optimal protect level.',
+                requires: 'lootLogStats',
             },
         },
     },
@@ -1152,6 +1161,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'Adds a line to the profit section comparing buying the item at the current ask with crafting it for your own use (materials and teas at your efficiency, no sales tax on either side). The profit figures above stay seller-priced.',
+                requires: 'itemTooltip_profit',
             },
             itemTooltip_heldCraftCompare: {
                 id: 'itemTooltip_heldCraftCompare',
@@ -1164,6 +1174,7 @@ export const settingsGroups = {
                     'them and selling the result earns per item over selling the materials as they are, after tax. ' +
                     'Not shown for multi-output recipes, enhanced upgrades, Iron Cow characters, or when a price is ' +
                     'missing.',
+                requires: 'itemTooltip_profit',
             },
             itemTooltip_detailedProfit: {
                 id: 'itemTooltip_detailedProfit',
@@ -1172,6 +1183,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Shows material costs table with Ask/Bid prices, actions/hour, and profit breakdown',
+                requires: 'itemTooltip_profit',
             },
             itemTooltip_craftCostSubMaterials: {
                 id: 'itemTooltip_craftCostSubMaterials',
@@ -1534,6 +1546,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'When enabled, shows total probability (base rate × drop rate). When disabled, shows conditional probability (drop rate only, matching "Transmutes Into" section)',
+                requires: 'itemDictionary_transmuteRates',
             },
         },
     },
@@ -2352,6 +2365,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 4,
                 help: 'Decimal places for the abbreviated Top Order and Total prices on My Listings (e.g. 1.2M vs 1.23M)',
+                requires: 'market_showListingPrices',
             },
             market_listingAge: {
                 id: 'market_listingAge',
@@ -2405,6 +2419,7 @@ export const settingsGroups = {
                     { value: 'mooket1', label: 'mooket I \u2014 IOMisaka (mooket.qi-e.top)' },
                 ],
                 help: 'Which pooled server the price history, pinned-item prices and My Listings "Mooket Refresh" read from, and the one your opened order books are sent to. mooket II (default) has ask, bid, average traded price and volume. mooket I has only ask and bid: the chart\'s third line is a computed "Mid", with no volume bars, and the goal planner\'s volume limits switch off. Both are third parties, governed by "Market: Price history panel".',
+                requires: 'market_pooledHistory',
             },
             market_historyVolumeFromMooket2: {
                 id: 'market_historyVolumeFromMooket2',
@@ -2941,6 +2956,7 @@ export const settingsGroups = {
                     'Adds a collapsed Forecast section to the net worth history chart: a Monte Carlo projection as a ' +
                     'p10–p90 fan to 30, 60 or 90 days, with drift, volatility, doubling time and the odds of reaching a ' +
                     'target you set. Needs the history chart enabled.',
+                requires: 'networth_historyChart',
             },
             networth_goldSources: {
                 id: 'networth_goldSources',
@@ -4039,6 +4055,7 @@ export const settingsGroups = {
                     ];
                 },
                 help: 'Loadout the task-card combat estimates use instead of currently equipped gear. Only task cards read it.',
+                requires: 'taskCombatEstimate',
             },
             combatSim_autoEstimate: {
                 id: 'combatSim_autoEstimate',
@@ -4046,6 +4063,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Automatically run combat estimates using the default loadout when task cards appear',
+                requires: 'taskCombatEstimate',
             },
             combatSim_maxThreads: {
                 id: 'combatSim_maxThreads',
@@ -4283,6 +4301,7 @@ export const settingsGroups = {
                     { value: 'gold', label: 'Task profit per hour' },
                 ],
                 help: 'Choose whether to rate by task token payout or total profit.',
+                requires: 'taskEfficiencyRating',
             },
             taskEfficiencyGradient: {
                 id: 'taskEfficiencyGradient',
@@ -4290,6 +4309,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Colors efficiency ratings relative to visible tasks.',
+                requires: 'taskEfficiencyRating',
             },
             taskQueuedIndicator: {
                 id: 'taskQueuedIndicator',
@@ -4368,6 +4388,7 @@ export const settingsGroups = {
                     { value: 'protection', label: 'Protection (unprotected first)' },
                 ],
                 help: 'How tasks are ordered when clicking Sort Tasks. "Time to Completion" sorts fastest tasks first; combat and completed tasks go to the bottom. "Protection" puts unprotected tasks first.',
+                requires: 'taskSorter',
             },
             taskInventoryHighlighter: {
                 id: 'taskInventoryHighlighter',
@@ -5385,6 +5406,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Notifies when the soonest drink to run out falls below the "Drink timer: warning threshold (hours)" setting, once per crossing; restocking re-arms it. Requires the Drink Timer feature. Covers the skill you are performing and any skill panel you have open.',
+                requires: 'drinkTimer',
             },
             notifications_marketListingFilled: {
                 id: 'notifications_marketListingFilled',
@@ -5421,6 +5443,7 @@ export const settingsGroups = {
                     'button (ask at or under, bid at or above). Needs "Market: Price history panel" on and stays ' +
                     'quiet without its pooled data. Sightings over 15 minutes old fire nothing. Once per target; ' +
                     're-arms on a move back.',
+                requires: 'market_pooledHistory',
             },
             notifications_otherCharacterIdle: {
                 id: 'notifications_otherCharacterIdle',
@@ -5567,6 +5590,7 @@ export const settingsGroups = {
                 min: 1,
                 max: 48,
                 help: 'How long before the last free task slot fills to warn you — enough notice to claim or clear something. Default: 8.',
+                requires: 'notifications_taskSlotsFull',
             },
             notifications_communityBuffExpiring: {
                 id: 'notifications_communityBuffExpiring',
@@ -5583,41 +5607,47 @@ export const settingsGroups = {
                 min: 5,
                 max: 120,
                 help: 'How many minutes before a community buff’s actual expiry to warn you — enough notice to get to the Cowbell Store and donate. Default: 15.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_experience: {
                 id: 'notifications_communityBuff_experience',
                 label: 'Community buff: Experience',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Experience community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Experience community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_gatheringQuantity: {
                 id: 'notifications_communityBuff_gatheringQuantity',
                 label: 'Community buff: Gathering Quantity',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Gathering Quantity community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Gathering Quantity community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_productionEfficiency: {
                 id: 'notifications_communityBuff_productionEfficiency',
                 label: 'Community buff: Production Efficiency',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Production Efficiency community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Production Efficiency community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_enhancingSpeed: {
                 id: 'notifications_communityBuff_enhancingSpeed',
                 label: 'Community buff: Enhancing Speed',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Enhancing Speed community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Enhancing Speed community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_communityBuff_combatDropQuantity: {
                 id: 'notifications_communityBuff_combatDropQuantity',
                 label: 'Community buff: Combat Drop Quantity',
                 type: 'checkbox',
                 default: true,
-                help: 'Include the Combat Drop Quantity community buff in the expiry warning. Only has an effect while "Notify before a community buff expires" is on.',
+                help: 'Include the Combat Drop Quantity community buff in the expiry warning.',
+                requires: 'notifications_communityBuffExpiring',
             },
             notifications_digestEnabled: {
                 id: 'notifications_digestEnabled',
@@ -5634,6 +5664,7 @@ export const settingsGroups = {
                 min: 1,
                 max: 240,
                 help: 'How long a digest collects for before it goes out. The clock starts with the first held notice rather than restarting with each one, so a steady trickle still produces a summary on schedule. Default: 15.',
+                requires: 'notifications_digestEnabled',
             },
             notifications_digestCategories: {
                 id: 'notifications_digestCategories',
@@ -5641,6 +5672,7 @@ export const settingsGroups = {
                 type: 'text',
                 default: 'market, buffs, tasks, labyrinth, guild, skills, enhancement, progress, other',
                 help: 'Which categories batch when digest mode is on. Anything not listed here keeps arriving one notice at a time. Known categories: market, buffs, consumables, queue, combat, tasks, labyrinth, guild, skills, enhancement, progress, other.',
+                requires: 'notifications_digestEnabled',
             },
             notifications_criticalCategories: {
                 id: 'notifications_criticalCategories',
@@ -5662,6 +5694,7 @@ export const settingsGroups = {
                 type: 'text',
                 default: '23:00',
                 help: 'HH:MM in your own local time, read off the wall clock rather than from elapsed time — so the window stays put across a daylight-saving change. A window that ends before it starts crosses midnight, which is the usual case.',
+                requires: 'notifications_quietHoursEnabled',
             },
             notifications_quietHoursEnd: {
                 id: 'notifications_quietHoursEnd',
@@ -5669,6 +5702,7 @@ export const settingsGroups = {
                 type: 'text',
                 default: '07:00',
                 help: 'HH:MM in your own local time. Exclusive: an end of 07:00 means the last quiet minute is 06:59. Setting it equal to the start switches the window off rather than silencing the whole day.',
+                requires: 'notifications_quietHoursEnabled',
             },
         },
     },
@@ -6013,6 +6047,7 @@ export const settingsGroups = {
                     'With sync configured, this device pushes when another login takes the session over (a phone, say), ' +
                     'so its startup pulls collect the changes. Skipped when nothing changed. Switching characters here ' +
                     'does not push; those changes go up with the next automatic push or when you press Push.',
+                requires: 'sync_enabled',
             },
             sync_auto: {
                 id: 'sync_auto',
@@ -6023,6 +6058,7 @@ export const settingsGroups = {
                     'Pulls once shortly after the page loads if the gist is newer than what this device last synced, ' +
                     'and pushes every 15 minutes if anything changed. When both sides have changed you are asked ' +
                     'which one wins rather than the older copy being overwritten quietly.',
+                requires: 'sync_enabled',
             },
         },
     },
