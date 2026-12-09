@@ -3282,6 +3282,35 @@ describe('the Retransmute/hr sort', () => {
             render.mockRestore();
         });
 
+        test('the breakdown prints the after-tax unit price its total is built from', () => {
+            const base = bestItems.cachedRankings.transmute[0];
+            const drop = (itemHrid, price, revenuePerHour, extra = {}) => ({
+                itemHrid,
+                count: 1,
+                dropRate: 0.5,
+                effectiveDropRate: 0.5,
+                price,
+                isEssence: false,
+                isRare: false,
+                revenuePerHour,
+                dropsPerHour: 10,
+                ...extra,
+            });
+            bestItems.cachedRankings.transmute[0] = {
+                ...base,
+                profitData: {
+                    ...base.profitData,
+                    dropRevenues: [drop('/items/revive', 1000, 9600)],
+                },
+            };
+            bestItems.renderTable();
+            bestItems.modal.querySelector('tbody tr').click();
+
+            const text = bestItems.modal.querySelector('.mwi-best-items-breakdown').textContent;
+            expect(text).toContain('@ 960 →');
+            expect(text).not.toContain('@ 1,000');
+        });
+
         test('a redraw keeps the open breakdown row open, and a second click still closes it', () => {
             bestItems.modal.querySelector('tbody tr').click();
             expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(1);

@@ -14,6 +14,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
+import { netUnitPrice } from './alchemy-drop-price.js';
 import { pricesMoved } from '../../utils/price-change.js';
 import { formatKMB, formatWithSeparator, formatPercentage, timeReadable } from '../../utils/formatters.js';
 import assetManifest from '../../utils/asset-manifest.js';
@@ -2598,7 +2599,7 @@ class AlchemyBestItems {
                 line.append(
                     `\u2022 `,
                     this._makeItemLink(itemName, drop.itemHrid),
-                    `: ${dropsDisplay}/hr (${dropRatePct} \u00d7 ${formatPercentage(profitData.successRate, 1)} success) @ ${formatWithSeparator(Math.round(drop.price))} \u2192 ${formatKMB(Math.round(drop.revenuePerHour))}/hr`
+                    `: ${dropsDisplay}/hr (${dropRatePct} \u00d7 ${formatPercentage(profitData.successRate, 1)} success) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} \u2192 ${formatKMB(Math.round(drop.revenuePerHour))}/hr`
                 );
                 container.appendChild(line);
             }
