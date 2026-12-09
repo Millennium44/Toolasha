@@ -396,7 +396,7 @@ function initialize() {
 
     registerCommand({
         name: 'Scroll Simulator',
-        hint: 'What your scroll and buff set is worth, per loadout',
+        hint: 'The scroll and buff set the simulations assume by default',
         run: () => openDefaultsPopup(),
     });
 
