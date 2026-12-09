@@ -19,7 +19,9 @@
  * agree on the cut and it does not flap.
  *
  * A record rewritten on most pushes (see {@link hotRecordFlags}) is also cut away from the records beside it
- * that are not, so a push re-uploads the hot records and not the cold neighbors a key hash put them with.
+ * that are not, so a push re-uploads the hot records and not the cold neighbors a key hash put them with. Those
+ * cuts are added after the scale and divisors are settled, from a budget of their own ({@link HOT_CUT_BUDGET}),
+ * so they never move either: a build without them cuts every cold part the same way.
  */
 
 import { GistError } from './gist-client.js';
@@ -33,7 +35,7 @@ import {
     partDigest,
     sealPart,
 } from './sync-crypto.js';
-import { SPLIT_LAYOUT, isSplitManifest, partFileName } from './sync-layout.js';
+import { MAX_GIST_FILES, SPLIT_LAYOUT, isSplitManifest, partFileName } from './sync-layout.js';
 
 /** Plaintext characters a part aims for at scale 0 */
 export const BASE_TARGET_CHARS = 256 * 1024;
@@ -42,9 +44,10 @@ export const BASE_TARGET_CHARS = 256 * 1024;
 export const BIG_RECORD_CHARS = 128 * 1024;
 
 /**
- * Parts one write aims to stay under. A write keeps the previous write's parts
- * for one generation (see `writeSyncGist`), so twice this, plus the manifest and
- * the marker, must stay under `MAX_GIST_FILES`.
+ * Parts the cold cut (scale, divisors, big records) aims to stay under; the scale is chosen against this alone.
+ * The hot-record cuts add up to {@link HOT_CUT_BUDGET} more, and that sum is what has to fit: a write keeps the
+ * previous write's parts for one generation (see `writeSyncGist`), so twice it, plus the manifest and the marker,
+ * must stay within `MAX_GIST_FILES`.
  */
 export const MAX_PARTS = 90;
 
@@ -88,9 +91,12 @@ const DATED_KEY = /^([A-Za-z]+)_([0-9a-zA-Z]+)_(\d{4}-\d{2}(?:-\d{2})?)$/;
  * never by the clock or the device, so every device cuts the same payload text the same way.
  * @param {string} storeName - The store
  * @param {Array<string|null>} keys - Its record keys, in payload order (null for one that could not be read)
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.newestOnly] - For a dated family, only each character's newest record is hot (the
+ *   finer cut); false makes the whole family hot (one run per family, far fewer cuts)
  * @returns {Array<boolean>|null} One flag per key, or null when the store has no hot records
  */
-export function hotRecordFlags(storeName, keys) {
+export function hotRecordFlags(storeName, keys, { newestOnly = true } = {}) {
     const prefixes = Object.hasOwn(HOT_KEY_PREFIXES, storeName) ? HOT_KEY_PREFIXES[storeName] : null;
     const dated = Object.hasOwn(HOT_DATED_PREFIXES, storeName) ? HOT_DATED_PREFIXES[storeName] : null;
     if (!prefixes && !dated) return null;
@@ -109,8 +115,58 @@ export function hotRecordFlags(storeName, keys) {
     return keys.map(
         (key, index) =>
             (typeof key === 'string' && Boolean(prefixes?.some((prefix) => key.startsWith(prefix)))) ||
-            (groups[index] !== null && newest.get(groups[index].group) === groups[index].date)
+            (groups[index] !== null && (!newestOnly || newest.get(groups[index].group) === groups[index].date))
     );
+}
+
+/** The order stores get the hot budget in, and the stores with hot records */
+const HOT_STORE_ORDER = ['xpHistory', 'queueSnapshots', 'alchemyHistory', 'networthHistory'];
+
+/**
+ * Cuts between a hot and a cold record that one write may add on top of the cold cut. Each adds at most one
+ * part. A write keeps the previous write's parts for one generation (see `writeSyncGist`), and the manifest and
+ * the marker are files too, so two generations at the most parts a write can need still fit in
+ * `MAX_GIST_FILES`: 2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2 <= MAX_GIST_FILES.
+ */
+export const HOT_CUT_BUDGET = Math.floor((MAX_GIST_FILES - 2) / 2) - MAX_PARTS;
+
+/**
+ * How many hot/cold boundaries a store's flags make.
+ * @param {Array<boolean>} flags - From {@link hotRecordFlags}
+ * @returns {number} Boundaries
+ */
+function edgeCount(flags) {
+    let edges = 0;
+    for (let index = 1; index < flags.length; index += 1) if (flags[index] !== flags[index - 1]) edges += 1;
+    return edges;
+}
+
+/**
+ * The hot flags a write cuts by, within a budget of hot/cold boundaries. Stores take the budget in a fixed order
+ * ({@link HOT_STORE_ORDER}); a store whose finer cut (each character's newest day) does not fit what is left
+ * tries its whole-family cut, and gets none when that does not fit either. Decided from the key text alone, so
+ * every device holding the same payload picks the same cuts.
+ * @param {Object|null} scan - From {@link scanPayload}
+ * @param {number} [budget] - Boundaries allowed
+ * @returns {Map<string, Array<boolean>>} Flags by store name, for the stores that got a share
+ */
+export function chooseHotFlags(scan, budget = HOT_CUT_BUDGET) {
+    const chosen = new Map();
+    if (!scan) return chosen;
+    let left = budget;
+    for (const name of HOT_STORE_ORDER) {
+        const store = scan.stores.find((candidate) => candidate.name === name);
+        if (!store || !Array.isArray(store.keys) || store.keys.length < 2) continue;
+        for (const newestOnly of [true, false]) {
+            const flags = hotRecordFlags(name, store.keys, { newestOnly });
+            const edges = flags ? edgeCount(flags) : 0;
+            if (edges === 0 || edges > left) continue;
+            chosen.set(name, flags);
+            left -= edges;
+            break;
+        }
+    }
+    return chosen;
 }
 
 /** Highest scale: target = BASE_TARGET_CHARS * 2^scale */
@@ -419,32 +475,31 @@ export function chooseDivisor(count, chars, target, previous) {
 }
 
 /**
- * Cut a scanned payload into spans.
+ * Cut a scanned payload into spans: a cut at each store, at each record over the big-record line, at each key
+ * whose hash the store's divisor picks, and, for the stores `hot` names, at each hot/cold boundary.
  * @param {string} text - Payload text
  * @param {Object|null} scan - From {@link scanPayload}
- * @param {number} target - Characters a part aims for
- * @param {Record<string, number>|null} previous - Divisors to keep, by store
- * @param {boolean} [hot] - Also cut between hot and cold records ({@link hotRecordFlags}). The divisor is chosen
- *   from the whole store either way, so these cuts only add to the key-hash ones
+ * @param {(store: Object) => number} divisorFor - Each store's divisor
+ * @param {Map<string, Array<boolean>>|null} hot - Hot flags by store (see {@link chooseHotFlags}), or none
  * @returns {{spans: Array<{store: string|null, start: number, end: number}>, divisors: Record<string, number>}}
  *   Spans in order, covering the text exactly
  */
-export function cutPayload(text, scan, target, previous = null, hot = true) {
+function cutSpans(text, scan, divisorFor, hot) {
     if (!scan) return { spans: [{ store: null, start: 0, end: text.length }], divisors: {} };
     const cuts = [{ at: 0, store: null }];
     const divisors = {};
     for (const store of scan.stores) {
         cuts.push({ at: store.start, store: store.name });
         const count = store.starts.length;
-        const kept = previous && Object.hasOwn(previous, store.name) ? previous[store.name] : undefined;
-        const divisor = chooseDivisor(count, store.chars, target, kept);
+        const divisor = divisorFor(store);
         divisors[store.name] = divisor;
         const mask = divisor > 0 ? divisor - 1 : -1;
-        const flags = hot && Array.isArray(store.keys) ? hotRecordFlags(store.name, store.keys) : null;
+        const flags = hot?.get(store.name) ?? null;
+        const edges = Array.isArray(flags) && flags.length === count ? flags : null;
         for (let index = 1; index < count; index += 1) {
             const big = store.sizes[index] > BIG_RECORD_CHARS || store.sizes[index - 1] > BIG_RECORD_CHARS;
             const byKey = mask >= 0 && (store.hashes[index] & mask) === 0;
-            const edge = flags !== null && flags[index] !== flags[index - 1];
+            const edge = edges !== null && edges[index] !== edges[index - 1];
             if (big || byKey || edge) cuts.push({ at: store.starts[index], store: store.name });
         }
     }
@@ -459,13 +514,39 @@ export function cutPayload(text, scan, target, previous = null, hot = true) {
 }
 
 /**
- * The cut a write uses: the gist's scale and divisors kept where they still fit, the scale raised while the
- * payload would need more than {@link MAX_PARTS} parts, and lowered when it needs far fewer.
+ * The cold cut of a scanned payload: stores, big records and key-hash cuts, no hot-record cuts.
+ * @param {string} text - Payload text
+ * @param {Object|null} scan - From {@link scanPayload}
+ * @param {number} target - Characters a part aims for
+ * @param {Record<string, number>|null} previous - Divisors to keep, by store
+ * @returns {{spans: Array<{store: string|null, start: number, end: number}>, divisors: Record<string, number>}}
+ *   Spans in order, covering the text exactly
+ */
+export function cutPayload(text, scan, target, previous = null) {
+    return cutSpans(
+        text,
+        scan,
+        (store) =>
+            chooseDivisor(
+                store.starts.length,
+                store.chars,
+                target,
+                previous && Object.hasOwn(previous, store.name) ? previous[store.name] : undefined
+            ),
+        null
+    );
+}
+
+/**
+ * The cut a write uses. First the cold cut: the gist's scale and divisors kept where they still fit, the scale
+ * raised while the payload would need more than {@link MAX_PARTS} parts, and lowered when it needs far fewer.
+ * Then the hot-record cuts on top ({@link chooseHotFlags}), at that scale and with those divisors.
  *
- * The hot-record cuts are the same at every scale and every count below includes them, so the hysteresis
- * (raise over MAX_PARTS; lower only under a quarter of it, and only to at most half) holds as it did without
- * them. They cannot be rescaled away, though: a payload that needs more than MAX_PARTS parts with them even at
- * the highest scale is cut without them, so they never make a write need more files than it would have.
+ * The hot cuts never move the scale or a divisor: they are chosen after both, from their own budget. So a build
+ * that makes them and one that does not settle on the same scale and divisors for the same payload and gist,
+ * every cold part they share is named the same, and a hot cut never makes a store's cold parts bigger. Each hot
+ * boundary adds at most one part, and the budget shrinks by however far the cold cut is over MAX_PARTS, so a
+ * write never needs more than MAX_PARTS + HOT_CUT_BUDGET parts on account of them.
  * @param {string} text - Payload text
  * @param {Object|null} scan - From {@link scanPayload}
  * @param {Object|null} base - The gist's current split manifest, if any
@@ -473,21 +554,23 @@ export function cutPayload(text, scan, target, previous = null, hot = true) {
  * @returns {{spans: Array<Object>, divisors: Record<string, number>, target: number}} The cut
  */
 export function planCut(text, scan, base, previous = base?.divisors) {
-    const withHot = planScale(text, scan, base, previous, true);
-    if (withHot.spans.length <= MAX_PARTS) return withHot;
-    return planScale(text, scan, base, previous, false);
+    const cold = planColdCut(text, scan, base, previous);
+    const budget = Math.max(0, MAX_PARTS + HOT_CUT_BUDGET - cold.spans.length);
+    const hot = chooseHotFlags(scan, Math.min(HOT_CUT_BUDGET, budget));
+    if (hot.size === 0) return cold;
+    const cut = cutSpans(text, scan, (store) => cold.divisors[store.name], hot);
+    return { ...cut, target: cold.target };
 }
 
 /**
- * {@link planCut} with the hot-record cuts on or off.
+ * The scale and divisors, from the cold cut alone: the whole cut of a build that makes no hot-record cuts.
  * @param {string} text - Payload text
  * @param {Object|null} scan - From {@link scanPayload}
  * @param {Object|null} base - The gist's current split manifest, if any
  * @param {Record<string, number>|null} previous - Its divisors by store name
- * @param {boolean} hot - Cut between hot and cold records
- * @returns {{spans: Array<Object>, divisors: Record<string, number>, target: number}} The cut
+ * @returns {{spans: Array<Object>, divisors: Record<string, number>, target: number}} The cold cut
  */
-function planScale(text, scan, base, previous, hot) {
+export function planColdCut(text, scan, base, previous = base?.divisors) {
     const baseTarget = Number(base?.target);
     let scale = 0;
     for (let at = 0; at <= MAX_SCALE; at += 1) {
@@ -495,13 +578,13 @@ function planScale(text, scan, base, previous, hot) {
     }
     const previousAt = (at) =>
         BASE_TARGET_CHARS * 2 ** at === baseTarget && previous && typeof previous === 'object' ? previous : null;
-    let cut = cutPayload(text, scan, BASE_TARGET_CHARS * 2 ** scale, previousAt(scale), hot);
+    let cut = cutPayload(text, scan, BASE_TARGET_CHARS * 2 ** scale, previousAt(scale));
     while (cut.spans.length > MAX_PARTS && scale < MAX_SCALE) {
         scale += 1;
-        cut = cutPayload(text, scan, BASE_TARGET_CHARS * 2 ** scale, null, hot);
+        cut = cutPayload(text, scan, BASE_TARGET_CHARS * 2 ** scale, null);
     }
     if (scale > 0 && cut.spans.length < MAX_PARTS / 4) {
-        const smaller = cutPayload(text, scan, BASE_TARGET_CHARS * 2 ** (scale - 1), null, hot);
+        const smaller = cutPayload(text, scan, BASE_TARGET_CHARS * 2 ** (scale - 1), null);
         if (smaller.spans.length <= MAX_PARTS / 2) {
             scale -= 1;
             cut = smaller;
@@ -763,4 +846,6 @@ export default {
     planCut,
     chooseDivisor,
     hotRecordFlags,
+    chooseHotFlags,
+    planColdCut,
 };

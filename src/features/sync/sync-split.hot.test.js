@@ -7,14 +7,19 @@ import { describe, test, expect } from 'vitest';
 import {
     BASE_TARGET_CHARS,
     BIG_RECORD_CHARS,
+    HOT_CUT_BUDGET,
     MAX_PARTS,
+    chooseHotFlags,
     createSplitSource,
     cutPayload,
     hotRecordFlags,
+    planColdCut,
     planCut,
     scanPayload,
     unpackSplit,
 } from './sync-split.js';
+import { partDigest } from './sync-crypto.js';
+import { MAX_GIST_FILES, partFileName } from './sync-layout.js';
 
 /** A payload in the shape `buildPayloadJSON` writes */
 function payloadText(stores, exportedAt = '2026-12-08T10:00:00.000Z') {
@@ -229,7 +234,7 @@ describe('hot-record cuts', () => {
         ]);
         // Without the hot cuts the same change drags cold neighbors along
         const scan = await scanPayload(text);
-        const cold = cutPayload(text, scan, after.fields.target, null, false).spans.find((span) =>
+        const cold = cutPayload(text, scan, after.fields.target, null).spans.find((span) =>
             text.slice(span.start, span.end).includes('"combatLootRec_202_2026-12-08"')
         );
         expect(keysIn(text.slice(cold.start, cold.end)).length).toBeGreaterThan(1);
@@ -238,9 +243,8 @@ describe('hot-record cuts', () => {
     test('a store that is all hot is cut exactly as it was without the rule', async () => {
         const text = fixtures().allHot;
         const scan = await scanPayload(text);
-        for (const target of [BASE_TARGET_CHARS, 64 * 1024]) {
-            expect(cutPayload(text, scan, target, null, true)).toEqual(cutPayload(text, scan, target, null, false));
-        }
+        expect(chooseHotFlags(scan).has('xpHistory')).toBe(false);
+        expect(planCut(text, scan, null)).toEqual(planColdCut(text, scan, null));
     });
 
     test('a hot record over the big-record line sits alone, cut from the cold record before it', async () => {
@@ -289,57 +293,126 @@ describe('hot-record cuts', () => {
         ]);
     });
 
-    test('hot cuts that push the part count over the cap raise the scale, and it then holds', async () => {
-        const chars = Array.from({ length: 40 }, (_, index) => `c${String(index).padStart(2, '0')}`);
-        const networth = {};
-        for (const char of chars) {
-            networth[`combatLootRec_${char}_2026-12-07`] = rec(200);
-            networth[`combatLootRec_${char}_2026-12-08`] = rec(200, 1);
-        }
-        const stores = { settings: records('s', 1250, 4000), networthHistory: networth };
-        const text = payloadText(stores);
-        const scan = await scanPayload(text);
-        const without = cutPayload(text, scan, BASE_TARGET_CHARS, null, false);
-        expect(without.spans.length).toBeLessThanOrEqual(MAX_PARTS);
-        expect(cutPayload(text, scan, BASE_TARGET_CHARS, null, true).spans.length).toBeGreaterThan(MAX_PARTS);
-
-        const first = await plan(text);
-        expect(first.fields.target).toBeGreaterThan(BASE_TARGET_CHARS);
-        expect(first.parts.length).toBeLessThanOrEqual(MAX_PARTS);
-        // Every hot record still has a part of its own at the raised scale
-        for (const char of chars) {
-            const hot = `combatLootRec_${char}_2026-12-08`;
-            const part = first.parts.find((p) => text.slice(p.start, p.end).includes(`"${hot}"`));
-            expect(keysIn(text.slice(part.start, part.end))).toEqual([hot]);
-        }
-        // The next push against that manifest keeps the scale, the divisors and every part
-        const again = await plan(text, first.manifest);
-        expect(again.fields.target).toBe(first.fields.target);
-        expect(again.fields.divisors).toEqual(first.fields.divisors);
-        expect(again.parts.map((part) => part.f)).toEqual(first.parts.map((part) => part.f));
-        // And a hot change after that rewrites its own part only, at the same scale
-        stores.networthHistory['combatLootRec_c07_2026-12-08'] = rec(210, 2);
-        const changedText = payloadText(stores);
-        const next = await plan(changedText, again.manifest);
-        expect(next.fields.target).toBe(first.fields.target);
-        const known = new Set(again.parts.map((part) => part.f));
-        expect(
-            next.parts.filter((part) => !known.has(part.f)).map((p) => keysIn(changedText.slice(p.start, p.end)))
-        ).toEqual([['combatLootRec_c07_2026-12-08']]);
+    test('the hot budget fits two generations of the most parts a write can need in the file ceiling', () => {
+        expect(HOT_CUT_BUDGET).toBeGreaterThan(0);
+        expect(2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2).toBeLessThanOrEqual(MAX_GIST_FILES);
+        expect(2 * (MAX_PARTS + HOT_CUT_BUDGET + 1) + 2).toBeGreaterThan(MAX_GIST_FILES);
     });
 
-    test('hot cuts that cannot fit under the cap at any scale are dropped, never exceeding it', async () => {
-        const networth = {};
-        for (let index = 0; index < 60; index += 1) {
-            const char = `c${String(index).padStart(2, '0')}`;
-            networth[`combatLootRec_${char}_2026-12-07`] = rec(50);
-            networth[`combatLootRec_${char}_2026-12-08`] = rec(50, 1);
-        }
-        const text = payloadText({ networthHistory: networth });
+    test('near the cap, hot cuts are added without moving the scale, and old and new builds share cold parts', async () => {
+        const big = {};
+        for (let index = 0; index < 84; index += 1)
+            big[`run_${String(index).padStart(3, '0')}`] = rec(BIG_RECORD_CHARS);
+        const text = payloadText({
+            combatExport: big,
+            networthHistory: networthStore(['101', '202', '303'], { size: 500 }),
+        });
         const scan = await scanPayload(text);
+        const cold = planColdCut(text, scan, null);
         const cut = planCut(text, scan, null);
-        expect(cut.spans.length).toBeLessThanOrEqual(MAX_PARTS);
-        expect(cut.spans).toEqual(cutPayload(text, scan, cut.target, null, false).spans);
+        expect(cold.target).toBe(BASE_TARGET_CHARS);
+        expect(cut.target).toBe(cold.target);
+        expect(cut.divisors).toEqual(cold.divisors);
+        expect(cold.spans.length).toBeLessThanOrEqual(MAX_PARTS);
+        expect(cut.spans.length).toBeGreaterThan(MAX_PARTS);
+        expect(cut.spans.length).toBeLessThanOrEqual(MAX_PARTS + HOT_CUT_BUDGET);
+        for (const hot of ['combatLootRec_101_2026-12-08', 'itemFlowRec_303_2026-12-08']) {
+            const span = cut.spans.find((s) => text.slice(s.start, s.end).includes(`"${hot}"`));
+            expect(keysIn(text.slice(span.start, span.end))).toEqual([hot]);
+        }
+
+        // Through the real packing path: every part an old build (no hot cuts) makes that holds no hot record is
+        // a part this build makes too, under the same name
+        const planned = await plan(text);
+        expect(planned.fields.target).toBe(cold.target);
+        const names = new Set(planned.parts.map((part) => part.f));
+        const scanFlags = chooseHotFlags(scan);
+        const hotKeys = new Set(
+            [...scanFlags].flatMap(([name, flags]) =>
+                scan.stores.find((store) => store.name === name).keys.filter((_, index) => flags[index])
+            )
+        );
+        let shared = 0;
+        for (const span of cold.spans) {
+            const piece = text.slice(span.start, span.end);
+            if (keysIn(piece).some((key) => hotKeys.has(key))) continue;
+            const hash = await partDigest(`toolasha-part/1/none\n${piece}`, null);
+            expect(names.has(partFileName(span.store, hash))).toBe(true);
+            shared += 1;
+        }
+        expect(shared).toBe(cold.spans.length - 1);
+
+        // The next push against that manifest keeps every part
+        const again = await plan(text, planned.manifest);
+        expect(again.parts.map((part) => part.f)).toEqual(planned.parts.map((part) => part.f));
+        expect(await roundTrip(text, { compress: false })).toBe(text);
+    });
+
+    test('hot cuts never change the scale or divisors, at any scale the gist holds', async () => {
+        const text = payloadText({
+            settings: records('s', 1250, 4000),
+            networthHistory: networthStore(['101', '202', '303'], { size: 6000 }),
+        });
+        const scan = await scanPayload(text);
+        for (const base of [null, { target: BASE_TARGET_CHARS * 4 }, { target: BASE_TARGET_CHARS * 2 ** 11 }]) {
+            const cold = planColdCut(text, scan, base, null);
+            const cut = planCut(text, scan, base, null);
+            expect(cut.target).toBe(cold.target);
+            expect(cut.divisors).toEqual(cold.divisors);
+            expect(cut.spans.length).toBeGreaterThan(cold.spans.length);
+        }
+    });
+
+    test('over budget, a store falls back to whole-family runs, never to another scale', async () => {
+        const chars = Array.from({ length: 40 }, (_, index) => `c${String(index).padStart(2, '0')}`);
+        const networth = { 'chestOpenRec_c00_2026-12': rec(200), ...networthStore(chars, { size: 200 }) };
+        const text = payloadText({ settings: records('s', 200, 2000), networthHistory: networth });
+        const scan = await scanPayload(text);
+        const keys = scan.stores.find((store) => store.name === 'networthHistory').keys;
+        expect(hotRecordFlags('networthHistory', keys).filter(Boolean).length).toBe(80);
+        expect(chooseHotFlags(scan).get('networthHistory')).toEqual(
+            hotRecordFlags('networthHistory', keys, { newestOnly: false })
+        );
+        const cold = planColdCut(text, scan, null);
+        const cut = planCut(text, scan, null);
+        expect(cut.target).toBe(cold.target);
+        expect(cut.divisors).toEqual(cold.divisors);
+        expect(cut.spans.length).toBeLessThanOrEqual(cold.spans.length + 2);
+        // The families are one run, cut from the cold records on both sides
+        for (const span of cut.spans) {
+            const inSpan = keysIn(text.slice(span.start, span.end));
+            const family = inSpan.filter((key) => /^(combatLootRec|itemFlowRec)_/.test(key));
+            if (family.length) expect(family).toEqual(inSpan);
+        }
+    });
+
+    test('the budget goes to stores in a fixed order, each taking its finer cut, its coarser one, or none', async () => {
+        const scan = await scanPayload(fixtures().interleaved);
+        const share = (budget) => Object.fromEntries([...chooseHotFlags(scan, budget)].map(([name, f]) => [name, f]));
+        const keysOf = (name) => scan.stores.find((store) => store.name === name).keys;
+        const fine = hotRecordFlags('networthHistory', keysOf('networthHistory'));
+        const coarse = hotRecordFlags('networthHistory', keysOf('networthHistory'), { newestOnly: false });
+        const alchemy = hotRecordFlags('alchemyHistory', keysOf('alchemyHistory'));
+        expect(share(0)).toEqual({});
+        expect(share(1)).toEqual({ networthHistory: coarse });
+        expect(share(2)).toEqual({ alchemyHistory: alchemy });
+        expect(share(3)).toEqual({ alchemyHistory: alchemy, networthHistory: coarse });
+        expect(share(14)).toEqual({ alchemyHistory: alchemy, networthHistory: fine });
+        expect(share(HOT_CUT_BUDGET)).toEqual(share(14));
+    });
+
+    test('a cold cut already over the cap leaves the hot cuts only what fits under cap plus budget', async () => {
+        const stores = {};
+        for (let index = 0; index < 120; index += 1) stores[`store${String(index).padStart(3, '0')}`] = { a: 1 };
+        stores.networthHistory = networthStore(['101', '202', '303'], { size: 200 });
+        const text = payloadText(stores);
+        const scan = await scanPayload(text);
+        const cold = planColdCut(text, scan, null);
+        const cut = planCut(text, scan, null);
+        expect(cold.spans.length).toBeGreaterThan(MAX_PARTS);
+        expect(cut.target).toBe(cold.target);
+        expect(cut.spans.length).toBeGreaterThan(cold.spans.length);
+        expect(cut.spans.length).toBeLessThanOrEqual(MAX_PARTS + HOT_CUT_BUDGET);
         expect(await roundTrip(text, { compress: false })).toBe(text);
     });
 });
