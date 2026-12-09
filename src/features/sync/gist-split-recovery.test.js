@@ -937,4 +937,217 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(headManifest().devices).toBeUndefined();
         });
     });
+
+    /**
+     * #909: a device that never chose a layout switches a chunk gist to split once the manifest's device record
+     * shows every writer on a build that reads split, for a whole window. Worst failure: a split write while a
+     * device on a build before 3.97.0 still writes the gist (it then cannot read it). Mild: chunks kept longer.
+     * Every gist answer here is a large gist's: the manifest truncated and empty, read by its raw URL.
+     */
+    describe('a chunk gist every writer reads split is switched once', () => {
+        const DAY = 86_400_000;
+        const build = (version) => vi.stubGlobal('GM_info', { script: { version } });
+
+        afterEach(() => {
+            vi.useRealTimers();
+            vi.restoreAllMocks();
+        });
+
+        /** A sealed chunk push by device `id` on `version`, `daysAgo` days ago, stamping the manifest's record */
+        async function stampedPush(marker, id, version, daysAgo) {
+            const { serverKind } = await import('./sync-server.js');
+            const text = textOf(marker);
+            const sealed = await encryptBytes(await gzipText(text), 'mine');
+            const chunks = chunkPayload(sealed.ciphertext);
+            const { ciphertext: _ciphertext, ...envelope } = sealed;
+            const manifest = manifestFor(text, {
+                server: serverKind(),
+                chunks: chunks.length,
+                compressed: 'gzip',
+                encrypted: { v: 1, ...envelope },
+            });
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(Date.now() - daysAgo * DAY);
+            try {
+                await writeSyncGist('tok', GIST, manifest, chunks, 0, null, { device: { id, build: version } });
+            } finally {
+                vi.useRealTimers();
+            }
+        }
+
+        /** Two devices on new builds, the record begun 31 days ago: settled */
+        async function settledGist() {
+            await stampedPush('a', 'a', '3.98.0', 31);
+            await stampedPush('a later', 'a', '3.98.0', 20);
+            await stampedPush('b', 'b', '3.99.0', 1);
+        }
+
+        /** This device joins the gist as its head stands, its layout setting off and never touched */
+        function joinHead(split = false) {
+            joinedAt(headManifest(), split);
+            build('3.99.0');
+        }
+
+        /** The device chose the layout, on this device, as the settings panel stamps it */
+        function chose(isTrue) {
+            device.records.set(SHARED_STAMPS, { sync_splitGist: { at: 5, seq: null } });
+            device.records.set('script_settingsMap_shared', { sync_splitGist: { isTrue } });
+            device.settings.sync_splitGist = isTrue;
+        }
+
+        test('every writer new for a whole window: the follower writes split, once, and stays split', async () => {
+            await settledGist();
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            const head = headManifest();
+            expect(head.layout).toBe(2);
+            expect(holdsParts()).toBe(true);
+            expect([...gist.files.keys()].some((name) => name.startsWith('toolasha-data-'))).toBe(false);
+            // The record went on with the switch, this device in it
+            expect(Object.keys(head.devices).sort()).toEqual(
+                ['a', 'b', device.records.get('toolasha_sync_deviceId')].sort()
+            );
+            expect(head.devicesBasedOn).toBe(head.basedOn);
+            expect(await headPayload()).toContain('"actionSortMode_mine"');
+
+            // The next push finds a split gist and only follows it
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            expect(await headPayload()).toContain('"actionSortMode_mine again"');
+        });
+
+        test('a record younger than the window keeps chunks', async () => {
+            await stampedPush('a', 'a', '3.98.0', 10);
+            await stampedPush('b', 'b', '3.99.0', 1);
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('one device on 3.96.x in the record keeps chunks', async () => {
+            await settledGist();
+            await stampedPush('c', 'c', '3.96.4', 2);
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('a build that cannot be read keeps chunks', async () => {
+            await settledGist();
+            await stampedPush('c', 'c', '3.99.0-dev', 2);
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('an older build that wrote last (no record) keeps chunks', async () => {
+            await settledGist();
+            await olderBuildPush(textOf('older build'), { syncSeq: 4 });
+            expect(headManifest().devices).toBeUndefined();
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('an older build that put a revision back (the record kept, its basedOn not) keeps chunks', async () => {
+            await settledGist();
+            const settled = headManifest();
+            // As a 3.96 `_restoreReplaced` writes it (v3.96.0 sync-manager.js:1418-1419, gist-client.js:1427-1431):
+            // the revision's manifest, record included, under the write's own basedOn (the version it listed) and a
+            // raised counter. Committed by hand: this build's own put-back drops the record
+            await commit({
+                [MANIFEST_FILE]: {
+                    content: JSON.stringify({ ...settled, basedOn: gist.history[0], syncSeq: settled.syncSeq + 2 }),
+                },
+            });
+            expect(headManifest().devices).toEqual(settled.devices);
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            // And the record it carried on is a new one, so the next write is not switched by it either
+            expect(Object.keys(headManifest().devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+        });
+
+        test('a choice of off keeps chunks, whatever the record says', async () => {
+            await settledGist();
+            joinHead();
+            chose(false);
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('a choice of on writes split, settled record or not (unchanged)', async () => {
+            await stampedPush('a', 'a', '3.98.0', 1);
+            joinHead(true);
+            chose(true);
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+        });
+
+        test('a split gist with a settled record stays split, packed once with no refused packing', async () => {
+            await settledGist();
+            joinHead(true);
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            const packs = vi.spyOn(syncManager, '_packForWrite');
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            expect(packs.mock.calls.map(([, split]) => split)).toEqual([true]);
+        });
+
+        test('an older build pushes between the refused packing and the split one: chunks, its data kept', async () => {
+            await settledGist();
+            joinHead();
+            const original = syncManager._packForWrite;
+            let raced = false;
+            vi.spyOn(syncManager, '_packForWrite').mockImplementation(async function (payload, split) {
+                // The first listing showed the settled record; the repack in split is where the older build lands
+                if (split && !raced) {
+                    raced = true;
+                    await olderBuildPush(textOf('older build'), { syncSeq: 9, exportedAt: '2026-12-02T11:00:00.000Z' });
+                }
+                return original.call(this, payload, split);
+            });
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(raced).toBe(true);
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            expect(await headPayload()).toContain('"actionSortMode_older build"');
+        });
+
+        test('a payload past the split file ceiling stays in the chunks it fits in', async () => {
+            await settledGist();
+            joinHead();
+            // A store per part, more than a gist lists
+            const stores = {};
+            for (let index = 0; index < 260; index += 1) stores[`store_${index}`] = { [`k${index}`]: index };
+            device.localText = JSON.stringify({
+                formatVersion: 1,
+                exportedAt: '2026-12-02T10:00:00.000Z',
+                syncScope: 'everything',
+                stores: { settings: { actionSortMode_wide: { marker: 'wide' } }, ...stores },
+            });
+            const packs = vi.spyOn(syncManager, '_packForWrite');
+            const merges = vi.spyOn(syncManager, '_mergeIntoUpload');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            // Chunks first (the setting is off), split for the switch, refused at the ceiling before anything was
+            // sent, then chunks (once per packing round: the push merges the gist first, and packs again)
+            const sequence = packs.mock.calls.map(([, split]) => split);
+            expect(sequence.slice(0, 3)).toEqual([false, true, false]);
+            expect(sequence.at(-1)).toBe(false);
+            expect(gist.patches).toBe(4);
+            expect(merges.mock.calls.length).toBe(1);
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+    });
 });

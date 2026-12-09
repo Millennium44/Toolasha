@@ -1498,7 +1498,9 @@ class SyncManager {
      * fill nor a system write; the setting does not sync) is followed as given. Left at its default, the write follows
      * the gist instead (`followGist`, see gist-client `listedLayout`), since a split write over a chunk gist
      * locks out every device on a build older than the split layout. The stored value is then only the first
-     * guess, and the layout of a gist that holds nothing yet. Stamps that cannot be read count as no choice.
+     * guess, and the layout of a gist that holds nothing yet. A chunk gist whose manifest shows every writer on a
+     * build that reads split, for a whole window, is followed into split (see gist-client `writeSyncGist`). Stamps
+     * that cannot be read count as no choice.
      * @returns {Promise<{split: boolean, follows: boolean}>} Whether to write split, and whether the gist's own
      *   layout overrides that
      * @private

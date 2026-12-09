@@ -50,7 +50,7 @@ import {
     referencedParts,
     withoutLayoutFields,
 } from './sync-layout.js';
-import { stampDevices, withoutDevices } from './sync-devices.js';
+import { SPLIT_READABLE_FROM, allDevicesAtLeast, stampDevices, withoutDevices } from './sync-devices.js';
 
 /** Manifest file name; also how an existing sync gist is recognised */
 export const MANIFEST_FILE = 'toolasha-sync.json';
@@ -1560,7 +1560,9 @@ async function readFileContent(token, file, name = 'a gist file', { remember = t
  *   push: asked before writing over the other server's gist. False cancels the write.
  * @param {boolean} [options.followGist=false] - The writer never chose a layout: a gist already written in the
  *   other one (see {@link listedLayout}) stops the write with a `layout` GistError naming it, before anything
- *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed.
+ *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed. A chunk gist
+ *   whose manifest's device record shows every writer reads split (sync-devices.js `allDevicesAtLeast`) counts
+ *   as split, unless the split write would pass a gist ceiling the chunks do not.
  * @param {{id: string, build: string|null, reset?: boolean}|null} [options.device=null] - The writing device:
  *   the manifest carries the gist's device record forward with it in (see sync-devices.js `stampDevices`).
  *   Null (a revision put back) writes no record.
@@ -1682,10 +1684,17 @@ export async function writeSyncGist(
         }
 
         // A device that never chose a layout writes the one the gist already has (see `listedLayout`): a split
-        // write over a chunk gist would lock out every device on a build from before the split layout. Checked
-        // against the listing this attempt is held to, so a gist another device rewrote in between is seen
+        // write over a chunk gist would lock out every device on a build from before the split layout. A chunk
+        // gist whose device record shows every writer on a build that reads split, for a whole window, is
+        // switched to split (see sync-devices.js `allDevicesAtLeast`). Checked against the listing this attempt
+        // is held to, and its own manifest, so a gist another device rewrote in between is seen
+        let switching = false;
         if (followGist && gistId) {
-            const wanted = listedLayout({ ...listing, manifest: base });
+            let wanted = listedLayout({ ...listing, manifest: base });
+            if (wanted === 'chunks' && allDevicesAtLeast(base, SPLIT_READABLE_FROM, { now: writeTime })) {
+                wanted = 'split';
+                switching = Boolean(split);
+            }
             if (wanted && wanted !== (split ? 'split' : 'chunks')) {
                 throw new GistError('layout', `The sync gist is written in the ${wanted} layout.`, { layout: wanted });
             }
@@ -1698,7 +1707,16 @@ export async function writeSyncGist(
         // guards below so its size and file ceilings refuse before a pressed push is asked anything
         let splitWrite = null;
         if (split) {
-            splitWrite = await planSplitWrite(split, listing?.manifest ?? null, existingFiles);
+            try {
+                splitWrite = await planSplitWrite(split, listing?.manifest ?? null, existingFiles);
+            } catch (error) {
+                // A switch nobody chose never costs the push: a payload past a split ceiling (more parts than a
+                // gist lists, or parts packed apart outgrowing the gist) stays in the chunks it fits in
+                if (switching && error instanceof GistError && error.kind === 'too-large') {
+                    throw new GistError('layout', 'The sync gist stays in the chunks layout.', { layout: 'chunks' });
+                }
+                throw error;
+            }
             orphans = splitWrite.orphans;
         } else if (existingFiles) {
             for (const [name, size] of Object.entries(existingFiles)) {
@@ -1802,7 +1820,7 @@ export async function writeSyncGist(
         // Which builds write this gist (see sync-devices.js): the base manifest's record carried forward with this
         // device in it, or a new one when the base has none or went unread. A write that names no device (putting
         // a revision back) carries none, so the next stamping write starts the record again
-        const deviceFields = device ? stampDevices(base, device, writeTime) : null;
+        const deviceFields = device ? stampDevices(base, device, writeTime, basedOn) : null;
         let writtenManifest;
         if (splitWrite) {
             writtenManifest = {
