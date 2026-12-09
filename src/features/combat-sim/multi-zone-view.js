@@ -50,8 +50,25 @@ const STATUS_TEXT = {
     unpriced: 'a running cost is unpriced: the profit gain is a ceiling',
     refuted: 'Verify did not confirm it in a zone',
     worse: 'worse overall',
-    'unknown-cost': 'cost unknown',
+    'unknown-cost': 'no purchase price to rank on',
 };
+
+/**
+ * The # cell: the rank, or for a row left out of the ranking a dash whose hover says why (a scroll or community
+ * buff has no purchase price to rank on, so it is never ranked however large its gain).
+ * @param {Object} row - A combined row
+ * @param {string} dim - The muted text color
+ * @returns {string}
+ */
+function rankCell(row, dim) {
+    if (row.rank != null) return `<td data-zones-rank style="padding:3px 6px; color:${dim};">${row.rank}</td>`;
+    const why = row.status === 'incomplete' ? '' : STATUS_TEXT[row.status] || '';
+    return (
+        `<td data-zones-rank style="padding:3px 6px; color:${dim};"` +
+        (why ? ` title="Not ranked: ${esc(why)}"` : '') +
+        `>${why ? '–' : ''}</td>`
+    );
+}
 
 /**
  * The note under a row's name: why it is unranked, where it loses, a cost read at different prices.
@@ -142,7 +159,7 @@ export function zonesCombinedHtml(run, combined, objective) {
             const noteColor = r.regressions.length ? '#e8a87c' : dim;
             return (
                 `<tr data-zones-row="${esc(r.key)}" data-zones-status="${r.status}" style="border-top:1px solid #222;">` +
-                `<td style="padding:3px 6px; color:${dim};">${r.rank ?? ''}</td>` +
+                rankCell(r, dim) +
                 `<td style="padding:3px 6px;">${esc(r.description)}` +
                 (notes.length
                     ? `<div style="font-size:10px; color:${noteColor};">${esc(notes.join(' · '))}</div>`
@@ -168,8 +185,9 @@ export function zonesCombinedHtml(run, combined, objective) {
         `<th style="${cell}" title="Bought once, so counted once however many zones it is measured in">Cost</th>` +
         zoneHead +
         `<th style="${cell}" title="Each zone's gain times its share of play time, added up">Weighted</th>` +
-        `<th style="${cell}" title="The weighted upgraded rate against the weighted baseline rate. ` +
-        `Percentages are never averaged">Δ%</th>` +
+        `<th style="${cell}" title="The weighted gain against the weighted baseline rate. Percentages are never ` +
+        `averaged: the baselines are weighted too, so when one zone earns far more per hour than the other, Δ% ` +
+        `stays near that zone's own percent as the shares move, while Weighted moves with them">Δ%</th>` +
         (profit
             ? `<th style="${cell}" title="How long the weighted extra profit takes to earn the cost back">Repay</th>`
             : '') +

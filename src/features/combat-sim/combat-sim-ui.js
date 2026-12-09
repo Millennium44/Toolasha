@@ -922,6 +922,58 @@ function zoneRunSettings() {
     return [...ZONE_RUN_SETTING_KEYS, ...priceKeys].map((key) => [key, config.getSettingValue(key, null)]);
 }
 
+/** What each part of a Compare zones reuse key is, as the status names it when a zone is measured again */
+const ZONE_RUN_PART_NAMES = {
+    owner: 'character',
+    builds: 'party build',
+    params: 'options',
+    pricing: 'pricing mode',
+    prices: 'prices',
+    items: 'held equipment',
+    skills: 'levels',
+    books: 'ability books',
+    settings: 'settings',
+};
+
+/**
+ * The parts of two Compare zones reuse keys that differ, named for the status: an option or setting by its own key,
+ * a build by the fields that moved (at most three each), so a zone measured again says why.
+ * @param {Object} before - The kept run's parts
+ * @param {Object} after - This run's parts
+ * @returns {string[]}
+ */
+export function zoneRunChanges(before, after) {
+    const same = (a, b) => stableStringify(a ?? null) === stableStringify(b ?? null);
+    const fields = (a, b) => {
+        const keys = [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].sort();
+        const moved = keys.filter((k) => !same(a?.[k], b?.[k]));
+        return moved.length > 3 ? [...moved.slice(0, 3), '…'] : moved;
+    };
+    const out = [];
+    for (const part of Object.keys(ZONE_RUN_PART_NAMES)) {
+        if (same(before?.[part], after?.[part])) continue;
+        const name = ZONE_RUN_PART_NAMES[part];
+        let detail = [];
+        if (part === 'params' || part === 'settings') detail = fields(before?.[part], after?.[part]);
+        else if (part === 'builds') {
+            const a = before?.builds || [];
+            const b = after?.builds || [];
+            const parse = (sig) => {
+                try {
+                    return JSON.parse(sig);
+                } catch {
+                    return null;
+                }
+            };
+            if (a.length === b.length) {
+                detail = [...new Set(a.flatMap((sig, i) => (sig === b[i] ? [] : fields(parse(sig), parse(b[i])))))];
+            }
+        }
+        out.push(detail.length ? `${name} (${detail.join(', ')})` : name);
+    }
+    return out;
+}
+
 /** Settings the upgrade advisor reads that change a zone's rows: part of the reuse key */
 const ZONE_RUN_SETTING_KEYS = [
     'combatSim_sharedSeed',
@@ -12268,6 +12320,7 @@ class CombatSimUI {
         this._allPlayersRun = null;
         // So do the Compare zones runs kept for reuse
         this._zoneRunCache = null;
+        this._zoneRunNotKept = null;
         this._upgradeAllChosenFlag = false;
         // The runs it counts were the departing panel's
         this._upgradeRunStarted = false;
@@ -13711,7 +13764,7 @@ class CombatSimUI {
                     ? ', before any close-call re-sims'
                     : '';
                 lines.push(
-                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulations in all${resim} (${per}).`
+                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${per}).`
                 );
             } catch (error) {
                 console.error('[CombatSimUI] Counting the All players simulations failed:', error);
@@ -14358,7 +14411,7 @@ class CombatSimUI {
                 const resim = this.panel.querySelector('#mwi-csim-upgrade-resim')?.checked
                     ? ', before any close-call re-sims'
                     : '';
-                line = `Compare zones: ${formatWithSeparator(total)} simulations in all${resim} (${parts.join(', ')}).`;
+                line = `Compare zones: ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${parts.join(', ')}).`;
             } catch (error) {
                 console.error('[CombatSimUI] Counting the Compare zones simulations failed:', error);
                 line = 'Compare zones: the simulation count is not available.';
@@ -14382,17 +14435,23 @@ class CombatSimUI {
     }
 
     /**
-     * Everything one zone's analysis depends on, as a key: who it is for, every party member's build, the zone and
-     * tier, every option, the pricing mode and the price stamp. A zone whose key matches a finished one is taken
-     * from it instead of being simulated again.
+     * Everything one zone's analysis depends on, part by part: who it is for, every party member's build, the zone
+     * and tier, every option, the pricing mode and the price stamp, and for the live character its held
+     * equipment, levels and read books. A zone whose parts all match a finished one is taken from it instead of
+     * being simulated again.
+     *
+     * Held items count by equipment only. Drops and consumables change the bag every few seconds of a fight, and
+     * keyed on them no zone was ever reused live (#547). The advisor reads held non-equipment only for a route's
+     * held materials, so those credits can be up to {@link ZONE_RUN_MAX_AGE_MS} old; Measure all again re-reads them.
      * @param {Object} params - The `runUpgradeAnalysis` params, roster included
-     * @returns {string}
+     * @returns {Object}
      * @private
      */
-    _zoneRunSig(params) {
+    _zoneRunParts(params) {
         const { playerDTOs, ...rest } = params;
         const self = params.selfHrid != null && playerDTOs?.[params.playerIndex]?.hrid === params.selfHrid;
-        return stableStringify({
+        const isEquipment = (hrid) => Boolean(dataManager.getItemDetails?.(hrid)?.equipmentDetail);
+        return {
             owner: dataManager.getCurrentCharacterId?.() ?? null,
             builds: (playerDTOs || []).map((dto) => buildDtoSignature(dto)),
             params: rest,
@@ -14403,6 +14462,7 @@ class CombatSimUI {
             ...(self
                 ? {
                       items: (dataManager.getInventory?.() || [])
+                          .filter((i) => isEquipment(i.itemHrid))
                           .map(
                               (i) =>
                                   `${i.itemHrid}|${i.enhancementLevel || 0}|${i.count || 0}|${i.itemLocationHrid || ''}`
@@ -14414,8 +14474,37 @@ class CombatSimUI {
                           .sort(),
                   }
                 : {}),
-            settings: zoneRunSettings(),
-        });
+            settings: Object.fromEntries(zoneRunSettings()),
+        };
+    }
+
+    /**
+     * {@link _zoneRunParts} as one key.
+     * @param {Object} params
+     * @returns {string}
+     * @private
+     */
+    _zoneRunSig(params) {
+        return stableStringify(this._zoneRunParts(params));
+    }
+
+    /**
+     * Why a zone is simulated again rather than reused: what changed since the last time it was kept, in the
+     * player's words, or why that run was not kept. Null when the zone was never measured this session.
+     * @param {string} zoneKey - `zoneHrid|tier`
+     * @param {Object} parts - From {@link _zoneRunParts}
+     * @returns {string|null}
+     * @private
+     */
+    _zoneRemeasureReason(zoneKey, parts) {
+        let last = null;
+        for (const hit of this._zoneRunCache?.values() || []) {
+            if (hit.zoneKey === zoneKey && (!last || hit.at > last.at)) last = hit;
+        }
+        if (!last) return this._zoneRunNotKept?.get(zoneKey) || null;
+        const changed = zoneRunChanges(last.parts, parts);
+        if (!changed.length) return Date.now() - last.at > ZONE_RUN_MAX_AGE_MS ? 'measured over 30 minutes ago' : null;
+        return `${changed.join(', ')} changed`;
     }
 
     /**
@@ -14584,8 +14673,10 @@ class CombatSimUI {
                     playerIndex,
                     selfHrid,
                 };
-                const sig = this._zoneRunSig(zoneParams);
+                const parts = this._zoneRunParts(zoneParams);
+                const sig = stableStringify(parts);
                 const cached = fresh ? null : this._reusableZoneRun(sig);
+                if (!cached && !fresh) entry.remeasured = this._zoneRemeasureReason(entry.key, parts);
                 if (cached) {
                     entry.priceStamp = this._zonePriceStamp();
                     entry.results = cached;
@@ -14659,10 +14750,14 @@ class CombatSimUI {
                 entry.state = completed ? 'done' : 'empty';
                 // Prices that moved while this zone ran: its figures are priced at two moments, so it is not kept
                 if (this._zonePriceStamp() !== entry.priceStamp) entry.priceStamp = null;
+                this._zoneRunNotKept = this._zoneRunNotKept || new Map();
                 // Only a whole zone is reused, and only while the roster it measured is still the one loaded
-                if (entry.priceStamp && (this._rosterSwapGen || 0) === swapGen) {
+                if (!entry.priceStamp) this._zoneRunNotKept.set(entry.key, 'its prices moved while it ran');
+                else if ((this._rosterSwapGen || 0) !== swapGen) this._zoneRunNotKept.delete(entry.key);
+                else {
+                    this._zoneRunNotKept.delete(entry.key);
                     this._zoneRunCache.delete(sig);
-                    this._zoneRunCache.set(sig, { results, at: Date.now() });
+                    this._zoneRunCache.set(sig, { results, at: Date.now(), parts, zoneKey: entry.key });
                     while (this._zoneRunCache.size > ZONE_RUN_CACHE_MAX) {
                         this._zoneRunCache.delete(this._zoneRunCache.keys().next().value);
                     }
@@ -14694,9 +14789,14 @@ class CombatSimUI {
                 this._renderUpgradeAllPlayers();
                 this._syncChatToggle();
                 const reused = entries.filter((e) => e.reused).map((e) => e.label);
+                // Why a zone measured before was simulated again, so a miss is never silent
+                const again = entries
+                    .filter((e) => e.remeasured && !e.reused)
+                    .map((e) => `${e.label} (${e.remeasured})`);
                 this._setStatus(
                     this._allPlayersStatus(entries, [], 'zone') +
-                        (reused.length ? ` Reused from an earlier run: ${reused.join(', ')}.` : '')
+                        (reused.length ? ` Reused from an earlier run: ${reused.join(', ')}.` : '') +
+                        (again.length ? ` Measured again: ${again.join('; ')}.` : '')
                 );
             }
         } catch (error) {

@@ -367,7 +367,7 @@ vi.mock('../../utils/marketplace-autofill.js', () => ({
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getItemDetails: () => null,
+        getItemDetails: (hrid) => mocks.itemDetailsByHrid?.[hrid] ?? null,
         getSkills: () => [],
         getCurrentCharacterId: () => mocks.characterId,
         getCurrentCharacterName: () => mocks.characterName ?? 'Me',
@@ -959,6 +959,26 @@ describe('Compare zones (#547)', () => {
         expect(status()).toContain('Analysis complete for 2 zones');
     });
 
+    test('the # cell numbers a ranked row and says why a scroll is not ranked (#547 live)', async () => {
+        mocks.upgradeResultFor = (params) => {
+            zonesRun.push(`${params.zoneHrid}|${params.difficultyTier}`);
+            const out = perZone(params);
+            out.results = [
+                row('Sword', { cost: 10_000_000, profitGain: 300 }),
+                row('Scroll of Drop', { cost: null, profitGain: 5000, type: 'scroll' }),
+            ];
+            return out;
+        };
+        await press();
+        const rankOf = (name) =>
+            [...combined().querySelectorAll('[data-zones-row]')]
+                .find((tr) => tr.textContent.includes(name))
+                .querySelector('[data-zones-rank]');
+        expect(rankOf('Sword').textContent).toBe('1');
+        expect(rankOf('Scroll of Drop').textContent).toBe('–');
+        expect(rankOf('Scroll of Drop').getAttribute('title')).toBe('Not ranked: no purchase price to rank on');
+    });
+
     test('a weight edit recomputes the weighted table without simulating again', async () => {
         await press();
         const runs = mocks.upgradeRuns;
@@ -1068,9 +1088,12 @@ describe('Compare zones (#547)', () => {
         marketAPI.lastFetchTimestamp = 12345;
         await press();
         expect(zonesRun).toHaveLength(4);
+        expect(status()).toContain('Measured again: Alpha T0 (prices changed); Beta T0 (prices changed).');
+        mocks.itemDetailsByHrid = { '/items/sword': { equipmentDetail: { type: '/equipment_types/main_hand' } } };
         mocks.inventory = [{ itemHrid: '/items/sword', enhancementLevel: 12, count: 1 }];
         await press();
         expect(zonesRun).toHaveLength(6);
+        expect(status()).toContain('Alpha T0 (held equipment changed)');
         const fresh = ui.panel.querySelector('#mwi-csim-upgrade-zones-fresh');
         fresh.checked = true;
         await press();
@@ -1078,6 +1101,52 @@ describe('Compare zones (#547)', () => {
         fresh.checked = false;
         delete marketAPI.lastFetchTimestamp;
         mocks.inventory = null;
+        mocks.itemDetailsByHrid = null;
+    });
+
+    test('drops and consumables used while fighting do not stop a zone being reused (#547 live)', async () => {
+        mocks.itemDetailsByHrid = {
+            '/items/sword': { equipmentDetail: { type: '/equipment_types/main_hand' } },
+            '/items/apple': { consumableDetail: {} },
+        };
+        mocks.inventory = [
+            { itemHrid: '/items/sword', enhancementLevel: 5, count: 1 },
+            { itemHrid: '/items/apple', count: 900 },
+            { itemHrid: '/items/fly_wing', count: 12 },
+        ];
+        await press();
+        // A fight eats food and picks up drops between the two presses
+        mocks.inventory = [
+            { itemHrid: '/items/sword', enhancementLevel: 5, count: 1 },
+            { itemHrid: '/items/apple', count: 871 },
+            { itemHrid: '/items/fly_wing', count: 19 },
+            { itemHrid: '/items/new_drop', count: 1 },
+        ];
+        await press();
+        expect(zonesRun).toEqual(['/zones/a|0', '/zones/b|0']);
+        expect(status()).toContain('Reused from an earlier run: Alpha T0, Beta T0');
+        expect(status()).not.toContain('Measured again');
+        mocks.inventory = null;
+        mocks.itemDetailsByHrid = null;
+    });
+
+    test('a zone not kept because its prices moved says so when it is measured again', async () => {
+        const { default: marketAPI } = await import('../../api/marketplace.js');
+        mocks.onRun = (params) => {
+            if (params.zoneHrid === '/zones/a') marketAPI.lastFetchTimestamp = 4242;
+        };
+        await press();
+        mocks.onRun = null;
+        await press();
+        expect(status()).toContain('Measured again: Alpha T0 (its prices moved while it ran).');
+        delete marketAPI.lastFetchTimestamp;
+    });
+
+    test('an option change names the option that moved', async () => {
+        await press();
+        ui.panel.querySelector('[data-upgrade-mode="food"]').checked = true;
+        await press();
+        expect(status()).toMatch(/Measured again: Alpha T0 \(options \([^)]*upgradeModes/);
     });
 
     test('a pricing mode change measures every zone again', async () => {
