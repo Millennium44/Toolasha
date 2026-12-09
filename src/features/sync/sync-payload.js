@@ -1990,6 +1990,19 @@ function dropUnownedFromPayload(payload) {
 }
 
 /**
+ * Whether a pull drops this device's own stamp for a device-local setting after all.
+ *
+ * Split layout on: 3.97 synced `sync_splitGist` with its stamp, so an "on" stamp may be another device's choice, and
+ * kept it writes split over a chunk gist older builds cannot read; dropped, the device follows the gist (#1266).
+ * @param {string} settingId - A {@link LOCAL_ONLY_SETTING_IDS} id
+ * @param {*} localEntry - This device's map entry for it
+ * @returns {boolean} True when the stamp is not kept
+ */
+function dropsKeptLocalStamp(settingId, localEntry) {
+    return settingId === 'sync_splitGist' && localEntry?.isTrue === true;
+}
+
+/**
  * Fold an incoming settings map onto this device's, entry by entry, and the
  * two stamps records with it.
  *
@@ -2065,7 +2078,11 @@ function foldSettingsMap(localValue, incomingValue, localStamps, incomingStamps,
         delete stamps[settingId];
         if (local && local[settingId] !== undefined) {
             merged[settingId] = local[settingId];
-            if (keepLocalOnlyStamps && localStamps?.[settingId] !== undefined) {
+            if (
+                keepLocalOnlyStamps &&
+                localStamps?.[settingId] !== undefined &&
+                !dropsKeptLocalStamp(settingId, local[settingId])
+            ) {
                 stamps[settingId] = localStamps[settingId];
             }
         } else {

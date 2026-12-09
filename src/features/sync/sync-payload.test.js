@@ -1930,6 +1930,44 @@ describe('settings change stamps', () => {
             }
         });
 
+        /** Pull into the device-wide map, land it, and read it the way `_writeLayout` does */
+        const pullAndReadLayout = async (localSplit, localStamp, incomingSplit) => {
+            const mapKey = 'script_settingsMap_shared';
+            const stampKey = `settings_changedAt_${mapKey}`;
+            storeState.stores.settings[mapKey] = { A: { isTrue: true }, sync_splitGist: split(localSplit) };
+            storeState.stores.settings[stampKey] = { A: { at: 1, seq: 1 }, sync_splitGist: localStamp };
+            await pull({
+                settings: {
+                    [mapKey]: { A: { isTrue: false }, sync_splitGist: split(incomingSplit) },
+                    [stampKey]: { A: { at: 9, seq: 9 } },
+                },
+            });
+            Object.assign(storeState.stores.settings, landed());
+            const { default: realSettingsStorage } = await vi.importActual('../../core/settings-storage.js');
+            const { default: storage } = await import('../../core/storage.js');
+            storage.parseJSON = (raw, _key, fallback) => raw ?? fallback;
+            try {
+                const { entry, chosen } = await realSettingsStorage.readSharedSettingChoice('sync_splitGist');
+                return { stamps: landed()[stampKey], layout: { split: entry.isTrue, follows: !chosen } };
+            } finally {
+                delete storage.parseJSON;
+            }
+        };
+
+        test('a split layout stamped on is dropped, so the device follows a chunk gist rather than lock it out', async () => {
+            // 3.97 synced this stamp: it may be another device's choice, and split over chunks locks older builds out
+            const { stamps, layout } = await pullAndReadLayout(true, { at: 5, seq: null }, false);
+            expect(stamps).toEqual({ A: { at: 9, seq: 9 } });
+            expect(layout).toEqual({ split: true, follows: true });
+        });
+
+        test('a kept fill stamp still reads as not chosen', async () => {
+            const fill = { at: 0, seq: null, system: true, fill: true };
+            const { stamps, layout } = await pullAndReadLayout(false, fill, true);
+            expect(stamps).toEqual({ A: { at: 9, seq: 9 }, sync_splitGist: fill });
+            expect(layout).toEqual({ split: false, follows: true });
+        });
+
         test('an incoming stamp for a device-local setting is still never taken', async () => {
             // A value here with no stamp, and a value nowhere here: neither takes the payload's stamp
             storeState.stores.settings[MAP] = { A: { isTrue: true }, sync_splitGist: split(true) };
