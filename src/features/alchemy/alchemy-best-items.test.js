@@ -3282,7 +3282,7 @@ describe('the Retransmute/hr sort', () => {
             render.mockRestore();
         });
 
-        test('the breakdown prints the after-tax unit price its total is built from', () => {
+        test('the breakdown prints the after-tax unit price its total is built from, and a self-return its worth', () => {
             const base = bestItems.cachedRankings.transmute[0];
             const drop = (itemHrid, price, revenuePerHour, extra = {}) => ({
                 itemHrid,
@@ -3300,7 +3300,10 @@ describe('the Retransmute/hr sort', () => {
                 ...base,
                 profitData: {
                     ...base.profitData,
-                    dropRevenues: [drop('/items/revive', 1000, 9600)],
+                    dropRevenues: [
+                        drop('/items/revive', 1000, 9600),
+                        drop('/items/insanity', 500, 0, { isSelfReturn: true }),
+                    ],
                 },
             };
             bestItems.renderTable();
@@ -3309,6 +3312,7 @@ describe('the Retransmute/hr sort', () => {
             const text = bestItems.modal.querySelector('.mwi-best-items-breakdown').textContent;
             expect(text).toContain('@ 960 →');
             expect(text).not.toContain('@ 1,000');
+            expect(text).toContain('@ 500 →');
         });
 
         test('a redraw keeps the open breakdown row open, and a second click still closes it', () => {

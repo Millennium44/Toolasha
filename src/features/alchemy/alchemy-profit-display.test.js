@@ -894,6 +894,40 @@ describe('createDisplay names where a non-market figure came from', () => {
         expect(text).not.toContain('@ 1,000');
     });
 
+    test('a self-return drop worth 0 in the total still shows the price the item is worth', () => {
+        game.initClientData = { itemDetailMap: { '/items/eternal_cheese': { name: 'Eternal Cheese' } } };
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+
+        display.createDisplay(
+            container,
+            profitData({
+                unpricedOutputs: [],
+                dropRevenues: [
+                    {
+                        itemHrid: '/items/eternal_cheese',
+                        count: 1,
+                        dropRate: 0.5,
+                        effectiveDropRate: 0.5,
+                        price: 700,
+                        isEssence: false,
+                        isRare: false,
+                        isSelfReturn: true,
+                        revenuePerAttempt: 0,
+                        revenuePerHour: 0,
+                        dropsPerHour: 20,
+                    },
+                ],
+            }),
+            'transmute',
+            '/items/eternal_cheese'
+        );
+
+        const text = container.textContent;
+        expect(text).toContain('@ 700 → 0/hr');
+        expect(text).not.toContain('@ 0 →');
+    });
+
     test('a result with no assumed capes prints no cape note', () => {
         const container = document.createElement('div');
         document.body.appendChild(container);
