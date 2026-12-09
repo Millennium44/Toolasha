@@ -1713,7 +1713,10 @@ export async function writeSyncGist(
                 // A switch nobody chose never costs the push: a payload past a split ceiling (more parts than a
                 // gist lists, or parts packed apart outgrowing the gist) stays in the chunks it fits in
                 if (switching && error instanceof GistError && error.kind === 'too-large') {
-                    throw new GistError('layout', 'The sync gist stays in the chunks layout.', { layout: 'chunks' });
+                    throw new GistError('layout', 'The sync gist stays in the chunks layout.', {
+                        layout: 'chunks',
+                        ceiling: true,
+                    });
                 }
                 throw error;
             }

@@ -1092,6 +1092,41 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(headManifest().layout).toBe(2);
         });
 
+        test('after the switch, a follower whose stored default is off packs split once per push', async () => {
+            await settledGist();
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            const packs = vi.spyOn(syncManager, '_packForWrite');
+            for (const marker of ['mine again', 'mine once more']) {
+                packs.mockClear();
+                device.localText = textOf(marker);
+                expect(await pushQuietly()).toMatchObject({ ok: true });
+                expect(packs.mock.calls.map(([, split]) => split)).toEqual([true]);
+                expect(headManifest().layout).toBe(2);
+                expect(await headPayload()).toContain(`"actionSortMode_${marker}"`);
+            }
+        });
+
+        test('a wrong first guess (an older build rewrote the gist in chunks) costs one repack, no data', async () => {
+            await settledGist();
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            // An older build pushes chunks over the split gist; this device remembers split
+            await olderBuildPush(textOf('older build'), { syncSeq: 20, exportedAt: '2026-12-02T12:00:00.000Z' });
+            const head = headManifest();
+            device.records.set('toolasha_sync_lastSyncedAt', head.exportedAt);
+            device.records.set('toolasha_sync_lastSyncedSeq', head.syncSeq);
+            const packs = vi.spyOn(syncManager, '_packForWrite');
+            device.localText = textOf('mine after');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(packs.mock.calls.map(([, split]) => split)).toEqual([true, false]);
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            expect(await headPayload()).toContain('"actionSortMode_mine after"');
+        });
+
         test('a split gist with a settled record stays split, packed once with no refused packing', async () => {
             await settledGist();
             joinHead(true);
@@ -1184,6 +1219,13 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(sequence.at(-1)).toBe(false);
             expect(gist.patches).toBe(4);
             expect(merges.mock.calls.length).toBe(1);
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+
+            // The next push guesses split (the switch the gist wants) and falls back once: two packings, not three
+            packs.mockClear();
+            device.localText = device.localText.replace('"marker":"wide"', '"marker":"wider"');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(packs.mock.calls.map(([, split]) => split)).toEqual([true, false]);
             expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
             expect(holdsParts()).toBe(false);
         });
