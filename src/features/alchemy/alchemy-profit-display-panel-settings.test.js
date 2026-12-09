@@ -48,7 +48,18 @@ vi.mock('./alchemy-profit.js', () => ({
         extractRequirements: async () => [],
     },
 }));
-vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: {} }));
+const calculator = vi.hoisted(() => ({}));
+vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: calculator }));
+const retransmute = vi.hoisted(() => ({ calls: [] }));
+vi.mock('../../utils/retransmute-value.js', () => ({
+    RETRANSMUTE_SETTING: 'alchemy_retransmuteValue',
+    retransmuteValue: (plain) => {
+        retransmute.calls.push(plain);
+        return { status: 'noFigure' };
+    },
+    hasRetransmutableOutput: () => false,
+    describeRetransmutePolicy: () => '',
+}));
 vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: 1 }),
 }));
@@ -200,5 +211,61 @@ describe('Level Progress target level fills Repeat', () => {
         targetInput().dispatchEvent(new Event('input', { bubbles: true }));
 
         expect(repeat.value).toBe('7');
+    });
+});
+
+describe('the personal-use sell-tax switch on the alchemy panel', () => {
+    const profitText = () => document.getElementById('mwi-alchemy-profit')?.textContent ?? '';
+
+    test('an untaxed figure carries the warning, the headline caveat and the marker', () => {
+        const { container } = mountPanel();
+        display.createDisplay(container, { ...profitData(), excludeSellTax: true }, 'coinify', ITEM, 0);
+        expect(document.querySelector('.mwi-sell-tax-excluded-warning')).not.toBeNull();
+        expect(profitText()).toContain('(no sell tax)');
+        expect(profitText()).toMatch(/Net Profit: .*⚠/);
+    });
+
+    test('a sale-valued figure carries none of them', () => {
+        const { container } = mountPanel();
+        display.createDisplay(container, { ...profitData(), excludeSellTax: false }, 'coinify', ITEM, 0);
+        expect(document.querySelector('.mwi-sell-tax-excluded-warning')).toBeNull();
+        expect(profitText()).not.toContain('(no sell tax)');
+        expect(profitText()).not.toContain('⚠');
+    });
+
+    test('turning the switch rebuilds a panel already on screen', () => {
+        settingHandlers.clear();
+        display.isInitialized = false;
+        display.initialize();
+        const rebuild = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        display.lastFingerprint = 'stale';
+        settingHandlers.get('profitCalc_excludeSellTax')();
+        expect(display.lastFingerprint).toBeNull();
+        expect(rebuild).toHaveBeenCalledTimes(1);
+        rebuild.mockRestore();
+        display.disable?.();
+    });
+
+    test('the retransmute line weighs the sale value, worked again for the same setup', () => {
+        retransmute.calls = [];
+        const sale = { ...profitData(), itemHrid: ITEM, excludeSellTax: false, profitPerHour: 90 };
+        calculator.calculateTransmuteProfit = vi.fn(() => sale);
+        const { container } = mountPanel();
+        const untaxed = { ...profitData(), itemHrid: ITEM, enhancementLevel: 0, excludeSellTax: true };
+        display.createDisplay(container, untaxed, 'transmute', ITEM, 0);
+        expect(calculator.calculateTransmuteProfit).toHaveBeenCalledWith(ITEM, true, null, null, null, 0);
+        expect(retransmute.calls).toEqual([sale]);
+        delete calculator.calculateTransmuteProfit;
+    });
+
+    test('a sale-valued transmute is handed to the retransmute line as it is', () => {
+        retransmute.calls = [];
+        calculator.calculateTransmuteProfit = vi.fn();
+        const { container } = mountPanel();
+        const sale = { ...profitData(), itemHrid: ITEM, enhancementLevel: 0, excludeSellTax: false };
+        display.createDisplay(container, sale, 'transmute', ITEM, 0);
+        expect(calculator.calculateTransmuteProfit).not.toHaveBeenCalled();
+        expect(retransmute.calls).toEqual([sale]);
+        delete calculator.calculateTransmuteProfit;
     });
 });

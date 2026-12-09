@@ -137,6 +137,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'Hold Alt/Option and click any item to navigate to its crafting/gathering page, or item dictionary if not craftable',
             },
+            inventoryDoubleClickMarket: {
+                id: 'inventoryDoubleClickMarket',
+                label: 'Double-click an inventory item to open it in the marketplace',
+                type: 'checkbox',
+                default: true,
+                help: 'Double-click a tradable item in your inventory to open its Marketplace page at that enhancement level. Ignored with Alt, Ctrl, Shift or Cmd held, and inside windows.',
+            },
             tokenShopShortcuts: {
                 id: 'tokenShopShortcuts',
                 label: 'Add shop buttons to token item menus',
@@ -2728,9 +2735,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Profit figures on skill pages and the action bar assume you keep what you make, so no sell tax ' +
-                    'is deducted. Use for self-used goods. Figures run higher than selling earns; a warning marker ' +
-                    'shows. Item tooltips follow it; task cards, market sort, alchemy and the planner still value ' +
+                    'Profit on skill pages, the action bar and item tooltips assumes you keep what you make: no ' +
+                    'sell tax is deducted. Use for self-used goods. Figures run higher than a sale earns; a warning ' +
+                    'marker shows. Task cards, Best Items, the planner and market and alchemy sorts still value ' +
                     'output as a sale.',
             },
             offlineProgressEconomics: {
@@ -3822,6 +3829,14 @@ export const settingsGroups = {
                 default: false,
                 help: "A strip of the game's ability icons under each tile (yours, party members and monsters) counting down what is on them, read from the server buff maps, so a resisted debuff never appears. Drinks and community buffs show an abbreviation. Off by default.",
             },
+            combatUnitBuffBars_showAuras: {
+                id: 'combatUnitBuffBars_showAuras',
+                label: 'Buff bars: Show aura buffs',
+                type: 'checkbox',
+                default: true,
+                help: 'Turn off to leave aura chips (Mystic Aura, Fierce Aura and the like) out of the buff bars. Auras last two minutes and sit on every unit they cover, so hiding them leaves the shorter buffs and debuffs easier to read.',
+                requires: 'combatUnitBuffBars',
+            },
             combatConsumableRunway: {
                 id: 'combatConsumableRunway',
                 label: 'Consumable runway: Show how long each food and drink lasts on the battle grid',
@@ -4171,6 +4186,14 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Keeps the last Upgrade-tab results (Combat Sim and Lab Sim) after a page reload, until you run a new analysis. Off by default because it stores the full result set (one blob per character per sim) in the browser database.',
+            },
+            combatSim_resumeUpgradeAnalysis: {
+                id: 'combatSim_resumeUpgradeAnalysis',
+                label: 'Combat Simulator: Resume an interrupted upgrade analysis',
+                type: 'checkbox',
+                default: true,
+                requires: 'combatSim_sharedSeed',
+                help: 'Saves an Upgrade analysis as each candidate finishes, on this device only, so after a reload or Stop the Upgrade tab offers to resume it. Resumes only within 6 hours and while your build, the zone, the upgrade choices and the sim and pricing settings are unchanged. Needs the shared random seed on.',
             },
             combatStats: {
                 id: 'combatStats',
@@ -5390,6 +5413,13 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Keys on the action queue going from having actions to having none, as reported by the game over the websocket. Covers only the character you are logged in as, and only while the game page is open.',
+            },
+            notifiQueueThresholds: {
+                id: 'notifiQueueThresholds',
+                label: 'Also notify when the queue drops to these counts',
+                type: 'text',
+                default: '',
+                help: 'Comma-separated counts, e.g. 5,10. Notifies once when the queue falls from above a count to at or below it; refilling re-arms it. The running action counts. Ignores 0 (use the empty queue setting) and anything that is not a whole number. Blank is off.',
             },
             notifications_consumableLow: {
                 id: 'notifications_consumableLow',

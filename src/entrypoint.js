@@ -2389,6 +2389,16 @@ function registerFeatures() {
             async: false,
         },
         {
+            key: 'inventoryDoubleClickMarket',
+            name: 'Inventory Double-Click to Marketplace',
+            category: 'Navigation',
+            module: UI.inventoryMarketDoubleClick,
+            async: false,
+            // Its module only listens while this is on; disable() removes the listener
+            setting: 'inventoryDoubleClickMarket',
+            liveStop: true,
+        },
+        {
             key: 'tokenShopShortcuts',
             name: 'Token Shop Shortcuts',
             category: 'Navigation',
@@ -2986,7 +2996,7 @@ function registerFeatures() {
             async: true,
             // No feature-map entry under this key, so the gate used to be always open: the schema setting is
             // the real switch, and without this it neither started live nor could be stopped live.
-            setting: 'notifiEmptyAction',
+            setting: ['notifiEmptyAction', 'notifiQueueThresholds'],
             liveStop: true,
         },
         {

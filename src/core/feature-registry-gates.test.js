@@ -167,6 +167,7 @@ describe('feature registry gates', () => {
     // off mid-session stops it live (read from each module when this list was made)
     const LIVE_STOP = [
         'tokenShopShortcuts',
+        'inventoryDoubleClickMarket',
         'collectionNavigation',
         'enhancementXPH',
         'enhancementItemPins',

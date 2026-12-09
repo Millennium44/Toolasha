@@ -10,6 +10,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.
 
+### Combat Sim resumes an interrupted upgrade analysis
+
+An Upgrade analysis is now saved on this device as each candidate finishes, so after a reload or Stop the Upgrade tab offers Resume, which runs only the rest at the prices read when it started. It resumes only within 6 hours and when your build, the zone, the upgrade choices and the sim and pricing settings are unchanged; otherwise it says what changed.
+
+### Double-click an inventory item to open it in the marketplace
+
+Double-clicking an item in your inventory opens its marketplace page at that enhancement level; untradable items, modifier clicks and items inside dialogs are left alone. An idea from MWITools, on by default under its own setting.
+
+### Queue alerts at chosen counts
+
+A new Notifications field takes counts like "5,10" and notifies once each time your action queue drops to or below one of them, so you can top it up before it empties. From Ranged Way Idle; blank keeps it off.
+
+### Alchemy profit follows the "Exclude sell tax" setting
+
+The existing personal-use switch now also covers the alchemy panel, its action bar and queue rows, and item tooltip alchemy lines, marked ⚠. Best Items, the planner and market sorts still value a sale. Matches the upstream script.
+
+### Buff bars can hide auras
+
+A new buff-bar option turns off aura buffs (Mystic, Speed, Critical and the rest) so each unit's own buffs stand out. An idea from MWITools.
+
+### One Collapse all with custom inventory tabs
+
+While a custom inventory tab is open, the sort bar's Collapse all, which folds native headings that tab hides anyway, no longer sits beside the tabs' own button.
+
 ### Labyrinth Next keeps an armed shroud on the route's room
 
 With a shroud already armed, Next now picks only the route's next room, never another planned shroud room ahead of it. A shroud armed for a room off the route shows "use or cancel the armed shroud first".

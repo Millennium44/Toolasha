@@ -1779,7 +1779,7 @@ describe('conditional reads and the cost of a sync', () => {
             );
 
             expect(fullReads()).toHaveLength(0);
-            expect(calls[0].url).toContain('/gists/abc/commits?per_page=1');
+            expect(calls[0].url).toContain('/gists/abc/commits?per_page=2');
             expect(push.requests).toBe(2);
             expect(push.received).toBeLessThan(1000);
             // As a 304 listing: not asked whether it is ahead, orphans from the write's own file list,
