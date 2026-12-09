@@ -322,13 +322,11 @@ class AlchemyBestItems {
                 this.refreshPanel();
                 return;
             }
-            if (open && this.isRetransmuteMode()) {
-                // The figure builds on each row's plain result, which was priced before this update
+            if (open) {
+                // Every row's profit/hr was priced when the ranking was built, and the chain and retransmute
+                // figures build on it: rank again in every sort, not only the two that read the chain
                 this.invalidateCache();
                 this.loadRankings(this.currentType);
-            } else if (open && this.isChainMode()) {
-                this.renderTable();
-                this.refreshOwnStock();
             }
         } catch (error) {
             console.error('[AlchemyBestItems] Re-pricing after a market update failed:', error);

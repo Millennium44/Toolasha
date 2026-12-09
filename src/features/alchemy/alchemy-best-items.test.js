@@ -3230,14 +3230,31 @@ describe('the Retransmute/hr sort', () => {
         reload.mockRestore();
     });
 
-    test('a market update leaves a table in a plain sort to the cheap redraw', () => {
+    test('a market update re-ranks an open table in a plain sort too, so its rows are not priced on old figures', () => {
         fixture();
         const reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => Promise.resolve());
+        const drop = vi.spyOn(bestItems, 'invalidateCache');
+
+        bestItems._onMarketUpdate();
+
+        expect(drop).toHaveBeenCalled();
+        expect(reload).toHaveBeenCalledWith('transmute');
+        reload.mockRestore();
+        drop.mockRestore();
+    });
+
+    test('a market update does no work while the modal is closed', () => {
+        fixture();
+        bestItems.modal.style.display = 'none';
+        const reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => Promise.resolve());
+        const render = vi.spyOn(bestItems, 'renderTable');
 
         bestItems._onMarketUpdate();
 
         expect(reload).not.toHaveBeenCalled();
+        expect(render).not.toHaveBeenCalled();
         reload.mockRestore();
+        render.mockRestore();
     });
 
     test('changing the gold rate or the setting redraws the open table through the setting listeners', () => {
