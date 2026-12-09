@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim upgrades compared across two or three zones
+
+Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
+
 ### Combat Sim Budget plans hold two baskets side by side
 
 The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
