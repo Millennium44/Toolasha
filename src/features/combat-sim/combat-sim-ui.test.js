@@ -23242,7 +23242,12 @@ describe('the panel reads what it remembers in one batch', () => {
                 'combatSimResimCloseCalls_char1',
             ])
         );
-        expect(tryMany.mock.calls[0][0]).toEqual(['combatSimUpgradeInputs_char1', 'combatSimUpgradeInputs']);
+        expect(tryMany.mock.calls[0][0]).toEqual([
+            'combatSimUpgradeInputs_char1',
+            'combatSimUpgradeInputs',
+            'combatSimBudgetBaskets_char1',
+            'combatSimBudgetBaskets',
+        ]);
         const startupKeys = new Set(asked);
         expect(single.mock.calls.map((call) => call[0]).filter((key) => startupKeys.has(key))).toEqual([]);
         // Stored values applied; the defaults kept where nothing is stored for this character

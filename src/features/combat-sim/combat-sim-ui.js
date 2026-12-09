@@ -182,6 +182,7 @@ import {
     planWithinBudget,
     candidateKey,
     confirmUpgradeBudgetPlan,
+    compareBasketRuns,
     explainUpgradeCost,
     COST_SOURCES,
     RANK_PLACES,
@@ -417,6 +418,72 @@ export function planVerifyMetric(metricKey) {
 }
 
 /**
+ * A pick's change in running cost per hour (a coffee's upkeep, a key's), against the analysis baseline: 0 when it
+ * is unknown or none. Its gold is already inside the pick's Profit/hr; this only says how much of that is upkeep.
+ * @param {Object} pick - A `planUpgradeBudget` pick (carries its row's `metrics`)
+ * @param {Object} baseline - The analysis baseline metrics
+ * @returns {number} Gold per hour, positive when the pick costs more to run
+ */
+export function budgetUpkeepOf(pick, baseline) {
+    const change = Number(pick?.metrics?.costPerHour) - Number(baseline?.costPerHour);
+    return Number.isFinite(change) && change !== 0 ? change : 0;
+}
+
+/**
+ * The summed running-cost change of a plan's picks, never part of its one-time cost.
+ * @param {Object} plan - From `planUpgradeBudget`
+ * @param {Object} baseline - The analysis baseline metrics
+ * @returns {number} Gold per hour
+ */
+export function budgetUpkeepSum(plan, baseline) {
+    return (plan?.picks || []).reduce((sum, pick) => sum + budgetUpkeepOf(pick, baseline), 0);
+}
+
+/** "+85K/hr" or "−12K/hr" */
+function budgetUpkeepText(value) {
+    return `${value < 0 ? '−' : '+'}${formatKMB(Math.round(Math.abs(value)))}/hr`;
+}
+
+/** A stored `[[id, name], ...]` list as a Map, skipping damaged entries; a label-less entry is named by its id */
+function budgetPairsMap(list) {
+    const pairs = Array.isArray(list)
+        ? list.filter((p) => Array.isArray(p) && typeof p[0] === 'string' && p[0] !== '')
+        : [];
+    return new Map(pairs.map(([id, label]) => [id, String(label ?? id)]));
+}
+
+/** A stored basket name, trimmed and capped; anything else reads as no name (the default label) */
+function budgetNameOf(value) {
+    return typeof value === 'string' ? value.trim().slice(0, BUDGET_NAME_MAX) : '';
+}
+
+/**
+ * A basket's saved figures as stored, or null when they are missing or damaged. Read, never trusted as current:
+ * the screen compares them with the plan it draws now (see `_basketProvenance`).
+ * @param {*} value - Stored snapshot
+ * @returns {Object|null}
+ */
+export function parseBudgetSnapshot(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const at = Number(value.at);
+    if (!Number.isFinite(at) || at <= 0) return null;
+    const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+    return {
+        at,
+        analysis: typeof value.analysis === 'string' ? value.analysis : null,
+        budgetText: typeof value.budgetText === 'string' ? value.budgetText : '',
+        metric: typeof value.metric === 'string' ? value.metric : '',
+        picks: [...budgetPairsMap(value.picks)],
+        totalCost: num(value.totalCost),
+        summed: num(value.summed),
+        upkeep: num(value.upkeep),
+        together: num(value.together),
+        togetherUpkeep: num(value.togetherUpkeep),
+        blocked: Array.isArray(value.blocked) ? value.blocked.filter((k) => typeof k === 'string') : null,
+    };
+}
+
+/**
  * The chip beside a budget pick: confirmed on fresh seeds, not confirmed (a pin kept with no gain), unverified, or
  * an estimate (inside the run's sampling error). A plan that is estimated throughout says so once, below the picks.
  * @param {Object} pick - A `planUpgradeBudget` pick
@@ -566,6 +633,19 @@ const TRIGGER_CHOICE_IDS = {
  * `{pins: [[candidateKey, name], ...], excludes: [[candidateKey, name], ...]}`
  */
 const BUDGET_CONSTRAINTS_KEY = 'combatSimBudgetConstraints';
+/**
+ * Storage key for the second budget basket and what both baskets remember, per character:
+ * `{v: 1, active: 'A'|'B', names: {A, B}, B: {pins, excludes}, saved: {A: snapshot|null, B: snapshot|null}}`.
+ * Basket A's pins, and the shared amount and axis, stay in `BUDGET_CONSTRAINTS_KEY` in the shape they always had,
+ * so a build from before baskets reads and writes basket A exactly as it did and never sees this key.
+ */
+const BUDGET_BASKETS_KEY = 'combatSimBudgetBaskets';
+/** The record version this build writes; a newer one is read but never written over */
+const BUDGET_BASKETS_VERSION = 1;
+/** The two basket slots. The slot is the basket's identity; its name is only a label */
+const BUDGET_SLOTS = ['A', 'B'];
+/** Longest basket name kept */
+const BUDGET_NAME_MAX = 40;
 /** Storage key for the last Upgrade-tab results, remembered across refreshes (opt-in) */
 const UPGRADE_RESULTS_KEY = 'combatSimUpgradeResults';
 /** The status line the Upgrade tab shows when nothing is running */
@@ -5042,7 +5122,8 @@ class CombatSimUI {
                 SHRINE_CAP_GUILD_KEY,
                 BUDGET_CONSTRAINTS_KEY,
             ],
-            checked: [UPGRADE_INPUTS_KEY],
+            // Checked: a basket record that could not be read is never taken for an absent one and written over
+            checked: [UPGRADE_INPUTS_KEY, BUDGET_BASKETS_KEY],
         });
         (async () => {
             await Promise.all([this._restoreUpgradeModes(startupReads), this._restoreTriggerChoices(startupReads)]);
@@ -12061,9 +12142,9 @@ class CombatSimUI {
         // The confirming run is keyed to the plan it confirmed (see
         // `_budgetPlanKey`); a departing character's basket has nothing to say
         // about the arriving one's
-        this._budgetConfirm = null;
-        // In memory only: the departing character's stored pins stay under its own key, and the arriving
-        // character's are read when its panel is built
+        this._budgetConfirms = { A: null, B: null };
+        // In memory only: the departing character's stored pins and baskets stay under its own keys, and the
+        // arriving character's are read when its panel is built
         this._clearBudgetConstraints();
         // The amount and axis are saved per character with the pins, so they go with the departing one
         this._upgradeBudgetText = '';
@@ -13162,6 +13243,7 @@ class CombatSimUI {
                 'swapAuraOnly',
                 'shrineCapToGuild',
                 'budgetConstraints',
+                'budgetBaskets',
                 'houseNonCombatBundle',
                 'resimCloseCalls',
                 'upgradeInputs',
@@ -13195,7 +13277,7 @@ class CombatSimUI {
                 work.push(this._restoreUpgradeInputs());
             }
             if (has('swapAuraOnly')) work.push(this._restoreSwapAuraOnly());
-            if (has('budgetConstraints')) work.push(this._restoreBudgetConstraints());
+            if (has('budgetConstraints', 'budgetBaskets')) work.push(this._restoreBudgetConstraints());
             if (has('shrineCapToGuild')) work.push(this._restoreShrineCapToGuild());
             if (has('houseNonCombatBundle')) work.push(this._restoreHouseNonCombatBundle());
             if (has('resimCloseCalls')) work.push(this._restoreResimCloseCalls());
@@ -13615,7 +13697,7 @@ class CombatSimUI {
             remembered: this._rememberedResults,
             allPlayers: this._allPlayersRun,
             verdicts: this._upgradeResultsData?.verifyVerdicts,
-            budgetConfirm: this._budgetConfirm,
+            budgetConfirms: { ...this._budgetConfirmSlots() },
         };
         resultsEl.innerHTML = '';
         this._setTuneButtonBusy(true);
@@ -13632,7 +13714,7 @@ class CombatSimUI {
         this._restoredUpgradeAt = null;
         this._rememberedResults = null;
         this._restoredUpgradeMeta = null;
-        this._budgetConfirm = null;
+        this._budgetConfirms = { A: null, B: null };
 
         // Paired by hrid, captured now: nothing below looks a name up again
         const entries = playerDTOs.map((dto, index) => ({
@@ -14243,7 +14325,7 @@ class CombatSimUI {
             remembered: this._rememberedResults,
             allPlayers: this._allPlayersRun,
             verdicts: this._upgradeResultsData?.verifyVerdicts,
-            budgetConfirm: this._budgetConfirm,
+            budgetConfirms: { ...this._budgetConfirmSlots() },
             // Every player the held table was measured for, so a slot replaced while the run is out can void it
             hrids: new Set(
                 this._allPlayersRun
@@ -14270,8 +14352,8 @@ class CombatSimUI {
         let finishedResults = null;
         // The previous analysis' verdicts go with the table this run replaces
         if (this._upgradeResultsData) delete this._upgradeResultsData.verifyVerdicts;
-        // So does its basket confirmation, and a confirming run still in flight lands on nothing
-        this._budgetConfirm = null;
+        // So do both baskets' confirmations, and a confirming run still in flight lands on nothing
+        this._budgetConfirms = { A: null, B: null };
         // Pins and exclusions are remembered per character and filed under the candidate's own id, so a fresh
         // analysis keeps them: one whose row is gone shows up as "not in the current results"
         // One tracker per run: it starts its clock where it is made
@@ -14450,6 +14532,8 @@ class CombatSimUI {
                 // Who and where, so a restored set can say whose run it was -
                 // the selector may hold a different player, or another zone,
                 // by the time these come back
+                // Stamped before the save, so a basket's saved figures name the same analysis after a reload
+                this._analysisIdOf(results);
                 const saving = saveUpgradeResults(UPGRADE_RESULTS_KEY, results, {
                     // Which character's record this is, so a restore can tell it from one an older build
                     // wrote under their key for someone else; older builds ignore the field
@@ -14887,7 +14971,7 @@ class CombatSimUI {
             return;
         }
 
-        if (this._budgetConfirm?.status === 'running') {
+        if (this._budgetConfirmRunning()) {
             // Not counted by _isBusy, but a stop or a failure here cancels every simulation, its own included
             this._setStatus('A basket confirmation is running. Tune when it finishes.');
             return;
@@ -15121,7 +15205,7 @@ class CombatSimUI {
         applyBtn?.addEventListener('click', () => {
             // The editor's builds are what a running Analyze, Verify or Confirm is measuring: writing into them
             // now would put the new thresholds into rows measured against the old baseline
-            if (this._isBusy() || this._budgetConfirm?.status === 'running') {
+            if (this._isBusy() || this._budgetConfirmRunning()) {
                 this._setStatus('A run is going. Press Stop or wait for it to finish, then Apply.');
                 return;
             }
@@ -15909,11 +15993,11 @@ class CombatSimUI {
             this._upgradeResultsData,
             this._goldVerifyMetric(column.key).metric
         );
-        const { pins: foldPins, excludes: foldExcludes } = this._budgetConstraints();
+        // Either basket's pins and exclusions: a row basket B pins stays in view while basket A is open
+        const foldBaskets = BUDGET_SLOTS.map((slot) => this._budgetConstraints(slot));
         const foldPlan = planFold(sorted, {
             isProtected: (r) =>
-                foldPins.has(candidateKey(r)) ||
-                foldExcludes.has(candidateKey(r)) ||
+                foldBaskets.some(({ pins, excludes }) => pins.has(candidateKey(r)) || excludes.has(candidateKey(r))) ||
                 Boolean(verdictsForFold[verifyKeyOf(r)]),
         });
         this._foldedRows = foldPlan.folded;
@@ -16943,16 +17027,30 @@ class CombatSimUI {
         // A typed 0 is a budget: free and refunding picks cost nothing. An empty or unreadable box
         // is not one (parseKMB answers NaN for it) and shows nothing.
         if (budget > 0 || Number.isFinite(parseKMB(this._upgradeBudgetText))) {
-            const { pins, excludes } = this._budgetConstraints();
+            // Two baskets on one amount and axis: the open one is drawn in full below, both are compared
+            const active = this._activeBasket();
+            const { pins, excludes } = this._budgetConstraints(active);
             // Verdicts on the plan's own axis: a pick counts as a gain once a verify on fresh seeds confirmed it
             const verdictOf = this._planVerdictOf(metricKey);
-            const plan = planUpgradeBudget(rows, budget, {
-                baseline,
-                metricKey,
-                required: [...pins.keys()],
-                excluded: [...excludes.keys()],
-                verdictOf,
-            });
+            const plans = {};
+            for (const slot of BUDGET_SLOTS) {
+                const own = this._budgetConstraints(slot);
+                plans[slot] = planUpgradeBudget(rows, budget, {
+                    baseline,
+                    metricKey,
+                    required: [...own.pins.keys()],
+                    excluded: [...own.excludes.keys()],
+                    verdictOf,
+                });
+                // Each basket's confirmation is kept only while its own plan is the one it confirmed
+                this._reconcileBudgetConfirm(slot, plans[slot]);
+            }
+            // What a basket's snapshot and its Confirm button read: the plan this render showed for it
+            this._lastBudgetPlans = plans;
+            // Only for a basket the player just edited or confirmed (`_redrawBudget`), never on a plain redraw
+            for (const slot of this._basketSnapshotDue || []) this._snapshotBasket(slot, plans[slot], baseline);
+            this._basketSnapshotDue = null;
+            const plan = plans[active];
             // The plan with no pins or exclusions, so the constraints can say what they cost
             const constrained = pins.size > 0 || excludes.size > 0;
             const free = constrained ? planUpgradeBudget(rows, budget, { baseline, metricKey, verdictOf }) : null;
@@ -16964,8 +17062,14 @@ class CombatSimUI {
                 free,
                 orderGain: free ? orderGainOf(plan) : 0,
                 freeOrderGain: free ? orderGainOf(free) : 0,
-                saveFailed: Boolean(this._budgetConstraintsSaveFailed),
+                saveFailed: Boolean(this._budgetConstraintsSaveFailed || this._budgetBasketsSaveFailed),
+                basketsNote: this._budgetBasketsStorageNote(),
             });
+            const upkeepOf = (pick) => budgetUpkeepOf(pick, baseline);
+            const upkeepHtml = (value) =>
+                value ? `<span data-budget-upkeep style="color:#9ab;"> upkeep ${budgetUpkeepText(value)}</span>` : '';
+            const tabsHtml = this._renderBudgetTabs(plans, baseline);
+            const compareHtml = this._renderBudgetCompare(plans, baseline, budget);
             // A plan from a stopped run is missing whatever the run never reached, pinned or not
             const partialNote = stopped
                 ? `<div data-budget-partial style="margin-top:4px; color:#e8a87c; font-size:10px;">
@@ -16999,7 +17103,7 @@ class CombatSimUI {
                                 verdictOf(rows.find((row) => row.candidate === pick.candidate) || pick)
                             )}</span>
                             <span style="white-space:nowrap; color:#aaa;">${partialCostMarkHtml(pick, money(pick.cost))}
-                                <span style="color:${budgetGainColor(pick.marginalAttemptsSaved)};">${plan.metric.format(pick.marginalAttemptsSaved)}</span>
+                                <span style="color:${budgetGainColor(pick.marginalAttemptsSaved)};">${plan.metric.format(pick.marginalAttemptsSaved)}</span>${upkeepHtml(upkeepOf(pick))}
                                 ${this._budgetToggleButtons(pick)}
                             </span>
                         </div>`
@@ -17041,8 +17145,16 @@ class CombatSimUI {
                                 : ''
                         } ·
                         <span style="color:${budgetGainColor(plan.gainTotal + orderPlan.gain)}; font-weight:600;">${plan.metric.format(plan.gainTotal + orderPlan.gain)}</span>
-                        <span style="color:${GAME_COLORS.textDim};"> if gains in different slots add up</span>
-                    </div>${this._planVerifyButtonHtml(plan, btnStyle)}${provisional}${partialNote}${constraintsHtml}${this._renderBudgetConfirm(plan, baseline)}`;
+                        <span style="color:${GAME_COLORS.textDim};"> if gains in different slots add up</span>${
+                            // A running cost (a coffee's upkeep) is in the per-hour gain already; it is never
+                            // added to the one-time total or taken from what the budget has left
+                            budgetUpkeepSum(plan, baseline)
+                                ? ` · <span data-budget-upkeep-total style="color:#9ab;" title="The change in running
+                                    costs per hour (drinks, keys). Already counted in Profit/hr; not part of the
+                                    one-time cost or the budget.">upkeep ${budgetUpkeepText(budgetUpkeepSum(plan, baseline))}</span>`
+                                : ''
+                        }
+                    </div>${this._planVerifyButtonHtml(plan, btnStyle)}${provisional}${partialNote}${constraintsHtml}${this._renderBudgetConfirm(plan, baseline, active)}`;
             }
             // Rows left out because nothing prices a running cost: named, with the reason, never planned around
             const refutedSkips = (plan.skipped || []).filter((entry) => entry.kind === 'not-confirmed');
@@ -17066,6 +17178,7 @@ class CombatSimUI {
                     ${unpricedSkips.length} upgrade${unpricedSkips.length === 1 ? '' : 's'} left out of this plan: a running
                     cost has no price, so the profit comparison is incomplete.</div>`;
             }
+            body = tabsHtml + body + compareHtml;
         }
 
         const options = UPGRADE_PLAN_METRICS.map(
@@ -17207,110 +17320,423 @@ class CombatSimUI {
     }
 
     /**
-     * The player's pins and exclusions for the analysis on screen, id (`candidateKey`) to the name shown for it.
-     * Session state only: nothing is stored, and a fresh analysis or a character switch empties both.
+     * The open basket's slot. Its pins and exclusions are what the table's Pin and Exclude buttons, Clear all and
+     * the plan drawn in full act on.
+     * @returns {'A'|'B'}
+     * @private
+     */
+    _activeBasket() {
+        return this._budgetBasketMeta?.active === 'B' ? 'B' : 'A';
+    }
+
+    /**
+     * The open tab, the names and each basket's saved figures, in memory.
+     * @returns {{active: 'A'|'B', names: {A: string, B: string}, saved: {A: Object|null, B: Object|null}}}
+     * @private
+     */
+    _basketMeta() {
+        if (!this._budgetBasketMeta) {
+            this._budgetBasketMeta = { active: 'A', names: { A: '', B: '' }, saved: { A: null, B: null } };
+        }
+        return this._budgetBasketMeta;
+    }
+
+    /** A basket's label: its name, or "Basket A"/"Basket B" when it has none. @private */
+    _basketName(slot) {
+        return this._basketMeta().names[slot] || `Basket ${slot}`;
+    }
+
+    /**
+     * One basket's pins and exclusions, id (`candidateKey`) to the name shown for it. Basket A's live in the maps
+     * the pins always lived in, so everything that reads them before baskets existed reads basket A.
+     * @param {'A'|'B'} [slot] - Which basket (default: the open one)
      * @returns {{pins: Map<string, string>, excludes: Map<string, string>}}
      * @private
      */
-    _budgetConstraints() {
+    _budgetConstraints(slot = this._activeBasket()) {
+        if (slot === 'B') {
+            if (!this._basketB) this._basketB = { pins: new Map(), excludes: new Map() };
+            return this._basketB;
+        }
         if (!this._upgradePins) this._upgradePins = new Map();
         if (!this._upgradeExcludes) this._upgradeExcludes = new Map();
         return { pins: this._upgradePins, excludes: this._upgradeExcludes };
     }
 
-    /** Empties both lists in memory (stored copies are untouched: see `_saveBudgetConstraints`). @private */
-    _clearBudgetConstraints() {
-        this._upgradePins = new Map();
-        this._upgradeExcludes = new Map();
-        // A read still in flight was started before this and must not put its answer back
-        this._budgetConstraintsEpoch = (this._budgetConstraintsEpoch || 0) + 1;
-        this._budgetConstraintsSaveFailed = false;
+    /**
+     * Each basket's "Confirm together" state, `{key, status, result, error, priceCache?, analysis?}` or null.
+     * @returns {{A: Object|null, B: Object|null}}
+     * @private
+     */
+    _budgetConfirmSlots() {
+        if (!this._budgetConfirms) this._budgetConfirms = { A: null, B: null };
+        return this._budgetConfirms;
+    }
+
+    /** The open basket's confirmation state (a view onto `_budgetConfirms`). @private */
+    get _budgetConfirm() {
+        return this._budgetConfirmSlots()[this._activeBasket()] ?? null;
+    }
+
+    set _budgetConfirm(state) {
+        this._budgetConfirmSlots()[this._activeBasket()] = state;
+    }
+
+    /** Whether a basket confirmation is simulating: one runs at a time, and `_isBusy` does not count it. @private */
+    _budgetConfirmRunning() {
+        const slots = this._budgetConfirmSlots();
+        return Boolean(this._budgetConfirmInFlight) || BUDGET_SLOTS.some((slot) => slots[slot]?.status === 'running');
     }
 
     /**
-     * Write the pins and exclusions to this character's key. The key is resolved now, before any await, so a
-     * character switch between the click and the write cannot file them under the next character.
-     * A failed write is kept in memory and said so on the plan.
+     * Note that the player changed part of the budget state, so a stored copy read before the change does not put
+     * that part back. Parts: 'A', 'B' (a basket's pins, exclusions and saved figures), 'shared' (amount and axis),
+     * 'names', 'active'.
+     * @private
+     */
+    _touchBudget(...parts) {
+        if (!this._budgetEdits) this._budgetEdits = {};
+        for (const part of parts) this._budgetEdits[part] = (this._budgetEdits[part] || 0) + 1;
+    }
+
+    /**
+     * Empty every basket in memory, for a character switch (stored copies are untouched: see
+     * `_saveBudgetConstraints`). The arriving character's are read when its panel is built.
+     * @private
+     */
+    _clearBudgetConstraints() {
+        this._upgradePins = new Map();
+        this._upgradeExcludes = new Map();
+        this._basketB = { pins: new Map(), excludes: new Map() };
+        this._budgetBasketMeta = null;
+        this._budgetBasketsRaw = null;
+        // Not read for this character yet: the baskets record is not written until it has been
+        this._budgetBasketsRead = 'unread';
+        this._budgetBasketsWritePending = false;
+        this._budgetRenaming = null;
+        this._basketSnapshotDue = null;
+        // A read still in flight was started before this and must not put its answer back
+        this._budgetConstraintsEpoch = (this._budgetConstraintsEpoch || 0) + 1;
+        this._budgetConstraintsSaveFailed = false;
+        this._budgetBasketsSaveFailed = false;
+    }
+
+    /** Clear all: empties the open basket's pins and exclusions only. @private */
+    _clearActiveBasket() {
+        const slot = this._activeBasket();
+        const { pins, excludes } = this._budgetConstraints(slot);
+        pins.clear();
+        excludes.clear();
+        this._touchBudget(slot);
+    }
+
+    /**
+     * The baskets record to store. Fields this build does not know (written by a later v1 build) are kept.
+     * @returns {Object}
+     * @private
+     */
+    _basketsRecord() {
+        const raw = this._budgetBasketsRaw;
+        const kept = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+        const meta = this._basketMeta();
+        const b = this._budgetConstraints('B');
+        return {
+            ...kept,
+            v: BUDGET_BASKETS_VERSION,
+            active: meta.active === 'B' ? 'B' : 'A',
+            names: { A: meta.names.A || '', B: meta.names.B || '' },
+            B: { pins: [...b.pins], excludes: [...b.excludes] },
+            saved: { A: meta.saved.A || null, B: meta.saved.B || null },
+        };
+    }
+
+    /**
+     * Write basket A (with the shared amount and axis) to its key, in the shape it always had, and basket B, the
+     * names, the open tab and both baskets' saved figures to the baskets key. Both writes are issued before the
+     * first await, so a character switch between the click and the write cannot file either under the next
+     * character. The baskets key is written only once it has been read for this character: a record never seen is
+     * never written over, and one saved by a newer build is never written at all. A failed write is kept in memory
+     * and said so on the plan.
      * @private
      */
     async _saveBudgetConstraints() {
-        const { pins, excludes } = this._budgetConstraints();
+        const { pins, excludes } = this._budgetConstraints('A');
         const payload = {
             pins: [...pins],
             excludes: [...excludes],
             budgetText: this._upgradeBudgetText || '',
             metric: this._upgradePlanMetric || '',
         };
-        const epoch = this._budgetConstraintsEpoch;
-        let failed = false;
-        try {
-            // storage.set resolves false (no IndexedDB, quota) rather than rejecting
-            if ((await writeScoped(BUDGET_CONSTRAINTS_KEY, payload, 'settings')) === false) {
-                console.error('[CombatSimUI] Failed to save the budget pins and exclusions: storage refused the write');
-                failed = true;
+        const epoch = this._budgetConstraintsEpoch || 0;
+        this._budgetSaveSeq = (this._budgetSaveSeq || 0) + 1;
+        const seq = this._budgetSaveSeq;
+        // Whether a write already issued failed. storage.set resolves false (no IndexedDB, quota) rather than rejecting
+        const failedWrite = async (pending, what) => {
+            try {
+                if ((await pending) === false) {
+                    console.error(`[CombatSimUI] Failed to save the budget ${what}: storage refused the write`);
+                    return true;
+                }
+                return false;
+            } catch (error) {
+                console.error(`[CombatSimUI] Failed to save the budget ${what}:`, error);
+                return true;
             }
-        } catch (error) {
-            console.error('[CombatSimUI] Failed to save the budget pins and exclusions:', error);
-            failed = true;
+        };
+        const writeA = failedWrite(writeScoped(BUDGET_CONSTRAINTS_KEY, payload, 'settings'), 'pins and exclusions');
+        let writeB = Promise.resolve(null);
+        if (this._budgetBasketsRead === 'ok') {
+            const record = this._basketsRecord();
+            this._budgetBasketsRaw = record;
+            this._budgetBasketsWritePending = false;
+            writeB = failedWrite(writeScoped(BUDGET_BASKETS_KEY, record, 'settings'), 'baskets');
+        } else if ((this._budgetBasketsRead || 'unread') === 'unread') {
+            // Written once the read lands (`_restoreBudgetConstraints`)
+            this._budgetBasketsWritePending = true;
         }
-        // Only the panel that is still showing these constraints hears about it
-        if (epoch !== this._budgetConstraintsEpoch) return;
-        if (failed !== Boolean(this._budgetConstraintsSaveFailed)) {
-            this._budgetConstraintsSaveFailed = failed;
-            if (this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
+        const [failedA, failedB] = await Promise.all([writeA, writeB]);
+        // Only the panel that is still showing these baskets, and only the latest save, says how it went
+        if (epoch !== (this._budgetConstraintsEpoch || 0) || seq !== this._budgetSaveSeq) return;
+        let changed = false;
+        if (failedA !== Boolean(this._budgetConstraintsSaveFailed)) {
+            this._budgetConstraintsSaveFailed = failedA;
+            changed = true;
         }
+        if (failedB !== null && failedB !== Boolean(this._budgetBasketsSaveFailed)) {
+            this._budgetBasketsSaveFailed = failedB;
+            changed = true;
+        }
+        if (changed && this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
     }
 
     /**
-     * Read this character's pins and exclusions back. Nothing happens if the player changed them, or the
-     * character changed, while the read was out.
+     * Why basket B, the names and the saved figures are not being saved, when they are not: the stored record could
+     * not be read (so it is never written over), or a newer Toolasha wrote it (so this build never writes it).
+     * @returns {string} HTML ('' when they are saved)
+     * @private
+     */
+    _budgetBasketsStorageNote() {
+        const style = 'color:#ff9800; font-size:10px; margin-top:2px;';
+        if (this._budgetBasketsRead === 'newer') {
+            return `<div data-budget-baskets-newer style="${style}">These baskets were saved by a newer Toolasha: this
+                version shows them but does not save basket B, the names or the saved figures, so nothing here
+                overwrites them.</div>`;
+        }
+        if (this._budgetBasketsRead === 'failed') {
+            return `<div data-budget-baskets-unread style="${style}">Your saved baskets could not be read, so basket B,
+                the names and the saved figures are not saved this time (basket A still is).</div>`;
+        }
+        return '';
+    }
+
+    /** Everything the baskets draw from, for telling whether a read changed anything. @private */
+    _budgetStateSignature() {
+        const a = this._budgetConstraints('A');
+        const b = this._budgetConstraints('B');
+        return JSON.stringify([
+            [...a.pins],
+            [...a.excludes],
+            [...b.pins],
+            [...b.excludes],
+            this._upgradeBudgetText || '',
+            this._upgradePlanMetric || null,
+            this._basketMeta(),
+        ]);
+    }
+
+    /**
+     * Read this character's baskets back: basket A and the amount and axis from the old key, the rest from the
+     * baskets key. A part the player changed while the read was out keeps the change; nothing happens if the
+     * character changed. A baskets record that could not be read is not taken for an absent one: basket B, the
+     * names and the saved figures are then kept in memory only, and the plan says so.
      * @private
      */
     async _restoreBudgetConstraints(reads = DIRECT_READS) {
         const epoch = this._budgetConstraintsEpoch || 0;
         const characterId = dataManager.getCurrentCharacterId?.();
+        const editsBefore = { ...(this._budgetEdits || {}) };
+        const untouched = (part) => ((this._budgetEdits || {})[part] || 0) === (editsBefore[part] || 0);
         try {
-            const saved = await reads.scoped(BUDGET_CONSTRAINTS_KEY, 'settings', null);
+            const [saved, baskets] = await Promise.all([
+                reads.scoped(BUDGET_CONSTRAINTS_KEY, 'settings', null),
+                Promise.resolve(reads.checked(BUDGET_BASKETS_KEY, 'settings')).catch(() => ({
+                    ok: false,
+                    value: null,
+                })),
+            ]);
             if (epoch !== (this._budgetConstraintsEpoch || 0)) return;
             if (characterId !== dataManager.getCurrentCharacterId?.()) return;
-            const pairs = (list) =>
-                Array.isArray(list)
-                    ? list.filter((p) => Array.isArray(p) && typeof p[0] === 'string' && p[0] !== '')
-                    : [];
-            const next = {
-                pins: new Map(pairs(saved?.pins).map(([id, label]) => [id, String(label ?? id)])),
-                excludes: new Map(pairs(saved?.excludes).map(([id, label]) => [id, String(label ?? id)])),
-            };
-            // One id is one thing: a stored pin and exclusion for the same id keeps the pin
-            for (const id of next.pins.keys()) next.excludes.delete(id);
-            // The amount and axis: a record from before they were saved keeps what the panel has
-            const budgetText = typeof saved?.budgetText === 'string' ? saved.budgetText : this._upgradeBudgetText || '';
-            const metric = UPGRADE_PLAN_METRICS.some((m) => m.key === saved?.metric)
-                ? saved.metric
-                : this._upgradePlanMetric;
-            const { pins, excludes } = this._budgetConstraints();
-            if (
-                budgetText === (this._upgradeBudgetText || '') &&
-                metric === this._upgradePlanMetric &&
-                pins.size === next.pins.size &&
-                excludes.size === next.excludes.size &&
-                [...next.pins].every(([id, label]) => pins.get(id) === label) &&
-                [...next.excludes].every(([id, label]) => excludes.get(id) === label)
-            ) {
-                return;
+            const before = this._budgetStateSignature();
+            const readBefore = this._budgetBasketsRead;
+            const meta = this._basketMeta();
+            if (untouched('A')) {
+                const pins = budgetPairsMap(saved?.pins);
+                const excludes = budgetPairsMap(saved?.excludes);
+                // One id is one thing: a stored pin and exclusion for the same id keeps the pin
+                for (const id of pins.keys()) excludes.delete(id);
+                this._upgradePins = pins;
+                this._upgradeExcludes = excludes;
             }
-            this._upgradePins = next.pins;
-            this._upgradeExcludes = next.excludes;
-            if (budgetText !== (this._upgradeBudgetText || '')) {
-                this._upgradeBudgetText = budgetText;
-                const typed = parseKMB(budgetText);
-                this._upgradeBudget = Number.isFinite(typed) ? typed : 0;
+            if (untouched('shared')) {
+                // The amount and axis: a record from before they were saved keeps what the panel has
+                const budgetText =
+                    typeof saved?.budgetText === 'string' ? saved.budgetText : this._upgradeBudgetText || '';
+                if (budgetText !== (this._upgradeBudgetText || '')) {
+                    this._upgradeBudgetText = budgetText;
+                    const typed = parseKMB(budgetText);
+                    this._upgradeBudget = Number.isFinite(typed) ? typed : 0;
+                }
+                if (UPGRADE_PLAN_METRICS.some((m) => m.key === saved?.metric)) this._upgradePlanMetric = saved.metric;
             }
-            this._upgradePlanMetric = metric;
-            if (this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
+            let writeNow = false;
+            if (baskets?.ok) {
+                const value = baskets.value;
+                const record = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+                // A later version's record is shown as far as it can be read, and never written over
+                const newer = Number(record?.v) > BUDGET_BASKETS_VERSION;
+                this._budgetBasketsRaw = record;
+                this._budgetBasketsRead = newer ? 'newer' : 'ok';
+                if (untouched('B')) {
+                    const pins = budgetPairsMap(record?.B?.pins);
+                    const excludes = budgetPairsMap(record?.B?.excludes);
+                    for (const id of pins.keys()) excludes.delete(id);
+                    this._basketB = { pins, excludes };
+                }
+                if (untouched('names')) {
+                    meta.names = { A: budgetNameOf(record?.names?.A), B: budgetNameOf(record?.names?.B) };
+                }
+                if (untouched('active')) meta.active = record?.active === 'B' ? 'B' : 'A';
+                for (const slot of BUDGET_SLOTS) {
+                    if (untouched(slot)) meta.saved[slot] = parseBudgetSnapshot(record?.saved?.[slot]);
+                }
+                writeNow = !newer && this._budgetBasketsWritePending;
+            } else if (this._budgetBasketsRead !== 'ok' && this._budgetBasketsRead !== 'newer') {
+                console.warn('[CombatSimUI] The budget baskets could not be read; basket B is not saved this time');
+                this._budgetBasketsRead = 'failed';
+                this._budgetBasketsWritePending = false;
+            }
+            // The first read also enables the basket tabs, which only a drawn Budget section shows
+            const budgetShown = this._upgradeBudget > 0 || Number.isFinite(parseKMB(this._upgradeBudgetText));
+            const changed =
+                this._budgetStateSignature() !== before || (budgetShown && this._budgetBasketsRead !== readBefore);
+            // A change the player made before the read landed is written now that the record has been seen
+            if (writeNow) this._saveBudgetConstraints();
+            if (this._upgradeResultsData && changed) {
+                this._renderUpgradeResults(this._upgradeResultsData);
+            }
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore the budget pins and exclusions:', error);
         }
+    }
+
+    /**
+     * Where an analysis came from, the same value before and after a reload: the id stamped on it before it was
+     * remembered, or, for a remembered record from before ids, the time it was saved. A fresh run is stamped now.
+     * @param {Object} results - The analysis
+     * @returns {string|null}
+     * @private
+     */
+    _analysisIdOf(results) {
+        if (!results || typeof results !== 'object') return null;
+        if (typeof results.analysisId === 'string' && results.analysisId) return results.analysisId;
+        if (results === this._rememberedResults && this._restoredUpgradeAt) return `saved:${this._restoredUpgradeAt}`;
+        results.analysisId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        return results.analysisId;
+    }
+
+    /**
+     * One price snapshot per analysis for every basket confirmed on it: the analysis' own while it is a live Map,
+     * otherwise one made now and kept on the analysis' context (a restored one lost its own), so A and B are priced
+     * alike. `confirmUpgradeBudgetPlan` is the only reader of `context.priceCache`; it is in memory only (a
+     * remembered analysis is written once, when its run ends, before any confirmation).
+     * @param {Object} context - The analysis context
+     * @returns {Map}
+     * @private
+     */
+    _confirmPriceCache(context) {
+        if (!(context.priceCache instanceof Map)) context.priceCache = new Map();
+        return context.priceCache;
+    }
+
+    /**
+     * Record what a basket was, so a later reload can tell whether it still is: when, on which analysis, for which
+     * amount and axis, the picks by id and name, the totals and, when a confirmation finished, the together figure.
+     * Called for a basket the player just edited or confirmed (`_basketSnapshotDue`), never on a plain redraw.
+     * @param {'A'|'B'} slot
+     * @param {Object} plan - The plan this render drew for the basket
+     * @param {Object} baseline - The analysis baseline
+     * @private
+     */
+    _snapshotBasket(slot, plan, baseline) {
+        const results = this._upgradeResultsData;
+        if (!plan || !results) return;
+        const finite = (value) => (Number.isFinite(value) ? value : null);
+        const state = this._budgetConfirmSlots()[slot];
+        const done = state?.status === 'done' && state.result ? state.result : null;
+        const basis = done?.baseline || baseline;
+        const unpricedProfit = plan.metric.key === 'profit' && done?.costUnpriced?.length;
+        const blocked = Boolean(plan.blocked);
+        this._basketMeta().saved[slot] = {
+            at: Date.now(),
+            analysis: this._analysisIdOf(results),
+            budgetText: this._upgradeBudgetText || '',
+            metric: plan.metric.key,
+            picks: blocked ? [] : plan.picks.map((pick) => [candidateKey(pick), pick.candidate?.description || '']),
+            totalCost: blocked ? null : finite(plan.totalCost),
+            summed: blocked ? null : finite(plan.gainTotal),
+            upkeep: blocked ? null : budgetUpkeepSum(plan, baseline),
+            together:
+                done && plan.metric.key !== 'score' && !unpricedProfit
+                    ? finite(plan.metric.gain({ metrics: done.metrics, economics: done.economics }, basis))
+                    : null,
+            togetherUpkeep: done ? finite(done.metrics?.costPerHour - basis?.costPerHour) : null,
+            blocked: blocked ? plan.blocked.map((entry) => entry.kind) : null,
+        };
+        this._touchBudget(slot);
+    }
+
+    /**
+     * How a basket's saved figures stand against the plan drawn now. A saved name or figure never makes an old
+     * result current: anything but a live confirmation is shown as "was".
+     * @param {'A'|'B'} slot
+     * @param {Object} plan - The plan this render drew for the basket
+     * @returns {{status: string, text: string, was: string}|null} Null when nothing was saved
+     * @private
+     */
+    _basketProvenance(slot, plan) {
+        const snap = this._basketMeta().saved[slot];
+        if (!snap || !plan) return null;
+        const when = new Date(snap.at).toLocaleDateString();
+        const metric = plan.metric;
+        const nowPicks = plan.blocked ? [] : plan.picks;
+        const nowNames = new Map(nowPicks.map((pick) => [candidateKey(pick), pick.candidate?.description || '']));
+        const savedNames = new Map(snap.picks);
+        const added = [...nowNames].filter(([id]) => !savedNames.has(id)).map(([, name]) => name);
+        const removed = [...savedNames].filter(([id]) => !nowNames.has(id)).map(([, name]) => name);
+        const analysisId = this._upgradeResultsData ? this._analysisIdOf(this._upgradeResultsData) : null;
+        let status = 'same';
+        let text = `saved ${when}`;
+        if (snap.analysis !== analysisId) {
+            status = 'older-analysis';
+            text = `saved ${when} on an older analysis`;
+        } else if (added.length || removed.length) {
+            status = 'picks-changed';
+            text = `saved ${when}: picks changed since (${[
+                ...added.map((name) => `+${name}`),
+                ...removed.map((name) => `−${name}`),
+            ].join(', ')})`;
+        } else if (snap.metric !== metric.key || snap.budgetText !== (this._upgradeBudgetText || '')) {
+            status = 'other-question';
+            const label = UPGRADE_PLAN_METRICS.find((m) => m.key === snap.metric)?.label || snap.metric || '?';
+            text = `saved ${when} for ${snap.budgetText || 'no'} budget on ${label}`;
+        }
+        const live = this._budgetConfirmSlots()[slot]?.status === 'done';
+        const savedMetric = UPGRADE_PLAN_METRICS.find((m) => m.key === snap.metric);
+        const was =
+            !live && snap.together !== null && savedMetric && savedMetric.key !== 'score'
+                ? `was ${savedMetric.format(snap.together)} together`
+                : '';
+        return { status, text, was };
     }
 
     /**
@@ -17362,14 +17788,16 @@ class CombatSimUI {
         plan,
         pins,
         excludes,
-        { known = null, free = null, orderGain = 0, freeOrderGain = 0, saveFailed = false } = {}
+        { known = null, free = null, orderGain = 0, freeOrderGain = 0, saveFailed = false, basketsNote = '' } = {}
     ) {
         if (!pins.size && !excludes.size) {
             // Removing the last one can fail to save too, and the stored ones would then come back on reload
-            return saveFailed
-                ? `<div data-budget-save-failed style="margin-top:6px; color:#ff9800; font-size:10px;">Removing your
+            return (
+                (saveFailed
+                    ? `<div data-budget-save-failed style="margin-top:6px; color:#ff9800; font-size:10px;">Removing your
                     pins and exclusions could not be saved; they may come back after a reload.</div>`
-                : '';
+                    : '') + basketsNote
+            );
         }
         const style =
             'background:' +
@@ -17404,7 +17832,7 @@ class CombatSimUI {
             ? `<div data-budget-save-failed style="color:#ff9800; font-size:10px;">These could not be saved; they
                 last until the page reloads.</div>`
             : '';
-        return `<div style="margin-top:6px; padding-top:4px; border-top:1px dashed #222;">${lines}${costLine}${failNote}
+        return `<div style="margin-top:6px; padding-top:4px; border-top:1px dashed #222;">${lines}${costLine}${failNote}${basketsNote}
             <button data-budget-clear-all style="${style} margin-left:0;">Clear all pins and exclusions</button></div>`;
     }
 
@@ -17451,6 +17879,245 @@ class CombatSimUI {
     }
 
     /**
+     * A basket's confirmation key: its plan's key and the slot, so basket A's result never stands for basket B's
+     * even when both baskets hold the same picks.
+     * @param {'A'|'B'} slot
+     * @param {Object} plan
+     * @returns {string}
+     * @private
+     */
+    _budgetSlotKey(slot, plan) {
+        return `${slot}|${this._budgetPlanKey(plan)}`;
+    }
+
+    /**
+     * Keep a basket's confirmation only while its plan is the one it confirmed: an edit to that basket, a new
+     * amount or axis, or a plan that is now blocked or empty drops it, and the other basket's is untouched.
+     * @param {'A'|'B'} slot
+     * @param {Object} plan - The basket's plan this render
+     * @private
+     */
+    _reconcileBudgetConfirm(slot, plan) {
+        const slots = this._budgetConfirmSlots();
+        if (!plan || plan.blocked || !plan.picks?.length) {
+            slots[slot] = null;
+            return;
+        }
+        const key = this._budgetSlotKey(slot, plan);
+        if (slots[slot]?.key !== key) slots[slot] = { key, status: 'idle', result: null, error: null };
+    }
+
+    /**
+     * The basket tabs: the open one drives the plan drawn in full. A tab names its basket, offers ✎ to rename it,
+     * and says when its saved figures no longer match what it is now. Disabled until this character's baskets
+     * have been read, so nothing typed into an empty-looking basket B can be written over the stored one.
+     * @param {{A: Object, B: Object}} plans - Each basket's plan this render
+     * @returns {string} HTML
+     * @private
+     */
+    _renderBudgetTabs(plans) {
+        const active = this._activeBasket();
+        const ready = (this._budgetBasketsRead || 'unread') !== 'unread';
+        const base =
+            'border:1px solid ' +
+            GAME_COLORS.border +
+            '; border-radius:3px; padding:1px 8px; font-size:11px; cursor:pointer; font-family:inherit;';
+        const tabs = BUDGET_SLOTS.map((slot) => {
+            const name = this._basketName(slot);
+            if (this._budgetRenaming === slot) {
+                return `<input data-budget-name-input="${slot}" type="text" maxlength="${BUDGET_NAME_MAX}"
+                    value="${escapeAttribute(name)}" style="width:130px; background:${GAME_COLORS.inputBackground};
+                    color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:3px; padding:1px 6px;
+                    font-size:11px; font-family:inherit;">`;
+            }
+            const prov = this._basketProvenance(slot, plans[slot]);
+            const stale = prov && prov.status !== 'same';
+            const isActive = slot === active;
+            const style = isActive
+                ? `${base} background:${GAME_COLORS.raised}; color:${ACCENT}; font-weight:700;`
+                : `${base} background:transparent; color:#aaa;`;
+            const title = ready ? (prov ? `${prov.text}${prov.was ? `; ${prov.was}, not current` : ''}` : '') : '';
+            return `<span style="display:inline-flex; align-items:center; gap:2px;">
+                <button data-budget-basket="${slot}"${ready ? '' : ' disabled'} style="${style}"
+                    title="${escapeAttribute(ready ? title || `Show basket ${slot}` : 'Reading your saved baskets…')}"
+                    >${slot}: ${escapeAttribute(name)}${
+                        stale
+                            ? ` <span data-budget-tab-stale style="color:#e8a87c; font-weight:400;">· changed since saved</span>`
+                            : ''
+                    }</button>
+                <button data-budget-rename="${slot}"${ready ? '' : ' disabled'} title="Rename basket ${slot}"
+                    style="${base} background:transparent; color:#8ab4f8; padding:1px 4px;">✎</button></span>`;
+        }).join('');
+        return `<div data-budget-tabs style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:4px;">${tabs}</div>`;
+    }
+
+    /**
+     * Both baskets side by side on the same analysis, prices and axis: one-time cost, what is left, the change in
+     * running cost, the summed estimate and the together figure (or why there is none), then A − B as honestly as
+     * the runs allow. A blocked basket shows its reasons instead of figures. Saved figures that no longer match are
+     * named and greyed as "was", never shown as current.
+     * @param {{A: Object, B: Object}} plans - Each basket's plan this render
+     * @param {Object} baseline - The analysis baseline
+     * @param {number} budget - The shared amount
+     * @returns {string} HTML
+     * @private
+     */
+    _renderBudgetCompare(plans, baseline, budget) {
+        const metric = plans.A.metric;
+        const money = (value) => formatKMB(Math.round(value));
+        const dim = GAME_COLORS.textDim;
+        const active = this._activeBasket();
+        const confirms = this._budgetConfirmSlots();
+        const td = (html, extra = '') =>
+            `<td style="padding:1px 6px; text-align:right; white-space:nowrap;${extra}">${html}</td>`;
+        const btnStyle =
+            'background:' +
+            GAME_COLORS.raised +
+            '; color:#8ab4f8; border:1px solid ' +
+            GAME_COLORS.border +
+            '; border-radius:3px; padding:0 5px; font-size:10px; cursor:pointer; font-family:inherit; margin-left:4px;';
+        const togetherOf = (state) => {
+            const result = state.result;
+            const basis = result.baseline || baseline;
+            if (metric.key === 'score') return null;
+            if (metric.key === 'profit' && result.costUnpriced?.length) return null;
+            const gain = metric.gain({ metrics: result.metrics, economics: result.economics }, basis);
+            return Number.isFinite(gain) ? gain : null;
+        };
+        const togetherCell = (slot, plan) => {
+            const state = confirms[slot];
+            const prov = this._basketProvenance(slot, plan);
+            const was = prov?.was
+                ? ` <span data-budget-was style="color:${dim};" title="${escapeAttribute(prov.text)}; not current">(${escapeAttribute(prov.was)})</span>`
+                : '';
+            if (!plan.picks.length) return `<span style="color:${dim};">—</span>${was}`;
+            if (state?.status === 'running') return `<span style="color:#888;">running…</span>`;
+            if (state?.status === 'error') {
+                return `<span style="color:#e8a87c;" title="${escapeAttribute(state.error || '')}">could not confirm</span>${was}`;
+            }
+            if (state?.status === 'done') {
+                const result = state.result;
+                const upkeep = Number(result.metrics?.costPerHour) - Number((result.baseline || baseline)?.costPerHour);
+                const upkeepNote =
+                    Number.isFinite(upkeep) && upkeep !== 0
+                        ? ` <span style="color:#9ab;">upkeep ${budgetUpkeepText(upkeep)}</span>`
+                        : '';
+                if (metric.key === 'score') {
+                    return `<span data-budget-together="${slot}" style="color:#888;">no confirmed score</span>${upkeepNote}`;
+                }
+                if (metric.key === 'profit' && result.costUnpriced?.length) {
+                    return `<span data-budget-together="${slot}" style="color:#ff9800;">unknown (unpriced cost)</span>${upkeepNote}`;
+                }
+                const gain = togetherOf(state);
+                return `<span data-budget-together="${slot}" style="color:${budgetGainColor(gain)}; font-weight:600;">${metric.format(gain)}</span>${upkeepNote}`;
+            }
+            const button =
+                slot === active
+                    ? ''
+                    : `<button data-budget-confirm-slot="${slot}" style="${btnStyle}" title="Simulate basket ${slot}'s
+                        picks worn at once, in one run on this analysis' seed and prices.">Confirm ${slot}</button>`;
+            return `<span style="color:${dim};">not confirmed</span>${button}${was}`;
+        };
+        const rowsHtml = BUDGET_SLOTS.map((slot) => {
+            const plan = plans[slot];
+            const label = `<td style="padding:1px 6px 1px 0; white-space:nowrap; color:${
+                slot === active ? ACCENT : '#e0e0e0'
+            };">${slot}: ${escapeAttribute(this._basketName(slot))}</td>`;
+            if (plan.blocked) {
+                // The same reasons the open basket's blocked plan gives; its pins are kept
+                const reasons = plan.blocked
+                    .map((entry) => `<span data-budget-blocked="${entry.kind}">${escapeAttribute(entry.reason)}</span>`)
+                    .join('; ');
+                return `<tr data-budget-compare-row="${slot}">${label}<td colspan="5" style="padding:1px 6px;
+                    color:#e8a87c;">blocked: ${reasons}</td></tr>`;
+            }
+            const upkeep = budgetUpkeepSum(plan, baseline);
+            return `<tr data-budget-compare-row="${slot}">${label}${td(money(plan.totalCost))}${td(
+                money(budget - plan.totalCost)
+            )}${td(upkeep ? budgetUpkeepText(upkeep) : '0', ' color:#9ab;')}${td(
+                plan.picks.length
+                    ? `<span style="color:${budgetGainColor(plan.gainTotal)};">${metric.format(plan.gainTotal)}</span>`
+                    : `<span style="color:${dim};">nothing to buy</span>`
+            )}${td(togetherCell(slot, plan))}</tr>`;
+        }).join('');
+
+        // A − B: measured only when both baskets were confirmed on this analysis with one price snapshot
+        const diffText = (() => {
+            const blocked = BUDGET_SLOTS.filter((slot) => plans[slot].blocked);
+            if (blocked.length) return `not compared: basket ${blocked.join(' and ')} is blocked.`;
+            // Score ranks rows within one analysis: a basket has no score of its own to subtract, measured or added up
+            if (metric.key === 'score') {
+                return `not compared on Score: a basket has no confirmed score, so no difference is shown on it.`;
+            }
+            const summed = plans.A.gainTotal - plans.B.gainTotal;
+            // Labelled as estimates: the picks' own gains added up, which synergy can make differ from a run
+            const summedText = `sum of estimates ${escapeAttribute(metric.format(summed))}`;
+            const a = confirms.A?.status === 'done' ? confirms.A : null;
+            const b = confirms.B?.status === 'done' ? confirms.B : null;
+            if (!a || !b) return `${summedText} (not measured: confirm both baskets to compare them together).`;
+            if (!a.priceCache || a.priceCache !== b.priceCache || a.analysis !== b.analysis) {
+                return `${summedText}. The two confirmations were not priced on one snapshot, so no measured
+                    difference is shown: confirm both again.`;
+            }
+            const gainA = togetherOf(a);
+            const gainB = togetherOf(b);
+            if (gainA === null || gainB === null) {
+                return `${summedText}. Measured difference unknown: a running cost has no price.`;
+            }
+            const diff = gainA - gainB;
+            const context = this._upgradeResultsData?.context || {};
+            const judged = compareBasketRuns(a.result, b.result, {
+                playerHrid: context.playerHrid,
+                gameData: context.gameData,
+                hours: context.hours,
+                priceCache: a.priceCache,
+                saleTaxRate: context.saleTaxRate ?? null,
+            });
+            const tested = Boolean(judged) && (judged.pairedBy?.[metric.key] || metric.key === 'deaths');
+            const verdict = !tested
+                ? 'one run each on the same seed — not tested for noise'
+                : !judged.significant?.[metric.key] || diff === 0
+                  ? 'within noise'
+                  : diff > 0
+                    ? 'A ahead'
+                    : 'B ahead';
+            return `together <span data-budget-diff style="color:${budgetGainColor(diff)}; font-weight:600;">${escapeAttribute(
+                metric.format(diff)
+            )}</span> <span data-budget-diff-verdict>(${verdict})</span>; ${summedText}.`;
+        })();
+
+        // A restored basket whose saved figures no longer describe it says so, by name
+        const stale = BUDGET_SLOTS.map((slot) => ({ slot, prov: this._basketProvenance(slot, plans[slot]) }))
+            .filter(({ prov }) => prov && (prov.status !== 'same' || prov.was))
+            .map(
+                ({ slot, prov }) =>
+                    `<div data-budget-provenance="${slot}" style="color:${dim}; font-size:10px;">[${slot}: ${escapeAttribute(
+                        this._basketName(slot)
+                    )}] ${escapeAttribute(prov.text)}${
+                        prov.was ? `; ${escapeAttribute(prov.was)}, greyed, not current` : ''
+                    }${prov.status !== 'same' ? '; old figures are not current' : ''}</div>`
+            )
+            .join('');
+
+        const head = ['', 'one-time', 'left', 'upkeep/hr', 'sum of estimates', 'together']
+            .map(
+                (text, i) =>
+                    `<th style="padding:1px 6px${i === 0 ? ' 1px 0' : ''}; text-align:${
+                        i === 0 ? 'left' : 'right'
+                    }; font-weight:400; color:${dim};">${text}</th>`
+            )
+            .join('');
+        return `<div data-budget-compare style="margin-top:6px; padding-top:4px; border-top:1px dashed #222; font-size:11px;
+            color:#aaa;">
+            <div style="color:${dim}; font-size:10px;" title="Both baskets are planned from the same analysis, the same
+                prices and the same amount. One-time cost and what is left count purchases only; upkeep is the change
+                in running costs per hour, already inside Profit/hr and never taken from the budget.">Compare (same
+                analysis, same prices, ${escapeAttribute(metric.label)})</div>
+            <div style="overflow-x:auto;"><table style="border-collapse:collapse;"><tr>${head}</tr>${rowsHtml}</table></div>
+            <div data-budget-compare-diff style="margin-top:2px;">A − B: ${diffText}</div>${stale}</div>`;
+    }
+
+    /**
      * The "confirm together" control beneath a budget plan: a button before
      * anything has run, a status line while it does, and the two figures side
      * by side once it has — or the reason there is no second figure at all.
@@ -17470,12 +18137,9 @@ class CombatSimUI {
      * @returns {string} HTML
      * @private
      */
-    _renderBudgetConfirm(plan, baseline) {
-        const key = this._budgetPlanKey(plan);
-        if (this._budgetConfirm?.key !== key) {
-            this._budgetConfirm = { key, status: 'idle', result: null, error: null };
-        }
-        const state = this._budgetConfirm;
+    _renderBudgetConfirm(plan, baseline, slot = this._activeBasket()) {
+        this._reconcileBudgetConfirm(slot, plan);
+        const state = this._budgetConfirmSlots()[slot] || { status: 'idle' };
         const btnStyle =
             'background:' +
             GAME_COLORS.raised +
@@ -17552,81 +18216,127 @@ class CombatSimUI {
                 </div>`
             );
         }
-        // idle
+        // idle: while the other basket's confirmation runs, this one waits for it
+        const otherRunning = BUDGET_SLOTS.some(
+            (other) => other !== slot && this._budgetConfirmSlots()[other]?.status === 'running'
+        );
+        if (otherRunning) {
+            return wrap(
+                `<div style="color:#888; font-size:11px;">The other basket's confirmation is running; confirm this one
+                    when it finishes.</div>`
+            );
+        }
         return wrap(
-            `<button id="mwi-csim-budget-confirm" style="${btnStyle}" title="Simulate every picked upgrade worn at
-                once, in a single run, to see whether they still add up the way the summed estimate says. Takes
-                minutes — nothing runs until this is clicked.">Confirm together</button>`
+            `<button id="mwi-csim-budget-confirm" data-budget-confirm-slot="${slot}" style="${btnStyle}" title="Simulate
+                every picked upgrade worn at once, in a single run, to see whether they still add up the way the summed
+                estimate says. Takes minutes — nothing runs until this is clicked.">Confirm together</button>`
         );
     }
 
     /**
-     * Wire the "Confirm together" button: run the basket, remember where it
-     * landed, and redraw so the figure (or the reason there is none) shows up
-     * beside the summed one.
+     * Wire the "Confirm together" buttons (the open basket's, and Confirm A / Confirm B in the comparison): run that
+     * basket, remember where it landed, and redraw so the figure (or the reason there is none) shows up beside the
+     * summed one.
      * @param {HTMLElement} container - Upgrade results container
      * @private
      */
     _wireBudgetConfirm(container) {
-        const btn = container.querySelector('#mwi-csim-budget-confirm');
-        if (!btn || !this._budgetConfirm) return;
-        const key = this._budgetConfirm.key;
-        btn.addEventListener('click', async () => {
-            // Confirming simulates the whole zone and stopping any run cancels every simulation, so the two
-            // never overlap: while another run owns the panel the button says so and waits
-            if (this._isBusy()) {
-                this._setStatus('Another run is going. Confirm when it finishes.');
-                return;
-            }
-            // Captured before the await: the confirmation belongs to this analysis, for this character
-            const ownerId = dataManager.getCurrentCharacterId();
-            const analysis = this._upgradeResultsData;
-            const context = analysis?.context;
-            const plan = this._lastBudgetPlan;
-            if (this._buildChangedSinceAnalysis(analysis)) {
-                this._budgetConfirm = { key, status: 'error', result: null, error: BUILD_CHANGED_TEXT };
-                this._renderUpgradeResults(this._upgradeResultsData);
-                return;
-            }
-            if (!context || !plan || this._budgetPlanKey(plan) !== key) {
-                this._budgetConfirm = {
-                    key,
-                    status: 'error',
-                    result: null,
-                    error: 'The plan has changed since — replan and try again.',
-                };
-                this._renderUpgradeResults(this._upgradeResultsData);
-                return;
-            }
-            this._budgetConfirm = { key, status: 'running', result: null, error: null };
-            this._renderUpgradeResults(this._upgradeResultsData);
-            let outcome;
-            try {
-                outcome = await confirmUpgradeBudgetPlan(plan.picks, context);
-            } catch (error) {
-                outcome = { ok: false, reason: error.message };
-            }
-            // The plan on screen may have moved on (a replan, a new analysis)
-            // while the run was in flight; a result for a question nobody is
-            // asking any more is not shown. A teardown or character switch clears all of it
-            if (
-                this._budgetConfirm?.key !== key ||
-                this._upgradeResultsData !== analysis ||
-                !this.panel ||
-                !this._stillSameCharacter(ownerId)
-            ) {
-                return;
-            }
-            this._budgetConfirm = outcome.ok
-                ? { key, status: 'done', result: outcome, error: null }
-                : { key, status: 'error', result: null, error: outcome.reason };
-            this._renderUpgradeResults(this._upgradeResultsData);
-        });
+        const buttons = new Set(container.querySelectorAll('#mwi-csim-budget-confirm, [data-budget-confirm-slot]'));
+        for (const btn of buttons) {
+            const slot =
+                btn.getAttribute('data-budget-confirm-slot') === 'B'
+                    ? 'B'
+                    : btn.getAttribute('data-budget-confirm-slot') === 'A'
+                      ? 'A'
+                      : this._activeBasket();
+            const state = this._budgetConfirmSlots()[slot];
+            if (!state) continue;
+            const key = state.key;
+            btn.addEventListener('click', () => this._runBudgetConfirm(slot, key));
+        }
     }
 
     /**
-     * Make the budget box work: parse what was typed and re-render on Plan, on
-     * Enter, or when the axis being shopped for changes.
+     * Confirm one basket together. One confirmation at a time, and never beside another run: stopping any run
+     * cancels every simulation. Both baskets on one analysis share its price snapshot (`_confirmPriceCache`), so
+     * their together figures stand on one basis and can be compared.
+     * @param {'A'|'B'} slot
+     * @param {string} key - The slot's confirmation key when the button was drawn
+     * @private
+     */
+    async _runBudgetConfirm(slot, key) {
+        // Confirming simulates the whole zone and stopping any run cancels every simulation, so the two
+        // never overlap: while another run owns the panel the button says so and waits
+        if (this._isBusy() || this._budgetConfirmRunning()) {
+            this._setStatus('Another run is going. Confirm when it finishes.');
+            return;
+        }
+        const slots = this._budgetConfirmSlots();
+        // Captured before the await: the confirmation belongs to this analysis, for this character
+        const ownerId = dataManager.getCurrentCharacterId();
+        const analysis = this._upgradeResultsData;
+        const context = analysis?.context;
+        const plan = this._lastBudgetPlans?.[slot] || null;
+        if (this._buildChangedSinceAnalysis(analysis)) {
+            slots[slot] = { key, status: 'error', result: null, error: BUILD_CHANGED_TEXT };
+            this._renderUpgradeResults(this._upgradeResultsData);
+            return;
+        }
+        if (!context || !plan || plan.blocked || this._budgetSlotKey(slot, plan) !== key) {
+            slots[slot] = {
+                key,
+                status: 'error',
+                result: null,
+                error: 'The plan has changed since — replan and try again.',
+            };
+            this._renderUpgradeResults(this._upgradeResultsData);
+            return;
+        }
+        const priceCache = this._confirmPriceCache(context);
+        slots[slot] = { key, status: 'running', result: null, error: null };
+        const token = {};
+        this._budgetConfirmInFlight = token;
+        this._renderUpgradeResults(this._upgradeResultsData);
+        let outcome;
+        try {
+            outcome = await confirmUpgradeBudgetPlan(plan.picks, context);
+        } catch (error) {
+            outcome = { ok: false, reason: error.message };
+        } finally {
+            if (this._budgetConfirmInFlight === token) this._budgetConfirmInFlight = null;
+        }
+        // The plan on screen may have moved on (an edit to this basket, a replan, a new analysis) while the run was
+        // in flight; a result for a question nobody is asking any more is not shown. A teardown or character switch
+        // clears all of it
+        const live = this._upgradeResultsData === analysis && this.panel && this._stillSameCharacter(ownerId);
+        if (this._budgetConfirmSlots()[slot]?.key !== key || !live) {
+            // The other basket's button was waiting on this one
+            if (live) this._renderUpgradeResults(this._upgradeResultsData);
+            return;
+        }
+        this._budgetConfirmSlots()[slot] = outcome?.ok
+            ? { key, status: 'done', result: outcome, error: null, priceCache, analysis }
+            : { key, status: 'error', result: null, error: outcome?.reason || 'The basket could not be simulated.' };
+        // A finished confirmation is what the basket's saved figures record
+        this._redrawBudget([slot]);
+    }
+
+    /**
+     * Redraw after the player changed the budget state, recording a saved snapshot for each basket named (drawn
+     * from the plan this redraw makes for it), then save.
+     * @param {Array<'A'|'B'>} [snapshotSlots] - Baskets whose snapshot this change rewrites
+     * @private
+     */
+    _redrawBudget(snapshotSlots = []) {
+        this._basketSnapshotDue = snapshotSlots.length ? new Set(snapshotSlots) : null;
+        if (this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
+        this._basketSnapshotDue = null;
+        this._saveBudgetConstraints();
+    }
+
+    /**
+     * Make the budget box work: parse what was typed and re-render on Plan, on Enter, or when the axis being
+     * shopped for changes; the basket tabs, renaming, Pin / Exclude and Clear all act on the open basket.
      * @param {HTMLElement} container - Upgrade results container
      * @private
      */
@@ -17638,14 +18348,14 @@ class CombatSimUI {
             const typed = parseKMB(this._upgradeBudgetText);
             this._upgradeBudget = Number.isFinite(typed) ? typed : 0;
             this._upgradePlanMetric = select?.value || UPGRADE_PLAN_METRICS[0].key;
-            // The amount and axis are saved with the pins, so a reload comes back to the same plan
-            this._budgetConstraintsEpoch = (this._budgetConstraintsEpoch || 0) + 1;
-            this._saveBudgetConstraints();
-            this._renderUpgradeResults(this._upgradeResultsData);
+            // The amount and axis are saved with basket A's pins, so a reload comes back to the same plan. Both
+            // baskets are planned on them, so both baskets' saved figures follow
+            this._touchBudget('shared');
+            this._redrawBudget(BUDGET_SLOTS);
         };
 
-        // Pin / exclude: a toggle on the candidate's id, then the plan redraws. The confirmation key covers them,
-        // so a confirmation measured under the old constraints is dropped by the redraw
+        // Pin / exclude: a toggle on the candidate's id in the open basket, then the plan redraws. The confirmation
+        // key covers them, so that basket's confirmation measured under the old constraints is dropped by the redraw
         container.querySelectorAll('[data-budget-act]').forEach((button) => {
             button.addEventListener('click', (event) => {
                 event.stopPropagation();
@@ -17653,7 +18363,8 @@ class CombatSimUI {
                 const act = button.getAttribute('data-budget-act');
                 const id = button.getAttribute('data-budget-id');
                 const label = button.getAttribute('data-budget-label') || id;
-                const { pins, excludes } = this._budgetConstraints();
+                const slot = this._activeBasket();
+                const { pins, excludes } = this._budgetConstraints(slot);
                 if (act === 'pin') {
                     excludes.delete(id);
                     pins.set(id, label);
@@ -17666,16 +18377,58 @@ class CombatSimUI {
                     excludes.delete(id);
                 }
                 // A read still out when the player chose must not undo the choice
-                this._budgetConstraintsEpoch = (this._budgetConstraintsEpoch || 0) + 1;
-                this._saveBudgetConstraints();
-                this._renderUpgradeResults(this._upgradeResultsData);
+                this._touchBudget(slot);
+                this._redrawBudget([slot]);
             });
         });
         container.querySelector('[data-budget-clear-all]')?.addEventListener('click', () => {
-            this._clearBudgetConstraints();
-            this._saveBudgetConstraints();
-            this._renderUpgradeResults(this._upgradeResultsData);
+            const slot = this._activeBasket();
+            this._clearActiveBasket();
+            this._redrawBudget([slot]);
         });
+        container.querySelectorAll('[data-budget-basket]').forEach((button) => {
+            button.addEventListener('click', () => {
+                const slot = button.getAttribute('data-budget-basket') === 'B' ? 'B' : 'A';
+                if ((this._budgetBasketsRead || 'unread') === 'unread' || slot === this._activeBasket()) return;
+                this._basketMeta().active = slot;
+                this._touchBudget('active');
+                this._redrawBudget();
+            });
+        });
+        container.querySelectorAll('[data-budget-rename]').forEach((button) => {
+            button.addEventListener('click', () => {
+                if ((this._budgetBasketsRead || 'unread') === 'unread') return;
+                this._budgetRenaming = button.getAttribute('data-budget-rename') === 'B' ? 'B' : 'A';
+                this._renderUpgradeResults(this._upgradeResultsData);
+                const field = this.panel?.querySelector(`[data-budget-name-input="${this._budgetRenaming}"]`);
+                field?.focus();
+                field?.select?.();
+            });
+        });
+        const nameInput = container.querySelector('[data-budget-name-input]');
+        if (nameInput) {
+            const slot = nameInput.getAttribute('data-budget-name-input') === 'B' ? 'B' : 'A';
+            let finished = false;
+            // A rename changes the label only: the basket's pins, exclusions, confirmation and saved figures stay
+            const finish = (keep) => {
+                if (finished || this._budgetRenaming !== slot) return;
+                finished = true;
+                this._budgetRenaming = null;
+                if (keep) {
+                    const name = budgetNameOf(nameInput.value);
+                    this._basketMeta().names[slot] = name === `Basket ${slot}` ? '' : name;
+                    this._touchBudget('names');
+                    this._redrawBudget();
+                } else {
+                    this._renderUpgradeResults(this._upgradeResultsData);
+                }
+            };
+            nameInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') finish(true);
+                else if (event.key === 'Escape') finish(false);
+            });
+            nameInput.addEventListener('blur', () => finish(true));
+        }
         container.querySelector('#mwi-csim-budget-plan')?.addEventListener('click', replan);
         select?.addEventListener('change', replan);
         input?.addEventListener('keydown', (event) => {
@@ -17806,7 +18559,7 @@ class CombatSimUI {
         this._restoredUpgradeAt = null;
         this._rememberedResults = null;
         this._restoredUpgradeMeta = null;
-        this._budgetConfirm = null;
+        this._budgetConfirms = { A: null, B: null };
         const container = this.panel?.querySelector('#mwi-csim-upgrade-results');
         if (container) container.innerHTML = '';
         this._refreshAnalysisNote();
@@ -17836,7 +18589,11 @@ class CombatSimUI {
             prev.data.verifyVerdicts = prev.verdicts;
             this._rescoreUpgrades(prev.data);
         }
-        if (prev.budgetConfirm && prev.budgetConfirm.status !== 'running') this._budgetConfirm = prev.budgetConfirm;
+        // Each basket's, slot by slot: a slot's confirmation is keyed to that slot's plan
+        for (const slot of BUDGET_SLOTS) {
+            const state = prev.budgetConfirms?.[slot];
+            if (state && state.status !== 'running') this._budgetConfirmSlots()[slot] = state;
+        }
         if (prev.allPlayers) {
             this._allPlayersRun = prev.allPlayers;
             this._renderUpgradeAllPlayers();
@@ -18985,7 +19742,7 @@ class CombatSimUI {
         if (!results.results.length) {
             // An empty analysis is the analysis on screen: the previous one must not come back under it
             if (results !== this._upgradeResultsData) {
-                this._budgetConfirm = null;
+                this._budgetConfirms = { A: null, B: null };
                 this._cardNotes = null;
             }
             this._upgradeResultsData = results;
@@ -19003,7 +19760,7 @@ class CombatSimUI {
         // when its picks and costs come out the same (another zone, baseline or seed is another experiment).
         // A redraw of the same analysis (a sort, an opened row, a replan) passes the same object and keeps it
         if (results !== this._upgradeResultsData) {
-            this._budgetConfirm = null;
+            this._budgetConfirms = { A: null, B: null };
             // A verify note belongs to the analysis it was made for
             this._cardNotes = null;
         }

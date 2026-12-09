@@ -55,6 +55,8 @@ export const COMBAT_SIM_KEYS = Object.freeze({
     swapAuraOnly: 'combatSimSwapAuraOnly',
     shrineCapToGuild: 'combatSimShrineCapToGuild',
     budgetConstraints: 'combatSimBudgetConstraints',
+    // Basket B, the basket names, the open tab and each basket's saved figures (basket A's pins stay above)
+    budgetBaskets: 'combatSimBudgetBaskets',
     houseNonCombatBundle: 'combatSimHouseNonCombatBundle',
     resimCloseCalls: 'combatSimResimCloseCalls',
     upgradeInputs: 'combatSimUpgradeInputs',
@@ -169,6 +171,7 @@ const COMBAT_LABELS = {
     swapAuraOnly: 'Combat Sim signature swaps only',
     shrineCapToGuild: 'Combat Sim shrine cap',
     budgetConstraints: 'Combat Sim budget pins and exclusions',
+    budgetBaskets: 'Combat Sim budget baskets',
     houseNonCombatBundle: 'Combat Sim all non-combat rooms +1',
     resimCloseCalls: 'Combat Sim re-sim close calls',
     upgradeInputs: 'Combat Sim upgrade level, steps and hours boxes',

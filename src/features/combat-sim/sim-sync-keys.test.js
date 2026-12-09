@@ -87,6 +87,7 @@ const KEYS = [
     ['settings', 'combatSimSwapAuraOnly'],
     ['settings', 'combatSimShrineCapToGuild'],
     ['settings', 'combatSimBudgetConstraints'],
+    ['settings', 'combatSimBudgetBaskets'],
     ['settings', 'combatSimHouseNonCombatBundle'],
     ['settings', 'combatSimResimCloseCalls'],
     ['settings', 'combatSimUpgradeInputs'],
