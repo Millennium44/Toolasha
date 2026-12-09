@@ -386,6 +386,47 @@ const FIXTURES = {
         a: { coinify: ['/items/holy_sword'], __events: { coinify: { '/items/holy_sword': { t: EARLIER, h: 1 } } } },
         b: { coinify: ['/items/cheese'], decompose: ['/items/milk'] },
     },
+    // Each side wins a different part by its `at` stamp: A renamed basket B later, B re-pinned basket B later
+    'Combat Sim budget baskets': {
+        store: 'settings',
+        key: `combatSimBudgetBaskets_${CHAR}`,
+        a: {
+            v: 1,
+            active: 'A',
+            names: { A: 'Cheap', B: 'Weapon first' },
+            B: {
+                pins: [['equipment|/equipment_types/neck|/items/necklace_of_wisdom|5|Necklace', 'Necklace']],
+                excludes: [],
+            },
+            saved: {
+                A: {
+                    at: EARLIER,
+                    analysis: 'an-1',
+                    budgetText: '50m',
+                    metric: 'profit',
+                    picks: [['equipment|/equipment_types/ring|/items/ring_of_rare_find|3|Ring', 'Ring']],
+                    totalCost: 42000000,
+                    summed: 85000,
+                    upkeep: 1200,
+                    together: 80000,
+                    togetherUpkeep: 1200,
+                    blocked: null,
+                },
+            },
+            at: { nameB: LATER, active: EARLIER, savedA: EARLIER, B: EARLIER },
+        },
+        b: {
+            v: 1,
+            active: 'B',
+            names: { A: 'Cheap', B: 'Basket B' },
+            B: {
+                pins: [['equipment|/equipment_types/main_hand|/items/rippling_trident|10|Trident', 'Trident']],
+                excludes: [['equipment|/equipment_types/ring|/items/ring_of_rare_find|3|Ring', 'Ring']],
+            },
+            saved: {},
+            at: { nameB: EARLIER, active: LATER, B: LATER },
+        },
+    },
     'Combat Sim party finder roster': {
         store: 'settings',
         key: `combatSimPartyRoster_${CHAR}`,
