@@ -1260,11 +1260,12 @@ describe('Compare zones (#547)', () => {
         mocks.verifyImpl = null;
     });
 
-    test('with auto-verify on, each zone measured has its close calls verified, and a reused zone is not', async () => {
+    test('auto-verify checks each zone measured, and a reused zone measured with it off (#1299 review)', async () => {
         const { default: config } = await import('../../core/config.js');
         const real = config.getSettingValue.bind(config);
+        let auto = false;
         vi.spyOn(config, 'getSettingValue').mockImplementation((key, fallback) =>
-            key === 'combatSim_autoVerifyCloseCalls' ? true : real(key, fallback)
+            key === 'combatSim_autoVerifyCloseCalls' ? auto : real(key, fallback)
         );
         mocks.upgradeResultFor = (params) => {
             zonesRun.push(`${params.zoneHrid}|${params.difficultyTier}`);
@@ -1280,12 +1281,37 @@ describe('Compare zones (#547)', () => {
             };
         };
         const before = mocks.verifyCalls.length;
+        // Measured with the setting off: no look yet
         await press();
         await settle();
-        expect(mocks.verifyCalls.length - before).toBe(2);
+        expect(mocks.verifyCalls.length - before).toBe(0);
+        // Turned on and analyzed again: both zones are reused, and both still get their look
+        auto = true;
         await press();
         await settle();
+        // Both reused (no third run), and the verify status then replaces the reuse line
+        expect(zonesRun).toEqual(['/zones/a|0', '/zones/b|0']);
         expect(mocks.verifyCalls.length - before).toBe(2);
+    });
+
+    test('a shrine cost with tokens left out is marked as a floor in the weighted table (#1299 review)', async () => {
+        mocks.upgradeResultFor = (params) => {
+            zonesRun.push(`${params.zoneHrid}|${params.difficultyTier}`);
+            const out = perZone(params);
+            out.results = [
+                {
+                    ...row('Shrine', { cost: 10_000_000, profitGain: 300 }),
+                    costDetail: { partialCost: 'guild tokens not priced', partialCostKind: 'floor' },
+                },
+            ];
+            return out;
+        };
+        await press();
+        const tr = combined().querySelector('[data-zones-row]');
+        const marked = [...tr.querySelectorAll('[data-cost-partial]')].map((el) => el.textContent);
+        expect(marked).toContain('≥ 10.0M');
+        expect(tr.querySelector('[data-zones-goldper] [data-cost-partial]')).not.toBeNull();
+        expect(tr.querySelector('[data-zones-repay] [data-cost-partial]')).not.toBeNull();
     });
 
     test('Copy for chat names only the open zone’s upgrades, with that zone', async () => {

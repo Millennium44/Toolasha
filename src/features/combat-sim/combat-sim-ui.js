@@ -14837,7 +14837,8 @@ class CombatSimUI {
 
         // Close calls get a second look on fresh seeds when the player asked for it, zone by zone as an All players
         // run does player by player; each verdict redraws the weighted table. Never after Stop, a failure, a roster
-        // swap or a character switch, and never for a zone reused from an earlier run (it had its look then)
+        // swap or a character switch. A zone reused from an earlier run goes through it too: that run may have had
+        // the setting off or been cut short before its look, and rows it already verified are skipped by verdict
         if (
             !superseded &&
             !swapped &&
@@ -14848,7 +14849,7 @@ class CombatSimUI {
         ) {
             const run = this._allPlayersRun;
             const first = run?.active;
-            for (const entry of entries.filter((e) => e.state === 'done' && !e.reused)) {
+            for (const entry of entries.filter((e) => e.state === 'done')) {
                 if (this._allPlayersRun !== run || !current()) return;
                 run.active = entry.key;
                 this._renderUpgradeAllPlayers();

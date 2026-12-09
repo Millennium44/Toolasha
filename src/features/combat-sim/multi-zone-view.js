@@ -8,6 +8,7 @@
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { ZONE_OBJECTIVES } from './multi-zone-upgrades.js';
+import { partialCostMarkHtml } from './cost-basis-text.js';
 
 /**
  * @param {*} value
@@ -52,6 +53,16 @@ const STATUS_TEXT = {
     worse: 'worse overall',
     'unknown-cost': 'no purchase price to rank on',
 };
+
+/**
+ * A cost-derived figure marked when the cost is a floor or a guess; a dash or an unknown is no figure and stays bare.
+ * @param {Object} row - A combined row
+ * @param {string} text
+ * @returns {string}
+ */
+function markCost(row, text) {
+    return text === '—' || text === '?' || text === '∞' ? text : partialCostMarkHtml(row, text);
+}
 
 /**
  * The # cell: the rank, or for a row left out of the ranking a dash whose hover says why (a scroll or community
@@ -171,13 +182,17 @@ export function zonesCombinedHtml(run, combined, objective) {
                     ? `<div style="font-size:10px; color:${noteColor};">${esc(notes.join(' · '))}</div>`
                     : '') +
                 `</td>` +
-                `<td style="${cell}">${r.cost == null ? '?' : formatKMB(r.cost)}</td>` +
+                // A cost with part of it left out or guessed says so, and so does every figure built on it
+                `<td style="${cell}">${r.cost == null ? '?' : partialCostMarkHtml(r, formatKMB(r.cost))}</td>` +
                 zoneCells +
                 `<td data-zones-weighted style="${cell} font-weight:700; color:${gainColor};">` +
                 `${w ? signed(w.gain) + '/h' : '—'}</td>` +
                 `<td style="${cell} color:${gainColor};">${w ? `${w.pct >= 0 ? '+' : ''}${w.pct.toFixed(2)}%` : '—'}</td>` +
-                (profit ? `<td style="${cell}">${w ? hoursText(w.repayHours) : '—'}</td>` : '') +
-                `<td style="${cell}">${w && Number.isFinite(w.goldPer) ? formatKMB(w.goldPer) : '—'}</td>` +
+                (profit
+                    ? `<td data-zones-repay style="${cell}">${w ? markCost(r, hoursText(w.repayHours)) : '—'}</td>`
+                    : '') +
+                `<td data-zones-goldper style="${cell}">` +
+                `${w && Number.isFinite(w.goldPer) ? partialCostMarkHtml(r, formatKMB(w.goldPer)) : '—'}</td>` +
                 `</tr>`
             );
         })

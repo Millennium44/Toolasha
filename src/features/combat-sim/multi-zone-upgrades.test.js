@@ -54,6 +54,24 @@ describe('normalizeZoneWeights', () => {
 });
 
 describe('combineZoneUpgrades', () => {
+    it('carries a partial or guessed price from any zone, a floor over a guess (#1299 review)', () => {
+        const guessed = { partialCost: 'guild tokens valued at an assumed exchange rate', partialCostKind: 'assumed' };
+        const floor = { partialCost: 'guild tokens not priced', partialCostKind: 'floor' };
+        const out = combineZoneUpgrades(
+            [
+                zone('Swamp', 50, [row('Shrine', { gain: 100, noise: 0, extra: { costDetail: guessed } })]),
+                zone('Cave', 50, [row('Shrine', { gain: 100, noise: 0, extra: floor })]),
+            ],
+            'profit'
+        );
+        expect(out.rows[0]).toMatchObject({ partialCost: 'guild tokens not priced', partialCostKind: 'floor' });
+        const whole = combineZoneUpgrades(
+            [zone('Swamp', 50, [row('Sword', { gain: 100, noise: 0 })]), zone('Cave', 50, [row('Sword', { gain: 1 })])],
+            'profit'
+        );
+        expect(whole.rows[0].partialCost).toBeUndefined();
+    });
+
     it('75/25 with +100 and -200 per hour is +25 per hour, and the -200 stays visible', () => {
         const out = combineZoneUpgrades(
             [

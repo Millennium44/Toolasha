@@ -29,6 +29,7 @@
 
 import { candidateKey, SIGNIFICANCE_Z, GOLD_PER_STEP_PCT } from './upgrade-advisor.js';
 import { isUnrankedSwap } from './upgrade-fold.js';
+import { partialCostOf } from './cost-basis-text.js';
 import { profitScale } from './trigger-tuning.js';
 
 /** At most this many zones in one comparison. */
@@ -229,12 +230,17 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
         const measuredZones = zones.filter((z) => z.present);
         const { cost, differs } = onceCost(measuredZones.map((z) => z.cost));
         const regressions = scenarios.filter((s, i) => zones[i].regression).map((s) => s.label);
+        // A price with part of it left out (a floor) or guessed in any zone qualifies the one cost counted: a floor
+        // wins, since a figure known to be low is the stronger warning
+        const partials = entry.perZone.map((r) => partialCostOf(r)).filter(Boolean);
+        const partial = partials.find((p) => p.kind === 'floor') || partials[0] || null;
         const out = {
             key: entry.key,
             candidate: entry.candidate,
             description: entry.candidate?.description || '',
             cost,
             costDiffers: differs,
+            ...(partial ? { partialCost: partial.reason, partialCostKind: partial.kind } : {}),
             zones,
             regressions,
             missing,
