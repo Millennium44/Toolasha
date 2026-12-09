@@ -2098,4 +2098,31 @@ describe('Shykai import and export: slotted talismans and hand-edited pastes', (
         ).players[0];
         expect([dto.food.length, dto.drinks.length, dto.abilities.length]).toEqual([3, 3, 5]);
     });
+
+    test('clamped values and cut lists come back as one note per player; a clean paste has none', () => {
+        const slots = (n, key) => Array.from({ length: n }, (_, i) => ({ [key]: `/x/${i}` }));
+        const result = parseShykaiImport(
+            paste(
+                { meleeLevel: 99999, name: 'Milkman' },
+                {
+                    food: { '/action_types/combat': slots(5, 'itemHrid') },
+                    abilities: slots(7, 'abilityHrid'),
+                    houseRooms: { '/house_rooms/dojo': 500 },
+                }
+            )
+        );
+        expect(result.notes).toHaveLength(1);
+        expect(result.notes[0].slot).toBe(1);
+        expect(result.notes[0].text).toContain('combat levels');
+        expect(result.notes[0].text).toContain('house room levels');
+        expect(result.notes[0].text).toContain('2 food');
+        expect(result.notes[0].text).toContain('2 abilities');
+
+        expect(parseShykaiImport(paste({ meleeLevel: 90 }, {})).notes).toEqual([]);
+        // An empty trailing slot loses nothing, so says nothing
+        const padded = parseShykaiImport(
+            paste({ meleeLevel: 90 }, { food: { '/action_types/combat': [{ itemHrid: '/x/0' }, null, null, null] } })
+        );
+        expect(padded.notes).toEqual([]);
+    });
 });

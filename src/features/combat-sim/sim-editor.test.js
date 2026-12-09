@@ -775,6 +775,18 @@ describe('equipment an import could not place', () => {
         expect(el.textContent).toContain('Not equipped from the import');
     });
 
+    test('what an import clamped or cut is said in the editor, and goes with a reset', () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        editor.importPlayers([emptyDTO('x')], ['Stranger A'], [], [{ slot: 1, text: 'Stranger A: 2 food cut' }]);
+
+        expect(el.textContent).toContain('Adjusted on import');
+        expect(el.textContent).toContain('2 food cut');
+
+        editor.resetToSelf();
+        expect(el.textContent).not.toContain('Adjusted on import');
+    });
+
     test('says nothing when every piece resolved', () => {
         const { el } = editorWithStrangers();
         expect(el.textContent).not.toContain('Not equipped from the import');

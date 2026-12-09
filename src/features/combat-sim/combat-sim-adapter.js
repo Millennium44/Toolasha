@@ -607,8 +607,10 @@ export function guildBuffsFromExportLevels(shortKeyLevels, buffHridLevels) {
  * Each slot is a stringified player object with player/food/drinks/abilities/triggerMap/houseRooms.
  * @param {string} jsonString - The pasted export string
  * @returns {{ players: Array<Object>, names: Array<string>,
- *   skipped: Array<{slot: number, itemHrid: string, itemName: string, itemLocationHrid: string|null}> }|null}
- *   Parsed DTOs plus any equipment that could not be placed, or null on error
+ *   skipped: Array<{slot: number, itemHrid: string, itemName: string, itemLocationHrid: string|null}>,
+ *   notes: Array<{slot: number, text: string}> }|null}
+ *   Parsed DTOs, any equipment that could not be placed, and a note per player for values clamped or lists cut,
+ *   or null on error
  */
 export function parseShykaiImport(jsonString) {
     // A pasted or hand-edited build can hold a null where a record belongs; that refuses the paste (the caller's
@@ -758,6 +760,9 @@ function decodeShykaiImport(jsonString) {
     // Equipment the export named but the item sheet cannot place. Reported so the
     // editor can say so on screen rather than leaving a hole only the console knows about.
     const skipped = [];
+    // What the import changed to fit the game's limits, one line per player, shown on the import result so a
+    // clamped level or a cut list is not silent. Each carries the pasted slot, like `skipped`.
+    const notes = [];
 
     for (const { slot, data: slotData } of slotEntries) {
         const p = slotData.player;
@@ -814,19 +819,31 @@ function decodeShykaiImport(jsonString) {
             continue;
         }
 
+        // Values pulled to the game's ceiling (or floor) and entries cut off a list, for this player's note
+        const clamped = new Set();
+        const cut = [];
+        const cap = (value, min, max, label) => {
+            const n = Number(value);
+            if (Number.isFinite(n) && (n > max || n < 0)) clamped.add(label);
+            return clampWhole(value, min, max);
+        };
+        const countCutEntries = (list, keep, key) =>
+            Array.isArray(list) ? list.slice(keep).filter((entry) => entry?.[key]).length : 0;
+        const slotName = importedName(slotData.name || p.name, slot);
+
         const dto = {
-            staminaLevel: clampWhole(p.staminaLevel, 1, levelCap),
-            intelligenceLevel: clampWhole(p.intelligenceLevel, 1, levelCap),
+            staminaLevel: cap(p.staminaLevel, 1, levelCap, 'combat levels'),
+            intelligenceLevel: cap(p.intelligenceLevel, 1, levelCap, 'combat levels'),
             // The simulation needs a number, so an absent level reads as 1; this says it was never known, so the
             // ability bar locks nothing on its account (see `abilitySlotUnlocks`)
             // `intelligenceUnknown` is the export's own marker for a level it could only write as 1 (see
             // `buildShykaiExportPlayer`), so a round trip keeps it unknown
             ...(Number(p.intelligenceLevel) > 0 && p.intelligenceUnknown !== true ? {} : { intelligenceUnknown: true }),
-            attackLevel: clampWhole(p.attackLevel, 1, levelCap),
-            meleeLevel: clampWhole(p.meleeLevel, 1, levelCap),
-            defenseLevel: clampWhole(p.defenseLevel, 1, levelCap),
-            rangedLevel: clampWhole(p.rangedLevel, 1, levelCap),
-            magicLevel: clampWhole(p.magicLevel, 1, levelCap),
+            attackLevel: cap(p.attackLevel, 1, levelCap, 'combat levels'),
+            meleeLevel: cap(p.meleeLevel, 1, levelCap, 'combat levels'),
+            defenseLevel: cap(p.defenseLevel, 1, levelCap, 'combat levels'),
+            rangedLevel: cap(p.rangedLevel, 1, levelCap, 'combat levels'),
+            magicLevel: cap(p.magicLevel, 1, levelCap, 'combat levels'),
             // Which of those 1s stand in for a level never known, so a level requirement is not held against them
             // (see `meetsLevelRequirements` in upgrade-advisor.js)
             ...unknownCombatLevels(p),
@@ -855,7 +872,7 @@ function decodeShykaiImport(jsonString) {
                 if (eqType) {
                     dto.equipment[eqType] = {
                         hrid: eq.itemHrid,
-                        enhancementLevel: clampWhole(eq.enhancementLevel, 0, enhancementCap),
+                        enhancementLevel: cap(eq.enhancementLevel, 0, enhancementCap, 'enhancement levels'),
                     };
                 } else {
                     // Reported back to the caller as well as logged: a skipped piece is
@@ -891,6 +908,8 @@ function decodeShykaiImport(jsonString) {
         // Food: three slots, as the game has; a longer pasted list is cut rather than loaded past them
         const pastedFood = slotData.food?.['/action_types/combat'];
         const foodSlots = Array.isArray(pastedFood) ? pastedFood.slice(0, 3) : [];
+        const foodCut = countCutEntries(pastedFood, 3, 'itemHrid');
+        if (foodCut) cut.push(`${foodCut} food`);
         for (const slot of foodSlots) {
             if (slot?.itemHrid) {
                 dto.food.push({ hrid: slot.itemHrid, triggers: buildTriggers(slot.itemHrid) });
@@ -902,6 +921,8 @@ function decodeShykaiImport(jsonString) {
         // Drinks
         const pastedDrinks = slotData.drinks?.['/action_types/combat'];
         const drinkSlots = Array.isArray(pastedDrinks) ? pastedDrinks.slice(0, 3) : [];
+        const drinksCut = countCutEntries(pastedDrinks, 3, 'itemHrid');
+        if (drinksCut) cut.push(`${drinksCut} drink${drinksCut === 1 ? '' : 's'}`);
         for (const slot of drinkSlots) {
             if (slot?.itemHrid) {
                 dto.drinks.push({ hrid: slot.itemHrid, triggers: buildTriggers(slot.itemHrid) });
@@ -912,11 +933,13 @@ function decodeShykaiImport(jsonString) {
 
         // Abilities
         const abilitySlots = Array.isArray(slotData.abilities) ? slotData.abilities.slice(0, 5) : [];
+        const abilitiesCut = countCutEntries(slotData.abilities, 5, 'abilityHrid');
+        if (abilitiesCut) cut.push(`${abilitiesCut} abilit${abilitiesCut === 1 ? 'y' : 'ies'}`);
         for (const slot of abilitySlots) {
             if (slot?.abilityHrid) {
                 dto.abilities.push({
                     hrid: slot.abilityHrid,
-                    level: clampWhole(slot.level, 1, levelCap),
+                    level: cap(slot.level, 1, levelCap, 'ability levels'),
                     triggers: buildTriggers(slot.abilityHrid),
                 });
             } else {
@@ -927,7 +950,7 @@ function decodeShykaiImport(jsonString) {
         // House rooms
         if (slotData.houseRooms && typeof slotData.houseRooms === 'object') {
             for (const [roomHrid, level] of Object.entries(slotData.houseRooms)) {
-                dto.houseRooms[roomHrid] = clampWhole(level, 0, houseCap);
+                dto.houseRooms[roomHrid] = cap(level, 0, houseCap, 'house room levels');
             }
         }
 
@@ -1021,12 +1044,17 @@ function decodeShykaiImport(jsonString) {
         }
 
         players.push(dto);
-        names.push(importedName(slotData.name || p.name, slot));
+        names.push(slotName);
+
+        const parts = [];
+        if (clamped.size) parts.push(`${[...clamped].join(', ')} brought inside the game's limits`);
+        if (cut.length) parts.push(`${cut.join(', ')} cut to fit the slots`);
+        if (parts.length) notes.push({ slot, text: `${slotName}: ${parts.join('; ')}` });
     }
 
     if (!players.length) return null;
 
-    return { players, names, skipped };
+    return { players, names, skipped, notes };
 }
 
 /**
