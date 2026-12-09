@@ -117,6 +117,9 @@ function expectNewestKept(folded, sides) {
 beforeEach(() => {
     mockStorage.reset();
     _resetReservations();
+    // The fixtures are stamped from T0, and the fold drops claims past the seven-day TTL by the clock: pin it
+    // an hour after T0, past every fixture stamp, or the suite fails a week after T0
+    vi.setSystemTime(T0 + 60 * 60 * 1000);
 });
 
 afterEach(() => {
