@@ -4596,8 +4596,8 @@ class LabyrinthClearRate {
         const mode = findLabyrinthPanel()?.state?.supplyMode;
         if (mode === 'shroud') {
             // Only the route's own next room is picked with an armed shroud (the route names it while a supply is
-            // armed). A shroud armed with the Shroud button for another room is that button's to finish: Next
-            // says to use or cancel it rather than spend it on a room the route does not take next.
+            // armed). A shroud armed with the game's own Use button for another room is the player's to finish:
+            // Next says to use or cancel it rather than spend it on a room the route does not take next.
             const r = stepper.describe('route');
             if (Number.isInteger(r.idx)) {
                 const only = { onlyIdx: r.idx };
