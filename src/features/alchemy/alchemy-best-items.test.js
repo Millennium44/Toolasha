@@ -3218,43 +3218,82 @@ describe('the Retransmute/hr sort', () => {
         expect(bestItems.effectiveSortMode()).toBe('profit');
     });
 
-    test('a market update re-ranks the open table, so the plain figures under it are not stale', () => {
-        fixture();
-        sortButton().click();
-        const reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => Promise.resolve());
+    describe('a market update', () => {
+        let reload;
+        beforeEach(() => {
+            vi.useFakeTimers();
+            fixture();
+            reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => Promise.resolve());
+        });
+        afterEach(() => {
+            reload.mockRestore();
+            vi.useRealTimers();
+        });
+        const wide = () => bestItems._onMarketUpdate();
+        const moved = (...keys) => bestItems._onMarketUpdate({ full: false, keys: new Set(keys) });
 
-        // The market listener the module registered, called as the market API calls it
-        bestItems._onMarketUpdate();
+        test('re-ranks the open table in the Retransmute sort once the burst settles', () => {
+            sortButton().click();
+            wide();
+            expect(reload).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledWith('transmute');
+        });
 
-        expect(reload).toHaveBeenCalledWith('transmute');
-        reload.mockRestore();
-    });
+        test('re-ranks an open table in a plain sort too, so its rows are not priced on old figures', () => {
+            moved('/items/invincible:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledWith('transmute');
+        });
 
-    test('a market update re-ranks an open table in a plain sort too, so its rows are not priced on old figures', () => {
-        fixture();
-        const reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => Promise.resolve());
-        const drop = vi.spyOn(bestItems, 'invalidateCache');
+        test('a burst of updates is one re-rank', () => {
+            moved('/items/invincible:0');
+            vi.advanceTimersByTime(600);
+            moved('/items/dud:0');
+            vi.advanceTimersByTime(600);
+            expect(reload).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(400);
+            expect(reload).toHaveBeenCalledTimes(1);
+        });
 
-        bestItems._onMarketUpdate();
+        test('an item no shown row prices does not re-rank a plain table', () => {
+            moved('/items/something_else:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+        });
 
-        expect(drop).toHaveBeenCalled();
-        expect(reload).toHaveBeenCalledWith('transmute');
-        reload.mockRestore();
-        drop.mockRestore();
-    });
+        test('a change without a key list is wide and re-ranks', () => {
+            bestItems._onMarketUpdate({ full: true });
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(1);
+        });
 
-    test('a market update does no work while the modal is closed', () => {
-        fixture();
-        bestItems.modal.style.display = 'none';
-        const reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => Promise.resolve());
-        const render = vi.spyOn(bestItems, 'renderTable');
+        test('does no work while the modal is closed, and closing cancels a pending re-rank', () => {
+            wide();
+            bestItems.closeModal();
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
 
-        bestItems._onMarketUpdate();
+            const render = vi.spyOn(bestItems, 'renderTable');
+            wide();
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+            expect(render).not.toHaveBeenCalled();
+            render.mockRestore();
+        });
 
-        expect(reload).not.toHaveBeenCalled();
-        expect(render).not.toHaveBeenCalled();
-        reload.mockRestore();
-        render.mockRestore();
+        test('a redraw keeps the open breakdown row open, and a second click still closes it', () => {
+            bestItems.modal.querySelector('tbody tr').click();
+            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(1);
+
+            bestItems.renderTable();
+            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(1);
+
+            bestItems.modal.querySelector('tbody tr').click();
+            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(0);
+            bestItems.renderTable();
+            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(0);
+        });
     });
 
     test('changing the gold rate or the setting redraws the open table through the setting listeners', () => {

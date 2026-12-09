@@ -159,6 +159,9 @@ const CHECK_PROGRESS_INTERVAL_MS = 250;
 const OWN_STOCK_SLICE_MS = 10;
 
 /** The sort modes that rank by a whole decompose chain */
+/** How long market updates are held before the open table re-ranks, so a burst is one re-rank */
+const REPRICE_DEBOUNCE_MS = 1000;
+
 const CHAIN_MODES = new Set(['decomposeChainPerHour', 'chainOwnStock']);
 
 /**
@@ -280,6 +283,10 @@ class AlchemyBestItems {
         this.returnObserverStop = null;
         this.returnToken = 0;
         this.timers = createTimerRegistry();
+        /** The trailing timer that coalesces a burst of market updates into one re-rank */
+        this.repriceTimer = null;
+        /** `type:itemHrid` of the row whose breakdown is open, so a redraw puts it back */
+        this.openBreakdownKey = null;
         this.itemsSpriteUrl = null;
         this.profitableOnly = false;
         this.searchQuery = '';
@@ -293,7 +300,7 @@ class AlchemyBestItems {
         // A market refresh or order-book patch moves the asks and bids the chains were priced on
         // A burst that only re-confirmed prices already held moves no chain
         this._onMarketUpdate = (change) => {
-            if (pricesMoved(change)) this.handleMarketUpdate();
+            if (pricesMoved(change)) this.handleMarketUpdate(change);
         };
         // True while a header dropdown writes the pricing settings — see choosePricingSide
         this._applyingPricingChoice = false;
@@ -311,26 +318,73 @@ class AlchemyBestItems {
     }
 
     /**
-     * Prices moved: drop the memoised chains so an open chain table is re-priced
-     * from one snapshot rather than mixing old and new figures.
+     * Prices moved. The memoised chains drop at once and an open panel re-prices at once; the ranking table re-ranks once the burst has
+     * settled, and only when the update touched an item the rankings price.
+     * @param {Object} [change] - The market notification's change descriptor, when it carries one
      */
-    handleMarketUpdate() {
+    handleMarketUpdate(change) {
         try {
+            // Drop the memoised chains at once so no reader mixes old and new figures
             this.clearChainCaches();
             const open = this.modal && this.modal.style.display !== 'none';
-            if (open && this.panel) {
+            if (!open) return;
+            if (this.panel) {
                 this.refreshPanel();
                 return;
             }
-            if (open) {
-                // Every row's profit/hr was priced when the ranking was built, and the chain and retransmute
-                // figures build on it: rank again in every sort, not only the two that read the chain
-                this.invalidateCache();
-                this.loadRankings(this.currentType);
-            }
+            if (!this.marketChangeReachesRankings(change)) return;
+            // A burst of updates is one re-rank: each would restart a volume sweep and collapse the breakdown
+            if (this.repriceTimer !== null) this.timers.cancelTimeout(this.repriceTimer);
+            this.repriceTimer = this.timers.scheduleTimeout(() => {
+                this.repriceTimer = null;
+                this.repriceOpenRankings();
+            }, REPRICE_DEBOUNCE_MS);
         } catch (error) {
             console.error('[AlchemyBestItems] Re-pricing after a market update failed:', error);
         }
+    }
+
+    /**
+     * Re-rank the open table from current prices. Every row's profit/hr was priced when the ranking was
+     * built, and the chain and retransmute figures build on it, so every sort needs it.
+     */
+    repriceOpenRankings() {
+        try {
+            const open = this.modal && this.modal.style.display !== 'none';
+            if (!open || this.panel) return;
+            this.invalidateCache();
+            this.loadRankings(this.currentType);
+        } catch (error) {
+            console.error('[AlchemyBestItems] Re-pricing after a market update failed:', error);
+        }
+    }
+
+    /**
+     * Whether a market change can have moved a price the shown rankings read. The chain and retransmute
+     * sorts read items beyond the rows' own breakdowns, and a change without a key list is wide: both
+     * count as reaching.
+     * @param {Object} [change] - The market notification's change descriptor
+     * @returns {boolean}
+     */
+    marketChangeReachesRankings(change) {
+        if (!change || change.full !== false || !(change.keys instanceof Set)) return true;
+        if (this.isChainMode() || this.isRetransmuteMode()) return true;
+        const rows = this.cachedRankings[this.currentType];
+        if (!rows) return true;
+        const priced = new Set();
+        for (const row of rows) {
+            priced.add(row.itemHrid);
+            const data = row.profitData;
+            if (!data) continue;
+            for (const list of [data.requirementCosts, data.dropRevenues, data.consumableCosts]) {
+                for (const entry of list || []) priced.add(entry.itemHrid);
+            }
+            if (data.catalystCost?.itemHrid) priced.add(data.catalystCost.itemHrid);
+        }
+        for (const key of change.keys) {
+            if (priced.has(String(key).split(':')[0])) return true;
+        }
+        return false;
     }
 
     /**
@@ -566,6 +620,8 @@ class AlchemyBestItems {
             this.openToken++;
             this.clearReturnControl();
             this.timers.clearAll();
+            this.repriceTimer = null;
+            this.openBreakdownKey = null;
             // The next login (or re-enable) reads the saved choices again, whoever it is for
             this.prefsOwner = null;
             this.savedType = null;
@@ -1251,6 +1307,10 @@ class AlchemyBestItems {
     }
 
     closeModal() {
+        if (this.repriceTimer !== null) {
+            this.timers.cancelTimeout(this.repriceTimer);
+            this.repriceTimer = null;
+        }
         this.endCheckProgress(null);
         this.lookupPanel?.dispose();
         // Stop hearing keep-list changes while nothing shows them; the next opening reloads
@@ -2404,6 +2464,10 @@ class AlchemyBestItems {
             row.addEventListener('click', () => this.toggleBreakdown(row, item, tbody));
 
             tbody.appendChild(row);
+            // A redraw (a re-rank after a price move) puts back the breakdown the player had open
+            if (this.openBreakdownKey === `${this.currentType}:${item.itemHrid}`) {
+                this.toggleBreakdown(row, item, tbody);
+            }
         }
 
         table.appendChild(tbody);
@@ -2453,8 +2517,10 @@ class AlchemyBestItems {
         const existing = row.nextElementSibling;
         if (existing?.classList.contains('mwi-best-items-breakdown')) {
             existing.remove();
+            this.openBreakdownKey = null;
             return;
         }
+        this.openBreakdownKey = `${this.currentType}:${item.itemHrid}`;
 
         // Collapse any other open breakdown
         tbody.querySelectorAll('.mwi-best-items-breakdown').forEach((el) => el.remove());
