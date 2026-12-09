@@ -7829,16 +7829,21 @@ class LabSimUI {
         // rescue the same failing room cannot both be the thing that rescued it
         const lost = promised - actual;
         const share = promised > 0 ? Math.round((lost / promised) * 100) : 0;
-        const color = lost > check.noise ? '#ff9800' : '#4caf50';
+        // Overlap is called only outside the printed ±, the 95% range every other Lab figure is judged on
+        const range = attemptsRange(check.noise);
+        const overlaps = range !== null && lost > range;
+        const color = overlaps ? '#ff9800' : '#4caf50';
         return `<span style="color:#e0e0e0;">Together: <b>−${actual.toFixed(1)}</b> attempts</span>
             <span style="color:${GAME_COLORS.textDim};">(each loadout wearing every pick that fits it, up to ${worn} at once)</span>
             <span style="color:#888;">vs −${promised.toFixed(1)} promised by the parts</span>
             <span style="color:${color};">${
-                lost > check.noise
+                overlaps
                     ? `— ${share}% of it was double-counted (they overlap)`
                     : '— they do not overlap, the sum holds'
             }</span>
-            <span style="color:${GAME_COLORS.textDim};">±${check.noise.toFixed(1)}</span>`;
+            <span style="color:${GAME_COLORS.textDim};" title="The 95% range of the simulation">±${
+                range === null ? UNKNOWN_TEXT : range.toFixed(1)
+            }</span>`;
     }
 
     /**

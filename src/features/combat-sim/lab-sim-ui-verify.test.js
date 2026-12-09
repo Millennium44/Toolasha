@@ -418,6 +418,24 @@ describe('the Lab Sim Verify controls', () => {
             expect(resultsEl().innerHTML).not.toContain('standard error');
         });
 
+        test('Verify together calls an overlap only outside its printed 95% range (#1142)', () => {
+            const check = (lost) => ({
+                fights: [{ installed: ['a', 'b'] }],
+                summedDelta: -4,
+                attemptsDelta: -4 + lost,
+                noise: 1,
+            });
+            const text = (lost) => {
+                const el = document.createElement('div');
+                el.innerHTML = ui._renderComboCheck(check(lost));
+                return el.textContent.replace(/\s+/g, ' ');
+            };
+            // 1.5 standard errors lost: past one, inside the ±1.96 range, so not a measured overlap
+            expect(text(1.5)).toContain('they do not overlap, the sum holds');
+            expect(text(1.5)).toContain('±2.0');
+            expect(text(2.5)).toContain('63% of it was double-counted');
+        });
+
         test('the checked-swaps table has no Verify controls', async () => {
             ui._renderAllFightsResults(analysisOf(fiveRows()), resultsEl(), { checked: true });
             expect(resultsEl().querySelector('[data-verify-bar]')).toBeNull();
