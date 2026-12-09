@@ -1581,7 +1581,9 @@ export function buildEnhancementMilestonesHTML(itemHrid, enhancementConfig) {
         // An input nobody prices counts as 0 in the total: a floor, which the full tooltip says in words and
         // this compact row says with a leading "≥"
         const partial = data.pricesPartial === true || data.inputsPartial === true;
-        const cost = partial ? `≥${fmtCost(data.optimalStrategy.totalCost)}` : fmtCost(data.optimalStrategy.totalCost);
+        // With no figure at all (everything unpriced) there is no floor to name: the dash stands alone
+        const total = fmtCost(data.optimalStrategy.totalCost);
+        const cost = partial && total !== '—' ? `≥${total}` : total;
         const xp = data.totalExpectedXP !== null ? fmtXp(Math.round(data.totalExpectedXP)) : '—';
 
         let ask = '—';

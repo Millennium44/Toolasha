@@ -89,6 +89,13 @@ const gameData = {
     },
     actionDetailMap: {},
 };
+// Every material of it is unquoted, so the whole bill is 0 and partial
+const ALL_UNPRICED = '/items/test_all_unpriced';
+gameData.itemDetailMap[ALL_UNPRICED] = {
+    name: 'Test Nothing Priced',
+    itemLevel: 10,
+    enhancementCosts: [{ itemHrid: UNPRICED_MATERIAL, count: 2 }],
+};
 gameData.itemDetailMap['/items/crafted_material'] = { name: 'Crafted Material' };
 // An untradable cape: back slot, no isTradable, no listing and no recipe. UNPRICED_CAPE needs a
 // material nobody can price as well
@@ -771,6 +778,14 @@ describe('milestone costs with an input nobody can price', () => {
         const partial = buildEnhancementMilestonesHTML(PARTLY_PRICED, enhancingConfig);
         expect(partial).toMatch(/≥[\d.,]+[KMB]?<\/td>/);
         expect(partial).toContain('the cost is understated');
+    });
+
+    test('a partial bill with nothing priced at all shows a dash, never a bare floor of nothing', () => {
+        const out = buildEnhancementMilestonesHTML(ALL_UNPRICED, enhancingConfig);
+
+        expect(out).toContain('Enhancement Milestones');
+        expect(out).not.toContain('≥—');
+        expect(out).not.toContain('≥');
     });
 });
 
