@@ -14485,10 +14485,10 @@ class CombatSimUI {
                         this._checkpointBlocked = { runId: resumeRecord.runId, reasons: changed, final: false };
                     }
                     this._renderCheckpointBanner();
+                    // The line above the results says what changed; the status only says nothing ran
                     this._setStatus(
                         resumeRecord
-                            ? `Can't resume: ${joinReasons(changed)} changed since it was saved. ` +
-                                  'Put it back to resume, or Analyze to start fresh.'
+                            ? 'Not resumed: see the line above the results.'
                             : 'There is no interrupted analysis to resume: it finished, was discarded or is over 6 hours old.'
                     );
                     return;
@@ -14644,9 +14644,7 @@ class CombatSimUI {
                         : 'the list of upgrades to test',
                 ];
                 this._checkpointBlocked = { runId: checkpointWriter?.runId, reasons, final: true };
-                this._setStatus(
-                    `Can't resume: ${joinReasons(reasons)} changed since it was saved. Analyze starts a fresh analysis.`
-                );
+                this._setStatus('Not resumed: see the line above the results.');
                 return;
             }
             // Every row of a resumed run, old and new, is valued at the prices read when it first started

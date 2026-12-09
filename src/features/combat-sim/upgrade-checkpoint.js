@@ -31,7 +31,7 @@ export const CHECKPOINT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 /** The setting that switches checkpoints on */
 export const CHECKPOINT_SETTING = 'combatSim_resumeUpgradeAnalysis';
 /** Shortest gap between two checkpoint writes while a run goes */
-export const CHECKPOINT_WRITE_INTERVAL_MS = 5000;
+export const CHECKPOINT_WRITE_INTERVAL_MS = 2000;
 const STORE = 'combatExport';
 
 /**
@@ -267,7 +267,8 @@ function newRunId() {
  * The writer one run keeps its checkpoint with.
  *
  * Nothing is written until the baseline is measured: before that there is no row to keep and nothing to check a
- * resume against. After it, a write at most every {@link CHECKPOINT_WRITE_INTERVAL_MS}, one at a time, the latest
+ * resume against. After it, a write at once when none went out in the last {@link CHECKPOINT_WRITE_INTERVAL_MS}
+ * (so the baseline and the first row land straight away), otherwise one when the interval is up: one at a time, the latest
  * state each time; a page closing flushes what is pending (`storage.onBeforeTeardown`).
  *
  * Ownership: `claim()` takes the record for this run (a fresh run replaces whatever was there; a resume takes the
@@ -303,6 +304,8 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
     let inFlight = null;
     let dirty = false;
     let ready = false;
+    /** When the last write went out; a reload right after a quiet spell then loses nothing */
+    let lastWriteAt = -Infinity;
     let unsubscribeTeardown = null;
     const listeners = new Set();
 
@@ -345,6 +348,7 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
         // Turned off while the run goes: nothing more is written (what is stored is no longer offered either)
         if (!checkpointsEnabled()) return Promise.resolve();
         dirty = false;
+        lastWriteAt = now();
         const next = record();
         const pending = storage.update(key, (current) => (current?.runId === runId ? next : undefined), STORE);
         inFlight = (async () => {
@@ -366,6 +370,13 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
 
     const schedule = () => {
         if (timer || status === 'taken' || status === 'closed') return;
+        // Leading edge: nothing went out lately, so this change goes now rather than after a full interval. A reload
+        // in that interval lost the run live; the page-close flush is not enough on its own
+        const wait = Math.max(0, lastWriteAt + CHECKPOINT_WRITE_INTERVAL_MS - now());
+        if (wait === 0 && !inFlight) {
+            write();
+            return;
+        }
         timer = setTimeout(() => {
             timer = null;
             if (inFlight) {
@@ -373,7 +384,7 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
                 return;
             }
             write();
-        }, CHECKPOINT_WRITE_INTERVAL_MS);
+        }, wait || CHECKPOINT_WRITE_INTERVAL_MS);
     };
 
     const touch = () => {

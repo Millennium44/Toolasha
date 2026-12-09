@@ -2707,6 +2707,8 @@ describe('resuming an interrupted upgrade analysis', () => {
         expect(mocks.upgradeRuns).toBe(runs);
         expect(banner().textContent).toContain("Can't resume");
         expect(banner().textContent).toContain('equipment');
+        // Said once, on the line: the status does not repeat it
+        expect(ui.panel.querySelector('#mwi-csim-status').textContent).not.toContain('equipment');
         button('discard').click();
         await settle();
         expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });

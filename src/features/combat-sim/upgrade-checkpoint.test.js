@@ -197,6 +197,27 @@ describe('the writer', () => {
         expect(writer.status).toBe('saved');
     });
 
+    test('the baseline lands at once, and a row after a quiet spell does too: a reload right after loses nothing', async () => {
+        const writer = startedWriter();
+        await writer.claim();
+        begin(writer);
+        writer.baseline('d');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await loadCheckpoint(KEY, { ownerId: '101' })).toMatchObject({ baselineDigest: 'd', rows: [] });
+        // Within the interval: held for it
+        writer.row(0, { candidate: { description: 'a' } }, 5);
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await loadCheckpoint(KEY, { ownerId: '101' })).rows).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(CHECKPOINT_WRITE_INTERVAL_MS);
+        expect((await loadCheckpoint(KEY, { ownerId: '101' })).rows).toHaveLength(1);
+        // A quiet spell, then a row: written straight away
+        await vi.advanceTimersByTimeAsync(CHECKPOINT_WRITE_INTERVAL_MS * 3);
+        writer.row(1, { candidate: { description: 'b' } }, 6);
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await loadCheckpoint(KEY, { ownerId: '101' })).rows).toHaveLength(2);
+        await writer.close({ finished: false });
+    });
+
     test('a row is kept as it was when it finished, not as later passes change it', async () => {
         const writer = startedWriter();
         await writer.claim();
