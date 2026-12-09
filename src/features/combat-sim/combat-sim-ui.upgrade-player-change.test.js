@@ -2707,11 +2707,49 @@ describe('resuming an interrupted upgrade analysis', () => {
         expect(mocks.upgradeRuns).toBe(runs);
         expect(banner().textContent).toContain("Can't resume");
         expect(banner().textContent).toContain('equipment');
-        expect(button('resume')).toBeNull();
         button('discard').click();
         await settle();
         expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });
         expect(banner().style.display).toBe('none');
+    });
+
+    test('a refused build put back resumes after all', async () => {
+        await stoppedRun();
+        const runs = mocks.upgradeRuns;
+        mocks.editedDTOs = {
+            player1: { ...structuredClone(me), equipment: { '/item_locations/body': { itemHrid: '/items/b' } } },
+        };
+        button('resume').click();
+        await settle();
+        expect(mocks.upgradeRuns).toBe(runs);
+        mocks.editedDTOs = { player1: structuredClone(me) };
+        advisorRun({ upTo: 3, resumedRows: 2 });
+        button('resume').click();
+        await settle();
+        expect(mocks.upgradeRuns).toBe(runs + 1);
+        expect(mocks.store.get(CP_KEY)).toMatchObject({ cleared: true });
+    });
+
+    test('a resume with no saved row yet still says its prices are the old ones', async () => {
+        await openPanel();
+        advisorRun({ upTo: 0, stop: true });
+        await ui._onUpgradeAnalyze();
+        await settle();
+        expect(banner().textContent).toContain('0 of 3 upgrades measured');
+        advisorRun({ upTo: 3 });
+        button('resume').click();
+        await settle();
+        expect(ui._upgradeResultsData.pricesAsOf).toBeGreaterThan(0);
+    });
+
+    test("Discard on a stale line leaves another tab's newer run alone", async () => {
+        await stoppedRun();
+        const theirs = { ...mocks.store.get(CP_KEY), runId: 'other-tab-run' };
+        mocks.store.set(CP_KEY, theirs);
+        button('discard').click();
+        await settle();
+        expect(mocks.store.get(CP_KEY).runId).toBe('other-tab-run');
+        expect(mocks.store.get(CP_KEY).cleared).toBeUndefined();
     });
 
     test('a changed zone refuses too', async () => {

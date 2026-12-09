@@ -13790,6 +13790,18 @@ describe('resuming an interrupted analysis (#548)', () => {
         expect(runSimulation.mock.calls.every((call) => call[0].seed === saved.seed)).toBe(true);
     });
 
+    test("a combat level's saved row is measured again: its time to level reads the live XP", async () => {
+        const { saved } = await fullRun();
+        const candidates = saved.candidates.map((c, i) =>
+            i === 0 ? { ...c, type: 'combat_level', skillKey: 'meleeLevel', upgradeLevel: 2 } : c
+        );
+        const resumed = await runUpgradeAnalysis(setup(), null, {
+            now: () => 0,
+            checkpoint: { resume: { ...saved, candidates, rows: saved.rows.slice(0, 2) } },
+        });
+        expect(resumed.resumedRows).toBe(1);
+    });
+
     test('a candidate list that changed refuses the saved rows before any sim', async () => {
         const { saved } = await fullRun();
         runSimulation.mockClear();

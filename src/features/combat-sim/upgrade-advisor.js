@@ -6080,8 +6080,11 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     });
     // A resumed run keeps the costs it read when it started: a cost read now would sit beside rows ranked on those
     const candidatesWithCost = resume ? resume.candidates : costedCandidates;
-    // Saved rows reused, by place in the candidate list
-    const savedRows = new Map(resume ? resume.rows : []);
+    // Saved rows reused, by place in the candidate list. Not a combat level's: its time to level is read from the
+    // live character's XP when the row is built, which has moved since, so it is measured again
+    const savedRows = new Map(
+        (resume ? resume.rows : []).filter(([index]) => candidatesWithCost[index]?.type !== 'combat_level')
+    );
     const priorFirstPassMs = resume ? resume.firstPassMs || 0 : 0;
 
     const combatLevelCount = candidatesWithCost.filter((c) => c.type === 'combat_level').length;

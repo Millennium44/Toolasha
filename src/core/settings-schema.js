@@ -4166,6 +4166,7 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Resume an interrupted upgrade analysis',
                 type: 'checkbox',
                 default: true,
+                requires: 'combatSim_sharedSeed',
                 help: 'Saves an Upgrade analysis as each candidate finishes, on this device only, so after a reload or Stop the Upgrade tab offers to resume it. Resumes only within 6 hours and while your build, the zone, the upgrade choices and the sim and pricing settings are unchanged. Needs the shared random seed on.',
             },
             combatStats: {

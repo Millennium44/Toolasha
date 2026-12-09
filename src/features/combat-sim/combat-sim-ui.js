@@ -5087,6 +5087,11 @@ class CombatSimUI {
         this._unsubscribeTalismanRankingSetting = config.onSettingChange('combatSim_talismanLineRanking', () =>
             this._syncTalismanRanking()
         );
+        // The Resume line follows its setting (and the shared seed it needs) without a reload
+        this._unsubscribeResumeSettings?.forEach((unsubscribe) => unsubscribe?.());
+        this._unsubscribeResumeSettings = ['combatSim_resumeUpgradeAnalysis', 'combatSim_sharedSeed'].map((id) =>
+            config.onSettingChange?.(id, () => this._refreshCheckpointBanner())
+        );
         // The Configure and Upgrade Hours boxes are one setting: editing either updates the other
         for (const [id, twinId] of [
             ['#mwi-csim-hours', '#mwi-csim-upgrade-hours'],
@@ -12118,6 +12123,8 @@ class CombatSimUI {
         this._partyFinder = null;
         this._unsubscribeTalismanRankingSetting?.();
         this._unsubscribeTalismanRankingSetting = null;
+        this._unsubscribeResumeSettings?.forEach((unsubscribe) => unsubscribe?.());
+        this._unsubscribeResumeSettings = null;
         this._talismanRanking?.detach();
         this._talismanRanking = null;
         // An in-flight verify (or analysis) reads the abort flag and is terminated the way Stop terminates it
@@ -14449,12 +14456,20 @@ class CombatSimUI {
             return;
         }
 
+        // Whose build this measures and what the costs were read under, named before the awaits below: the roster
+        // or the pricing can change while the checkpoint is read
+        const ranForName = (this._editor?.getPlayerInfo?.() || [])[playerIndex]?.name || null;
+        const pricingLabel = config.getPricingModeDisplayLabel?.() || null;
         // Kept resumable after a reload (upgrade-checkpoint.js): one player of the owner's own roster
         const checkpointOn = selfHrid != null && checkpointsEnabled();
         let resumeRecord = null;
         let checkpointWriter = null;
         if (checkpointOn) {
-            const fingerprint = checkpointFingerprint(params, { ownerId, dtoSignature: buildDtoSignature });
+            const fingerprint = checkpointFingerprint(params, {
+                ownerId,
+                dtoSignature: buildDtoSignature,
+                gameVersion: dataManager.getInitClientData?.()?.gameVersion ?? null,
+            });
             if (resume) {
                 resumeRecord = await loadCheckpoint(checkpointKey, { ownerId });
                 if (!this._stillSameCharacter(ownerId) || latchGen !== this._analysisGen) {
@@ -14465,7 +14480,10 @@ class CombatSimUI {
                 if (!resumeRecord || changed.length) {
                     this._upgradeRunning = false;
                     this._checkpointRecord = resumeRecord;
-                    if (resumeRecord) this._checkpointBlocked = { runId: resumeRecord.runId, reasons: changed };
+                    // Not final: put the input back and Resume works again
+                    if (resumeRecord) {
+                        this._checkpointBlocked = { runId: resumeRecord.runId, reasons: changed, final: false };
+                    }
                     this._renderCheckpointBanner();
                     this._setStatus(
                         resumeRecord
@@ -14485,7 +14503,7 @@ class CombatSimUI {
                     difficultyTier,
                     hours,
                     upgradeModes,
-                    characterName: (this._editor?.getPlayerInfo?.() || [])[playerIndex]?.name || null,
+                    characterName: ranForName,
                 },
                 resumeOf: resumeRecord,
             });
@@ -14569,10 +14587,6 @@ class CombatSimUI {
             const ownRoster = selfHrid != null;
             this._runOwnRoster = ownRoster;
             this._runHrid = playerDTOs[playerIndex]?.hrid ?? null;
-            // Whose build this measures, named now: the roster can change in Configure while the run is going
-            const ranForName = (this._editor?.getPlayerInfo?.() || [])[playerIndex]?.name || null;
-            // What the costs were read under: also named now, for the remembered record
-            const pricingLabel = config.getPricingModeDisplayLabel?.() || null;
             const results = await runUpgradeAnalysis(
                 params,
                 ({ current, total, description, remainingMs }) => {
@@ -14629,14 +14643,14 @@ class CombatSimUI {
                         ? 'the simulation itself (game data or the simulator)'
                         : 'the list of upgrades to test',
                 ];
-                this._checkpointBlocked = { runId: checkpointWriter?.runId, reasons };
+                this._checkpointBlocked = { runId: checkpointWriter?.runId, reasons, final: true };
                 this._setStatus(
                     `Can't resume: ${joinReasons(reasons)} changed since it was saved. Analyze starts a fresh analysis.`
                 );
                 return;
             }
             // Every row of a resumed run, old and new, is valued at the prices read when it first started
-            if (results?.resumedRows && checkpointWriter) results.pricesAsOf = checkpointWriter.startedAt;
+            if (resumeRecord && checkpointWriter) results.pricesAsOf = checkpointWriter.startedAt;
 
             // Stopping is a decision about how long to wait, not about whether
             // the answer is wanted: every candidate already simulated is a real
@@ -18993,6 +19007,8 @@ class CombatSimUI {
         const container = this.panel?.querySelector('#mwi-csim-upgrade-results');
         if (container) container.innerHTML = '';
         this._refreshAnalysisNote();
+        // A "Resumed analysis" note goes with the table it described
+        this._renderCheckpointBanner();
     }
 
     /**
@@ -19148,14 +19164,19 @@ class CombatSimUI {
                 ? ` (${zone}${Number.isFinite(record.summary?.difficultyTier) ? ` T${record.summary.difficultyTier}` : ''}, ` +
                   `${record.summary?.hours ?? '?'} h)`
                 : '';
-            const blocked = this._checkpointBlocked?.runId === record.runId ? this._checkpointBlocked.reasons : null;
-            text = blocked
-                ? `Can't resume the analysis saved at ${when}: ${joinReasons(blocked)} changed since. ` +
-                  'Analyze starts a fresh one.'
-                : `Interrupted analysis: ${record.rows.length} of ${record.candidates.length} upgrades measured, ` +
-                  `saved ${when}${where}. Resume runs the rest at the prices read when it started.`;
+            const blocked = this._checkpointBlocked?.runId === record.runId ? this._checkpointBlocked : null;
+            const changed = blocked ? joinReasons(blocked.reasons) : '';
+            text = blocked?.final
+                ? `Can't resume the analysis saved at ${when}: ${changed} changed since. Analyze starts a fresh one.`
+                : blocked
+                  ? `Can't resume the analysis saved at ${when} yet: ${changed} changed since. ` +
+                    'Put it back and Resume, or Analyze to start fresh.'
+                  : `Interrupted analysis: ${record.rows.length} of ${record.candidates.length} upgrades measured, ` +
+                    `saved ${when}${where}. Resume runs the rest at the prices read when it started.`;
             buttons =
-                (blocked ? '' : button('resume', 'Resume', 'Continue the interrupted analysis from where it stopped')) +
+                (blocked?.final
+                    ? ''
+                    : button('resume', 'Resume', 'Continue the interrupted analysis from where it stopped')) +
                 button('discard', 'Discard', 'Forget the interrupted analysis');
         } else if (!this._upgradeRunning && Number.isFinite(this._upgradeResultsData?.pricesAsOf)) {
             text =
@@ -19187,7 +19208,9 @@ class CombatSimUI {
         } else if (action === 'discard') {
             if (this._upgradeRunning) return;
             const ownerId = dataManager.getCurrentCharacterId();
-            await clearCheckpoint(characterKey(UPGRADE_CHECKPOINT_KEY));
+            // Only the record this line describes: another tab may have started a run of its own since
+            const runId = this._checkpointRecord?.runId;
+            await clearCheckpoint(characterKey(UPGRADE_CHECKPOINT_KEY), runId ? { runId } : {});
             this._checkpointBlocked = null;
             if (this.panel && this._stillSameCharacter(ownerId)) await this._refreshCheckpointBanner();
         }

@@ -52,6 +52,7 @@ export const CHECKPOINT_RUN_SETTINGS = [
 const PART_LABELS = {
     character: 'the character or analysed player',
     build: 'the Toolasha version',
+    game: 'the game data (a game update)',
     party: 'the equipment, levels or abilities (yours or a party member’s)',
     zone: 'the zone or tier',
     run: 'the hours or precision',
@@ -133,10 +134,15 @@ export function valueDigest(value) {
  * @param {string|null} options.ownerId - The live character's id
  * @param {(dto: Object) => string} options.dtoSignature - A whole-build signature of one player DTO
  * @param {string|null} [options.version] - Script version (default: the running build's)
+ * @param {string|number|null} [options.gameVersion] - The game data version (`initClientData.gameVersion`): a game
+ *   update can change a candidate's stats without touching the baseline the resume re-runs
  * @param {Object} [options.settings] - The {@link CHECKPOINT_RUN_SETTINGS} values (default: read now)
  * @returns {Object<string, string>} Part name → digest
  */
-export function checkpointFingerprint(params, { ownerId, dtoSignature, version = scriptVersion(), settings = null }) {
+export function checkpointFingerprint(
+    params,
+    { ownerId, dtoSignature, version = scriptVersion(), gameVersion = null, settings = null }
+) {
     const upgrades = {};
     for (const [key, value] of Object.entries(params || {})) {
         if (!OWN_PART_PARAMS.has(key)) upgrades[key] = value;
@@ -146,6 +152,7 @@ export function checkpointFingerprint(params, { ownerId, dtoSignature, version =
     return {
         character: valueDigest([ownerId ?? null, params.playerIndex, params.selfHrid ?? null]),
         build: valueDigest(version ?? null),
+        game: valueDigest(gameVersion ?? null),
         party: valueDigest((params.playerDTOs || []).map((dto) => dtoSignature(dto))),
         zone: valueDigest([params.zoneHrid ?? null, params.difficultyTier ?? null]),
         run: valueDigest([params.hours ?? null, params.precision ?? null]),
@@ -335,6 +342,8 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
      */
     const write = () => {
         if (status === 'taken' || status === 'closed' || !ready) return Promise.resolve();
+        // Turned off while the run goes: nothing more is written (what is stored is no longer offered either)
+        if (!checkpointsEnabled()) return Promise.resolve();
         dirty = false;
         const next = record();
         const pending = storage.update(key, (current) => (current?.runId === runId ? next : undefined), STORE);
@@ -441,7 +450,8 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
             state.priceEntries = info.priceEntries;
             state.candidates = info.candidates;
             state.candidateKeys = info.candidateKeys;
-            state.rows = new Map(info.rows || []);
+            // Copies: the run hands these same row objects on, and later passes change them in place
+            state.rows = new Map((info.rows || []).map(([index, row]) => [index, structuredClone(row)]));
             state.firstPassMs = info.firstPassMs || 0;
         },
         /**

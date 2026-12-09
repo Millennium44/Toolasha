@@ -148,6 +148,10 @@ describe('the fingerprint', () => {
         expect(describeCheckpointMismatch(base, fingerprintOf(params(), { version: '9.9.9' }))).toEqual([
             expect.stringContaining('version'),
         ]);
+        // A game update can change an item's stats that the baseline never wears
+        expect(describeCheckpointMismatch(base, fingerprintOf(params(), { gameVersion: '2026-12-10' }))).toEqual([
+            expect.stringContaining('game update'),
+        ]);
     });
 
     test('key order does not matter, and a missing fingerprint matches nothing', () => {
@@ -225,6 +229,35 @@ describe('the writer', () => {
         // Its finish does not clear the other tab's record either
         await mine.close({ finished: true });
         expect(await loadCheckpoint(KEY, { ownerId: '101' })).not.toBeNull();
+    });
+
+    test('turned off mid-run: nothing more is written', async () => {
+        const writer = startedWriter();
+        await writer.claim();
+        begin(writer);
+        writer.baseline('d');
+        await writer.flush();
+        db.settings.combatSim_resumeUpgradeAnalysis = false;
+        writer.row(0, { candidate: { description: 'a' } }, 5);
+        await writer.close({ finished: false });
+        expect(db.data.get(KEY).rows).toEqual([]);
+    });
+
+    test('rows handed in at the start are copies, not the objects the run goes on to change', async () => {
+        const writer = startedWriter();
+        await writer.claim();
+        const saved = { candidate: { description: 'a' }, score: null };
+        writer.begin({
+            seed: 1,
+            priceEntries: [],
+            candidates: [{}, {}],
+            candidateKeys: ['a', 'b'],
+            rows: [[0, saved]],
+        });
+        saved.score = 5;
+        writer.baseline('d');
+        await writer.flush();
+        expect(db.data.get(KEY).rows[0][1].score).toBeNull();
     });
 
     test('a failed write keeps the last good record and reports it', async () => {
