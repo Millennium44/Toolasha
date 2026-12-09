@@ -123,12 +123,21 @@ export function hotRecordFlags(storeName, keys, { newestOnly = true } = {}) {
 const HOT_STORE_ORDER = ['xpHistory', 'queueSnapshots', 'alchemyHistory', 'networthHistory'];
 
 /**
- * Cuts between a hot and a cold record that one write may add on top of the cold cut. Each adds at most one
- * part. A write keeps the previous write's parts for one generation (see `writeSyncGist`), and the manifest and
- * the marker are files too, so two generations at the most parts a write can need still fit in
- * `MAX_GIST_FILES`: 2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2 <= MAX_GIST_FILES.
+ * Gist files the hot budget leaves room for beyond the manifest and one marker: a second server marker, or files
+ * someone else put in the gist. Both count toward `MAX_GIST_FILES` in `writeSyncGist`, and when two generations
+ * of parts do not fit beside them the write drops the whole kept generation. Without this reserve, a full rewrite
+ * at the most parts a write can need would land exactly on the ceiling, and one such file would cost the kept
+ * generation.
  */
-export const HOT_CUT_BUDGET = Math.floor((MAX_GIST_FILES - 2) / 2) - MAX_PARTS;
+export const GIST_FILE_RESERVE = 6;
+
+/**
+ * Cuts between a hot and a cold record that one write may add on top of the cold cut. Each adds at most one
+ * part. A write keeps the previous write's parts for one generation (see `writeSyncGist`), and the manifest, the
+ * marker and {@link GIST_FILE_RESERVE} are files too, so two generations at the most parts a write can need
+ * still fit in `MAX_GIST_FILES`: 2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2 + GIST_FILE_RESERVE <= MAX_GIST_FILES.
+ */
+export const HOT_CUT_BUDGET = Math.floor((MAX_GIST_FILES - 2 - GIST_FILE_RESERVE) / 2) - MAX_PARTS;
 
 /**
  * How many hot/cold boundaries a store's flags make.

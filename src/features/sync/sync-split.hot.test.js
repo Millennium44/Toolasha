@@ -7,6 +7,7 @@ import { describe, test, expect } from 'vitest';
 import {
     BASE_TARGET_CHARS,
     BIG_RECORD_CHARS,
+    GIST_FILE_RESERVE,
     HOT_CUT_BUDGET,
     MAX_PARTS,
     chooseHotFlags,
@@ -294,9 +295,11 @@ describe('hot-record cuts', () => {
     });
 
     test('the hot budget fits two generations of the most parts a write can need in the file ceiling', () => {
-        expect(HOT_CUT_BUDGET).toBeGreaterThan(0);
-        expect(2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2).toBeLessThanOrEqual(MAX_GIST_FILES);
-        expect(2 * (MAX_PARTS + HOT_CUT_BUDGET + 1) + 2).toBeGreaterThan(MAX_GIST_FILES);
+        expect(HOT_CUT_BUDGET).toBe(31);
+        expect(GIST_FILE_RESERVE).toBeGreaterThanOrEqual(6);
+        // Two full generations, the manifest, one marker and the reserve fit; one more cut each would not
+        expect(2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2 + GIST_FILE_RESERVE).toBeLessThanOrEqual(MAX_GIST_FILES);
+        expect(2 * (MAX_PARTS + HOT_CUT_BUDGET + 1) + 2 + GIST_FILE_RESERVE).toBeGreaterThan(MAX_GIST_FILES);
     });
 
     test('near the cap, hot cuts are added without moving the scale, and old and new builds share cold parts', async () => {
@@ -403,7 +406,7 @@ describe('hot-record cuts', () => {
 
     test('a cold cut already over the cap leaves the hot cuts only what fits under cap plus budget', async () => {
         const stores = {};
-        for (let index = 0; index < 120; index += 1) stores[`store${String(index).padStart(3, '0')}`] = { a: 1 };
+        for (let index = 0; index < 115; index += 1) stores[`store${String(index).padStart(3, '0')}`] = { a: 1 };
         stores.networthHistory = networthStore(['101', '202', '303'], { size: 200 });
         const text = payloadText(stores);
         const scan = await scanPayload(text);
