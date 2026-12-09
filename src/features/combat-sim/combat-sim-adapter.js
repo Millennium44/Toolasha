@@ -638,7 +638,9 @@ const COMBAT_LEVEL_KEYS = [
  * @returns {{unknownLevels: string[]}|{}} The keys left unknown, nothing when every level is known
  */
 function unknownCombatLevels(p) {
-    const unknown = COMBAT_LEVEL_KEYS.filter((key) => !(Number(p?.[key]) > 0));
+    const unknown = COMBAT_LEVEL_KEYS.filter(
+        (key) => !(Number(p?.[key]) > 0) || (key === 'intelligenceLevel' && p?.intelligenceUnknown === true)
+    );
     return unknown.length ? { unknownLevels: unknown } : {};
 }
 
@@ -817,7 +819,9 @@ function decodeShykaiImport(jsonString) {
             intelligenceLevel: clampWhole(p.intelligenceLevel, 1, levelCap),
             // The simulation needs a number, so an absent level reads as 1; this says it was never known, so the
             // ability bar locks nothing on its account (see `abilitySlotUnlocks`)
-            ...(Number(p.intelligenceLevel) > 0 ? {} : { intelligenceUnknown: true }),
+            // `intelligenceUnknown` is the export's own marker for a level it could only write as 1 (see
+            // `buildShykaiExportPlayer`), so a round trip keeps it unknown
+            ...(Number(p.intelligenceLevel) > 0 && p.intelligenceUnknown !== true ? {} : { intelligenceUnknown: true }),
             attackLevel: clampWhole(p.attackLevel, 1, levelCap),
             meleeLevel: clampWhole(p.meleeLevel, 1, levelCap),
             defenseLevel: clampWhole(p.defenseLevel, 1, levelCap),
@@ -1085,6 +1089,9 @@ export function buildShykaiExportPlayer(dto, name) {
         intelligenceLevel: dto.intelligenceLevel || 1,
         equipment: [],
     };
+    // The level stays a number (1) for Shykai and older builds, which read it as a level; the extra key is ignored
+    // by them and lets this side's import keep the level unknown rather than reading it as a real level 1
+    if (dto.intelligenceUnknown) player.intelligenceUnknown = true;
     // The talismans in the shape `importedSimTalismans` reads (`player.slottedTalismans`, the field the Shykai
     // simulator uses), so Export then Import keeps them. Left out when the player has none, as before.
     if (Array.isArray(dto.talismans) && dto.talismans.length > 0) {

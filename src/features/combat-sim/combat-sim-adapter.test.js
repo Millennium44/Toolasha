@@ -1657,6 +1657,21 @@ describe('buildShykaiExportPlayer round trips through parseShykaiImport', () => 
         };
     }
 
+    test('an unknown Intelligence level exports as a number plus a marker and re-imports as unknown', () => {
+        const dto = { ...fullDTO(), intelligenceUnknown: true };
+        const exportObj = buildShykaiExportPlayer(dto, 'Milkman');
+        // Shykai and older builds still read a level
+        expect(exportObj.player.intelligenceLevel).toBe(1);
+        const back = parseShykaiImport(JSON.stringify(exportObj)).players[0];
+        expect(back.intelligenceUnknown).toBe(true);
+        expect(back.unknownLevels).toContain('intelligenceLevel');
+
+        // A known level 1 stays known, and writes no marker
+        const known = buildShykaiExportPlayer(fullDTO(), 'Milkman');
+        expect(known.player.intelligenceUnknown).toBeUndefined();
+        expect(parseShykaiImport(JSON.stringify(known)).players[0].intelligenceUnknown).toBeUndefined();
+    });
+
     test('gives back an identical player build, including guild levels, house, achievements and scrolls', () => {
         const dto = fullDTO();
         const exportObj = buildShykaiExportPlayer(dto, 'Milkman');
