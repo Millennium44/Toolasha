@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim resumes an interrupted upgrade analysis
+
+An Upgrade analysis is now saved on this device as each candidate finishes, so after a reload or Stop the Upgrade tab offers Resume, which runs only the rest at the prices read when it started. It resumes only within 6 hours and when your build, the zone, the upgrade choices and the sim and pricing settings are unchanged; otherwise it says what changed.
+
 ### Combat Sim Budget plans hold two baskets side by side
 
 The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
