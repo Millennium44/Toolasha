@@ -858,6 +858,42 @@ describe('createDisplay names where a non-market figure came from', () => {
         expect(text).not.toContain('@ 1,000');
     });
 
+    test('a normal drop line shows the after-tax unit price, and a coin stays at 1', () => {
+        game.initClientData = {
+            itemDetailMap: { '/items/cheese': { name: 'Cheese' }, '/items/coin': { name: 'Coin' } },
+        };
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const normal = (itemHrid, price, net, perHour) => ({
+            itemHrid,
+            count: 1,
+            dropRate: 1,
+            effectiveDropRate: 1,
+            price,
+            isEssence: false,
+            isRare: false,
+            revenuePerAttempt: net,
+            revenuePerHour: net * perHour,
+            dropsPerHour: perHour,
+        });
+
+        display.createDisplay(
+            container,
+            profitData({
+                unpricedOutputs: [],
+                dropRevenues: [normal('/items/cheese', 1000, 960, 10), normal('/items/coin', 1, 1, 500)],
+            }),
+            'decompose',
+            '/items/cheese_hat'
+        );
+
+        const text = container.textContent;
+        expect(text).toContain('Cheese: 10.00/hr');
+        expect(text).toContain('success) @ 960 → 9.60K/hr');
+        expect(text).toContain('success) @ 1 → 500/hr');
+        expect(text).not.toContain('@ 1,000');
+    });
+
     test('a result with no assumed capes prints no cape note', () => {
         const container = document.createElement('div');
         document.body.appendChild(container);
