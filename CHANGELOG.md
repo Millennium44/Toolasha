@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Settings say what they do
 
-About twenty settings had help or labels that no longer matched the code: the "threshold" number format abbreviates from 10,000 (not 1,250K), Hide in enhance selector hides the whole tooltip, Equipment Savings is now named Equipment Watch everywhere, and View Card says it needs gear score or abilities on. About thirty-five options that only work under another setting are now grayed out while that setting is off.
+About twenty settings had help or labels that no longer matched the code: the "threshold" number format abbreviates from 10,000 (not 1,250K), Hide in enhance selector hides the whole tooltip, the Equipment Savings settings now use the panel's name, Equipment Watch, and View Card says it needs gear score or abilities on. About thirty-five options that only work under another setting are now grayed out while that setting is off.
 
 ### Hide negative profit covers gathering with per-hour lines off
 
@@ -20,7 +20,7 @@ The Scroll Planner opens from Ctrl+K, and the damage meters list as "Damage per 
 
 ### Presets keep off-by-default extras off
 
-Market no longer switches on the Sell-tax toggle or labyrinth and guild tokens in net worth, and Combat no longer switches on the slower labyrinth live sim; the Combat description now names the price trackers it includes. Presets also stop turning off the test-server talisman features.
+Market now leaves the Sell-tax toggle and labyrinth and guild tokens in net worth off (they ship off), and Combat leaves the slower labyrinth live sim off; the Combat description now names the price trackers it includes. Presets also stop turning off the test-server talisman features.
 
 ### Combat Sim Budget plans hold two baskets side by side
 

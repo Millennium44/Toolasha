@@ -574,7 +574,6 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: "Also show a coinify row's cash as the number of Cowbells it would buy, at the market price of a Bag of 10 Cowbells ÷ 10. Omitted when that price is unavailable.",
-                requires: 'actionQueue',
             },
             actionQueue_showXp: {
                 id: 'actionQueue_showXp',
@@ -1355,7 +1354,7 @@ export const settingsGroups = {
                 label: 'Keep item tooltips off the hovered item',
                 type: 'checkbox',
                 default: true,
-                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it. Tooltips that fit stay where the game puts them. On phones the tooltip goes above or below instead.',
+                help: 'When an item tooltip (inventory, Loadouts and equipment panels, marketplace, item pickers) is too tall to fit above or below the item, it opens to the left or right instead of covering it. Tooltips that fit stay where the game puts them. On phones it sits beside the tapped item when there is room, otherwise above or below.',
             },
             itemTooltip_wheelScroll: {
                 id: 'itemTooltip_wheelScroll',
@@ -4054,7 +4053,7 @@ export const settingsGroups = {
                         ...loadouts.map((s) => ({ value: s.name, label: s.name })),
                     ];
                 },
-                help: 'Loadout the task-card combat estimates use instead of currently equipped gear. Only task cards read it.',
+                help: 'Loadout the task-card combat estimates use instead of currently equipped gear. Only task cards read it; needs "Show combat estimate on combat tasks" (Tasks).',
                 requires: 'taskCombatEstimate',
             },
             combatSim_autoEstimate: {
@@ -4062,7 +4061,7 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Auto-run estimate on task cards',
                 type: 'checkbox',
                 default: false,
-                help: 'Automatically run combat estimates using the default loadout when task cards appear',
+                help: 'Automatically run combat estimates using the default loadout when task cards appear. Needs "Show combat estimate on combat tasks" (Tasks).',
                 requires: 'taskCombatEstimate',
             },
             combatSim_maxThreads: {

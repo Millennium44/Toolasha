@@ -2131,14 +2131,14 @@ registerCommand({
     // Named for what it shows: the panel's own title ("DPs") is not a word anyone searches
     name: 'Damage per second',
     row: 'dps',
-    hint: 'Damage per second, dealt by each player and by each monster',
+    hint: 'DPs: damage per second, dealt by each player and by each monster',
     run: () => dpsPanel.toggle(),
     when: () => config.getSetting('combatDps', true),
 });
 registerCommand({
     name: 'Damage taken and healing',
     row: 'deathsPerHour',
-    hint: 'Damage taken and healing received, by player',
+    hint: 'IHurt: damage taken and healing received, by player',
     run: () => deathsPanel.toggle(),
     when: () => config.getSetting('combatStats', true),
 });
