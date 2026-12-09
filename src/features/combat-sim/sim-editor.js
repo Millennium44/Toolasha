@@ -263,6 +263,7 @@ export class SimEditor {
         // capture time and whether it carried gear (see shared-profile-status.js)
         this._profileStatus = [];
         this._importSkipped = [];
+        this._importNotes = [];
         this._editorInitialized = false;
         this._selectedLoadoutName = '';
         // The server id of the snapshot applied by object (two loadouts can share a name); '' when picked by name
@@ -1063,6 +1064,7 @@ export class SimEditor {
             this._missingMemberIds = Array.isArray(missingMemberIds) ? missingMemberIds.map(String) : [];
             this._profileStatus = Array.isArray(profileStatus) ? profileStatus : [];
             this._importSkipped = [];
+            this._importNotes = [];
             this._externalNote = '';
             this._partyKeyAtLoad = this._partySignature().key;
             this._rosterFromPaste = false;
@@ -1102,6 +1104,7 @@ export class SimEditor {
         this._missingMemberIds = [];
         this._profileStatus = [];
         this._importSkipped = [];
+        this._importNotes = [];
         this._partyKeyAtLoad = null;
         this._externalNote = note || '';
         this._loadoutFetchNote = '';
@@ -1186,6 +1189,7 @@ export class SimEditor {
         this._missingMemberIds = [];
         this._profileStatus = [];
         this._importSkipped = [];
+        this._importNotes = [];
         this._partyKeyAtLoad = null;
         this._externalNote = note || '';
         this._loadoutFetchNote = '';
@@ -1270,8 +1274,9 @@ export class SimEditor {
      * @param {Array<Object>} players - Player DTOs
      * @param {Array<string>} names - Player names
      * @param {Array<Object>} [skipped] - Equipment `parseShykaiImport` could not place
+     * @param {Array<{slot: number, text: string}>} [notes] - What the import clamped or cut, per pasted slot
      */
-    importPlayers(players, names, skipped = []) {
+    importPlayers(players, names, skipped = [], notes = []) {
         if (!this._editedDTOs) {
             this._editedDTOs = {};
             this._originalDTOs = {};
@@ -1334,6 +1339,11 @@ export class SimEditor {
             hrid: originalSlotToNewHrid[entry.slot] ?? null,
         }));
         this._importSkipped = [...(this._importSkipped || []), ...taggedSkipped];
+        const taggedNotes = (Array.isArray(notes) ? notes : []).map((entry) => ({
+            text: entry.text,
+            hrid: originalSlotToNewHrid[entry.slot] ?? null,
+        }));
+        this._importNotes = [...(this._importNotes || []), ...taggedNotes];
         this._partyKeyAtLoad = null;
         this._editorInitialized = true;
         this._selectedLoadoutName = '';
@@ -1367,7 +1377,7 @@ export class SimEditor {
      * @param {Array<Object>} [skipped] - Equipment `parseShykaiImport` could not place
      * @returns {boolean} False when `hrid` is not a currently loaded slot
      */
-    replacePlayer(hrid, dto, name, skipped = []) {
+    replacePlayer(hrid, dto, name, skipped = [], notes = []) {
         if (!this._editedDTOs || !this._editedDTOs[hrid]) return false;
         // Read before the slot stops being "you" below
         const wasSelf = this._selfHrid === hrid;
@@ -1408,6 +1418,10 @@ export class SimEditor {
         // untouched, same as a second import never clearing another slot's note.
         const taggedSkipped = (Array.isArray(skipped) ? skipped : []).map((entry) => ({ ...entry, hrid }));
         this._importSkipped = [...(this._importSkipped || []).filter((entry) => entry.hrid !== hrid), ...taggedSkipped];
+        this._importNotes = [
+            ...(this._importNotes || []).filter((entry) => entry.hrid !== hrid),
+            ...(Array.isArray(notes) ? notes : []).map((entry) => ({ text: entry.text, hrid })),
+        ];
         // Replacing yourself means the slot is no longer "you" — the live
         // house-room/guild-shrine sync in getEditedDTOs targets `_selfHrid`
         // and must stop touching a slot that now holds an imported build.
@@ -1446,9 +1460,10 @@ export class SimEditor {
      * @param {Array<Object>} [skipped] - Equipment `parseShykaiImport` could not place, tagged by pasted slot number
      * @param {Object} [options]
      * @param {string} [options.note] - A line shown above the editor about where the players came from
+     * @param {Array<{slot: number, text: string}>} [options.notes] - What the import clamped or cut, per pasted slot
      * @returns {boolean} False when there is nothing to load
      */
-    replaceParty(players, names, skipped = [], { note = '' } = {}) {
+    replaceParty(players, names, skipped = [], { note = '', notes = [] } = {}) {
         const incoming = (Array.isArray(players) ? players : []).slice(0, MAX_PARTY_SIZE);
         if (!incoming.length) return false;
 
@@ -1478,6 +1493,9 @@ export class SimEditor {
         this._missingMemberIds = [];
         this._profileStatus = [];
         this._importSkipped = taggedSkipped;
+        this._importNotes = (Array.isArray(notes) ? notes : [])
+            .filter((entry) => pastedSlotToHrid[entry.slot])
+            .map((entry) => ({ text: entry.text, hrid: pastedSlotToHrid[entry.slot] }));
         this._externalNote = note || '';
         this._loadoutFetchNote = '';
         this._partyKeyAtLoad = null;
@@ -2027,6 +2045,7 @@ export class SimEditor {
         this._missingMemberIds = [];
         this._profileStatus = [];
         this._importSkipped = [];
+        this._importNotes = [];
         this._externalNote = '';
         this._loadoutFetchNote = '';
         this._selectedLoadoutName = '';
@@ -2253,6 +2272,7 @@ export class SimEditor {
         this._missingMemberIds = [];
         this._profileStatus = [];
         this._importSkipped = [];
+        this._importNotes = [];
         this._selectedLoadoutName = '';
         this._forgetAppliedLoadouts();
         this._partyKeyAtLoad = null;
@@ -2797,10 +2817,16 @@ export class SimEditor {
      * @returns {string} HTML for the note, or '' when everything was placed
      */
     _renderImportSkippedNote() {
+        const adjusted = (this._importNotes || []).map((entry) => entry.text);
+        const adjustedHtml = adjusted.length
+            ? `<div style="color:#c9a227; font-size:11px; margin:-4px 0 8px;">
+            Adjusted on import: ${escapeHtml(adjusted.join(' | '))}
+        </div>`
+            : '';
         const skipped = this._importSkipped || [];
-        if (!skipped.length) return '';
+        if (!skipped.length) return adjustedHtml;
         const names = [...new Set(skipped.map((entry) => entry.itemName || entry.itemHrid))];
-        return `<div style="color:#c9a227; font-size:11px; margin:-4px 0 8px;">
+        return `${adjustedHtml}<div style="color:#c9a227; font-size:11px; margin:-4px 0 8px;">
             Not equipped from the import: ${escapeHtml(names.join(', '))} — this game version's item
             data has no equipment slot for ${names.length === 1 ? 'it' : 'them'}, so the sim runs
             without ${names.length === 1 ? 'it' : 'them'}.
@@ -3044,7 +3070,7 @@ export class SimEditor {
                         if (errorEl) errorEl.textContent = 'Invalid format. Paste a Combat Sim Export JSON.';
                         return;
                     }
-                    this.importPlayers(result.players, result.names, result.skipped);
+                    this.importPlayers(result.players, result.names, result.skipped, result.notes);
                 });
             }
             const importCancel = editorArea.querySelector('#mwi-csim-import-cancel');
@@ -5366,6 +5392,7 @@ export class SimEditor {
                 if (this._selfHrid === hrid) this._selfHrid = null;
                 this._profileStatus = (this._profileStatus || []).filter((entry) => entry.hrid !== hrid);
                 this._importSkipped = (this._importSkipped || []).filter((entry) => entry.hrid !== hrid);
+                this._importNotes = (this._importNotes || []).filter((entry) => entry.hrid !== hrid);
                 this._forgetAppliedLoadouts(hrid);
                 // The panel-wide Loadout selection no longer names anything
                 // a loaded player wears — cleared to "Current Gear" rather
@@ -5418,7 +5445,7 @@ export class SimEditor {
                     }
                     return;
                 }
-                this.importPlayers(result.players, result.names, result.skipped);
+                this.importPlayers(result.players, result.names, result.skipped, result.notes);
                 const area = editorArea.querySelector('#mwi-csim-import-area');
                 if (area) area.style.display = 'none';
             });
@@ -5453,7 +5480,16 @@ export class SimEditor {
                 const skippedForUsed = Array.isArray(result.skipped)
                     ? result.skipped.filter((entry) => entry.slot === usedSlot)
                     : [];
-                this.replacePlayer(this._activeEditPlayer, result.players[0], result.names[0], skippedForUsed);
+                const notesForUsed = Array.isArray(result.notes)
+                    ? result.notes.filter((entry) => entry.slot === usedSlot)
+                    : [];
+                this.replacePlayer(
+                    this._activeEditPlayer,
+                    result.players[0],
+                    result.names[0],
+                    skippedForUsed,
+                    notesForUsed
+                );
                 const area = editorArea.querySelector('#mwi-csim-import-area');
                 if (area) area.style.display = 'none';
             });
@@ -5473,7 +5509,7 @@ export class SimEditor {
                     if (errorEl) errorEl.textContent = 'Invalid format. Paste a Shykai export JSON.';
                     return;
                 }
-                this.replaceParty(result.players, result.names, result.skipped);
+                this.replaceParty(result.players, result.names, result.skipped, { notes: result.notes });
                 const area = editorArea.querySelector('#mwi-csim-import-area');
                 if (area) area.style.display = 'none';
             });

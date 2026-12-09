@@ -1732,9 +1732,13 @@ function registerFeatures() {
             category: 'Combat',
             module: Combat.zoneIndices,
             async: false,
-            // The map numbering is the unconditional half — every zone button
-            // gets one. The task numbering only applies to combat tasks, so it
-            // is not what this asks about.
+            // Either numbering is reason to run: the module reads mapIndex and taskMapIndex and returns
+            // early only when both are off. Its own listeners start and stop it on either, so the registry
+            // never stops it (liveStop: false).
+            setting: ['mapIndex', 'taskMapIndex'],
+            liveStop: false,
+            // The health check only asks about the map numbering — every zone button gets one. The task
+            // numbering only applies to combat tasks, so with just that on there is nothing to look for.
             healthCheck: () =>
                 whenSetting('mapIndex', () =>
                     injectedInto(

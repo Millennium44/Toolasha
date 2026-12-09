@@ -29,6 +29,14 @@ const STORAGE_KEY_PREFIX = 'taskProtectedHrids';
 /** The cap-block settings, in the order the batched startup read wants them. */
 const CAP_BASES = ['taskCapProtection', 'taskCapCoinThreshold', 'taskCapCowbellThreshold'];
 
+/** How long a let-through reroll counts as unanswered before the mark is dropped. */
+const IN_FLIGHT_MS = 3000;
+
+/** Coin ladder 10K doubling to 320K; cowbell 1 doubling to 32. */
+function ladderCost(kind, count) {
+    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : Math.min(10000 * Math.pow(2, count), 320000);
+}
+
 const DEFAULT_COIN_THRESHOLD = 320000;
 const DEFAULT_COWBELL_THRESHOLD = 32;
 
@@ -58,6 +66,14 @@ class TaskRerollProtection {
         this.timerRegistry = createTimerRegistry();
         this._documentInterceptorAttached = false;
         this._interceptHandler = null;
+        // card -> {kind, baseCount, pending}: paid rerolls let through whose reply
+        // (the game's quests_updated) has not landed, so the card still shows the
+        // pre-reroll price. Read by _onDocumentClick; emptied by disable().
+        this._inFlight = new Map();
+        // card -> {signature}: any reroll (paid or free) let through while per-task protection is set, whose
+        // reply has not changed what the card shows. Until then the card still shows the OLD task, and the
+        // reroll's target may be a different, protected one. Read by _onDocumentClick; emptied by disable().
+        this._awaitingTask = new Map();
     }
 
     async initialize() {
@@ -360,6 +376,12 @@ class TaskRerollProtection {
         const quest = this._getQuestFromCard(card);
         const hrid = quest?.actionHrid || quest?.monsterHrid || '';
         const isPerTaskProtected = Boolean(hrid && this.protectedHrids.has(hrid));
+        // A task that cannot be read cannot be told apart from a protected one,
+        // and a reroll destroys it. With any per-task protection set, fail closed.
+        const isUnreadable = !hrid && this.protectedHrids.size > 0;
+        // A reroll already let through has not changed the card yet, so it still shows the old task while the
+        // click lands on whatever replaced it: the hrid read above says nothing about the target.
+        const isAwaitingTask = !isUnreadable && this.protectedHrids.size > 0 && this._taskPending(card, quest);
 
         // Cap protection (320K gold / 32 cowbells) is about not overspending,
         // and the MooPass free reroll costs nothing — there is no spend for it
@@ -368,14 +390,33 @@ class TaskRerollProtection {
         // sight to explain why. Per-task protection still covers it: that is a
         // choice about the task, and a free reroll destroys the task just the
         // same.
-        const isCapProtected = this.capProtectionEnabled && !isFreeReroll && this._isRerollAtCap(option, quest);
+        // A paid reroll already let through on this card has not been answered
+        // yet: the card still shows the old price, so judge at the next one.
+        const pending = !isFreeReroll && this.capProtectionEnabled ? this._pendingFor(card, option.kind, quest) : null;
+        if (pending?.unpriceable) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._showWarning(card, 'Waiting for the game...');
+            this.timerRegistry.scheduleTimeout(() => this._clearWarning(card), 1500);
+            return;
+        }
+        const isCapProtected =
+            this.capProtectionEnabled &&
+            !isFreeReroll &&
+            (pending
+                ? this._isRerollAtCap({ kind: option.kind, cost: pending.cost })
+                : this._isRerollAtCap(option, quest));
 
-        if (!isPerTaskProtected && !isCapProtected) return;
+        if (!isPerTaskProtected && !isUnreadable && !isAwaitingTask && !isCapProtected) {
+            this._markLetThrough(card, option, isFreeReroll, quest);
+            return;
+        }
 
         // Phase 2: confirmation window is open — allow the reroll through
         if (card.dataset.mwiRerollConfirmed === '1') {
             card.dataset.mwiRerollConfirmed = '';
             this._clearWarning(card);
+            this._markLetThrough(card, option, isFreeReroll, quest);
             return;
         }
 
@@ -390,7 +431,13 @@ class TaskRerollProtection {
         // Phase 1: lockdown active — absorb click silently
         if (card.dataset.mwiRerollLocked === '1') return;
 
-        const warningMsg = isPerTaskProtected ? 'Protected task! Unlocks in 3s...' : 'Reroll at cap! Unlocks in 3s...';
+        const warningMsg = isPerTaskProtected
+            ? 'Protected task! Unlocks in 3s...'
+            : isUnreadable
+              ? 'Could not read this task! Unlocks in 3s...'
+              : isAwaitingTask
+                ? 'Waiting for the game to show the new task... Unlocks in 3s...'
+                : 'Reroll at cap! Unlocks in 3s...';
 
         // Initial click — start 3s lockdown
         card.dataset.mwiRerollLocked = '1';
@@ -567,13 +614,98 @@ class TaskRerollProtection {
         let cost = option.cost;
         if (cost === null || cost === undefined) {
             if (!quest) return true;
-            cost =
-                option.kind === 'cowbell'
-                    ? Math.min(Math.pow(2, Number(quest.cowbellRerollCount) || 0), 32)
-                    : Math.min(10000 * Math.pow(2, Number(quest.coinRerollCount) || 0), 320000);
+            cost = ladderCost(option.kind, Number(this._countOf(option.kind, quest)) || 0);
         }
         if (option.kind === 'cowbell') return cost >= this.cowbellThreshold;
         return cost >= this.coinThreshold;
+    }
+
+    /** The quest's spent-reroll count for one currency. @private */
+    _countOf(kind, quest) {
+        return kind === 'cowbell' ? quest?.cowbellRerollCount : quest?.coinRerollCount;
+    }
+
+    /**
+     * The price of the next reroll on a card that has paid rerolls in flight, or
+     * null when none are. `unpriceable` means the ladder cannot be read, so the
+     * click has to wait for the game.
+     * @param {HTMLElement} card
+     * @param {string} kind - 'coin' or 'cowbell'
+     * @param {Object|null} quest
+     * @returns {{cost: number}|{unpriceable: true}|null}
+     * @private
+     */
+    _pendingFor(card, kind, quest) {
+        const entry = this._inFlight.get(card);
+        if (!entry || entry.kind !== kind) return null;
+        const count = Number(this._countOf(kind, quest));
+        if (!quest || !Number.isFinite(count) || entry.baseCount === null) return { unpriceable: true };
+        // The reply has landed once the card's own count moves off the one the
+        // first click saw; drop the mark and judge on what the card now says.
+        if (count !== entry.baseCount) {
+            this._inFlight.delete(card);
+            return null;
+        }
+        return { cost: ladderCost(kind, count + entry.pending) };
+    }
+
+    /** What identifies the task a card shows, plus its reroll counts, so a reply is seen as a change. @private */
+    _taskSignature(quest) {
+        if (!quest) return null;
+        const hrid = quest.actionHrid || quest.monsterHrid || '';
+        return [hrid, quest.coinRerollCount, quest.cowbellRerollCount, quest.mooPassRerollCount].join('|');
+    }
+
+    /**
+     * Whether a reroll let through on this card is still unanswered: the card shows what it showed then.
+     * @private
+     */
+    _taskPending(card, quest) {
+        const entry = this._awaitingTask.get(card);
+        if (!entry) return false;
+        const signature = this._taskSignature(quest);
+        if (signature !== null && signature !== entry.signature) {
+            this._awaitingTask.delete(card);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Note a reroll the interceptor let through: the cap-pricing mark (paid only, cap protection on) and the
+     * which-task mark (any reroll, per-task protection set). Separate maps: a free reroll must not move the ladder.
+     * @private
+     */
+    _markLetThrough(card, option, isFreeReroll, quest) {
+        if (!isFreeReroll && this.capProtectionEnabled) this._markInFlight(card, option.kind, quest);
+        if (this.protectedHrids.size > 0) {
+            const entry = { signature: this._taskSignature(quest) };
+            this._awaitingTask.set(card, entry);
+            this.timerRegistry.scheduleTimeout(() => {
+                if (this._awaitingTask.get(card) === entry) this._awaitingTask.delete(card);
+            }, IN_FLIGHT_MS);
+        }
+    }
+
+    /**
+     * Record that a paid reroll was let through on a card. Cleared when the
+     * card's count moves, after 3 s so a dropped reply never locks the button,
+     * and by disable().
+     * @private
+     */
+    _markInFlight(card, kind, quest) {
+        const count = Number(this._countOf(kind, quest));
+        const previous = this._inFlight.get(card);
+        const sameKind = previous && previous.kind === kind;
+        const entry = {
+            kind,
+            baseCount: sameKind ? previous.baseCount : quest && Number.isFinite(count) ? count : null,
+            pending: sameKind ? previous.pending + 1 : 1,
+        };
+        this._inFlight.set(card, entry);
+        this.timerRegistry.scheduleTimeout(() => {
+            if (this._inFlight.get(card) === entry) this._inFlight.delete(card);
+        }, IN_FLIGHT_MS);
     }
 
     /**
@@ -949,6 +1081,8 @@ class TaskRerollProtection {
         // belonged to) has already left behind
         this.timerRegistry.clearAll();
         this.confirmTimers = new WeakMap();
+        this._inFlight.clear();
+        this._awaitingTask.clear();
 
         // The click interceptor outlives everything else unless it is taken off
         // here: it is bound to the document, not to a card, so a feature that

@@ -815,6 +815,119 @@ describe('createDisplay names where a non-market figure came from', () => {
         expect(text).toContain('floor');
     });
 
+    test('essence and crate lines show the after-tax unit price their total is built from', () => {
+        game.initClientData = {
+            itemDetailMap: {
+                '/items/alchemy_essence': { name: 'Alchemy Essence' },
+                '/items/small_artisans_crate': { name: "Small Artisan's Crate" },
+            },
+        };
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        // A 4% market tax: the raw quote is 1000, what one drop realizes is 960
+        const drop = (itemHrid, isEssence, isRare, perHour) => ({
+            itemHrid,
+            count: 1,
+            dropRate: 0.1,
+            effectiveDropRate: 0.1,
+            price: 1000,
+            isEssence,
+            isRare,
+            revenuePerAttempt: 96,
+            revenuePerHour: perHour * 960,
+            dropsPerHour: perHour,
+        });
+
+        display.createDisplay(
+            container,
+            profitData({
+                unpricedOutputs: [],
+                dropRevenues: [
+                    drop('/items/alchemy_essence', true, false, 10),
+                    drop('/items/small_artisans_crate', false, true, 2),
+                ],
+            }),
+            'transmute',
+            '/items/cheese'
+        );
+
+        const text = container.textContent;
+        expect(text).toContain('Alchemy Essence: 10.00/hr');
+        expect(text).toContain('@ 960 → 9.60K/hr');
+        expect(text).toContain('@ 960 → 1.92K/hr');
+        expect(text).not.toContain('@ 1,000');
+    });
+
+    test('a normal drop line shows the after-tax unit price, and a coin stays at 1', () => {
+        game.initClientData = {
+            itemDetailMap: { '/items/cheese': { name: 'Cheese' }, '/items/coin': { name: 'Coin' } },
+        };
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const normal = (itemHrid, price, net, perHour) => ({
+            itemHrid,
+            count: 1,
+            dropRate: 1,
+            effectiveDropRate: 1,
+            price,
+            isEssence: false,
+            isRare: false,
+            revenuePerAttempt: net,
+            revenuePerHour: net * perHour,
+            dropsPerHour: perHour,
+        });
+
+        display.createDisplay(
+            container,
+            profitData({
+                unpricedOutputs: [],
+                dropRevenues: [normal('/items/cheese', 1000, 960, 10), normal('/items/coin', 1, 1, 500)],
+            }),
+            'decompose',
+            '/items/cheese_hat'
+        );
+
+        const text = container.textContent;
+        expect(text).toContain('Cheese: 10.00/hr');
+        expect(text).toContain('success) @ 960 → 9.60K/hr');
+        expect(text).toContain('success) @ 1 → 500/hr');
+        expect(text).not.toContain('@ 1,000');
+    });
+
+    test('a self-return drop worth 0 in the total still shows the price the item is worth', () => {
+        game.initClientData = { itemDetailMap: { '/items/eternal_cheese': { name: 'Eternal Cheese' } } };
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+
+        display.createDisplay(
+            container,
+            profitData({
+                unpricedOutputs: [],
+                dropRevenues: [
+                    {
+                        itemHrid: '/items/eternal_cheese',
+                        count: 1,
+                        dropRate: 0.5,
+                        effectiveDropRate: 0.5,
+                        price: 700,
+                        isEssence: false,
+                        isRare: false,
+                        isSelfReturn: true,
+                        revenuePerAttempt: 0,
+                        revenuePerHour: 0,
+                        dropsPerHour: 20,
+                    },
+                ],
+            }),
+            'transmute',
+            '/items/eternal_cheese'
+        );
+
+        const text = container.textContent;
+        expect(text).toContain('@ 700 → 0/hr');
+        expect(text).not.toContain('@ 0 →');
+    });
+
     test('a result with no assumed capes prints no cape note', () => {
         const container = document.createElement('div');
         document.body.appendChild(container);

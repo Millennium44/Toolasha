@@ -95,7 +95,8 @@ const LIVE_BY_OWN_LISTENER = {
     loadoutEnhancementDisplay:
         'Its own listener removes the overlays when switched off, and drawing checks the setting.',
     loadoutTalismanCheck: 'Its own listener re-runs annotate(), which removes the markers once the setting is off.',
-    zoneIndices: 'Gated on two settings (mapIndex, taskMapIndex); its own listeners enable or disable it on either.',
+    zoneIndices:
+        'Gated on either of two settings (mapIndex, taskMapIndex); its own listeners enable or disable it on either.',
     skillExperiencePercentage: 'Its own expPercentage listener calls disable() when switched off.',
     combatLevelProgress: 'Its own onSettingChange listener calls disable() when switched off.',
     altClickNavigation: 'Its own onSettingChange listener calls disable() when switched off.',
@@ -258,6 +259,11 @@ describe('feature registry gates', () => {
                     `registry does not default it: a teardown that leaves something behind must not be stopped live.`
             ).toMatch(/\bliveStop: (true|false)\b/);
         }
+    });
+
+    test('zoneIndices runs when only the task numbering is on, since the module reads both settings', () => {
+        const entry = entries.find((candidate) => candidate.key === 'zoneIndices');
+        expect(settingIdsOf(entry)).toEqual(['mapIndex', 'taskMapIndex']);
     });
 
     test('the allowlist names only entries that exist and still have no gate', () => {
