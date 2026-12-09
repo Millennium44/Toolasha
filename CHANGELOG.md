@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A sync pull no longer forgets that you turned the split gist layout off on this device, so it keeps writing chunks instead of following the gist. If a pull already dropped that choice, untick the setting once more.
 
+### Sync uploads only what changed on existing gists
+
+Devices left at the default now switch an existing sync gist to the "upload only what changed" layout once every device pushing to it has run this version for two months, cutting each push from the whole backup (several MB) to the changed parts.
+
 ### Alchemy Best Items re-prices on market updates
 
 The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. An open breakdown stays open across the refresh.
