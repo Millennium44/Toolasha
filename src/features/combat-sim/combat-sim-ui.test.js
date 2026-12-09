@@ -20134,7 +20134,7 @@ describe('pins and exclusions are remembered per character (#545)', () => {
 
     test('a failed save keeps the choice, says so, and clears the note when a save works', async () => {
         ui._renderUpgradeResults(analysis());
-        vi.spyOn(storage, 'set').mockRejectedValueOnce(new Error('disk full'));
+        vi.spyOn(storage, 'update').mockRejectedValueOnce(new Error('disk full'));
         vi.spyOn(console, 'error').mockImplementation(() => {});
 
         click('pin', 'Cape');
@@ -20166,7 +20166,7 @@ describe('pins and exclusions are remembered per character (#545)', () => {
         ui._renderUpgradeResults(analysis());
         click('pin', 'Cape');
         await settle();
-        vi.spyOn(storage, 'set').mockResolvedValueOnce(false);
+        vi.spyOn(storage, 'update').mockResolvedValueOnce(null);
         vi.spyOn(console, 'error').mockImplementation(() => {});
 
         container().querySelector('[data-budget-clear-all]').click();
@@ -20176,9 +20176,9 @@ describe('pins and exclusions are remembered per character (#545)', () => {
         expect(container().querySelector('[data-budget-save-failed]')).toBeTruthy();
     });
 
-    test('a save that resolves false (no IndexedDB, quota) counts as failed', async () => {
+    test('a save storage refuses (no IndexedDB, quota) counts as failed', async () => {
         ui._renderUpgradeResults(analysis());
-        vi.spyOn(storage, 'set').mockResolvedValueOnce(false);
+        vi.spyOn(storage, 'update').mockResolvedValueOnce(null);
         vi.spyOn(console, 'error').mockImplementation(() => {});
 
         click('pin', 'Cape');

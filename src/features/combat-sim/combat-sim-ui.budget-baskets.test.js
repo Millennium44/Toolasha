@@ -1570,6 +1570,64 @@ describe('budget baskets A and B (#545)', () => {
         expect(ui._activeBasket()).toBe('B');
         expect(container().querySelector('[data-budget-baskets-unread]')).toBeNull();
     });
+
+    test('two tabs on one character: switching, renaming or editing B never puts back an old basket A', async () => {
+        const other = new ui.constructor();
+        try {
+            other.buildPanel();
+            other._upgradePlanMetric = 'profit';
+            other._upgradeBudget = 500;
+            other._upgradeBudgetText = '500';
+            await settle();
+            other._renderUpgradeResults(analysis());
+            ui._renderUpgradeResults(analysis());
+            const otherBox = () => other.panel.querySelector('#mwi-csim-upgrade-results');
+
+            // Tab 2 pins Cape into basket A and changes the budget
+            [...otherBox().querySelectorAll('[data-budget-act="pin"]')]
+                .find((b) => b.getAttribute('data-budget-label') === 'Cape')
+                .click();
+            otherBox().querySelector('#mwi-csim-budget-input').value = '600';
+            otherBox().querySelector('#mwi-csim-budget-plan').click();
+            await settle();
+            expect(mocks.store.get(KEY_A())).toMatchObject({ pins: [[idOf('Cape'), 'Cape']], budgetText: '600' });
+
+            // Tab 1, which never saw that, switches baskets, renames B and edits B: none of it writes basket A
+            const writesOfA = () =>
+                [...storage.set.mock.calls, ...storage.update.mock.calls].filter(([key]) =>
+                    String(key).startsWith('combatSimBudgetConstraints')
+                ).length;
+            vi.spyOn(storage, 'set');
+            vi.spyOn(storage, 'update');
+            openTab('B');
+            container().querySelector('[data-budget-rename="B"]').click();
+            const field = container().querySelector('[data-budget-name-input="B"]');
+            field.value = 'Push';
+            field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+            click('pin', 'Ring');
+            await settle();
+
+            expect(writesOfA()).toBe(0);
+            expect(mocks.store.get(KEY_A())).toEqual({
+                pins: [[idOf('Cape'), 'Cape']],
+                excludes: [],
+                budgetText: '600',
+                metric: 'profit',
+            });
+            expect(mocks.store.get(KEY_B()).names.B).toBe('Push');
+
+            // Tab 1 then pins Amulet into A: the write keeps tab 2's pin and budget, and tab 1 now shows both pins
+            openTab('A');
+            click('pin', 'Amulet');
+            await settle();
+            const storedA = mocks.store.get(KEY_A());
+            expect(storedA.pins.map(([id]) => id).sort()).toEqual([idOf('Amulet'), idOf('Cape')].sort());
+            expect(storedA.budgetText).toBe('600');
+            expect([...ui._budgetConstraints('A').pins.keys()].sort()).toEqual([idOf('Amulet'), idOf('Cape')].sort());
+        } finally {
+            other.destroy();
+        }
+    });
 });
 
 describe('the budget baskets sync fold', () => {

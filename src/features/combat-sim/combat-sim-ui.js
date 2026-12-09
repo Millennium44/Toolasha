@@ -17445,11 +17445,8 @@ class CombatSimUI {
     _budgetOp(slot, op) {
         this._budgetOpSeq = (this._budgetOpSeq || 0) + 1;
         if (!this._budgetOps) this._budgetOps = [];
+        // Dropped only once written (or for a character switch), so an unwritten one is never lost
         this._budgetOps.push({ ...op, slot, seq: this._budgetOpSeq });
-        // Basket A's are needed only while a read is out: a long session keeps the latest few hundred. Basket B's
-        // are dropped only once written
-        const oldestA = this._budgetOpSeq - 400;
-        this._budgetOps = this._budgetOps.filter((entry) => entry.slot !== 'A' || entry.seq > oldestA);
         const basket = this._budgetConstraints(slot);
         const next = replayBudgetOps(basket, [op]);
         basket.pins.clear();
@@ -17471,6 +17468,13 @@ class CombatSimUI {
         return BUDGET_RECORD_PARTS.filter((part) => (edits[part] || 0) > (synced[part] || 0));
     }
 
+    /** Basket A's key's parts ('A' pins and exclusions, 'shared' amount and axis) changed since last written. @private */
+    _aDirtyParts() {
+        const edits = this._budgetEdits || {};
+        const synced = this._aSynced || {};
+        return ['A', 'shared'].filter((part) => (edits[part] || 0) > (synced[part] || 0));
+    }
+
     /**
      * Empty every basket in memory, for a character switch (stored copies are untouched: see
      * `_saveBudgetConstraints`). The arriving character's are read when its panel is built.
@@ -17488,6 +17492,8 @@ class CombatSimUI {
         this._basketsSynced = {};
         this._budgetOps = [];
         this._basketsOpsFrom = this._budgetOpSeq || 0;
+        this._aSynced = {};
+        this._aOpsFrom = this._budgetOpSeq || 0;
         this._budgetRenaming = null;
         this._basketSnapshotDue = null;
         // A read still in flight was started before this and must not put its answer back
@@ -17543,39 +17549,85 @@ class CombatSimUI {
     }
 
     /**
+     * Basket A's record with this tab's unwritten changes laid over the stored one. Pure and synchronous, for
+     * `storage.update`: the stored pins and exclusions with this tab's operations replayed on them (a stored pin
+     * beats a stored exclusion for the same id), so a pin another tab saved is kept; the amount and axis are this
+     * tab's only when it changed them, otherwise the stored ones (this tab's where the record has none). The shape
+     * `{pins, excludes, budgetText, metric}` is kept, with any other field the record carries.
+     * @param {*} current - What is stored
+     * @param {{ops: Array, shared: Object|null, fallback: {budgetText: string, metric: string}}} change
+     * @returns {Object}
+     * @private
+     */
+    static _mergeConstraintsRecord(current, { ops, shared, fallback }) {
+        const rec = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+        const stored = { pins: budgetPairsMap(rec.pins), excludes: budgetPairsMap(rec.excludes) };
+        for (const id of stored.pins.keys()) stored.excludes.delete(id);
+        const next = replayBudgetOps(stored, ops);
+        const source = shared || {
+            budgetText: typeof rec.budgetText === 'string' ? rec.budgetText : fallback.budgetText,
+            metric: typeof rec.metric === 'string' ? rec.metric : fallback.metric,
+        };
+        return {
+            ...rec,
+            pins: [...next.pins],
+            excludes: [...next.excludes],
+            budgetText: source.budgetText,
+            metric: source.metric,
+        };
+    }
+
+    /**
      * Write basket A (with the shared amount and axis) to its key, in the shape it always had, and the baskets
      * record part by part. Both writes are issued before the first await, so a character switch between the click
-     * and the write cannot file either under the next character. The baskets key is written only once it has been
+     * and the write cannot file either under the next character. Basket A's key is written only when its pins or
+     * the amount and axis changed since it was last written, in one `storage.update` that replays this tab's
+     * operations on the stored pins, so switching or renaming a basket, or editing B, never puts this tab's copy
+     * of A over one another tab saved since. The baskets key is written only once it has been
      * read for this character, only for the parts this tab changed, in one `storage.update` (so another tab's
      * write between our read and our write is merged, not overwritten); a record from a newer build is never
      * written. A failed write is kept in memory, said so on the plan, and retried by the next save.
      * @private
      */
     async _saveBudgetConstraints() {
-        const { pins, excludes } = this._budgetConstraints('A');
-        const payload = {
-            pins: [...pins],
-            excludes: [...excludes],
-            budgetText: this._upgradeBudgetText || '',
-            metric: this._upgradePlanMetric || '',
-        };
         const epoch = this._budgetConstraintsEpoch || 0;
         this._budgetSaveSeq = (this._budgetSaveSeq || 0) + 1;
         const seq = this._budgetSaveSeq;
-        // Whether a write already issued failed. storage.set resolves false (no IndexedDB, quota) rather than rejecting
-        const failedWrite = async (pending, what) => {
-            try {
-                if ((await pending) === false) {
-                    console.error(`[CombatSimUI] Failed to save the budget ${what}: storage refused the write`);
+        let writeA = Promise.resolve(null);
+        const dirtyA = this._aDirtyParts();
+        if (dirtyA.length) {
+            // Everything the write needs is taken now: the update's merge never reads this panel
+            const edits = this._budgetEdits || {};
+            const marks = { A: edits.A || 0, shared: edits.shared || 0 };
+            const topSeq = this._budgetOpSeq || 0;
+            const ops = this._budgetOpsSince('A', this._aOpsFrom || 0);
+            const ours = { budgetText: this._upgradeBudgetText || '', metric: this._upgradePlanMetric || '' };
+            const change = { ops, shared: dirtyA.includes('shared') ? ours : null, fallback: ours };
+            // The key is resolved now, before any await
+            const pending = storage.update(
+                characterKey(BUDGET_CONSTRAINTS_KEY),
+                (current) => CombatSimUI._mergeConstraintsRecord(current, change),
+                'settings'
+            );
+            writeA = (async () => {
+                let outcome;
+                try {
+                    outcome = await pending;
+                } catch (error) {
+                    console.error('[CombatSimUI] Failed to save the budget pins and exclusions:', error);
                     return true;
                 }
+                if (!outcome) {
+                    console.error(
+                        '[CombatSimUI] Failed to save the budget pins and exclusions: storage refused the write'
+                    );
+                    return true;
+                }
+                if (epoch !== (this._budgetConstraintsEpoch || 0)) return false;
+                this._adoptStoredA(outcome.value, { marks, opsFrom: topSeq, written: true });
                 return false;
-            } catch (error) {
-                console.error(`[CombatSimUI] Failed to save the budget ${what}:`, error);
-                return true;
-            }
-        };
-        const writeA = failedWrite(writeScoped(BUDGET_CONSTRAINTS_KEY, payload, 'settings'), 'pins and exclusions');
+            })();
+        }
         let writeB = Promise.resolve(null);
         const dirty = this._budgetBasketsRead === 'ok' ? this._basketsDirtyParts() : [];
         if (dirty.length) {
@@ -17624,7 +17676,7 @@ class CombatSimUI {
         // Only the panel that is still showing these baskets, and only the latest save, says how it went
         if (epoch !== (this._budgetConstraintsEpoch || 0) || seq !== this._budgetSaveSeq) return;
         let changed = false;
-        if (failedA !== Boolean(this._budgetConstraintsSaveFailed)) {
+        if (failedA !== null && failedA !== Boolean(this._budgetConstraintsSaveFailed)) {
             this._budgetConstraintsSaveFailed = failedA;
             changed = true;
         }
@@ -17633,6 +17685,51 @@ class CombatSimUI {
             changed = true;
         }
         if (changed && this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
+    }
+
+    /**
+     * Take basket A's stored record into memory (after a read or our own merged write): the stored pins and
+     * exclusions with every operation after `opsFrom` replayed on them, and the stored amount and axis unless the
+     * player changed them since `marks`. After a write, the operations it carried are dropped and the parts it
+     * wrote are marked in step with storage; a read marks nothing, so an unwritten change is still written.
+     * @param {Object|null} record - The stored record
+     * @param {{marks: Object, opsFrom: number, written?: boolean, render?: boolean}} options
+     * @returns {boolean} Whether anything shown changed
+     * @private
+     */
+    _adoptStoredA(record, { marks, opsFrom, written = false, render = true }) {
+        const before = this._budgetStateSignature();
+        const edits = this._budgetEdits || {};
+        const stored = { pins: budgetPairsMap(record?.pins), excludes: budgetPairsMap(record?.excludes) };
+        // One id is one thing: a stored pin and exclusion for the same id keeps the pin
+        for (const id of stored.pins.keys()) stored.excludes.delete(id);
+        const next = replayBudgetOps(stored, this._budgetOpsSince('A', opsFrom));
+        this._upgradePins = next.pins;
+        this._upgradeExcludes = next.excludes;
+        if ((edits.shared || 0) === (marks.shared || 0)) {
+            // The amount and axis: a record from before they were saved keeps what the panel has
+            const budgetText =
+                typeof record?.budgetText === 'string' ? record.budgetText : this._upgradeBudgetText || '';
+            if (budgetText !== (this._upgradeBudgetText || '')) {
+                this._upgradeBudgetText = budgetText;
+                const typed = parseKMB(budgetText);
+                this._upgradeBudget = Number.isFinite(typed) ? typed : 0;
+            }
+            if (UPGRADE_PLAN_METRICS.some((m) => m.key === record?.metric)) this._upgradePlanMetric = record.metric;
+        }
+        if (written) {
+            this._aOpsFrom = opsFrom;
+            this._budgetOps = (this._budgetOps || []).filter((op) => op.slot !== 'A' || op.seq > opsFrom);
+            if (!this._aSynced) this._aSynced = {};
+            for (const part of ['A', 'shared']) {
+                this._aSynced[part] = Math.max(this._aSynced[part] || 0, marks[part] || 0);
+            }
+            // A read that was out when this landed may predate it: it does not put basket A back
+            this._aWrites = (this._aWrites || 0) + 1;
+        }
+        const changed = this._budgetStateSignature() !== before;
+        if (render && changed && this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
+        return changed;
     }
 
     /**
@@ -17719,9 +17816,7 @@ class CombatSimUI {
     async _restoreBudgetConstraints(reads = DIRECT_READS) {
         const epoch = this._budgetConstraintsEpoch || 0;
         const characterId = dataManager.getCurrentCharacterId?.();
-        const editsBefore = { ...(this._budgetEdits || {}) };
-        const opsBefore = this._budgetOpSeq || 0;
-        const untouched = (part) => ((this._budgetEdits || {})[part] || 0) === (editsBefore[part] || 0);
+        const writesBefore = this._aWrites || 0;
         try {
             const [saved, baskets] = await Promise.all([
                 reads.scoped(BUDGET_CONSTRAINTS_KEY, 'settings', null),
@@ -17734,27 +17829,18 @@ class CombatSimUI {
             if (characterId !== dataManager.getCurrentCharacterId?.()) return;
             const before = this._budgetStateSignature();
             const readBefore = this._budgetBasketsRead;
-            // Basket A: the stored pins, with whatever the player did while the read was out replayed on them
-            const storedA = { pins: budgetPairsMap(saved?.pins), excludes: budgetPairsMap(saved?.excludes) };
-            // One id is one thing: a stored pin and exclusion for the same id keeps the pin
-            for (const id of storedA.pins.keys()) storedA.excludes.delete(id);
-            const playedA = this._budgetOpsSince('A', opsBefore);
-            const nextA = replayBudgetOps(storedA, playedA);
-            this._upgradePins = nextA.pins;
-            this._upgradeExcludes = nextA.excludes;
-            // The write the player's change made went out before the stored pins were known: write them together
-            let writeNow = playedA.length > 0;
-            if (untouched('shared')) {
-                // The amount and axis: a record from before they were saved keeps what the panel has
-                const budgetText =
-                    typeof saved?.budgetText === 'string' ? saved.budgetText : this._upgradeBudgetText || '';
-                if (budgetText !== (this._upgradeBudgetText || '')) {
-                    this._upgradeBudgetText = budgetText;
-                    const typed = parseKMB(budgetText);
-                    this._upgradeBudget = Number.isFinite(typed) ? typed : 0;
-                }
-                if (UPGRADE_PLAN_METRICS.some((m) => m.key === saved?.metric)) this._upgradePlanMetric = saved.metric;
+            // Basket A: the stored pins with every unwritten operation replayed on them, and the stored amount and
+            // axis unless the player changed them since they were last written. A write of ours that landed while
+            // the read was out is newer than what it read, and is what memory already holds
+            if ((this._aWrites || 0) === writesBefore) {
+                this._adoptStoredA(saved, {
+                    marks: { ...(this._aSynced || {}) },
+                    opsFrom: this._aOpsFrom || 0,
+                    render: false,
+                });
             }
+            // A change the player made before the read landed is written now, merged with what is stored
+            let writeNow = this._aDirtyParts().length > 0;
             if (baskets?.ok) {
                 const value = baskets.value;
                 const record = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
