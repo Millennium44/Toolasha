@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth Next keeps an armed shroud on the route's room
+
+With a shroud already armed, Next now picks only the route's next room, never another planned shroud room ahead of it. A shroud armed for a room off the route shows "use or cancel the armed shroud first".
+
 ### Combat Sim Budget plans hold two baskets side by side
 
 The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
