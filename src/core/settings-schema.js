@@ -6002,8 +6002,8 @@ export const settingsGroups = {
                 help:
                     'Upload only the parts of your sync data that changed, not the whole backup each time. Set per ' +
                     'device. Left untouched, it switches once every device pushing to your gist has run this ' +
-                    'version or newer for a month. Turn it on by hand only once all devices run 3.97.0 or newer: ' +
-                    'older ones cannot read it.',
+                    'version or newer for two months. Turn it on by hand only once all devices run 3.97.0+: older ' +
+                    'ones cannot read it.',
             },
             sync_onSwitch: {
                 id: 'sync_onSwitch',

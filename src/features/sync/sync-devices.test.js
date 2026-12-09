@@ -174,4 +174,42 @@ describe('allDevicesAtLeast', () => {
         expect(allDevicesAtLeast({ ...record, basedOn: 'v3' }, '3.97.0', { now })).toBe(false);
         expect(allDevicesAtLeast({ ...record, devicesBasedOn: undefined }, '3.97.0', { now })).toBe(false);
     });
+
+    test('judged on a server time only: none, an unknown start, or a start after it says no', () => {
+        const record = settled({ a: { build: '3.99.0', seenAt: iso(T0) } });
+        expect(allDevicesAtLeast(record, '3.97.0')).toBe(false);
+        expect(allDevicesAtLeast(record, '3.97.0', { now: null })).toBe(false);
+        expect(allDevicesAtLeast({ ...record, devicesSince: null }, '3.97.0', { now })).toBe(false);
+        // A start later than the time judged at (another clock's) is never old enough
+        expect(allDevicesAtLeast({ ...record, devicesSince: iso(now + DAY) }, '3.97.0', { now })).toBe(false);
+    });
+
+    test('the window is sixty days: exactly sixty says yes, a minute short says no', () => {
+        expect(DEVICE_SEEN_WINDOW_MS).toBe(60 * DAY);
+        const record = settled({ a: { build: '3.99.0', seenAt: iso(T0) } });
+        expect(allDevicesAtLeast(record, '3.97.0', { now: T0 + 60 * DAY })).toBe(true);
+        expect(allDevicesAtLeast(record, '3.97.0', { now: T0 + 60 * DAY - 60_000 })).toBe(false);
+        expect(allDevicesAtLeast(record, '3.97.0', { now: T0 + 31 * DAY })).toBe(false);
+    });
+});
+
+describe('stampDevices with no server time', () => {
+    test('stamps unknown times, and the next write with one fills them without losing a device', () => {
+        const first = stampDevices(null, { id: 'a', build: '3.99.0' }, null);
+        expect(first).toEqual({
+            devices: { a: { build: '3.99.0', seenAt: null } },
+            devicesSince: null,
+            devicesBasedOn: null,
+        });
+        const next = stampDevices({ ...first }, { id: 'b', build: '3.99.0' }, T0, 'v1');
+        expect(next.devicesSince).toBe(iso(T0));
+        expect(next.devices).toEqual({
+            a: { build: '3.99.0', seenAt: iso(T0) },
+            b: { build: '3.99.0', seenAt: iso(T0) },
+        });
+        // A carried start is kept when this write has no time; its own seenAt is unknown
+        const later = stampDevices({ basedOn: 'v1', ...next }, { id: 'c', build: '3.99.0' }, null, 'v2');
+        expect(later.devicesSince).toBe(iso(T0));
+        expect(later.devices.c.seenAt).toBeNull();
+    });
 });

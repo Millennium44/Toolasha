@@ -104,6 +104,8 @@ async function commit(changes) {
     gist.files = next;
     const version = `v${(gist.counter += 1).toString().padStart(4, '0')}`;
     gist.history.unshift(version);
+    // GitHub's clock, which a test may set apart from the devices' own
+    gist.times.set(version, new Date(gist.clock ?? Date.now()).toISOString());
     gist.revisions.set(version, new Map(next));
 }
 
@@ -122,7 +124,12 @@ function gistBody(files, history) {
             raw_url: `${RAW_HOST}/${file.sha}/${name}`,
         };
     }
-    return { id: GIST, description: 'Toolasha sync', files: out, history: history.map((version) => ({ version })) };
+    return {
+        id: GIST,
+        description: 'Toolasha sync',
+        files: out,
+        history: history.map((version) => ({ version, committed_at: gist.times.get(version) })),
+    };
 }
 
 async function route(url, init = {}) {
@@ -132,7 +139,10 @@ async function route(url, init = {}) {
         return text === undefined ? { status: 404, body: 'Not Found' } : { status: 200, body: text };
     }
     const path = url.replace('https://api.github.com', '');
-    if (path.startsWith(`/gists/${GIST}/commits`)) return { status: 200, body: [{ version: gist.history[0] }] };
+    if (path.startsWith(`/gists/${GIST}/commits`)) {
+        const head = gist.history[0];
+        return { status: 200, body: head ? [{ version: head, committed_at: gist.times.get(head) }] : [] };
+    }
     const revision = /^\/gists\/g1\/(v\d+)$/.exec(path);
     if (revision && gist.failRevisions.has(revision[1])) return { status: 500, body: { message: 'Server Error' } };
     if (revision) {
@@ -191,6 +201,8 @@ beforeEach(() => {
         holdManifestWrite: null,
         afterCommit: null,
         failRevisions: new Set(),
+        times: new Map(),
+        clock: null,
     };
     device.settings = {};
     device.records = new Map();
@@ -800,10 +812,11 @@ describe('a device that never chose a layout follows the gist', () => {
                 };
             };
 
-            // Device a (3.98.0) writes chunks into a new gist: the record starts with it
+            // Device a (3.98.0) writes chunks into a new gist: the record starts with it, its times unknown (a new
+            // gist has no version GitHub timed yet)
             const first = await sealed(textOf('a'));
             await writeSyncGist('tok', GIST, first.manifest, first.chunks, 0, null, { device: stamp('a', '3.98.0') });
-            const since = headManifest().devicesSince;
+            expect(headManifest().devicesSince).toBeNull();
             expect(Object.keys(headManifest().devices)).toEqual(['a']);
             expect(olderBuildReads(headManifest())).toBe(true);
 
@@ -819,7 +832,9 @@ describe('a device that never chose a layout follows the gist', () => {
                 { device: stamp('b', '3.99.0') }
             );
             expect(headManifest().layout).toBe(2);
-            expect(headManifest().devicesSince).toBe(since);
+            // The start filled with GitHub's time for a's write, the version b listed
+            const since = headManifest().devicesSince;
+            expect(since).toBe(gist.times.get(gist.history[1]));
             expect(headManifest().devices).toMatchObject({ a: { build: '3.98.0' }, b: { build: '3.99.0' } });
 
             // An older build writes its manifest from scratch: no record at all, which reads as unknown
@@ -921,7 +936,9 @@ describe('a device that never chose a layout follows the gist', () => {
             );
             const head = headManifest();
             expect(Object.keys(head.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
-            expect(head.devicesSince > since).toBe(true);
+            // A new gist's first record has no GitHub time; the split write filled it, and the rewrite starts later
+            expect(since).toBeNull();
+            expect(head.devicesSince > splitWrite.devicesSince).toBe(true);
         });
 
         test('a restore puts a revision back with no record', async () => {
@@ -953,8 +970,11 @@ describe('a device that never chose a layout follows the gist', () => {
             vi.restoreAllMocks();
         });
 
-        /** A sealed chunk push by device `id` on `version`, `daysAgo` days ago, stamping the manifest's record */
-        async function stampedPush(marker, id, version, daysAgo) {
+        /**
+         * A sealed chunk push by device `id` on `version`, committed by GitHub `daysAgo` days ago, stamping the
+         * manifest's record. `clockDays` sets the device's own clock that many days off (negative: slow)
+         */
+        async function stampedPush(marker, id, version, daysAgo, { clockDays = 0 } = {}) {
             const { serverKind } = await import('./sync-server.js');
             const text = textOf(marker);
             const sealed = await encryptBytes(await gzipText(text), 'mine');
@@ -966,19 +986,22 @@ describe('a device that never chose a layout follows the gist', () => {
                 compressed: 'gzip',
                 encrypted: { v: 1, ...envelope },
             });
+            gist.clock = Date.now() - daysAgo * DAY;
             vi.useFakeTimers({ toFake: ['Date'] });
-            vi.setSystemTime(Date.now() - daysAgo * DAY);
+            vi.setSystemTime(Date.now() + clockDays * DAY);
             try {
                 await writeSyncGist('tok', GIST, manifest, chunks, 0, null, { device: { id, build: version } });
             } finally {
                 vi.useRealTimers();
+                gist.clock = null;
             }
         }
 
-        /** Two devices on new builds, the record begun 31 days ago: settled */
+        /** Two devices on new builds, the record begun 70 days ago by GitHub's clock: settled */
         async function settledGist() {
-            await stampedPush('a', 'a', '3.98.0', 31);
-            await stampedPush('a later', 'a', '3.98.0', 20);
+            await stampedPush('a', 'a', '3.98.0', 70);
+            await stampedPush('a later', 'a', '3.98.0', 40);
+            await stampedPush('a again', 'a', '3.98.0', 20);
             await stampedPush('b', 'b', '3.99.0', 1);
         }
 
@@ -1025,6 +1048,49 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(await pushQuietly()).toMatchObject({ ok: true });
             expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
             expect(holdsParts()).toBe(false);
+        });
+
+        test('a writer whose clock is three months slow cannot age the record', async () => {
+            // An older build pushed just now; then two new builds whose clocks run 90 days behind
+            await olderBuildPush(textOf('older build'));
+            await stampedPush('a', 'a', '3.99.0', 0, { clockDays: -90 });
+            await stampedPush('b', 'b', '3.99.0', 0, { clockDays: -90 });
+            const since = Date.parse(headManifest().devicesSince);
+            expect(Date.now() - since).toBeLessThan(DAY);
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('a follower whose clock is three months fast cannot judge a young record old', async () => {
+            await olderBuildPush(textOf('older build'));
+            await stampedPush('a', 'a', '3.99.0', 0);
+            await stampedPush('b', 'b', '3.99.0', 0);
+            joinHead();
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(Date.now() + 90 * DAY);
+            try {
+                expect(await pushQuietly()).toMatchObject({ ok: true });
+            } finally {
+                vi.useRealTimers();
+            }
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+        });
+
+        test('no server time in GitHub’s answers: no switch', async () => {
+            await settledGist();
+            const since = headManifest().devicesSince;
+            // Answers whose history carries no commit time
+            gist.times = new Map();
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            // The record went on with this device's time unknown, not taken from this device's clock
+            expect(headManifest().devicesSince).toBe(since);
+            expect(headManifest().devices[device.records.get('toolasha_sync_deviceId')].seenAt).toBeNull();
         });
 
         test('one device on 3.96.x in the record keeps chunks', async () => {
@@ -1125,6 +1191,16 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
             expect(holdsParts()).toBe(false);
             expect(await headPayload()).toContain('"actionSortMode_mine after"');
+            // The older build's chunk write ended the record: a new one starts at that write's commit time, so the
+            // follower stays in chunks until it has run a whole window again
+            const record = headManifest();
+            expect(Object.keys(record.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+            expect(Date.now() - Date.parse(record.devicesSince)).toBeLessThan(DAY);
+            packs.mockClear();
+            device.localText = textOf('mine later');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(packs.mock.calls.map(([, split]) => split)).toEqual([false]);
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
         });
 
         test('a split gist with a settled record stays split, packed once with no refused packing', async () => {
@@ -1217,7 +1293,7 @@ describe('a device that never chose a layout follows the gist', () => {
             const sequence = packs.mock.calls.map(([, split]) => split);
             expect(sequence.slice(0, 3)).toEqual([false, true, false]);
             expect(sequence.at(-1)).toBe(false);
-            expect(gist.patches).toBe(4);
+            expect(gist.patches).toBe(5);
             expect(merges.mock.calls.length).toBe(1);
             expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
 

@@ -832,8 +832,15 @@ class SyncManager {
         // Following the gist, the first guess is the layout this device's last push to it settled on: packing the
         // other first is a whole payload compressed for nothing on every push
         if (layout.follows) {
-            const last = await readBookkeeping(KEY_WRITE_LAYOUT, null);
-            if (gistId && last?.gistId === gistId && typeof last.split === 'boolean') {
+            // Only a hint: a record that cannot be read gives no guess, never a stopped push
+            let last = null;
+            try {
+                const read = await storage.tryGet(KEY_WRITE_LAYOUT, STORE);
+                last = read?.found && read.value && typeof read.value === 'object' ? read.value : null;
+            } catch (error) {
+                console.warn('[Sync] Could not read the remembered write layout; packing the default first:', error);
+            }
+            if (gistId && last && last.gistId === gistId && typeof last.split === 'boolean') {
                 layout = { split: last.split && Boolean(globalThis.crypto?.subtle), follows: true };
             }
         }

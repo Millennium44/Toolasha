@@ -877,6 +877,16 @@ let headReadCount = 0;
  *   reads the gist in full, as it did before)
  */
 export async function readGistHead(token, gistId) {
+    return (await readGistHeadCommit(token, gistId))?.version ?? null;
+}
+
+/**
+ * The gist's newest version and GitHub's time for it (its `committed_at`), or null when either cannot be read.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @returns {Promise<{version: string, committedAt: number|null}|null>} The head, or null
+ */
+async function readGistHeadCommit(token, gistId) {
     try {
         // Never from a cache: GitHub marks the answer cacheable for 60 s, a write does not invalidate it, and
         // the manager fallback has no `no-store`. A query no two reads share keeps any cache out of it
@@ -884,12 +894,24 @@ export async function readGistHead(token, gistId) {
         const fresh = `${Date.now()}-${headReadCount}`;
         const path = `/gists/${encodeURIComponent(gistId)}/commits?per_page=1&t=${fresh}`;
         const exchange = await apiExchange(token, 'GET', path);
-        const head = Array.isArray(exchange.data) ? exchange.data[0]?.version : null;
-        return typeof head === 'string' && head ? head : null;
+        const entry = Array.isArray(exchange.data) ? exchange.data[0] : null;
+        const head = entry?.version;
+        if (typeof head !== 'string' || !head) return null;
+        return { version: head, committedAt: commitTime(entry) };
     } catch (error) {
         console.warn('[GistClient] Could not read the gist head:', error?.message || error);
         return null;
     }
+}
+
+/**
+ * GitHub's time for a history entry (`committed_at`), in milliseconds, or null.
+ * @param {*} entry - A gist history or commits entry
+ * @returns {number|null} Milliseconds
+ */
+function commitTime(entry) {
+    const at = typeof entry?.committed_at === 'string' ? Date.parse(entry.committed_at) : NaN;
+    return Number.isFinite(at) ? at : null;
 }
 
 /**
@@ -1613,8 +1635,6 @@ export async function writeSyncGist(
     let plaintextConfirmed = false;
     let serverConfirmed = false;
     let attempts = 0;
-    // The time the device record stamps, once per write, so a conflict retry can replay the same body
-    const writeTime = Date.now();
 
     const attempt = async () => {
         attempts += 1;
@@ -1682,6 +1702,14 @@ export async function writeSyncGist(
         ) {
             base = await readBaseManifest(token, gistId, listing.version, listing.manifestFile);
         }
+        // GitHub's time for the listed version, which the device record is stamped and judged by (sync-devices.js):
+        // never this device's clock. A listing proved unchanged by a 304 carries none, so the head is asked; a
+        // head that moved on, or no time at all, stamps no times and switches nothing
+        let serverNow = Number.isFinite(listing?.committedAt) ? listing.committedAt : null;
+        if (serverNow === null && gistId && (followGist || device) && listing?.version) {
+            const head = await readGistHeadCommit(token, gistId);
+            if (head?.version === listing.version) serverNow = head.committedAt;
+        }
 
         // A device that never chose a layout writes the one the gist already has (see `listedLayout`): a split
         // write over a chunk gist would lock out every device on a build from before the split layout. A chunk
@@ -1691,7 +1719,7 @@ export async function writeSyncGist(
         let switching = false;
         if (followGist && gistId) {
             let wanted = listedLayout({ ...listing, manifest: base });
-            if (wanted === 'chunks' && allDevicesAtLeast(base, SPLIT_READABLE_FROM, { now: writeTime })) {
+            if (wanted === 'chunks' && allDevicesAtLeast(base, SPLIT_READABLE_FROM, { now: serverNow })) {
                 wanted = 'split';
                 switching = Boolean(split);
             }
@@ -1823,7 +1851,7 @@ export async function writeSyncGist(
         // Which builds write this gist (see sync-devices.js): the base manifest's record carried forward with this
         // device in it, or a new one when the base has none or went unread. A write that names no device (putting
         // a revision back) carries none, so the next stamping write starts the record again
-        const deviceFields = device ? stampDevices(base, device, writeTime, basedOn) : null;
+        const deviceFields = device ? stampDevices(base, device, serverNow, basedOn) : null;
         let writtenManifest;
         if (splitWrite) {
             writtenManifest = {
@@ -2251,10 +2279,12 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
             previous?.fromWrite === true &&
             typeof previous.version === 'string' &&
             previous.version &&
-            previous.files &&
-            (await readGistHead(token, gistId)) === previous.version
+            previous.files
         ) {
-            return unchangedListing(gistId, previous, previous.etag);
+            const head = await readGistHeadCommit(token, gistId);
+            if (head?.version === previous.version) {
+                return { ...unchangedListing(gistId, previous, previous.etag), committedAt: head.committedAt };
+            }
         }
         const ifNoneMatch = previous?.etag && previous.files ? previous.etag : null;
         const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}`, { ifNoneMatch });
@@ -2279,6 +2309,8 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
                   fresh: true,
                   version,
                   history: historyVersions(exchange.data),
+                  // GitHub's time for the listed version: the clock the device record is stamped and judged by
+                  committedAt: commitTime(exchange.data?.history?.[0]),
                   // Where the manifest can be read when this answer left it out (see `readBaseManifest`)
                   manifestFile: manifestFile ?? null,
                   ...listed,
