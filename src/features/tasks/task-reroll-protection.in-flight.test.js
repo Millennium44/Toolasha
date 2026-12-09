@@ -37,6 +37,7 @@ beforeEach(() => {
     protection.coinThreshold = 40000;
     protection.cowbellThreshold = 32;
     protection._inFlight?.clear();
+    protection._awaitingTask?.clear();
     protection._wireRerollInterception(card);
 });
 
@@ -81,5 +82,61 @@ describe('rapid second Pay click', () => {
         expect(protection._inFlight.size).toBe(1);
         protection.disable();
         expect(protection._inFlight.size).toBe(0);
+    });
+});
+
+describe('a reroll let through replaces the task the card still shows', () => {
+    beforeEach(() => {
+        world.quest = {
+            type: '/quest_type/monster',
+            monsterHrid: '/monsters/fly',
+            coinRerollCount: 2,
+            cowbellRerollCount: 1,
+            mooPassRerollCount: 1,
+        };
+        protection.protectedHrids = new Set(['/monsters/zombie']);
+        protection.capProtectionEnabled = false;
+    });
+
+    test('the next click is held, whether paid or free', () => {
+        world.options = [{ button, kind: 'coin', cost: 10000 }];
+        expect(click()).toBe(false);
+        expect(click()).toBe(true);
+        expect(card.querySelector('.mwi-reroll-warning').textContent).toContain('Waiting for the game');
+    });
+
+    test('a free reroll let through marks the card too', () => {
+        world.options = [{ button, kind: 'free', cost: null }];
+        expect(click()).toBe(false);
+        expect(click()).toBe(true);
+        // and it did not touch the cap-pricing map
+        expect(protection._inFlight.size).toBe(0);
+    });
+
+    test('clears when the card shows the reply, or after 3 s', () => {
+        world.options = [{ button, kind: 'coin', cost: 10000 }];
+        expect(click()).toBe(false);
+        world.quest = { ...world.quest, monsterHrid: '/monsters/bat', coinRerollCount: 3 };
+        expect(click()).toBe(false);
+
+        protection._awaitingTask.clear();
+        world.quest = { ...world.quest, coinRerollCount: 3 };
+        expect(click()).toBe(false);
+        vi.advanceTimersByTime(3001);
+        expect(click()).toBe(false);
+    });
+
+    test('nothing changes when no per-task protection is set', () => {
+        protection.protectedHrids = new Set();
+        world.options = [{ button, kind: 'coin', cost: 10000 }];
+        expect(click()).toBe(false);
+        expect(click()).toBe(false);
+    });
+
+    test('disable() empties it', () => {
+        world.options = [{ button, kind: 'coin', cost: 10000 }];
+        click();
+        protection.disable();
+        expect(protection._awaitingTask.size).toBe(0);
     });
 });
