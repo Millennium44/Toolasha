@@ -6,9 +6,9 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Sync keeps this device's split-layout choice
+### Sync keeps your chunk-layout choice
 
-A sync pull no longer forgets that you picked the split or chunk gist layout on this device, so the choice holds instead of quietly following the gist. If a pull already dropped it, toggle the setting once more.
+A sync pull no longer forgets that you turned the split gist layout off on this device, so it keeps writing chunks instead of following the gist. If a pull already dropped that choice, untick the setting once more.
 
 ### Market History records orders that settled while you were away
 
