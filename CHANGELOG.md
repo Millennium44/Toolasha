@@ -50,6 +50,10 @@ While a custom inventory tab is open, the sort bar's Collapse all, which folds n
 
 With a shroud already armed, Next now picks only the route's next room, never another planned shroud room ahead of it. A shroud armed for a room off the route shows "use or cancel the armed shroud first".
 
+### Lab Sim ± shows the 95% range
+
+The ± beside every Lab Sim attempts change (gear, levels, tokens, ability order) is now the 95% range the Combat Sim already prints, so a grey "not measured" change is exactly one inside its ±. Verify together calls an overlap "double-counted" only when it lies outside that range.
+
 ### Combat Sim Budget plans hold two baskets side by side
 
 The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current. An upkeep that includes a drink or key with no price is marked rather than shown as the whole figure.

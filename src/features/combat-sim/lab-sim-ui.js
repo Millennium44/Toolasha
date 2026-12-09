@@ -77,6 +77,7 @@ import {
     planWithinBudget,
     goldPerPercent,
     runLabyrinthCombinationCheck,
+    SIGNIFICANCE_Z,
     generateCandidates,
     generateHouseCandidates,
     describeHouseScan,
@@ -1154,6 +1155,28 @@ export function csvUpgradeKind(row) {
     if (row?.costType === 'token') return 'token buff';
     return CSV_KIND_BY_TYPE[row?.candidate?.type] || 'gear';
 }
+
+/**
+ * The 95% range of a change in expected attempts: `SIGNIFICANCE_Z` standard errors, the bar a row's `significant`
+ * flag is judged on, so a change shown grey is exactly one inside its printed ±. The Combat Sim prints the same.
+ * Display only: `attemptsDeltaNoise` and `noise` stay one standard error wherever they are stored or read.
+ * @param {number} se - One standard error of the change
+ * @returns {number|null} Null when the error is not a finite number
+ */
+const attemptsRange = (se) => (Number.isFinite(se) ? SIGNIFICANCE_Z * se : null);
+
+/** A ΔAttempts cell's ± suffix, empty for a row with no error to show */
+const attemptsRangeHtml = (se) =>
+    se > 0 ? ` <span style="color:${GAME_COLORS.textDim};">±${attemptsRange(se).toFixed(1)}</span>` : '';
+
+/** The hover every Lab ΔAttempts header carries */
+const ATTEMPTS_DELTA_TITLE =
+    'Change in expected attempts vs baseline — negative is better. The ± is the 95% range of the simulation; ' +
+    'a change inside it has not been measured, and is shown grey.';
+
+/** The hover of the Ability order Noise column */
+const ORDER_NOISE_TITLE =
+    'The 95% range of the change in expected attempts: a change inside it is within noise, and is shown grey';
 
 /**
  * What the Combat levels table scores on: expected attempts saved and the average win-rate change, both higher
@@ -9059,10 +9082,10 @@ class LabSimUI {
                             figure(
                                 'Noise',
                                 Number.isFinite(e.attemptsDeltaNoise)
-                                    ? `\u00B1${e.attemptsDeltaNoise.toFixed(1)}`
+                                    ? `\u00B1${attemptsRange(e.attemptsDeltaNoise).toFixed(1)}`
                                     : UNKNOWN_TEXT,
                                 'muted',
-                                'One standard error of the change in expected attempts'
+                                ORDER_NOISE_TITLE
                             ),
                         ],
                     ],
@@ -9138,7 +9161,11 @@ class LabSimUI {
                           : '') +
                     `</td><td style="${td} color:${color};">${attemptsText(e.attemptsDelta)}</td>` +
                     `<td style="${td} color:${clearColor};">${clearText(e.runClearDelta)}</td>` +
-                    `<td style="${td} color:#888;">±${e.attemptsDeltaNoise.toFixed(1)}</td></tr>`;
+                    `<td style="${td} color:#888;">${
+                        Number.isFinite(e.attemptsDeltaNoise)
+                            ? `±${attemptsRange(e.attemptsDeltaNoise).toFixed(1)}`
+                            : UNKNOWN_TEXT
+                    }</td></tr>`;
             }
             const title =
                 groups.length > 1
@@ -9161,7 +9188,7 @@ class LabSimUI {
                 `<th style="${th} text-align:left;">Order</th>` +
                 `<th style="${th}" title="Change in expected attempts to clear this loadout’s fights; negative is better">ΔExpected attempts</th>` +
                 `<th style="${th}" title="Change in the chance of clearing this loadout’s fights in one go">ΔClear chance</th>` +
-                `<th style="${th}" title="One standard error of the change in expected attempts">Noise</th></tr></thead>` +
+                `<th style="${th}" title="${ORDER_NOISE_TITLE}">Noise</th></tr></thead>` +
                 `<tbody>${rows}</tbody></table></div>`;
             const cardsHtml = asCards ? orderCards(gi, group, entries, shown) : '';
             return title + verdict + verifyButton + (asCards ? cardsHtml : tableHtml);
@@ -9394,7 +9421,7 @@ class LabSimUI {
                 ${th('cost', 'Cost', 'What it would cost in coins. Combat levels cost experience, not gold.')}
                 ${th('perMillion', 'Per 1M', 'Attempts saved across a whole run per million coins spent — the value figure. Blank where there is no coin price; "pays for itself" where selling the replaced piece covers the purchase.')}
                 ${th('attempts', 'Attempts', 'Expected combat attempts to clear every fight once (retrying failed rooms)')}
-                ${th('attemptsDelta', 'ΔAttempts', 'Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation; a change smaller than about twice that has not been measured, and is shown grey.')}
+                ${th('attemptsDelta', 'ΔAttempts', ATTEMPTS_DELTA_TITLE)}
                 ${th('rooms', 'Rooms', 'How many fights this upgrade actually reaches. A combat level is every fight; a piece of gear only the loadouts that wear what it replaces.')}
                 ${th('avgWinDelta', 'Avg ΔWin', 'Average win rate change across the rooms it reaches')}
             </tr></thead><tbody>`;
@@ -9498,10 +9525,7 @@ class LabSimUI {
             // A change smaller than the sampling error of the sims behind it has
             // not been measured — coloring it green sells an upgrade on noise
             const measured = r.significant !== false;
-            const noise =
-                r.attemptsDeltaNoise > 0
-                    ? ` <span style="color:${GAME_COLORS.textDim};">±${r.attemptsDeltaNoise.toFixed(1)}</span>`
-                    : '';
+            const noise = attemptsRangeHtml(r.attemptsDeltaNoise);
             return { isBest, cost, reach, total, perGold, measured, noise };
         };
 
@@ -9760,10 +9784,7 @@ class LabSimUI {
         // Every cell of a level row, worked out once: the table draws them in cells and the cards print the same text
         const levelCellsOf = (r) => {
             const measured = r.significant !== false;
-            const noise =
-                r.attemptsDeltaNoise > 0
-                    ? ` <span style="color:${GAME_COLORS.textDim};">\u00B1${r.attemptsDeltaNoise.toFixed(1)}</span>`
-                    : '';
+            const noise = attemptsRangeHtml(r.attemptsDeltaNoise);
             const reach = r.appliedFights ?? r.fights.length;
             const total = r.fights.length;
             const scoreColor = combatSimUI.scoreValueColor(r.score);
@@ -9788,7 +9809,7 @@ class LabSimUI {
             <div class="mwi-utable-wrap"><table style="width:100%; border-collapse:collapse; font-size:11px;">
             <thead><tr>
                 ${th('skill', 'Skill', 'Sort by name')}
-                ${th('attemptsDelta', '\u0394Attempts', 'Change in expected attempts vs baseline \u2014 negative is better. The \u00B1 is one standard error of the simulation.')}
+                ${th('attemptsDelta', '\u0394Attempts', ATTEMPTS_DELTA_TITLE)}
                 ${th('rooms', 'Rooms', 'How many fights this reaches. A combat level is every fight.')}
                 ${th('avgWinDelta', 'Avg \u0394Win', 'Average win rate change across the rooms it reaches')}
                 <th data-af-level-sort="score" style="${thStyle} cursor:pointer; user-select:none; color:${ACCENT};" title="${scoreTitle}">Score<br>${combatSimUI.scoreDepthLabel(combatSimUI.DEFAULT_LEVEL_SCORE_SCALE)}${arrow('score')}</th>
@@ -9866,16 +9887,13 @@ class LabSimUI {
                 <th style="${thStyle}" title="Labyrinth tokens for this level">Tokens</th>
                 <th style="${thStyle}" title="Attempts saved across a whole run per 100 tokens spent — the value figure, in the currency these are actually bought with">Per 100</th>
                 <th style="${thStyle}" title="Expected combat attempts to clear every fight once (retrying failed rooms)">Attempts</th>
-                <th style="${thStyle}" title="Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation.">ΔAttempts</th>
+                <th style="${thStyle}" title="${ATTEMPTS_DELTA_TITLE}">ΔAttempts</th>
                 <th style="${thStyle}" title="Average win rate change across every fight — a token level reaches all of them">Avg ΔWin</th>
             </tr></thead><tbody>`;
 
         tokenResults.forEach((r, i) => {
             const measured = r.significant !== false;
-            const noise =
-                r.attemptsDeltaNoise > 0
-                    ? ` <span style="color:${GAME_COLORS.textDim};">±${r.attemptsDeltaNoise.toFixed(1)}</span>`
-                    : '';
+            const noise = attemptsRangeHtml(r.attemptsDeltaNoise);
             html += `<tr style="cursor:pointer; color:#e0e0e0;" data-allfights-token-row="${i}">
                 <td style="${tdNameStyle}${measured ? '' : ' opacity:0.55;'}">${simCandidateLabelHtml(r.candidate)}</td>
                 <td style="${tdStyle} color:#aaa;">${Number.isFinite(r.tokenCost) ? shortFigure(r.tokenCost) : UNKNOWN_TEXT}</td>
@@ -10054,7 +10072,7 @@ class LabSimUI {
                 html: (r) => `${fmtAttemptsDelta(r.attemptsDelta)}${cellsOf(r).noise}`,
                 tone: (r) =>
                     cellsOf(r).measured ? signTone(r.attemptsDelta, { lowerIsBetter: true, epsilon: 0.05 }) : 'muted',
-                title: 'Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation.',
+                title: ATTEMPTS_DELTA_TITLE,
             },
             {
                 key: 'avgWinDelta',
@@ -10160,7 +10178,7 @@ class LabSimUI {
                     levelCellsOf(r).measured
                         ? signTone(r.attemptsDelta, { lowerIsBetter: true, epsilon: 0.05 })
                         : 'muted',
-                title: 'Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation.',
+                title: ATTEMPTS_DELTA_TITLE,
             },
             {
                 key: 'avgWinDelta',
@@ -10222,10 +10240,7 @@ class LabSimUI {
     _allFightsTokenCards({ tokenResults, styles, perTokens, fightRowsOf, deltaPct }) {
         const { fmtAttempts, fmtAttemptsDelta, redraw, analysisResult } = styles;
         const measuredOf = (r) => r.significant !== false;
-        const noiseOf = (r) =>
-            r.attemptsDeltaNoise > 0
-                ? ` <span style="color:${GAME_COLORS.textDim};">±${r.attemptsDeltaNoise.toFixed(1)}</span>`
-                : '';
+        const noiseOf = (r) => attemptsRangeHtml(r.attemptsDeltaNoise);
         const columns = [
             {
                 key: 'tokens',
@@ -10256,7 +10271,7 @@ class LabSimUI {
                 html: (r) => `${fmtAttemptsDelta(r.attemptsDelta)}${noiseOf(r)}`,
                 tone: (r) =>
                     measuredOf(r) ? signTone(r.attemptsDelta, { lowerIsBetter: true, epsilon: 0.05 }) : 'muted',
-                title: 'Change in expected attempts vs baseline — negative is better. The ± is one standard error of the simulation.',
+                title: ATTEMPTS_DELTA_TITLE,
             },
             {
                 key: 'avgWinDelta',
