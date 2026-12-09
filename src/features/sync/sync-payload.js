@@ -1552,7 +1552,8 @@ export async function applyPayload(
                     incoming,
                     readStamps(local[stampKey]),
                     readStamps(settingsStore[stampKey]),
-                    mode === 'merge'
+                    mode === 'merge',
+                    true
                 );
                 settingsStore[key] = folded.value;
                 if (folded.stamps) settingsStore[stampKey] = folded.stamps;
@@ -1989,6 +1990,19 @@ function dropUnownedFromPayload(payload) {
 }
 
 /**
+ * Whether a pull drops this device's own stamp for a device-local setting after all.
+ *
+ * Split layout on: 3.97 synced `sync_splitGist` with its stamp, so an "on" stamp may be another device's choice, and
+ * kept it writes split over a chunk gist older builds cannot read; dropped, the device follows the gist (#1266).
+ * @param {string} settingId - A {@link LOCAL_ONLY_SETTING_IDS} id
+ * @param {*} localEntry - This device's map entry for it
+ * @returns {boolean} True when the stamp is not kept
+ */
+function dropsKeptLocalStamp(settingId, localEntry) {
+    return settingId === 'sync_splitGist' && localEntry?.isTrue === true;
+}
+
+/**
  * Fold an incoming settings map onto this device's, entry by entry, and the
  * two stamps records with it.
  *
@@ -2015,16 +2029,23 @@ function dropUnownedFromPayload(payload) {
  * has none the id is dropped rather than taken, so a stale payload cannot plant
  * one. That is not the usual "the payload said nothing, so keep what is here":
  * here the payload may well have said something, and it is not entitled to.
+ * The incoming stamps for those ids are always dropped. This device's own stamp
+ * for one is kept only on a fold that lands locally (`keepLocalOnlyStamps`) and
+ * only beside the local value it describes: the split-layout choice is read off
+ * that stamp (sync-manager `_writeLayout`), and a pull that dropped it made the
+ * device follow the gist's layout over the player's choice. An upload's fold
+ * never keeps one, whatever its local side holds.
  *
  * @param {*} localValue - The settings map already on this device
  * @param {*} incomingValue - The settings map from the payload
  * @param {Record<string, *>|null} localStamps - This device's stamps for the map
  * @param {Record<string, *>|null} incomingStamps - The payload's stamps for it
  * @param {boolean} byStamp - Decide a setting both sides have by its stamps rather than for the download
+ * @param {boolean} [keepLocalOnlyStamps=false] - Keep this device's stamps for its own device-local values
  * @returns {{value: *, stamps: Record<string, *>|null}} The merged map, in whatever form the incoming value
  *   used, and the stamps of the values kept (null when neither side had any)
  */
-function foldSettingsMap(localValue, incomingValue, localStamps, incomingStamps, byStamp) {
+function foldSettingsMap(localValue, incomingValue, localStamps, incomingStamps, byStamp, keepLocalOnlyStamps = false) {
     const wasString = typeof incomingValue === 'string';
     const parse = (value) => {
         if (typeof value !== 'string') return value;
@@ -2057,6 +2078,13 @@ function foldSettingsMap(localValue, incomingValue, localStamps, incomingStamps,
         delete stamps[settingId];
         if (local && local[settingId] !== undefined) {
             merged[settingId] = local[settingId];
+            if (
+                keepLocalOnlyStamps &&
+                localStamps?.[settingId] !== undefined &&
+                !dropsKeptLocalStamp(settingId, local[settingId])
+            ) {
+                stamps[settingId] = localStamps[settingId];
+            }
         } else {
             delete merged[settingId];
         }
@@ -2533,12 +2561,13 @@ export function restampRestoredSettings(payload, now = Date.now()) {
 }
 
 /**
- * This device's copy of a key as the fold of a download would leave it, for the "already the same" test.
+ * A key's value as the "already the same" test compares it, applied to this device's copy and the fold's alike.
  *
- * A settings map's stamps keep the stamps of the device-local settings (the token, the thread counts) on the
- * device that changed them, and the fold leaves those stamps out of what it produces. Compared as stored, a
- * stamps record holding one never equals its own fold, so the first pull after such a change rewrote the record
- * and asked for a reload once. Compared without them, a pull that changes nothing else writes nothing.
+ * A settings map's stamps keep the stamps of the device-local settings (the token, the thread counts, the split
+ * layout) on the device that changed them. The fold keeps them only beside a local value, so a stamps record
+ * holding one for a value it no longer has never equals its fold, and the first pull after such a change rewrote
+ * the record and asked for a reload once. Compared without them on both sides, a pull that changes nothing else
+ * writes nothing.
  * @param {string} storeName - Object store
  * @param {string} key - Storage key
  * @param {*} value - This device's stored value
@@ -2703,7 +2732,10 @@ async function weighAgainstLocal(payload, baseline, foldsSame = new Set()) {
             }
             if (!Object.hasOwn(local, key)) continue;
             await slice();
-            if (stableStringify(comparableLocalValue(storeName, key, local[key])) === stableStringify(entries[key])) {
+            if (
+                stableStringify(comparableLocalValue(storeName, key, local[key])) ===
+                stableStringify(comparableLocalValue(storeName, key, entries[key]))
+            ) {
                 same.add(key);
             }
         }

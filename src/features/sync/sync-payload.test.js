@@ -1860,7 +1860,8 @@ describe('settings change stamps', () => {
             'merge'
         );
 
-        expect(landed()[STAMPS]).toEqual({ A: { at: 9, seq: 9 } });
+        // This device's own token stamp stays beside its own token (#1266); the payload's word on A lands
+        expect(landed()[STAMPS]).toEqual({ A: { at: 9, seq: 9 }, sync_token: { at: 1, seq: 1 } });
     });
 
     test('stamps travel, without the stamps of the settings that do not', () => {
@@ -1868,6 +1869,165 @@ describe('settings change stamps', () => {
             [STAMPS]: { chatCommands: { at: 1, seq: 1 }, sync_token: { at: 2, seq: 2 } },
         });
         expect(safe[STAMPS]).toEqual({ chatCommands: { at: 1, seq: 1 } });
+    });
+
+    describe("a pull keeps this device's own choice stamps for its device-local settings (#1266)", () => {
+        const split = (isTrue) => ({ id: 'sync_splitGist', type: 'checkbox', isTrue });
+
+        test.each([
+            ['the device-wide map', 'script_settingsMap_shared', 'pull'],
+            ['the device-wide map', 'script_settingsMap_shared', 'merge'],
+            ['a character map', MAP, 'pull'],
+            ['a character map', MAP, 'merge'],
+        ])(
+            'a split layout chosen off survives a pull that changes another setting: %s, %s, %s',
+            async (_l, mapKey, mode) => {
+                const stampKey = `settings_changedAt_${mapKey}`;
+                // The player unticked the split layout on this device: a choice, stamped
+                storeState.stores.settings[mapKey] = { A: { isTrue: true }, sync_splitGist: split(false) };
+                storeState.stores.settings[stampKey] = { A: { at: 1, seq: 1 }, sync_splitGist: { at: 5, seq: null } };
+
+                // A split gist whose writer (an older build that carried the id) says on, with a stamp of its own
+                await pull(
+                    {
+                        settings: {
+                            [mapKey]: { A: { isTrue: false }, sync_splitGist: split(true) },
+                            [stampKey]: { A: { at: 9, seq: 9 }, sync_splitGist: { at: 99, seq: 99 } },
+                        },
+                    },
+                    mode === 'merge' ? 'merge' : undefined
+                );
+
+                expect(landed()[mapKey]).toEqual({ A: { isTrue: false }, sync_splitGist: split(false) });
+                // The record lands (A changed) and carries this device's choice, not the gist's stamp
+                expect(landed()[stampKey]).toEqual({ A: { at: 9, seq: 9 }, sync_splitGist: { at: 5, seq: null } });
+            }
+        );
+
+        test('the landed record still reads as chosen off, so the write keeps chunks rather than follow the gist', async () => {
+            const mapKey = 'script_settingsMap_shared';
+            const stampKey = `settings_changedAt_${mapKey}`;
+            storeState.stores.settings[mapKey] = { A: { isTrue: true }, sync_splitGist: split(false) };
+            storeState.stores.settings[stampKey] = { A: { at: 1, seq: 1 }, sync_splitGist: { at: 5, seq: null } };
+
+            await pull({
+                settings: {
+                    [mapKey]: { A: { isTrue: false }, sync_splitGist: split(true) },
+                    [stampKey]: { A: { at: 9, seq: 9 } },
+                },
+            });
+            Object.assign(storeState.stores.settings, landed());
+
+            // The real reader `_writeLayout` takes its value and "chosen" from: {split: isTrue, follows: !chosen}
+            const { default: realSettingsStorage } = await vi.importActual('../../core/settings-storage.js');
+            const { default: storage } = await import('../../core/storage.js');
+            storage.parseJSON = (raw, _key, fallback) => raw ?? fallback;
+            try {
+                const { entry, chosen } = await realSettingsStorage.readSharedSettingChoice('sync_splitGist');
+                expect({ split: entry.isTrue, follows: !chosen }).toEqual({ split: false, follows: false });
+            } finally {
+                delete storage.parseJSON;
+            }
+        });
+
+        /** Pull into the device-wide map, land it, and read it the way `_writeLayout` does */
+        const pullAndReadLayout = async (localSplit, localStamp, incomingSplit) => {
+            const mapKey = 'script_settingsMap_shared';
+            const stampKey = `settings_changedAt_${mapKey}`;
+            storeState.stores.settings[mapKey] = { A: { isTrue: true }, sync_splitGist: split(localSplit) };
+            storeState.stores.settings[stampKey] = { A: { at: 1, seq: 1 }, sync_splitGist: localStamp };
+            await pull({
+                settings: {
+                    [mapKey]: { A: { isTrue: false }, sync_splitGist: split(incomingSplit) },
+                    [stampKey]: { A: { at: 9, seq: 9 } },
+                },
+            });
+            Object.assign(storeState.stores.settings, landed());
+            const { default: realSettingsStorage } = await vi.importActual('../../core/settings-storage.js');
+            const { default: storage } = await import('../../core/storage.js');
+            storage.parseJSON = (raw, _key, fallback) => raw ?? fallback;
+            try {
+                const { entry, chosen } = await realSettingsStorage.readSharedSettingChoice('sync_splitGist');
+                return { stamps: landed()[stampKey], layout: { split: entry.isTrue, follows: !chosen } };
+            } finally {
+                delete storage.parseJSON;
+            }
+        };
+
+        test('a split layout stamped on is dropped, so the device follows a chunk gist rather than lock it out', async () => {
+            // 3.97 synced this stamp: it may be another device's choice, and split over chunks locks older builds out
+            const { stamps, layout } = await pullAndReadLayout(true, { at: 5, seq: null }, false);
+            expect(stamps).toEqual({ A: { at: 9, seq: 9 } });
+            expect(layout).toEqual({ split: true, follows: true });
+        });
+
+        test('a kept fill stamp still reads as not chosen', async () => {
+            const fill = { at: 0, seq: null, system: true, fill: true };
+            const { stamps, layout } = await pullAndReadLayout(false, fill, true);
+            expect(stamps).toEqual({ A: { at: 9, seq: 9 }, sync_splitGist: fill });
+            expect(layout).toEqual({ split: false, follows: true });
+        });
+
+        test('an incoming stamp for a device-local setting is still never taken', async () => {
+            // A value here with no stamp, and a value nowhere here: neither takes the payload's stamp
+            storeState.stores.settings[MAP] = { A: { isTrue: true }, sync_splitGist: split(true) };
+            storeState.stores.settings[STAMPS] = { A: { at: 1, seq: 1 } };
+
+            await pull(
+                {
+                    settings: {
+                        [MAP]: {
+                            A: { isTrue: false },
+                            sync_splitGist: split(false),
+                            combatSim_maxThreads: { value: 8 },
+                        },
+                        [STAMPS]: {
+                            A: { at: 9, seq: 9 },
+                            sync_splitGist: { at: 99, seq: 99 },
+                            combatSim_maxThreads: { at: 99, seq: 99 },
+                            sync_token: { at: 99, seq: 99 },
+                        },
+                    },
+                },
+                'merge'
+            );
+
+            expect(landed()[MAP]).toEqual({ A: { isTrue: false }, sync_splitGist: split(true) });
+            expect(landed()[STAMPS]).toEqual({ A: { at: 9, seq: 9 } });
+        });
+
+        test('a stamp with no local value beside it is not kept', async () => {
+            storeState.stores.settings[MAP] = { A: { isTrue: true } };
+            storeState.stores.settings[STAMPS] = { A: { at: 1, seq: 1 }, sync_splitGist: { at: 5, seq: null } };
+
+            await pull({ settings: { [MAP]: { A: { isTrue: false } }, [STAMPS]: { A: { at: 9, seq: 9 } } } }, 'merge');
+
+            expect(landed()[STAMPS]).toEqual({ A: { at: 9, seq: 9 } });
+        });
+
+        test('a pull that changes nothing else leaves the record unwritten', async () => {
+            storeState.stores.settings[MAP] = { A: { isTrue: true }, sync_splitGist: split(false) };
+            storeState.stores.settings[STAMPS] = { A: { at: 1, seq: 1 }, sync_splitGist: { at: 5, seq: null } };
+
+            await pull({ settings: { [MAP]: { A: { isTrue: true } }, [STAMPS]: { A: { at: 1, seq: 1 } } } }, 'merge');
+
+            expect(Object.hasOwn(landed(), MAP)).toBe(false);
+            expect(Object.hasOwn(landed(), STAMPS)).toBe(false);
+        });
+
+        test('an upload never carries one, even from a local side that was not redacted', () => {
+            const payloadOf = (settings) => JSON.stringify({ formatVersion: 1, exportedAt: 'x', stores: { settings } });
+            const local = payloadOf({
+                [MAP]: { A: { isTrue: true }, sync_splitGist: split(false), sync_token: { value: 'ghp_mine' } },
+                [STAMPS]: { A: { at: 9, seq: 9 }, sync_splitGist: { at: 5, seq: null }, sync_token: { at: 5, seq: 1 } },
+            });
+            const remote = payloadOf({ [MAP]: { A: { isTrue: false } }, [STAMPS]: { A: { at: 1, seq: 1 } } });
+
+            const { text } = mergeForUpload(local, remote, null);
+            const { settings } = JSON.parse(text).stores;
+            // The map's values are redacted with the local side (`buildPayloadJSON`); the stamps fold drops them here
+            expect(settings[STAMPS]).toEqual({ A: { at: 9, seq: 9 } });
+        });
     });
 });
 

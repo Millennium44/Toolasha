@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync keeps your chunk-layout choice
+
+A sync pull no longer forgets that you turned the split gist layout off on this device, so it keeps writing chunks instead of following the gist. If a pull already dropped that choice, untick the setting once more.
+
 ### Alchemy Best Items re-prices on market updates
 
 The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. An open breakdown stays open across the refresh.
