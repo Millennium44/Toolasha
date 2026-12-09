@@ -2724,9 +2724,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Profit figures on skill pages and the action bar assume you keep what you make, so no sell tax ' +
-                    'is deducted. Use for self-used goods. Figures run higher than selling earns; a warning marker ' +
-                    'shows. Item tooltips follow it; task cards, market sort, alchemy and the planner still value ' +
+                    'Profit on skill pages, the action bar and item tooltips assumes you keep what you make: no ' +
+                    'sell tax is deducted. Use for self-used goods. Figures run higher than a sale earns; a warning ' +
+                    'marker shows. Task cards, Best Items, the planner and market and alchemy sorts still value ' +
                     'output as a sale.',
             },
             offlineProgressEconomics: {
