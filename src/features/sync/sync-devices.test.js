@@ -23,12 +23,17 @@ describe('stampDevices', () => {
             expect(stampDevices(base, { id: 'a', build: '3.98.0' }, T0)).toEqual({
                 devices: { a: { build: '3.98.0', seenAt: iso(T0) } },
                 devicesSince: iso(T0),
+                devicesBasedOn: null,
             });
         }
         // A record without its start time is not carried: it cannot say how long it has run
         expect(
             stampDevices({ devices: { b: { build: '3.98.0', seenAt: iso(T0) } } }, { id: 'a', build: '3.98.0' }, T0)
-        ).toEqual({ devices: { a: { build: '3.98.0', seenAt: iso(T0) } }, devicesSince: iso(T0) });
+        ).toEqual({
+            devices: { a: { build: '3.98.0', seenAt: iso(T0) } },
+            devicesSince: iso(T0),
+            devicesBasedOn: null,
+        });
     });
 
     test('three devices, mixed builds: each write carries the others and refreshes its own', () => {
@@ -85,11 +90,37 @@ describe('stampDevices', () => {
         expect(stampDevices(base, { id: 'b', build: '3.98.0', reset: true }, T0 + DAY)).toEqual({
             devices: { b: { build: '3.98.0', seenAt: iso(T0 + DAY) } },
             devicesSince: iso(T0 + DAY),
+            devicesBasedOn: null,
         });
     });
 
-    test('withoutDevices drops both fields and nothing else', () => {
-        expect(withoutDevices({ toolashaSync: 1, chunks: 1, devices: {}, devicesSince: 'x' })).toEqual({
+    test('the record names the version its write listed, and is carried only by the write that stamped it', () => {
+        // A stamping write over v1: the record says so, and the manifest's own basedOn matches
+        const stamped = stampDevices(null, { id: 'a', build: '3.98.0' }, T0, 'v1');
+        expect(stamped.devicesBasedOn).toBe('v1');
+        const written = { toolashaSync: 1, chunks: 2, basedOn: 'v1', ...stamped };
+        expect(Object.keys(stampDevices(written, { id: 'b', build: '3.98.0' }, T0 + DAY, 'v2').devices).sort()).toEqual(
+            ['a', 'b']
+        );
+        // An older build put that revision back over its own write v3: the record is kept, basedOn is not. Not
+        // carried: the record never saw that build
+        const putBack = { ...written, basedOn: 'v3' };
+        expect(stampDevices(putBack, { id: 'b', build: '3.98.0' }, T0 + DAY, 'v4')).toEqual({
+            devices: { b: { build: '3.98.0', seenAt: iso(T0 + DAY) } },
+            devicesSince: iso(T0 + DAY),
+            devicesBasedOn: 'v4',
+        });
+        // A record from before the field (3.98.0) over a gist that had a version: not carried, once
+        const unmarked = { basedOn: 'v1', devices: { a: { build: '3.98.0', seenAt: iso(T0) } }, devicesSince: iso(T0) };
+        expect(Object.keys(stampDevices(unmarked, { id: 'b', build: '3.98.0' }, T0 + DAY, 'v2').devices)).toEqual([
+            'b',
+        ]);
+    });
+
+    test('withoutDevices drops the three fields and nothing else', () => {
+        expect(
+            withoutDevices({ toolashaSync: 1, chunks: 1, devices: {}, devicesSince: 'x', devicesBasedOn: 'v1' })
+        ).toEqual({
             toolashaSync: 1,
             chunks: 1,
         });
@@ -134,5 +165,51 @@ describe('allDevicesAtLeast', () => {
         expect(allDevicesAtLeast(settled({ a, b, c: { build: '3.97.0', seenAt: iso(now) } }), '3.97.0', { now })).toBe(
             true
         );
+    });
+
+    test("a record an older build put back (its basedOn no longer the stamping write's) says no", () => {
+        const a = { build: '3.99.0', seenAt: iso(now) };
+        const record = { ...settled({ a }), basedOn: 'v1', devicesBasedOn: 'v1' };
+        expect(allDevicesAtLeast(record, '3.97.0', { now })).toBe(true);
+        expect(allDevicesAtLeast({ ...record, basedOn: 'v3' }, '3.97.0', { now })).toBe(false);
+        expect(allDevicesAtLeast({ ...record, devicesBasedOn: undefined }, '3.97.0', { now })).toBe(false);
+    });
+
+    test('judged on a server time only: none, an unknown start, or a start after it says no', () => {
+        const record = settled({ a: { build: '3.99.0', seenAt: iso(T0) } });
+        expect(allDevicesAtLeast(record, '3.97.0')).toBe(false);
+        expect(allDevicesAtLeast(record, '3.97.0', { now: null })).toBe(false);
+        expect(allDevicesAtLeast({ ...record, devicesSince: null }, '3.97.0', { now })).toBe(false);
+        // A start later than the time judged at (another clock's) is never old enough
+        expect(allDevicesAtLeast({ ...record, devicesSince: iso(now + DAY) }, '3.97.0', { now })).toBe(false);
+    });
+
+    test('the window is sixty days: exactly sixty says yes, a minute short says no', () => {
+        expect(DEVICE_SEEN_WINDOW_MS).toBe(60 * DAY);
+        const record = settled({ a: { build: '3.99.0', seenAt: iso(T0) } });
+        expect(allDevicesAtLeast(record, '3.97.0', { now: T0 + 60 * DAY })).toBe(true);
+        expect(allDevicesAtLeast(record, '3.97.0', { now: T0 + 60 * DAY - 60_000 })).toBe(false);
+        expect(allDevicesAtLeast(record, '3.97.0', { now: T0 + 31 * DAY })).toBe(false);
+    });
+});
+
+describe('stampDevices with no server time', () => {
+    test('stamps unknown times, and the next write with one fills them without losing a device', () => {
+        const first = stampDevices(null, { id: 'a', build: '3.99.0' }, null);
+        expect(first).toEqual({
+            devices: { a: { build: '3.99.0', seenAt: null } },
+            devicesSince: null,
+            devicesBasedOn: null,
+        });
+        const next = stampDevices({ ...first }, { id: 'b', build: '3.99.0' }, T0, 'v1');
+        expect(next.devicesSince).toBe(iso(T0));
+        expect(next.devices).toEqual({
+            a: { build: '3.99.0', seenAt: iso(T0) },
+            b: { build: '3.99.0', seenAt: iso(T0) },
+        });
+        // A carried start is kept when this write has no time; its own seenAt is unknown
+        const later = stampDevices({ basedOn: 'v1', ...next }, { id: 'c', build: '3.99.0' }, null, 'v2');
+        expect(later.devicesSince).toBe(iso(T0));
+        expect(later.devices.c.seenAt).toBeNull();
     });
 });

@@ -50,7 +50,7 @@ import {
     referencedParts,
     withoutLayoutFields,
 } from './sync-layout.js';
-import { stampDevices, withoutDevices } from './sync-devices.js';
+import { SPLIT_READABLE_FROM, allDevicesAtLeast, stampDevices, withoutDevices } from './sync-devices.js';
 
 /** Manifest file name; also how an existing sync gist is recognised */
 export const MANIFEST_FILE = 'toolasha-sync.json';
@@ -877,6 +877,16 @@ let headReadCount = 0;
  *   reads the gist in full, as it did before)
  */
 export async function readGistHead(token, gistId) {
+    return (await readGistHeadCommit(token, gistId))?.version ?? null;
+}
+
+/**
+ * The gist's newest version and GitHub's time for it (its `committed_at`), or null when either cannot be read.
+ * @param {string} token - GitHub personal access token
+ * @param {string} gistId - Gist id
+ * @returns {Promise<{version: string, committedAt: number|null}|null>} The head, or null
+ */
+async function readGistHeadCommit(token, gistId) {
     try {
         // Never from a cache: GitHub marks the answer cacheable for 60 s, a write does not invalidate it, and
         // the manager fallback has no `no-store`. A query no two reads share keeps any cache out of it
@@ -884,12 +894,24 @@ export async function readGistHead(token, gistId) {
         const fresh = `${Date.now()}-${headReadCount}`;
         const path = `/gists/${encodeURIComponent(gistId)}/commits?per_page=1&t=${fresh}`;
         const exchange = await apiExchange(token, 'GET', path);
-        const head = Array.isArray(exchange.data) ? exchange.data[0]?.version : null;
-        return typeof head === 'string' && head ? head : null;
+        const entry = Array.isArray(exchange.data) ? exchange.data[0] : null;
+        const head = entry?.version;
+        if (typeof head !== 'string' || !head) return null;
+        return { version: head, committedAt: commitTime(entry) };
     } catch (error) {
         console.warn('[GistClient] Could not read the gist head:', error?.message || error);
         return null;
     }
+}
+
+/**
+ * GitHub's time for a history entry (`committed_at`), in milliseconds, or null.
+ * @param {*} entry - A gist history or commits entry
+ * @returns {number|null} Milliseconds
+ */
+function commitTime(entry) {
+    const at = typeof entry?.committed_at === 'string' ? Date.parse(entry.committed_at) : NaN;
+    return Number.isFinite(at) ? at : null;
 }
 
 /**
@@ -1560,7 +1582,9 @@ async function readFileContent(token, file, name = 'a gist file', { remember = t
  *   push: asked before writing over the other server's gist. False cancels the write.
  * @param {boolean} [options.followGist=false] - The writer never chose a layout: a gist already written in the
  *   other one (see {@link listedLayout}) stops the write with a `layout` GistError naming it, before anything
- *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed.
+ *   is sent, and the caller packs again in that layout. A new or empty gist takes the layout passed. A chunk gist
+ *   whose manifest's device record shows every writer reads split (sync-devices.js `allDevicesAtLeast`) counts
+ *   as split, unless the split write would pass a gist ceiling the chunks do not.
  * @param {{id: string, build: string|null, reset?: boolean}|null} [options.device=null] - The writing device:
  *   the manifest carries the gist's device record forward with it in (see sync-devices.js `stampDevices`).
  *   Null (a revision put back) writes no record.
@@ -1611,8 +1635,6 @@ export async function writeSyncGist(
     let plaintextConfirmed = false;
     let serverConfirmed = false;
     let attempts = 0;
-    // The time the device record stamps, once per write, so a conflict retry can replay the same body
-    const writeTime = Date.now();
 
     const attempt = async () => {
         attempts += 1;
@@ -1680,12 +1702,27 @@ export async function writeSyncGist(
         ) {
             base = await readBaseManifest(token, gistId, listing.version, listing.manifestFile);
         }
+        // GitHub's time for the listed version, which the device record is stamped and judged by (sync-devices.js):
+        // never this device's clock. A listing proved unchanged by a 304 carries none, so the head is asked; a
+        // head that moved on, or no time at all, stamps no times and switches nothing
+        let serverNow = Number.isFinite(listing?.committedAt) ? listing.committedAt : null;
+        if (serverNow === null && gistId && (followGist || device) && listing?.version) {
+            const head = await readGistHeadCommit(token, gistId);
+            if (head?.version === listing.version) serverNow = head.committedAt;
+        }
 
         // A device that never chose a layout writes the one the gist already has (see `listedLayout`): a split
-        // write over a chunk gist would lock out every device on a build from before the split layout. Checked
-        // against the listing this attempt is held to, so a gist another device rewrote in between is seen
+        // write over a chunk gist would lock out every device on a build from before the split layout. A chunk
+        // gist whose device record shows every writer on a build that reads split, for a whole window, is
+        // switched to split (see sync-devices.js `allDevicesAtLeast`). Checked against the listing this attempt
+        // is held to, and its own manifest, so a gist another device rewrote in between is seen
+        let switching = false;
         if (followGist && gistId) {
-            const wanted = listedLayout({ ...listing, manifest: base });
+            let wanted = listedLayout({ ...listing, manifest: base });
+            if (wanted === 'chunks' && allDevicesAtLeast(base, SPLIT_READABLE_FROM, { now: serverNow })) {
+                wanted = 'split';
+                switching = Boolean(split);
+            }
             if (wanted && wanted !== (split ? 'split' : 'chunks')) {
                 throw new GistError('layout', `The sync gist is written in the ${wanted} layout.`, { layout: wanted });
             }
@@ -1698,7 +1735,19 @@ export async function writeSyncGist(
         // guards below so its size and file ceilings refuse before a pressed push is asked anything
         let splitWrite = null;
         if (split) {
-            splitWrite = await planSplitWrite(split, listing?.manifest ?? null, existingFiles);
+            try {
+                splitWrite = await planSplitWrite(split, listing?.manifest ?? null, existingFiles);
+            } catch (error) {
+                // A switch nobody chose never costs the push: a payload past a split ceiling (more parts than a
+                // gist lists, or parts packed apart outgrowing the gist) stays in the chunks it fits in
+                if (switching && error instanceof GistError && error.kind === 'too-large') {
+                    throw new GistError('layout', 'The sync gist stays in the chunks layout.', {
+                        layout: 'chunks',
+                        ceiling: true,
+                    });
+                }
+                throw error;
+            }
             orphans = splitWrite.orphans;
         } else if (existingFiles) {
             for (const [name, size] of Object.entries(existingFiles)) {
@@ -1802,7 +1851,7 @@ export async function writeSyncGist(
         // Which builds write this gist (see sync-devices.js): the base manifest's record carried forward with this
         // device in it, or a new one when the base has none or went unread. A write that names no device (putting
         // a revision back) carries none, so the next stamping write starts the record again
-        const deviceFields = device ? stampDevices(base, device, writeTime) : null;
+        const deviceFields = device ? stampDevices(base, device, serverNow, basedOn) : null;
         let writtenManifest;
         if (splitWrite) {
             writtenManifest = {
@@ -2230,10 +2279,12 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
             previous?.fromWrite === true &&
             typeof previous.version === 'string' &&
             previous.version &&
-            previous.files &&
-            (await readGistHead(token, gistId)) === previous.version
+            previous.files
         ) {
-            return unchangedListing(gistId, previous, previous.etag);
+            const head = await readGistHeadCommit(token, gistId);
+            if (head?.version === previous.version) {
+                return { ...unchangedListing(gistId, previous, previous.etag), committedAt: head.committedAt };
+            }
         }
         const ifNoneMatch = previous?.etag && previous.files ? previous.etag : null;
         const exchange = await apiExchange(token, 'GET', `/gists/${encodeURIComponent(gistId)}`, { ifNoneMatch });
@@ -2258,6 +2309,8 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
                   fresh: true,
                   version,
                   history: historyVersions(exchange.data),
+                  // GitHub's time for the listed version: the clock the device record is stamped and judged by
+                  committedAt: commitTime(exchange.data?.history?.[0]),
                   // Where the manifest can be read when this answer left it out (see `readBaseManifest`)
                   manifestFile: manifestFile ?? null,
                   ...listed,

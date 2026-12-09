@@ -6,13 +6,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim Budget plans hold two baskets side by side
+
+The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
+
 ### Sync keeps your chunk-layout choice
 
 A sync pull no longer forgets that you turned the split gist layout off on this device, so it keeps writing chunks instead of following the gist. If a pull already dropped that choice, untick the setting once more.
 
-### Combat Sim Budget plans hold two baskets side by side
+### Sync uploads only what changed on existing gists
 
-The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
+Devices left at the default now switch an existing sync gist to the "upload only what changed" layout once every device pushing to it has run this version for two months, cutting each push from the whole backup (several MB) to the changed parts.
+
+### Smaller sync uploads
+
+With "upload only what changed", records that change on every push (XP, queues, alchemy sessions, and each character's newest loot and item-flow days) get parts of their own, so a push re-sends about a fifth of what it did.
 
 ### Alchemy Best Items re-prices on market updates
 

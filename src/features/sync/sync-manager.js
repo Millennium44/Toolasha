@@ -266,6 +266,14 @@ const KEY_GIST_VERSION = 'toolasha_sync_gistVersion';
 const KEY_DEVICE_ID = 'toolasha_sync_deviceId';
 
 /**
+ * The layout a device that never chose one packs first: `{gistId, split}`, the layout its last push to that gist
+ * settled on (split too when a switch to split was refused at a gist ceiling, so the next push tries split first
+ * and falls back once, rather than packing chunks, split and chunks). Only a first guess: a wrong one costs a
+ * repack (the `layout` GistError), never a write in the wrong layout.
+ */
+const KEY_WRITE_LAYOUT = 'toolasha_sync_writeLayout';
+
+/**
  * How often auto-sync considers pushing.
  *
  * Long, on purpose. A tick after any synced write rebuilds the payload to
@@ -821,6 +829,21 @@ class SyncManager {
         // device replaced a push in chunks (an older build's, maybe) puts it back in chunks whatever the gist's
         // head (this device's own write) says, unless the layout was chosen
         let layout = await this._writeLayout();
+        // Following the gist, the first guess is the layout this device's last push to it settled on: packing the
+        // other first is a whole payload compressed for nothing on every push
+        if (layout.follows) {
+            // Only a hint: a record that cannot be read gives no guess, never a stopped push
+            let last = null;
+            try {
+                const read = await storage.tryGet(KEY_WRITE_LAYOUT, STORE);
+                last = read?.found && read.value && typeof read.value === 'object' ? read.value : null;
+            } catch (error) {
+                console.warn('[Sync] Could not read the remembered write layout; packing the default first:', error);
+            }
+            if (gistId && last && last.gistId === gistId && typeof last.split === 'boolean') {
+                layout = { split: last.split && Boolean(globalThis.crypto?.subtle), follows: true };
+            }
+        }
         if (layout.follows && merged?.replacedChunks) layout = { split: false, follows: false };
         // The first guess packed here, before the last ownership checks, as it always was
         const firstPacking = await this._packForWrite(payload, layout.split);
@@ -901,9 +924,10 @@ class SyncManager {
         // Whatever this write does, the gist is no longer what the held upload describes
         this._dropHeldUpload();
         let written;
+        let settledSplit = null;
         let packings = 0;
         try {
-            ({ written } = await this._writeInLayout(
+            ({ written, settledSplit } = await this._writeInLayout(
                 payload,
                 layout,
                 async (packed, followGist) => {
@@ -1086,6 +1110,8 @@ class SyncManager {
                 // `remoteAdds` is read off the merged result, which holds
                 // whatever an earlier merge left unapplied too
                 [KEY_UNAPPLIED]: merged?.remoteAdds ? { since: exportedAt } : null,
+                // The first guess of this device's next push to this gist (see KEY_WRITE_LAYOUT)
+                [KEY_WRITE_LAYOUT]: written.id ? { gistId: written.id, split: Boolean(settledSplit) } : null,
             },
         });
         // What went up, for the next upload merge to fold into instead of downloading it again
@@ -1498,7 +1524,9 @@ class SyncManager {
      * fill nor a system write; the setting does not sync) is followed as given. Left at its default, the write follows
      * the gist instead (`followGist`, see gist-client `listedLayout`), since a split write over a chunk gist
      * locks out every device on a build older than the split layout. The stored value is then only the first
-     * guess, and the layout of a gist that holds nothing yet. Stamps that cannot be read count as no choice.
+     * guess, and the layout of a gist that holds nothing yet. A chunk gist whose manifest shows every writer on a
+     * build that reads split, for a whole window, is followed into split (see gist-client `writeSyncGist`). Stamps
+     * that cannot be read count as no choice.
      * @returns {Promise<{split: boolean, follows: boolean}>} Whether to write split, and whether the gist's own
      *   layout overrides that
      * @private
@@ -1556,19 +1584,24 @@ class SyncManager {
      * @param {(packed: {chunks: Array<string>|Object, compressed: ?string, encrypted: ?Object},
      *   followGist: boolean) => Promise<Object>} write - Writes one packing, as `writeSyncGist` would
      * @param {Object|null} [firstPacking] - The first guess, already packed in `layout.split`
-     * @returns {Promise<{written: Object, packed: Object}>} What the write returned, and the packing it sent
+     * @returns {Promise<{written: Object, packed: Object, settledSplit: boolean}>} What the write returned, the
+     *   packing it sent, and the layout the next push should pack first: the one sent, or split when a switch to
+     *   split was refused at a gist ceiling (that push then falls back after one split packing)
      * @private
      */
     async _writeInLayout(payload, layout, write, firstPacking = null) {
         let current = layout;
         let ready = firstPacking;
+        let ceilingRefused = false;
         for (;;) {
             const packed = ready ?? (await this._packForWrite(payload, current.split));
             ready = null;
             try {
-                return { written: await write(packed, current.follows), packed };
+                const written = await write(packed, current.follows);
+                return { written, packed, settledSplit: ceilingRefused || !Array.isArray(packed.chunks) };
             } catch (error) {
                 if (!(error instanceof GistError) || error.kind !== 'layout' || !current.follows) throw error;
+                if (error.ceiling) ceilingRefused = true;
                 // Split needs the SubtleCrypto every part's hash uses, as `_writeLayout` checks; without it, chunks
                 const split = error.layout === 'split' && Boolean(globalThis.crypto?.subtle);
                 current = { split, follows: split };
@@ -4294,6 +4327,7 @@ function forgottenGistEntries() {
         [KEY_LAST_SYNCED_AT]: null,
         [KEY_LAST_HASH]: null,
         [KEY_CHUNK_COUNT]: 0,
+        [KEY_WRITE_LAYOUT]: null,
         // The counter counts exchanges with the gist we just forgot. Kept,
         // it would make the first push to a NEW gist claim a counter above
         // everything that gist has ever carried, and the devices already

@@ -17,6 +17,11 @@
  * neighbours up with them. The divisor is read back from the gist's manifest and
  * kept until the store has grown or shrunk past twice the target, so two devices
  * agree on the cut and it does not flap.
+ *
+ * A record rewritten on most pushes (see {@link hotRecordFlags}) is also cut away from the records beside it
+ * that are not, so a push re-uploads the hot records and not the cold neighbors a key hash put them with. Those
+ * cuts are added after the scale and divisors are settled, from a budget of their own ({@link HOT_CUT_BUDGET}),
+ * so they never move either: a build without them cuts every cold part the same way.
  */
 
 import { GistError } from './gist-client.js';
@@ -30,7 +35,7 @@ import {
     partDigest,
     sealPart,
 } from './sync-crypto.js';
-import { SPLIT_LAYOUT, isSplitManifest, partFileName } from './sync-layout.js';
+import { MAX_GIST_FILES, SPLIT_LAYOUT, isSplitManifest, partFileName } from './sync-layout.js';
 
 /** Plaintext characters a part aims for at scale 0 */
 export const BASE_TARGET_CHARS = 256 * 1024;
@@ -39,11 +44,139 @@ export const BASE_TARGET_CHARS = 256 * 1024;
 export const BIG_RECORD_CHARS = 128 * 1024;
 
 /**
- * Parts one write aims to stay under. A write keeps the previous write's parts
- * for one generation (see `writeSyncGist`), so twice this, plus the manifest and
- * the marker, must stay under `MAX_GIST_FILES`.
+ * Parts the cold cut (scale, divisors, big records) aims to stay under; the scale is chosen against this alone.
+ * The hot-record cuts add up to {@link HOT_CUT_BUDGET} more, and that sum is what has to fit: a write keeps the
+ * previous write's parts for one generation (see `writeSyncGist`), so twice it, plus the manifest and the marker,
+ * must stay within `MAX_GIST_FILES`.
  */
 export const MAX_PARTS = 90;
+
+/**
+ * Records rewritten on most pushes, by store: every key starting with one of the prefixes. Each is checked
+ * against its writer:
+ * - `xpHistory_<id>`: the skill XP series (skills/xp-tracker.js), saved after every completed action. The
+ *   store's daily checkpoint records (`skillCheckpointRec_`, `abilityCheckpointRec_`) take one reading a day
+ *   and stay cold.
+ * - `queueSnapshot_<id>`: the action queue (queue-monitor/queue-snapshot.js), rewritten whenever the queue
+ *   changes and at least hourly while the character is played.
+ * - `<kind>SessionsRec_<id>_<day>`: the three alchemy trackers' sessions (alchemy/alchemy-session-store.js),
+ *   written immediately on every completed alchemy action. Filed by the day a session started, so the one being
+ *   written is not always the newest day: the whole family is hot.
+ */
+const HOT_KEY_PREFIXES = {
+    xpHistory: ['xpHistory'],
+    queueSnapshots: ['queueSnapshot_'],
+    alchemyHistory: ['coinifySessionsRec_', 'decomposeSessionsRec_', 'transmuteSessionsRec_'],
+};
+
+/**
+ * Per-day recorders whose newest record per character is rewritten on most pushes, by store. Their keys are
+ * `<prefix>_<charId>_<YYYY-MM-DD>` (`YYYY-MM` for a monthly one), the shape day-row-retention.js parses, and
+ * every record but the newest is a settled day:
+ * - `combatLootRec`: combat loot (networth/combat-loot-recorder.js), on every `new_battle`.
+ * - `itemFlowRec`: item flow (networth/item-flow-recorder.js), on every inventory change.
+ * - `prodIncomeRec`: production income (networth/production-income-recorder.js), monthly records, on every
+ *   completed production action.
+ */
+const HOT_DATED_PREFIXES = {
+    networthHistory: ['combatLootRec', 'itemFlowRec', 'prodIncomeRec'],
+};
+
+/** A dated recorder key: prefix, character id, chunk date (the day-row-retention.js pattern) */
+const DATED_KEY = /^([A-Za-z]+)_([0-9a-zA-Z]+)_(\d{4}-\d{2}(?:-\d{2})?)$/;
+
+/**
+ * Which of a store's records are hot: rewritten on most pushes, so they are cut away from the cold records
+ * beside them. Decided by the key names alone (and, for a dated family, by which of its dates are present),
+ * never by the clock or the device, so every device cuts the same payload text the same way.
+ * @param {string} storeName - The store
+ * @param {Array<string|null>} keys - Its record keys, in payload order (null for one that could not be read)
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.newestOnly] - For a dated family, only each character's newest record is hot (the
+ *   finer cut); false makes the whole family hot (one run per family, far fewer cuts)
+ * @returns {Array<boolean>|null} One flag per key, or null when the store has no hot records
+ */
+export function hotRecordFlags(storeName, keys, { newestOnly = true } = {}) {
+    const prefixes = Object.hasOwn(HOT_KEY_PREFIXES, storeName) ? HOT_KEY_PREFIXES[storeName] : null;
+    const dated = Object.hasOwn(HOT_DATED_PREFIXES, storeName) ? HOT_DATED_PREFIXES[storeName] : null;
+    if (!prefixes && !dated) return null;
+    const groups = new Array(keys.length).fill(null);
+    const newest = new Map();
+    if (dated) {
+        keys.forEach((key, index) => {
+            const match = typeof key === 'string' ? DATED_KEY.exec(key) : null;
+            if (!match || !dated.includes(match[1])) return;
+            const group = `${match[1]}_${match[2]}`;
+            groups[index] = { group, date: match[3] };
+            const held = newest.get(group);
+            if (held === undefined || match[3] > held) newest.set(group, match[3]);
+        });
+    }
+    return keys.map(
+        (key, index) =>
+            (typeof key === 'string' && Boolean(prefixes?.some((prefix) => key.startsWith(prefix)))) ||
+            (groups[index] !== null && (!newestOnly || newest.get(groups[index].group) === groups[index].date))
+    );
+}
+
+/** The order stores get the hot budget in, and the stores with hot records */
+const HOT_STORE_ORDER = ['xpHistory', 'queueSnapshots', 'alchemyHistory', 'networthHistory'];
+
+/**
+ * Gist files the hot budget leaves room for beyond the manifest and one marker: a second server marker, or files
+ * someone else put in the gist. Both count toward `MAX_GIST_FILES` in `writeSyncGist`, and when two generations
+ * of parts do not fit beside them the write drops the whole kept generation. Without this reserve, a full rewrite
+ * at the most parts a write can need would land exactly on the ceiling, and one such file would cost the kept
+ * generation.
+ */
+export const GIST_FILE_RESERVE = 6;
+
+/**
+ * Cuts between a hot and a cold record that one write may add on top of the cold cut. Each adds at most one
+ * part. A write keeps the previous write's parts for one generation (see `writeSyncGist`), and the manifest, the
+ * marker and {@link GIST_FILE_RESERVE} are files too, so two generations at the most parts a write can need
+ * still fit in `MAX_GIST_FILES`: 2 * (MAX_PARTS + HOT_CUT_BUDGET) + 2 + GIST_FILE_RESERVE <= MAX_GIST_FILES.
+ */
+export const HOT_CUT_BUDGET = Math.floor((MAX_GIST_FILES - 2 - GIST_FILE_RESERVE) / 2) - MAX_PARTS;
+
+/**
+ * How many hot/cold boundaries a store's flags make.
+ * @param {Array<boolean>} flags - From {@link hotRecordFlags}
+ * @returns {number} Boundaries
+ */
+function edgeCount(flags) {
+    let edges = 0;
+    for (let index = 1; index < flags.length; index += 1) if (flags[index] !== flags[index - 1]) edges += 1;
+    return edges;
+}
+
+/**
+ * The hot flags a write cuts by, within a budget of hot/cold boundaries. Stores take the budget in a fixed order
+ * ({@link HOT_STORE_ORDER}); a store whose finer cut (each character's newest day) does not fit what is left
+ * tries its whole-family cut, and gets none when that does not fit either. Decided from the key text alone, so
+ * every device holding the same payload picks the same cuts.
+ * @param {Object|null} scan - From {@link scanPayload}
+ * @param {number} [budget] - Boundaries allowed
+ * @returns {Map<string, Array<boolean>>} Flags by store name, for the stores that got a share
+ */
+export function chooseHotFlags(scan, budget = HOT_CUT_BUDGET) {
+    const chosen = new Map();
+    if (!scan) return chosen;
+    let left = budget;
+    for (const name of HOT_STORE_ORDER) {
+        const store = scan.stores.find((candidate) => candidate.name === name);
+        if (!store || !Array.isArray(store.keys) || store.keys.length < 2) continue;
+        for (const newestOnly of [true, false]) {
+            const flags = hotRecordFlags(name, store.keys, { newestOnly });
+            const edges = flags ? edgeCount(flags) : 0;
+            if (edges === 0 || edges > left) continue;
+            chosen.set(name, flags);
+            left -= edges;
+            break;
+        }
+    }
+    return chosen;
+}
 
 /** Highest scale: target = BASE_TARGET_CHARS * 2^scale */
 const MAX_SCALE = 12;
@@ -239,32 +372,51 @@ function keyHash(text, from, to) {
 }
 
 /**
+ * A record's key as a string: the text between the quotes, unescaped only when it holds an escape.
+ * @param {string} text - The text
+ * @param {number} keyStart - Index of the opening quote
+ * @param {number} keyEnd - Index just past the closing quote
+ * @returns {string|null} The key, or null when it does not parse (it is then never hot)
+ */
+function keyName(text, keyStart, keyEnd) {
+    const raw = text.slice(keyStart + 1, keyEnd - 1);
+    if (!raw.includes('\\')) return raw;
+    try {
+        return JSON.parse(text.slice(keyStart, keyEnd));
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Where a payload's stores and records sit in its text. One pass, sliced: the root's members are skipped
  * except `stores`, which is walked store by store and record by record, and no value is passed over twice.
  * @param {string} text - Payload text
  * @returns {Promise<{stores: Array<{name: string, start: number, chars: number, starts: Array<number>,
- *   sizes: Array<number>, hashes: Array<number>}>}|null>} The layout, or null when the text is not shaped as
- *   a payload (it is then one part)
+ *   sizes: Array<number>, hashes: Array<number>, keys: Array<string|null>}>}|null>} The layout, or null when the
+ *   text is not shaped as a payload (it is then one part)
  */
 export async function scanPayload(text) {
     if (typeof text !== 'string' || !text) return null;
     const slice = createSlicer();
     const stores = [];
     let storesSeen = 0;
-    const record = (starts, sizes, hashes) => async (keyStart, keyEnd, valueStart) => {
+    const record = (starts, sizes, hashes, keys) => async (keyStart, keyEnd, valueStart) => {
         const valueEnd = await skipValueSliced(text, valueStart, slice);
         starts.push(keyStart);
         sizes.push(valueEnd - keyStart);
         hashes.push(keyHash(text, keyStart, keyEnd));
+        keys.push(keyName(text, keyStart, keyEnd));
         return valueEnd;
     };
     const store = async (keyStart, keyEnd, valueStart) => {
         const starts = [];
         const sizes = [];
         const hashes = [];
+        const keys = [];
         const valueEnd =
             text.charCodeAt(valueStart) === 123
-                ? await walkMembers(text, valueStart, record(starts, sizes, hashes), slice)
+                ? await walkMembers(text, valueStart, record(starts, sizes, hashes, keys), slice)
                 : await skipValueSliced(text, valueStart, slice);
         if (valueEnd < 0) return valueEnd;
         stores.push({
@@ -274,6 +426,7 @@ export async function scanPayload(text) {
             starts,
             sizes,
             hashes,
+            keys,
         });
         return valueEnd;
     };
@@ -331,29 +484,32 @@ export function chooseDivisor(count, chars, target, previous) {
 }
 
 /**
- * Cut a scanned payload into spans.
+ * Cut a scanned payload into spans: a cut at each store, at each record over the big-record line, at each key
+ * whose hash the store's divisor picks, and, for the stores `hot` names, at each hot/cold boundary.
  * @param {string} text - Payload text
  * @param {Object|null} scan - From {@link scanPayload}
- * @param {number} target - Characters a part aims for
- * @param {Record<string, number>|null} previous - Divisors to keep, by store
+ * @param {(store: Object) => number} divisorFor - Each store's divisor
+ * @param {Map<string, Array<boolean>>|null} hot - Hot flags by store (see {@link chooseHotFlags}), or none
  * @returns {{spans: Array<{store: string|null, start: number, end: number}>, divisors: Record<string, number>}}
  *   Spans in order, covering the text exactly
  */
-export function cutPayload(text, scan, target, previous = null) {
+function cutSpans(text, scan, divisorFor, hot) {
     if (!scan) return { spans: [{ store: null, start: 0, end: text.length }], divisors: {} };
     const cuts = [{ at: 0, store: null }];
     const divisors = {};
     for (const store of scan.stores) {
         cuts.push({ at: store.start, store: store.name });
         const count = store.starts.length;
-        const kept = previous && Object.hasOwn(previous, store.name) ? previous[store.name] : undefined;
-        const divisor = chooseDivisor(count, store.chars, target, kept);
+        const divisor = divisorFor(store);
         divisors[store.name] = divisor;
         const mask = divisor > 0 ? divisor - 1 : -1;
+        const flags = hot?.get(store.name) ?? null;
+        const edges = Array.isArray(flags) && flags.length === count ? flags : null;
         for (let index = 1; index < count; index += 1) {
             const big = store.sizes[index] > BIG_RECORD_CHARS || store.sizes[index - 1] > BIG_RECORD_CHARS;
             const byKey = mask >= 0 && (store.hashes[index] & mask) === 0;
-            if (big || byKey) cuts.push({ at: store.starts[index], store: store.name });
+            const edge = edges !== null && edges[index] !== edges[index - 1];
+            if (big || byKey || edge) cuts.push({ at: store.starts[index], store: store.name });
         }
     }
     const spans = [];
@@ -367,8 +523,39 @@ export function cutPayload(text, scan, target, previous = null) {
 }
 
 /**
- * The cut a write uses: the gist's scale and divisors kept where they still fit, the scale raised while the
- * payload would need more than {@link MAX_PARTS} parts, and lowered when it needs far fewer.
+ * The cold cut of a scanned payload: stores, big records and key-hash cuts, no hot-record cuts.
+ * @param {string} text - Payload text
+ * @param {Object|null} scan - From {@link scanPayload}
+ * @param {number} target - Characters a part aims for
+ * @param {Record<string, number>|null} previous - Divisors to keep, by store
+ * @returns {{spans: Array<{store: string|null, start: number, end: number}>, divisors: Record<string, number>}}
+ *   Spans in order, covering the text exactly
+ */
+export function cutPayload(text, scan, target, previous = null) {
+    return cutSpans(
+        text,
+        scan,
+        (store) =>
+            chooseDivisor(
+                store.starts.length,
+                store.chars,
+                target,
+                previous && Object.hasOwn(previous, store.name) ? previous[store.name] : undefined
+            ),
+        null
+    );
+}
+
+/**
+ * The cut a write uses. First the cold cut: the gist's scale and divisors kept where they still fit, the scale
+ * raised while the payload would need more than {@link MAX_PARTS} parts, and lowered when it needs far fewer.
+ * Then the hot-record cuts on top ({@link chooseHotFlags}), at that scale and with those divisors.
+ *
+ * The hot cuts never move the scale or a divisor: they are chosen after both, from their own budget. So a build
+ * that makes them and one that does not settle on the same scale and divisors for the same payload and gist,
+ * every cold part they share is named the same, and a hot cut never makes a store's cold parts bigger. Each hot
+ * boundary adds at most one part, and the budget shrinks by however far the cold cut is over MAX_PARTS, so a
+ * write never needs more than MAX_PARTS + HOT_CUT_BUDGET parts on account of them.
  * @param {string} text - Payload text
  * @param {Object|null} scan - From {@link scanPayload}
  * @param {Object|null} base - The gist's current split manifest, if any
@@ -376,6 +563,23 @@ export function cutPayload(text, scan, target, previous = null) {
  * @returns {{spans: Array<Object>, divisors: Record<string, number>, target: number}} The cut
  */
 export function planCut(text, scan, base, previous = base?.divisors) {
+    const cold = planColdCut(text, scan, base, previous);
+    const budget = Math.max(0, MAX_PARTS + HOT_CUT_BUDGET - cold.spans.length);
+    const hot = chooseHotFlags(scan, Math.min(HOT_CUT_BUDGET, budget));
+    if (hot.size === 0) return cold;
+    const cut = cutSpans(text, scan, (store) => cold.divisors[store.name], hot);
+    return { ...cut, target: cold.target };
+}
+
+/**
+ * The scale and divisors, from the cold cut alone: the whole cut of a build that makes no hot-record cuts.
+ * @param {string} text - Payload text
+ * @param {Object|null} scan - From {@link scanPayload}
+ * @param {Object|null} base - The gist's current split manifest, if any
+ * @param {Record<string, number>|null} previous - Its divisors by store name
+ * @returns {{spans: Array<Object>, divisors: Record<string, number>, target: number}} The cold cut
+ */
+export function planColdCut(text, scan, base, previous = base?.divisors) {
     const baseTarget = Number(base?.target);
     let scale = 0;
     for (let at = 0; at <= MAX_SCALE; at += 1) {
@@ -650,4 +854,7 @@ export default {
     cutPayload,
     planCut,
     chooseDivisor,
+    hotRecordFlags,
+    chooseHotFlags,
+    planColdCut,
 };
