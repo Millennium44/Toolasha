@@ -62,10 +62,10 @@ class EmptyQueueNotification {
      * Initialize empty queue notification
      */
     async initialize() {
-        if (
-            !config.getSetting('notifiEmptyAction') &&
-            parseQueueThresholds(config.getSetting(THRESHOLD_SETTING)).length === 0
-        ) {
+        // The same test as the registry's gate (either setting truthy): a threshold field holding only ignored
+        // entries ("0") still wires the listeners, so fixing it to "5" later works without a reload. Each
+        // event re-reads both settings, so an inert field costs nothing.
+        if (!config.getSetting('notifiEmptyAction') && !config.getSetting(THRESHOLD_SETTING)) {
             return;
         }
 

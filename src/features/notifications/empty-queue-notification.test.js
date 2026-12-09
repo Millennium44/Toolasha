@@ -254,6 +254,16 @@ describe('empty queue notification', () => {
             expect(game.notified).toHaveLength(3);
         });
 
+        test('a field of only ignored entries still wires up, so correcting it later works without a reload', async () => {
+            await start('0', 8);
+            expect(game.wsHandlers.actions_updated).toBeDefined();
+            game.thresholds = '5';
+            update(5);
+            expect(game.notified).toEqual([
+                { key: 'queue-threshold', message: 'Your action queue is down to 5 actions.' },
+            ]);
+        });
+
         test('nothing is wired when both settings are off', async () => {
             emptyQueueNotification.disable();
             game.setting = false;
