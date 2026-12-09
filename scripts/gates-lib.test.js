@@ -117,11 +117,13 @@ describe('integ_lock_acquire / integ_lock_release', () => {
         try {
             const r = run(
                 '( integ_lock_acquire "land-stack 12 13" 0 && sleep 4 ) & sleep 1.5; ' +
-                    'integ_lock_acquire other 0; echo "rc=$?"; integ_lock_release; ls "$INTEG_LOCK_DIR"; wait'
+                    'INTEG_LOCK_POLL=1 integ_lock_acquire other 1; echo "rc=$?"; integ_lock_release; ls "$INTEG_LOCK_DIR"; ' +
+                    'ls "$(dirname "$INTEG_LOCK_DIR")/integ-queue"; wait'
             );
             expect(r.stdout).toContain('rc=1');
             expect(r.stderr).toContain('land-stack 12 13');
             expect(r.stdout).toContain('holder');
+            expect(r.stdout).not.toMatch(/^\d+-\d+$/m);
             expect(existsSync(lock)).toBe(true);
         } finally {
             rmSync(dir, { recursive: true, force: true });
@@ -162,4 +164,23 @@ describe('integ_lock_acquire / integ_lock_release', () => {
             rmSync(dir, { recursive: true, force: true });
         }
     }, 20_000);
+
+    it('serves waiters first come, first served, and drops a ticket whose process is gone', () => {
+        const { dir, run } = repo();
+        try {
+            sh('mkdir -p .git/integ-queue && echo ghost > .git/integ-queue/0000000000000000001-999999', dir);
+            const log = '"$(git rev-parse --git-dir)/order.txt"';
+            const r = run(
+                'export INTEG_LOCK_POLL=1; ' +
+                    `( integ_lock_acquire holder && echo holder >> ${log} && sleep 3; integ_lock_release ) & sleep 1; ` +
+                    `( integ_lock_acquire first && echo first >> ${log} && sleep 1; integ_lock_release ) & sleep 1; ` +
+                    `( integ_lock_acquire second && echo second >> ${log}; integ_lock_release ) & wait; cat ${log}; ` +
+                    'ls "$(git rev-parse --git-dir)/integ-queue" | wc -l'
+            );
+            expect(r.stdout.trim().split(/\s+/)).toEqual(['holder', 'first', 'second', '0']);
+            expect(r.stderr).toContain('place 2 in line');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 30_000);
 });

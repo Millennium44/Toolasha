@@ -2868,6 +2868,54 @@ describe('a respawn fills the pools the build actually has', () => {
             expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeUndefined();
         });
 
+        test('a damage-taken debuff still running is still counted after the respawn (#1277)', () => {
+            // Clearing the crowd-control statuses must not also reset `damageTaken`
+            // to the talisman share: the kept debuff's share stays until it lapses
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0);
+            player.addBuff(
+                {
+                    uniqueHrid: '/buff_uniques/fixture_damage_taken',
+                    typeHrid: '/buff_types/damage_taken',
+                    ratioBoost: 0,
+                    ratioBoostLevelBonus: 0,
+                    flatBoost: 0.1,
+                    flatBoostLevelBonus: 0,
+                    startTime: 0,
+                    duration: 600 * ONE_SECOND,
+                },
+                0
+            );
+            sim.keepBuffsOnRespawn = true;
+
+            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
+
+            expect(player.combatBuffs['/buff_uniques/fixture_damage_taken']).toBeDefined();
+            expect(player.combatDetails.combatStats.damageTaken).toBeCloseTo(player.talismanDamageTaken + 0.1, 10);
+        });
+
+        test('without keepBuffsOnRespawn the damage-taken debuff goes with the death', () => {
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0);
+            player.addBuff(
+                {
+                    uniqueHrid: '/buff_uniques/fixture_damage_taken',
+                    typeHrid: '/buff_types/damage_taken',
+                    ratioBoost: 0,
+                    ratioBoostLevelBonus: 0,
+                    flatBoost: 0.1,
+                    flatBoostLevelBonus: 0,
+                    startTime: 0,
+                    duration: 600 * ONE_SECOND,
+                },
+                0
+            );
+            expect(player.combatDetails.combatStats.damageTaken).toBeCloseTo(player.talismanDamageTaken + 0.1, 10);
+
+            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
+
+            expect(player.combatBuffs['/buff_uniques/fixture_damage_taken']).toBeUndefined();
+            expect(player.combatDetails.combatStats.damageTaken).toBe(player.talismanDamageTaken);
+        });
+
         test("off by default: the live server's respawn clears the buff", () => {
             const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5);
             expect(sim.keepBuffsOnRespawn).toBe(false);

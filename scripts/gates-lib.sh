@@ -34,15 +34,32 @@ gates_write_stamp() {
 # integ_lock_acquire <who> [wait-seconds]
 # One job at a time in ../Toolasha-integ: land-stack.sh and gate-branch.sh both check out, merge and build there,
 # and two at once gate a mix of two branches (2026-12-09: a landing and a branch gate collided). The lock is a
-# directory in the git common dir (mkdir is atomic) holding "<pid> <epoch> <who>". A second job waits, printing
-# the holder, up to the wait (INTEG_LOCK_WAIT, default 1800 s), then fails. A holder whose process is gone, or
-# older than 4 hours, is stale and taken over. Returns 0 on acquire, 1 on timeout.
+# directory in the git common dir (mkdir is atomic) holding "<pid> <epoch> <who>". Waiters queue first come, first
+# served: each writes a ticket named "<epoch-ns>-<pid>" in integ-queue/ and takes the lock only when its ticket is the
+# oldest live one (with seven gate runs queued, a free-for-all let late jobs jump ahead and early ones time out). A
+# ticket or holder whose process is gone is dropped, and a holder older than 4 hours is taken over. The wait is
+# unlimited by default (INTEG_LOCK_WAIT or the second argument, in seconds, caps it).
+# Returns 0 on acquire, 1 on timeout.
 integ_lock_acquire() {
-    local who="$1" wait="${2:-${INTEG_LOCK_WAIT:-1800}}" common dir holder pid started waited=0 said=''
+    local who="$1" wait="${2:-${INTEG_LOCK_WAIT:-0}}" common dir queue ticket holder pid started t first pos
+    local waited=0 said=''
     common="$(cd "$(git rev-parse --git-common-dir)" && pwd)" || return 1
     dir="$common/integ-lock"
+    queue="$common/integ-queue"
     INTEG_LOCK_DIR="$dir"
-    while ! mkdir "$dir" 2>/dev/null; do
+    mkdir -p "$queue" || return 1
+    ticket="$queue/$(date +%s%N)-$BASHPID"
+    echo "$who" >"$ticket"
+    INTEG_LOCK_TICKET="$ticket"
+    while :; do
+        for t in "$queue"/*; do
+            [ -e "$t" ] || continue
+            kill -0 "${t##*-}" 2>/dev/null || rm -f "$t"
+        done
+        first="$(ls "$queue" 2>/dev/null | sort | head -n 1)"
+        if [ "$queue/$first" = "$ticket" ] && mkdir "$dir" 2>/dev/null; then
+            break
+        fi
         holder="$(cat "$dir/holder" 2>/dev/null)"
         pid="${holder%% *}"
         started="$(echo "$holder" | cut -d' ' -f2)"
@@ -52,17 +69,20 @@ integ_lock_acquire() {
             [ "$(cat "$dir/holder" 2>/dev/null)" = "$holder" ] && rm -rf "$dir"
             continue
         fi
-        if [ "$waited" -ge "$wait" ]; then
+        if [ "$wait" -gt 0 ] && [ "$waited" -ge "$wait" ]; then
+            rm -f "$ticket"
             echo "[integ-lock] ../Toolasha-integ is still in use by: ${holder:-unknown}; gave up after ${wait}s" >&2
             return 1
         fi
-        if [ "$said" != "$holder" ]; then
-            echo "[integ-lock] ../Toolasha-integ is in use by: ${holder:-starting}; waiting (up to ${wait}s)" >&2
-            said="$holder"
+        pos="$(ls "$queue" 2>/dev/null | sort | grep -n -F -x "${ticket##*/}" | cut -d: -f1)"
+        if [ "$said" != "$holder|$pos" ]; then
+            echo "[integ-lock] ../Toolasha-integ is in use by: ${holder:-starting}; waiting, place ${pos:-?} in line" >&2
+            said="$holder|$pos"
         fi
         sleep "${INTEG_LOCK_POLL:-5}"
         waited=$((waited + ${INTEG_LOCK_POLL:-5}))
     done
+    rm -f "$ticket"
     echo "$BASHPID $(date +%s) $who" >"$dir/holder"
     return 0
 }
@@ -71,6 +91,7 @@ integ_lock_acquire() {
 # Safe to call twice, or without holding it.
 integ_lock_release() {
     local dir="${INTEG_LOCK_DIR:-}"
+    [ -n "${INTEG_LOCK_TICKET:-}" ] && rm -f "$INTEG_LOCK_TICKET"
     [ -n "$dir" ] || return 0
     [ "$(cut -d' ' -f1 "$dir/holder" 2>/dev/null)" = "$BASHPID" ] && rm -rf "$dir"
     return 0

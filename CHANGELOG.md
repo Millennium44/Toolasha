@@ -10,9 +10,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.
 
+### Labyrinth Next keeps an armed shroud on the route's room
+
+With a shroud already armed, Next now picks only the route's next room, never another planned shroud room ahead of it. A shroud armed for a room off the route shows "use or cancel the armed shroud first".
+
 ### Combat Sim Budget plans hold two baskets side by side
 
-The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current.
+The Budget plan now keeps two named baskets, A and B, each with its own pins and exclusions on one shared budget and axis. A Compare block shows each basket's one-time cost, what is left, drink upkeep per hour kept apart from that cost, the summed estimate, its Confirm together result, and whether A or B is ahead outside the noise. A saved basket whose picks changed since says so, and its old confirmed figure is grayed out rather than shown as current. An upkeep that includes a drink or key with no price is marked rather than shown as the whole figure.
 
 ### Sync keeps your chunk-layout choice
 
@@ -28,7 +32,7 @@ With "upload only what changed", records that change on every push (XP, queues, 
 
 ### Alchemy Best Items re-prices on market updates
 
-The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. An open breakdown stays open across the refresh.
+The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. A row missing an output's price re-ranks when that price arrives, and an open breakdown stays open across the refresh.
 
 ### Zone numbers show with only task numbering on
 

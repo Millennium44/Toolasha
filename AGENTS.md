@@ -366,9 +366,10 @@ To gate a PR branch before opening it, run `bash scripts/gate-branch.sh <branch>
 own code. It first runs `scripts/fast-check.sh` (Prettier and ESLint on the changed files, in seconds) and
 stops there on a failure; `land-stack.sh` does the same. Never pipe `gates.sh` into `tail`: the pipe's exit code hides a failure. An agent worktree may
 also lack files `../Toolasha-integ` has (a `chart.js` UMD file once failed a test there only).
-`gate-branch.sh` and `land-stack.sh` take one lock on `../Toolasha-integ` (`.git/integ-lock`, naming the job): a
-second run waits up to 30 minutes (`INTEG_LOCK_WAIT`), printing the holder, then gives up. A holder whose process is
-gone is taken over.
+`gate-branch.sh` and `land-stack.sh` take one lock on `../Toolasha-integ` (`.git/integ-lock`, naming the job). Other
+runs queue first come, first served (`.git/integ-queue`), printing the holder and their place in line, and wait as
+long as it takes (`INTEG_LOCK_WAIT=<seconds>` caps it). A holder or ticket whose process is gone is dropped. A
+branch cut before 2026-12-09 runs its own older copy of the lock, without the queue.
 
 **Which pushes need it** (maintainer, 2026-11-11): a push to `main`, and opening a PR, run the full gates.
 A review fix pushed to an already-open PR branch runs only the suites it reaches plus ESLint and Prettier on
