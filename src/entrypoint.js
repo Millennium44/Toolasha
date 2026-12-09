@@ -2389,6 +2389,16 @@ function registerFeatures() {
             async: false,
         },
         {
+            key: 'inventoryDoubleClickMarket',
+            name: 'Inventory Double-Click to Marketplace',
+            category: 'Navigation',
+            module: UI.inventoryMarketDoubleClick,
+            async: false,
+            // Its module only listens while this is on; disable() removes the listener
+            setting: 'inventoryDoubleClickMarket',
+            liveStop: true,
+        },
+        {
             key: 'tokenShopShortcuts',
             name: 'Token Shop Shortcuts',
             category: 'Navigation',

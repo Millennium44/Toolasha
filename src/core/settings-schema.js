@@ -137,6 +137,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'Hold Alt/Option and click any item to navigate to its crafting/gathering page, or item dictionary if not craftable',
             },
+            inventoryDoubleClickMarket: {
+                id: 'inventoryDoubleClickMarket',
+                label: 'Double-click an inventory item to open it in the marketplace',
+                type: 'checkbox',
+                default: true,
+                help: 'Double-click a tradable item in your inventory to open its Marketplace page at that enhancement level. Ignored with Alt, Ctrl, Shift or Cmd held, and inside windows.',
+            },
             tokenShopShortcuts: {
                 id: 'tokenShopShortcuts',
                 label: 'Add shop buttons to token item menus',

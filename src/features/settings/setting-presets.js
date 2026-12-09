@@ -65,6 +65,7 @@ const ESSENTIALS = [
     'profileGuildBackButton',
     'chatHistoryExtender',
     'altClickNavigation',
+    'inventoryDoubleClickMarket',
     'collectionNavigation',
     // Action bar
     'actionBar_enabled',
