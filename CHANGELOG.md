@@ -14,6 +14,10 @@ A sync pull no longer forgets that you turned the split gist layout off on this 
 
 Devices left at the default now switch an existing sync gist to the "upload only what changed" layout once every device pushing to it has run this version for two months, cutting each push from the whole backup (several MB) to the changed parts.
 
+### Smaller sync uploads
+
+With "upload only what changed", records that change on every push (XP, queues, alchemy sessions, and each character's newest loot and item-flow days) get parts of their own, so a push re-sends about a fifth of what it did.
+
 ### Alchemy Best Items re-prices on market updates
 
 The open table now re-ranks in every sort when prices of its items move, instead of keeping old profit/hr figures until it is reopened. An open breakdown stays open across the refresh.
