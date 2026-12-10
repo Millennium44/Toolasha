@@ -10,6 +10,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
 
+### Item Finder: every way to get an item
+
+A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.
+
+### Settings say what they do
+
+About twenty settings had help or labels that no longer matched the code: the "threshold" number format abbreviates from 10,000 (not 1,250K), Hide in enhance selector hides the whole tooltip, the Equipment Savings settings now use the panel's name, Equipment Watch, and View Card says it needs gear score or abilities on. About thirty-five options that only work under another setting are now grayed out while that setting is off.
+
+### Hide negative profit covers gathering with per-hour lines off
+
+Hide negative-profit actions now also hides losing gathering tiles when both gathering per-hour lines are switched off, and switching it off brings them back.
+
+### Ctrl+K finds the Scroll Planner and damage meters
+
+The Scroll Planner opens from Ctrl+K, and the damage meters list as "DPs: damage per second" and "IHurt: damage taken and healing", so the plain words find them too.
+
+### Presets keep off-by-default extras off
+
+Market now leaves the Sell-tax toggle and labyrinth and guild tokens in net worth off (they ship off), and Combat leaves the slower labyrinth live sim off; the Combat description now names the price trackers it includes. Presets also stop turning off the test-server talisman features.
+
 ### Combat Sim resumes an interrupted upgrade analysis
 
 An Upgrade analysis is now saved on this device as each candidate finishes, so after a reload or Stop the Upgrade tab offers Resume, which runs only the rest at the prices read when it started. It resumes only within 6 hours and when your build, the zone, the upgrade choices and the sim and pricing settings are unchanged; otherwise it says what changed.
@@ -37,6 +57,10 @@ While a custom inventory tab is open, the sort bar's Collapse all, which folds n
 ### Labyrinth Next keeps an armed shroud on the route's room
 
 With a shroud already armed, Next now picks only the route's next room, never another planned shroud room ahead of it. A shroud armed for a room off the route shows "use or cancel the armed shroud first".
+
+### Lab Sim ± shows the 95% range
+
+The ± beside every Lab Sim attempts change (gear, levels, tokens, ability order) is now the 95% range the Combat Sim already prints, so a grey "not measured" change is exactly one inside its ±. Verify together calls an overlap "double-counted" only when it lies outside that range.
 
 ### Combat Sim Budget plans hold two baskets side by side
 
@@ -72,11 +96,11 @@ A milestone row with nothing priced shows a plain dash instead of a floor sign w
 
 ### Reroll protection fails safe
 
-When you have protected tasks, a reroll on a task Toollennium cannot read is blocked, and the next click after a reroll waits for the game to show the new task. A quick second Pay click is judged at the next reroll price instead of the old one.
+When you have protected tasks, a reroll on a task Toollennium cannot read is blocked, and the next click after a reroll waits for the game to show the new task. A quick second Pay click is judged at the next reroll price instead of the old one, and further clicks stay priced right while earlier ones are still being answered.
 
 ### Combat Sim import and export notes
 
-An exported player whose Intelligence level was unknown stays unknown when imported again. An import now says when it brought levels inside the game's limits or cut food, drink or ability lists to fit the slots.
+An exported player whose Intelligence level was unknown stays unknown when imported again. An import now says when it brought levels inside the game's limits or cut food, drink or ability lists to fit the slots, in the Combat Sim editor, the Party Finder roster and the Guild Trial Sim alike.
 
 ### Market History records orders that settled while you were away
 

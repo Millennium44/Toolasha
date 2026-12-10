@@ -16,7 +16,10 @@
  * A build before this one that puts a revision back (a restore after a race) keeps the revision's manifest,
  * record included, but writes its own `basedOn`: the record's `devicesBasedOn` then no longer matches, and the
  * record counts as damaged, so the next stamping write starts a new one rather than carry a record that never
- * saw that build. A record stamped before `devicesBasedOn` existed (3.98.0) is not trusted either, once.
+ * saw that build. A record stamped before `devicesBasedOn` existed (3.98.0) is not trusted either, once. The
+ * writer also hands a record over only when the version it lists sits right on that manifest's `basedOn`
+ * (gist-client `writeSyncGist`): a write that replaced another device's push and never folded it back (a pressed
+ * Push) carries a record that never saw that writer, and the next write starts a new one.
  *
  * Every time in the record is GitHub's, never a device's clock: the commit time of the gist version the stamping
  * write listed (gist-client `writeSyncGist`), and the record is judged at the commit time of the version a write

@@ -140,8 +140,11 @@ async function route(url, init = {}) {
     }
     const path = url.replace('https://api.github.com', '');
     if (path.startsWith(`/gists/${GIST}/commits`)) {
-        const head = gist.history[0];
-        return { status: 200, body: head ? [{ version: head, committed_at: gist.times.get(head) }] : [] };
+        const perPage = Number(/[?&]per_page=(\d+)/.exec(path)?.[1] ?? 30);
+        const body = gist.history
+            .slice(0, perPage)
+            .map((version) => ({ version, committed_at: gist.times.get(version) }));
+        return { status: 200, body };
     }
     const revision = /^\/gists\/g1\/(v\d+)$/.exec(path);
     if (revision && gist.failRevisions.has(revision[1])) return { status: 500, body: { message: 'Server Error' } };
@@ -1271,6 +1274,53 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(folded).toContain('"actionSortMode_mine"');
             // The record starts again with this device alone: it never saw the older build's writer
             expect(Object.keys(head.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+        });
+
+        /** The layout of every manifest the gist's history holds, newest first (1: chunks, 2: split) */
+        const layouts = () =>
+            [...gist.history]
+                .map((version) => gist.revisions.get(version).get(MANIFEST_FILE))
+                .filter(Boolean)
+                .map((file) => JSON.parse(file.content).layout ?? 1);
+
+        test('an older build pushes while a pressed Push writes: no switch, then or on the next automatic push', async () => {
+            await settledGist();
+            joinHead();
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(textOf('b')));
+            // The older build's chunks land between the pressed write's listing and its landing. A pressed Push
+            // never folds back a push it replaced (only an automatic one does), so nothing would undo a switch
+            let raced = false;
+            gist.beforePatch = async () => {
+                raced = true;
+                await olderBuildPush(textOf('older build'), { syncSeq: 9, exportedAt: '2026-12-02T11:00:00.000Z' });
+            };
+            expect(await pushQuietly({ silent: true, unattended: false })).toMatchObject({ ok: true });
+            expect(raced).toBe(true);
+            expect(await headPayload()).toContain('"actionSortMode_mine"');
+            // The older build just wrote: no split manifest may land over it
+            expect(layouts()).not.toContain(2);
+            // Nor may the pressed write carry the settled record over the push it replaced, for the next
+            // automatic push to switch on: that push starts the record again, this device alone
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(layouts()).not.toContain(2);
+            expect(holdsParts()).toBe(false);
+            expect(Object.keys(headManifest().devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
+        });
+
+        test('a pressed Push with no race writes chunks and carries the record; the next automatic push switches', async () => {
+            await settledGist();
+            joinHead();
+            const settledSince = headManifest().devicesSince;
+            expect(await pushQuietly({ silent: true, unattended: false })).toMatchObject({ ok: true });
+            expect(layouts()[0]).toBe(1);
+            expect(headManifest().devicesSince).toBe(settledSince);
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            expect(headManifest().devicesSince).toBe(settledSince);
+            expect(await headPayload()).toContain('"actionSortMode_mine again"');
         });
 
         test('a payload past the split file ceiling stays in the chunks it fits in', async () => {

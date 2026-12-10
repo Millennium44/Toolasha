@@ -700,7 +700,6 @@ describe('every default-on switch belongs to a preset', () => {
     const visibleCheckboxes = [];
     for (const group of Object.values(settingsGroups)) {
         for (const [id, definition] of Object.entries(group.settings)) {
-            if (definition.hidden) continue;
             if (!BOOLEAN_TYPES.has(definition.type || 'checkbox')) continue;
             if (PRESET_EXCLUDED_IDS.has(id)) continue;
             visibleCheckboxes.push([id, definition]);

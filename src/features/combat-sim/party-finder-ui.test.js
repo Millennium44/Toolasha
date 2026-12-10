@@ -425,6 +425,26 @@ describe('setting up', () => {
         ]);
     });
 
+    test('an import that was clamped says what it adjusted, as text', async () => {
+        state.imported = {
+            players: [build(70)],
+            names: ['Ann'],
+            skipped: [],
+            notes: [
+                { slot: 1, text: 'Ann: level brought inside the game limits' },
+                { slot: 2, text: '<b>Bob</b>: ring cut to fit the slots' },
+            ],
+        };
+        await mountTab();
+        el('import-text').value = '{"1":"..."}';
+        el('import').click();
+        await flush();
+        expect(el('roster-note').textContent).toContain(
+            'Adjusted on import: Ann: level brought inside the game limits | <b>Bob</b>: ring cut to fit the slots.'
+        );
+        expect(el('roster-note').querySelector('b')).toBeNull();
+    });
+
     test('unreadable import text says so and adds nothing', async () => {
         state.imported = null;
         await mountTab();

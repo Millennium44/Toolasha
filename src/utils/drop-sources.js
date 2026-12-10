@@ -157,3 +157,76 @@ export function openableDrops(chestHrid, data) {
     }
     return [...drops.values()];
 }
+
+/**
+ * Every combat zone and difficulty tier that can drop an item: a regular zone's monsters (random
+ * and boss spawns, `dropTable` and `rareDropTable`, from each drop's `minDifficultyTier` up to the
+ * zone's `maxDifficulty`) and a dungeon's completion reward table (every tier). Seek simulates
+ * these; the item finder lists them without simulating anything.
+ *
+ * @param {string} itemHrid
+ * @param {{actionDetailMap: Object, combatMonsterDetailMap: Object}} gameData - init_client_data or the sim's payload
+ * @returns {Array<{zoneHrid: string, difficultyTier: number, name: string}>} In zone order, then tier
+ */
+export function zonesDroppingItem(itemHrid, gameData) {
+    const { actionDetailMap, combatMonsterDetailMap } = gameData || {};
+    if (!actionDetailMap || !combatMonsterDetailMap) return [];
+
+    const results = [];
+
+    for (const [hrid, action] of Object.entries(actionDetailMap)) {
+        if (action.type !== '/action_types/combat') continue;
+
+        const maxDifficulty = action.maxDifficulty || 0;
+        const isDungeon = action.combatZoneInfo?.isDungeon || false;
+
+        if (isDungeon) {
+            // Dungeon: item comes from the reward drop table (same table for all tiers)
+            const rewardDropTable = action.combatZoneInfo?.dungeonInfo?.rewardDropTable;
+            if (rewardDropTable?.some((drop) => drop.itemHrid === itemHrid)) {
+                for (let tier = 0; tier <= maxDifficulty; tier++) {
+                    results.push({ zoneHrid: hrid, difficultyTier: tier, name: action.name });
+                }
+            }
+        } else {
+            // Regular zone: check each monster's drop table and rare drop table
+            const spawns = action.combatZoneInfo?.fightInfo?.randomSpawnInfo?.spawns || [];
+            const bossSpawns = action.combatZoneInfo?.fightInfo?.bossSpawns || [];
+            const validTiers = new Set();
+
+            for (const spawn of [...spawns, ...bossSpawns]) {
+                const monster = combatMonsterDetailMap[spawn.combatMonsterHrid];
+                if (!monster) continue;
+
+                for (const drop of monster.dropTable || []) {
+                    if (drop.itemHrid !== itemHrid) continue;
+                    const minTier = drop.minDifficultyTier || 0;
+                    for (let tier = minTier; tier <= maxDifficulty; tier++) {
+                        validTiers.add(tier);
+                    }
+                }
+
+                for (const drop of monster.rareDropTable || []) {
+                    if (drop.itemHrid !== itemHrid) continue;
+                    const minTier = drop.minDifficultyTier || 0;
+                    for (let tier = minTier; tier <= maxDifficulty; tier++) {
+                        validTiers.add(tier);
+                    }
+                }
+            }
+
+            for (const tier of validTiers) {
+                results.push({ zoneHrid: hrid, difficultyTier: tier, name: action.name });
+            }
+        }
+    }
+
+    results.sort((a, b) => {
+        const aSortIndex = actionDetailMap[a.zoneHrid]?.sortIndex ?? 0;
+        const bSortIndex = actionDetailMap[b.zoneHrid]?.sortIndex ?? 0;
+        if (aSortIndex !== bSortIndex) return aSortIndex - bSortIndex;
+        return a.difficultyTier - b.difficultyTier;
+    });
+
+    return results;
+}

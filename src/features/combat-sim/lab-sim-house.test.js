@@ -96,6 +96,7 @@ vi.mock('./upgrade-advisor.js', () => ({
     buildModifiedCombatBuffs: (buffs) => buffs,
     pairedTrialRule: () => ({ minTrials: 1, maxTrials: 1 }),
     PAIRED_TIME_HEADROOM: 3,
+    SIGNIFICANCE_Z: 1.96,
 }));
 
 const { default: ui } = await import('./lab-sim-ui.js');

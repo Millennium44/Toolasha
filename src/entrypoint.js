@@ -1400,8 +1400,12 @@ function registerFeatures() {
             // Waits on the same sort-manager read as max produceable, and
             // overlaps it rather than queueing behind it.
             concurrent: true,
-            // The module returns early from initialize() when neither per-hour line is on, so the gate follows them
-            setting: ['actionPanel_showProfitPerHour_gathering', 'actionPanel_showExpPerHour_gathering'],
+            // The module returns early from initialize() when neither per-hour line nor negative-profit hiding is on
+            setting: [
+                'actionPanel_showProfitPerHour_gathering',
+                'actionPanel_showExpPerHour_gathering',
+                'actionPanel_hideNegativeProfit',
+            ],
             liveStop: true,
         },
         {
@@ -2439,6 +2443,16 @@ function registerFeatures() {
             async: false,
             // Its disable() removes the panel and drops the priced routes, so a
             // live setting change can stop it the same way a character switch does.
+            liveStop: true,
+        },
+        {
+            key: 'itemFinder',
+            name: 'Item Finder',
+            category: 'Market',
+            module: Market.itemFinder,
+            async: false,
+            setting: 'market_itemFinder',
+            // Its disable() unregisters the command, destroys the panel and abandons any build in flight
             liveStop: true,
         },
         {

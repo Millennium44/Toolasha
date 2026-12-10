@@ -398,6 +398,44 @@ describe('the Lab Sim Verify controls', () => {
             expect(resultsEl().querySelector('[data-verify-bar]').textContent).toContain('re-run the analysis');
         });
 
+        test('the ± is the 95% range, and a change inside it is grey (#1142)', () => {
+            // The flag the engine sets: |Δ| > SIGNIFICANCE_Z × one standard error
+            const row = (n, delta, se) =>
+                upgradeRow(n, delta, se, Math.abs(delta) > upgradeAdvisor.SIGNIFICANCE_Z * se);
+            // 1.5 SE is past one standard error but inside the 95% range; 2.5 SE is outside it
+            ui._renderAllFightsResults(analysisOf([row(1, -1.5, 1), row(2, -2.5, 1)]), resultsEl());
+            const deltaCell = (i) => resultsEl().querySelector(`[data-allfights-row="${i}"]`).querySelectorAll('td')[4];
+            const inside = [...resultsEl().querySelectorAll('[data-allfights-row]')].findIndex((tr) =>
+                tr.textContent.includes('-1.5')
+            );
+            const outside = inside === 0 ? 1 : 0;
+            expect(deltaCell(inside).textContent).toBe('-1.5 ±2.0');
+            expect(deltaCell(inside).getAttribute('style')).toContain('color:#666');
+            expect(deltaCell(outside).textContent).toBe('-2.5 ±2.0');
+            expect(deltaCell(outside).getAttribute('style')).not.toContain('color:#666');
+            const header = [...resultsEl().querySelectorAll('th')].find((th) => th.textContent.includes('ΔAttempts'));
+            expect(header.getAttribute('title')).toContain('The ± is the 95% range of the simulation');
+            expect(resultsEl().innerHTML).not.toContain('standard error');
+        });
+
+        test('Verify together calls an overlap only outside its printed 95% range (#1142)', () => {
+            const check = (lost) => ({
+                fights: [{ installed: ['a', 'b'] }],
+                summedDelta: -4,
+                attemptsDelta: -4 + lost,
+                noise: 1,
+            });
+            const text = (lost) => {
+                const el = document.createElement('div');
+                el.innerHTML = ui._renderComboCheck(check(lost));
+                return el.textContent.replace(/\s+/g, ' ');
+            };
+            // 1.5 standard errors lost: past one, inside the ±1.96 range, so not a measured overlap
+            expect(text(1.5)).toContain('they do not overlap, the sum holds');
+            expect(text(1.5)).toContain('±2.0');
+            expect(text(2.5)).toContain('63% of it was double-counted');
+        });
+
         test('the checked-swaps table has no Verify controls', async () => {
             ui._renderAllFightsResults(analysisOf(fiveRows()), resultsEl(), { checked: true });
             expect(resultsEl().querySelector('[data-verify-bar]')).toBeNull();
@@ -701,6 +739,20 @@ describe('the Lab Sim Verify controls', () => {
                 ['0', 'Verify top 1'],
                 ['1', 'Verify top 1'],
             ]);
+        });
+
+        test('the Noise column is the 95% range, and an order inside it is within noise (#1142)', () => {
+            draw(true);
+            const rows = [...orderEl().querySelectorAll('[data-order-row]')];
+            const cells = (tr) => [...tr.querySelectorAll('td')];
+            // -0.5 at 0.4 SE is 1.25 SE: past one standard error, inside the 95% range of ±0.78
+            expect(rows.map((tr) => cells(tr).at(-1).textContent)).toEqual(['±0.8', '±0.4', '±0.4']);
+            expect(rows[0].textContent).toContain('within noise');
+            expect(cells(rows[0])[1].getAttribute('style')).toContain('color:#888');
+            expect(rows[2].textContent).not.toContain('within noise');
+            const header = [...orderEl().querySelectorAll('th')].find((th) => th.textContent === 'Noise');
+            expect(header.getAttribute('title')).toContain('95% range');
+            expect(orderEl().innerHTML).not.toContain('standard error');
         });
 
         test('a remembered section has no button and says to re-run', () => {

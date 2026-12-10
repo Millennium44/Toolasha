@@ -57,8 +57,10 @@ class GatheringStats {
 
         if (
             !config.getSetting('actionPanel_showProfitPerHour_gathering') &&
-            !config.getSetting('actionPanel_showExpPerHour_gathering')
+            !config.getSetting('actionPanel_showExpPerHour_gathering') &&
+            !config.getSetting('actionPanel_hideNegativeProfit')
         ) {
+            // Hiding negative-profit tiles needs the figures even with both lines off
             return;
         }
 
@@ -119,6 +121,7 @@ class GatheringStats {
         this.expPerHourSettingHandler = () => this.updateAllStats();
         config.onSettingChange('actionPanel_showProfitPerHour_gathering', this.profitPerHourSettingHandler);
         config.onSettingChange('actionPanel_showExpPerHour_gathering', this.expPerHourSettingHandler);
+        config.onSettingChange('actionPanel_hideNegativeProfit', this.profitPerHourSettingHandler);
 
         // The chosen scrolls (chips, Defaults, Loadouts, saved selections loading), the tile setting and the
         // simulation switch all change what the tiles show. One redraw per burst.
@@ -795,12 +798,18 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
 
             if (this.profitPerHourSettingHandler) {
                 config.offSettingChange('actionPanel_showProfitPerHour_gathering', this.profitPerHourSettingHandler);
+                config.offSettingChange('actionPanel_hideNegativeProfit', this.profitPerHourSettingHandler);
                 this.profitPerHourSettingHandler = null;
             }
 
             if (this.expPerHourSettingHandler) {
                 config.offSettingChange('actionPanel_showExpPerHour_gathering', this.expPerHourSettingHandler);
                 this.expPerHourSettingHandler = null;
+            }
+
+            // Tiles this module hid for negative profit come back (a tile the filter hides stays hidden)
+            for (const panel of this.actionElements.keys()) {
+                if (panel.style.display === 'none' && !actionFilter.isFilterHidden(panel)) panel.style.display = '';
             }
 
             // Clear all DOM references
