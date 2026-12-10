@@ -514,6 +514,34 @@ describe('craftRow', () => {
         expect(craftRow(upgrade, '/items/cheese', deps).incomplete).toMatch(/no live sell order for Gem/);
     });
 
+    test('an upgrade input whose craft bill is partial is still bought at its live price', () => {
+        // The calculator flags a crafted upgrade input missing when its own craft bill left an input unpriced
+        // (getProductionCostDetailed partial): a lower bound, which is why it came out cheaper than the market
+        const upgrade = {
+            ...data,
+            materialCostPerHour: 25000,
+            materialCosts: [
+                {
+                    itemHrid: '/items/gem',
+                    amount: 1,
+                    askPrice: 200,
+                    totalCost: 200,
+                    estimatedPrice: true,
+                    missingPrice: true,
+                    isUpgradeItem: true,
+                    isCrafted: true,
+                },
+                { itemHrid: '/items/milk', baseAmount: 5, amount: 5, askPrice: 10, totalCost: 50 },
+            ],
+        };
+        const row = craftRow(upgrade, '/items/cheese', deps);
+        expect(row.incomplete).toBeUndefined();
+        expect(row.perItem.gross).toBeCloseTo(360);
+        // With no live order the partial craft bill is all there is: still no price
+        game.noPrice.add('/items/gem');
+        expect(craftRow(upgrade, '/items/cheese', deps).incomplete).toMatch(/no price for Gem/);
+    });
+
     test('an Iron Cow craft shows its time but no market cost', () => {
         const row = craftRow(data, '/items/cheese', { ...deps, ironCow: true });
         expect(row.incomplete).toMatch(/Iron Cow/);
