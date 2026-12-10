@@ -2128,14 +2128,16 @@ profitPanel.restore();
 // panels' lifetime, so `when` mirrors the setting each one's overlay tile sits
 // behind (the DPS tile behind `combatDps`, the rest behind the Statistics tab's).
 registerCommand({
-    name: dpsPanel.title,
+    // The panel's title leads, so typing "dps" ranks it above settings that only contain the word;
+    // the plain words follow for anyone who does not know the title
+    name: 'DPs: damage per second',
     row: 'dps',
     hint: 'Damage per second, dealt by each player and by each monster',
     run: () => dpsPanel.toggle(),
     when: () => config.getSetting('combatDps', true),
 });
 registerCommand({
-    name: deathsPanel.title,
+    name: 'IHurt: damage taken and healing',
     row: 'deathsPerHour',
     hint: 'Damage taken and healing received, by player',
     run: () => deathsPanel.toggle(),

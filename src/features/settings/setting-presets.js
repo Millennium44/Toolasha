@@ -202,7 +202,6 @@ const COMBAT_EXTRAS = [
     'labyrinthTracker',
     'labyrinthClearRate',
     'labyrinthLiveProgress',
-    'labyrinthLiveCombatSim',
     'labyrinthRoomLogs',
     // Simulators
     'combatSim',
@@ -272,7 +271,6 @@ const MARKET_EXTRAS = [
     'profitCalc_craftUpgradeItems',
     'actionPanel_showPricingMode',
     'actionPanel_showCraftToggle',
-    'actionPanel_showSellTaxToggle',
     'actionPanel_showProfitPerHour_gathering',
     'actionPanel_showProfitPerHour_production',
     'actionPanel_showProfitDetail',
@@ -294,8 +292,6 @@ const MARKET_EXTRAS = [
     'networth',
     'networth_highEnhancementUseCost',
     'networth_includeTaskTokens',
-    'networth_includeLabyrinthTokens',
-    'networth_includeGuildTokens',
     'networth_includeGuildCredits',
     'networth_historyChart',
     'invWorth',
@@ -428,6 +424,11 @@ export const LEFT_OUT = {
     itemTooltip_craftCostSubMaterials: 'child of the default-off detailed profit table',
     market_bulkSellVendorCheck: 'child of the default-off Bulk Sell Assistant',
     market_bulkSellHoldFavorites: 'child of the default-off Bulk Sell Assistant',
+    skillingOptimizer_talismans: 'hidden test-server feature; a preset must not decide it',
+    combatSim_talismanLineRanking: 'hidden test-server feature; a preset must not decide it',
+    talismanWindowValues: 'hidden test-server feature; a preset must not decide it',
+    talismanRerollAdvisor: 'hidden test-server feature; a preset must not decide it',
+    loadoutTalismanCheck: 'hidden test-server feature; a preset must not decide it',
     sync_splitGist:
         'how sync lays out the gist, which other devices on older builds must still read; a preset must not decide it',
 };
@@ -460,7 +461,8 @@ export const SETTING_PRESETS = [
         label: 'Combat',
         description:
             'The essentials plus the combat side: damage and drop tracking, dungeon and labyrinth tools, and the ' +
-            'simulators. Market, guild and everything else is switched off unless you tick it too.',
+            'simulators, with the price-based loot trackers and supply buy buttons. Other market tools, guild and ' +
+            'everything else are switched off unless you tick them too.',
         settings: unique([...ESSENTIALS, ...COMBAT_EXTRAS]),
     },
     {

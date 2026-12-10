@@ -2215,7 +2215,8 @@ export class PartyFinderTab {
         this._adoptRoster(result);
         this._reportAdd(
             result,
-            parsed.skipped?.length ? ` ${parsed.skipped.length} gear item(s) could not be placed.` : ''
+            (parsed.skipped?.length ? ` ${parsed.skipped.length} gear item(s) could not be placed.` : '') +
+                (parsed.notes?.length ? ` Adjusted on import: ${parsed.notes.map((n) => n.text).join(' | ')}.` : '')
         );
         if (result.ok && result.added.length) this._el('import-text').value = '';
     }

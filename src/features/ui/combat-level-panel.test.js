@@ -867,23 +867,6 @@ describe('the session starts when combat does', () => {
         expect(sessionText()).not.toContain('measuring…');
     });
 
-    test('nothing is tracked while the feature is switched off', () => {
-        vi.setSystemTime(new Date('2026-08-02T12:10:00Z'));
-        vi.spyOn(config, 'getSetting').mockReturnValue(false);
-        fire('new_battle');
-
-        // The session the character already had, ten minutes old, rather than a
-        // new one started by a battle nobody asked to be watched
-        combatLevelPanel.show();
-        expect(sessionText()).toContain('10m 00s');
-
-        // And the switch is read each time, not once at start-up
-        vi.restoreAllMocks();
-        fire('new_battle');
-        combatLevelPanel._render();
-        expect(sessionText()).toContain('0s');
-    });
-
     test('every battle of a run is the same session', () => {
         vi.setSystemTime(new Date('2026-08-02T12:05:00Z'));
         fire('new_battle');

@@ -762,7 +762,7 @@ class CommandPalette {
         for (const entry of offered) {
             const group = entry.kind === 'verb' ? 'Action' : 'Panel';
             // The hint is searchable too: it says in plain words what the panel shows, which the name may not
-            // ("DPs" is found by typing "damage per second")
+            // (the "DPs" panel is found by typing "damage per second")
             commands.push(this._command(group, entry.name, entry.hint, entry.run, entry.hint, entry.kind));
         }
 

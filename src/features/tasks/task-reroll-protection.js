@@ -640,11 +640,16 @@ class TaskRerollProtection {
         if (!entry || entry.kind !== kind) return null;
         const count = Number(this._countOf(kind, quest));
         if (!quest || !Number.isFinite(count) || entry.baseCount === null) return { unpriceable: true };
-        // The reply has landed once the card's own count moves off the one the
-        // first click saw; drop the mark and judge on what the card now says.
-        if (count !== entry.baseCount) {
+        // Each reply moves the card's count by one. Drop the mark once every paid click has been answered, or
+        // the count went backward (a new task resets it); while some are still out, keep the rest in flight.
+        const answered = count - entry.baseCount;
+        if (answered < 0 || answered >= entry.pending) {
             this._inFlight.delete(card);
             return null;
+        }
+        if (answered > 0) {
+            entry.baseCount = count;
+            entry.pending -= answered;
         }
         return { cost: ladderCost(kind, count + entry.pending) };
     }

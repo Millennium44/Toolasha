@@ -18,6 +18,7 @@ import dataManager from '../../../core/data-manager.js';
 import domObserver from '../../../core/dom-observer.js';
 import { MARKET_MOBILE_QUERY } from '../../market/market-mobile-layout.js';
 import { createCleanupRegistry } from '../../../utils/cleanup-registry.js';
+import { registerCommand, unregisterCommand } from '../../../utils/command-registry.js';
 import { getIconHref, getItemHridFromIconHref, getItemHridFromName } from '../../../utils/game-lookups.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
 import { shortDuration, skillIcon, spriteIcon } from '../../../utils/overlay-format.js';
@@ -191,6 +192,14 @@ class ScrollPlanner {
             this.handleActionMenu(menu);
         });
 
+        // Reachable from Ctrl+K without an inventory page open: the window draws from the character's
+        // items, not from a game menu
+        registerCommand({
+            name: 'Scroll Planner',
+            hint: 'Plan how many of each scroll to open, then be walked through them',
+            run: () => this.openModal(),
+        });
+
         this.onItemsUpdated = () => this.handleInventoryChange();
         dataManager.on('items_updated', this.onItemsUpdated);
         // A scroll opened (or a buff ended): the "running" labels follow, and in top-up mode so do
@@ -272,6 +281,7 @@ class ScrollPlanner {
      */
     cleanup() {
         this.generation += 1;
+        unregisterCommand('Scroll Planner');
         if (this.unregisterMenu) {
             this.unregisterMenu();
             this.unregisterMenu = null;
