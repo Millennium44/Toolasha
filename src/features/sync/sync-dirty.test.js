@@ -65,7 +65,7 @@ vi.mock('../../utils/toast.js', () => ({ showToast: () => null }));
 vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
 vi.mock('./pull-summary-panel.js', () => ({ openPullSummaryPanel: () => {} }));
 
-const payload = vi.hoisted(() => ({ text: '{"local":1}', buildWait: null }));
+const payload = vi.hoisted(() => ({ text: '{"local":1}', buildWait: null, diverge: false }));
 // The sliced variants answer as the plain ones do; these fakes hold no work worth slicing
 const withSlicedPayload = vi.hoisted(() => (mod) => ({
     ...mod,
@@ -98,7 +98,8 @@ vi.mock('./sync-payload.js', async (importOriginal) => {
         learnGistExternalKeys: async () => ({ ok: true }),
         RESTORED_BASELINE: '\u0000restoredAt',
         exchangeBaseline: (uploaded, local) => ({ uploaded, local }),
-        registeredKeysDiverge: () => false,
+        registeredKeysDiverge: () => payload.diverge,
+        assertExternalKeysSaved: async () => {},
         pushTrimsRegisteredKeys: () => false,
         trimmedRegisteredKeys: () => [],
         wholeKeyHashes: (text) => ({ of: text }),
@@ -118,9 +119,14 @@ vi.mock('./gist-client.js', () => ({
     findSyncGist: async () => null,
     inspectSyncGist: async (_token, id) => ({ id, isSyncGist: true, server: null }),
     readGistHead: async () => null,
-    readSyncGist: async () => null,
-    writeSyncGist: async (_token, id, manifest) => {
-        gist.writes.push({ id, manifest });
+    // The last write, read back as a download would (an upload merge's read of the gist)
+    readSyncGist: async () => {
+        const last = gist.writes.at(-1);
+        if (!last) return null;
+        return { manifest: last.manifest, payload: last.chunks.join(''), etag: 'e', files: {}, version: null };
+    },
+    writeSyncGist: async (_token, id, manifest, chunks) => {
+        gist.writes.push({ id, manifest, chunks });
         return { id: id ?? 'gist-1', updatedAt: 'now', syncSeq: manifest.syncSeq };
     },
 }));
@@ -152,6 +158,7 @@ beforeEach(async () => {
     calls.length = 0;
     payload.text = '{"local":1}';
     payload.buildWait = null;
+    payload.diverge = false;
     gist.writes = [];
     ({ default: syncManager } = await import('./sync-manager.js'));
     syncManager.busy = false;
@@ -402,5 +409,177 @@ describe('the count follows what the scope carries', () => {
         write(null, null, 'resumed');
         await autoPush();
         expect(builds()).toBe(1);
+    });
+});
+
+describe('the interval push to a chunk gist with only hot records written (#909)', () => {
+    const hourlyPush = () => syncManager.push({ silent: true, unattended: true, hourly: true });
+    const MINUTE = 60 * 1000;
+    /** Today's UTC date, as the dated recorders name a row */
+    const today = () => new Date().toISOString().slice(0, 10);
+    /** This device's clock, `minutes` after the last landed push */
+    function minutesLater(minutes) {
+        const start = Date.parse(stored.map.toolasha_sync_lastPushedAt);
+        vi.spyOn(Date, 'now').mockReturnValue(start + minutes * MINUTE);
+    }
+
+    test('the push before it settled on chunks', () => {
+        expect(stored.map.toolasha_sync_writeLayout).toEqual({ gistId: 'gist-1', split: false });
+    });
+
+    test.each([
+        ['the XP series', 'xpHistory', 'xpHistory_603281'],
+        ['the queue snapshot', 'queueSnapshots', 'queueSnapshot_603281'],
+        ['an alchemy session', 'alchemyHistory', 'transmuteSessionsRec_603281_2026-11-30'],
+    ])('%s alone waits, without building', async (_label, store, key) => {
+        write(store, [key]);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true, skipped: true, reason: 'hot-only' });
+        expect(builds()).toBe(0);
+        expect(gist.writes).toHaveLength(1);
+    });
+
+    test("the newest day's recorder rows wait, from this tab or another", async () => {
+        write('networthHistory', [`combatLootRec_603281_${today()}`, `itemFlowRec_603281_${today()}`]);
+        write('networthHistory', [`prodIncomeRec_777_${today().slice(0, 7)}`], 'commit');
+        expect((await hourlyPush()).reason).toBe('hot-only');
+        expect(builds()).toBe(0);
+    });
+
+    test.each([
+        ['an old day of a recorder', 'networthHistory', ['combatLootRec_603281_2025-01-04']],
+        ['a daily checkpoint beside the XP series', 'xpHistory', ['skillCheckpointRec_603281_2026-12-01']],
+        ['a hot record written with a cold one', 'xpHistory', ['xpHistory_603281', 'skillCheckpointRec_603281_x']],
+        ['a setting', 'settings', ['script_settingsMap_603281']],
+        ['a bulk write that names no keys', 'xpHistory', null],
+    ])('%s goes up at once', async (_label, store, keys) => {
+        write(store, keys);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test("another tab's cold write goes up at once, after its hot ones waited", async () => {
+        write('xpHistory', ['xpHistory_603281'], 'commit');
+        expect((await hourlyPush()).reason).toBe('hot-only');
+        write('marketListings', ['char-B_listings'], 'remote');
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test('the session handoff push never waits', async () => {
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        // The handoff watcher's call: silent and unattended, not the interval's
+        expect(await syncManager.push({ silent: true, unattended: true })).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test('a pressed Push never waits', async () => {
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect((await syncManager.push()).ok).toBe(true);
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test('waits only while the next tick still falls inside the hour since the last push', async () => {
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        minutesLater(44);
+        expect((await hourlyPush()).reason).toBe('hot-only');
+        // The tick at 45 minutes is the last one before the hour: it pushes
+        minutesLater(45);
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+        // And the hour starts again from that push
+        vi.restoreAllMocks();
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":3}';
+        expect((await hourlyPush()).reason).toBe('hot-only');
+    });
+
+    test('a last-push time in the future, or none, pushes', async () => {
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        minutesLater(-5);
+        expect(await hourlyPush()).toEqual({ ok: true });
+        vi.restoreAllMocks();
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":3}';
+        stored.map.toolasha_sync_lastPushedAt = null;
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(3);
+    });
+
+    test('a page closed before the hourly push leaves its writes to the next page, whose first push sends them', async () => {
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect((await hourlyPush()).reason).toBe('hot-only');
+        // The tab closes: the write is in IndexedDB (the fake keeps `stored`), the page's memory is gone
+        vi.resetModules();
+        stored.listeners.clear();
+        ({ default: syncManager } = await import('./sync-manager.js'));
+        syncManager.busy = false;
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test('a gist this device last wrote split is never held', async () => {
+        stored.map.toolasha_sync_writeLayout = { gistId: 'gist-1', split: true };
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect((await hourlyPush()).skipped).toBeUndefined();
+    });
+
+    test('a layout record for another gist, or none, pushes', async () => {
+        stored.map.toolasha_sync_writeLayout = { gistId: 'gist-old', split: false };
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        delete stored.map.toolasha_sync_writeLayout;
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":3}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(3);
+    });
+
+    test('a device that chose split by hand pushes at once, to make the switch', async () => {
+        vi.spyOn(syncManager, '_writeLayout').mockResolvedValue({ split: true, follows: false });
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect((await hourlyPush()).skipped).toBeUndefined();
+    });
+
+    test('without cross-tab write announcements nothing is held', async () => {
+        stored.crossTab = false;
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test('a pull that changed the stored fingerprint sends the push back to building', async () => {
+        write('xpHistory', ['xpHistory_603281']);
+        stored.map.toolasha_sync_lastHash = 'h:pulled';
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(builds()).toBe(1);
+    });
+
+    test('a push that merged the gist into its upload starts the hour too', async () => {
+        // A registered history moved since the last exchange: the push merges, re-entering with the merged text
+        payload.diverge = true;
+        write('settings', ['script_settingsMap_603281']);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+        // It went up merged: the gist's text folded with this device's
+        expect(gist.writes[1].manifest.hash).toBe('h:{"local":1}+{"local":2}');
+        payload.diverge = false;
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":3}';
+        expect((await hourlyPush()).reason).toBe('hot-only');
+        expect(gist.writes).toHaveLength(2);
     });
 });

@@ -14,6 +14,7 @@ import {
     createSplitSource,
     cutPayload,
     hotRecordFlags,
+    isHotWriteKey,
     planColdCut,
     planCut,
     scanPayload,
@@ -184,6 +185,46 @@ describe('hotRecordFlags', () => {
         expect(hotRecordFlags('settings', ['xpHistory_1', 'queueSnapshot_1'])).toBeNull();
         expect(hotRecordFlags('combatStats', ['consumableTracker_1'])).toBeNull();
         expect(hotRecordFlags('toString', ['a'])).toBeNull();
+    });
+});
+
+describe('isHotWriteKey (the write counter’s view of the same records)', () => {
+    // 2026-12-10 03:00 UTC: already the 10th in UTC+9, where a recorder files today's row under the 9th
+    const now = Date.parse('2026-12-10T03:00:00.000Z');
+
+    test('the static families, in their own store only', () => {
+        expect(isHotWriteKey('xpHistory', 'xpHistory_603281', now)).toBe(true);
+        expect(isHotWriteKey('queueSnapshots', 'queueSnapshot_603281', now)).toBe(true);
+        expect(isHotWriteKey('alchemyHistory', 'coinifySessionsRec_603281_2025-02-01', now)).toBe(true);
+        expect(isHotWriteKey('xpHistory', 'skillCheckpointRec_603281_2026-12-10', now)).toBe(false);
+        expect(isHotWriteKey('queueSnapshots', 'queueSeen_603281', now)).toBe(false);
+        expect(isHotWriteKey('settings', 'xpHistory_603281', now)).toBe(false);
+    });
+
+    test('a dated row is hot within two days of this device’s UTC date, whatever its time zone', () => {
+        for (const day of ['2026-12-10', '2026-12-09', '2026-12-08', '2026-12-11']) {
+            expect(isHotWriteKey('networthHistory', `combatLootRec_603281_${day}`, now)).toBe(true);
+            expect(isHotWriteKey('networthHistory', `itemFlowRec_603281_${day}`, now)).toBe(true);
+        }
+        expect(isHotWriteKey('networthHistory', 'combatLootRec_603281_2026-12-07', now)).toBe(false);
+        expect(isHotWriteKey('networthHistory', 'itemFlowRec_603281_2025-12-10', now)).toBe(false);
+    });
+
+    test('a monthly row is hot for its month, and the month before only in its first two days', () => {
+        const firstDay = Date.parse('2026-12-01T03:00:00.000Z');
+        expect(isHotWriteKey('networthHistory', 'prodIncomeRec_603281_2026-12', firstDay)).toBe(true);
+        expect(isHotWriteKey('networthHistory', 'prodIncomeRec_603281_2026-11', firstDay)).toBe(true);
+        const midMonth = Date.parse('2026-12-20T03:00:00.000Z');
+        expect(isHotWriteKey('networthHistory', 'prodIncomeRec_603281_2026-11', midMonth)).toBe(false);
+        expect(isHotWriteKey('networthHistory', 'prodIncomeRec_603281_2026-12', midMonth)).toBe(true);
+    });
+
+    test('anything malformed, or with no clock, is cold', () => {
+        expect(isHotWriteKey('networthHistory', 'combatLootRec_603281', now)).toBe(false);
+        expect(isHotWriteKey('networthHistory', 'combatLootRecTomb_603281', now)).toBe(false);
+        expect(isHotWriteKey('networthHistory', 'combatLootRec_603281_2026-12-10', NaN)).toBe(false);
+        expect(isHotWriteKey('xpHistory', null, now)).toBe(false);
+        expect(isHotWriteKey(null, 'xpHistory_603281', now)).toBe(false);
     });
 });
 

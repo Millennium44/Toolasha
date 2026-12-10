@@ -43,11 +43,18 @@
  *   builds in five avoided.
  *
  * Only pushes nobody pressed use this. A pressed Push always builds.
+ *
+ * The same count, with the writes that touched only hot records (sync-split.js `isHotWriteKey`: the XP series,
+ * the queue snapshot, alchemy sessions, the newest dated recorder rows) left out, is the cold count. The interval
+ * push to a chunk-layout gist waits up to an hour while only that one has stood still since a clean point (see
+ * sync-manager `_mayHoldHotOnly`): those records change on nearly every tick, and each push re-uploads the whole
+ * payload for them.
  */
 
 import storage from '../../core/storage.js';
 import { isSyncedStore } from './sync-ownership.js';
 import { payloadCarriesKey } from './sync-payload.js';
+import { isHotWriteKey } from './sync-split.js';
 
 /** How long a clean point vouches for the database before a push builds anyway. */
 export const CLEAN_POINT_MAX_AGE_MS = 60 * 60 * 1000;
@@ -65,10 +72,10 @@ const SETTINGS_SCOPE_STORE = 'settings';
  * apart so that a settings-only device, whose payload `actionProgress` and the
  * histories never touch, is not sent back to building by every action tick.
  */
-const generations = { settings: 0, other: 0, unknown: 0 };
+const generations = { settings: 0, other: 0, unknown: 0, otherHot: 0 };
 /** Unsubscribe from `storage.onWrite`, while listening */
 let unsubscribe = null;
-/** `{generation, lastHash, scope, at}` of the last proven-clean build, or null */
+/** `{generation, coldGeneration, lastHash, scope, at}` of the last proven-clean build, or null */
 let cleanPoint = null;
 
 /**
@@ -90,6 +97,20 @@ function countsAsChange({ storeName, keys }) {
 }
 
 /**
+ * Whether a counted write touched hot records only: every key it names that a payload carries is one
+ * `isHotWriteKey` calls hot. A write to an unknown store or to `settings`, a bulk write that lists no keys, or one
+ * naming any cold record is not.
+ * @param {{storeName: string|null, keys: Array<string>|null}} write - From `storage.onWrite`
+ * @returns {boolean} True when only hot records were written
+ */
+function hotOnly({ storeName, keys }) {
+    if (storeName === null || storeName === undefined || storeName === SETTINGS_SCOPE_STORE) return false;
+    if (!Array.isArray(keys) || keys.length === 0) return false;
+    const now = Date.now();
+    return keys.every((key) => !payloadCarriesKey(storeName, key) || isHotWriteKey(storeName, key, now));
+}
+
+/**
  * Start counting writes. Idempotent; the count runs for the life of the page.
  * @returns {boolean} Whether the tracker is listening
  */
@@ -100,7 +121,10 @@ export function startSyncDirtyTracker() {
         if (!countsAsChange(write)) return;
         if (write.storeName === null || write.storeName === undefined) generations.unknown += 1;
         else if (write.storeName === SETTINGS_SCOPE_STORE) generations.settings += 1;
-        else generations.other += 1;
+        else {
+            generations.other += 1;
+            if (hotOnly(write)) generations.otherHot += 1;
+        }
     });
     return true;
 }
@@ -117,14 +141,26 @@ export function syncWriteGeneration(scope) {
 }
 
 /**
+ * The write count for one scope's payload without the writes that touched hot records only.
+ * @param {string} scope - 'settings' or 'everything'
+ * @returns {number} Writes heard so far that could change a cold record of that scope's payload
+ */
+export function syncColdWriteGeneration(scope) {
+    return syncWriteGeneration(scope) - (scope === 'everything' ? generations.otherHot : 0);
+}
+
+/**
  * Record that the payload built from the database as it stood at `atGeneration`
  * fingerprints to `lastHash`, and that `lastHash` is what is stored as the last
  * exchange.
- * @param {{generation: number, lastHash: string, scope: string}} point - The clean point
+ * @param {{generation: number, coldGeneration?: number|null, lastHash: string, scope: string}} point - The
+ *   clean point, with both counts taken together. Without a cold count the point never vouches for hot-only
+ *   changes (see {@link onlyHotSinceClean})
  */
-export function markSyncClean({ generation: atGeneration, lastHash, scope }) {
+export function markSyncClean({ generation: atGeneration, coldGeneration = null, lastHash, scope }) {
     if (!unsubscribe || !lastHash || !Number.isSafeInteger(atGeneration)) return;
-    cleanPoint = { generation: atGeneration, lastHash, scope, at: Date.now() };
+    const cold = Number.isSafeInteger(coldGeneration) ? coldGeneration : null;
+    cleanPoint = { generation: atGeneration, coldGeneration: cold, lastHash, scope, at: Date.now() };
 }
 
 /**
@@ -142,6 +178,22 @@ export function unchangedSinceClean(scope, storedHash) {
     return Date.now() - cleanPoint.at < CLEAN_POINT_MAX_AGE_MS;
 }
 
+/**
+ * Whether everything written since a clean point that still holds touched hot records only, so the payload
+ * differs from the stored fingerprint in hot records alone (or not at all). Held to every rule
+ * {@link unchangedSinceClean} is, with the cold count in place of the whole one.
+ * @param {string} scope - The sync scope the push would build
+ * @param {string|null} storedHash - The fingerprint stored as the last exchange
+ * @returns {boolean} True only when no cold record was written since a clean point that still holds
+ */
+export function onlyHotSinceClean(scope, storedHash) {
+    if (!unsubscribe || !cleanPoint || cleanPoint.coldGeneration === null) return false;
+    if (!storage.crossTabWritesVisible?.()) return false;
+    if (!storedHash || cleanPoint.lastHash !== storedHash || cleanPoint.scope !== scope) return false;
+    if (cleanPoint.coldGeneration !== syncColdWriteGeneration(scope)) return false;
+    return Date.now() - cleanPoint.at < CLEAN_POINT_MAX_AGE_MS;
+}
+
 /** Test hook: forget the clean point and stop listening. */
 export function _resetSyncDirtyTracker() {
     unsubscribe?.();
@@ -150,4 +202,5 @@ export function _resetSyncDirtyTracker() {
     generations.settings = 0;
     generations.other = 0;
     generations.unknown = 0;
+    generations.otherHot = 0;
 }

@@ -34,6 +34,10 @@ A chest with no price of its own is valued by what it holds, and some of that wa
 
 Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
 
+### Sync uploads XP and queue changes hourly to a whole-copy gist
+
+A gist that still stores one whole copy re-uploaded several megabytes every 15 minutes, mostly for the XP history and queue snapshot. When only those (or alchemy sessions and today's loot and item-flow rows) changed, the automatic push now waits up to an hour; any other change, a pressed Push and the hand-off to another device still go up at once.
+
 ### Combat Sim no longer counts a guessed price as a drop's value
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.

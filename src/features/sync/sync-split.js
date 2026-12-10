@@ -119,6 +119,36 @@ export function hotRecordFlags(storeName, keys, { newestOnly = true } = {}) {
     );
 }
 
+/**
+ * How far back a dated record's date may lie and still be the one being written, for {@link isHotWriteKey}.
+ * The recorders file a row under the UTC date of its local day's start, so a player east of Greenwich writes
+ * today's row under yesterday's UTC date; two days covers every time zone.
+ */
+const HOT_WRITE_DATE_SLACK_MS = 2 * 24 * 60 * 60 * 1000;
+
+/**
+ * Whether one written key is a record the hot cut treats as hot ({@link hotRecordFlags}), judged from the key
+ * alone, for the write counter (sync-dirty.js): a single write cannot see which date is a family's newest, so a
+ * dated record counts as hot when its date is no more than {@link HOT_WRITE_DATE_SLACK_MS} old by this device's
+ * clock. Anything else, a malformed key included, is cold.
+ * @param {string} storeName - The store written
+ * @param {string} key - The key written
+ * @param {number} [now] - The time to judge a date at
+ * @returns {boolean} True for a hot record
+ */
+export function isHotWriteKey(storeName, key, now = Date.now()) {
+    if (typeof key !== 'string') return false;
+    if (Object.hasOwn(HOT_KEY_PREFIXES, storeName) && HOT_KEY_PREFIXES[storeName].some((p) => key.startsWith(p))) {
+        return true;
+    }
+    if (!Object.hasOwn(HOT_DATED_PREFIXES, storeName)) return false;
+    const match = DATED_KEY.exec(key);
+    if (!match || !HOT_DATED_PREFIXES[storeName].includes(match[1])) return false;
+    if (!Number.isFinite(now)) return false;
+    const floor = new Date(now - HOT_WRITE_DATE_SLACK_MS).toISOString().slice(0, match[3].length);
+    return match[3] >= floor;
+}
+
 /** The order stores get the hot budget in, and the stores with hot records */
 const HOT_STORE_ORDER = ['xpHistory', 'queueSnapshots', 'alchemyHistory', 'networthHistory'];
 
@@ -857,4 +887,5 @@ export default {
     hotRecordFlags,
     chooseHotFlags,
     planColdCut,
+    isHotWriteKey,
 };
