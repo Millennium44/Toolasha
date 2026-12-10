@@ -327,6 +327,7 @@ const MARKET_EXTRAS = [
     'market_itemHop',
     'market_collectableListingsToTop',
     'market_tradeLedger',
+    'market_itemFinder',
     'market_staleCapital',
     'market_overbidPanel',
     'market_depthCapEnabled',

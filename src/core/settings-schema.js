@@ -2335,6 +2335,17 @@ export const settingsGroups = {
                 help: 'Instant: Compare to instant buy/sell prices. Orders: Compare to buy/sell orders.',
                 requires: 'market_tradeHistory',
             },
+            market_itemFinder: {
+                id: 'market_itemFinder',
+                needsPrices: true,
+                label: 'Market: Item Finder (Ctrl+K)',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'A Ctrl+K panel listing every way to get an item: market, shop, recipes, gathering, alchemy, ' +
+                    'chests and combat zones, with cost per item, cost and time for the quantity you still need. ' +
+                    'Unpriced inputs mark a route incomplete. Combat is not simulated; one button opens Seek.',
+            },
             market_tradeLedger: {
                 id: 'market_tradeLedger',
                 needsPrices: true,

@@ -1,0 +1,711 @@
+/**
+ * Item finder routes: every one-step way of getting an item, priced the way the rest of the script
+ * prices it. The game is mocked; the collection optimizer's route helpers are real.
+ *
+ * Fixture: Cheese is bought on the market, sold in the coin shop and in the Tester tab, made at a
+ * bench (open recipe, locked recipe), gathered as a milking drop, transmuted from Gem, decomposed
+ * from Old Sword, found in a dungeon chest that takes a key and in a crate nobody sells, and dropped
+ * in one combat zone at tiers 1-2.
+ */
+
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    ironCow: false,
+    estimated: new Set(),
+    noPrice: new Set(),
+    pricingBuy: 'ask',
+    skills: [{ skillHrid: '/skills/milking', level: 10 }],
+    craftLocked: false,
+    craftUnpriced: false,
+    craftMultiOutput: false,
+    keyPrice: 500,
+    profitCalls: 0,
+    drinks: [],
+}));
+
+const ITEMS = vi.hoisted(() => ({
+    '/items/coin': { name: 'Coin' },
+    '/items/cheese': { name: 'Cheese', isTradable: true },
+    '/items/milk': { name: 'Milk' },
+    '/items/gem': {
+        name: 'Gem',
+        alchemyDetail: {
+            transmuteSuccessRate: 0.5,
+            transmuteDropTable: [
+                { itemHrid: '/items/cheese', dropRate: 0.5, minCount: 2, maxCount: 2 },
+                { itemHrid: '/items/milk', dropRate: 0.5, minCount: 4, maxCount: 4 },
+            ],
+        },
+    },
+    '/items/old_sword': {
+        name: 'Old Sword',
+        alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: '/items/cheese', count: 4 }] },
+    },
+    '/items/pirate_chest': { name: 'Pirate Chest' },
+    '/items/pirate_chest_key': { name: 'Pirate Chest Key' },
+    '/items/mystery_crate': { name: 'Mystery Crate' },
+    '/items/bound_cheese': { name: 'Bound Cheese', isTradable: false },
+    '/items/nothing': { name: 'Nothing' },
+    '/items/tea': { name: 'Tea' },
+}));
+
+/** The calculators price the source themselves: no market price and no override is no result */
+const unpricedSource = vi.hoisted(() => (hrid, override) => game.noPrice.has(hrid) && !(override?.(hrid) > 0));
+
+/** The live Buy side (ask) and Sell side (bid) */
+const BUY = vi.hoisted(() => ({
+    '/items/cheese': 100,
+    '/items/milk': 10,
+    '/items/gem': 300,
+    '/items/old_sword': 200,
+    '/items/pirate_chest': 1000,
+    '/items/tea': 50,
+}));
+const SELL = vi.hoisted(() => ({ '/items/milk': 10, '/items/cheese': 90 }));
+
+const GAME_DATA = vi.hoisted(() => ({
+    itemDetailMap: ITEMS,
+    actionDetailMap: {
+        '/actions/milking/cow': {
+            name: 'Cow',
+            type: '/action_types/milking',
+            levelRequirement: { skillHrid: '/skills/milking', level: 1 },
+            dropTable: [
+                { itemHrid: '/items/milk', dropRate: 1, minCount: 1, maxCount: 1 },
+                { itemHrid: '/items/cheese', dropRate: 0.1, minCount: 1, maxCount: 1 },
+            ],
+        },
+        '/actions/milking/dragon': {
+            name: 'Dragon',
+            type: '/action_types/milking',
+            levelRequirement: { skillHrid: '/skills/milking', level: 90 },
+            dropTable: [{ itemHrid: '/items/cheese', dropRate: 1, minCount: 1, maxCount: 1 }],
+        },
+        '/actions/combat/farm': {
+            name: 'Farm',
+            type: '/action_types/combat',
+            maxDifficulty: 2,
+            sortIndex: 1,
+            combatZoneInfo: {
+                isDungeon: false,
+                fightInfo: { randomSpawnInfo: { spawns: [{ combatMonsterHrid: '/monsters/cow' }] }, bossSpawns: [] },
+            },
+        },
+        '/actions/cheesesmithing/cheese': {
+            name: 'Cheese',
+            type: '/action_types/cheesesmithing',
+            outputItems: [{ itemHrid: '/items/cheese', count: 1 }],
+        },
+    },
+    combatMonsterDetailMap: {
+        '/monsters/cow': {
+            dropTable: [{ itemHrid: '/items/cheese', dropRate: 0.1, minCount: 1, maxCount: 1, minDifficultyTier: 1 }],
+        },
+    },
+    openableLootDropMap: {
+        '/items/pirate_chest': [
+            { itemHrid: '/items/cheese', dropRate: 0.5, minCount: 2, maxCount: 4 },
+            { itemHrid: '/items/milk', dropRate: 1, minCount: 10, maxCount: 10 },
+            { itemHrid: '/items/coin', dropRate: 1, minCount: 100, maxCount: 100 },
+        ],
+        '/items/mystery_crate': [{ itemHrid: '/items/cheese', dropRate: 1, minCount: 1, maxCount: 1 }],
+    },
+    shopItemDetailMap: {
+        '/shop_items/cheese': { itemHrid: '/items/cheese', costs: [{ itemHrid: '/items/coin', count: 150 }] },
+        '/shop_items/tester_cheese': {
+            itemHrid: '/items/cheese',
+            category: '/shop_categories/tester',
+            costs: [{ itemHrid: '/items/coin', count: 1 }],
+        },
+        '/shop_items/token_cheese': {
+            itemHrid: '/items/cheese',
+            costs: [{ itemHrid: '/items/pirate_token', count: 30 }],
+        },
+    },
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => true,
+        getSettingValue: (key, fallback) => fallback,
+        onSettingChange: () => () => {},
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInitClientData: () => GAME_DATA,
+        getItemDetails: (hrid) => ITEMS[hrid] || null,
+        getActionDetails: (hrid) => GAME_DATA.actionDetailMap[hrid] || null,
+        getSkills: () => game.skills,
+        getCurrentCharacterId: () => 'c1',
+    },
+}));
+vi.mock('../../utils/action-context.js', () => ({
+    resolveActionContext: () => ({ equipment: new Map(), drinks: game.drinks }),
+    resolveLoadoutContext: () => ({ equipment: new Map(), drinks: [] }),
+}));
+vi.mock('../../utils/yield-to-browser.js', () => ({ yieldToBrowser: async () => {} }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => game.ironCow }));
+vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
+vi.mock('../../utils/market-data.js', () => ({
+    onProfitPriceInputsChange: () => {},
+    getPricingMode: () => game.pricingBuy,
+    isPriceEstimated: (hrid) => game.estimated.has(hrid),
+    getItemPrice: (hrid) => BUY[hrid] ?? null,
+    getItemPriceInfo: (hrid, options = {}) => {
+        if (game.noPrice.has(hrid)) return { price: null, source: null, estimated: false };
+        const price = options.side === 'sell' ? (SELL[hrid] ?? null) : (BUY[hrid] ?? null);
+        if (price === null) return { price: null, source: null, estimated: false };
+        return game.estimated.has(hrid)
+            ? { price, source: 'value', estimated: true }
+            : { price, source: 'book', estimated: false };
+    },
+}));
+vi.mock('../../utils/liquidity-cap.js', () => ({
+    capProfitRateCached: ({ goldPerHour }) => ({ goldPerHour, capped: false, limit: null }),
+    prefetchLiquidity: async () => {},
+    hasMeasuredVolume: () => false,
+}));
+vi.mock('./profit-calculator.js', () => ({
+    default: {
+        findProductionAction: (hrid) =>
+            hrid === '/items/cheese' ? { actionHrid: '/actions/cheesesmithing/cheese' } : null,
+        calculateProfit: async (hrid, options = {}) => {
+            game.profitCalls++;
+            game.profitOptions = options;
+            return {
+                itemHrid: hrid,
+                actionHrid: '/actions/cheesesmithing/cheese',
+                productionCandidates: ['/actions/cheesesmithing/cheese'],
+                totalItemsPerHour: 100,
+                efficiencyMultiplier: 1,
+                materialCostPerHour: 5000,
+                totalTeaCostPerHour: 1000,
+                prosperityCoinsPerHour: 0,
+                materialCosts: [
+                    { itemHrid: '/items/milk', baseAmount: 5, amount: 5, missingPrice: game.craftUnpriced },
+                ],
+                teaCosts: [],
+                baseRequirement: game.craftLocked ? 50 : 1,
+                effectiveRequirement: game.craftLocked ? 50 : 1,
+                skillLevel: 10,
+                teaSkillLevelBonus: 0,
+                actionLevelBonus: 0,
+                bonusRevenue: { bonusDrops: [] },
+            };
+        },
+    },
+}));
+vi.mock('../actions/gathering-profit.js', () => ({
+    calculateGatheringProfit: async (hrid) =>
+        hrid === '/actions/milking/cow'
+            ? {
+                  actionsPerHour: 100,
+                  efficiencyMultiplier: 1,
+                  baseOutputs: [
+                      { itemHrid: '/items/milk', itemsPerHour: 100 },
+                      { itemHrid: '/items/cheese', itemsPerHour: 10 },
+                  ],
+                  processingConversions: [],
+                  bonusRevenue: { bonusDrops: [] },
+                  drinkCosts: [],
+                  drinkCostPerHour: 200,
+              }
+            : null,
+}));
+vi.mock('./alchemy-profit-calculator.js', () => ({
+    default: {
+        calculateCandidateResults: () => [],
+        calculateTransmuteProfit: (hrid, _live, _tea, _catalyst, _context, _level, override = null) =>
+            unpricedSource(hrid, override)
+                ? null
+                : {
+                      actionsPerHour: 100,
+                      successRate: 0.5,
+                      requirementCosts: [
+                          { itemHrid: '/items/gem', count: 1 },
+                          { itemHrid: '/items/coin', costPerAction: 20 },
+                      ],
+                      catalystCostPerHour: 0,
+                      totalTeaCostPerHour: 0,
+                      dropRevenues: [],
+                  },
+        calculateDecomposeProfit: (hrid, _level, _live, _tea, _context, _catalyst, override = null) =>
+            unpricedSource(hrid, override)
+                ? null
+                : {
+                      actionsPerHour: 100,
+                      successRate: 0.5,
+                      requirementCosts: [
+                          { itemHrid: '/items/old_sword', count: 1 },
+                          { itemHrid: '/items/coin', costPerAction: 50 },
+                      ],
+                      catalystCostPerHour: 0,
+                      totalTeaCostPerHour: 0,
+                      dropRevenues: [],
+                  },
+    },
+}));
+
+import {
+    containerRow,
+    craftRow,
+    decomposeRoute,
+    evaluateRow,
+    findItemRoutes,
+    ownedCount,
+    perTarget,
+    sortRows,
+    shopOffers,
+    combatZonesFor,
+    creditIsPartial,
+    expectedUnits,
+} from './item-finder-routes.js';
+import { DUNGEON_CRAFT_GAME_DATA } from '../../__fixtures__/wire/dungeon-craft-inputs.js';
+import { getZonesThatDropItem } from '../combat-sim/combat-sim-adapter.js';
+import { MARKET_TAX } from '../../utils/profit-constants.js';
+
+/** What a sale keeps after the market tax */
+const TAX = 1 - MARKET_TAX;
+
+beforeEach(() => {
+    game.ironCow = false;
+    game.estimated = new Set();
+    game.noPrice = new Set();
+    game.pricingBuy = 'ask';
+    game.craftLocked = false;
+    game.craftUnpriced = false;
+    game.keyPrice = 500;
+    game.profitCalls = 0;
+    game.drinks = [];
+});
+
+const byLabel = (rows, kind, label) => rows.find((row) => row.kind === kind && (!label || row.label === label));
+
+describe('perTarget', () => {
+    test('spend and credit per copy of the target; the target is never sold', () => {
+        const route = {
+            cost: 30,
+            seconds: 10,
+            yields: new Map([
+                ['/items/cheese', 2],
+                ['/items/milk', 4],
+            ]),
+            kept: new Map([
+                ['/items/cheese', { perSource: 2, unit: 50 }],
+                ['/items/milk', { perSource: 4, unit: 5 }],
+            ]),
+        };
+        expect(perTarget(route, '/items/cheese')).toEqual({
+            yieldPerSource: 2,
+            gross: 15,
+            credit: 10,
+            net: 5,
+            seconds: 5,
+        });
+        expect(perTarget(route, '/items/nothing')).toBeNull();
+    });
+});
+
+describe('creditIsPartial', () => {
+    const route = {
+        yields: new Map([
+            ['/items/cheese', 1],
+            ['/items/milk', 2],
+            ['/items/coin', 5],
+        ]),
+    };
+
+    test('only an output other than the target with no sale price makes the credit partial', () => {
+        const noCheese = (hrid) => (hrid === '/items/cheese' ? null : [{ itemHrid: hrid, units: 1, unit: 1 }]);
+        expect(creditIsPartial(route, '/items/cheese', noCheese)).toBe(false);
+        const noMilk = (hrid) => (hrid === '/items/milk' ? null : [{ itemHrid: hrid, units: 1, unit: 1 }]);
+        expect(creditIsPartial(route, '/items/cheese', noMilk)).toBe(true);
+    });
+});
+
+describe('decomposeRoute', () => {
+    test('yields count × success per source, charges the source and the coin', () => {
+        const result = {
+            actionsPerHour: 100,
+            successRate: 0.5,
+            requirementCosts: [{ count: 1 }, { itemHrid: '/items/coin', costPerAction: 50 }],
+            dropRevenues: [],
+        };
+        const route = decomposeRoute('/items/old_sword', result, [{ itemHrid: '/items/cheese', count: 4 }], {
+            buy: 200,
+            sell: (hrid) => [{ itemHrid: hrid, units: 1, unit: 90 * TAX }],
+        });
+        expect(route.yields.get('/items/cheese')).toBe(2);
+        expect(route.cost).toBe(250);
+        expect(route.seconds).toBe(36);
+        expect(perTarget(route, '/items/cheese').net).toBe(125);
+    });
+});
+
+describe('evaluateRow', () => {
+    const row = { kind: 'buy', perItem: { gross: 100, credit: 0, net: 100 }, secondsPerItem: 0 };
+
+    test('net per item times what is still needed', () => {
+        expect(evaluateRow(row, 3)).toEqual({ total: 300, seconds: 0, note: null });
+    });
+
+    test('an incomplete or locked row has no total, whatever the quantity', () => {
+        expect(evaluateRow({ ...row, incomplete: 'no live sell order' }, 3).total).toBeNull();
+        expect(evaluateRow({ ...row, locked: 'needs level 50' }, 3).total).toBeNull();
+    });
+
+    test('a buy past the visible book is not priced', () => {
+        const quote = () => ({ gold: NaN, feasible: false, unpriced: true });
+        const result = evaluateRow({ ...row, purchase: { hrid: '/items/cheese', ask: 100, perItem: 1 } }, 5, quote);
+        expect(result.total).toBeNull();
+        expect(result.note).toMatch(/order book/);
+    });
+
+    test('a buy order on the bid is the bid for every unit, never walked up the asks', () => {
+        const quote = vi.fn(() => ({ gold: 999999, feasible: true }));
+        const bid = { ...row, purchase: { hrid: '/items/cheese', ask: 482, perItem: 1, waits: true } };
+        const result = evaluateRow({ ...bid, perItem: { gross: 482, credit: 0, net: 482 } }, 6068, quote);
+        expect(result.total).toBe(482 * 6068);
+        expect(result.note).toMatch(/buy order/);
+        expect(quote).not.toHaveBeenCalled();
+    });
+
+    test('a buy priced up the book adds what the deeper listings cost', () => {
+        const quote = (purchase, units) => ({ gold: units * purchase.ask + 40, feasible: true });
+        const result = evaluateRow({ ...row, purchase: { hrid: '/items/cheese', ask: 100, perItem: 1 } }, 5, quote);
+        expect(result.total).toBe(540);
+        expect(result.note).toMatch(/order book/);
+    });
+
+    test('unknown time stays unknown', () => {
+        expect(evaluateRow({ ...row, secondsPerItem: null }, 5).seconds).toBeNull();
+    });
+});
+
+describe('sortRows', () => {
+    const priced = (net, seconds) => ({ perItem: { net }, evaluation: { total: net * 2, seconds } });
+    const rows = [
+        { id: 'incomplete', incomplete: 'x', perItem: null, evaluation: { total: null, seconds: 0 } },
+        { id: 'locked', locked: 'x', perItem: null, evaluation: { total: null, seconds: 1 } },
+        { id: 'dear', ...priced(50, 10) },
+        { id: 'cheap', ...priced(5, null) },
+    ];
+
+    test('by cost: priced first, cheapest first; incomplete never sorts as cheapest; locked last', () => {
+        expect(sortRows(rows, 'cost').map((r) => r.id)).toEqual(['cheap', 'dear', 'incomplete', 'locked']);
+    });
+
+    test('by time: fastest first, unknown time last; a route that cannot be taken is never the fastest', () => {
+        expect(sortRows(rows, 'time').map((r) => r.id)).toEqual(['dear', 'cheap', 'incomplete', 'locked']);
+    });
+
+    test('nothing left to buy: equal totals fall back to the cheaper per item', () => {
+        const zero = (id, net) => ({ id, perItem: { net }, evaluation: { total: 0, seconds: 0 } });
+        expect(sortRows([zero('dear', 9), zero('cheap', 3)], 'cost').map((r) => r.id)).toEqual(['cheap', 'dear']);
+    });
+});
+
+describe('ownedCount', () => {
+    test('counts +0 copies in the inventory only', () => {
+        const items = [
+            { itemHrid: '/items/cheese', count: 5, enhancementLevel: 0, itemLocationHrid: '/item_locations/inventory' },
+            { itemHrid: '/items/cheese', count: 2, enhancementLevel: 3, itemLocationHrid: '/item_locations/inventory' },
+            { itemHrid: '/items/cheese', count: 1, enhancementLevel: 0, itemLocationHrid: '/item_locations/main_hand' },
+            { itemHrid: '/items/milk', count: 9, enhancementLevel: 0, itemLocationHrid: '/item_locations/inventory' },
+        ];
+        expect(ownedCount(items, '/items/cheese')).toBe(5);
+        expect(ownedCount(null, '/items/cheese')).toBe(0);
+    });
+});
+
+describe('shopOffers', () => {
+    test('the Tester tab is never a price', () => {
+        const offers = shopOffers(GAME_DATA.shopItemDetailMap, '/items/cheese');
+        expect(offers.map((offer) => offer.coins)).toEqual([150, null]);
+    });
+});
+
+describe('combat discovery', () => {
+    test('Seek and the finder read the same zones and tiers', () => {
+        expect(getZonesThatDropItem('/items/cheese', GAME_DATA)).toEqual([
+            { zoneHrid: '/actions/combat/farm', difficultyTier: 1, name: 'Farm' },
+            { zoneHrid: '/actions/combat/farm', difficultyTier: 2, name: 'Farm' },
+        ]);
+        expect(combatZonesFor('/items/cheese', GAME_DATA)).toEqual([
+            { zoneHrid: '/actions/combat/farm', name: 'Farm', tiers: [1, 2], isDungeon: false },
+        ]);
+    });
+});
+
+describe('craftRow', () => {
+    const deps = { sell: () => null, nameOf: (hrid) => ITEMS[hrid]?.name || hrid };
+    const data = {
+        actionHrid: '/actions/cheesesmithing/cheese',
+        totalItemsPerHour: 100,
+        materialCostPerHour: 5000,
+        totalTeaCostPerHour: 1000,
+        materialCosts: [{ itemHrid: '/items/milk', baseAmount: 5, missingPrice: false }],
+        teaCosts: [],
+        baseRequirement: 1,
+        effectiveRequirement: 1,
+        skillLevel: 10,
+    };
+
+    test('materials and drinks per item made', () => {
+        const row = craftRow(data, '/items/cheese', deps);
+        expect(row.perItem).toEqual({ gross: 60, credit: 0, net: 60 });
+        expect(row.secondsPerItem).toBe(36);
+    });
+
+    test('a locked recipe is listed, unpriced', () => {
+        const row = craftRow({ ...data, baseRequirement: 50, effectiveRequirement: 50 }, '/items/cheese', deps);
+        expect(row.locked).toMatch(/needs level 50/);
+        expect(row.perItem).toBeNull();
+    });
+
+    test('an input priced only by a value-map estimate is incomplete; the estimate is shown as one', () => {
+        const row = craftRow(
+            { ...data, materialCosts: [{ itemHrid: '/items/milk', baseAmount: 5, estimatedPrice: true }] },
+            '/items/cheese',
+            deps
+        );
+        expect(row.incomplete).toMatch(/no live sell order for Milk/);
+        expect(row.perItem).toBeNull();
+        expect(row.estimate).toBe(60);
+    });
+
+    test('a tea priced only by a value-map estimate is incomplete too (tea rows carry no estimate flag)', () => {
+        const teaCosts = [{ itemHrid: '/items/tea', missingPrice: false }];
+        game.estimated.add('/items/tea');
+        const row = craftRow({ ...data, teaCosts }, '/items/cheese', deps);
+        expect(row.incomplete).toMatch(/no live sell order for Tea/);
+        expect(row.perItem).toBeNull();
+        expect(row.estimate).toBe(60);
+        game.estimated.delete('/items/tea');
+        expect(craftRow({ ...data, teaCosts }, '/items/cheese', deps).perItem.net).toBe(60);
+    });
+
+    test('an upgrade input priced as crafted is bought here at its live price, not left as an estimate', () => {
+        // 1 Gem (crafted at 200, live 300) + 5 Milk per action; 100 actions an hour
+        const upgrade = {
+            ...data,
+            materialCostPerHour: 25000,
+            materialCosts: [
+                {
+                    itemHrid: '/items/gem',
+                    amount: 1,
+                    askPrice: 200,
+                    totalCost: 200,
+                    estimatedPrice: true,
+                    isUpgradeItem: true,
+                    isCrafted: true,
+                },
+                { itemHrid: '/items/milk', baseAmount: 5, amount: 5, askPrice: 10, totalCost: 50 },
+            ],
+        };
+        const row = craftRow(upgrade, '/items/cheese', deps);
+        expect(row.incomplete).toBeUndefined();
+        // (300 + 50) × 100 + 1000 tea, over 100 items an hour
+        expect(row.perItem.gross).toBeCloseTo(360);
+        game.noPrice.add('/items/gem');
+        expect(craftRow(upgrade, '/items/cheese', deps).incomplete).toMatch(/no live sell order for Gem/);
+    });
+
+    test('an Iron Cow craft shows its time but no market cost', () => {
+        const row = craftRow(data, '/items/cheese', { ...deps, ironCow: true });
+        expect(row.incomplete).toMatch(/Iron Cow/);
+        expect(row.perItem).toBeNull();
+        expect(row.secondsPerItem).toBe(36);
+    });
+
+    test('an unpriced material makes the row incomplete, not cheap', () => {
+        const row = craftRow(
+            { ...data, materialCosts: [{ itemHrid: '/items/milk', baseAmount: 5, missingPrice: true }] },
+            '/items/cheese',
+            deps
+        );
+        expect(row.incomplete).toMatch(/Milk/);
+        expect(row.perItem).toBeNull();
+    });
+});
+
+describe('containerRow', () => {
+    const deps = {
+        sourcePrice: (hrid) => (BUY[hrid] ? { price: BUY[hrid], from: 'market' } : null),
+        sell: (hrid) =>
+            hrid === '/items/coin'
+                ? [{ itemHrid: hrid, units: 1, unit: 1 }]
+                : SELL[hrid]
+                  ? [{ itemHrid: hrid, units: 1, unit: SELL[hrid] * TAX }]
+                  : null,
+        nameOf: (hrid) => ITEMS[hrid]?.name || hrid,
+        ironCow: false,
+    };
+
+    test('a dungeon chest is charged its chest key; other contents are credited after tax, coins at face', () => {
+        const drops = GAME_DATA.openableLootDropMap['/items/pirate_chest'];
+        const row = containerRow('/items/pirate_chest', drops, '/items/cheese', 1.5, deps);
+        // (1000 chest + 500 key) / 1.5 cheese; credit (10 milk × 9.8 + 100 coins) / 1.5
+        expect(row.perItem.gross).toBeCloseTo(1000);
+        expect(row.perItem.credit).toBeCloseTo((10 * 10 * TAX + 100) / 1.5);
+        expect(row.purchase).toEqual({ waits: false, hrid: '/items/pirate_chest', ask: 1000, perItem: 1 / 1.5 });
+        expect(row.detail).toMatch(/Pirate Chest Key/);
+    });
+
+    test('a chest whose key has no price is incomplete', () => {
+        game.keyPrice = null;
+        const drops = GAME_DATA.openableLootDropMap['/items/pirate_chest'];
+        expect(containerRow('/items/pirate_chest', drops, '/items/cheese', 1.5, deps).incomplete).toMatch(/Key/);
+    });
+
+    test('the chest names its own key (openKeyItemHrid) even when nobody sells the chest', () => {
+        const row = containerRow('/items/odd_chest', [], '/items/cheese', 1, {
+            ...deps,
+            keyOf: () => '/items/pirate_chest_key',
+        });
+        expect(row.incomplete).toMatch(/not for sale/);
+        expect(row.detail).toBe('1 per open + Pirate Chest Key');
+    });
+
+    test('per open on the real Chimerical Chest: both essence lines together, ~750', () => {
+        const drops = DUNGEON_CRAFT_GAME_DATA.openableLootDropMap['/items/chimerical_chest'];
+        const perOpen = (hrid) =>
+            drops.filter((drop) => drop.itemHrid === hrid).reduce((sum, drop) => sum + expectedUnits(drop), 0);
+        // 1 × avg(400, 800) + 0.05 × avg(2000, 4000)
+        expect(perOpen('/items/chimerical_essence')).toBe(750);
+        // Sunstone: 0.5 × 1
+        expect(perOpen('/items/sunstone')).toBe(0.5);
+    });
+
+    test('a container nobody sells is incomplete', () => {
+        const drops = GAME_DATA.openableLootDropMap['/items/mystery_crate'];
+        const row = containerRow('/items/mystery_crate', drops, '/items/cheese', 1, deps);
+        expect(row.incomplete).toMatch(/not for sale/);
+        expect(row.perItem).toBeNull();
+    });
+});
+
+describe('findItemRoutes', () => {
+    test('every source kind for an item that has them all', async () => {
+        const { rows, combat, ironCow, tradable } = await findItemRoutes('/items/cheese');
+        expect(ironCow).toBe(false);
+        expect(tradable).toBe(true);
+        expect(byLabel(rows, 'buy').perItem.net).toBe(100);
+        expect(rows.filter((row) => row.kind === 'shop').map((row) => row.perItem?.net ?? row.incomplete)).toEqual([
+            150,
+            'paid in tokens (not priced)',
+        ]);
+        expect(byLabel(rows, 'craft').perItem.net).toBe(60);
+        const cow = byLabel(rows, 'gather', 'Cow');
+        // 200 drinks / 100 actions / 0.1 cheese = 20; credit 1 milk × 10 after tax per action / 0.1
+        expect(cow.perItem.gross).toBeCloseTo(20);
+        expect(cow.perItem.credit).toBeCloseTo(100 * TAX);
+        expect(cow.secondsPerItem).toBeCloseTo(360);
+        expect(byLabel(rows, 'gather', 'Dragon').locked).toMatch(/needs level 90/);
+        expect(byLabel(rows, 'alchemy', 'Transmute Gem').perItem.net).toBeGreaterThan(0);
+        expect(byLabel(rows, 'alchemy', 'Decompose Old Sword').perItem.net).toBeCloseTo(125);
+        expect(byLabel(rows, 'container', 'Open Pirate Chest').perItem).not.toBeNull();
+        expect(byLabel(rows, 'container', 'Open Mystery Crate').incomplete).toMatch(/not for sale/);
+        expect(combat).toHaveLength(1);
+    });
+
+    test('a market Buy side that is only a value-map estimate is incomplete', async () => {
+        game.estimated.add('/items/cheese');
+        const { rows } = await findItemRoutes('/items/cheese');
+        expect(byLabel(rows, 'buy').incomplete).toBe('no live sell order');
+        expect(byLabel(rows, 'buy').perItem).toBeNull();
+    });
+
+    test('a Buy side on the bid waits for a seller: time unknown', async () => {
+        game.pricingBuy = 'bid';
+        const { rows } = await findItemRoutes('/items/cheese');
+        expect(byLabel(rows, 'buy').secondsPerItem).toBeNull();
+        expect(byLabel(rows, 'buy').purchase.waits).toBe(true);
+    });
+
+    test('recipes are costed one step: the upgrade input bought, no crafting chain time', async () => {
+        await findItemRoutes('/items/cheese');
+        expect(game.profitOptions).toMatchObject({ keepSellTax: true, upgradeItemOwned: true });
+    });
+
+    test('a source bought on the bid waits too: alchemy and container rows are not timed or walked', async () => {
+        game.pricingBuy = 'bid';
+        const { rows } = await findItemRoutes('/items/cheese');
+        for (const row of [
+            byLabel(rows, 'alchemy', 'Transmute Gem'),
+            byLabel(rows, 'container', 'Open Pirate Chest'),
+        ]) {
+            expect(row.secondsPerItem).toBeNull();
+            expect(row.purchase.waits).toBe(true);
+            const quote = vi.fn(() => ({ feasible: false, unpriced: true }));
+            const result = evaluateRow(row, 1000, quote);
+            expect(quote).not.toHaveBeenCalled();
+            expect(result.total).toBeCloseTo(row.perItem.net * 1000);
+            expect(result.note).toMatch(/fills as sellers come/);
+        }
+    });
+
+    test('a source only the coin shop sells is priced into the alchemy calculators', async () => {
+        // A new map, as a game patch would bring: the shop index is kept per map
+        const shops = GAME_DATA.shopItemDetailMap;
+        GAME_DATA.shopItemDetailMap = {
+            ...shops,
+            '/shop_items/gem': { itemHrid: '/items/gem', costs: [{ itemHrid: '/items/coin', count: 250 }] },
+        };
+        game.noPrice.add('/items/gem');
+        try {
+            const { rows } = await findItemRoutes('/items/cheese');
+            const row = byLabel(rows, 'alchemy', 'Transmute Gem');
+            expect(row.perItem).not.toBeNull();
+            expect(row.detail).toMatch(/\(shop\)/);
+            expect(row.purchase).toBeNull();
+        } finally {
+            GAME_DATA.shopItemDetailMap = shops;
+        }
+    });
+
+    test('a drink priced only by a value-map estimate makes a gather route incomplete', async () => {
+        game.drinks = [{ itemHrid: '/items/tea' }];
+        let cow = byLabel((await findItemRoutes('/items/cheese')).rows, 'gather', 'Cow');
+        expect(cow.perItem).not.toBeNull();
+        game.estimated.add('/items/tea');
+        cow = byLabel((await findItemRoutes('/items/cheese')).rows, 'gather', 'Cow');
+        expect(cow.incomplete).toMatch(/no live sell order for Tea/);
+        expect(cow.perItem).toBeNull();
+        expect(cow.estimate).toBeCloseTo(20 - 100 * TAX);
+    });
+
+    test('an Iron Cow gets no market row, and bought sources are unpriced', async () => {
+        game.ironCow = true;
+        const { rows, ironCow } = await findItemRoutes('/items/cheese');
+        expect(ironCow).toBe(true);
+        expect(byLabel(rows, 'buy')).toBeUndefined();
+        expect(byLabel(rows, 'alchemy', 'Transmute Gem').incomplete).toMatch(/Iron Cow/);
+        expect(byLabel(rows, 'craft').incomplete).toMatch(/Iron Cow/);
+        expect(byLabel(rows, 'gather', 'Cow').incomplete).toMatch(/Iron Cow/);
+        expect(byLabel(rows, 'gather', 'Cow').secondsPerItem).toBeCloseTo(360);
+        // The coin shop still sells to an Iron Cow
+        expect(byLabel(rows, 'shop').perItem.net).toBe(150);
+    });
+
+    test('an untradable item has no market row', async () => {
+        const { rows, tradable } = await findItemRoutes('/items/bound_cheese');
+        expect(tradable).toBe(false);
+        expect(rows).toEqual([]);
+    });
+
+    test('an item no source covers comes back empty, and nothing is priced for it', async () => {
+        game.noPrice.add('/items/nothing');
+        const { rows, combat } = await findItemRoutes('/items/nothing');
+        expect(rows.filter((row) => row.perItem)).toEqual([]);
+        expect(combat).toEqual([]);
+        expect(game.profitCalls).toBe(0);
+    });
+
+    test('a cancelled build returns null', async () => {
+        expect(await findItemRoutes('/items/cheese', { cancelled: () => true })).toBeNull();
+    });
+});

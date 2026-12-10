@@ -352,11 +352,14 @@ export function setupIsBuyable(result) {
  */
 export function transmuteSetups(sourceHrid, table, opts) {
     // Catalyst and tea overhead is priced by the calculator on the player's profit pricing mode
-    const listed = alchemyProfitCalculator.calculateCandidateResults?.('transmute', sourceHrid) ?? [];
+    // A source the caller buys elsewhere (a coin shop) is priced into the calculator too, which otherwise
+    // finds no market price for it and returns no setup at all
+    const override = opts?.inputBuyOverride ?? null;
+    const listed = alchemyProfitCalculator.calculateCandidateResults?.('transmute', sourceHrid, override) ?? [];
     const candidates =
         listed.length > 0
             ? listed.filter(setupIsBuyable)
-            : [alchemyProfitCalculator.calculateTransmuteProfit(sourceHrid)];
+            : [alchemyProfitCalculator.calculateTransmuteProfit(sourceHrid, false, null, null, null, 0, override)];
     const routes = [];
     const seen = new Set();
     for (const result of candidates) {

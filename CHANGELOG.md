@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Item Finder: every way to get an item
+
+A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.
+
 ### Settings say what they do
 
 About twenty settings had help or labels that no longer matched the code: the "threshold" number format abbreviates from 10,000 (not 1,250K), Hide in enhance selector hides the whole tooltip, the Equipment Savings settings now use the panel's name, Equipment Watch, and View Card says it needs gear score or abilities on. About thirty-five options that only work under another setting are now grayed out while that setting is off.
