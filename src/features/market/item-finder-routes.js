@@ -428,12 +428,20 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
     // Craft: every recipe that makes the item, locked ones listed too
     if (profitCalculator.findProductionAction?.(itemHrid)) {
         try {
-            const preferred = await profitCalculator.calculateProfit(itemHrid, { keepSellTax: true });
+            // The upgrade input is bought, not crafted first: a one-step route, with no chain time added
+            const preferred = await profitCalculator.calculateProfit(itemHrid, {
+                keepSellTax: true,
+                upgradeItemOwned: true,
+            });
             if (cancelled()) return null;
             const recipes = preferred ? [preferred] : [];
             for (const actionHrid of preferred?.productionCandidates || []) {
                 if (actionHrid === preferred.actionHrid) continue;
-                const alternative = await profitCalculator.calculateProfit(itemHrid, { actionHrid, keepSellTax: true });
+                const alternative = await profitCalculator.calculateProfit(itemHrid, {
+                    actionHrid,
+                    keepSellTax: true,
+                    upgradeItemOwned: true,
+                });
                 if (cancelled()) return null;
                 if (alternative) recipes.push(alternative);
             }
@@ -654,7 +662,21 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
         };
     }
     if (ironCow) return { ...base, incomplete: IRON_COW_UNPRICED, perItem: null, secondsPerItem };
-    const unpriced = [...(data.materialCosts || []), ...(data.teaCosts || [])].filter((entry) => entry?.missingPrice);
+    // With "craft upgrade items" on, the calculator prices an upgrade input that is cheaper to craft at its
+    // craft cost (and flags it estimated). This route buys it, so it is re-priced at the live Buy side; one
+    // with no live order stays estimated
+    const lineTotal = (data.materialCosts || []).reduce((sum, entry) => sum + (Number(entry?.totalCost) || 0), 0);
+    const hourly = lineTotal > 0 ? Number(data.materialCostPerHour) / lineTotal : 0;
+    let materialCostPerHour = Number(data.materialCostPerHour);
+    const materials = (data.materialCosts || []).map((entry) => {
+        if (!entry?.isCrafted) return entry;
+        const live = liveBuy(entry.itemHrid);
+        if (!live) return entry;
+        const amount = Number(entry.amount) || 1;
+        materialCostPerHour += (live.price - (Number(entry.askPrice) || 0)) * amount * hourly;
+        return { ...entry, estimatedPrice: false, askPrice: live.price, totalCost: live.price * amount };
+    });
+    const unpriced = [...materials, ...(data.teaCosts || [])].filter((entry) => entry?.missingPrice);
     if (unpriced.length > 0) {
         return {
             ...base,
@@ -669,7 +691,7 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
         return { ...base, incomplete: 'makes several items; cost not split', perItem: null, secondsPerItem };
     }
     if (!(perHour > 0)) return { ...base, incomplete: 'no rate', perItem: null, secondsPerItem: null };
-    const gross = (Number(data.materialCostPerHour) + Number(data.totalTeaCostPerHour || 0)) / perHour;
+    const gross = (materialCostPerHour + Number(data.totalTeaCostPerHour || 0)) / perHour;
     const bonus = craftBonus(data, sell);
     let credit = (Number(data.prosperityCoinsPerHour) || 0) / perHour + (bonus?.coins || 0);
     for (const [hrid, entry] of bonus?.kept || []) {
@@ -680,7 +702,7 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
     // item with only an estimate, and the estimated figure is shown only as such
     // Tea rows carry no estimate flag (only `missingPrice`), so a tea's price is read for where it came from
     const estimated = [
-        ...(data.materialCosts || []).filter((entry) => entry?.estimatedPrice),
+        ...materials.filter((entry) => entry?.estimatedPrice),
         ...(data.teaCosts || []).filter(
             (entry) => entry?.itemHrid && (entry.estimatedPrice || !liveBuy(entry.itemHrid))
         ),

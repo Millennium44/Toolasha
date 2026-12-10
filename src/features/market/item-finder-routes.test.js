@@ -172,8 +172,9 @@ vi.mock('./profit-calculator.js', () => ({
     default: {
         findProductionAction: (hrid) =>
             hrid === '/items/cheese' ? { actionHrid: '/actions/cheesesmithing/cheese' } : null,
-        calculateProfit: async (hrid) => {
+        calculateProfit: async (hrid, options = {}) => {
             game.profitCalls++;
+            game.profitOptions = options;
             return {
                 itemHrid: hrid,
                 actionHrid: '/actions/cheesesmithing/cheese',
@@ -487,6 +488,32 @@ describe('craftRow', () => {
         expect(craftRow({ ...data, teaCosts }, '/items/cheese', deps).perItem.net).toBe(60);
     });
 
+    test('an upgrade input priced as crafted is bought here at its live price, not left as an estimate', () => {
+        // 1 Gem (crafted at 200, live 300) + 5 Milk per action; 100 actions an hour
+        const upgrade = {
+            ...data,
+            materialCostPerHour: 25000,
+            materialCosts: [
+                {
+                    itemHrid: '/items/gem',
+                    amount: 1,
+                    askPrice: 200,
+                    totalCost: 200,
+                    estimatedPrice: true,
+                    isUpgradeItem: true,
+                    isCrafted: true,
+                },
+                { itemHrid: '/items/milk', baseAmount: 5, amount: 5, askPrice: 10, totalCost: 50 },
+            ],
+        };
+        const row = craftRow(upgrade, '/items/cheese', deps);
+        expect(row.incomplete).toBeUndefined();
+        // (300 + 50) × 100 + 1000 tea, over 100 items an hour
+        expect(row.perItem.gross).toBeCloseTo(360);
+        game.noPrice.add('/items/gem');
+        expect(craftRow(upgrade, '/items/cheese', deps).incomplete).toMatch(/no live sell order for Gem/);
+    });
+
     test('an Iron Cow craft shows its time but no market cost', () => {
         const row = craftRow(data, '/items/cheese', { ...deps, ironCow: true });
         expect(row.incomplete).toMatch(/Iron Cow/);
@@ -597,6 +624,11 @@ describe('findItemRoutes', () => {
         const { rows } = await findItemRoutes('/items/cheese');
         expect(byLabel(rows, 'buy').secondsPerItem).toBeNull();
         expect(byLabel(rows, 'buy').purchase.waits).toBe(true);
+    });
+
+    test('recipes are costed one step: the upgrade input bought, no crafting chain time', async () => {
+        await findItemRoutes('/items/cheese');
+        expect(game.profitOptions).toMatchObject({ keepSellTax: true, upgradeItemOwned: true });
     });
 
     test('a source bought on the bid waits too: alchemy and container rows are not timed or walked', async () => {
