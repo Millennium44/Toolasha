@@ -463,12 +463,15 @@ class SyncManager {
             this._releaseLeadership();
             this.handoffUnregister?.();
             this.handoffUnregister = null;
+            this.hiddenUnregister?.();
+            this.hiddenUnregister = null;
             this.owedTimer = null;
             this.handoffTimer = null;
             // Its rearm was among the timers just cleared; held, it would stop every later takeover's push
             this.handoffPushed = false;
             this._startAuto();
             this._watchHandoff();
+            this._watchHidden();
             this._scheduleOwed();
         };
         for (const key of ['sync_enabled', 'sync_auto', 'sync_onSwitch']) {
@@ -512,6 +515,7 @@ class SyncManager {
 
         this._startAuto();
         this._watchHandoff();
+        this._watchHidden();
         this._scheduleOwed();
 
         // Offered only when a push or pull could actually succeed. Asked
@@ -581,6 +585,8 @@ class SyncManager {
         this.whoStop = null;
         this.handoffUnregister?.();
         this.handoffUnregister = null;
+        this.hiddenUnregister?.();
+        this.hiddenUnregister = null;
         this.handoffPushed = false;
         // Timers first: a waiting tab takes the schedule over as soon as the
         // leader lock goes, and this tab's intervals must already be dead
@@ -3673,6 +3679,47 @@ class SyncManager {
             );
             this.pull({ silent: true });
         }, AUTO_PULL_OFFSET_MS);
+    }
+
+    /**
+     * Push what the interval is holding back (see `_mayHoldHotOnly`) when this tab is hidden. The takeover push
+     * (`_watchHandoff`) runs only with `sync_onSwitch`, which is off by default, so without this a device closed
+     * mid-hold kept its held records until its next session, while another device played on and later met them
+     * in a both-changed merge. Hidden is the last moment a page can count on, on a phone above all.
+     *
+     * Only the leader's tab, with automatic sync on, and only while a hold is in effect: something was written
+     * since the last clean point and the interval would hold it. Not while an operation runs (that one is already
+     * sending or about to). The push is an ordinary unattended one, never `hourly`, so it is not held itself.
+     * @private
+     */
+    _watchHidden() {
+        if (!config.getSetting('sync_auto', false) || !this.isConfigured()) return;
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+        const onVisibility = () => {
+            if (document.visibilityState !== 'hidden') return;
+            this._pushHeldOnHidden().catch((error) => {
+                console.warn('[Sync] Could not send held changes as the tab was hidden:', error);
+            });
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        this.hiddenUnregister = () => document.removeEventListener('visibilitychange', onVisibility);
+    }
+
+    /**
+     * The hidden tab's push, when a hold is in effect (see `_watchHidden`).
+     * @returns {Promise<{ok: boolean, skipped?: boolean, reason?: string}|null>} The push's outcome, or null
+     *   when none was started
+     * @private
+     */
+    async _pushHeldOnHidden() {
+        if (!this.isLeader || this.busy || !config.getSetting('sync_auto', false)) return null;
+        const scope = await this._readScope();
+        const storedHash = await readBookkeeping(KEY_LAST_HASH, null);
+        if (unchangedSinceClean(scope, storedHash)) return null;
+        if (!(await this._mayHoldHotOnly(scope))) return null;
+        if (this.busy) return null;
+        traceSync('push-held-sent-on-hidden');
+        return this.push({ silent: true, unattended: true });
     }
 
     /**

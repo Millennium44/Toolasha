@@ -631,6 +631,86 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         expect(await hourlyPush()).toEqual({ ok: true });
     });
 
+    describe('the tab going hidden while a hold is in effect', () => {
+        /** A page whose visibility the test sets, with the leader's hidden watch on it */
+        function hiddenPage() {
+            const page = new EventTarget();
+            page.visibilityState = 'visible';
+            vi.stubGlobal('document', page);
+            settings.values.sync_auto = true;
+            syncManager.isLeader = true;
+            syncManager._watchHidden();
+            return {
+                hide: () => {
+                    page.visibilityState = 'hidden';
+                    page.dispatchEvent(new Event('visibilitychange'));
+                },
+            };
+        }
+        /** Let a push the event started run to its end */
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+        afterEach(() => {
+            syncManager.hiddenUnregister?.();
+            syncManager.hiddenUnregister = null;
+            syncManager.isLeader = false;
+            vi.unstubAllGlobals();
+        });
+
+        test('sends what the interval held, built and written', async () => {
+            const page = hiddenPage();
+            write('xpHistory', ['xpHistory_603281']);
+            payload.text = '{"local":2}';
+            expect((await hourlyPush()).reason).toBe('hot-only');
+            page.hide();
+            await settle();
+            expect(builds()).toBe(1);
+            expect(gist.writes).toHaveLength(2);
+            expect(gist.writes[1].manifest.hash).toBe('h:{"local":2}');
+        });
+
+        test('sends hot writes the interval would hold, before any tick held them', async () => {
+            const page = hiddenPage();
+            write('queueSnapshots', ['queueSnapshot_603281']);
+            payload.text = '{"local":2}';
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(2);
+        });
+
+        test('pushes nothing when nothing is held', async () => {
+            const page = hiddenPage();
+            page.hide();
+            await settle();
+            expect(builds()).toBe(0);
+            expect(gist.writes).toHaveLength(1);
+        });
+
+        test('pushes nothing from a tab that is not the leader, or once disposed', async () => {
+            const page = hiddenPage();
+            syncManager.isLeader = false;
+            write('xpHistory', ['xpHistory_603281']);
+            payload.text = '{"local":2}';
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(1);
+            syncManager.isLeader = true;
+            syncManager.cleanup();
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(1);
+        });
+
+        test('leaves a cold write to the interval, which sends it at once anyway', async () => {
+            const page = hiddenPage();
+            write('settings', ['script_settingsMap_603281']);
+            payload.text = '{"local":2}';
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(1);
+        });
+    });
+
     test('a gist this device last wrote split is never held', async () => {
         stored.map.toolasha_sync_writeLayout = { gistId: 'gist-1', split: true };
         write('xpHistory', ['xpHistory_603281']);

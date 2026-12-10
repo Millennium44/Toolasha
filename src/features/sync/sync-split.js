@@ -162,8 +162,10 @@ const HOT_WRITE_DATE_SLACK_MS = 2 * 24 * 60 * 60 * 1000;
  *   (character-activity/character-activity-collector.js), rewritten with a fresh `observedAt` on every
  *   `actions_updated` and `character_info_updated`, the same kind of record as the queue snapshot.
  * - `characterActivityStatus` `accountPreferences`: three settings mirrored for character select, rewritten
- *   beside it on every one of those messages. It changes only when one of those settings does, and that
- *   settings write is cold, so the push goes up at once then.
+ *   beside it on every one of those messages. Its value changes when one of those settings does (that settings
+ *   write is cold, so the push goes up at once then), and also on a character switch with no settings write:
+ *   `mirrorAccountPreferences` (character-activity-collector.js) copies the arriving character's own values,
+ *   which may differ. That change is held like the rest, within the hour.
  */
 const HOT_WRITE_ONLY_KEYS = {
     characterActivityStatus: [/^character_[0-9a-zA-Z]+$/, /^accountPreferences$/],
@@ -208,6 +210,14 @@ const HOT_WRITE_ONLY_FAMILIES = {
         },
     ],
 };
+
+/*
+ * Hot is decided by key, not by who wrote: some hot records also carry a player's own action. An xpHistory
+ * series is hot at any date, the alchemy `*SessionsRec_` families are hot whole (a cleared or imported session
+ * included), and a row dated ahead by a skewed clock is hot. Such a change is held like a tick's, never dropped:
+ * the interval sends it within the hour since the last landed push (`HOT_ONLY_PUSH_EVERY_MS`), and a pressed
+ * Push, the takeover push or the hidden tab's push sends it at once.
+ */
 
 /**
  * Whether one written key is a record the hot cut treats as hot ({@link hotRecordFlags}), judged from the key

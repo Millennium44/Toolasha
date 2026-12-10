@@ -40,7 +40,7 @@ With "Upload only what changed", the hourly net-worth point re-uploaded the olde
 
 ### Sync uploads XP and queue changes hourly to a whole-copy gist
 
-A gist that still stores one whole copy re-uploaded several megabytes every 15 minutes, mostly for the XP history and queue snapshot. When only those (or alchemy sessions, today's loot and item-flow rows, the loot log of the action running now, the hourly net worth snapshot and the character select status) changed, the automatic push now waits up to an hour; any other change, a pressed Push and the hand-off to another device still go up at once.
+A gist that still stores one whole copy re-uploaded several megabytes every 15 minutes, mostly for the XP history and queue snapshot. When only those, alchemy sessions, recent loot, item-flow and production rows, the net worth snapshot and series, the running action's loot log or the character select status changed, the automatic push now waits up to an hour. Any other change and a pressed Push still go up at once, as does the push when another device takes over (with that setting on); the device also sends what it held when its tab goes hidden.
 
 ### Combat Sim no longer counts a guessed price as a drop's value
 
