@@ -3312,6 +3312,47 @@ describe('the Retransmute/hr sort', () => {
             expect(reload).toHaveBeenCalledTimes(2);
         });
 
+        test('a quote for an item left out of the ranking for want of its own price re-ranks a plain table', () => {
+            // The last ranking dropped it: the calculator had no price for the item itself
+            bestItems.unpricedEligible = { transmute: new Set(['/items/unquoted_input']) };
+            moved('/items/unquoted_input:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(1);
+        });
+
+        test('a quote for an eligible item the ranking never dropped for want of a price does not re-rank', () => {
+            // An earlier test leaves a wide read set behind; this one is about the unpriced set alone
+            bestItems.rankingReads = {};
+            // Eligible on this tab, but left out for another reason (or never left out at all)
+            game.items['/items/eligible_other'] = {
+                alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [{ itemHrid: '/items/revive' }] },
+            };
+            bestItems.unpricedEligible = { transmute: new Set(['/items/unquoted_input']) };
+            moved('/items/eligible_other:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+            bestItems.unpricedEligible = {};
+            moved('/items/unquoted_input:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+        });
+
+        test('a quote for an item dropped from another tab does not re-rank', () => {
+            // An earlier test leaves a wide read set behind; this one is about the unpriced set alone
+            bestItems.rankingReads = {};
+            game.items['/items/coin_only'] = {
+                alchemyDetail: {
+                    isCoinifiable: true,
+                    transmuteSuccessRate: 0.5,
+                    transmuteDropTable: [{ itemHrid: '/items/revive' }],
+                },
+            };
+            bestItems.unpricedEligible = { coinify: new Set(['/items/coin_only']), transmute: new Set() };
+            moved('/items/coin_only:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+        });
+
         test('a change without a key list is wide and re-ranks', () => {
             bestItems._onMarketUpdate({ full: true });
             vi.advanceTimersByTime(1000);

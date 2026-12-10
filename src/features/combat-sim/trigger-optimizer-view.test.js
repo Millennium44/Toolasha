@@ -876,3 +876,29 @@ describe('verifyTipText', () => {
         expect(tip).toContain('over 8 seeds');
     });
 });
+
+describe('the ± beside a measured gain is the 95% range for its own seed count', () => {
+    const shown = (seeds) => {
+        const html = renderTriggerResultsHtml(
+            {
+                scope: 'me',
+                changes: [],
+                unchanged: [],
+                bestMeasured: change({ key: 'k1', deltaScore: 0.3, se: 1.5, seeds }),
+                simCount: 9,
+            },
+            gameData
+        );
+        return html.match(/Δscore \+0\.3 ± ([^<]*?) \(within noise/)?.[1];
+    };
+
+    test('two seeds, three seeds and a large count each get their own t value', () => {
+        expect(shown(2)).toBe('19.1 (95%)');
+        expect(shown(3)).toBe('6.5 (95%)');
+        expect(shown(200)).toBe('2.9 (95%)');
+    });
+
+    test('a record with no seed count prints its bare standard error, labeled', () => {
+        expect(shown(undefined)).toBe('1.5 (1 SE)');
+    });
+});

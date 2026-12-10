@@ -1319,7 +1319,7 @@ export async function runTriggerSearch({
         if (old && (STAGE_RANK[old.stage] > rank || (STAGE_RANK[old.stage] === rank && old.deltaScore >= diff.mean))) {
             return;
         }
-        bestSeen.set(t.key, { ...t, from, to, deltaScore: diff.mean, se: diff.se, stage });
+        bestSeen.set(t.key, { ...t, from, to, deltaScore: diff.mean, se: diff.se, seeds: diff.n, stage });
     };
 
     const state = new Map(tunables.map((t) => [t.key, { tunable: t, current: t.original }]));
@@ -1359,11 +1359,20 @@ export async function runTriggerSearch({
     const changeLog = new Map();
     let stepCounter = 0;
     const record = (t, diff, winnerSamples, referenceSamples) => {
-        const entry = changeLog.get(t.key) || { deltaScore: 0, variance: 0, xp: 0, profit: 0, deaths: 0 };
+        const entry = changeLog.get(t.key) || {
+            deltaScore: 0,
+            variance: 0,
+            seeds: Infinity,
+            xp: 0,
+            profit: 0,
+            deaths: 0,
+        };
         const refM = metricsMean(referenceSamples, scopeHrids);
         const winM = metricsMean(winnerSamples, scopeHrids);
         entry.deltaScore += diff.mean;
         entry.variance += diff.se ** 2;
+        // The summed se is only as well measured as its thinnest step
+        entry.seeds = Math.min(entry.seeds, diff.n);
         entry.xp += winM.xp - refM.xp;
         entry.profit += winM.profit - refM.profit;
         entry.deaths += winM.deaths - refM.deaths;
@@ -1458,6 +1467,7 @@ export async function runTriggerSearch({
                 to: currentOf(t),
                 deltaScore: log.deltaScore,
                 se: Math.sqrt(log.variance),
+                seeds: log.seeds,
                 deltaXp: log.xp,
                 deltaProfit: log.profit,
                 deltaDeaths: log.deaths,

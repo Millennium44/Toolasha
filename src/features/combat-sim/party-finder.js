@@ -915,7 +915,7 @@ export function csvRow(row, baseline) {
             : shown.profitPerHour == null
               ? 'profit could not be priced'
               : delta.profitDelta != null && delta.unpriced.length
-                ? 'profit vs solo counts unpriced items as 0'
+                ? 'profit vs solo counts an unpriced item as 0 and a chest at its priced contents only'
                 : '',
     };
 }

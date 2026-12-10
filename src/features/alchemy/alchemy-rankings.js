@@ -266,9 +266,12 @@ export function shopBeatsMarket(market, shop) {
  *   cheaper than the market (or the market has none). Off by default, so the goal planner and every
  *   other caller keep pricing at the market; Best Items turns it on. A row bought that way carries
  *   `shopPriced: true` and its `itemPrice` is the shop price.
+ * @param {Set<string>} [options.unpricedInto] - Filled with the eligible items the calculator left out because
+ *   nothing prices them (no market buy price, and no shop coin price when shop prices are on); an item
+ *   left out for any other reason (an error, an unlocked requirement) is not added.
  * @returns {Array<Object>} One entry per eligible item
  */
-export function rankAlchemyType(type, { shopPrices = false } = {}) {
+export function rankAlchemyType(type, { shopPrices = false, unpricedInto = null } = {}) {
     const gameData = dataManager.getInitClientData();
     if (!gameData?.itemDetailMap) return [];
 
@@ -279,7 +282,7 @@ export function rankAlchemyType(type, { shopPrices = false } = {}) {
     if (!method) return [];
 
     const results = [];
-    collectRankings(type, method, gameData, level, shopPrices, results);
+    collectRankings(type, method, gameData, level, shopPrices, results, unpricedInto);
     return results;
 }
 
@@ -291,8 +294,9 @@ export function rankAlchemyType(type, { shopPrices = false } = {}) {
  * @param {number} level - Character's alchemy level
  * @param {boolean} shopPrices
  * @param {Array<Object>} results - Appended to
+ * @param {Set<string>|null} [unpricedInto] - Receives the eligible items left out for want of a price
  */
-function collectRankings(type, method, gameData, level, shopPrices, results) {
+function collectRankings(type, method, gameData, level, shopPrices, results, unpricedInto = null) {
     // The gear and drinks every item in this sweep is costed with. The calculator resolves them itself
     // for each call it is not handed one (a walk of the bag per slotted tea), and nothing here can change
     // them between items, so they are resolved once for the whole sweep.
@@ -318,7 +322,16 @@ function collectRankings(type, method, gameData, level, shopPrices, results) {
         } catch {
             continue;
         }
-        if (!profitData) continue;
+        if (!profitData) {
+            if (
+                unpricedInto &&
+                getItemPrice(itemHrid, { context: 'profit', side: 'buy' }) === null &&
+                !(shopPrices && shopUnitPrice(itemHrid) !== null)
+            ) {
+                unpricedInto.add(itemHrid);
+            }
+            continue;
+        }
 
         const itemLevel = itemDetails.itemLevel || 1;
         // XP reads a level-less item at 0, as the action panel and the queue rows do

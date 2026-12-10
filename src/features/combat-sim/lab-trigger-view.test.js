@@ -28,6 +28,7 @@ const donut = (extra) => ({
     from: 300,
     to: 450,
     se: 0.05,
+    seeds: 3,
     ...extra,
 });
 
@@ -47,7 +48,7 @@ describe('the best measured candidate when nothing is recommended', () => {
         expect(html).toContain('Best found: Donut (food)');
         expect(html).toContain('300');
         expect(html).toContain('450');
-        expect(html).toContain('+0.03 ± 0.05 attempts');
+        expect(html).toContain('+0.03 ± 0.22 (95%) attempts');
         expect(html).toContain('not a recommendation');
     });
 
@@ -74,6 +75,7 @@ describe('the best measured candidate when nothing is recommended', () => {
                             toRows: [FRENZY],
                             deltaScore: 0.01,
                             se: 0.04,
+                            seeds: 3,
                         },
                     ],
                 },
@@ -105,6 +107,7 @@ describe('the best measured candidate when nothing is recommended', () => {
                             toRows: [FRENZY],
                             deltaScore: 0.01,
                             se: 0.04,
+                            seeds: 3,
                         },
                         {
                             key: 'food|0',
@@ -121,7 +124,7 @@ describe('the best measured candidate when nothing is recommended', () => {
         );
         expect(html).toContain('No condition beat the current triggers by a clear margin');
         expect(html).toContain('Best found: Coffee (drink)');
-        expect(html).toContain('+0.01 ± 0.04 attempts');
+        expect(html).toContain('+0.01 ± 0.17 (95%) attempts');
         expect(html).toContain('Cake (food): Current setting measured best.');
     });
 
@@ -245,5 +248,22 @@ describe('Lab verify prints the 95% bound its verdict was judged on', () => {
         const bound = Number(verifyAttemptsRange({ se, seeds }).match(/±([\d.]+)/)[1]);
         expect(classifyVerdict({ mean: -(bound + 0.02), se, seeds, betterIsHigher: false })).toBe('confirmed');
         expect(classifyVerdict({ mean: -(bound - 0.02), se, seeds, betterIsHigher: false })).toBe('not-confirmed');
+    });
+});
+
+describe('the ± beside a measured saving is the 95% range for its own seed count', () => {
+    const shown = (seeds) => {
+        const html = render(groupWith({ result: { bestMeasured: donut({ deltaScore: 0.5, se: 0.1, seeds }) } }));
+        return html.match(/saves \+0\.50 ± ([^<]*?) attempts/)?.[1];
+    };
+
+    test('two seeds, three seeds and a large count each get their own t value', () => {
+        expect(shown(2)).toBe('1.27 (95%)');
+        expect(shown(3)).toBe('0.43 (95%)');
+        expect(shown(200)).toBe('0.20 (95%)');
+    });
+
+    test('a record with no seed count prints its bare standard error, labeled', () => {
+        expect(shown(undefined)).toBe('0.10 (1 SE)');
     });
 });

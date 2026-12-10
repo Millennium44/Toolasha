@@ -353,3 +353,37 @@ describe('the header button’s price', () => {
         expect(formatBulkRerollLabel({ pendingCount: 0 })).toBe('✓ Tasks settled');
     });
 });
+
+describe('the free reroll is recognized by its shape (measured 2026-12-10)', () => {
+    /** The live chooser: a plain free button, and paid buttons of span + Icon_xtiny svg + number. */
+    function liveChooser(freeLabel) {
+        const card = document.createElement('div');
+        card.className = 'RandomTask_randomTask__1abc';
+        const free = document.createElement('div');
+        free.className = 'RandomTask_rerollOptionsContainer__x';
+        free.innerHTML = `<button class="Button_button__1Fe9z">${freeLabel}</button>`;
+        const paid = document.createElement('div');
+        paid.className = 'RandomTask_buttonsContainer__y';
+        paid.innerHTML = `<button><span><svg class="Icon_icon__2LtL_ Icon_xtiny__331pI"><use href="/static/media/misc_sprite.svg#cowbell"></use></svg></span>2</button>
+            <button><span><svg class="Icon_icon__2LtL_ Icon_xtiny__331pI"><use href="/static/media/misc_sprite.svg#coin"></use></svg></span>10,000</button>`;
+        card.append(free, paid);
+        return card;
+    }
+
+    test('English label', () => {
+        const kinds = findRerollOptions(liveChooser('MooPass Free Reroll')).map((option) => option.kind);
+        expect(kinds).toEqual(['free', 'cowbell', 'coin']);
+    });
+
+    test('a label with no "free" in it is still the free one: no number, no icon', () => {
+        const options = findRerollOptions(liveChooser('月卡免费重置'));
+        expect(options.map((option) => option.kind)).toEqual(['free', 'cowbell', 'coin']);
+        expect(options[0].available).toBe(true);
+    });
+
+    test('a word-only control outside the reroll-options container is not a free reroll', () => {
+        const card = liveChooser('MooPass Free Reroll');
+        card.querySelector('.RandomTask_buttonsContainer__y').insertAdjacentHTML('beforeend', '<button>返回</button>');
+        expect(findRerollOptions(card).map((option) => option.kind)).toEqual(['free', 'cowbell', 'coin']);
+    });
+});

@@ -238,6 +238,8 @@ class AlchemyBestItems {
         this.alchemyTab = null;
         this.tabWatcher = null;
         this.cachedRankings = {}; // { coinify: [...], decompose: [...], transmute: [...] }
+        // Per type, the eligible items the last ranking left out for want of a price
+        this.unpricedEligible = {};
         // The item hrids each type's last ranking read a price of: `{hrids: Set, wide: boolean}` or null
         this.rankingReads = {};
         this.sortMode = 'profit'; // a SORT_MODES id
@@ -396,7 +398,11 @@ class AlchemyBestItems {
         if (reads?.wide) return true;
         for (const hrid of reads?.hrids || []) priced.add(hrid);
         for (const key of change.keys) {
-            if (priced.has(String(key).split(':')[0])) return true;
+            const hrid = String(key).split(':')[0];
+            if (priced.has(hrid)) return true;
+            // An item the calculator could not cost (no price for the item itself) has no row at all, so none of
+            // the sets above names it; the quote that prices it is what brings its row in
+            if (this.unpricedEligible[this.currentType]?.has(hrid)) return true;
         }
         return false;
     }
@@ -748,7 +754,11 @@ class AlchemyBestItems {
      * @returns {Array} Array of item results, in itemDetailMap order
      */
     calculateRankings(alchemyType) {
-        return rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn() });
+        // The eligible items left out for want of a price: a quote for one is what brings its row in
+        const unpriced = new Set();
+        const rows = rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn(), unpricedInto: unpriced });
+        this.unpricedEligible[alchemyType] = unpriced;
+        return rows;
     }
 
     /**

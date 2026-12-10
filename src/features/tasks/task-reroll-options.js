@@ -139,6 +139,25 @@ function currencyFromIcon(button) {
 }
 
 /**
+ * Is this the free reroll by its shape rather than its words?
+ *
+ * Measured 2026-12-10: the free reroll is a plain button ("MooPass Free Reroll") with no icon and no
+ * number, while each paid button wraps a span, an `Icon_xtiny` svg and the number. A Chinese client
+ * words the free button differently, so a button with no digit and no svg that sits in the chooser's
+ * reroll-options container is the free one. The container requirement keeps a localized Back or Go
+ * button from being read as a free reroll.
+ *
+ * @param {Element} button - A chooser button
+ * @param {number|null} cost - The number parsed from its label
+ * @returns {boolean}
+ */
+function isStructurallyFree(button, cost) {
+    if (cost !== null) return false;
+    if (button.querySelector?.('svg, use')) return false;
+    return Boolean(button.closest?.('[class*="rerollOption"]'));
+}
+
+/**
  * Read one button as a reroll option.
  *
  * @param {Element} button - A button on a task card
@@ -164,11 +183,11 @@ export function readRerollOption(button) {
         available: !isButtonUnavailable(button) && !(kind === 'free' && remaining === 0),
     });
 
-    if (FREE_LABEL.test(text)) {
+    const cost = parseRerollCost(text);
+    if (FREE_LABEL.test(text) || isStructurallyFree(button, cost)) {
         return describe('free', 0, freeRerollsLeftIn(text));
     }
 
-    const cost = parseRerollCost(text);
     const kind = currencyFromIcon(button) || (cost === null ? null : cost >= COIN_COST_FLOOR ? 'coin' : 'cowbell');
     // A button with words but no number and no currency icon is some control
     // this function has not been taught about; pressing it is not this

@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Best Items picks up an item once its first price arrives
+
+An item the table had left out because nothing priced it now appears as soon as its first market quote comes in, without reopening the table.
+
+### Shrine planner keeps your cursor while you type
+
+When the guild's shrine levels arrived while a target box was being edited, the planner redrew itself and dropped focus and half-typed text. The box you are typing in now keeps focus and its text.
+
+### Trigger tuner prints the 95% range
+
+The ± beside a trigger tuner's gain was one standard error, next to bars that show a 95% range, so it read far narrower than the range. It now prints the same 95% range the verify rows use and says so.
+
+### Settings tag the ones that need a refresh
+
+The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
+
+### Task reroll prices match the game
+
+Coin rerolls cost 10K every time (they do not double), so the "Rerolls spent" badge, the cap shield and the reroll walk no longer overstate coin spend. Only cowbells double, 1 up to 32. The free reroll is now recognized by its shape (no number, no icon), so it works in other languages.
+
+### Combat Sim chests no longer count guessed contents
+
+A chest with no price of its own is valued by what it holds, and some of that was priced from the game's estimate. Such a chest is now valued on its real-priced contents only, and the profit is marked as a floor.
+
 ### Combat Sim upgrades compared across two or three zones
 
 Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.

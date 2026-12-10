@@ -493,7 +493,7 @@ describe('a card mid-flow is left alone', () => {
         // pressed — the edge is an inset shadow that cannot disturb the click the
         // player is in the middle of.
         vi.useFakeTimers();
-        const card = await guardedCard(['Back', 'Pay 320K', 'MooPass Free Reroll (2)']);
+        const card = await guardedCard(['Back', 'Pay 10K', 'MooPass Free Reroll (2)'], 10000);
 
         expect(card.style.boxShadow).toContain('251, 146, 60');
     });

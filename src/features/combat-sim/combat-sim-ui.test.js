@@ -455,6 +455,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateExpectedValue: () => null,
         getCachedValue: () => null,
         calculateSingleContainer: (hrid) => mocks.openableValues?.[hrid] ?? null,
+        resolveContainerValue: (hrid) => mocks.openableValues?.[hrid] ?? null,
         calculateContainerValueAtTaxRate: () => null,
     },
 }));
@@ -9724,6 +9725,9 @@ describe('the All pill: every player side by side', () => {
             for (const label of ['Revenue', 'Profit']) {
                 const cell = row(all, label)[1];
                 expect(cell.querySelector('[data-unpriced-floor]').getAttribute('title')).toContain('mystery');
+                expect(cell.querySelector('[data-unpriced-floor]').getAttribute('title')).toContain(
+                    'a chest counts only'
+                );
                 expect(cell.textContent.startsWith('≥')).toBe(true);
             }
             expect(row(all, 'Expenses')[1].querySelector('[data-unpriced-floor]')).toBeNull();

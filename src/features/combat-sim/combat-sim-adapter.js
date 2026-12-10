@@ -2263,8 +2263,9 @@ export function taxedDropValue(itemHrid, grossValue, saleTaxRate = null) {
  * valued every Blueberry at 672.5M, and a skunk zone at about 200B/h (#1302).
  * @param {string} itemHrid - The dropped item
  * @param {number|null} [saleTaxRate] - See {@link taxedDropValue}
- * @returns {{priced: boolean, unitValue: number}} `priced` is false only when
- *   nothing priced it; a price of 0 (e.g. a custom override) is a price
+ * @returns {{priced: boolean, unitValue: number, floor: boolean}} `priced` is false only when
+ *   nothing priced it; a price of 0 (e.g. a custom override) is a price. `floor` marks a container valued on
+ *   its real-priced contents alone because others were priced from the value map: a lower bound
  */
 export function dropUnitValue(itemHrid, saleTaxRate = null) {
     if (itemHrid === '/items/coin') return { priced: true, unitValue: 1 };
@@ -2272,18 +2273,29 @@ export function dropUnitValue(itemHrid, saleTaxRate = null) {
     const sellPrice = info?.estimated ? null : (info?.price ?? null);
     const priced = sellPrice != null;
     let unitValue = taxedDropValue(itemHrid, sellPrice ?? 0, saleTaxRate);
+    let floor = false;
     if (unitValue === 0) {
         // The EV fallback already nets the sale tax (see expected-value-calculator),
         // so it is taken as-is — at the given rate when there is one.
         const evc = expectedValueCalculator() || bundledExpectedValueCalculator;
         // Another player's tax rate: value the contents at it (the shared cache holds the live
         // character's figure, so it is not read)
-        const ev = Number.isFinite(saleTaxRate)
-            ? evc.calculateContainerValueAtTaxRate(itemHrid, saleTaxRate)
-            : evc.getCachedValue(itemHrid) || evc.calculateSingleContainer(itemHrid);
-        if (ev !== null && ev > 0) unitValue = ev;
+        const hasRate = Number.isFinite(saleTaxRate);
+        const resolved = evc.resolveContainerValue(
+            itemHrid,
+            hasRate ? { path: new Set(), truncated: false, saleTaxRate } : null
+        );
+        if (resolved && resolved.value > 0) {
+            unitValue = resolved.value;
+            // A container whose contents include a price read only from the game's value map is a guess, as
+            // such a drop's own price is: it is valued on its real-priced contents alone and flagged a floor
+            if (resolved.estimatedCount > 0) {
+                unitValue = evc.calculateFirmContainerValue(itemHrid, hasRate ? saleTaxRate : null) || 0;
+                floor = true;
+            }
+        }
     }
-    return { priced, unitValue };
+    return { priced, unitValue, floor };
 }
 
 /**
@@ -2409,7 +2421,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         // earlier chunk) and is counted, so a run's chunks add up to the run
         if (total === 0) continue;
         // The finished per-unit value is what is held, so the sale tax is held with the price
-        const { priced, unitValue } = held(`${dropKey}${itemHrid}`, () => dropUnitValue(itemHrid, saleTaxRate));
+        const { priced, unitValue, floor } = held(`${dropKey}${itemHrid}`, () => dropUnitValue(itemHrid, saleTaxRate));
         const perHour = (total / hours) * unitValue;
         revenuePerHour += perHour;
         if (unitValue > 0 || priced) {
@@ -2417,6 +2429,8 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
             // itemHrid rides along so display surfaces can bound the quoted
             // pace by the item's observed trade volume
             dropEntries.push({ itemHrid, name: itemName, countPerHour: total / hours, unitValue, totalValue: perHour });
+            // Still a row, at its firm value, but the revenue is a floor
+            if (floor) unpricedDrops.push(itemHrid);
         } else {
             unpricedDrops.push(itemHrid);
         }

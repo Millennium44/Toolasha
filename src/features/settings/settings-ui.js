@@ -922,7 +922,7 @@ class SettingsUI {
         if (settingDef.requiresRefresh) {
             const tag = document.createElement('span');
             tag.className = 'toolasha-refresh-tag';
-            tag.textContent = 'reload';
+            tag.textContent = 'applies after refresh';
             tag.title = 'This one only takes effect after you refresh the page';
             tag.style.cssText =
                 'flex: 0 0 auto; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; ' +
@@ -2808,7 +2808,7 @@ class SettingsUI {
         // at them and promise the rest are live.
         const count = refreshRequiredIds().length;
         notice.textContent = count
-            ? `Everything applies straight away except the ${count} settings tagged "reload" — those gate a feature ` +
+            ? `Everything applies straight away except the ${count} settings tagged "applies after refresh" — those gate a feature ` +
               'at startup and need a page refresh.'
             : 'Every setting applies straight away — no refresh needed.';
 

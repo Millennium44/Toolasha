@@ -2847,7 +2847,7 @@ describe('a tap on a switch row on a touch screen', () => {
         expect(writesFor('networth')).toHaveLength(1);
     });
 
-    test('a link, a button or the reload tag inside the label keeps its own tap', async () => {
+    test('a link, a button or the refresh tag inside the label keeps its own tap', async () => {
         const label = row('networth').querySelector('.toolasha-setting-label');
         const link = document.createElement('a');
         link.href = '#docs';

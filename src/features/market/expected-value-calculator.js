@@ -462,6 +462,21 @@ class ExpectedValueCalculator {
     }
 
     /**
+     * A container's expected value on real prices alone: a content priced only from the game's value map
+     * (an `estimated` price), or a nested container holding one, is left out and counted in `missingCount`.
+     * A lower bound, for a reader that must not book a guessed price as revenue. Computed fresh and never
+     * cached. Netted at `saleTaxRate` when given, else at the live character's tax.
+     * @param {string} containerHrid - Container item HRID
+     * @param {number|null} [saleTaxRate] - Explicit tax rate, or null for the live character's
+     * @returns {number|null} Firm expected value, or null when unavailable
+     */
+    calculateFirmContainerValue(containerHrid, saleTaxRate = null) {
+        const ctx = { path: new Set([containerHrid]), truncated: false, firmOnly: true };
+        if (Number.isFinite(saleTaxRate)) ctx.saleTaxRate = saleTaxRate;
+        return this.calculateContainerValue(containerHrid, null, ctx).expectedValue;
+    }
+
+    /**
      * Calculate a container's expected value, and say how much of it is missing.
      *
      * A drop nobody can price is skipped, which makes the total a lower bound rather
@@ -544,6 +559,12 @@ class ExpectedValueCalculator {
 
             // A nested container carries its own unpriceable drops up: a chest holding a
             // crate with an unpriceable drop is itself a lower bound, not a firm figure
+            // Firm-only pass: a content priced only by the value map (or holding such a price) is left out and
+            // counted missing, so the total is a lower bound on real prices alone
+            if (ctx.firmOnly && (resolved.estimated || resolved.estimatedCount > 0)) {
+                missingCount++;
+                continue;
+            }
             missingCount += resolved.missingCount || 0;
             // A drop priced only by the value map, or a nested container holding one, is an estimate
             if (resolved.estimated) estimatedCount++;
@@ -575,7 +596,7 @@ class ExpectedValueCalculator {
         // Cache the result for future lookups — but not when the cycle guard cut a
         // branch off this pass, because the figure is then an artefact of where the
         // recursion started rather than what the container is worth
-        if (!ctx.truncated && !gross && !hasRate) {
+        if (!ctx.truncated && !gross && !hasRate && !ctx.firmOnly) {
             // The value cache stays gated on a positive figure — a zero is indistinguishable
             // from "not costed yet" to the readers that check `has()`. The missing count is
             // not: a container whose drops are ALL unpriceable is worth 0 and has N missing,
@@ -848,7 +869,12 @@ class ExpectedValueCalculator {
      *   estimated-drop counts, or null when this is not a container
      */
     resolveContainerValue(itemHrid, context = null) {
-        if (!context?.gross && !Number.isFinite(context?.saleTaxRate) && this.containerCache.has(itemHrid)) {
+        if (
+            !context?.gross &&
+            !context?.firmOnly &&
+            !Number.isFinite(context?.saleTaxRate) &&
+            this.containerCache.has(itemHrid)
+        ) {
             return {
                 value: this.containerCache.get(itemHrid),
                 missingCount: this.containerMissingCounts.get(itemHrid) || 0,

@@ -30,9 +30,8 @@ import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 const STORAGE_KEY_PREFIX = 'taskAutoRerollHrids';
 const PROTECTED_KEY_PREFIX = 'taskProtectedHrids';
 
-// Coin reroll progression: 10K → 20K → … → 320K (hard cap)
-const REROLL_BASE_COIN_COST = 10000;
-const REROLL_MAX_COIN_COST = 320000;
+// Coin reroll price: 10K every time (measured live 2026-12-10; only cowbells double)
+const REROLL_COIN_COST = 10000;
 
 /** Whoever is logged in, or `'default'` before login */
 function currentCharId() {
@@ -58,7 +57,7 @@ function storageKeys(charId) {
  * @returns {number|null} Cost in rating units, or null when inexpressible
  */
 export function nextRerollCostInRatingUnits(coinRerollCount, ratingMode, tokenValue) {
-    const coinCost = Math.min(REROLL_BASE_COIN_COST * Math.pow(2, coinRerollCount || 0), REROLL_MAX_COIN_COST);
+    const coinCost = REROLL_COIN_COST;
     if (ratingMode !== 'tokens') {
         return coinCost;
     }
