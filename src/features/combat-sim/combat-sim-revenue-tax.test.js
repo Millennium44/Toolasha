@@ -47,6 +47,16 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
         getCachedValue: () => mocks.liveContainerValue ?? null,
         calculateSingleContainer: () => null,
+        // What the adapter reads: the live character's cached figure, or the contents netted at a given rate
+        resolveContainerValue: (hrid, ctx) => {
+            if (Number.isFinite(ctx?.saleTaxRate)) {
+                mocks.evRateCalls.push([hrid, ctx.saleTaxRate]);
+                return { value: 1000 * (1 - ctx.saleTaxRate), missingCount: 0, estimatedCount: 0 };
+            }
+            return mocks.liveContainerValue
+                ? { value: mocks.liveContainerValue, missingCount: 0, estimatedCount: 0 }
+                : null;
+        },
         calculateContainerValueAtTaxRate: (hrid, rate) => {
             mocks.evRateCalls.push([hrid, rate]);
             return 1000 * (1 - rate);

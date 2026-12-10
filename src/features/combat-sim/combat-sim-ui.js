@@ -9934,12 +9934,14 @@ class CombatSimUI {
             const dropData = [...dropMap.entries()]
                 .filter(([, total]) => total > 0)
                 .map(([itemHrid, total]) => {
-                    const { priced, unitValue } = dropUnitValue(itemHrid, saleTaxRate);
-                    return { itemHrid, total, unitValue, priced, totalGold: total * unitValue };
+                    const { priced, unitValue, floor } = dropUnitValue(itemHrid, saleTaxRate);
+                    return { itemHrid, total, unitValue, priced, floor, totalGold: total * unitValue };
                 })
                 .sort((a, b) => b.totalGold - a.totalGold); // Sort by gold value descending
 
-            dropUnpriced = dropData.filter((drop) => !(drop.unitValue > 0 || drop.priced)).map((drop) => drop.itemHrid);
+            dropUnpriced = dropData
+                .filter((drop) => drop.floor || !(drop.unitValue > 0 || drop.priced))
+                .map((drop) => drop.itemHrid);
             const floorMark = unpricedFloorMark(dropUnpriced);
             if (dropData.length > 0) {
                 const dropRowStyle = 'display:flex; align-items:center; padding:2px 0; font-size:12px; gap:6px;';
@@ -11351,9 +11353,9 @@ class CombatSimUI {
             const dropMap = calculateExpectedDrops(simResult, gameData, activeTab);
             for (const [itemHrid, total] of dropMap.entries()) {
                 if (total <= 0) continue;
-                const { priced, unitValue } = dropUnitValue(itemHrid, saleTaxRate);
+                const { priced, unitValue, floor } = dropUnitValue(itemHrid, saleTaxRate);
                 revenuePerHr += (total / hours) * unitValue;
-                if (!(unitValue > 0 || priced)) unpricedDrops.push(itemHrid);
+                if (floor || !(unitValue > 0 || priced)) unpricedDrops.push(itemHrid);
             }
         }
 

@@ -18,6 +18,10 @@ The ± beside a trigger tuner's gain was one standard error, next to bars that s
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
 
+### Combat Sim chests no longer count guessed contents
+
+A chest with no price of its own is valued by what it holds, and some of that was priced from the game's estimate. Such a chest is now valued on its real-priced contents only, and the profit is marked as a floor.
+
 ### Item Finder: every way to get an item
 
 A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.
