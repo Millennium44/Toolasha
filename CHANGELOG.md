@@ -36,7 +36,7 @@ A chest with no price of its own is valued by what it holds, and some of that wa
 
 ### Combat Sim upgrades compared across two or three zones
 
-Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
+Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed; the status line says when a zone was measured again because its earlier run was over half an hour old.
 
 ### Smaller sync uploads for the net-worth history
 
