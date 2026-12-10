@@ -23,7 +23,7 @@ import { COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
 import { manualAchievementCombatBuffs, deriveAchievementCombatBuffs } from '../../utils/achievement-combat-buffs.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { getLoadout, VIEW_LOADOUT_CONTEXT } from '../../utils/view-loadout.js';
 import {
@@ -2213,21 +2213,10 @@ export function calculateDungeonKeyCosts(dropMap, getKeyPrice) {
 }
 
 /**
- * Get the sell price for an item based on the global pricing mode.
+ * Get the buy price for an item based on the global pricing mode.
  * Routes through {@link getItemPrice} so custom price overrides, the
  * empty-book value-map fallback and the patient +1 tick all apply the same
  * way they do everywhere else profit is priced.
- * @param {string} itemHrid - Item HRID
- * @returns {number}
- */
-function getSellPrice(itemHrid) {
-    if (!itemHrid) return 0;
-    return getItemPrice(itemHrid, { context: 'profit', side: 'sell' }) ?? 0;
-}
-
-/**
- * Get the buy price for an item based on the global pricing mode.
- * Routes through {@link getItemPrice}; see {@link getSellPrice}.
  * @param {string} itemHrid - Item HRID
  * @returns {number}
  */
@@ -2267,6 +2256,11 @@ export function taxedDropValue(itemHrid, grossValue, saleTaxRate = null) {
 /**
  * What one unit of a drop is worth to the sim: its sell price net of the sale
  * tax, or the expected value of opening it when it has no price.
+ *
+ * A sell side the book does not have, filled from the game's value map (`estimated`), is not a price here: the
+ * drop is left unpriced and named, as the loot log and the Item Finder refuse that estimate too. The map follows
+ * the book, so one lone order on a thin book sets it: on the test server a 607.5M bid on Blueberry with no ask
+ * valued every Blueberry at 672.5M, and a skunk zone at about 200B/h (#1302).
  * @param {string} itemHrid - The dropped item
  * @param {number|null} [saleTaxRate] - See {@link taxedDropValue}
  * @returns {{priced: boolean, unitValue: number}} `priced` is false only when
@@ -2274,8 +2268,10 @@ export function taxedDropValue(itemHrid, grossValue, saleTaxRate = null) {
  */
 export function dropUnitValue(itemHrid, saleTaxRate = null) {
     if (itemHrid === '/items/coin') return { priced: true, unitValue: 1 };
-    const priced = getItemPrice(itemHrid, { context: 'profit', side: 'sell' }) != null;
-    let unitValue = taxedDropValue(itemHrid, getSellPrice(itemHrid), saleTaxRate);
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'sell' });
+    const sellPrice = info?.estimated ? null : (info?.price ?? null);
+    const priced = sellPrice != null;
+    let unitValue = taxedDropValue(itemHrid, sellPrice ?? 0, saleTaxRate);
     if (unitValue === 0) {
         // The EV fallback already nets the sale tax (see expected-value-calculator),
         // so it is taken as-is — at the given rate when there is one.
