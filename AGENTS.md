@@ -202,6 +202,8 @@ Every brief to a sub-agent carries these lines:
 - **Branch from `origin/main`** (fetch first), even when another open PR touches the same file. Do not
   stack on that PR: a stack cut from its old head has to be restacked every time it moves. The integrator
   resolves the overlap once, at landing.
+- **A branch already pushed is caught up with `main` by merging `origin/main`, never by rebasing** (a
+  force-push is refused). **Copy commit hashes in the hand-back from `git rev-parse HEAD`**, never type them.
 - **Run only the tests your change reaches, never the full gates** — the integrator runs those once.
 - **In a `.claude/worktrees` checkout, run the main checkout's tools** (`C:/dev/Toollennium/Toolasha/node_modules/.bin/vitest`,
   `prettier`, `eslint`, `commitlint`): imports resolve from the main checkout's `node_modules`. Never link `node_modules`
