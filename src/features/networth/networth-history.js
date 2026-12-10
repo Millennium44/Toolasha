@@ -26,6 +26,7 @@ import {
     valuedUnderOldRule,
     ruleKey,
 } from './networth-markers.js';
+import { afterTaxSeries } from './networth-after-tax.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const STORE_NAME = 'networthHistory';
@@ -670,6 +671,11 @@ class NetworthHistory {
             snapshot.guildShrines = Math.round(shrineCost);
         }
 
+        // The market tax `total` would owe if sold, for the forecast's after-tax series. Written only when the
+        // calculator reported it (a point without it is rebased, not read as untaxed); an Iron Cow cannot sell,
+        // so it owes none.
+        if (Number.isFinite(data.marketTax)) snapshot.tax = this._isIronCow() ? 0 : Math.round(data.marketTax);
+
         const marker = this._markerFor(snapshot, data);
         if (marker) snapshot.marker = marker;
 
@@ -968,7 +974,28 @@ class NetworthHistory {
      * @returns {Array<Object>} Points, oldest first
      */
     getForecastHistory() {
-        return rebasedWithoutSteps(this.history);
+        return this.getForecastSeries().points;
+    }
+
+    /**
+     * The forecast's series after market tax, with how it was read. See {@link afterTaxSeries}.
+     * @returns {{points: Array<Object>, basis: 'after-tax'|'gross', legacyScaled: boolean}} The series
+     */
+    getForecastSeries() {
+        return afterTaxSeries(this.history, rebasedWithoutSteps(this.history), this._liveTaxShare());
+    }
+
+    /**
+     * The tax share of the reading on screen, for a series with no stamped point yet.
+     * @returns {number|null} 0..1, or null when there is no usable reading
+     * @private
+     */
+    _liveTaxShare() {
+        const data = this.networthFeature?.currentData;
+        if (!data || data.unavailable || !Number.isFinite(data.marketTax)) return null;
+        const total = data.totalNetworth + (data.excluded?.total ?? 0);
+        if (!(total > 0)) return null;
+        return this._isIronCow() ? 0 : Math.min(1, Math.max(0, data.marketTax / total));
     }
 
     /**

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth forecast is after tax
+
+The forecast now projects what you could keep: the 4% market tax comes off tradable items only, never coins or untradable items. Older history is scaled to match so past growth is unchanged, and the section says "after tax" beside its figures.
+
 ### Settings tag the ones that need a refresh
 
 The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
