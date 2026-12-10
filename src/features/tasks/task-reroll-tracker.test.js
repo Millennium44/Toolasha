@@ -729,7 +729,7 @@ describe('retiring a task is a durable move', () => {
                 .map((entry) => entry.taskId)
                 .sort()
         ).toEqual([7, 8]);
-        expect(history().find((entry) => entry.taskId === 7)).toMatchObject({ coinRerollCount: 2, goldSpent: 30000 });
+        expect(history().find((entry) => entry.taskId === 7)).toMatchObject({ coinRerollCount: 2, goldSpent: 20000 });
     });
 
     test('disable between the failed write and a retry loses nothing already saved', async () => {

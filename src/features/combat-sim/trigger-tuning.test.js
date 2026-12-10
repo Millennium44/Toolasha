@@ -929,6 +929,7 @@ describe('runTriggerSearch with deterministic fakes', () => {
         expect(result.bestMeasured).not.toBeNull();
         expect(Number.isFinite(result.bestMeasured.deltaScore)).toBe(true);
         expect(Number.isFinite(result.bestMeasured.se)).toBe(true);
+        expect(result.bestMeasured.seeds).toBeGreaterThanOrEqual(2);
         expect(result.bestMeasured.deltaScore).toBeLessThanOrEqual(0);
         expect(result.bestMeasured.to).not.toBe(result.bestMeasured.from);
     });

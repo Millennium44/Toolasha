@@ -444,6 +444,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateExpectedValue: () => null,
         getCachedValue: () => null,
         calculateSingleContainer: (hrid) => mocks.openableValues?.[hrid] ?? null,
+        resolveContainerValue: (hrid) => mocks.openableValues?.[hrid] ?? null,
         calculateContainerValueAtTaxRate: () => null,
     },
 }));
@@ -1115,6 +1116,44 @@ describe('budget baskets A and B (#545)', () => {
         expect(ui._budgetConfirmSlots().A.status).toBe('idle');
         expect(ui._budgetConfirmRunning()).toBe(false);
         expect(ui._basketMeta().saved.A.together).toBeNull();
+    });
+
+    test('the compare sum of estimates counts the ability order each basket total counts (#1290)', () => {
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        click('exclude', 'Ring');
+        openTab('A');
+        // An order that rides along with the plan holding the Ring (basket A), as its open view adds it
+        vi.spyOn(ui, '_planAbilityOrder').mockImplementation((plan) => ({
+            html: '',
+            gain: plan.picks.some((pick) => pick.candidate.description === 'Ring') ? 7 : 0,
+            appended: true,
+        }));
+        ui._renderUpgradeResults(analysis());
+        const plans = ui._lastBudgetPlans;
+        const format = plans.A.metric.format;
+        expect(compareRow('A').textContent).toContain(format(plans.A.gainTotal + 7));
+        expect(compareRow('B').textContent).toContain(format(plans.B.gainTotal));
+        expect(diffLine()).toContain(`sum of estimates ${format(plans.A.gainTotal + 7 - plans.B.gainTotal)}`);
+    });
+
+    test('a character switch lets the arriving character confirm while the old run is still out (#1290)', async () => {
+        let land;
+        mocks.confirmResult = new Promise((resolve) => (land = resolve));
+        ui._renderUpgradeResults(analysis());
+        confirmOpen();
+        expect(ui._budgetConfirmRunning()).toBe(true);
+        // The character changes while the run is out: the panel is torn down and built for the next one
+        mocks.characterId = 'char2';
+        ui.destroy();
+        ui.buildPanel();
+        await settle();
+        expect(ui._budgetConfirmRunning()).toBe(false);
+        // The old run's finish touches nothing of the arriving character's
+        land(done());
+        await settle();
+        expect(ui._budgetConfirmSlots().A ?? null).toBeNull();
+        expect(ui._budgetConfirmRunning()).toBe(false);
     });
 
     test('both baskets confirm on one price snapshot, and A − B is shown only then', async () => {
@@ -1795,6 +1834,30 @@ describe('budget baskets A and B (#545)', () => {
     });
 });
 
+describe('upkeep priced from the market value (#1293)', () => {
+    test('an estimated running cost marks the upkeep "~" with the item named, and joins the unpriced marks', async () => {
+        const { budgetUpkeepGaps, budgetUpkeepMarked } = await import('./combat-sim-ui.js');
+        const picks = [
+            { costEstimated: ['/items/wisdom_coffee'] },
+            { costEstimated: ['/items/wisdom_coffee', '/items/swiftness_coffee'] },
+            {},
+        ];
+        const gaps = budgetUpkeepGaps(picks);
+        expect(gaps.estimated).toEqual(['/items/wisdom_coffee', '/items/swiftness_coffee']);
+        const marked = budgetUpkeepMarked(15_000_000, gaps);
+        expect(marked.partial).toBe(true);
+        expect(marked.text.startsWith('~')).toBe(true);
+        expect(marked.title).toContain('market value');
+        // An unpriced cost counted as free still makes it a floor, with both reasons in the title
+        const both = budgetUpkeepMarked(15_000_000, { ...gaps, added: ['/items/x'] });
+        expect(both.text.startsWith('≥')).toBe(true);
+        expect(both.title).toContain('counted as free');
+        expect(both.title).toContain('market value');
+        // Nothing estimated or unpriced: the plain figure
+        expect(budgetUpkeepMarked(1000, budgetUpkeepGaps([{}])).partial).toBe(false);
+    });
+});
+
 describe('the budget baskets sync fold', () => {
     test('merges part by part on the later stamp, ties to the incoming side', async () => {
         const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
@@ -1825,5 +1888,33 @@ describe('the budget baskets sync fold', () => {
         expect(mergeBudgetBaskets(local, newer)).toBe(newer);
         expect(mergeBudgetBaskets(newer, local)).toBe(newer);
         expect(mergeBudgetBaskets(local, null)).toBe(local);
+    });
+
+    test('the save stamps basket B id by id, so two devices’ pins and an unpin all survive the fold (#1288)', async () => {
+        const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
+        const save = (rec, ops, now) =>
+            ui.constructor._mergeBasketsRecord(rec, { B: ops.map(([act, id]) => ({ act, id, label: id })) }, now);
+        const base = save(null, [['pin', 'x']], 1);
+        // Device 1 unpins x and pins z; device 2, not yet synced, pins y later
+        const d1 = save(
+            base,
+            [
+                ['unpin', 'x'],
+                ['pin', 'z'],
+            ],
+            10
+        );
+        const d2 = save(base, [['pin', 'y']], 20);
+        for (const out of [mergeBudgetBaskets(d1, d2), mergeBudgetBaskets(d2, d1)]) {
+            expect(out.B.pins.map(([id]) => id).sort()).toEqual(['y', 'z']);
+            expect(out.at.B).toBe(20);
+        }
+        // Names and the rest are untouched by the stamps
+        expect(save(d2, [], 30).bStamps.ids).toEqual(d2.bStamps.ids);
+        // An unpin over a pin stamped by a clock running ahead still wins the fold, either order
+        const ahead = save(null, [['pin', 'x']], 1000);
+        const unpinned = save(ahead, [['unpin', 'x']], 500);
+        expect(mergeBudgetBaskets(unpinned, ahead).B.pins).toEqual([]);
+        expect(mergeBudgetBaskets(ahead, unpinned).B.pins).toEqual([]);
     });
 });

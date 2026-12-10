@@ -274,6 +274,16 @@ const KEY_DEVICE_ID = 'toolasha_sync_deviceId';
 const KEY_WRITE_LAYOUT = 'toolasha_sync_writeLayout';
 
 /**
+ * `{gistId}`: an automatic split write to that gist replaced pushes another device wrote meanwhile, and no write
+ * since has put the gist back in chunks. A replaced push may be an older build's, which cannot read split; the run
+ * that wrote split folds it back in chunks, but a run that stops first (superseded, raced out, a failed rewrite)
+ * left the gist split. While this is set, a device following the gist writes chunks to it. Set before anything
+ * else after such a write lands; cleared only with a landed write in chunks, or a rewrite that found every
+ * replaced push split. Device-local, like all `toolasha_sync_` bookkeeping.
+ */
+const KEY_CHUNKS_OWED = 'toolasha_sync_chunksOwed';
+
+/**
  * How often auto-sync considers pushing.
  *
  * Long, on purpose. A tick after any synced write rebuilds the payload to
@@ -704,10 +714,13 @@ class SyncManager {
         // and is never absorbed into the clean point.
         let localPayload = merged?.localText;
         let builtAtGeneration = null;
+        // A write in chunks owed to the gist (see KEY_CHUNKS_OWED) is a reason to push with nothing local changed:
+        // a switching run superseded by a pull of its own split write leaves this device matching the gist
+        const owesChunks = !merged && silent && (await this._chunksOwedToLinkedGist());
         if (!merged) {
             startSyncDirtyTracker();
             await flushPersistedRecords();
-            if (silent && unchangedSinceClean(scope, await readBookkeeping(KEY_LAST_HASH, null))) {
+            if (silent && !owesChunks && unchangedSinceClean(scope, await readBookkeeping(KEY_LAST_HASH, null))) {
                 return { ok: true, skipped: true, reason: 'unchanged' };
             }
             await storage.flushAll?.();
@@ -721,7 +734,7 @@ class SyncManager {
         let hash = await contentHashSliced(payload);
         let localHash = merged ? await contentHashSliced(localPayload) : hash;
 
-        if (!merged && silent && localHash === (await readBookkeeping(KEY_LAST_HASH, null))) {
+        if (!merged && silent && !owesChunks && localHash === (await readBookkeeping(KEY_LAST_HASH, null))) {
             markSyncClean({ generation: builtAtGeneration, lastHash: localHash, scope });
             return { ok: true, skipped: true, reason: 'unchanged' };
         }
@@ -845,6 +858,11 @@ class SyncManager {
             }
         }
         if (layout.follows && merged?.replacedChunks) layout = { split: false, follows: false };
+        // An earlier switching write that never finished putting a replaced push back in chunks: this one does. Not in
+        // a rewrite round, which knows from the pushes it folded whether any was in chunks (`replacedChunks` above)
+        if (layout.follows && gistId && !merged?.raceRound && (await this._chunksOwed(gistId))) {
+            layout = { split: false, follows: false };
+        }
         // The first guess packed here, before the last ownership checks, as it always was
         const firstPacking = await this._packForWrite(payload, layout.split);
         let chunks = firstPacking.chunks;
@@ -1039,6 +1057,15 @@ class SyncManager {
             ...(written.repairFailed ? { repairFailed: true } : {}),
         });
 
+        // A split write that replaced other devices' pushes owes the gist a write in chunks until a rewrite either
+        // makes it or finds every replaced push split. Noted before any exit below, so a run that stops before its
+        // rewrite (superseded, raced out, a failed rewrite) leaves the next push to make it
+        if (unattended && written.intervening?.length && isSplitManifest(written.manifest) && written.id) {
+            if (!(await rememberLocal({ [KEY_CHUNKS_OWED]: { gistId: written.id } }))) {
+                console.warn('[Sync] Could not note that the gist owes a write in chunks.');
+            }
+        }
+
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'push', opToken);
 
         // The manifest as written says whether it is sealed: a split write builds its own encryption record
@@ -1112,6 +1139,10 @@ class SyncManager {
                 [KEY_UNAPPLIED]: merged?.remoteAdds ? { since: exportedAt } : null,
                 // The first guess of this device's next push to this gist (see KEY_WRITE_LAYOUT)
                 [KEY_WRITE_LAYOUT]: written.id ? { gistId: written.id, split: Boolean(settledSplit) } : null,
+                // Paid: the gist is in chunks again, or a rewrite folded every replaced push and none was in chunks
+                ...(Array.isArray(chunks) || (merged?.raceRound && !merged.replacedChunks)
+                    ? { [KEY_CHUNKS_OWED]: null }
+                    : {}),
             },
         });
         // What went up, for the next upload merge to fold into instead of downloading it again
@@ -1510,6 +1541,42 @@ class SyncManager {
                 }
             }
             throw error;
+        }
+    }
+
+    /**
+     * Whether a write in chunks is owed to the gist this device is linked to, for an automatic push deciding whether
+     * it may skip as unchanged. Only a record read and naming that gist counts: one that cannot be read lets the skip
+     * stand (pushing on every tick for an unreadable record would cost a full write each time), while the layout
+     * step still errs toward chunks on whatever push does run.
+     * @returns {Promise<boolean>}
+     * @private
+     */
+    async _chunksOwedToLinkedGist() {
+        try {
+            const read = await storage.tryGet(KEY_CHUNKS_OWED, STORE);
+            if (!read?.found || !read.value?.gistId) return false;
+            return read.value.gistId === (await storage.get(KEY_GIST_ID, STORE, null));
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Whether a write in chunks is owed to this gist (see KEY_CHUNKS_OWED). A record that cannot be read counts as
+     * owed: chunks lock nobody out, so the wrong guess costs only a repack.
+     * @param {string} gistId
+     * @returns {Promise<boolean>}
+     * @private
+     */
+    async _chunksOwed(gistId) {
+        try {
+            const read = await storage.tryGet(KEY_CHUNKS_OWED, STORE);
+            if (!read) return true;
+            return Boolean(read.found && read.value && read.value.gistId === gistId);
+        } catch (error) {
+            console.warn('[Sync] Could not read whether the gist owes a write in chunks; writing chunks:', error);
+            return true;
         }
     }
 
@@ -4328,6 +4395,7 @@ function forgottenGistEntries() {
         [KEY_LAST_HASH]: null,
         [KEY_CHUNK_COUNT]: 0,
         [KEY_WRITE_LAYOUT]: null,
+        [KEY_CHUNKS_OWED]: null,
         // The counter counts exchanges with the gist we just forgot. Kept,
         // it would make the first push to a NEW gist claim a counter above
         // everything that gist has ever carried, and the devices already

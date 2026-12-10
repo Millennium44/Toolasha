@@ -354,6 +354,35 @@ const PLAN_SAVE_DEBOUNCE_MS = 400;
 const SHRINE_RERENDER_DEBOUNCE_MS = 50;
 
 /**
+ * Where the caret sits in an input. A number input reports none (its selection is not exposed), so the
+ * result is then empty and the caret is left where focus puts it.
+ * @param {HTMLInputElement} input
+ * @returns {{start?: number, end?: number}}
+ */
+function caretOf(input) {
+    try {
+        const { selectionStart: start, selectionEnd: end } = input;
+        return Number.isInteger(start) && Number.isInteger(end) ? { start, end } : {};
+    } catch {
+        return {};
+    }
+}
+
+/**
+ * Put a caret read by {@link caretOf} back; a field that refuses a selection keeps the one focus gave it.
+ * @param {HTMLInputElement} input
+ * @param {{start?: number, end?: number}} caret
+ */
+function restoreCaret(input, caret) {
+    if (!Number.isInteger(caret?.start)) return;
+    try {
+        input.setSelectionRange(caret.start, caret.end);
+    } catch {
+        // number inputs have no selection to set
+    }
+}
+
+/**
  * Walk a token-cost-ascending list of single-level buys, taking each one the
  * remaining balance still covers.
  *
@@ -1905,6 +1934,13 @@ class GuildCreditValue {
     }
 
     _renderShrinePlanner(modalEl) {
+        // A rebuild (shrine levels arriving, the modal redrawing) replaces every input; one the player is typing
+        // in is found again afterward, so its focus, the text typed so far and the caret survive
+        const active = document.activeElement;
+        const typing =
+            active?.dataset?.buffHrid && modalEl.querySelector('.mwi-shrine-planner')?.contains(active)
+                ? { buffHrid: active.dataset.buffHrid, value: active.value, ...caretOf(active) }
+                : null;
         modalEl.querySelectorAll('.mwi-shrine-planner').forEach((el) => el.remove());
 
         const gameData = dataManager.getInitClientData();
@@ -3041,6 +3077,19 @@ class GuildCreditValue {
         const rankingEl = modalEl.querySelector(`.${CSS_CLASS}`);
         const insertAfter = advisorEl || rankingEl;
         insertAfter?.insertAdjacentElement('afterend', wrapper);
+
+        if (typing) {
+            const again = planInputs.find((p) => p.buffHrid === typing.buffHrid)?.inputEl;
+            if (again && wrapper.isConnected) {
+                // Not through restorePlan: a half-typed value is not a plan yet (an emptied box is not a target)
+                if (again.value !== typing.value) {
+                    again.value = typing.value;
+                    recalculate();
+                }
+                again.focus();
+                restoreCaret(again, typing);
+            }
+        }
 
         // Both halves are redrawn together, because both are drawn from the
         // inventory: the still-needed box (owed rows, shopping list, conversion

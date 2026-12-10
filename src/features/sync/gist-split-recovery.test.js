@@ -1276,6 +1276,134 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(Object.keys(head.devices)).toEqual([device.records.get('toolasha_sync_deviceId')]);
         });
 
+        test('a split gist raced by a current build writing split: the rewrite stays split, nothing owed (#1289)', async () => {
+            await settledGist();
+            joinHead();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().layout).toBe(2);
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(textOf('mine')));
+            // Another current device's split push lands between this write's listing and its landing
+            let raced = false;
+            gist.beforePatch = async () => {
+                gist.beforePatch = null;
+                raced = true;
+                const { devices, devicesSince, devicesBasedOn } = headManifest();
+                await splitPush(textOf('other device'), {
+                    syncSeq: 50,
+                    exportedAt: '2026-12-02T11:00:00.000Z',
+                    devices,
+                    devicesSince,
+                    devicesBasedOn,
+                });
+            };
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(raced).toBe(true);
+            expect(headManifest().layout).toBe(2);
+            expect(await headPayload()).toContain('"actionSortMode_other device"');
+            expect(device.records.get('toolasha_sync_chunksOwed') ?? null).toBeNull();
+        });
+
+        test('a switching write that stops before its rewrite in chunks: the next push writes chunks (#1289)', async () => {
+            await settledGist();
+            joinHead();
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(textOf('b')));
+            let splitLanding = false;
+            const original = syncManager._packForWrite;
+            vi.spyOn(syncManager, '_packForWrite').mockImplementation(async function (payload, split) {
+                if (split && !splitLanding) {
+                    splitLanding = true;
+                    gist.beforePatch = async () => {
+                        gist.beforePatch = null;
+                        await olderBuildPush(textOf('older build'), {
+                            syncSeq: 9,
+                            exportedAt: '2026-12-02T11:00:00.000Z',
+                        });
+                    };
+                }
+                return original.call(this, payload, split);
+            });
+            // Another tab takes over the moment the split write has landed: the run stops before its rewrite
+            const owns = syncManager._stillOwns;
+            let stopped = false;
+            vi.spyOn(syncManager, '_stillOwns').mockImplementation(function (token) {
+                if (!stopped && splitLanding && headManifest().layout === 2) {
+                    stopped = true;
+                    return false;
+                }
+                return owns.call(this, token);
+            });
+            await pushQuietly();
+            expect(stopped).toBe(true);
+            // Left split over the older build's push, which cannot read it
+            expect(headManifest().layout).toBe(2);
+            expect(device.records.get('toolasha_sync_chunksOwed')).toEqual({ gistId: GIST });
+
+            // The next automatic push, though the gist is split and every writer it records reads split
+            syncManager._stillOwns.mockRestore();
+            device.localText = textOf('mine again');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            expect(device.records.get('toolasha_sync_chunksOwed')).toBeNull();
+            // Paid: the push after follows the gist as before
+            device.localText = textOf('mine a third time');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+        });
+
+        test('the owed write in chunks is made with nothing local changed since (#1289)', async () => {
+            await settledGist();
+            joinHead();
+            const { wholeKeyHashes, contentHashSliced } = await import('./sync-payload.js');
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(textOf('b')));
+            let splitLanding = false;
+            const original = syncManager._packForWrite;
+            const packs = vi.spyOn(syncManager, '_packForWrite').mockImplementation(async function (payload, split) {
+                if (split && !splitLanding) {
+                    splitLanding = true;
+                    gist.beforePatch = async () => {
+                        gist.beforePatch = null;
+                        await olderBuildPush(textOf('older build'), {
+                            syncSeq: 9,
+                            exportedAt: '2026-12-02T11:00:00.000Z',
+                        });
+                    };
+                }
+                return original.call(this, payload, split);
+            });
+            const owns = syncManager._stillOwns;
+            let stopped = false;
+            vi.spyOn(syncManager, '_stillOwns').mockImplementation(function (token) {
+                if (!stopped && splitLanding && headManifest().layout === 2) {
+                    stopped = true;
+                    return false;
+                }
+                return owns.call(this, token);
+            });
+            await pushQuietly();
+            expect(stopped).toBe(true);
+            expect(headManifest().layout).toBe(2);
+            syncManager._stillOwns.mockRestore();
+            // The pull that took over landed this device's own split write: it now matches what it last synced
+            device.records.set('toolasha_sync_lastHash', await contentHashSliced(device.localText));
+
+            // Nothing local changes, and the next automatic push still writes the chunks it owes
+            packs.mockClear();
+            const pushed = await pushQuietly();
+            expect(pushed).toMatchObject({ ok: true });
+            expect(pushed.skipped).toBeFalsy();
+            expect(packs.mock.calls.length).toBeGreaterThan(0);
+            expect(packs.mock.calls.every(([, split]) => split === false)).toBe(true);
+            expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
+            expect(holdsParts()).toBe(false);
+            expect(device.records.get('toolasha_sync_chunksOwed')).toBeNull();
+            // Paid: with nothing changed, the push after skips again
+            expect(await pushQuietly()).toMatchObject({ ok: true, skipped: true, reason: 'unchanged' });
+        });
+
         /** The layout of every manifest the gist's history holds, newest first (1: chunks, 2: split) */
         const layouts = () =>
             [...gist.history]

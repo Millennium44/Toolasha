@@ -663,8 +663,8 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
     }
     if (ironCow) return { ...base, incomplete: IRON_COW_UNPRICED, perItem: null, secondsPerItem };
     // With "craft upgrade items" on, the calculator prices an upgrade input that is cheaper to craft at its
-    // craft cost (and flags it estimated). This route buys it, so it is re-priced at the live Buy side; one
-    // with no live order stays estimated
+    // craft cost (and flags it estimated, and missing when that craft bill is partial). This route buys it, so
+    // it is re-priced at the live Buy side, which clears both flags; one with no live order keeps them
     const lineTotal = (data.materialCosts || []).reduce((sum, entry) => sum + (Number(entry?.totalCost) || 0), 0);
     const hourly = lineTotal > 0 ? Number(data.materialCostPerHour) / lineTotal : 0;
     let materialCostPerHour = Number(data.materialCostPerHour);
@@ -674,7 +674,13 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
         if (!live) return entry;
         const amount = Number(entry.amount) || 1;
         materialCostPerHour += (live.price - (Number(entry.askPrice) || 0)) * amount * hourly;
-        return { ...entry, estimatedPrice: false, askPrice: live.price, totalCost: live.price * amount };
+        return {
+            ...entry,
+            estimatedPrice: false,
+            missingPrice: false,
+            askPrice: live.price,
+            totalCost: live.price * amount,
+        };
     });
     const unpriced = [...materials, ...(data.teaCosts || [])].filter((entry) => entry?.missingPrice);
     if (unpriced.length > 0) {

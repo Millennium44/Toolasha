@@ -5763,7 +5763,7 @@ describe('Tune triggers', () => {
         expect(text).toContain('Mage');
         expect(text).toContain('Fireball');
         expect(text).toMatch(/current hp ≥ 1\s*→ 300/i);
-        expect(text).toContain('saves 0.75 ± 0.10 attempts');
+        expect(text).toContain('saves 0.75 ± 0.10 (1 SE) attempts');
         expect(text).toContain('3.11 → 2.36');
         expect(text).toContain('+30.0 pp');
         expect(text).toContain('set these values in the game by hand');
@@ -6240,7 +6240,7 @@ describe('Tune triggers', () => {
             expect(text).toContain('New conditions');
             expect(text).toContain("Activate when: My Toughness Is Inactive AND Target Enemy's Frenzy Is Active");
             expect(text).toContain('was: Activate when: My Attack Coffee Is Inactive');
-            expect(text).toContain('saves 0.40 ± 0.10 attempts');
+            expect(text).toContain('saves 0.40 ± 0.10 (1 SE) attempts');
             expect(text).toContain('2.36 → 1.96');
             expect(text).toContain('+15.0 pp');
             expect(status()).toContain('2 changes found');

@@ -337,7 +337,9 @@ describe('ranking against solo', () => {
         const base = row('solo', priced(1000, 100, ['/items/x']), priced(900, 90, ['/items/z'], 10), true);
         const party = row('Bob', priced(1200, 150, ['/items/x', '/items/y']));
         expect(soloDelta(party, base)).toMatchObject({ stage: 'quick', unpriced: ['/items/x', '/items/y'] });
-        expect(csvRow(party, base).note).toBe('profit vs solo counts unpriced items as 0');
+        expect(csvRow(party, base).note).toBe(
+            'profit vs solo counts an unpriced item as 0 and a chest at its priced contents only'
+        );
         // Only the baseline's: still a delta built on a zero
         expect(soloDelta(row('Cy', priced(1100, 120, [])), base).unpriced).toEqual(['/items/x']);
         // Both full: the full passes' items, not the quick ones

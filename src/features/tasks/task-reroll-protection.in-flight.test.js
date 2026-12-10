@@ -19,6 +19,13 @@ const protection = feature.protection;
 let card;
 let button;
 
+/** Put the card on a cowbell ladder: `count` spent, `cap` the shield popup's cowbell threshold. */
+function useCowbells(count, cap) {
+    world.quest = { ...world.quest, cowbellRerollCount: count };
+    world.options = [{ button, kind: 'cowbell', cost: 2 ** count }];
+    protection.cowbellThreshold = cap;
+}
+
 function click() {
     const event = new MouseEvent('click', { bubbles: true, cancelable: true });
     button.dispatchEvent(event);
@@ -48,9 +55,10 @@ afterEach(() => {
 
 describe('rapid second Pay click', () => {
     test('is judged at the next ladder price, not the stale one', () => {
-        // 20K shown; cap 40K. First click passes, the card still says count 1.
+        // Cowbells: 2 shown at count 1; cap 4. First click passes, the card still says count 1.
+        useCowbells(1, 4);
         expect(click()).toBe(false);
-        // Next price is 40K = at cap, while the stale button still reads 20K.
+        // Next price is 4 = at cap, while the stale button still reads 2.
         expect(click()).toBe(true);
     });
 
@@ -70,18 +78,18 @@ describe('rapid second Pay click', () => {
     });
 
     test('one reply of two lets the third click be priced past both paid clicks still out', () => {
-        // Cap 60K: two paid clicks (20K at count 1, then 40K) both pass.
-        protection.coinThreshold = 60000;
+        // Cap 8 cowbells: two paid clicks (2 at count 1, then 4) both pass.
+        useCowbells(1, 8);
         expect(click()).toBe(false);
         expect(click()).toBe(false);
-        // First reply lands: card at count 2 (price 40K), one click still out -> next is count 3 = 60K = cap.
-        world.quest = { ...world.quest, coinRerollCount: 2 };
-        world.options = [{ button, kind: 'coin', cost: 40000 }];
+        // First reply lands: card at count 2 (price 4), one click still out -> next is count 3 = 8 = cap.
+        world.quest = { ...world.quest, cowbellRerollCount: 2 };
+        world.options = [{ button, kind: 'cowbell', cost: 4 }];
         expect(click()).toBe(true);
         expect(protection._inFlight.size).toBe(1);
         // Second reply lands: nothing in flight, the card is judged as shown.
-        world.quest = { ...world.quest, coinRerollCount: 3 };
-        world.options = [{ button, kind: 'coin', cost: 60000 }];
+        world.quest = { ...world.quest, cowbellRerollCount: 3 };
+        world.options = [{ button, kind: 'cowbell', cost: 8 }];
         expect(click()).toBe(true);
         expect(protection._inFlight.size).toBe(0);
     });

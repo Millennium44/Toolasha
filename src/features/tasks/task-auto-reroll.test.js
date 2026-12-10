@@ -66,11 +66,11 @@ const { nextRerollCostInRatingUnits, ratesBelowBoard } = await import('./task-au
 const { taskAutoReroll } = await import('./task-auto-reroll.js');
 
 describe('nextRerollCostInRatingUnits', () => {
-    test('doubles with each coin reroll already spent, up to the cap', () => {
+    test('stays at 10K however many coin rerolls are already spent (measured live)', () => {
         expect(nextRerollCostInRatingUnits(0, 'gold', null)).toBe(10000);
-        expect(nextRerollCostInRatingUnits(3, 'gold', null)).toBe(80000);
-        expect(nextRerollCostInRatingUnits(5, 'gold', null)).toBe(320000);
-        expect(nextRerollCostInRatingUnits(12, 'gold', null)).toBe(320000);
+        expect(nextRerollCostInRatingUnits(3, 'gold', null)).toBe(10000);
+        expect(nextRerollCostInRatingUnits(5, 'gold', null)).toBe(10000);
+        expect(nextRerollCostInRatingUnits(12, 'gold', null)).toBe(10000);
     });
 
     test('restates the cost in tokens when the board is rated in tokens', () => {

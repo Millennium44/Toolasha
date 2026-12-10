@@ -10,6 +10,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The forecast now projects what you could keep: 4% market tax (18% on a cowbell bag) comes off tradable items only, never coins or untradable items, and sell listings are already net of their fee. Older history is scaled to match so past growth is unchanged, and the section says "after tax" beside its figures.
 
+### Best Items picks up an item once its first price arrives
+
+An item the table had left out because nothing priced it now appears as soon as its first market quote comes in, without reopening the table.
+
+### Shrine planner keeps your cursor while you type
+
+When the guild's shrine levels arrived while a target box was being edited, the planner redrew itself and dropped focus and half-typed text. The box you are typing in now keeps focus and its text.
+
+### Trigger tuner prints the 95% range
+
+The ± beside a trigger tuner's gain was one standard error, next to bars that show a 95% range, so it read far narrower than the range. It now prints the same 95% range the verify rows use and says so.
+
+### Settings tag the ones that need a refresh
+
+The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
+
+### Task reroll prices match the game
+
+Coin rerolls cost 10K every time (they do not double), so the "Rerolls spent" badge, the cap shield and the reroll walk no longer overstate coin spend. Only cowbells double, 1 up to 32. The free reroll is now recognized by its shape (no number, no icon), so it works in other languages.
+
+### Combat Sim chests no longer count guessed contents
+
+A chest with no price of its own is valued by what it holds, and some of that was priced from the game's estimate. Such a chest is now valued on its real-priced contents only, and the profit is marked as a floor.
+
 ### Combat Sim upgrades compared across two or three zones
 
 Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
@@ -17,6 +41,23 @@ Tick Compare zones on the Upgrade tab and give each zone your share of play time
 ### Combat Sim no longer counts a guessed price as a drop's value
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
+
+### Sync no longer leaves an older Toolasha locked out of a split gist
+
+A push that switched the gist to the split layout over an older device's push, then stopped before putting it back in chunks, now has the next automatic push finish the job, even when nothing on the device has changed since.
+
+### Alchemy best items and budget baskets: small fixes
+
+- Alchemy best items re-ranks when the price of a catalyst or tea it weighed and rejected moves, and no longer reopens a stale breakdown after closing or switching type.
+- The budget Compare's sum of estimates now counts the ability order each basket's total counts, and switching characters no longer blocks Confirm until the old run ends.
+
+### Combat Sim marks running costs priced from the market value
+
+A coffee or other consumable with no order book is priced from the game's market value, and the Combat Sim now marks the figures that rest on it with "~": the upgrade profit gain, the budget upkeep and the Results consumable cost, each naming the item in its tooltip.
+
+### Budget basket B keeps every device's pins
+
+Synced across devices, basket B now merges pin by pin: a pin made on one device is no longer lost to a later edit on another, and a pin removed on one device no longer comes back from a device that still had it.
 
 ### Item Finder: every way to get an item
 

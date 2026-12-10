@@ -38,9 +38,9 @@
  *
  * ## What the next reroll costs
  *
- * The game doubles a task's reroll price each time it is used, per currency and
- * per task: 10K → 20K → 40K → 80K → 160K → 320K coins, and 1 → 2 → 4 → 8 → 16 →
- * 32 cowbells, each capped at the last step. That formula is what prices a card
+ * The game's cowbell reroll price doubles each time it is used, per task:
+ * 1 → 2 → 4 → 8 → 16 → 32, capped at the last step. The coin price stays at 10K
+ * on every reroll (measured live 2026-12-10). That formula is what prices a card
  * whose chooser is shut. When the chooser is open its own Pay buttons are the
  * source of truth instead — they are what the click will actually spend, and a
  * build that changes the progression changes them first.
@@ -148,9 +148,8 @@ const SERVER_SETTLE_MS = 2500;
 /** One frame: an early re-plan waits this long so a burst of board mutations makes one re-plan */
 const FRAME_MS = 16;
 
-/** The game's reroll price ladder: the first coin reroll, doubling, and its ceiling */
-const COIN_REROLL_BASE = 10000;
-const COIN_REROLL_CAP = 320000;
+/** The coin reroll price, flat at 10K (measured live) */
+const COIN_REROLL_COST = 10000;
 /** The same ladder in cowbells, which starts at one */
 const COWBELL_REROLL_CAP = 32;
 
@@ -198,7 +197,7 @@ function cowbellLabel(cowbells) {
 /**
  * What the task's next reroll costs in each currency, by the game's own ladder.
  *
- * Each currency doubles independently and caps: paying coins five times does
+ * Cowbells double and cap; coins stay flat. Paying coins five times does
  * not make the first cowbell reroll any dearer.
  *
  * @param {Object|null} quest - The card's characterQuest
@@ -206,10 +205,9 @@ function cowbellLabel(cowbells) {
  */
 export function nextRerollCosts(quest) {
     if (!quest) return null;
-    const coinCount = Number(quest.coinRerollCount) || 0;
     const cowbellCount = Number(quest.cowbellRerollCount) || 0;
     return {
-        coin: Math.min(COIN_REROLL_BASE * Math.pow(2, coinCount), COIN_REROLL_CAP),
+        coin: COIN_REROLL_COST,
         cowbell: Math.min(Math.pow(2, cowbellCount), COWBELL_REROLL_CAP),
     };
 }

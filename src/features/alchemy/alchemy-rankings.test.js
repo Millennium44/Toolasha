@@ -392,6 +392,21 @@ describe('rankAlchemyType with shop prices', () => {
     });
 });
 
+describe('rankAlchemyType unpricedInto', () => {
+    test('names an eligible item left out for want of any price, and nothing else', () => {
+        mocks.itemPrices['/items/cheese'] = null;
+        const unpriced = new Set();
+        expect(rankAlchemyType('coinify', { unpricedInto: unpriced })).toEqual([]);
+        expect([...unpriced]).toEqual(['/items/cheese']);
+    });
+
+    test('an item that is ranked is not named', () => {
+        const unpriced = new Set();
+        expect(rankAlchemyType('coinify', { unpricedInto: unpriced })).toHaveLength(1);
+        expect(unpriced.size).toBe(0);
+    });
+});
+
 describe('rankAlchemyType', () => {
     test('coinify pays the vendor formula less the item, at the calculator’s own number', () => {
         const [row] = rankAlchemyType('coinify');

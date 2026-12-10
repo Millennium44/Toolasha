@@ -7,7 +7,7 @@ import config from '../../core/config.js';
 import marketAPI from '../../api/marketplace.js';
 import dataManager from '../../core/data-manager.js';
 import { runInBackground } from '../../utils/background-work.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, isPriceEstimated } from '../../utils/market-data.js';
 import { isTestServer } from '../../utils/game-server.js';
 import {
     missingMaterialsButton,
@@ -93,7 +93,7 @@ import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
-import { COMBAT_SIM_KEYS, StoredValueMemo, pulledNames } from './sim-sync-keys.js';
+import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
@@ -470,12 +470,35 @@ export function budgetUpkeepSum(plan, baseline) {
 export function budgetUpkeepGaps(items) {
     const added = new Set();
     const removed = new Set();
+    const estimated = new Set();
     for (const item of items || []) {
         const dropped = new Set(item?.costUnpricedBaseline || []);
         for (const name of dropped) removed.add(name);
         for (const name of item?.costUnpriced || []) if (!dropped.has(name)) added.add(name);
+        for (const name of item?.costEstimated || []) estimated.add(name);
     }
-    return { added: [...added], removed: [...removed] };
+    return { added: [...added], removed: [...removed], estimated: [...estimated] };
+}
+
+/**
+ * Item names for a list of item hrids, for a note or a tooltip
+ * @param {string[]} hrids
+ * @returns {string} "Coffee A, Coffee B"
+ */
+function costItemNames(hrids) {
+    return (hrids || []).map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid)).join(', ');
+}
+
+/**
+ * The tooltip for a figure resting on a running cost priced from the game's market value (an empty order book)
+ * @param {string[]} hrids - `costEstimated`
+ * @returns {string}
+ */
+function estimatedCostTitle(hrids) {
+    return (
+        `Estimated: ${costItemNames(hrids)} priced from the game's market value (no order book), ` +
+        'not a market quote.'
+    );
 }
 
 /**
@@ -488,14 +511,20 @@ export function budgetUpkeepGaps(items) {
 export function budgetUpkeepMarked(value, gaps) {
     const added = gaps?.added || [];
     const removed = gaps?.removed || [];
-    if (!added.length && !removed.length) return { text: budgetUpkeepText(value), partial: false, title: '' };
+    const estimated = gaps?.estimated || [];
+    if (!added.length && !removed.length && !estimated.length) {
+        return { text: budgetUpkeepText(value), partial: false, title: '' };
+    }
     const title = [
         added.length ? `No price for ${added.join(', ')}: counted as free, so the real upkeep is higher.` : '',
         removed.length ? `No price for ${removed.join(', ')} given up: its saving is not counted.` : '',
+        estimated.length ? estimatedCostTitle(estimated) : '',
     ]
         .filter(Boolean)
         .join(' ');
-    return { text: `${removed.length ? '~' : '≥ '}${budgetUpkeepText(value)}`, partial: true, title };
+    // An estimate alone is a figure, marked "~"; a cost counted as free still makes it a floor
+    const mark = removed.length || !added.length ? '~' : '≥ ';
+    return { text: `${mark}${budgetUpkeepText(value)}`, partial: true, title };
 }
 
 /** "+85K/hr" or "−12K/hr" */
@@ -723,7 +752,8 @@ const TRIGGER_CHOICE_IDS = {
 const BUDGET_CONSTRAINTS_KEY = 'combatSimBudgetConstraints';
 /**
  * Storage key for the second budget basket and what both baskets remember, per character:
- * `{v: 1, active: 'A'|'B', names: {A, B}, B: {pins, excludes}, saved: {A: snapshot|null, B: snapshot|null}}`.
+ * `{v: 1, active: 'A'|'B', names: {A, B}, B: {pins, excludes}, bStamps, saved: {A: snapshot|null, B: snapshot|null},
+ * at}`. `bStamps` stamps each id of basket B, removals included, so devices merge it id by id (`sim-sync-keys.js`).
  * Basket A's pins, and the shared amount and axis, stay in `BUDGET_CONSTRAINTS_KEY` in the shape they always had,
  * so a build from before baskets reads and writes basket A exactly as it did and never sees this key.
  */
@@ -2049,7 +2079,7 @@ export function analyzedSaleTaxRate(playerDTOs, playerHrid, trueSelfHrid) {
 export function unpricedFloorMark(itemHrids) {
     if (!itemHrids?.length) return '';
     const names = itemHrids.map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid).split('/').pop());
-    const title = `A floor: no price for ${names.join(', ')}, which this counts as 0.`;
+    const title = `A floor: no real price for ${names.join(', ')}. An item with none counts as 0; a chest counts only its priced contents.`;
     return `<span data-unpriced-floor title="${escapeAttribute(title)}" style="color:#ff9800;">≥&nbsp;</span>`;
 }
 
@@ -10064,12 +10094,14 @@ class CombatSimUI {
             const dropData = [...dropMap.entries()]
                 .filter(([, total]) => total > 0)
                 .map(([itemHrid, total]) => {
-                    const { priced, unitValue } = dropUnitValue(itemHrid, saleTaxRate);
-                    return { itemHrid, total, unitValue, priced, totalGold: total * unitValue };
+                    const { priced, unitValue, floor } = dropUnitValue(itemHrid, saleTaxRate);
+                    return { itemHrid, total, unitValue, priced, floor, totalGold: total * unitValue };
                 })
                 .sort((a, b) => b.totalGold - a.totalGold); // Sort by gold value descending
 
-            dropUnpriced = dropData.filter((drop) => !(drop.unitValue > 0 || drop.priced)).map((drop) => drop.itemHrid);
+            dropUnpriced = dropData
+                .filter((drop) => drop.floor || !(drop.unitValue > 0 || drop.priced))
+                .map((drop) => drop.itemHrid);
             const floorMark = unpricedFloorMark(dropUnpriced);
             if (dropData.length > 0) {
                 const dropRowStyle = 'display:flex; align-items:center; padding:2px 0; font-size:12px; gap:6px;';
@@ -10195,12 +10227,18 @@ class CombatSimUI {
                 const costDayStr = cons.unitCost > 0 ? formatKMB(Math.round(costPerHr * 24)) : '—';
                 const costTotalStr = cons.unitCost > 0 ? formatKMB(Math.round(cons.totalCost)) : '—';
                 const cColor = cons.unitCost > 0 ? costColor : '#444';
+                // Priced from the game's market value, the book being empty: counted, marked as an estimate
+                const estimated =
+                    cons.unitCost > 0 && isPriceEstimated(cons.itemHrid, { context: 'profit', side: 'buy' });
+                const estMark = estimated
+                    ? `<span data-cost-estimated style="color:#e8a87c;" title="${escapeAttribute(estimatedCostTitle([cons.itemHrid]))}">~</span>`
+                    : '';
 
                 html += `<div class="mwi-csim-loot-row" style="${costRowStyle}">`;
                 html += `<span style="${labelStyle} flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(cons.itemHrid, name)}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(perHr)}>${perHrStr}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(perHr * 24)}>${perDayStr}</span>`;
-                html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(costPerHr) : ''}>${costHrStr}</span>`;
+                html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(costPerHr) : ''}>${estMark}${costHrStr}</span>`;
                 html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(costPerHr * 24) : ''}>${costDayStr}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(cons.total)}>${totalStr}</span>`;
                 html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(cons.totalCost) : ''}>${costTotalStr}</span>`;
@@ -11481,9 +11519,9 @@ class CombatSimUI {
             const dropMap = calculateExpectedDrops(simResult, gameData, activeTab);
             for (const [itemHrid, total] of dropMap.entries()) {
                 if (total <= 0) continue;
-                const { priced, unitValue } = dropUnitValue(itemHrid, saleTaxRate);
+                const { priced, unitValue, floor } = dropUnitValue(itemHrid, saleTaxRate);
                 revenuePerHr += (total / hours) * unitValue;
-                if (!(unitValue > 0 || priced)) unpricedDrops.push(itemHrid);
+                if (floor || !(unitValue > 0 || priced)) unpricedDrops.push(itemHrid);
             }
         }
 
@@ -12404,6 +12442,9 @@ class CombatSimUI {
         // `_budgetPlanKey`); a departing character's basket has nothing to say
         // about the arriving one's
         this._budgetConfirms = { A: null, B: null };
+        // The departing character's run, still out, no longer holds the arriving character's Confirm: its finish
+        // checks its own token and character before touching anything
+        this._budgetConfirmInFlight = null;
         // In memory only: the departing character's stored pins and baskets stay under its own keys, and the
         // arriving character's are read when its panel is built
         this._clearBudgetConstraints();
@@ -16910,7 +16951,16 @@ class CombatSimUI {
         // The error bar on each percentage, and a note when the delta has not
         // cleared it. Without this a 0.2% "gain" off ninety encounters reads
         // exactly like a 15% one off nine thousand
-        const errorBar = (key) => {
+        // A profit change resting on a running cost priced from the game's market value (no order book): counted,
+        // and marked as an estimate
+        const estimatedMark = (key) =>
+            key === 'profit' && r.costEstimated?.length && !r.costUnpriced?.length
+                ? `<span data-cost-estimated style="color:#e8a87c;" title="${escapeAttribute(
+                      estimatedCostTitle(r.costEstimated)
+                  )}"> ~estimate</span>`
+                : '';
+        const errorBar = (key) => noiseBar(key) + estimatedMark(key);
+        const noiseBar = (key) => {
             // An unpriced running cost makes the profit delta a ceiling: the reason is the thing to say, not
             // "within noise" (the figure is a bound, not a measurement being judged against sampling error)
             if (key === 'profit' && r.costUnpriced?.length) {
@@ -17092,6 +17142,14 @@ class CombatSimUI {
 
         if (detail?.unpriced?.length) {
             parts.push(`<span style="color:#ff9800;">No price found for ${detail.unpriced.join(', ')}.</span>`);
+        }
+
+        // Running costs priced from the game's market value (no order book): the gain is a figure, but an estimate
+        if (r.costEstimated?.length && !r.costUnpriced?.length) {
+            parts.push(
+                `<span data-cost-estimated style="color:#e8a87c;">The profit gain rests on estimated prices for ` +
+                    `${escapeAttribute(costItemNames(r.costEstimated))} (the game's market value; no order book).</span>`
+            );
         }
 
         // Running costs nothing priced are counted as free in the profit: the gain is a ceiling until priced
@@ -17643,7 +17701,10 @@ class CombatSimUI {
                 render: (r) => {
                     const body = deltaWithArithmetic(baseline.profitPerHour ?? 0, r.metrics.profitPerHour);
                     // An unpriced running cost was counted as free: the figure is a ceiling, not a gain
-                    if (!r.costUnpriced?.length) return body;
+                    if (!r.costUnpriced?.length) {
+                        if (!r.costEstimated?.length) return body;
+                        return `<span data-cost-estimated title="${escapeAttribute(estimatedCostTitle(r.costEstimated))}">~ ${body}</span>`;
+                    }
                     if (r.costUnpricedBaseline?.length)
                         return `<span data-cost-unpriced title="${escapeAttribute(`The replaced drink has no price in the baseline: ${r.costUnpricedBaseline.join(', ')}. The profit comparison is incomplete.`)}" style="color:#ff9800;">Unknown</span>`;
                     const title = `Ceiling: nothing prices ${r.costUnpriced.join(', ')}, which this run counted as free.`;
@@ -18329,7 +18390,7 @@ class CombatSimUI {
                 )}"> upkeep ${marked.text}</span>`;
             };
             const tabsHtml = this._renderBudgetTabs(plans, baseline);
-            const compareHtml = this._renderBudgetCompare(plans, baseline, budget);
+            const compareHtml = this._renderBudgetCompare(plans, baseline, budget, orderRows);
             // A plan from a stopped run is missing whatever the run never reached, pinned or not
             const partialNote = stopped
                 ? `<div data-budget-partial style="margin-top:4px; color:#e8a87c; font-size:10px;">
@@ -18770,8 +18831,12 @@ class CombatSimUI {
                 pins: budgetPairsMap(rec.B?.pins),
                 excludes: budgetPairsMap(rec.B?.excludes),
             };
-            const b = replayBudgetOps(stored, parts.B);
-            next.B = { pins: [...b.pins], excludes: [...b.excludes] };
+            for (const id of stored.pins.keys()) stored.excludes.delete(id);
+            // Each id this tab's operations moved is stamped, so a sync fold keeps it against another device's B
+            // id by id (see `foldBasketB`)
+            const b = stampBasketB(rec, replayBudgetOps(stored, parts.B), now);
+            next.B = b.B;
+            next[BASKET_B_STAMPS] = b.stamps;
         }
         for (const slot of BUDGET_SLOTS) {
             if (`name${slot}` in parts) next.names[slot] = parts[`name${slot}`] || '';
@@ -18779,6 +18844,8 @@ class CombatSimUI {
         }
         if ('active' in parts) next.active = parts.active === 'B' ? 'B' : 'A';
         for (const part of Object.keys(parts)) next.at[part] = now;
+        // At or above every id's stamp (one from a device whose clock runs ahead), as `bStamps` was written with
+        if (parts.B) next.at.B = next[BASKET_B_STAMPS].at;
         return next;
     }
 
@@ -19448,11 +19515,20 @@ class CombatSimUI {
      * @param {{A: Object, B: Object}} plans - Each basket's plan this render
      * @param {Object} baseline - The analysis baseline
      * @param {number} budget - The shared amount
+     * @param {Array<Object>} [orderRows] - Result rows of type 'ability_order': each basket's estimate counts the
+     *   order its open view adds to its total
      * @returns {string} HTML
      * @private
      */
-    _renderBudgetCompare(plans, baseline, budget) {
+    _renderBudgetCompare(plans, baseline, budget, orderRows = []) {
         const metric = plans.A.metric;
+        // A basket's estimate, as its open view totals it: the picks' gains and the ability order that rides along
+        const estimates = {};
+        for (const slot of BUDGET_SLOTS) {
+            const plan = plans[slot];
+            const order = plan.blocked ? 0 : this._planAbilityOrder(plan, orderRows, baseline).gain;
+            estimates[slot] = (plan.gainTotal || 0) + (Number.isFinite(order) ? order : 0);
+        }
         const money = (value) => formatKMB(Math.round(value));
         const dim = GAME_COLORS.textDim;
         const active = this._activeBasket();
@@ -19554,8 +19630,8 @@ class CombatSimUI {
             return `<tr data-budget-compare-row="${slot}">${label}${td(money(plan.totalCost) + partial)}${td(
                 `${leftMark}${money(budget - plan.totalCost)}${partial}`
             )}${upkeepCell}${td(
-                plan.picks.length
-                    ? `<span style="color:${budgetGainColor(plan.gainTotal)};">${metric.format(plan.gainTotal)}</span>`
+                plan.picks.length || estimates[slot]
+                    ? `<span style="color:${budgetGainColor(estimates[slot])};">${metric.format(estimates[slot])}</span>`
                     : `<span style="color:${dim};">nothing to buy</span>`
             )}${td(togetherCell(slot, plan))}</tr>`;
         }).join('');
@@ -19568,7 +19644,7 @@ class CombatSimUI {
             if (metric.key === 'score') {
                 return `not compared on Score: a basket has no confirmed score, so no difference is shown on it.`;
             }
-            const summed = plans.A.gainTotal - plans.B.gainTotal;
+            const summed = estimates.A - estimates.B;
             // Labelled as estimates: the picks' own gains added up, which synergy can make differ from a run
             const summedText = `sum of estimates ${escapeAttribute(metric.format(summed))}`;
             const a = confirms.A?.status === 'done' ? confirms.A : null;

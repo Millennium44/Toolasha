@@ -117,7 +117,19 @@ export function describeLabTriggerEstimate(estimate) {
 
 const pct = (rate) => (rate === null || rate === undefined ? '—' : `${(rate * 100).toFixed(1)}%`);
 const attempts = (v) => (Number.isFinite(v) ? v.toFixed(2) : '?');
-const se = (v) => (Number.isFinite(v) ? v.toFixed(2) : '?');
+/**
+ * The ± a figure prints: the 95% range (t value for its own seed count times the standard error, the same
+ * `verdictBound` the verify rows use). A record from an older build carries no seed count and prints its bare
+ * standard error, labeled as one.
+ * @param {number} v - Standard error
+ * @param {number} [seeds] - Seeds the figure was measured on
+ * @returns {string} e.g. `0.46 (95%)`
+ */
+const se = (v, seeds) => {
+    if (!(seeds >= 2)) return Number.isFinite(v) ? `${v.toFixed(2)} (1 SE)` : '?';
+    const bound = verdictBound(v, seeds);
+    return Number.isFinite(bound) ? `${bound.toFixed(2)} (95%)` : '?';
+};
 /** A saving in attempts with its sign: "+0.03", "−0.05" */
 const signed = (v) => (Number.isFinite(v) ? `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}` : '?');
 
@@ -134,7 +146,7 @@ function bestFoundHtml(best, describe, attr, currentPrefix = '') {
     if (!best || !Number.isFinite(best.deltaScore)) return '';
     const text =
         best.deltaScore > 0
-            ? `Best found: ${esc(describe(best))}, saves ${esc(signed(best.deltaScore))} ± ${esc(se(best.se))} attempts ` +
+            ? `Best found: ${esc(describe(best))}, saves ${esc(signed(best.deltaScore))} ± ${esc(se(best.se, best.seeds))} attempts ` +
               '(within noise, not a recommendation).'
             : `${currentPrefix}Current setting measured best.`;
     return `<div style="color:#888; font-size:11px; margin:2px 0 0 8px;" ${attr}="${esc(best.key)}">${text}</div>`;
@@ -237,7 +249,7 @@ export function conditionResultsHtml(conditions, gameData) {
             `<span style="color:#e0e0e0;">${esc(c.itemName)}</span> <span style="color:#888;">(${slotWord(c)})</span><br>` +
             `<span style="color:${ACCENT}; font-weight:700;">${esc(describeTriggerRows(c.toRows, gameData))}</span><br>` +
             `<span style="color:#888;">was: ${esc(describeTriggerRows(c.fromRows, gameData))}</span><br>` +
-            `<span style="color:#4caf50;">saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se))} attempts</span></div>`;
+            `<span style="color:#4caf50;">saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se, c.seeds))} attempts</span></div>`;
     }
     if (conditions.combined) {
         const c = conditions.combined;
@@ -246,7 +258,7 @@ export function conditionResultsHtml(conditions, gameData) {
             `<div style="font-size:12px; margin-top:6px;"><b>All new conditions together</b> (fresh seeds, ${esc(c.seeds)} runs): ` +
             `<span style="color:${good ? '#4caf50' : '#ff9800'};">expected attempts ` +
             `${esc(attempts(c.attemptsBefore))} → ${esc(attempts(c.attemptsAfter))}, ` +
-            `saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se))}</span></div>`;
+            `saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se, c.seeds))}</span></div>`;
         body += fightsTableHtml(conditions.fights || [], 'New');
     }
     if (conditions.capped) {
@@ -408,7 +420,7 @@ function groupHtml(group, gameData, index = 0, verify = null) {
             `<div style="font-size:12px; margin:3px 0 3px 8px;" data-lab-trigger-change="${esc(c.key)}">` +
             `<span style="color:#e0e0e0;">${esc(c.itemName)}</span> <span style="color:#888;">(${slotWord(c)})</span> — ` +
             `${esc(before)} <span style="color:${ACCENT}; font-weight:700;">→ ${esc(c.to)}${c.conditionHrid === LOWEST_HP_PCT ? '%' : ''}</span><br>` +
-            `<span style="color:#4caf50;">saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se))} attempts</span></div>`;
+            `<span style="color:#4caf50;">saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se, c.seeds))} attempts</span></div>`;
     }
 
     if (result.combined) {
@@ -420,7 +432,7 @@ function groupHtml(group, gameData, index = 0, verify = null) {
             `expected attempts for these fights, averaged. A fight a seed never won counts as half a win.">` +
             `expected attempts (mean of ${esc(c.seeds)} seeds) ` +
             `${esc(attempts(group.baselineAttempts))} → ${esc(attempts(group.tunedAttempts))}, ` +
-            `saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se))}</span></div>`;
+            `saves ${esc(attempts(c.deltaScore))} ± ${esc(se(c.se, c.seeds))}</span></div>`;
     } else if (changes.length > 0) {
         body +=
             '<div style="font-size:11px; color:#ff9800; margin-top:6px;">Stopped before the all-together check ' +

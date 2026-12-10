@@ -53,12 +53,15 @@ const HISTORY_KEY = 'taskRerollHistory';
 export const HISTORY_CAP = 2000;
 const STORE_NAME = 'rerollSpending';
 
+/** What every coin reroll costs, measured live: it does not double */
+const COIN_REROLL_COST = 10000;
+
 /** How long a task the server has just named is held back from retirement. */
 const RECENT_TASK_GRACE_MS = 5 * 60 * 1000;
 
 /**
  * Cumulative gold spent from a coin reroll count.
- * Formula: 10K, 20K, 40K, 80K, 160K, 320K (doubles, caps at 320K)
+ * Measured live 2026-12-10: the coin price stays at 10K on every reroll (only cowbells double).
  *
  * A module-level function rather than only a method, so anything that needs
  * to price a reroll count — the badge that sums it across the board, a test —
@@ -68,18 +71,7 @@ const RECENT_TASK_GRACE_MS = 5 * 60 * 1000;
  * @returns {number} Total gold spent
  */
 export function calculateGoldSpent(rerollCount) {
-    if (rerollCount === 0) return 0;
-
-    let total = 0;
-    let cost = 10000; // Start at 10K
-
-    for (let i = 0; i < rerollCount; i++) {
-        total += cost;
-        // Double the cost, but cap at 320K
-        cost = Math.min(cost * 2, 320000);
-    }
-
-    return total;
+    return COIN_REROLL_COST * (Number(rerollCount) || 0);
 }
 
 /**
