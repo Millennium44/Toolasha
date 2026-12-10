@@ -642,6 +642,15 @@ push_all() {
 # once the lock is held: set earlier, a run that waited and gave up would revert the holder's tree.
 # shellcheck source=scripts/gates-lib.sh
 . "$SCRIPT_DIR/gates-lib.sh"
+# A PR already merged, or held or queued by another landing run, is refused before waiting for the lock: queued behind
+# the first run it would only fail later, or land a second time.
+for n in "${PRS[@]}"; do
+    pr_state="$(gh pr view "$n" --json state --jq .state)" || die "could not read the state of PR #$n"
+    [ "$pr_state" != "MERGED" ] || die "PR #$n is already merged; nothing to land"
+    if claim="$(integ_pr_claimed "$n")"; then
+        die "PR #$n is already being landed by another run: $claim"
+    fi
+done
 integ_lock_acquire "land-stack ${PRS[*]}" || die "the integration worktree stayed busy; run again once it is free"
 trap 'leave_integ_clean; integ_lock_release' EXIT
 setup_worktree

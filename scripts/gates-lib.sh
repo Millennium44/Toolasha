@@ -98,7 +98,34 @@ integ_lock_release() {
     return 0
 }
 
-# gates_run_watched <log-file> <command> [args...]
+# integ_pr_claimed <pr>
+# True (and prints who) when a live land-stack run holds the integ lock or waits in its queue with this PR number in
+# its job name ("land-stack 12 13"), so a second landing of the same PR is refused rather than queued behind the first
+# (2026-12-09). A holder or ticket whose process is gone does not count. Call it before integ_lock_acquire.
+integ_pr_claimed() {
+    local pr="$1" common f who pid
+    common="$(cd "$(git rev-parse --git-common-dir)" && pwd)" || return 1
+    for f in "$common/integ-lock/holder" "$common/integ-queue"/*; do
+        [ -f "$f" ] || continue
+        if [ "${f##*/}" = holder ]; then
+            pid="$(cut -d' ' -f1 "$f")"
+            who="$(cut -d' ' -f3- "$f")"
+        else
+            pid="${f##*-}"
+            who="$(cat "$f")"
+        fi
+        kill -0 "$pid" 2>/dev/null || continue
+        case " $who " in
+            " land-stack $pr "* | " land-stack "*" $pr "*)
+                echo "$who (pid $pid)"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+# gates_run_watched<log-file> <command> [args...]
 # Runs the command with stdout and stderr in the log and kills its process tree when the log has not grown for
 # GATES_SILENCE_SECONDS (default 600), so a hung Vitest cannot hold the shared integ lock for an hour (2026-12-09, 45
 # minutes until killed by hand). Prints "vitest silent for N min, killed" and returns 124; otherwise the command's own

@@ -227,3 +227,44 @@ describe('gates_run_watched', () => {
         expect(r.stdout).toContain('c=0');
     });
 });
+
+describe('integ_pr_claimed', () => {
+    /** A scratch repo with a live background process standing in for another land-stack run. */
+    function claimed(setup, pr) {
+        const dir = mkdtempSync(join(tmpdir(), 'integ-claim-')).replace(/\\/g, '/');
+        try {
+            sh('git init -q', dir);
+            const r = sh(
+                `. "${LIB}"; G="$(git rev-parse --git-dir)"; mkdir -p "$G/integ-queue"; sleep 5 & LIVE=$!; ` +
+                    `${setup}; integ_pr_claimed ${pr}; echo "rc=$?"; kill $LIVE 2>/dev/null`,
+                dir
+            );
+            return r.stdout;
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }
+    const HOLDER = 'mkdir "$G/integ-lock"; echo "$LIVE 1 land-stack 12 13" >"$G/integ-lock/holder"';
+
+    it('names the live run holding the lock when the PR is in its list', () => {
+        const out = claimed(HOLDER, 13);
+        expect(out).toContain('land-stack 12 13');
+        expect(out).toContain('rc=0');
+    });
+
+    it('does not mistake 1 or 3 for 12 or 13, nor claim a PR the run does not hold', () => {
+        expect(claimed(HOLDER, 1)).toContain('rc=1');
+        expect(claimed(HOLDER, 3)).toContain('rc=1');
+        expect(claimed(HOLDER, 14)).toContain('rc=1');
+    });
+
+    it('finds a PR in a queued ticket, and ignores a gate-branch job or a dead process', () => {
+        const queued = 'echo "land-stack 40" >"$G/integ-queue/1-$LIVE"';
+        expect(claimed(queued, 40)).toContain('rc=0');
+        expect(claimed('echo "gate-branch 40" >"$G/integ-queue/1-$LIVE"', 40)).toContain('rc=1');
+        expect(claimed('echo "land-stack 40" >"$G/integ-queue/1-999999"', 40)).toContain('rc=1');
+        expect(claimed('mkdir "$G/integ-lock"; echo "999999 1 land-stack 40" >"$G/integ-lock/holder"', 40)).toContain(
+            'rc=1'
+        );
+    });
+});
