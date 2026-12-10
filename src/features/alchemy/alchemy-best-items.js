@@ -240,6 +240,8 @@ class AlchemyBestItems {
         this.cachedRankings = {}; // { coinify: [...], decompose: [...], transmute: [...] }
         // Per type, the eligible items the last ranking left out for want of a price
         this.unpricedEligible = {};
+        // The item hrids each type's last ranking read a price of: `{hrids: Set, wide: boolean}` or null
+        this.rankingReads = {};
         this.sortMode = 'profit'; // a SORT_MODES id
         // Whole-chain figures by item hrid for the current rankings (null = unpriced)
         this.chainValues = new Map();
@@ -391,6 +393,10 @@ class AlchemyBestItems {
                 if (shop?.sourceItemHrid) priced.add(shop.sourceItemHrid);
             }
         }
+        // What the ranking itself read, beyond the rows' lists: a catalyst or tea it priced and rejected
+        const reads = this.rankingReads?.[this.currentType];
+        if (reads?.wide) return true;
+        for (const hrid of reads?.hrids || []) priced.add(hrid);
         for (const key of change.keys) {
             const hrid = String(key).split(':')[0];
             if (priced.has(hrid)) return true;
@@ -906,7 +912,18 @@ class AlchemyBestItems {
         }
         // Tea, gear and prices may have moved since the chains were last worked out
         this.clearChainCaches();
-        const raw = this.calculateRankings(alchemyType);
+        // Every price the ranking reads, rejected catalyst and tea candidates included, so a market change to any
+        // of them re-ranks (see marketChangeReachesRankings)
+        const recorder = typeof marketAPI.recordPriceReads === 'function' ? marketAPI.recordPriceReads() : null;
+        let raw;
+        try {
+            raw = this.calculateRankings(alchemyType);
+        } finally {
+            recorder?.stop();
+        }
+        this.rankingReads[alchemyType] = recorder
+            ? { hrids: new Set([...recorder.keys].map((key) => String(key).split(':')[0])), wide: recorder.wide }
+            : null;
         const pending = raw.map((entry) => ({ ...entry, capPending: true }));
         this.cachedRankings[alchemyType] = pending;
         this.renderTable();
@@ -1330,6 +1347,8 @@ class AlchemyBestItems {
             this.repriceTimer = null;
         }
         this.endCheckProgress(null);
+        // The next opening starts with every row closed, not the one open when this closed
+        this.openBreakdownKey = null;
         this.lookupPanel?.dispose();
         // Stop hearing keep-list changes while nothing shows them; the next opening reloads
         this.keepListPanel?.hide();
@@ -1770,6 +1789,8 @@ class AlchemyBestItems {
                 this.leavePanel();
                 this.currentType = type;
                 this.pendingScroll = null;
+                // A row opened under another type is not reopened when the player comes back to it
+                this.openBreakdownKey = null;
                 this.saveChosenType(type);
                 this.loadRankings(type);
             });

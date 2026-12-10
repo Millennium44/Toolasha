@@ -43,8 +43,16 @@ vi.mock('../../utils/character-key.js', () => ({
     writeScoped: async () => true,
 }));
 
-const { incomingWins, laterSavedAtWins, mergeFieldRecord, StoredValueMemo, pulledNames } =
-    await import('./sim-sync-keys.js');
+const {
+    incomingWins,
+    laterSavedAtWins,
+    mergeFieldRecord,
+    mergeBudgetBaskets,
+    stampBasketB,
+    BASKET_B_STAMPS,
+    StoredValueMemo,
+    pulledNames,
+} = await import('./sim-sync-keys.js');
 const { mergeLabComparison, LabComparisonStore } = await import('./lab-sim-comparison.js');
 await import('./trigger-result-cache.js');
 await import('./lab-skilling-loadouts.js');
@@ -418,5 +426,243 @@ describe('the grouped-save memo', () => {
     test('pulledNames picks the panel’s keys out of what a pull wrote', () => {
         const names = pulledNames({ settings: ['a_1', 'b_2'] }, 'settings', { a: 'a_1', b: 'b_1', c: null });
         expect([...names]).toEqual(['a']);
+    });
+});
+
+describe('basket B across devices (#1288)', () => {
+    // Replays operations on a stored basket, as `replayBudgetOps` in combat-sim-ui.js does
+    const pairs = (list) => new Map((list || []).filter((p) => Array.isArray(p) && p[0]).map(([i, l]) => [i, l]));
+    const replay = (rec, ops) => {
+        const pins = pairs(rec?.B?.pins);
+        const excludes = pairs(rec?.B?.excludes);
+        for (const id of pins.keys()) excludes.delete(id);
+        for (const [act, id] of ops) {
+            if (act === 'pin') {
+                excludes.delete(id);
+                pins.set(id, id.toUpperCase());
+            } else if (act === 'exclude') {
+                pins.delete(id);
+                excludes.set(id, id.toUpperCase());
+            } else if (act === 'unpin') pins.delete(id);
+            else if (act === 'include') excludes.delete(id);
+        }
+        return { pins, excludes };
+    };
+    // This build's save of basket B (`_mergeBasketsRecord`'s B part)
+    const newWrite = (rec, ops, now) => {
+        const b = stampBasketB(rec, replay(rec, ops), now);
+        return { ...rec, v: 1, B: b.B, [BASKET_B_STAMPS]: b.stamps, at: { ...(rec?.at || {}), B: b.stamps.at } };
+    };
+    // HEAD's save and fold before #1288, in what they do to B: the older build in a mixed fleet
+    const oldWrite = (rec, ops, now) => {
+        const b = replay(rec, ops);
+        return {
+            ...rec,
+            v: 1,
+            B: { pins: [...b.pins], excludes: [...b.excludes] },
+            at: { ...(rec?.at || {}), B: now },
+        };
+    };
+    const oldFold = (local, incoming) => {
+        const stamp = (rec, part) => Number(rec.at?.[part]) || 0;
+        const out = { ...local, ...incoming, names: {}, saved: {}, at: {} };
+        const from = stamp(local, 'B') > stamp(incoming, 'B') ? local : incoming;
+        if (from.B !== undefined) out.B = from.B;
+        if (stamp(from, 'B')) out.at.B = stamp(from, 'B');
+        return out;
+    };
+    const pinned = (rec) => (rec?.B?.pins || []).map(([id]) => id).sort();
+    const excluded = (rec) => (rec?.B?.excludes || []).map(([id]) => id).sort();
+    const start = () => newWrite({ v: 1 }, [['pin', 'x']], 1);
+
+    test('an unpin on one device stays unpinned when another device pins something else', () => {
+        let gist = start();
+        let d1 = gist;
+        let d2 = gist;
+        d1 = newWrite(d1, [['unpin', 'x']], 10);
+        d1 = mergeBudgetBaskets(d1, gist);
+        gist = d1;
+        d2 = newWrite(d2, [['pin', 'y']], 20);
+        d2 = mergeBudgetBaskets(d2, gist);
+        gist = d2;
+        expect(pinned(gist)).toEqual(['y']);
+        // The pull back onto the first device agrees
+        expect(pinned(mergeBudgetBaskets(d1, gist))).toEqual(['y']);
+    });
+
+    test('a pin on one device survives a later, unrelated edit on another', () => {
+        let gist = start();
+        const d1 = newWrite(gist, [['pin', 'z']], 10);
+        gist = mergeBudgetBaskets(d1, gist);
+        const d2 = newWrite(start(), [['exclude', 'w']], 20);
+        gist = mergeBudgetBaskets(d2, gist);
+        expect(pinned(gist)).toEqual(['x', 'z']);
+        expect(excluded(gist)).toEqual(['w']);
+    });
+
+    test('three devices folded in any order and either argument order give the same basket', () => {
+        const base = newWrite(
+            { v: 1 },
+            [
+                ['pin', 'a'],
+                ['pin', 'b'],
+                ['exclude', 'c'],
+            ],
+            1
+        );
+        const r1 = newWrite(
+            base,
+            [
+                ['unpin', 'a'],
+                ['pin', 'd'],
+            ],
+            10
+        );
+        const r2 = newWrite(
+            base,
+            [
+                ['pin', 'e'],
+                ['exclude', 'b'],
+            ],
+            20
+        );
+        const r3 = newWrite(
+            base,
+            [
+                ['include', 'c'],
+                ['pin', 'a'],
+                ['pin', 'f'],
+            ],
+            5
+        );
+        const orders = [
+            [r1, r2, r3],
+            [r1, r3, r2],
+            [r2, r1, r3],
+            [r2, r3, r1],
+            [r3, r1, r2],
+            [r3, r2, r1],
+        ];
+        const results = [];
+        for (const [p, q, r] of orders) {
+            results.push(mergeBudgetBaskets(mergeBudgetBaskets(p, q), r));
+            results.push(mergeBudgetBaskets(r, mergeBudgetBaskets(q, p)));
+        }
+        for (const out of results) {
+            // a: unpinned at 10 beats re-pinned at 5; b: excluded at 20; c: included at 5; d, e, f pinned
+            expect(pinned(out)).toEqual(['d', 'e', 'f']);
+            expect(excluded(out)).toEqual(['b']);
+            expect(out.B).toEqual(results[0].B);
+        }
+    });
+
+    test('a record folded with itself is unchanged, and a tie of stamps does not depend on the argument order', () => {
+        const rec = newWrite(
+            { v: 1 },
+            [
+                ['pin', 'a'],
+                ['exclude', 'b'],
+            ],
+            7
+        );
+        const self = mergeBudgetBaskets(rec, rec);
+        expect(self.B).toEqual(rec.B);
+        expect(self[BASKET_B_STAMPS]).toEqual(rec[BASKET_B_STAMPS]);
+        const pin = newWrite(rec, [['pin', 'c']], 9);
+        const exclude = newWrite(rec, [['exclude', 'c']], 9);
+        expect(mergeBudgetBaskets(pin, exclude).B).toEqual(mergeBudgetBaskets(exclude, pin).B);
+        expect(pinned(mergeBudgetBaskets(pin, exclude))).toContain('c');
+    });
+
+    test('duplicate ids and an id both pinned and excluded read as one pin', () => {
+        const damaged = {
+            v: 1,
+            B: {
+                pins: [
+                    ['a', 'A'],
+                    ['a', 'A'],
+                    ['b', 'B'],
+                ],
+                excludes: [
+                    ['b', 'B'],
+                    ['c', 'C'],
+                    ['c', 'C'],
+                ],
+            },
+            at: { B: 5 },
+        };
+        const out = mergeBudgetBaskets(damaged, newWrite(damaged, [], 6));
+        expect(pinned(out)).toEqual(['a', 'b']);
+        expect(excluded(out)).toEqual(['c']);
+    });
+
+    test('a record from before the stamps is read whole as of its stamp, either side', () => {
+        const legacy = { v: 1, B: { pins: [['x', 'X']], excludes: [] }, at: { B: 30 } };
+        const stamped = newWrite(
+            start(),
+            [
+                ['unpin', 'x'],
+                ['pin', 'y'],
+            ],
+            20
+        );
+        // The legacy record's B is later: whole, as the older fold took it (y, unknown to it, as of 30 removed)
+        expect(pinned(mergeBudgetBaskets(legacy, stamped))).toEqual(['x']);
+        expect(pinned(mergeBudgetBaskets(stamped, legacy))).toEqual(['x']);
+        // Earlier: the stamped record's per-id changes after it win
+        const early = { ...legacy, at: { B: 15 } };
+        expect(pinned(mergeBudgetBaskets(early, stamped))).toEqual(['y']);
+        expect(pinned(mergeBudgetBaskets(stamped, early))).toEqual(['y']);
+    });
+
+    test('a mixed fleet never does worse than the older build did alone', () => {
+        // Device O runs the older build. It pins o at 30 over a stamped record it does not understand
+        const base = newWrite(start(), [['pin', 'n']], 5);
+        const n = newWrite(base, [['unpin', 'x']], 25);
+        const o = oldWrite(base, [['pin', 'o']], 30);
+        // The older fold, either argument order, then a new device folding its own record in
+        for (const viaOld of [oldFold(n, o), oldFold(o, n)]) {
+            const out = mergeBudgetBaskets(n, viaOld);
+            // HEAD kept o's B whole (x back, o kept); the new fold gives that, never fewer of o's pins
+            expect(pinned(out)).toEqual(pinned(oldFold(n, viaOld)));
+            expect(pinned(out)).toContain('o');
+        }
+        // A new device folding the older device's record directly does what the older fold did with B
+        expect(pinned(mergeBudgetBaskets(n, o))).toEqual(pinned(oldFold(n, o)));
+        // The older build renames and edits after a new fold: its stale stamps are not trusted, B is kept whole
+        const folded = mergeBudgetBaskets(n, o);
+        const renamed = { ...oldWrite(folded, [['unpin', 'o']], 40), names: { A: '', B: 'Push' } };
+        expect(pinned(mergeBudgetBaskets(folded, renamed))).toEqual(pinned(renamed));
+        // And once two new builds write again, they merge id by id
+        const n1 = newWrite(mergeBudgetBaskets(folded, renamed), [['pin', 'p']], 50);
+        const n2 = newWrite(mergeBudgetBaskets(folded, renamed), [['pin', 'q']], 60);
+        expect(pinned(mergeBudgetBaskets(n1, n2))).toEqual([...pinned(renamed), 'p', 'q'].sort());
+    });
+
+    test('an operation that leaves an id as stored keeps its stamp, so it never outdates a later change', () => {
+        const base = start();
+        // Another device unpinned x at 20; this tab replays its own pin of x, already stored, at 30
+        const other = newWrite(base, [['unpin', 'x']], 20);
+        const replayed = newWrite(base, [['pin', 'x']], 30);
+        expect(replayed[BASKET_B_STAMPS].ids.x).toEqual(['pin', 1]);
+        expect(pinned(mergeBudgetBaskets(replayed, other))).toEqual([]);
+    });
+
+    test('an edit outranks the state it was made over, even one stamped by a clock that runs ahead', () => {
+        // Another device's clock runs ahead: x pinned at 1000, then this device unpins x at 500
+        const ahead = newWrite({ v: 1 }, [['pin', 'x']], 1000);
+        const unpinned = newWrite(ahead, [['unpin', 'x']], 500);
+        expect(pinned(mergeBudgetBaskets(unpinned, ahead))).toEqual([]);
+        expect(pinned(mergeBudgetBaskets(ahead, unpinned))).toEqual([]);
+        // A re-pin over a tombstone stamped ahead
+        const gone = newWrite(ahead, [['unpin', 'x']], 2000);
+        const repinned = newWrite(gone, [['pin', 'x']], 600);
+        expect(pinned(mergeBudgetBaskets(repinned, gone))).toEqual(['x']);
+        expect(pinned(mergeBudgetBaskets(gone, repinned))).toEqual(['x']);
+        // A new pin over a record whose whole-B floor is ahead
+        const legacy = { v: 1, B: { pins: [['a', 'A']], excludes: [] }, at: { B: 3000 } };
+        const added = newWrite(legacy, [['pin', 'y']], 700);
+        expect(pinned(mergeBudgetBaskets(added, legacy))).toEqual(['a', 'y']);
+        expect(pinned(mergeBudgetBaskets(legacy, added))).toEqual(['a', 'y']);
     });
 });

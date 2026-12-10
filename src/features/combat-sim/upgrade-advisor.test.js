@@ -269,6 +269,7 @@ const {
     slotWarnings,
     withLevelGapsFor,
     newlyUnpricedCosts,
+    newlyEstimatedCosts,
     withUnknownCost,
     generateCommunityBuffCandidates,
     generateScrollCandidates,
@@ -11768,6 +11769,26 @@ describe('an unpriced running cost keeps a profit gain provisional (#651 T02)', 
             'Coffee',
         ]);
         expect(newlyUnpricedCosts({}, {})).toEqual([]);
+    });
+
+    test('a running cost priced from the market value is named when its use moves the gain (#1293)', () => {
+        const base = { estimatedCost: ['Coffee', 'Tea'], estimatedCostRates: { Coffee: 10, Tea: 4 } };
+        // More coffee drunk, the same tea: only the coffee moves the gain
+        const more = { estimatedCost: ['Coffee', 'Tea'], estimatedCostRates: { Coffee: 20, Tea: 4 } };
+        expect(newlyEstimatedCosts(base, more)).toEqual(['Coffee']);
+        // A hair of sampling difference is the same use
+        const same = { estimatedCost: ['Coffee', 'Tea'], estimatedCostRates: { Coffee: 10.1, Tea: 4 } };
+        expect(newlyEstimatedCosts(base, same)).toEqual([]);
+        // A coffee given up, or one only the candidate drinks: its saving or its cost is an estimate
+        expect(newlyEstimatedCosts(base, { estimatedCost: ['Tea'], estimatedCostRates: { Tea: 4 } })).toEqual([
+            'Coffee',
+        ]);
+        const added = {
+            estimatedCost: ['Coffee', 'Tea', 'Juice'],
+            estimatedCostRates: { Coffee: 10, Tea: 4, Juice: 3 },
+        };
+        expect(newlyEstimatedCosts(base, added)).toEqual(['Juice']);
+        expect(newlyEstimatedCosts({}, {})).toEqual([]);
     });
 
     test('a basket that adds an unpriced coffee confirms provisionally, with no ROI or payback', async () => {

@@ -38,6 +38,23 @@ A drop with no order on the side your pricing mode sells at was valued at the ga
 
 A chest with no price of its own is valued by what it holds, and some of that was priced from the game's estimate. Such a chest is now valued on its real-priced contents only, and the profit is marked as a floor.
 
+### Sync no longer leaves an older Toolasha locked out of a split gist
+
+A push that switched the gist to the split layout over an older device's push, then stopped before putting it back in chunks, now has the next automatic push finish the job, even when nothing on the device has changed since.
+
+### Alchemy best items and budget baskets: small fixes
+
+- Alchemy best items re-ranks when the price of a catalyst or tea it weighed and rejected moves, and no longer reopens a stale breakdown after closing or switching type.
+- The budget Compare's sum of estimates now counts the ability order each basket's total counts, and switching characters no longer blocks Confirm until the old run ends.
+
+### Combat Sim marks running costs priced from the market value
+
+A coffee or other consumable with no order book is priced from the game's market value, and the Combat Sim now marks the figures that rest on it with "~": the upgrade profit gain, the budget upkeep and the Results consumable cost, each naming the item in its tooltip.
+
+### Budget basket B keeps every device's pins
+
+Synced across devices, basket B now merges pin by pin: a pin made on one device is no longer lost to a later edit on another, and a pin removed on one device no longer comes back from a device that still had it.
+
 ### Item Finder: every way to get an item
 
 A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.
