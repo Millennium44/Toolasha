@@ -56,7 +56,7 @@ import {
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import { HIDDEN_KEY_PREFIX, EVENTS_FIELD, applyHiddenChange } from './alchemy-best-items-hidden.js';
-import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction } from './alchemy-rankings.js';
+import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction, isEligible } from './alchemy-rankings.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { findAlchemyTablist, getAlchemyTabElements, readAlchemyTabType } from './alchemy-tabs.js';
@@ -390,7 +390,11 @@ class AlchemyBestItems {
             }
         }
         for (const key of change.keys) {
-            if (priced.has(String(key).split(':')[0])) return true;
+            const hrid = String(key).split(':')[0];
+            if (priced.has(hrid)) return true;
+            // An item the calculator could not cost (no price for the item itself) has no row at all, so none of
+            // the sets above names it; the quote that prices it is what brings its row in
+            if (isEligible(this.currentType, dataManager.getItemDetails(hrid))) return true;
         }
         return false;
     }

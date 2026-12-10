@@ -3280,6 +3280,22 @@ describe('the Retransmute/hr sort', () => {
             expect(reload).toHaveBeenCalledTimes(2);
         });
 
+        test('a quote for an item left out of the ranking for want of its own price re-ranks a plain table', () => {
+            // An item this tab cannot run (no transmute table) does not
+            game.items['/items/no_table'] = { alchemyDetail: { isCoinifiable: true } };
+            moved('/items/no_table:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+            // The calculator returns null for an unpriced input, so the item has no row to name it
+            game.items['/items/unquoted_input'] = {
+                alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [{ itemHrid: '/items/revive' }] },
+            };
+            expect(bestItems.cachedRankings.transmute.some((r) => r.itemHrid === '/items/unquoted_input')).toBe(false);
+            moved('/items/unquoted_input:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(1);
+        });
+
         test('a change without a key list is wide and re-ranks', () => {
             bestItems._onMarketUpdate({ full: true });
             vi.advanceTimersByTime(1000);
