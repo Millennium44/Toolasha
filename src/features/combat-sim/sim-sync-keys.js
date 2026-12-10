@@ -134,12 +134,190 @@ export function mergeFieldRecord(local, incoming) {
 }
 
 /**
- * The fold for the Combat Sim budget baskets `{v, active, names, B, saved, at}`: part by part, each part (basket
- * B's pins and exclusions, each name, the open tab, each basket's saved figures) from the side whose stamp in `at`
- * is later, a tie to the incoming side. So a rename on one device and a pin in basket B on another both survive; two
- * devices changing the same part keep the later change whole. A record from a later version wins whole over an
- * older one (it may carry parts this fold does not know), and anything that is not a record is folded as
- * `mergeFieldRecord` folds it.
+ * Basket B's per-id record, kept beside `B` in the baskets record as `bStamps`:
+ * `{at, sig, floor, ids: {id: [state, stamp]}}`, state `'pin'`, `'exclude'` or `''` (removed: a tombstone, kept
+ * so a pin removed on one device does not come back from another that still holds it). `at` and `sig` are the
+ * `at.B` and the content of the `B` it was written with; `floor` is the stamp an id absent from `ids` was removed
+ * as of (a record from before the stamps knew B only whole).
+ *
+ * Top level, not under `at`, so an older build carries it untouched: its fold spreads both records and its save
+ * spreads the stored one. An older build that changes `B` leaves `bStamps` describing a `B` it no longer matches;
+ * `sig` and `at` then disagree, and the record is read as an older build would read it: every id as of `at.B`,
+ * an absent id removed as of `at.B`.
+ */
+export const BASKET_B_STAMPS = 'bStamps';
+
+/** A stored `[[id, label], ...]` list as a Map, skipping damaged entries */
+function basketPairs(list) {
+    const map = new Map();
+    if (!Array.isArray(list)) return map;
+    for (const pair of list) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && pair[0] !== '') {
+            map.set(pair[0], String(pair[1] ?? pair[0]));
+        }
+    }
+    return map;
+}
+
+/** FNV-1a of a string, as 8 hex digits */
+function fnv1a(text) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+}
+
+/**
+ * The state of every id a basket B names: a pin beats an exclusion of the same id
+ * @param {*} b - `{pins, excludes}` as stored
+ * @returns {Map<string, {s: string, label: string}>}
+ */
+function basketBContent(b) {
+    const pins = basketPairs(b?.pins);
+    const excludes = basketPairs(b?.excludes);
+    const out = new Map();
+    for (const [id, label] of excludes) out.set(id, { s: 'exclude', label });
+    for (const [id, label] of pins) out.set(id, { s: 'pin', label });
+    return out;
+}
+
+/**
+ * The signature of a basket B's content (ids and states, not labels), for telling whether `bStamps` was written
+ * with this B
+ * @param {Map<string, {s: string}>} content - From `basketBContent`
+ * @returns {string}
+ */
+function basketBSignature(content) {
+    const rows = [...content].map(([id, { s }]) => `${s === 'pin' ? 'p' : 'x'}${id}`).sort();
+    return fnv1a(rows.join('\n'));
+}
+
+/**
+ * What a baskets record says of each id in basket B, with when.
+ * @param {*} rec - The baskets record
+ * @returns {{ids: Map<string, {s: string, t: number, label?: string}>, floor: number, atB: number}} `floor`: the
+ *   stamp an id not in `ids` was removed as of
+ */
+export function basketBStates(rec) {
+    const atB = Number(rec?.at?.B) || 0;
+    const content = basketBContent(rec?.B);
+    const stamps = rec?.[BASKET_B_STAMPS];
+    const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+    const trusted =
+        isObj(stamps) && isObj(stamps.ids) && Number(stamps.at) === atB && stamps.sig === basketBSignature(content);
+    const ids = new Map();
+    if (!trusted) {
+        // Whole as of `at.B`, as an older build reads it: what B holds, and nothing else
+        for (const [id, { s, label }] of content) ids.set(id, { s, t: atB, label });
+        return { ids, floor: atB, atB };
+    }
+    const floor = Math.max(0, Number(stamps.floor) || 0);
+    for (const [id, entry] of Object.entries(stamps.ids)) {
+        if (!Array.isArray(entry)) continue;
+        const t = Number(entry[1]);
+        if (!Number.isFinite(t)) continue;
+        const held = content.get(id);
+        // The signature matched, so the state is B's own; a stamp is read only where the states agree
+        if ((held?.s || '') !== (entry[0] || '')) continue;
+        ids.set(id, held ? { s: held.s, t, label: held.label } : { s: '', t });
+    }
+    // An id B holds with no stamp (damaged): as of `at.B`
+    for (const [id, { s, label }] of content) if (!ids.has(id)) ids.set(id, { s, t: atB, label });
+    return { ids, floor, atB };
+}
+
+/** Order states on a tie of stamps, so a fold gives the same answer whichever side is local */
+const STATE_RANK = { pin: 2, exclude: 1, '': 0 };
+
+/**
+ * Lay basket B's per-id states back out as the record's `B`, `bStamps` and `at.B`.
+ * @param {Map<string, {s: string, t: number, label?: string}>} ids
+ * @param {number} floor
+ * @param {number} atB - At least this
+ * @returns {{B: {pins: Array, excludes: Array}, stamps: Object, atB: number}}
+ */
+function layOutBasketB(ids, floor, atB) {
+    let top = Math.max(0, Number(atB) || 0, floor);
+    for (const { t } of ids.values()) top = Math.max(top, t);
+    const ordered = [...ids].sort(([idA, a], [idB, b]) => a.t - b.t || (idA < idB ? -1 : idA > idB ? 1 : 0));
+    const pins = [];
+    const excludes = [];
+    const stampIds = {};
+    const content = new Map();
+    for (const [id, { s, t, label }] of ordered) {
+        stampIds[id] = [s, t];
+        if (s === 'pin') pins.push([id, label ?? id]);
+        else if (s === 'exclude') excludes.push([id, label ?? id]);
+        if (s) content.set(id, { s });
+    }
+    return {
+        B: { pins, excludes },
+        stamps: { at: top, sig: basketBSignature(content), floor, ids: stampIds },
+        atB: top,
+    };
+}
+
+/**
+ * Basket B after this tab's operations, for the tab's own save: the stored states with each id an operation left
+ * in a different state stamped `now` (or just above the stamp it replaces, when that is later). An operation that leaves an id as stored keeps the stored stamp, so replaying
+ * one already written never outdates another device's later change.
+ * @param {*} rec - The stored baskets record
+ * @param {{pins: Map<string, string>, excludes: Map<string, string>}} next - The stored B with the operations
+ *   replayed on it
+ * @param {number} now - The stamp
+ * @returns {{B: {pins: Array, excludes: Array}, stamps: Object, atB: number}}
+ */
+export function stampBasketB(rec, next, now) {
+    const { ids, floor, atB } = basketBStates(rec);
+    const after = new Map();
+    for (const [id, label] of next.excludes) after.set(id, { s: 'exclude', label });
+    for (const [id, label] of next.pins) after.set(id, { s: 'pin', label });
+    // A change outranks the state it was made over, even one stamped by a device whose clock runs ahead
+    const stampOver = (held) => Math.max(now, (held ? held.t : floor) + 1);
+    const out = new Map(ids);
+    for (const [id, held] of ids) {
+        if (held.s && !after.has(id)) out.set(id, { s: '', t: stampOver(held) });
+    }
+    for (const [id, { s, label }] of after) {
+        const held = ids.get(id);
+        out.set(id, held && held.s === s ? { ...held, label } : { s, t: stampOver(held), label });
+    }
+    return layOutBasketB(out, floor, Math.max(atB, now));
+}
+
+/**
+ * Fold two records' basket B id by id: each id from the side that changed it later, an id one side never knew
+ * from the other, a tie of stamps to the stronger state (pin, then exclusion). The same answer whichever side is
+ * local.
+ * @param {*} local
+ * @param {*} incoming
+ * @returns {{B: {pins: Array, excludes: Array}, stamps: Object, atB: number}}
+ */
+export function foldBasketB(local, incoming) {
+    const a = basketBStates(local);
+    const b = basketBStates(incoming);
+    const out = new Map();
+    for (const id of new Set([...a.ids.keys(), ...b.ids.keys()])) {
+        const x = a.ids.get(id) ?? { s: '', t: a.floor };
+        const y = b.ids.get(id) ?? { s: '', t: b.floor };
+        let pick;
+        if (x.t !== y.t) pick = x.t > y.t ? x : y;
+        else if (x.s !== y.s) pick = STATE_RANK[x.s] > STATE_RANK[y.s] ? x : y;
+        else pick = String(x.label ?? '') >= String(y.label ?? '') ? x : y;
+        out.set(id, pick);
+    }
+    return layOutBasketB(out, Math.max(a.floor, b.floor), Math.max(a.atB, b.atB));
+}
+
+/**
+ * The fold for the Combat Sim budget baskets `{v, active, names, B, bStamps, saved, at}`: part by part, each part
+ * (each name, the open tab, each basket's saved figures) from the side whose stamp in `at` is later, a tie to the
+ * incoming side, and basket B id by id (`foldBasketB`). So a rename on one device and a pin in basket B on another
+ * both survive, and so do two pins made on two devices; a pin removed on one device stays removed. A record from a
+ * later version wins whole over an older one (it may carry parts this fold does not know), and anything that is
+ * not a record is folded as `mergeFieldRecord` folds it.
  * @param {*} local - This device's stored value
  * @param {*} incoming - The other side's value
  * @returns {*} The combined record
@@ -152,7 +330,6 @@ export function mergeBudgetBaskets(local, incoming) {
     if (version(local) > 1 || version(incoming) > 1) return version(local) > version(incoming) ? local : incoming;
     const stamp = (rec, part) => Number(rec.at?.[part]) || 0;
     const parts = {
-        B: [(rec) => rec.B, (out, value) => (out.B = value)],
         nameA: [(rec) => rec.names?.A, (out, value) => (out.names.A = value)],
         nameB: [(rec) => rec.names?.B, (out, value) => (out.names.B = value)],
         active: [(rec) => rec.active, (out, value) => (out.active = value)],
@@ -165,6 +342,13 @@ export function mergeBudgetBaskets(local, incoming) {
         const value = read(from);
         if (value !== undefined) write(out, value);
         if (stamp(from, part)) out.at[part] = stamp(from, part);
+    }
+    const hasB = (rec) => rec.B !== undefined || rec[BASKET_B_STAMPS] !== undefined || stamp(rec, 'B') > 0;
+    if (hasB(local) || hasB(incoming)) {
+        const basket = foldBasketB(local, incoming);
+        out.B = basket.B;
+        out[BASKET_B_STAMPS] = basket.stamps;
+        if (basket.atB) out.at.B = basket.atB;
     }
     return out;
 }

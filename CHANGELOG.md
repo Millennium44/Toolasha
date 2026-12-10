@@ -14,6 +14,10 @@ Tick Compare zones on the Upgrade tab and give each zone your share of play time
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
 
+### Budget basket B keeps every device's pins
+
+Synced across devices, basket B now merges pin by pin: a pin made on one device is no longer lost to a later edit on another, and a pin removed on one device no longer comes back from a device that still had it.
+
 ### Item Finder: every way to get an item
 
 A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.

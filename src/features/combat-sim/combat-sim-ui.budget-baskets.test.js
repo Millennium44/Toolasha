@@ -1826,4 +1826,32 @@ describe('the budget baskets sync fold', () => {
         expect(mergeBudgetBaskets(newer, local)).toBe(newer);
         expect(mergeBudgetBaskets(local, null)).toBe(local);
     });
+
+    test('the save stamps basket B id by id, so two devices’ pins and an unpin all survive the fold (#1288)', async () => {
+        const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
+        const save = (rec, ops, now) =>
+            ui.constructor._mergeBasketsRecord(rec, { B: ops.map(([act, id]) => ({ act, id, label: id })) }, now);
+        const base = save(null, [['pin', 'x']], 1);
+        // Device 1 unpins x and pins z; device 2, not yet synced, pins y later
+        const d1 = save(
+            base,
+            [
+                ['unpin', 'x'],
+                ['pin', 'z'],
+            ],
+            10
+        );
+        const d2 = save(base, [['pin', 'y']], 20);
+        for (const out of [mergeBudgetBaskets(d1, d2), mergeBudgetBaskets(d2, d1)]) {
+            expect(out.B.pins.map(([id]) => id).sort()).toEqual(['y', 'z']);
+            expect(out.at.B).toBe(20);
+        }
+        // Names and the rest are untouched by the stamps
+        expect(save(d2, [], 30).bStamps.ids).toEqual(d2.bStamps.ids);
+        // An unpin over a pin stamped by a clock running ahead still wins the fold, either order
+        const ahead = save(null, [['pin', 'x']], 1000);
+        const unpinned = save(ahead, [['unpin', 'x']], 500);
+        expect(mergeBudgetBaskets(unpinned, ahead).B.pins).toEqual([]);
+        expect(mergeBudgetBaskets(ahead, unpinned).B.pins).toEqual([]);
+    });
 });

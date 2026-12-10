@@ -93,7 +93,7 @@ import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
-import { COMBAT_SIM_KEYS, StoredValueMemo, pulledNames } from './sim-sync-keys.js';
+import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
@@ -723,7 +723,8 @@ const TRIGGER_CHOICE_IDS = {
 const BUDGET_CONSTRAINTS_KEY = 'combatSimBudgetConstraints';
 /**
  * Storage key for the second budget basket and what both baskets remember, per character:
- * `{v: 1, active: 'A'|'B', names: {A, B}, B: {pins, excludes}, saved: {A: snapshot|null, B: snapshot|null}}`.
+ * `{v: 1, active: 'A'|'B', names: {A, B}, B: {pins, excludes}, bStamps, saved: {A: snapshot|null, B: snapshot|null},
+ * at}`. `bStamps` stamps each id of basket B, removals included, so devices merge it id by id (`sim-sync-keys.js`).
  * Basket A's pins, and the shared amount and axis, stay in `BUDGET_CONSTRAINTS_KEY` in the shape they always had,
  * so a build from before baskets reads and writes basket A exactly as it did and never sees this key.
  */
@@ -18770,8 +18771,12 @@ class CombatSimUI {
                 pins: budgetPairsMap(rec.B?.pins),
                 excludes: budgetPairsMap(rec.B?.excludes),
             };
-            const b = replayBudgetOps(stored, parts.B);
-            next.B = { pins: [...b.pins], excludes: [...b.excludes] };
+            for (const id of stored.pins.keys()) stored.excludes.delete(id);
+            // Each id this tab's operations moved is stamped, so a sync fold keeps it against another device's B
+            // id by id (see `foldBasketB`)
+            const b = stampBasketB(rec, replayBudgetOps(stored, parts.B), now);
+            next.B = b.B;
+            next[BASKET_B_STAMPS] = b.stamps;
         }
         for (const slot of BUDGET_SLOTS) {
             if (`name${slot}` in parts) next.names[slot] = parts[`name${slot}`] || '';
@@ -18779,6 +18784,8 @@ class CombatSimUI {
         }
         if ('active' in parts) next.active = parts.active === 'B' ? 'B' : 'A';
         for (const part of Object.keys(parts)) next.at[part] = now;
+        // At or above every id's stamp (one from a device whose clock runs ahead), as `bStamps` was written with
+        if (parts.B) next.at.B = next[BASKET_B_STAMPS].at;
         return next;
     }
 
