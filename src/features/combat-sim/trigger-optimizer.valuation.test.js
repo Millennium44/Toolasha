@@ -41,6 +41,12 @@ vi.mock('../../utils/market-data.js', () => ({
         const price = mocks.prices[hrid]?.ask;
         return price > 0 ? price : null;
     },
+    getItemPriceInfo: (hrid) => {
+        const price = mocks.prices[hrid]?.ask;
+        return price > 0
+            ? { price, source: 'book', estimated: false }
+            : { price: null, source: null, estimated: false };
+    },
     getItemPrices: () => ({}),
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));

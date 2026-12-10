@@ -7,6 +7,7 @@
 gates_crashed() {
     local status="$1" log="$2"
     [ "$status" -ne 0 ] || return 1
+    [ "$status" -eq 124 ] && return 1 # killed by gates_run_watched: a hang, not a crash; a rerun would hang again
     if grep -qE '^ *(Test Files|Tests) ' "$log"; then return 1; fi
     [ "$status" -eq 139 ] && return 0
     grep -qE 'Native stack trace|FATAL ERROR|Worker exited unexpectedly|Fatal error in|Check failed|#FailureMessage Object' "$log"
@@ -95,4 +96,81 @@ integ_lock_release() {
     [ -n "$dir" ] || return 0
     [ "$(cut -d' ' -f1 "$dir/holder" 2>/dev/null)" = "$BASHPID" ] && rm -rf "$dir"
     return 0
+}
+
+# integ_pr_claimed <pr>
+# True (and prints who) when a live land-stack run holds the integ lock or waits in its queue with this PR number in
+# its job name ("land-stack 12 13"), so a second landing of the same PR is refused rather than queued behind the first
+# (2026-12-09). A holder or ticket whose process is gone does not count. Call it before integ_lock_acquire.
+integ_pr_claimed() {
+    local pr="$1" common f who pid
+    common="$(cd "$(git rev-parse --git-common-dir)" && pwd)" || return 1
+    for f in "$common/integ-lock/holder" "$common/integ-queue"/*; do
+        [ -f "$f" ] || continue
+        if [ "${f##*/}" = holder ]; then
+            pid="$(cut -d' ' -f1 "$f")"
+            who="$(cut -d' ' -f3- "$f")"
+        else
+            pid="${f##*-}"
+            who="$(cat "$f")"
+        fi
+        kill -0 "$pid" 2>/dev/null || continue
+        case " $who " in
+            " land-stack $pr "* | " land-stack "*" $pr "*)
+                echo "$who (pid $pid)"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+# gates_kill_tree <pid>
+# Kills a process and every descendant, not only its direct children (`pkill -P` stops at one level, so a grandchild
+# outlived the watchdog and the lock it released). Each process is stopped before its children are listed, so it
+# cannot spawn a new one in between, then killed after them.
+gates_kill_tree() {
+    local p="$1" c
+    kill -STOP "$p" 2>/dev/null || true
+    # `ps -ef` (UID PID PPID ...) works on Linux and in Git Bash, which has no pgrep.
+    for c in $(ps -ef 2>/dev/null | awk -v p="$p" '$3 == p { print $2 }'); do
+        gates_kill_tree "$c"
+    done
+    kill -9 "$p" 2>/dev/null || true
+}
+
+# gates_run_watched<log-file> <command> [args...]
+# Runs the command with stdout and stderr in the log and kills its process tree when the log has not grown for
+# GATES_SILENCE_SECONDS (default 600), so a hung Vitest cannot hold the shared integ lock for an hour (2026-12-09, 45
+# minutes until killed by hand). Prints "vitest silent for N min, killed" and returns 124; otherwise the command's own
+# status. GATES_WATCH_POLL (default 1) is the check interval in seconds.
+gates_run_watched() {
+    local log="$1" limit="${GATES_SILENCE_SECONDS:-600}" poll="${GATES_WATCH_POLL:-1}" pid size last=-1 changed msg winpid
+    shift
+    "$@" >"$log" 2>&1 &
+    pid=$!
+    changed=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep "$poll"
+        size="$(wc -c <"$log" 2>/dev/null || echo 0)"
+        if [ "$size" != "$last" ]; then
+            last="$size"
+            changed=$SECONDS
+        elif [ $((SECONDS - changed)) -ge "$limit" ]; then
+            if [ "$limit" -ge 60 ]; then
+                msg="vitest silent for $(((limit + 59) / 60)) min, killed"
+            else
+                msg="vitest silent for ${limit} s, killed"
+            fi
+            winpid="$(cat "/proc/$pid/winpid" 2>/dev/null || true)"
+            if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
+                taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
+            fi
+            gates_kill_tree "$pid"
+            wait "$pid" 2>/dev/null || true
+            echo "$msg" | tee -a "$log"
+            return 124
+        fi
+    done
+    wait "$pid"
 }

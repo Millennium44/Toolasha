@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
 
+### Combat Sim no longer counts a guessed price as a drop's value
+
+A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
+
 ### Item Finder: every way to get an item
 
 A new Ctrl+K panel takes an item and a quantity and lists every way to get it: market, coin shop, recipes, gathering, transmute and decompose, chests and combat zones. Each shows cost per item, cost and time for what you still need, and a route with an unpriced input is marked incomplete rather than cheap. Combat zones are listed without simulating; Simulate in Seek opens Seek on the item.

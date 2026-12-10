@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
     patientTick: false,
     liveContainerValue: null,
     evRateCalls: [],
+    // The game's value map, which `reconcileBook` fills a missing book side from (source 'value', estimated)
+    values: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -60,13 +62,14 @@ vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) 
 // resolution: it reads off `mocks.prices` (the same book `marketAPI.getPrice`
 // answers with) rather than always answering 0, since `getSellPrice`/
 // `getBuyPrice` now route through it instead of mapping ask/bid themselves.
-vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid, options = {}) => {
+vi.mock('../../utils/market-data.js', () => {
+    const unpriced = { price: null, source: null, estimated: false };
+    const priceInfo = (hrid, options = {}) => {
         // A player's custom price of 0 is a real price, unlike a missing one
-        if (mocks.zeroPriced?.has(hrid)) return 0;
+        if (mocks.zeroPriced?.has(hrid)) return { price: 0, source: 'custom', estimated: false };
         const price = mocks.prices[hrid];
-        if (!price) return null;
+        const value = mocks.values[hrid];
+        if (!price && value == null) return unpriced;
         const side = options.side === 'buy' ? 'buy' : 'sell';
         let book;
         switch (mocks.pricingMode) {
@@ -82,18 +85,24 @@ vi.mock('../../utils/market-data.js', () => ({
             default:
                 book = 'ask';
         }
-        const raw = price[book];
-        if (!(raw > 0)) return null;
+        const raw = price?.[book];
+        // A side the book does not have is filled from the value map, as `reconcileBook` does
+        if (!(raw > 0)) return value != null ? { price: value, source: 'value', estimated: true } : unpriced;
         // A buy priced at the bid moves up a tick, a sell priced at the ask
         // moves down one — the same patient leg `patientTickPrice` improves.
         const patientLeg = (side === 'buy' && book === 'bid') || (side === 'sell' && book === 'ask');
         if (mocks.patientTick && patientLeg) {
-            return side === 'buy' ? raw + 1 : raw - 1;
+            return { price: side === 'buy' ? raw + 1 : raw - 1, source: 'book', estimated: false };
         }
-        return raw;
-    },
-    getItemPrices: () => ({}),
-}));
+        return { price: raw, source: 'book', estimated: false };
+    };
+    return {
+        onProfitPriceInputsChange: () => {},
+        getItemPriceInfo: priceInfo,
+        getItemPrice: (hrid, options) => priceInfo(hrid, options).price,
+        getItemPrices: () => ({}),
+    };
+});
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -178,6 +187,7 @@ beforeEach(() => {
     mocks.patientTick = false;
     mocks.liveContainerValue = null;
     mocks.evRateCalls = [];
+    mocks.values = {};
 });
 
 describe('calculateSimRevenue drop tax', () => {
@@ -334,6 +344,59 @@ describe('calculateSimRevenue unpriced items', () => {
         const { unpricedDrops, unpricedConsumables } = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
         expect(unpricedDrops).toEqual([]);
         expect(unpricedConsumables).toEqual([]);
+    });
+});
+
+/**
+ * #1302: on the test server one 607.5M Blueberry bid with no ask set the game's value map at 672.5M, and that
+ * estimate (source 'value') was summed as a sale price: a skunk zone read about 200B/h and every drop-rate upgrade
+ * tens of billions. An estimate where the book has no order is not a price the drop sells at: it is left unpriced
+ * and named, as the loot log and the Item Finder already treat it.
+ */
+describe('a drop priced only by the value map (#1302)', () => {
+    // Read off the test server for character 30404, optimistic pricing (sell at the ask)
+    const BLUEBERRY = '/items/blueberry';
+    const blueberryRun = () => {
+        const { simResult, gameData } = simDropping(BLUEBERRY, KILLS, 0);
+        mocks.prices[BLUEBERRY] = { ask: null, bid: 607_500_000 };
+        mocks.values[BLUEBERRY] = 672_500_000;
+        // The skunk's real row: rate 0.2, count 1-5
+        gameData.combatMonsterDetailMap['/monsters/rat'].dropTable = [
+            { itemHrid: BLUEBERRY, dropRate: 0.2, minCount: 1, maxCount: 5, minDifficultyTier: 0 },
+        ];
+        return { simResult, gameData };
+    };
+
+    test('is left unpriced and named, never summed as revenue', () => {
+        mocks.pricingMode = 'optimistic';
+        const { simResult, gameData } = blueberryRun();
+
+        const revenue = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
+
+        expect(revenue.revenuePerHour).toBe(0);
+        expect(revenue.unpricedDrops).toEqual([BLUEBERRY]);
+        expect(revenue.dropEntries).toEqual([]);
+    });
+
+    test('the advisor metrics carry it as unpriced, so its profit reads as a floor', () => {
+        mocks.pricingMode = 'optimistic';
+        const { simResult, gameData } = blueberryRun();
+
+        const metrics = computeMetrics(simResult, gameData, 'player1', HOURS);
+
+        expect(metrics.profitPerHour).toBe(0);
+        expect(metrics.unpriced).toEqual([BLUEBERRY]);
+    });
+
+    test('a real book order on the side the mode reads still prices it', () => {
+        mocks.pricingMode = 'conservative';
+        const { simResult, gameData } = blueberryRun();
+
+        const revenue = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
+
+        // 0.2 × avg 3 per kill, one kill per hour, at the bid net of the market tax
+        expect(revenue.revenuePerHour).toBeCloseTo(0.6 * 607_500_000 * (1 - MARKET_TAX), 0);
+        expect(revenue.unpricedDrops).toEqual([]);
     });
 });
 

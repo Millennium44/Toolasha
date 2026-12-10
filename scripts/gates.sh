@@ -68,15 +68,17 @@ step 'Tests'
 # ending its output with an isolate hint: a failed run showed nothing to act on.
 # The filter's exit status is ignored and Vitest's own is kept, so a failure still stops the gates.
 tests_log=$(mktemp)
+# Nothing printed for GATES_SILENCE_LIMIT minutes (default 10): the run is killed and the gate fails, freeing the lock.
+export GATES_SILENCE_SECONDS=$((${GATES_SILENCE_LIMIT:-10} * 60))
 set +e
-"$VITEST" run >"$tests_log" 2>&1
+gates_run_watched "$tests_log" "$VITEST" run
 tests_status=$?
 # Vitest itself can die before reporting under load on Windows: a segfault (exit 139, 2026-11-14) or a V8 native
 # crash ("Native stack trace", exit 3, 2026-11-28). That is no test result: run the suite once more rather than
 # fail the gates. A run that printed a summary, whatever its result, is reported as it is.
 if gates_crashed "$tests_status" "$tests_log"; then
     echo "Vitest crashed before reporting (exit $tests_status); running the suite once more"
-    "$VITEST" run >"$tests_log" 2>&1
+    gates_run_watched "$tests_log" "$VITEST" run
     tests_status=$?
 fi
 # A test that only timed out under load passes on its own (2026-11-18, the talisman reroll solver at 5 s cost a whole
@@ -88,7 +90,7 @@ if [ "$tests_status" -ne 0 ]; then
         timed_out_files=$(grep -E '^ *FAIL ' "$tests_log" | sed -E 's/^ *FAIL +(\|[^|]*\| +)?([^ >]+).*/\2/' | sort -u)
         echo "Only timeouts failed ($failed); running those files once more: $timed_out_files"
         # shellcheck disable=SC2086
-        "$VITEST" run $timed_out_files >"$tests_log" 2>&1
+        gates_run_watched "$tests_log" "$VITEST" run $timed_out_files
         tests_status=$?
     fi
 fi
