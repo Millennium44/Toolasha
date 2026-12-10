@@ -302,3 +302,41 @@ describe('merging two markings of the books change', () => {
         expect(mergeMarkers(mark(10), mark(5)).changes[0].taxStep).toBe(15);
     });
 });
+
+describe('a setting step moves gross only', () => {
+    const H = 3_600_000;
+    const include = {
+        changes: [{ id: 'networth_includeTaskTokens', from: false, to: true, step: 1000, stepCounted: 1000 }],
+        step: 1000,
+        stepCounted: 1000,
+        unseparated: [],
+    };
+
+    test('task tokens worth 1,000 added to a flat 1,000 with 40 tax read as a flat 1,960', () => {
+        const original = [
+            { t: 0, total: 1000, tax: 40 },
+            { t: H, total: 2000, tax: 40, marker: include },
+        ];
+        // What rebasedWithoutSteps returns: the step taken out, then moved onto the real level
+        const shifted = [
+            { t: 0, total: 2000, tax: 40 },
+            { t: H, total: 2000, tax: 40, marker: include },
+        ];
+        expect(afterTaxSeries(original, shifted).points.map((p) => p.total)).toEqual([1960, 1960]);
+    });
+
+    test('a tradable item excluded or included moves neither total nor tax, so the line stays flat', () => {
+        const toggle = {
+            changes: [{ id: 'networth_excludedItems', from: [], to: ['/items/sword'] }],
+            step: null,
+            stepCounted: null,
+            unseparated: ['networth_excludedItems'],
+        };
+        const original = [
+            { t: 0, total: 3000, tax: 120 },
+            { t: H, total: 3000, tax: 120, marker: toggle },
+            { t: 2 * H, total: 3000, tax: 120 },
+        ];
+        expect(afterTaxSeries(original, original).points.map((p) => p.total)).toEqual([2880, 2880, 2880]);
+    });
+});

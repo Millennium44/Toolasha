@@ -88,11 +88,20 @@ export function afterTaxSeries(original, shifted, liveShare = null, ironCow = fa
         return stamps.at(-1)[1];
     };
 
+    // A stamped point owes the tax it recorded, whatever the rebased gross did: a setting step moves gross only. Every
+    // include switch covers untradable rows (tokens, credits, cowbells, which owe none), and an exclusion toggle
+    // moves neither the total nor the tax (the total counts excluded items, and they are taxed), so only the books
+    // switch moves tax, and that is taken out above. Multiplying the rebased gross by the share would put a step
+    // back into growth.
+    const totals = new Map(source.map((point) => [point.t, point.total]));
     let legacyScaled = false;
     const points = shifted.map((point) => {
         const own = shares.get(point.t);
-        if (own === undefined) legacyScaled = true;
-        return { ...point, total: point.total * (1 - (own ?? shareAt(point.t))) };
+        if (own === undefined) {
+            legacyScaled = true;
+            return { ...point, total: point.total * (1 - shareAt(point.t)) };
+        }
+        return { ...point, total: point.total - own * (totals.get(point.t) ?? point.total) };
     });
     return { points, basis: 'after-tax', legacyScaled };
 }
