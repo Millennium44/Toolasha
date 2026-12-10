@@ -1883,6 +1883,21 @@ describe('conditional reads and the cost of a sync', () => {
         expect(own).toMatchObject({ version: 'v2', versionFromWrite: true });
     });
 
+    test('the manifest goes up compact, its echo still proves the write its own, and it reads back the same (#909)', async () => {
+        const manifest = { toolashaSync: 1, chunks: 1, syncSeq: 4, scope: 'everything', hash: 'h' };
+        responses.push(gistAt(ETAG), echoWrite([{ version: 'v2' }, { version: 'v1' }]));
+        const written = await writeSyncGist('tok', 'abc', manifest, ['new'], 0, null);
+        const patch = calls.find((call) => call.method === 'PATCH');
+        const sent = JSON.parse(patch.body ?? patch.data).files[MANIFEST_FILE].content;
+        expect(sent).not.toMatch(/\n| {2}/);
+        expect(sent).toBe(JSON.stringify(JSON.parse(sent)));
+        // No base to stand on, so only the echo of exactly this text makes the version its own
+        expect(written).toMatchObject({ version: 'v2', versionFromWrite: true });
+        // What every build reads it with
+        expect(JSON.parse(sent)).toMatchObject(manifest);
+        expect(written.manifest).toEqual(JSON.parse(sent));
+    });
+
     test('a write whose answer leaves the manifest out (a large gist) is still its own when right on its base', async () => {
         // GitHub's real answer on a ~5 MB gist (2026-12-02): the manifest truncated, its content empty
         const leftOut = (history) => ({

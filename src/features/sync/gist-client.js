@@ -1920,7 +1920,9 @@ export async function writeSyncGist(
         const orphanKey = `${orphans.join('\n')}|${syncSeq}|${basedOn}|${dropsOtherMarker}|${JSON.stringify(deviceFields)}`;
         if (splitWrite || serialized?.orphanKey !== orphanKey) {
             const withOrphans = {
-                [MANIFEST_FILE]: { content: JSON.stringify(writtenManifest, null, 2) },
+                // Compact: every push sends it, and nothing reads it but `JSON.parse` (the echo check below
+                // compares it with this very text)
+                [MANIFEST_FILE]: { content: JSON.stringify(writtenManifest) },
                 ...sentFiles,
             };
             for (const name of orphans) withOrphans[name] = null;
