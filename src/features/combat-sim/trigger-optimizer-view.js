@@ -619,7 +619,7 @@ export function renderTriggerResultsHtml(
     if (!profitKnown && result.objective === 'profit') {
         body +=
             `<div style="color:#ff9800; font-size:12px; font-weight:600;">Nothing recommended: ${esc(profitReason)}.</div>` +
-            '<div style="color:#aaa; font-size:12px; margin-top:2px;">Profit/h counts an unpriced item at zero, ' +
+            '<div style="color:#aaa; font-size:12px; margin-top:2px;">Profit/h counts an unpriced item at zero (a chest at its priced contents only), ' +
             'so any change would be a guess. Set a custom price for it, or optimize for Balanced or XP/h.</div>';
     } else if (result.reliable === false) {
         body +=

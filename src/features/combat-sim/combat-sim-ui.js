@@ -1935,7 +1935,7 @@ export function analyzedSaleTaxRate(playerDTOs, playerHrid, trueSelfHrid) {
 export function unpricedFloorMark(itemHrids) {
     if (!itemHrids?.length) return '';
     const names = itemHrids.map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid).split('/').pop());
-    const title = `A floor: no price for ${names.join(', ')}, which this counts as 0.`;
+    const title = `A floor: no real price for ${names.join(', ')}. An item with none counts as 0; a chest counts only its priced contents.`;
     return `<span data-unpriced-floor title="${escapeAttribute(title)}" style="color:#ff9800;">≥&nbsp;</span>`;
 }
 
