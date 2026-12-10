@@ -209,6 +209,17 @@ describe('gates_run_watched', () => {
         expect(r.stdout).toContain('gone');
     }, 30_000);
 
+    it('kills grandchildren too, not only direct children', () => {
+        const r = inScratch(
+            'gates_run_watched "$DIR/log" bash -c \'bash -c "echo \\$\\$ >\\"$DIR/gpid\\"; sleep 60" & wait\'; ' +
+                'echo "status=$?"; sleep 1; if kill -0 "$(cat "$DIR/gpid")" 2>/dev/null; then echo gc-alive; ' +
+                'kill -9 "$(cat "$DIR/gpid")"; else echo gc-gone; fi',
+            FAST
+        );
+        expect(r.stdout).toContain('status=124');
+        expect(r.stdout).toContain('gc-gone');
+    }, 30_000);
+
     it('keeps a command alive while it keeps printing, and returns its own status', () => {
         const r = inScratch(
             'gates_run_watched "$DIR/log" bash -c \'for i in 1 2 3 4; do echo tick $i; sleep 1; done; exit 7\'; echo "status=$?"',

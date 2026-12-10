@@ -125,6 +125,20 @@ integ_pr_claimed() {
     return 1
 }
 
+# gates_kill_tree <pid>
+# Kills a process and every descendant, not only its direct children (`pkill -P` stops at one level, so a grandchild
+# outlived the watchdog and the lock it released). Each process is stopped before its children are listed, so it
+# cannot spawn a new one in between, then killed after them.
+gates_kill_tree() {
+    local p="$1" c
+    kill -STOP "$p" 2>/dev/null || true
+    # `ps -ef` (UID PID PPID ...) works on Linux and in Git Bash, which has no pgrep.
+    for c in $(ps -ef 2>/dev/null | awk -v p="$p" '$3 == p { print $2 }'); do
+        gates_kill_tree "$c"
+    done
+    kill -9 "$p" 2>/dev/null || true
+}
+
 # gates_run_watched<log-file> <command> [args...]
 # Runs the command with stdout and stderr in the log and kills its process tree when the log has not grown for
 # GATES_SILENCE_SECONDS (default 600), so a hung Vitest cannot hold the shared integ lock for an hour (2026-12-09, 45
@@ -151,10 +165,8 @@ gates_run_watched() {
             winpid="$(cat "/proc/$pid/winpid" 2>/dev/null || true)"
             if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
                 taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
-            else
-                pkill -P "$pid" 2>/dev/null || true
             fi
-            kill -9 "$pid" 2>/dev/null || true
+            gates_kill_tree "$pid"
             wait "$pid" 2>/dev/null || true
             echo "$msg" | tee -a "$log"
             return 124
