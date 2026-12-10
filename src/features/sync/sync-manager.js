@@ -3689,7 +3689,8 @@ class SyncManager {
      *
      * Only the leader's tab, with automatic sync on, and only while a hold is in effect: something was written
      * since the last clean point and the interval would hold it. Not while an operation runs (that one is already
-     * sending or about to). The push is an ordinary unattended one, never `hourly`, so it is not held itself.
+     * sending or about to), and not within 15 minutes of the last landed push. The push is an ordinary unattended
+     * one, never `hourly`, so it is not held itself.
      * @private
      */
     _watchHidden() {
@@ -3717,6 +3718,11 @@ class SyncManager {
         const storedHash = await readBookkeeping(KEY_LAST_HASH, null);
         if (unchangedSinceClean(scope, storedHash)) return null;
         if (!(await this._mayHoldHotOnly(scope))) return null;
+        // Never more often than the interval used to push: a player switching tabs every few minutes would
+        // otherwise send the whole payload on each switch. A stamp missing, unreadable or ahead sends nothing
+        // (and `_mayHoldHotOnly` holds nothing then, so the interval pushes)
+        const sincePush = Date.now() - Date.parse(await readBookkeeping(KEY_LAST_PUSHED_AT, null));
+        if (!Number.isFinite(sincePush) || sincePush < AUTO_PUSH_INTERVAL_MS) return null;
         if (this.busy) return null;
         traceSync('push-held-sent-on-hidden');
         return this.push({ silent: true, unattended: true });

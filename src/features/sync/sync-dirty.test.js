@@ -640,6 +640,8 @@ describe('the interval push to a chunk gist with only hot records written (#909)
             settings.values.sync_auto = true;
             syncManager.isLeader = true;
             syncManager._watchHidden();
+            // Past the 15 minutes the hidden push waits after the last landed one
+            minutesLater(16);
             return {
                 hide: () => {
                     page.visibilityState = 'hidden';
@@ -667,6 +669,34 @@ describe('the interval push to a chunk gist with only hot records written (#909)
             expect(builds()).toBe(1);
             expect(gist.writes).toHaveLength(2);
             expect(gist.writes[1].manifest.hash).toBe('h:{"local":2}');
+        });
+
+        test('hidden again five minutes after its push, with fresh hot writes, it waits', async () => {
+            const page = hiddenPage();
+            write('xpHistory', ['xpHistory_603281']);
+            payload.text = '{"local":2}';
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(2);
+            // Back, five minutes of play, hidden again: within 15 minutes of that push, so nothing goes up
+            minutesLater(5);
+            write('xpHistory', ['xpHistory_603281']);
+            write('queueSnapshots', ['queueSnapshot_603281']);
+            payload.text = '{"local":3}';
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(2);
+            expect(builds()).toBe(1);
+        });
+
+        test('sends nothing within 15 minutes of the last push', async () => {
+            const page = hiddenPage();
+            minutesLater(14);
+            write('xpHistory', ['xpHistory_603281']);
+            payload.text = '{"local":2}';
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(1);
         });
 
         test('sends hot writes the interval would hold, before any tick held them', async () => {
