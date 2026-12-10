@@ -791,7 +791,8 @@ class NetworthHistory {
 
     /**
      * Append a snapshot and compact consecutive identical totals.
-     * If 3+ consecutive entries share the same total, keep only the first and last.
+     * If 3+ consecutive entries share the same total (and the same tax, where stamped), keep only the first and
+     * last.
      * @param {Object} snapshot - Snapshot object with t, total, and breakdown fields
      */
     pushSnapshot(snapshot) {
@@ -802,7 +803,12 @@ class NetworthHistory {
         // Count consecutive same-total entries from the end
         const currentTotal = snapshot.total;
         let runStart = this.history.length - 1;
-        while (runStart > 0 && this.history[runStart - 1].total === currentTotal) {
+        // Same total and, when both readings are stamped, same tax: coins swapped for tradable items leave the
+        // gross flat while the after-tax figure moves, and the forecast reads those daily changes
+        const sameAsCurrent = (point) =>
+            point.total === currentTotal &&
+            !(Number.isFinite(point.tax) && Number.isFinite(snapshot.tax) && point.tax !== snapshot.tax);
+        while (runStart > 0 && sameAsCurrent(this.history[runStart - 1])) {
             runStart--;
         }
 
