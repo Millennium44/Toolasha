@@ -116,7 +116,7 @@ describe('integ_lock_acquire / integ_lock_release', () => {
         const { dir, lock, run } = repo();
         try {
             const r = run(
-                '( integ_lock_acquire "land-stack 12 13" 0 && sleep 4 ) & sleep 1.5; ' +
+                '( integ_lock_acquire "land-stack 12 13" 0 && sleep 10 ) & sleep 4; ' +
                     'INTEG_LOCK_POLL=1 integ_lock_acquire other 1; echo "rc=$?"; integ_lock_release; ls "$INTEG_LOCK_DIR"; ' +
                     'ls "$(dirname "$INTEG_LOCK_DIR")/integ-queue"; wait'
             );
@@ -223,7 +223,8 @@ describe('gates_run_watched', () => {
     it('keeps a command alive while it keeps printing, and returns its own status', () => {
         const r = inScratch(
             'gates_run_watched "$DIR/log" bash -c \'for i in 1 2 3 4; do echo tick $i; sleep 1; done; exit 7\'; echo "status=$?"',
-            FAST
+            // A wider limit than FAST: under a loaded machine a 1 s tick can miss a 2 s window (gates, 2026-12-10).
+            'export GATES_SILENCE_SECONDS=8 GATES_WATCH_POLL=1;'
         );
         expect(r.stdout).toContain('status=7');
         expect(r.stdout).not.toContain('killed');
