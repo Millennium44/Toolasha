@@ -32,9 +32,9 @@ const CAP_BASES = ['taskCapProtection', 'taskCapCoinThreshold', 'taskCapCowbellT
 /** How long a let-through reroll counts as unanswered before the mark is dropped. */
 const IN_FLIGHT_MS = 3000;
 
-/** Coin ladder 10K doubling to 320K; cowbell 1 doubling to 32. */
+/** Coin price stays 10K on every reroll (measured live); cowbell 1 doubling to 32. */
 function ladderCost(kind, count) {
-    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : Math.min(10000 * Math.pow(2, count), 320000);
+    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : 10000;
 }
 
 const DEFAULT_COIN_THRESHOLD = 320000;
@@ -286,7 +286,7 @@ class TaskRerollProtection {
 
     /**
      * Returns true if the task card's reroll cost meets or exceeds the configured threshold.
-     * Coin progression: 10K → 20K → 40K → 80K → 160K → 320K (hard cap)
+     * Coin price: 10K on every reroll (measured live, it does not double)
      * Cowbell progression: 1 → 2 → 4 → 8 → 16 → 32 (hard cap)
      * A category whose limit allows zero rerolls (threshold at the minimum) is
      * trivially "at cap" from the start, so it never triggers the glow on its
@@ -298,7 +298,7 @@ class TaskRerollProtection {
     _cardIsAtCap(taskCard) {
         const quest = this._getQuestFromCard(taskCard);
         if (!quest) return false;
-        const coinCost = Math.min(10000 * Math.pow(2, quest.coinRerollCount), 320000);
+        const coinCost = 10000;
         const cowbellCost = Math.min(Math.pow(2, quest.cowbellRerollCount), 32);
         const coinAtCap = coinCost >= this.coinThreshold;
         const cowbellAtCap = cowbellCost >= this.cowbellThreshold;

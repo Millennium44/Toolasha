@@ -51,13 +51,13 @@ describe('sumBoardRerollSpend', () => {
 
     test('sums gold and cowbells across the active tasks only', () => {
         const taskRerollData = new Map([
-            [1, { coinRerollCount: 2, cowbellRerollCount: 0 }], // 10K + 20K = 30K
+            [1, { coinRerollCount: 2, cowbellRerollCount: 0 }], // 10K + 10K = 20K
             [2, { coinRerollCount: 0, cowbellRerollCount: 2 }], // 1 + 2 = 3
             [3, { coinRerollCount: 5, cowbellRerollCount: 5 }], // retired, not counted
         ]);
         const activeQuests = [quest(1, 0, 0), quest(2, 0, 0)];
 
-        expect(sumBoardRerollSpend(taskRerollData, activeQuests)).toEqual({ gold: 30000, cowbells: 3 });
+        expect(sumBoardRerollSpend(taskRerollData, activeQuests)).toEqual({ gold: 20000, cowbells: 3 });
     });
 
     test('a task with no reroll data yet contributes nothing', () => {
@@ -75,17 +75,17 @@ describe('sumBoardRerollSpend', () => {
         // that lands has no tracked entries at all, and the map alone would
         // render a rerolled board as "spent nothing"
         expect(sumBoardRerollSpend(new Map(), [quest(1, 2, 0), quest(2, 0, 2)])).toEqual({
-            gold: 30000,
+            gold: 20000,
             cowbells: 3,
         });
         // The whole map missing is the same case, one step earlier
-        expect(sumBoardRerollSpend(undefined, [quest(1, 2, 0)])).toEqual({ gold: 30000, cowbells: 0 });
+        expect(sumBoardRerollSpend(undefined, [quest(1, 2, 0)])).toEqual({ gold: 20000, cowbells: 0 });
     });
 
     test('a tracked count wins over the server payload', () => {
         // The tracker carries rerolls the payload has not caught up on
         const taskRerollData = new Map([[1, { coinRerollCount: 2, cowbellRerollCount: 0 }]]);
-        expect(sumBoardRerollSpend(taskRerollData, [quest(1, 0, 0)])).toEqual({ gold: 30000, cowbells: 0 });
+        expect(sumBoardRerollSpend(taskRerollData, [quest(1, 0, 0)])).toEqual({ gold: 20000, cowbells: 0 });
     });
 
     test('a tracked zero stays zero instead of collapsing into the payload', () => {
@@ -97,7 +97,7 @@ describe('sumBoardRerollSpend', () => {
 
     test('each currency falls back on its own', () => {
         const taskRerollData = new Map([[1, { coinRerollCount: 2 }]]);
-        expect(sumBoardRerollSpend(taskRerollData, [quest(1, 5, 2)])).toEqual({ gold: 30000, cowbells: 3 });
+        expect(sumBoardRerollSpend(taskRerollData, [quest(1, 5, 2)])).toEqual({ gold: 20000, cowbells: 3 });
     });
 });
 
@@ -165,12 +165,12 @@ describe('appearing on a panel that is already open', () => {
         try {
             taskRerollBadge.initialize();
             const badge = header.querySelector('.toolasha-reroll-spend-badge');
-            expect(badge.textContent).toBe('Rerolls: 30.0K\u{1f4b0}');
+            expect(badge.textContent).toBe('Rerolls: 20.0K\u{1f4b0}');
 
             // The load lands, carrying a reroll the payload had not caught up on
             taskRerollTracker.taskRerollData = new Map([[1, { coinRerollCount: 3, cowbellRerollCount: 0 }]]);
             taskRerollBadge._render();
-            expect(badge.textContent).toBe('Rerolls: 70.0K\u{1f4b0}');
+            expect(badge.textContent).toBe('Rerolls: 30.0K\u{1f4b0}');
         } finally {
             taskRerollTracker.taskRerollData = savedData;
         }

@@ -372,10 +372,10 @@ afterEach(() => {
 });
 
 describe('what the next reroll costs', () => {
-    test('the ladder doubles per currency and caps where the game caps it', () => {
+    test('cowbells double to 32 and coins stay at 10K (measured live 2026-12-10)', () => {
         expect(nextRerollCosts(quest(MILKING, 0, 0))).toEqual({ coin: 10000, cowbell: 1 });
-        expect(nextRerollCosts(quest(MILKING, 2, 3))).toEqual({ coin: 40000, cowbell: 8 });
-        expect(nextRerollCosts(quest(MILKING, 9, 9))).toEqual({ coin: 320000, cowbell: 32 });
+        expect(nextRerollCosts(quest(MILKING, 2, 3))).toEqual({ coin: 10000, cowbell: 8 });
+        expect(nextRerollCosts(quest(MILKING, 9, 9))).toEqual({ coin: 10000, cowbell: 32 });
     });
 
     test('a card with no readable quest has no price', () => {
@@ -585,7 +585,7 @@ describe('planning a walk down the board', () => {
         // before that read has come back plans against the old numbers, and the
         // first card — the one the player is looking at while they change the
         // setting — is exactly the one that gets it wrong.
-        stored.values.taskCapCoinThreshold_7 = 40000;
+        stored.values.taskCapCoinThreshold_7 = 10000;
         stored.values.taskCapCowbellThreshold_7 = 4;
         walk.coinThreshold = 320000;
         walk.cowbellThreshold = 32;
@@ -620,7 +620,7 @@ describe('planning a walk down the board', () => {
         // numbers but not the switch keeps refusing rerolls the popup itself
         // would wave through the moment the feature is turned off.
         stored.values.taskCapProtection_7 = false;
-        stored.values.taskCapCoinThreshold_7 = 40000;
+        stored.values.taskCapCoinThreshold_7 = 10000;
         stored.values.taskCapCowbellThreshold_7 = 4;
         board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING, 2, 2) }]);
 
@@ -631,7 +631,7 @@ describe('planning a walk down the board', () => {
     });
 
     test('a task both of whose rerolls are blocked is offered for discard', async () => {
-        stored.values.taskCapCoinThreshold_7 = 40000;
+        stored.values.taskCapCoinThreshold_7 = 10000;
         stored.values.taskCapCowbellThreshold_7 = 4;
         board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING, 2, 2) }]);
 
@@ -642,7 +642,7 @@ describe('planning a walk down the board', () => {
 
     test('with discard-at-limit off a blocked task is passed over instead', async () => {
         settings.values.tasks_rerollWalkTrashAtLimit = false;
-        stored.values.taskCapCoinThreshold_7 = 40000;
+        stored.values.taskCapCoinThreshold_7 = 10000;
         stored.values.taskCapCowbellThreshold_7 = 4;
         board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING, 2, 2) }]);
 
@@ -820,14 +820,14 @@ describe('planning a walk down the board', () => {
         expect(chipText()).toContain('Reroll #2 — 20.0K🪙');
     });
 
-    test('a card that has already paid one 10K reroll rerolls again under an 80K cap', async () => {
+    test('a card that has already paid a 10K reroll is still priced 10K under an 80K cap', async () => {
         stored.values.taskCapCoinThreshold_7 = 80000;
         stored.values.taskCapCowbellThreshold_7 = 1;
         board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING, 1, 0) }]);
 
         await walk.start();
 
-        expect(chipText()).toContain('Reroll #1 — 20.0K🪙 (cowbells blocked)');
+        expect(chipText()).toContain('Reroll #1 — 10.0K🪙 (cowbells blocked)');
     });
 
     test('an empty board says so rather than offering a press', async () => {

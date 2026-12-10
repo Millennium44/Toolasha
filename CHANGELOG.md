@@ -22,6 +22,10 @@ The ± beside a trigger tuner's gain was one standard error, next to bars that s
 
 The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
 
+### Task reroll prices match the game
+
+Coin rerolls cost 10K every time (they do not double), so the "Rerolls spent" badge, the cap shield and the reroll walk no longer overstate coin spend. Only cowbells double, 1 up to 32. The free reroll is now recognized by its shape (no number, no icon), so it works in other languages.
+
 ### Combat Sim no longer counts a guessed price as a drop's value
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
