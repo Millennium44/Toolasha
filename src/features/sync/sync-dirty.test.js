@@ -453,6 +453,8 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         ['a hot record written with a cold one', 'xpHistory', ['xpHistory_603281', 'skillCheckpointRec_603281_x']],
         ['a setting', 'settings', ['script_settingsMap_603281']],
         ['a bulk write that names no keys', 'xpHistory', null],
+        // Rewritten every few seconds while an action runs, and not a hot record: it sends the push at once
+        ["the loot log's current hour", 'lootLogHistory', [`lootLogRec_603281_${today()}T10`]],
     ])('%s goes up at once', async (_label, store, keys) => {
         write(store, keys);
         payload.text = '{"local":2}';
@@ -467,6 +469,21 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         payload.text = '{"local":2}';
         expect(await hourlyPush()).toEqual({ ok: true });
         expect(gist.writes).toHaveLength(2);
+    });
+
+    test("the leader's interval is the push that asks to wait", async () => {
+        const { AUTO_PUSH_INTERVAL_MS } = await import('./sync-manager.js');
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+        try {
+            const push = vi.spyOn(syncManager, 'push').mockResolvedValue({ ok: true });
+            vi.spyOn(syncManager, 'pull').mockResolvedValue({ ok: true });
+            syncManager._scheduleAuto();
+            vi.advanceTimersByTime(AUTO_PUSH_INTERVAL_MS);
+            expect(push).toHaveBeenCalledWith({ silent: true, unattended: true, hourly: true });
+        } finally {
+            syncManager.timers.clearAll?.();
+            vi.useRealTimers();
+        }
     });
 
     test('the session handoff push never waits', async () => {
@@ -488,6 +505,10 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         write('xpHistory', ['xpHistory_603281']);
         payload.text = '{"local":2}';
         minutesLater(44);
+        expect((await hourlyPush()).reason).toBe('hot-only');
+        // A real tick lands a few seconds short of a whole interval after the push's stamp: still held, so the
+        // push goes up at the fourth tick, once an hour
+        minutesLater(45 - 5 / 60);
         expect((await hourlyPush()).reason).toBe('hot-only');
         // The tick at 45 minutes is the last one before the hour: it pushes
         minutesLater(45);
