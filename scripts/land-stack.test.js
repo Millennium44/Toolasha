@@ -30,7 +30,8 @@ PRS=(${landed.join(' ')}); INTEG=/nowhere
 git() { return 0; }
 sleep() { :; }
 gh() {
-  if [ "$2" = list ]; then printf '%b' '${rows}'; return 0; fi
+  # The real call must ask for labels: without them gh prints only the first five columns
+  if [ "$2" = list ]; then case "$*" in *labels*) printf '%b' '${rows}' ;; *) printf '%b' '${rows}' | cut -f1-5 ;; esac; return 0; fi
   case "$3" in ${cases} esac
 }
 sync_changelog_conflict() { case "$1" in ${syncCases} esac; }

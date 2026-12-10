@@ -687,8 +687,8 @@ sync_other_prs() {
         else
             echo "  PR #$n: not synced ($(grep -E '^FAIL: ' <<<"$out" | head -n 1 | sed 's/^FAIL: //'))"
         fi
-    done < <(gh pr list --author @me --state open --json number,headRefName,headRefOid,baseRefName,isCrossRepository \
-        --jq '.[] | [.number,.headRefName,.headRefOid,.baseRefName,.isCrossRepository] | @tsv')
+    done < <(gh pr list --author @me --state open --json number,headRefName,headRefOid,baseRefName,isCrossRepository,labels \
+        --jq '.[] | [.number,.headRefName,.headRefOid,.baseRefName,.isCrossRepository,([.labels[].name] | join(","))] | @tsv')
 }
 
 # --- main -------------------------------------------------------------------------------------------
