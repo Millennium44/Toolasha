@@ -431,6 +431,7 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         ['the XP series', 'xpHistory', 'xpHistory_603281'],
         ['the queue snapshot', 'queueSnapshots', 'queueSnapshot_603281'],
         ['an alchemy session', 'alchemyHistory', 'transmuteSessionsRec_603281_2026-11-30'],
+        ["the net-worth series' month", 'networthHistory', `networthSeries_603281_${today().slice(0, 7)}`],
     ])('%s alone waits, without building', async (_label, store, key) => {
         write(store, [key]);
         payload.text = '{"local":2}';

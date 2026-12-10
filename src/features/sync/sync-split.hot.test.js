@@ -171,7 +171,8 @@ describe('hotRecordFlags', () => {
             false,
             true,
             false,
-            false,
+            // The net-worth series' newest month (#909)
+            true,
             false,
             false,
         ]);
@@ -185,6 +186,144 @@ describe('hotRecordFlags', () => {
         expect(hotRecordFlags('settings', ['xpHistory_1', 'queueSnapshot_1'])).toBeNull();
         expect(hotRecordFlags('combatStats', ['consumableTracker_1'])).toBeNull();
         expect(hotRecordFlags('toString', ['a'])).toBeNull();
+    });
+});
+
+/**
+ * A networth store in the order the payload carries it (sorted keys), with each character's monthly net-worth
+ * series beside the dated recorders: `months` months of series per character, the last one the newest.
+ */
+function networthWithSeries(characters, { size = 2000, seriesSize = 8000, months = 4 } = {}) {
+    const store = {};
+    for (const char of characters) {
+        for (const family of ['combatLootRec', 'itemFlowRec']) {
+            for (const day of ['2026-12-06', '2026-12-07', '2026-12-08']) store[`${family}_${char}_${day}`] = rec(size);
+        }
+        for (let month = 0; month < months; month += 1) {
+            store[`networthSeries_${char}_2026-${String(12 - months + 1 + month).padStart(2, '0')}`] = rec(seriesSize);
+        }
+        store[`prodIncomeRec_${char}_2026-11`] = rec(size);
+        store[`prodIncomeRec_${char}_2026-12`] = rec(size);
+    }
+    const keys = Object.keys(store).sort();
+    return Object.fromEntries(keys.map((key) => [key, store[key]]));
+}
+
+describe('the net-worth series is cut by its newest month (#909)', () => {
+    const keys = [
+        'combatLootRec_101_2026-12-08',
+        'networthSeries_101_2026-10',
+        'networthSeries_101_2026-11',
+        'networthSeries_101_2026-12',
+        'networthSeries_202_2026-11',
+        'networthSeries_202_2026-12',
+        'networthSeriesTomb_101',
+        'prodIncomeRec_101_2026-12',
+    ];
+
+    test("each character's newest month is hot, its older months cold", () => {
+        expect(hotRecordFlags('networthHistory', keys)).toEqual([true, false, false, true, false, true, false, true]);
+    });
+
+    test('the whole-family cut never makes the older months hot', () => {
+        expect(hotRecordFlags('networthHistory', keys, { newestOnly: false })).toEqual([
+            true,
+            false,
+            false,
+            true,
+            false,
+            true,
+            false,
+            true,
+        ]);
+    });
+
+    test('without it the store is cut exactly as before', () => {
+        expect(hotRecordFlags('networthHistory', keys, { newestOnlyFamilies: false })).toEqual([
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+        ]);
+    });
+
+    test('the write counter calls the current month hot and an old one cold', () => {
+        const now = Date.parse('2026-12-10T03:00:00.000Z');
+        expect(isHotWriteKey('networthHistory', 'networthSeries_101_2026-12', now)).toBe(true);
+        expect(isHotWriteKey('networthHistory', 'networthSeries_101_2026-10', now)).toBe(false);
+        expect(isHotWriteKey('networthHistory', 'networthSeriesTomb_101', now)).toBe(false);
+    });
+
+    test('adding the series never leaves the store a coarser cut than it had without it, at any budget', async () => {
+        const text = payloadText({ networthHistory: networthWithSeries(['101', '202', '303', '404']) });
+        const scan = await scanPayload(text);
+        const storeKeys = scan.stores.find((store) => store.name === 'networthHistory').keys;
+        const flagsFor = (options) => hotRecordFlags('networthHistory', storeKeys, options);
+        const steps = [
+            { newestOnly: true, newestOnlyFamilies: true },
+            { newestOnly: true, newestOnlyFamilies: false },
+            { newestOnly: false, newestOnlyFamilies: true },
+            { newestOnly: false, newestOnlyFamilies: false },
+        ];
+        const edges = (flags) => flags.slice(1).filter((flag, index) => flag !== flags[index]).length;
+        // Four characters in payload order (each family's keys together, characters in turn): the series' newest
+        // months add 8 edges to the finer cut, and 6 to the whole-family one
+        expect(steps.map((step) => edges(flagsFor(step)))).toEqual([31, 23, 8, 2]);
+        for (let budget = 0; budget <= HOT_CUT_BUDGET; budget += 1) {
+            const got = chooseHotFlags(scan, budget).get('networthHistory') ?? null;
+            // What the build before this one chose: finer cut, else whole families, else none
+            const before = [steps[1], steps[3]].map(flagsFor).find((flags) => edges(flags) <= budget) ?? null;
+            const expected = steps.map(flagsFor).find((flags) => edges(flags) <= budget) ?? null;
+            expect(got, `budget ${budget}`).toEqual(expected);
+            // Every record the earlier build cut hot is still hot
+            if (before) before.forEach((hot, index) => hot && expect(got[index], `budget ${budget}`).toBe(true));
+        }
+    });
+
+    test('with the full budget to itself, a three-character store cuts every newest month hot', async () => {
+        const text = payloadText({ networthHistory: networthWithSeries(['101', '202', '303']) });
+        const scan = await scanPayload(text);
+        const { spans } = planCut(text, scan, null);
+        const pieces = spans.map((span) => keysIn(text.slice(span.start, span.end)));
+        for (const char of ['101', '202', '303']) {
+            expect(pieces.find((piece) => piece.includes(`networthSeries_${char}_2026-12`))).toEqual([
+                `networthSeries_${char}_2026-12`,
+            ]);
+        }
+    });
+
+    test('an hourly point re-uploads the newest month alone, through the real packing path', async () => {
+        const stores = { settings: records('s', 200, 2000), networthHistory: networthWithSeries(['101', '202']) };
+        const before = await plan(payloadText(stores));
+        stores.networthHistory['networthSeries_202_2026-12'] = rec(8050, 7);
+        const text = payloadText(stores);
+        const after = await plan(text, before.manifest);
+        const known = new Set(before.parts.map((part) => part.f));
+        const changed = after.parts.filter((part) => !known.has(part.f));
+        expect(after.parts.length).toBe(before.parts.length);
+        expect(changed.map((part) => keysIn(text.slice(part.start, part.end)))).toEqual([
+            ['networthSeries_202_2026-12'],
+        ]);
+        // A build without the series rule drags the older months along with it
+        const scan = await scanPayload(text);
+        const cold = cutPayload(text, scan, after.fields.target, null).spans.find((span) =>
+            text.slice(span.start, span.end).includes('"networthSeries_202_2026-12"')
+        );
+        expect(keysIn(text.slice(cold.start, cold.end)).length).toBeGreaterThan(1);
+    });
+
+    test('a reader joins the new cut back byte for byte, plain, gzipped and sealed', async () => {
+        const text = payloadText({
+            settings: records('s', 100, 2000),
+            networthHistory: networthWithSeries(['101', '202', '303']),
+        });
+        for (const options of [{ compress: false }, { compress: true }, { compress: true, passphrase: 'p' }]) {
+            expect(await roundTrip(text, options)).toBe(text);
+        }
     });
 });
 
