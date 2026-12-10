@@ -62,6 +62,24 @@ describe('land-stack sync_other_prs', () => {
         expect(lines[1]).toContain('PR #13: not synced (PR #13: conflicts in more than CHANGELOG.md)');
     });
 
+    it('never syncs a release-please PR, by branch name or by autorelease label, and says why', () => {
+        const rows = [
+            '21\\trelease-please--branches--main\\tr1\\tmain\\tfalse',
+            '22\\tsome-branch\\tr2\\tmain\\tfalse\\tbug,autorelease: pending',
+            '23\\tplain\\tr3\\tmain\\tfalse\\tbug',
+        ].join('\\n');
+        const r = syncOthers({
+            rows: `${rows}\\n`,
+            mergeable: { 21: 'CONFLICTING', 22: 'CONFLICTING', 23: 'CONFLICTING' },
+            syncRc: { 21: 3, 22: 3, 23: 3 },
+        });
+        const lines = r.stdout.trim().split('\n');
+        expect(lines).toHaveLength(3);
+        expect(lines[0]).toContain('PR #21: skipped (release-please branch');
+        expect(lines[1]).toContain('PR #22: skipped (carries an autorelease label');
+        expect(lines[2]).toContain('PR #23: synced after the landing');
+    });
+
     it('says so, and syncs nothing, when GitHub never reports whether a PR conflicts', () => {
         const r = syncOthers({
             rows: '11\\tbranch\\tbbb\\tmain\\tfalse\\n',

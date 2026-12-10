@@ -651,12 +651,19 @@ push_all() {
 # next landing. A PR that conflicts elsewhere, targets another base, or fails to sync is skipped with a line saying so;
 # the landing itself has already succeeded, so nothing here fails the run.
 sync_other_prs() {
-    local line n ref oid base cross mstate tries landed rc out
+    local line n ref oid base cross labels mstate tries landed rc out
     git -C "$INTEG" fetch -q origin || { echo "  (other PRs not synced: fetch failed)"; return 0; }
-    while IFS=$'\t' read -r n ref oid base cross; do
+    while IFS=$'\t' read -r n ref oid base cross labels; do
         [ -n "$n" ] || continue
         for landed in "${PRS[@]}"; do [ "$landed" != "$n" ] || continue 2; done
         if [ "$base" != "main" ] || [ "$cross" != "false" ]; then continue; fi
+        # Release PRs belong to release-please: never merge into or push to them
+        case "$ref" in
+            release-please--*) echo "  PR #$n: skipped (release-please branch $ref; release PRs are never touched)"; continue ;;
+        esac
+        case ",$labels" in
+            *,autorelease*) echo "  PR #$n: skipped (carries an autorelease label; release PRs are never touched)"; continue ;;
+        esac
         # GitHub computes mergeability lazily after main moves: give it a moment
         for tries in 1 2 3 4 5 6; do
             mstate="$(gh pr view "$n" --json mergeable --jq .mergeable 2>/dev/null)" || mstate=UNKNOWN
