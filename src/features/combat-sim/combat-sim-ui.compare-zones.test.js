@@ -1256,8 +1256,13 @@ describe('Compare zones (#547)', () => {
         await press();
         const now = Date.now();
         vi.spyOn(Date, 'now').mockReturnValue(now + 31 * 60 * 1000);
+        // A control edit redraws the note, which asks the cache too: the age must survive that ask
+        ui._refreshZonesNote();
         await press();
         expect(zonesRun).toHaveLength(4);
+        // The reason is said, not lost with the expired entry (audit 2026-12-10)
+        expect(status()).toContain('Alpha T0 (measured over 30 minutes ago)');
+        expect(status()).toContain('Beta T0 (measured over 30 minutes ago)');
     });
 
     test('three zones combine with their shares', async () => {
