@@ -155,6 +155,20 @@ export function hotRecordFlags(storeName, keys, { newestOnly = true, newestOnlyF
  */
 const HOT_WRITE_DATE_SLACK_MS = 2 * 24 * 60 * 60 * 1000;
 
+/**
+ * Undated records the write counter ({@link isHotWriteKey}) counts as hot and the hot cut leaves cold, by store
+ * (see {@link HOT_WRITE_ONLY_FAMILIES} for why the two differ). Whole keys, matched exactly.
+ * - `characterActivityStatus` `character_<id>`: what character select shows for a character
+ *   (character-activity/character-activity-collector.js), rewritten with a fresh `observedAt` on every
+ *   `actions_updated` and `character_info_updated`, the same kind of record as the queue snapshot.
+ * - `characterActivityStatus` `accountPreferences`: three settings mirrored for character select, rewritten
+ *   beside it on every one of those messages. It changes only when one of those settings does, and that
+ *   settings write is cold, so the push goes up at once then.
+ */
+const HOT_WRITE_ONLY_KEYS = {
+    characterActivityStatus: [/^character_[0-9a-zA-Z]+$/, /^accountPreferences$/],
+};
+
 /** A loot log hour record, `lootLogRec_<charId>_<YYYY-MM-DDTHH>` (UTC hour); its floor and deletions keys differ */
 const LOOT_LOG_HOUR_KEY = /^lootLogRec_[0-9a-zA-Z]+_(\d{4}-\d{2}-\d{2}T\d{2})$/;
 
@@ -209,6 +223,9 @@ const HOT_WRITE_ONLY_FAMILIES = {
 export function isHotWriteKey(storeName, key, now = Date.now()) {
     if (typeof key !== 'string') return false;
     if (Object.hasOwn(HOT_KEY_PREFIXES, storeName) && HOT_KEY_PREFIXES[storeName].some((p) => key.startsWith(p))) {
+        return true;
+    }
+    if (Object.hasOwn(HOT_WRITE_ONLY_KEYS, storeName) && HOT_WRITE_ONLY_KEYS[storeName].some((re) => re.test(key))) {
         return true;
     }
     if (!Number.isFinite(now)) return false;

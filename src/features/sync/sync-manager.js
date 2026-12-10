@@ -746,7 +746,7 @@ class SyncManager {
             }
             // The interval's push to a chunk gist, with only hot records written since this device last matched
             // the gist: held for up to an hour (see `_mayHoldHotOnly`)
-            if (silent && hourly && (await this._mayHoldHotOnly(scope))) {
+            if (silent && hourly && !owesChunks && (await this._mayHoldHotOnly(scope))) {
                 traceSync('push-held-hot-only');
                 return { ok: true, skipped: true, reason: 'hot-only' };
             }

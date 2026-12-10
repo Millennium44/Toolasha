@@ -392,6 +392,15 @@ describe('isHotWriteKey (the write counter’s view of the same records)', () =>
         expect(hotRecordFlags('networthHistory', [`networthDetail_603281_${now}`])).toEqual([false]);
     });
 
+    test("character select's activity records are hot in their own store only", () => {
+        expect(isHotWriteKey('characterActivityStatus', 'character_603281', now)).toBe(true);
+        expect(isHotWriteKey('characterActivityStatus', 'accountPreferences', now)).toBe(true);
+        expect(isHotWriteKey('characterActivityStatus', 'character_603281_x', now)).toBe(false);
+        expect(isHotWriteKey('characterActivityStatus', 'accountPreferencesOld', now)).toBe(false);
+        expect(isHotWriteKey('settings', 'character_603281', now)).toBe(false);
+        expect(hotRecordFlags('characterActivityStatus', ['character_603281'])).toBeNull();
+    });
+
     test('anything malformed, or with no clock, is cold', () => {
         expect(isHotWriteKey('networthHistory', 'combatLootRec_603281', now)).toBe(false);
         expect(isHotWriteKey('networthHistory', 'combatLootRecTomb_603281', now)).toBe(false);

@@ -606,6 +606,31 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         expect(gist.writes).toHaveLength(2);
     });
 
+    test('a write in chunks owed to the gist is never held', async () => {
+        // A switching run superseded before its chunk rewrite: the owed note landed, the layout record still chunks
+        stored.map.toolasha_sync_writeLayout = { gistId: 'gist-1', split: false };
+        stored.map.toolasha_sync_chunksOwed = { gistId: 'gist-1' };
+        write('xpHistory', ['xpHistory_603281']);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true });
+        expect(builds()).toBe(1);
+        expect(gist.writes).toHaveLength(2);
+    });
+
+    test("character select's activity status, rewritten on every action message, still waits", async () => {
+        for (let i = 0; i < 20; i += 1) {
+            write('characterActivityStatus', ['character_603281']);
+            write('characterActivityStatus', ['accountPreferences']);
+            write('xpHistory', ['xpHistory_603281']);
+        }
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true, skipped: true, reason: 'hot-only' });
+        expect(builds()).toBe(0);
+        // Another record in the store (not one the collector writes) still goes up
+        write('characterActivityStatus', ['character_603281_extra']);
+        expect(await hourlyPush()).toEqual({ ok: true });
+    });
+
     test('a gist this device last wrote split is never held', async () => {
         stored.map.toolasha_sync_writeLayout = { gistId: 'gist-1', split: true };
         write('xpHistory', ['xpHistory_603281']);
