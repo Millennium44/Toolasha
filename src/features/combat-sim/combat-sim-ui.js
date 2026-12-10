@@ -14599,10 +14599,9 @@ class CombatSimUI {
     _reusableZoneRun(sig) {
         const hit = this._zoneRunCache?.get(sig);
         if (!hit) return null;
-        if (Date.now() - hit.at > ZONE_RUN_MAX_AGE_MS) {
-            this._zoneRunCache.delete(sig);
-            return null;
-        }
+        // Too old to reuse, but kept: `_zoneRemeasureReason` reads its age to say why the zone runs again, and the
+        // run that measures it replaces it under the same key (the cache is capped by ZONE_RUN_CACHE_MAX)
+        if (Date.now() - hit.at > ZONE_RUN_MAX_AGE_MS) return null;
         return hit.results;
     }
 
