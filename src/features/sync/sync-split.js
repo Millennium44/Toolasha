@@ -82,6 +82,28 @@ const HOT_DATED_PREFIXES = {
     networthHistory: ['combatLootRec', 'itemFlowRec', 'prodIncomeRec'],
 };
 
+/**
+ * Dated families whose newest record per character is hot, but never the whole family: each month of the series
+ * is a large record, so the whole-family fallback (see {@link chooseHotFlags}) would re-upload every month on
+ * every push. Their records are cut hot in a finer cut, or not at all.
+ * - `networthSeries`: the net-worth series (networth/networth-history.js), monthly records, a point an hour.
+ */
+const NEWEST_ONLY_DATED_PREFIXES = {
+    networthHistory: ['networthSeries'],
+};
+
+/**
+ * Every dated family of a store, for the write counter ({@link isHotWriteKey}).
+ * @param {string} storeName - The store
+ * @returns {Array<string>} Its family prefixes
+ */
+function datedFamilies(storeName) {
+    return [
+        ...(Object.hasOwn(HOT_DATED_PREFIXES, storeName) ? HOT_DATED_PREFIXES[storeName] : []),
+        ...(Object.hasOwn(NEWEST_ONLY_DATED_PREFIXES, storeName) ? NEWEST_ONLY_DATED_PREFIXES[storeName] : []),
+    ];
+}
+
 /** A dated recorder key: prefix, character id, chunk date (the day-row-retention.js pattern) */
 const DATED_KEY = /^([A-Za-z]+)_([0-9a-zA-Z]+)_(\d{4}-\d{2}(?:-\d{2})?)$/;
 
@@ -94,28 +116,35 @@ const DATED_KEY = /^([A-Za-z]+)_([0-9a-zA-Z]+)_(\d{4}-\d{2}(?:-\d{2})?)$/;
  * @param {Object} [options] - Options
  * @param {boolean} [options.newestOnly] - For a dated family, only each character's newest record is hot (the
  *   finer cut); false makes the whole family hot (one run per family, far fewer cuts)
+ * @param {boolean} [options.newestOnlyFamilies] - Also make each character's newest record hot in the families
+ *   that are never hot whole ({@link NEWEST_ONLY_DATED_PREFIXES}), whatever `newestOnly` says; false leaves
+ *   those families cold
  * @returns {Array<boolean>|null} One flag per key, or null when the store has no hot records
  */
-export function hotRecordFlags(storeName, keys, { newestOnly = true } = {}) {
+export function hotRecordFlags(storeName, keys, { newestOnly = true, newestOnlyFamilies = true } = {}) {
     const prefixes = Object.hasOwn(HOT_KEY_PREFIXES, storeName) ? HOT_KEY_PREFIXES[storeName] : null;
-    const dated = Object.hasOwn(HOT_DATED_PREFIXES, storeName) ? HOT_DATED_PREFIXES[storeName] : null;
-    if (!prefixes && !dated) return null;
+    const dated = Object.hasOwn(HOT_DATED_PREFIXES, storeName) ? HOT_DATED_PREFIXES[storeName] : [];
+    const newestAlways = Object.hasOwn(NEWEST_ONLY_DATED_PREFIXES, storeName)
+        ? NEWEST_ONLY_DATED_PREFIXES[storeName]
+        : [];
+    if (!prefixes && dated.length === 0 && newestAlways.length === 0) return null;
     const groups = new Array(keys.length).fill(null);
     const newest = new Map();
-    if (dated) {
-        keys.forEach((key, index) => {
-            const match = typeof key === 'string' ? DATED_KEY.exec(key) : null;
-            if (!match || !dated.includes(match[1])) return;
-            const group = `${match[1]}_${match[2]}`;
-            groups[index] = { group, date: match[3] };
-            const held = newest.get(group);
-            if (held === undefined || match[3] > held) newest.set(group, match[3]);
-        });
-    }
+    keys.forEach((key, index) => {
+        const match = typeof key === 'string' ? DATED_KEY.exec(key) : null;
+        if (!match) return;
+        const whole = dated.includes(match[1]);
+        if (!whole && !(newestOnlyFamilies && newestAlways.includes(match[1]))) return;
+        const group = `${match[1]}_${match[2]}`;
+        groups[index] = { group, date: match[3], whole };
+        const held = newest.get(group);
+        if (held === undefined || match[3] > held) newest.set(group, match[3]);
+    });
     return keys.map(
         (key, index) =>
             (typeof key === 'string' && Boolean(prefixes?.some((prefix) => key.startsWith(prefix)))) ||
-            (groups[index] !== null && (!newestOnly || newest.get(groups[index].group) === groups[index].date))
+            (groups[index] !== null &&
+                ((!newestOnly && groups[index].whole) || newest.get(groups[index].group) === groups[index].date))
     );
 }
 
@@ -141,9 +170,10 @@ export function isHotWriteKey(storeName, key, now = Date.now()) {
     if (Object.hasOwn(HOT_KEY_PREFIXES, storeName) && HOT_KEY_PREFIXES[storeName].some((p) => key.startsWith(p))) {
         return true;
     }
-    if (!Object.hasOwn(HOT_DATED_PREFIXES, storeName)) return false;
+    const families = datedFamilies(storeName);
+    if (families.length === 0) return false;
     const match = DATED_KEY.exec(key);
-    if (!match || !HOT_DATED_PREFIXES[storeName].includes(match[1])) return false;
+    if (!match || !families.includes(match[1])) return false;
     if (!Number.isFinite(now)) return false;
     const floor = new Date(now - HOT_WRITE_DATE_SLACK_MS).toISOString().slice(0, match[3].length);
     return match[3] >= floor;
@@ -183,8 +213,10 @@ function edgeCount(flags) {
 /**
  * The hot flags a write cuts by, within a budget of hot/cold boundaries. Stores take the budget in a fixed order
  * ({@link HOT_STORE_ORDER}); a store whose finer cut (each character's newest day) does not fit what is left
- * tries its whole-family cut, and gets none when that does not fit either. Decided from the key text alone, so
- * every device holding the same payload picks the same cuts.
+ * tries its whole-family cut, and gets none when that does not fit either. A family that is never hot whole
+ * ({@link NEWEST_ONLY_DATED_PREFIXES}) is tried in each, then dropped from it, so adding one never leaves a store
+ * a coarser cut than it had without it. Decided from the key text alone, so every device holding the same
+ * payload picks the same cuts.
  * @param {Object|null} scan - From {@link scanPayload}
  * @param {number} [budget] - Boundaries allowed
  * @returns {Map<string, Array<boolean>>} Flags by store name, for the stores that got a share
@@ -193,11 +225,17 @@ export function chooseHotFlags(scan, budget = HOT_CUT_BUDGET) {
     const chosen = new Map();
     if (!scan) return chosen;
     let left = budget;
+    const ladder = [
+        { newestOnly: true, newestOnlyFamilies: true },
+        { newestOnly: true, newestOnlyFamilies: false },
+        { newestOnly: false, newestOnlyFamilies: true },
+        { newestOnly: false, newestOnlyFamilies: false },
+    ];
     for (const name of HOT_STORE_ORDER) {
         const store = scan.stores.find((candidate) => candidate.name === name);
         if (!store || !Array.isArray(store.keys) || store.keys.length < 2) continue;
-        for (const newestOnly of [true, false]) {
-            const flags = hotRecordFlags(name, store.keys, { newestOnly });
+        for (const step of ladder) {
+            const flags = hotRecordFlags(name, store.keys, step);
             const edges = flags ? edgeCount(flags) : 0;
             if (edges === 0 || edges > left) continue;
             chosen.set(name, flags);
