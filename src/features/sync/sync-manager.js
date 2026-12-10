@@ -97,7 +97,14 @@ import { syncPhase } from './sync-phase.js';
 import { DAMAGED_SYNC_RECORD_NOTICE } from './sync-notices.js';
 import { repairFromGist, rebuildExternalKeys } from './sync-repair.js';
 import { KEY_EXTERNAL_KEYS } from './sync-external-keys.js';
-import { startSyncDirtyTracker, syncWriteGeneration, markSyncClean, unchangedSinceClean } from './sync-dirty.js';
+import {
+    startSyncDirtyTracker,
+    syncWriteGeneration,
+    syncColdWriteGeneration,
+    markSyncClean,
+    unchangedSinceClean,
+    onlyHotSinceClean,
+} from './sync-dirty.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { flushPersistedRecords } from '../../utils/persisted-record.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
@@ -339,6 +346,13 @@ export async function getSyncDiagnostics() {
 }
 
 export const AUTO_PUSH_INTERVAL_MS = 15 * 60 * 1000;
+
+/**
+ * The longest the interval push to a chunk-layout gist holds back changes to hot records alone (see
+ * `_mayHoldHotOnly`), counted from this device's last landed push. A chunk write re-uploads the whole payload,
+ * several megabytes, for an XP series or queue snapshot that changes on nearly every tick.
+ */
+export const HOT_ONLY_PUSH_EVERY_MS = 60 * 60 * 1000;
 
 /** How long after the settings land a startup pull that stood down for a switch waits for the dust */
 const OWED_PULL_DELAY_MS = 5 * 1000;
@@ -590,13 +604,16 @@ class SyncManager {
      * @param {boolean} [options.unattended=false] - Nobody pressed a button for this push (the
      *   interval, a session handoff): it never removes the gist's encryption
      *   and never writes a gist it could not list. See `writeSyncGist`.
+     * @param {boolean} [options.hourly=false] - The interval's push: with `silent`, it may hold back changes to
+     *   hot records alone for up to an hour (see `_mayHoldHotOnly`). Every other push, the session handoff's
+     *   included, goes up at once
      * @returns {Promise<{ok: boolean, skipped?: boolean, reason?: string}>} Outcome
      */
-    async push({ silent = false, unattended = false } = {}) {
+    async push({ silent = false, unattended = false, hourly = false } = {}) {
         const heldBack = this._holdForSettings('push', silent);
         if (heldBack) return heldBack;
         return this._run('push', silent, (opToken) =>
-            this._withScope(opToken, () => this._doPush(silent, opToken, unattended))
+            this._withScope(opToken, () => this._doPush(silent, opToken, unattended, null, 0, { hourly }))
         );
     }
 
@@ -634,6 +651,7 @@ class SyncManager {
             return await operation();
         } finally {
             this._opScopes.delete(opToken);
+            this._opBuilds?.delete(opToken);
         }
     }
 
@@ -668,10 +686,12 @@ class SyncManager {
      *   `raceRound` counts the re-merges made after finding this push's write replaced another device's.
      * @param {number} [checkRounds=0] - How many times a pressed Push has found the gist moved since its trim
      *   check and checked again
+     * @param {{hourly?: boolean}} [options] - `hourly`: the interval's push, which may hold back changes to hot
+     *   records alone (see `push`)
      * @returns {Promise<{ok: boolean, skipped?: boolean, reason?: string}>} Outcome
      * @private
      */
-    async _doPush(silent, opToken, unattended = false, merged = null, checkRounds = 0) {
+    async _doPush(silent, opToken, unattended = false, merged = null, checkRounds = 0, { hourly = false } = {}) {
         // Every wait below hands the page a frame on a large payload. What they work on cannot move meanwhile:
         // the payload is a string in hand, its fingerprint is of that string, and a write landing later
         // counts toward the next push because the write count was taken before the build. The payload holds
@@ -704,15 +724,30 @@ class SyncManager {
         // and is never absorbed into the clean point.
         let localPayload = merged?.localText;
         let builtAtGeneration = null;
+        let builtAtColdGeneration = null;
         if (!merged) {
             startSyncDirtyTracker();
             await flushPersistedRecords();
             if (silent && unchangedSinceClean(scope, await readBookkeeping(KEY_LAST_HASH, null))) {
                 return { ok: true, skipped: true, reason: 'unchanged' };
             }
+            // The interval's push to a chunk gist, with only hot records written since this device last matched
+            // the gist: held for up to an hour (see `_mayHoldHotOnly`)
+            if (silent && hourly && (await this._mayHoldHotOnly(scope))) {
+                traceSync('push-held-hot-only');
+                return { ok: true, skipped: true, reason: 'hot-only' };
+            }
             await storage.flushAll?.();
             builtAtGeneration = syncWriteGeneration(scope);
+            builtAtColdGeneration = syncColdWriteGeneration(scope);
             localPayload = await buildPayloadJSON(scope);
+            // For the merged upload this build may turn into (see the clean point after the write)
+            this._opBuilds ??= new Map();
+            this._opBuilds.set(opToken, {
+                text: localPayload,
+                generation: builtAtGeneration,
+                coldGeneration: builtAtColdGeneration,
+            });
         }
         // What goes up, and what this device holds. They differ only for a
         // merged upload; the fingerprint remembered is always this device's,
@@ -722,7 +757,12 @@ class SyncManager {
         let localHash = merged ? await contentHashSliced(localPayload) : hash;
 
         if (!merged && silent && localHash === (await readBookkeeping(KEY_LAST_HASH, null))) {
-            markSyncClean({ generation: builtAtGeneration, lastHash: localHash, scope });
+            markSyncClean({
+                generation: builtAtGeneration,
+                coldGeneration: builtAtColdGeneration,
+                lastHash: localHash,
+                scope,
+            });
             return { ok: true, skipped: true, reason: 'unchanged' };
         }
 
@@ -1119,9 +1159,24 @@ class SyncManager {
 
         // The fingerprint just stored is of the payload built above, so the
         // database as it stood then is clean. A merged upload's local text was
-        // built by an earlier call; its next push builds once to say so.
-        if (builtAtGeneration !== null && !merged?.mergeFailed)
-            markSyncClean({ generation: builtAtGeneration, lastHash: localHash, scope });
+        // built by an earlier call in this operation, whose counts it kept: the
+        // same text, so the same database. Any other local text (a pressed Push
+        // that rebuilt it) leaves the next push to build once to say so.
+        const builtFrom = merged ? this._opBuilds?.get(opToken) : null;
+        const clean =
+            builtAtGeneration !== null
+                ? { generation: builtAtGeneration, coldGeneration: builtAtColdGeneration }
+                : builtFrom && builtFrom.text === merged.localText
+                  ? builtFrom
+                  : null;
+        if (clean && !merged?.mergeFailed) {
+            markSyncClean({
+                generation: clean.generation,
+                coldGeneration: clean.coldGeneration,
+                lastHash: localHash,
+                scope,
+            });
+        }
 
         if (!silent) {
             showToast(`Synced to GitHub (${scope === 'everything' ? 'everything' : 'settings only'}).`);
@@ -1548,6 +1603,42 @@ class SyncManager {
             console.warn('[Sync] Could not read the stored split-layout setting; following the gist:', error);
         }
         return { split: on, follows: !chosen };
+    }
+
+    /**
+     * Whether the interval's push may hold back what changed since this device last matched the gist, for at most
+     * {@link HOT_ONLY_PUSH_EVERY_MS} after its last landed push. Only when every one of these holds; anything
+     * unknown or unreadable pushes:
+     * - every write since the clean point touched hot records only (sync-dirty `onlyHotSinceClean`, which also
+     *   needs other tabs' writes to be heard, the stored fingerprint and scope unchanged, and a point under an
+     *   hour old). A page load has no clean point, so its first interval push sends whatever the last page left;
+     * - this device's last push to the linked gist settled on chunks (`KEY_WRITE_LAYOUT`). A split gist is never
+     *   held: its write sends only the changed parts;
+     * - the device did not choose split by hand (its next write switches the gist);
+     * - the next tick would still fall inside the hour since the last landed push (`KEY_LAST_PUSHED_AT`), by
+     *   this device's clock; a stamp in the future or missing pushes.
+     * @param {'settings'|'everything'} scope - The operation's scope
+     * @returns {Promise<boolean>} True to skip this tick
+     * @private
+     */
+    async _mayHoldHotOnly(scope) {
+        try {
+            if (!onlyHotSinceClean(scope, await readBookkeeping(KEY_LAST_HASH, null))) return false;
+            const gistId = await readBookkeeping(KEY_GIST_ID, null);
+            const last = await readBookkeeping(KEY_WRITE_LAYOUT, null);
+            if (!gistId || !last || typeof last !== 'object' || last.gistId !== gistId || last.split !== false) {
+                return false;
+            }
+            const layout = await this._writeLayout();
+            if (layout.split && !layout.follows) return false;
+            const pushedAt = Date.parse(await readBookkeeping(KEY_LAST_PUSHED_AT, null));
+            const elapsed = Date.now() - pushedAt;
+            if (!Number.isFinite(elapsed) || elapsed < 0) return false;
+            return elapsed + AUTO_PUSH_INTERVAL_MS < HOT_ONLY_PUSH_EVERY_MS;
+        } catch (error) {
+            console.warn('[Sync] Could not tell whether the push may wait; pushing:', error);
+            return false;
+        }
     }
 
     /**
@@ -3498,7 +3589,7 @@ class SyncManager {
         traceSync('schedule-started');
         this.timers.registerInterval(
             setInterval(() => {
-                this.push({ silent: true, unattended: true });
+                this.push({ silent: true, unattended: true, hourly: true });
             }, AUTO_PUSH_INTERVAL_MS)
         );
 
