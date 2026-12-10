@@ -1270,6 +1270,15 @@ export async function calculateNetworth() {
         }
     }
 
+    // The market tax the value counted in the total would still owe if it were sold. Only items the market
+    // trades are taxed, so coins and untradable items add nothing; a sell listing is already valued net of its
+    // fee. Excluded items are included, because the history's `total` counts them too.
+    let marketTax = 0;
+    const taxOn = (itemHrid, value) => {
+        if (itemHrid === '/items/coin' || gameData.itemDetailMap[itemHrid]?.isTradable !== true) return 0;
+        return (value || 0) * (itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX);
+    };
+
     // Accumulate excluded amounts keyed by type:value
     const excludedByKey = new Map();
     const trackExcluded = (type, value, name, amount) => {
@@ -1304,6 +1313,7 @@ export async function calculateNetworth() {
         const itemDetails = gameData.itemDetailMap[item.itemHrid];
         const itemName = itemDetails?.name || item.itemHrid.replace('/items/', '');
         const displayName = item.enhancementLevel > 0 ? `${itemName} +${item.enhancementLevel}` : itemName;
+        marketTax += taxOn(item.itemHrid, value);
 
         // Check exclusions in priority order: assetType > item > loadout
         if (entireEquippedExcluded) {
@@ -1418,6 +1428,8 @@ export async function calculateNetworth() {
         const categoryHrid = itemDetails?.categoryHrid || '/item_categories/other';
         const isAbilityBook = categoryHrid === '/item_categories/ability_book';
         const booksAsInventory = config.getSetting('networth_abilityBooksAsInventory') === true;
+        // A book valued as a fixed asset is costed, not sold
+        if (!(isAbilityBook && !booksAsInventory)) marketTax += taxOn(item.itemHrid, value);
 
         // Check item-level and category-level exclusions
         if (isExcluded('item', item.itemHrid)) {
@@ -1519,6 +1531,8 @@ export async function calculateNetworth() {
                 creditRates
             );
 
+            // An ended listing's handed-back units are held items again, not yet netted of the fee
+            if (ended) marketTax += taxOn(listing.itemHrid, value);
             const listingValue = value * (1 - fee) + listing.unclaimedCoinCount;
             listingsValue += listingValue;
             listingsBreakdown.push({
@@ -1547,6 +1561,7 @@ export async function calculateNetworth() {
             // header's own "unclaimed" figure counts them on every listing.
             // They cannot double-count `quantity * price`, which is what is
             // still locked against the units that have *not* filled.
+            marketTax += taxOn(listing.itemHrid, unclaimedValue);
             const listingValue = quantity * listing.price + unclaimedValue + (listing.unclaimedCoinCount || 0);
             listingsValue += listingValue;
             listingsBreakdown.push({
@@ -1719,6 +1734,8 @@ export async function calculateNetworth() {
 
     return {
         totalNetworth,
+        // Tax the counted-and-excluded value would owe on the market; the history stores it as `tax`
+        marketTax,
         valuation,
         // 'pending' when the list was still unread at either end of this run (or the character changed under it),
         // 'failed' when a read was attempted and the list is unreadable, else 'loaded'

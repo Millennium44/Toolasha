@@ -558,8 +558,13 @@ class NetworthHistoryChart {
         if (config.getSetting('networth_forecast')) {
             this.forecastSection = createForecastSection({
                 getHistory: () => networthHistory.getForecastHistory?.() ?? networthHistory.history,
-                // The forecast starts from where net worth really is; its drift reads the rebased growth series
-                getCurrent: () => networthHistory.history.filter((point) => point.total > 0).at(-1)?.total ?? null,
+                // The forecast starts from where net worth really is, after market tax; its drift reads the rebased
+                // growth series, whose last point is that level
+                getCurrent: () =>
+                    (networthHistory.getForecastHistory?.() ?? networthHistory.history)
+                        .filter((point) => point.total > 0)
+                        .at(-1)?.total ?? null,
+                getBasis: () => networthHistory.getForecastSeries?.() ?? null,
             });
             modal.appendChild(this.forecastSection.element);
         }

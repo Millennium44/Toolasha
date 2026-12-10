@@ -8,6 +8,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Combat Sim upgrades compared across two or three zones
 
+### Net worth forecast is after tax
+
+The forecast now projects what you could keep: the 4% market tax comes off tradable items only, never coins or untradable items. Older history is scaled to match so past growth is unchanged, and the section says "after tax" beside its figures.
+
+### Settings tag the ones that need a refresh
+
 Tick Compare zones on the Upgrade tab and give each zone your share of play time: each upgrade then shows its gain in every zone and the weighted gain per hour, with its cost counted once and any zone where it loses marked. Changing a share recomputes instantly, and a zone measured in the last half hour is reused while nothing it depends on (build, prices, held items, settings) has changed.
 
 ### Combat Sim no longer counts a guessed price as a drop's value
