@@ -6326,6 +6326,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         // until it is priced, so it is neither ranked as a gain, budgeted as one, nor given a payback
         const costUnpricedBaseline = unpricedReplacedDrinks(base.metrics, [candidate]);
         const costUnpriced = [...new Set([...newlyUnpricedCosts(base.metrics, metrics), ...costUnpricedBaseline])];
+        // A running cost priced from the game's market value (no order book) moves the gain: still counted, marked
+        const costEstimated = newlyEstimatedCosts(base.metrics, metrics);
         const economics = withUnknownCost(
             computeEconomics(candidate.cost, base.metrics, metrics),
             costUnpriced,
@@ -6364,6 +6366,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             economics,
             ...(costUnpriced.length ? { costUnpriced } : {}),
             ...(costUnpricedBaseline.length ? { costUnpricedBaseline } : {}),
+            ...(costEstimated.length ? { costEstimated } : {}),
             noise,
             significantBy,
             // The single flag `planWithinBudget` reads. A row is worth planning
@@ -6525,6 +6528,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                             row.alongside.significantBy.profit = false;
                             row.alongside.costUnpriced = bothUnpriced;
                         }
+                        const bothEstimated = newlyEstimatedCosts(baselineMetrics, bothMetrics);
+                        if (bothEstimated.length) row.alongside.costEstimated = bothEstimated;
                     }
                 }
             }
@@ -7190,6 +7195,10 @@ export function computeMetrics(simResult, gameData, playerHrid, hours, { priceCa
         unpricedCost: [...(revenue.unpricedConsumables || []), ...(revenue.unpricedKeys || [])],
         // Per hour, by item, for `unpricedCost`: what `newlyUnpricedCosts` compares when both runs left one unpriced
         unpricedCostRates: revenue.unpricedRates || {},
+        // Running costs priced from the game's official market value (an empty book), with their per-hour use:
+        // counted, but estimates, so a figure resting on them is marked (`newlyEstimatedCosts`)
+        estimatedCost: revenue.estimatedConsumables || [],
+        estimatedCostRates: revenue.estimatedRates || {},
         deathsPerHour: deaths,
         encountersPerHour: encounters,
         dps: (simResult.totalDamageDealt?.[playerHrid] || 0) / (simHours * 3600),
@@ -7747,6 +7756,26 @@ function unpricedReplacedDrinks(baseline, candidates) {
 
 /** How much more of an already-unpriced item a candidate must spend, as a share, before it counts as more */
 const UNPRICED_MORE_TOLERANCE = 0.02;
+
+/**
+ * The running costs whose estimated price (the game's market value, read for an empty order book) moves a
+ * comparison: an item priced that way in either run whose use per hour differs between the two, past the same 2%
+ * sampling margin `newlyUnpricedCosts` allows. One used at the same rate in both cancels out of the gain and is not
+ * named. The figures are still counted: this only says which of them rest on an estimate.
+ * @param {Object} baseline - `computeMetrics` of the baseline
+ * @param {Object} upgraded - `computeMetrics` of the candidate (or the basket)
+ * @returns {string[]} Item hrids, empty when nothing estimated moves the comparison
+ */
+export function newlyEstimatedCosts(baseline, upgraded) {
+    const baseRates = baseline?.estimatedCostRates || {};
+    const upRates = upgraded?.estimatedCostRates || {};
+    const named = new Set([...(baseline?.estimatedCost || []), ...(upgraded?.estimatedCost || [])]);
+    return [...named].filter((name) => {
+        const base = Number(baseRates[name]) || 0;
+        const up = Number(upRates[name]) || 0;
+        return Math.abs(up - base) > Math.max(base, up) * UNPRICED_MORE_TOLERANCE;
+    });
+}
 
 /**
  * Economics with an unknown running cost marked: no ROI or repay time is quoted (a finite figure would read as a
@@ -10282,6 +10311,8 @@ export async function confirmUpgradeBudgetPlan(picks, context) {
     // ceiling, so no ROI or payback is quoted and the result says what was missing
     const costUnpricedBaseline = unpricedReplacedDrinks(pricedBaseline, candidates);
     const costUnpriced = [...new Set([...newlyUnpricedCosts(pricedBaseline, metrics), ...costUnpricedBaseline])];
+    // Priced from the game's market value (no order book): counted, but the confirmed gain says it rests on it
+    const costEstimated = newlyEstimatedCosts(pricedBaseline, metrics);
     const economics = withUnknownCost(
         computeEconomics(totalCost, pricedBaseline, metrics),
         costUnpriced,
@@ -10312,6 +10343,7 @@ export async function confirmUpgradeBudgetPlan(picks, context) {
         simResult: combinedResult,
         ...(costUnpriced.length ? { provisional: true, costUnpriced } : {}),
         ...(costUnpricedBaseline.length ? { costUnpricedBaseline } : {}),
+        ...(costEstimated.length ? { costEstimated } : {}),
     };
 }
 

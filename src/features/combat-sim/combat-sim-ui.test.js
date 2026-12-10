@@ -598,6 +598,10 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: () => ({}),
+    // An item in `mocks.estimated` is priced from the game's market value (an empty book)
+    getItemPriceInfo: (hrid) =>
+        mocks.estimated?.has(hrid) ? { price: 1, source: 'value', estimated: true } : { price: 1, estimated: false },
+    isPriceEstimated: (hrid) => Boolean(mocks.estimated?.has(hrid)),
     getItemPrice: (hrid, options = {}) => {
         const price = mocks.prices[hrid] || { bid: 0, ask: 0 };
         const side = options.side === 'buy' ? 'buy' : 'sell';
@@ -1968,6 +1972,31 @@ describe('the panel', () => {
         const sheet = exported[exported.length - 1]();
         expect(sheet.columns.map((c) => c.key)).toContain('costUnpriced');
         expect(sheet.rows[0].costUnpriced).toBe('Wisdom Coffee');
+    });
+
+    test('a row whose running cost is priced from the market value marks its profit gain as an estimate (#1293)', async () => {
+        const estimated = {
+            ...row('Cheap ring', { slot: '/equipment_types/ring', cost: 100, profitGain: 50 }),
+            costEstimated: ['/items/wisdom_coffee'],
+            noise: { dps: 1, xp: 1, profit: 1, encounters: 1, deaths: 1 },
+            significantBy: { dps: true, xp: true, profit: true, encounters: true, deaths: true },
+            economics: { profitGainPerHour: 50, paybackHours: 5, repayHours: 2, roiAnnualPct: 10 },
+        };
+        mocks.upgradeResult = { baseline: BASELINE, results: [estimated], food: null };
+        selectZone();
+        ui._upgradeHiddenColumns = new Set();
+
+        await ui._onUpgradeAnalyze();
+
+        const results = ui.panel.querySelector('#mwi-csim-upgrade-results');
+        const marks = [...results.querySelectorAll('[data-cost-estimated]')];
+        // The ΔProfit cell reads "~", the error bar says estimate, and every tooltip names the item and why
+        expect(marks.some((node) => node.textContent.startsWith('~ '))).toBe(true);
+        expect(marks.some((node) => node.textContent.includes('estimate'))).toBe(true);
+        expect(marks.every((node) => /wisdom_coffee/.test(node.title || node.textContent))).toBe(true);
+        // Still a figure: not a ceiling, and nothing is excluded
+        expect(results.querySelector('[data-cost-unpriced]')).toBeNull();
+        expect(results.textContent).toContain('Cheap ring');
     });
 
     test('a shrine row priced without its tokens marks every figure built on that price, and a guess reads as one', async () => {

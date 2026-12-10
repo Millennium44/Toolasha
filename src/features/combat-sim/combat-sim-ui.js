@@ -7,7 +7,7 @@ import config from '../../core/config.js';
 import marketAPI from '../../api/marketplace.js';
 import dataManager from '../../core/data-manager.js';
 import { runInBackground } from '../../utils/background-work.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, isPriceEstimated } from '../../utils/market-data.js';
 import { isTestServer } from '../../utils/game-server.js';
 import {
     missingMaterialsButton,
@@ -470,12 +470,35 @@ export function budgetUpkeepSum(plan, baseline) {
 export function budgetUpkeepGaps(items) {
     const added = new Set();
     const removed = new Set();
+    const estimated = new Set();
     for (const item of items || []) {
         const dropped = new Set(item?.costUnpricedBaseline || []);
         for (const name of dropped) removed.add(name);
         for (const name of item?.costUnpriced || []) if (!dropped.has(name)) added.add(name);
+        for (const name of item?.costEstimated || []) estimated.add(name);
     }
-    return { added: [...added], removed: [...removed] };
+    return { added: [...added], removed: [...removed], estimated: [...estimated] };
+}
+
+/**
+ * Item names for a list of item hrids, for a note or a tooltip
+ * @param {string[]} hrids
+ * @returns {string} "Coffee A, Coffee B"
+ */
+function costItemNames(hrids) {
+    return (hrids || []).map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid)).join(', ');
+}
+
+/**
+ * The tooltip for a figure resting on a running cost priced from the game's market value (an empty order book)
+ * @param {string[]} hrids - `costEstimated`
+ * @returns {string}
+ */
+function estimatedCostTitle(hrids) {
+    return (
+        `Estimated: ${costItemNames(hrids)} priced from the game's market value (no order book), ` +
+        'not a market quote.'
+    );
 }
 
 /**
@@ -488,14 +511,20 @@ export function budgetUpkeepGaps(items) {
 export function budgetUpkeepMarked(value, gaps) {
     const added = gaps?.added || [];
     const removed = gaps?.removed || [];
-    if (!added.length && !removed.length) return { text: budgetUpkeepText(value), partial: false, title: '' };
+    const estimated = gaps?.estimated || [];
+    if (!added.length && !removed.length && !estimated.length) {
+        return { text: budgetUpkeepText(value), partial: false, title: '' };
+    }
     const title = [
         added.length ? `No price for ${added.join(', ')}: counted as free, so the real upkeep is higher.` : '',
         removed.length ? `No price for ${removed.join(', ')} given up: its saving is not counted.` : '',
+        estimated.length ? estimatedCostTitle(estimated) : '',
     ]
         .filter(Boolean)
         .join(' ');
-    return { text: `${removed.length ? '~' : '≥ '}${budgetUpkeepText(value)}`, partial: true, title };
+    // An estimate alone is a figure, marked "~"; a cost counted as free still makes it a floor
+    const mark = removed.length || !added.length ? '~' : '≥ ';
+    return { text: `${mark}${budgetUpkeepText(value)}`, partial: true, title };
 }
 
 /** "+85K/hr" or "−12K/hr" */
@@ -10196,12 +10225,18 @@ class CombatSimUI {
                 const costDayStr = cons.unitCost > 0 ? formatKMB(Math.round(costPerHr * 24)) : '—';
                 const costTotalStr = cons.unitCost > 0 ? formatKMB(Math.round(cons.totalCost)) : '—';
                 const cColor = cons.unitCost > 0 ? costColor : '#444';
+                // Priced from the game's market value, the book being empty: counted, marked as an estimate
+                const estimated =
+                    cons.unitCost > 0 && isPriceEstimated(cons.itemHrid, { context: 'profit', side: 'buy' });
+                const estMark = estimated
+                    ? `<span data-cost-estimated style="color:#e8a87c;" title="${escapeAttribute(estimatedCostTitle([cons.itemHrid]))}">~</span>`
+                    : '';
 
                 html += `<div class="mwi-csim-loot-row" style="${costRowStyle}">`;
                 html += `<span style="${labelStyle} flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(cons.itemHrid, name)}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(perHr)}>${perHrStr}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(perHr * 24)}>${perDayStr}</span>`;
-                html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(costPerHr) : ''}>${costHrStr}</span>`;
+                html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(costPerHr) : ''}>${estMark}${costHrStr}</span>`;
                 html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(costPerHr * 24) : ''}>${costDayStr}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(cons.total)}>${totalStr}</span>`;
                 html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${cons.unitCost > 0 ? exactTitleAttr(cons.totalCost) : ''}>${costTotalStr}</span>`;
@@ -16911,7 +16946,16 @@ class CombatSimUI {
         // The error bar on each percentage, and a note when the delta has not
         // cleared it. Without this a 0.2% "gain" off ninety encounters reads
         // exactly like a 15% one off nine thousand
-        const errorBar = (key) => {
+        // A profit change resting on a running cost priced from the game's market value (no order book): counted,
+        // and marked as an estimate
+        const estimatedMark = (key) =>
+            key === 'profit' && r.costEstimated?.length && !r.costUnpriced?.length
+                ? `<span data-cost-estimated style="color:#e8a87c;" title="${escapeAttribute(
+                      estimatedCostTitle(r.costEstimated)
+                  )}"> ~estimate</span>`
+                : '';
+        const errorBar = (key) => noiseBar(key) + estimatedMark(key);
+        const noiseBar = (key) => {
             // An unpriced running cost makes the profit delta a ceiling: the reason is the thing to say, not
             // "within noise" (the figure is a bound, not a measurement being judged against sampling error)
             if (key === 'profit' && r.costUnpriced?.length) {
@@ -17093,6 +17137,14 @@ class CombatSimUI {
 
         if (detail?.unpriced?.length) {
             parts.push(`<span style="color:#ff9800;">No price found for ${detail.unpriced.join(', ')}.</span>`);
+        }
+
+        // Running costs priced from the game's market value (no order book): the gain is a figure, but an estimate
+        if (r.costEstimated?.length && !r.costUnpriced?.length) {
+            parts.push(
+                `<span data-cost-estimated style="color:#e8a87c;">The profit gain rests on estimated prices for ` +
+                    `${escapeAttribute(costItemNames(r.costEstimated))} (the game's market value; no order book).</span>`
+            );
         }
 
         // Running costs nothing priced are counted as free in the profit: the gain is a ceiling until priced
@@ -17644,7 +17696,10 @@ class CombatSimUI {
                 render: (r) => {
                     const body = deltaWithArithmetic(baseline.profitPerHour ?? 0, r.metrics.profitPerHour);
                     // An unpriced running cost was counted as free: the figure is a ceiling, not a gain
-                    if (!r.costUnpriced?.length) return body;
+                    if (!r.costUnpriced?.length) {
+                        if (!r.costEstimated?.length) return body;
+                        return `<span data-cost-estimated title="${escapeAttribute(estimatedCostTitle(r.costEstimated))}">~ ${body}</span>`;
+                    }
                     if (r.costUnpricedBaseline?.length)
                         return `<span data-cost-unpriced title="${escapeAttribute(`The replaced drink has no price in the baseline: ${r.costUnpricedBaseline.join(', ')}. The profit comparison is incomplete.`)}" style="color:#ff9800;">Unknown</span>`;
                     const title = `Ceiling: nothing prices ${r.costUnpriced.join(', ')}, which this run counted as free.`;

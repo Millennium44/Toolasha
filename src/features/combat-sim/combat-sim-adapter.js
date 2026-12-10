@@ -2289,13 +2289,16 @@ export function dropUnitValue(itemHrid, saleTaxRate = null) {
 /**
  * A consumable's unit cost as `calculateSimRevenue` holds it.
  * @param {string} itemHrid - Food or drink
- * @returns {{unitCost: number, priced: boolean}}
+ * @returns {{unitCost: number, priced: boolean, estimated: boolean}} `estimated`: priced from the game's official
+ *   market value because the order book is empty, not from a quote. Held with the price, so a cached cost keeps it
  */
 function consumableUnitCost(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
     return {
         unitCost: getBuyPrice(itemHrid),
         // A custom price of 0 is a price, not a missing one
         priced: getItemPrice(itemHrid, { context: 'profit', side: 'buy' }) != null,
+        estimated: info?.price != null && info.estimated === true,
     };
 }
 
@@ -2379,7 +2382,9 @@ export function seedSimPriceCache(
  *   rate. Prices themselves (including an Iron Cow's off-market valuation) still follow the live character
  * @returns {{ revenuePerHour: number, costPerHour: number, keyCostPerHour: number, netPerHour: number,
  *             dropEntries: Array, consumableEntries: Array, unpricedDrops: string[],
- *             unpricedConsumables: string[], unpricedKeys: string[] }} `unpricedDrops`,
+ *             unpricedConsumables: string[], unpricedKeys: string[], estimatedConsumables: string[],
+ *             estimatedRates: Object }} `estimatedConsumables` names the consumables priced from the game's market
+ *             value (an empty book), with how many a run uses per hour in `estimatedRates`. `unpricedDrops`,
  *             `unpricedConsumables` and `unpricedKeys` (dungeon keys) name the items nothing could
  *             price — they are counted at zero in the totals, so a drop total that has any is a
  *             floor and a cost total that has any is a lower bound on the cost
@@ -2424,11 +2429,18 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
     // How much of each unpriced expense a run spends per hour: a candidate that eats more of an item the baseline
     // also left unpriced is understating its cost by more than the baseline did
     const unpricedRates = {};
+    // Consumables priced from the official market value (an empty book): a figure, but an estimate, not a quote
+    const estimatedConsumables = [];
+    const estimatedRates = {};
     const consumablesUsed = simResult.consumablesUsed?.[playerHrid] || {};
     for (const [itemHrid, count] of Object.entries(consumablesUsed)) {
-        const { unitCost, priced } = held(`buy|${itemHrid}`, () => consumableUnitCost(itemHrid));
+        const { unitCost, priced, estimated } = held(`buy|${itemHrid}`, () => consumableUnitCost(itemHrid));
         const perHour = (count / hours) * unitCost;
         costPerHour += perHour;
+        if (estimated && count > 0) {
+            estimatedConsumables.push(itemHrid);
+            estimatedRates[itemHrid] = count / hours;
+        }
         if (unitCost > 0 || priced) {
             const itemName = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
             consumableEntries.push({ name: itemName, countPerHour: count / hours, unitCost, totalCost: perHour });
@@ -2474,6 +2486,8 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         unpricedConsumables,
         unpricedKeys,
         unpricedRates,
+        estimatedConsumables,
+        estimatedRates,
     };
 }
 

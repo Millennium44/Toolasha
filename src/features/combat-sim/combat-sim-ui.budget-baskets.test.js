@@ -1795,6 +1795,30 @@ describe('budget baskets A and B (#545)', () => {
     });
 });
 
+describe('upkeep priced from the market value (#1293)', () => {
+    test('an estimated running cost marks the upkeep "~" with the item named, and joins the unpriced marks', async () => {
+        const { budgetUpkeepGaps, budgetUpkeepMarked } = await import('./combat-sim-ui.js');
+        const picks = [
+            { costEstimated: ['/items/wisdom_coffee'] },
+            { costEstimated: ['/items/wisdom_coffee', '/items/swiftness_coffee'] },
+            {},
+        ];
+        const gaps = budgetUpkeepGaps(picks);
+        expect(gaps.estimated).toEqual(['/items/wisdom_coffee', '/items/swiftness_coffee']);
+        const marked = budgetUpkeepMarked(15_000_000, gaps);
+        expect(marked.partial).toBe(true);
+        expect(marked.text.startsWith('~')).toBe(true);
+        expect(marked.title).toContain('market value');
+        // An unpriced cost counted as free still makes it a floor, with both reasons in the title
+        const both = budgetUpkeepMarked(15_000_000, { ...gaps, added: ['/items/x'] });
+        expect(both.text.startsWith('≥')).toBe(true);
+        expect(both.title).toContain('counted as free');
+        expect(both.title).toContain('market value');
+        // Nothing estimated or unpriced: the plain figure
+        expect(budgetUpkeepMarked(1000, budgetUpkeepGaps([{}])).partial).toBe(false);
+    });
+});
+
 describe('the budget baskets sync fold', () => {
     test('merges part by part on the later stamp, ties to the incoming side', async () => {
         const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');

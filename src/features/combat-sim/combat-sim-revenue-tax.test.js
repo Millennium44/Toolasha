@@ -64,7 +64,7 @@ vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) 
 // `getBuyPrice` now route through it instead of mapping ask/bid themselves.
 vi.mock('../../utils/market-data.js', () => {
     const unpriced = { price: null, source: null, estimated: false };
-    const priceInfo = (hrid, options = {}) => {
+    const bookInfo = (hrid, options = {}) => {
         // A player's custom price of 0 is a real price, unlike a missing one
         if (mocks.zeroPriced?.has(hrid)) return { price: 0, source: 'custom', estimated: false };
         const price = mocks.prices[hrid];
@@ -95,6 +95,11 @@ vi.mock('../../utils/market-data.js', () => {
             return { price: side === 'buy' ? raw + 1 : raw - 1, source: 'book', estimated: false };
         }
         return { price: raw, source: 'book', estimated: false };
+    };
+    // An item in `mocks.estimated` is priced from the game's market value (an empty book)
+    const priceInfo = (hrid, options) => {
+        const info = bookInfo(hrid, options);
+        return mocks.estimated?.has(hrid) && info.price != null ? { ...info, source: 'value', estimated: true } : info;
     };
     return {
         onProfitPriceInputsChange: () => {},
@@ -344,6 +349,35 @@ describe('calculateSimRevenue unpriced items', () => {
         const { unpricedDrops, unpricedConsumables } = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
         expect(unpricedDrops).toEqual([]);
         expect(unpricedConsumables).toEqual([]);
+    });
+});
+
+describe('calculateSimRevenue estimated running costs (#1293)', () => {
+    test('a consumable priced from the official market value is counted and named as an estimate', () => {
+        const { simResult, gameData } = simDropping('/items/cheese', KILLS, 1000);
+        for (const hrid of ['/items/wisdom_coffee', '/items/combat_coffee', '/items/swiftness_coffee']) {
+            mocks.prices[hrid] = { ask: 500, bid: 400 };
+        }
+        // Two coffees with empty books, one of them never drunk; one with a book
+        simResult.consumablesUsed = {
+            player1: { '/items/wisdom_coffee': 6, '/items/combat_coffee': 0, '/items/swiftness_coffee': 6 },
+        };
+        mocks.estimated = new Set(['/items/wisdom_coffee', '/items/combat_coffee']);
+        const cache = new Map();
+        try {
+            const first = calculateSimRevenue(simResult, gameData, 'player1', HOURS, { priceCache: cache });
+            // Counted in the cost like any price, and named, with how much a run drinks per hour
+            expect(first.costPerHour).toBeGreaterThan(0);
+            expect(first.unpricedConsumables).toEqual([]);
+            expect(first.estimatedConsumables).toEqual(['/items/wisdom_coffee']);
+            expect(first.estimatedRates).toEqual({ '/items/wisdom_coffee': 6 / HOURS });
+            // The flag is held with the cached price: a book appearing mid-analysis does not unmark a later result
+            mocks.estimated = new Set();
+            const later = calculateSimRevenue(simResult, gameData, 'player1', HOURS, { priceCache: cache });
+            expect(later.estimatedConsumables).toEqual(['/items/wisdom_coffee']);
+        } finally {
+            mocks.estimated = null;
+        }
     });
 });
 
