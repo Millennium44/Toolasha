@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Best Items picks up an item once its first price arrives
+
+An item the table had left out because nothing priced it now appears as soon as its first market quote comes in, without reopening the table.
+
 ### Shrine planner keeps your cursor while you type
 
 When the guild's shrine levels arrived while a target box was being edited, the planner redrew itself and dropped focus and half-typed text. The box you are typing in now keeps focus and its text.

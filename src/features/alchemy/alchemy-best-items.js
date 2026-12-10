@@ -56,7 +56,7 @@ import {
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import { HIDDEN_KEY_PREFIX, EVENTS_FIELD, applyHiddenChange } from './alchemy-best-items-hidden.js';
-import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction, isEligible } from './alchemy-rankings.js';
+import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction } from './alchemy-rankings.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { findAlchemyTablist, getAlchemyTabElements, readAlchemyTabType } from './alchemy-tabs.js';
@@ -238,6 +238,8 @@ class AlchemyBestItems {
         this.alchemyTab = null;
         this.tabWatcher = null;
         this.cachedRankings = {}; // { coinify: [...], decompose: [...], transmute: [...] }
+        // Per type, the eligible items the last ranking left out for want of a price
+        this.unpricedEligible = {};
         this.sortMode = 'profit'; // a SORT_MODES id
         // Whole-chain figures by item hrid for the current rankings (null = unpriced)
         this.chainValues = new Map();
@@ -394,7 +396,7 @@ class AlchemyBestItems {
             if (priced.has(hrid)) return true;
             // An item the calculator could not cost (no price for the item itself) has no row at all, so none of
             // the sets above names it; the quote that prices it is what brings its row in
-            if (isEligible(this.currentType, dataManager.getItemDetails(hrid))) return true;
+            if (this.unpricedEligible[this.currentType]?.has(hrid)) return true;
         }
         return false;
     }
@@ -746,7 +748,11 @@ class AlchemyBestItems {
      * @returns {Array} Array of item results, in itemDetailMap order
      */
     calculateRankings(alchemyType) {
-        return rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn() });
+        // The eligible items left out for want of a price: a quote for one is what brings its row in
+        const unpriced = new Set();
+        const rows = rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn(), unpricedInto: unpriced });
+        this.unpricedEligible[alchemyType] = unpriced;
+        return rows;
     }
 
     /**

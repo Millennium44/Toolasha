@@ -3281,19 +3281,40 @@ describe('the Retransmute/hr sort', () => {
         });
 
         test('a quote for an item left out of the ranking for want of its own price re-ranks a plain table', () => {
-            // An item this tab cannot run (no transmute table) does not
-            game.items['/items/no_table'] = { alchemyDetail: { isCoinifiable: true } };
-            moved('/items/no_table:0');
-            vi.advanceTimersByTime(5000);
-            expect(reload).not.toHaveBeenCalled();
-            // The calculator returns null for an unpriced input, so the item has no row to name it
-            game.items['/items/unquoted_input'] = {
-                alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [{ itemHrid: '/items/revive' }] },
-            };
-            expect(bestItems.cachedRankings.transmute.some((r) => r.itemHrid === '/items/unquoted_input')).toBe(false);
+            // The last ranking dropped it: the calculator had no price for the item itself
+            bestItems.unpricedEligible = { transmute: new Set(['/items/unquoted_input']) };
             moved('/items/unquoted_input:0');
             vi.advanceTimersByTime(1000);
             expect(reload).toHaveBeenCalledTimes(1);
+        });
+
+        test('a quote for an eligible item the ranking never dropped for want of a price does not re-rank', () => {
+            // Eligible on this tab, but left out for another reason (or never left out at all)
+            game.items['/items/eligible_other'] = {
+                alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [{ itemHrid: '/items/revive' }] },
+            };
+            bestItems.unpricedEligible = { transmute: new Set(['/items/unquoted_input']) };
+            moved('/items/eligible_other:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+            bestItems.unpricedEligible = {};
+            moved('/items/unquoted_input:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
+        });
+
+        test('a quote for an item dropped from another tab does not re-rank', () => {
+            game.items['/items/coin_only'] = {
+                alchemyDetail: {
+                    isCoinifiable: true,
+                    transmuteSuccessRate: 0.5,
+                    transmuteDropTable: [{ itemHrid: '/items/revive' }],
+                },
+            };
+            bestItems.unpricedEligible = { coinify: new Set(['/items/coin_only']), transmute: new Set() };
+            moved('/items/coin_only:0');
+            vi.advanceTimersByTime(5000);
+            expect(reload).not.toHaveBeenCalled();
         });
 
         test('a change without a key list is wide and re-ranks', () => {
