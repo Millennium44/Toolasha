@@ -1117,6 +1117,44 @@ describe('budget baskets A and B (#545)', () => {
         expect(ui._basketMeta().saved.A.together).toBeNull();
     });
 
+    test('the compare sum of estimates counts the ability order each basket total counts (#1290)', () => {
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        click('exclude', 'Ring');
+        openTab('A');
+        // An order that rides along with the plan holding the Ring (basket A), as its open view adds it
+        vi.spyOn(ui, '_planAbilityOrder').mockImplementation((plan) => ({
+            html: '',
+            gain: plan.picks.some((pick) => pick.candidate.description === 'Ring') ? 7 : 0,
+            appended: true,
+        }));
+        ui._renderUpgradeResults(analysis());
+        const plans = ui._lastBudgetPlans;
+        const format = plans.A.metric.format;
+        expect(compareRow('A').textContent).toContain(format(plans.A.gainTotal + 7));
+        expect(compareRow('B').textContent).toContain(format(plans.B.gainTotal));
+        expect(diffLine()).toContain(`sum of estimates ${format(plans.A.gainTotal + 7 - plans.B.gainTotal)}`);
+    });
+
+    test('a character switch lets the arriving character confirm while the old run is still out (#1290)', async () => {
+        let land;
+        mocks.confirmResult = new Promise((resolve) => (land = resolve));
+        ui._renderUpgradeResults(analysis());
+        confirmOpen();
+        expect(ui._budgetConfirmRunning()).toBe(true);
+        // The character changes while the run is out: the panel is torn down and built for the next one
+        mocks.characterId = 'char2';
+        ui.destroy();
+        ui.buildPanel();
+        await settle();
+        expect(ui._budgetConfirmRunning()).toBe(false);
+        // The old run's finish touches nothing of the arriving character's
+        land(done());
+        await settle();
+        expect(ui._budgetConfirmSlots().A ?? null).toBeNull();
+        expect(ui._budgetConfirmRunning()).toBe(false);
+    });
+
     test('both baskets confirm on one price snapshot, and A − B is shown only then', async () => {
         const seen = [];
         mocks.onConfirm = (_picks, context) => seen.push(context.priceCache);

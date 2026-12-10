@@ -14,6 +14,11 @@ Tick Compare zones on the Upgrade tab and give each zone your share of play time
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
 
+### Alchemy best items and budget baskets: small fixes
+
+- Alchemy best items re-ranks when the price of a catalyst or tea it weighed and rejected moves, and no longer reopens a stale breakdown after closing or switching type.
+- The budget Compare's sum of estimates now counts the ability order each basket's total counts, and switching characters no longer blocks Confirm until the old run ends.
+
 ### Combat Sim marks running costs priced from the market value
 
 A coffee or other consumable with no order book is priced from the game's market value, and the Combat Sim now marks the figures that rest on it with "~": the upgrade profit gain, the budget upkeep and the Results consumable cost, each naming the item in its tooltip.

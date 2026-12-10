@@ -91,6 +91,8 @@ vi.mock('../../api/marketplace.js', () => ({
         off: (cb) => {
             marketListeners.list = marketListeners.list.filter((c) => c !== cb);
         },
+        // A test sets `marketListeners.recorder` to hand back the reads a ranking makes
+        recordPriceReads: () => marketListeners.recorder?.() ?? { keys: new Set(), wide: false, stop: () => {} },
     },
 }));
 
@@ -3262,6 +3264,36 @@ describe('the Retransmute/hr sort', () => {
             expect(reload).not.toHaveBeenCalled();
         });
 
+        test('a price the ranking read that no row lists (a rejected catalyst or tea) re-ranks a plain table (#1290)', () => {
+            reload.mockRestore();
+            const stop = vi.fn();
+            marketListeners.recorder = () => ({ keys: new Set(['/items/rejected_catalyst:0']), wide: false, stop });
+            try {
+                bestItems.loadRankings(bestItems.currentType);
+            } finally {
+                marketListeners.recorder = null;
+            }
+            expect(stop).toHaveBeenCalledTimes(1);
+            const type = bestItems.currentType;
+            const ranked = bestItems.cachedRankings[type];
+            reload = vi.spyOn(bestItems, 'loadRankings').mockImplementation(() => {
+                // The re-rank this stands in for fills the table again
+                bestItems.cachedRankings[type] = ranked;
+                return Promise.resolve();
+            });
+            moved('/items/something_else:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).not.toHaveBeenCalled();
+            moved('/items/rejected_catalyst:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(1);
+            // Reads a memo answered unrecorded: anything may have moved the ranking
+            bestItems.rankingReads[type] = { hrids: new Set(), wide: true };
+            moved('/items/something_else:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(2);
+        });
+
         test('a quote arriving for an output a row left out for want of a price re-ranks a plain table', () => {
             const base = bestItems.cachedRankings.transmute[0];
             bestItems.cachedRankings.transmute[0] = {
@@ -3344,6 +3376,22 @@ describe('the Retransmute/hr sort', () => {
             expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(0);
             bestItems.renderTable();
             expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(0);
+        });
+
+        test('closing the modal or switching the type forgets the open breakdown (#1290)', () => {
+            bestItems.modal.querySelector('tbody tr').click();
+            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(1);
+            bestItems.closeModal();
+            bestItems.modal.style.display = '';
+            bestItems.renderTable();
+            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(0);
+
+            bestItems.modal.querySelector('tbody tr').click();
+            expect(bestItems.openBreakdownKey).not.toBeNull();
+            const type = bestItems.currentType;
+            const other = bestItems.modal.querySelector(`[data-mwi-type-tab]:not([data-mwi-type-tab="${type}"])`);
+            other.click();
+            expect(bestItems.openBreakdownKey).toBeNull();
         });
     });
 

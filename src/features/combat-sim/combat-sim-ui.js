@@ -12440,6 +12440,9 @@ class CombatSimUI {
         // `_budgetPlanKey`); a departing character's basket has nothing to say
         // about the arriving one's
         this._budgetConfirms = { A: null, B: null };
+        // The departing character's run, still out, no longer holds the arriving character's Confirm: its finish
+        // checks its own token and character before touching anything
+        this._budgetConfirmInFlight = null;
         // In memory only: the departing character's stored pins and baskets stay under its own keys, and the
         // arriving character's are read when its panel is built
         this._clearBudgetConstraints();
@@ -18385,7 +18388,7 @@ class CombatSimUI {
                 )}"> upkeep ${marked.text}</span>`;
             };
             const tabsHtml = this._renderBudgetTabs(plans, baseline);
-            const compareHtml = this._renderBudgetCompare(plans, baseline, budget);
+            const compareHtml = this._renderBudgetCompare(plans, baseline, budget, orderRows);
             // A plan from a stopped run is missing whatever the run never reached, pinned or not
             const partialNote = stopped
                 ? `<div data-budget-partial style="margin-top:4px; color:#e8a87c; font-size:10px;">
@@ -19510,11 +19513,20 @@ class CombatSimUI {
      * @param {{A: Object, B: Object}} plans - Each basket's plan this render
      * @param {Object} baseline - The analysis baseline
      * @param {number} budget - The shared amount
+     * @param {Array<Object>} [orderRows] - Result rows of type 'ability_order': each basket's estimate counts the
+     *   order its open view adds to its total
      * @returns {string} HTML
      * @private
      */
-    _renderBudgetCompare(plans, baseline, budget) {
+    _renderBudgetCompare(plans, baseline, budget, orderRows = []) {
         const metric = plans.A.metric;
+        // A basket's estimate, as its open view totals it: the picks' gains and the ability order that rides along
+        const estimates = {};
+        for (const slot of BUDGET_SLOTS) {
+            const plan = plans[slot];
+            const order = plan.blocked ? 0 : this._planAbilityOrder(plan, orderRows, baseline).gain;
+            estimates[slot] = (plan.gainTotal || 0) + (Number.isFinite(order) ? order : 0);
+        }
         const money = (value) => formatKMB(Math.round(value));
         const dim = GAME_COLORS.textDim;
         const active = this._activeBasket();
@@ -19616,8 +19628,8 @@ class CombatSimUI {
             return `<tr data-budget-compare-row="${slot}">${label}${td(money(plan.totalCost) + partial)}${td(
                 `${leftMark}${money(budget - plan.totalCost)}${partial}`
             )}${upkeepCell}${td(
-                plan.picks.length
-                    ? `<span style="color:${budgetGainColor(plan.gainTotal)};">${metric.format(plan.gainTotal)}</span>`
+                plan.picks.length || estimates[slot]
+                    ? `<span style="color:${budgetGainColor(estimates[slot])};">${metric.format(estimates[slot])}</span>`
                     : `<span style="color:${dim};">nothing to buy</span>`
             )}${td(togetherCell(slot, plan))}</tr>`;
         }).join('');
@@ -19630,7 +19642,7 @@ class CombatSimUI {
             if (metric.key === 'score') {
                 return `not compared on Score: a basket has no confirmed score, so no difference is shown on it.`;
             }
-            const summed = plans.A.gainTotal - plans.B.gainTotal;
+            const summed = estimates.A - estimates.B;
             // Labelled as estimates: the picks' own gains added up, which synergy can make differ from a run
             const summedText = `sum of estimates ${escapeAttribute(metric.format(summed))}`;
             const a = confirms.A?.status === 'done' ? confirms.A : null;
