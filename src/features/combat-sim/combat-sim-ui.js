@@ -65,6 +65,16 @@ import {
     orderEntriesToShow,
     planFold,
 } from './upgrade-fold.js';
+import {
+    combineZoneUpgrades,
+    normalizeZoneWeights,
+    weightPercents,
+    MAX_ZONE_SCENARIOS,
+    ZONE_OBJECTIVES,
+} from './multi-zone-upgrades.js';
+import { zonesCombinedHtml } from './multi-zone-view.js';
+import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
+import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '../../utils/panel-geometry.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -78,6 +88,7 @@ import {
     describeCheckpointMismatch,
     loadCheckpoint,
 } from './upgrade-checkpoint.js';
+import { isProRatesActive } from '../enhancement/enhancement-params-source.js';
 import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
@@ -901,6 +912,109 @@ const MIN_PANEL_HEIGHT = 300;
  */
 /** The Upgrade tab's Player box value that runs every party member in turn */
 const ALL_PLAYERS_VALUE = 'all';
+
+/** Compare zones runs kept for reuse, oldest first: a zone whose inputs all match is not simulated again */
+const ZONE_RUN_CACHE_MAX = 6;
+
+/** A kept Compare zones run older than this is measured again, whatever its key says */
+const ZONE_RUN_MAX_AGE_MS = 30 * 60 * 1000;
+
+/** Settings whose key names a price, a valuation or a tax: every one is in the reuse key, whatever reads it */
+const ZONE_RUN_PRICE_SETTING = /pric|token|tick|valuation|tester|tax|craft/i;
+
+/**
+ * Every setting a kept Compare zones run depends on, as values: the advisor's own, and every price-like one.
+ * @returns {Array}
+ */
+function zoneRunSettings() {
+    const priceKeys = Object.keys(config.settingsMap || {})
+        .filter((key) => ZONE_RUN_PRICE_SETTING.test(key))
+        .sort();
+    return [...ZONE_RUN_SETTING_KEYS, ...priceKeys].map((key) => [key, config.getSettingValue(key, null)]);
+}
+
+/** What each part of a Compare zones reuse key is, as the status names it when a zone is measured again */
+const ZONE_RUN_PART_NAMES = {
+    owner: 'character',
+    builds: 'party build',
+    params: 'options',
+    pricing: 'pricing mode',
+    prices: 'prices',
+    items: 'held equipment',
+    skills: 'levels',
+    books: 'ability books',
+    settings: 'settings',
+    enhance: 'enhancing bench',
+};
+
+/**
+ * Every enhancing bench `enhancementParamsFor('advisor', …)` can pick from, for the Compare zones reuse key.
+ * @returns {Object}
+ */
+function zoneRunEnhanceBench() {
+    const pro = isProRatesActive();
+    return {
+        auto: getAutoDetectedParams(),
+        manual: getEnhancingParams(),
+        pro: pro ? getProRatesParams() : null,
+    };
+}
+
+/**
+ * The parts of two Compare zones reuse keys that differ, named for the status: an option or setting by its own key,
+ * a build by the fields that moved (at most three each), so a zone measured again says why.
+ * @param {Object} before - The kept run's parts
+ * @param {Object} after - This run's parts
+ * @returns {string[]}
+ */
+export function zoneRunChanges(before, after) {
+    const same = (a, b) => stableStringify(a ?? null) === stableStringify(b ?? null);
+    const fields = (a, b) => {
+        const keys = [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].sort();
+        const moved = keys.filter((k) => !same(a?.[k], b?.[k]));
+        return moved.length > 3 ? [...moved.slice(0, 3), '…'] : moved;
+    };
+    const out = [];
+    for (const part of Object.keys(ZONE_RUN_PART_NAMES)) {
+        if (same(before?.[part], after?.[part])) continue;
+        const name = ZONE_RUN_PART_NAMES[part];
+        let detail = [];
+        if (part === 'params' || part === 'settings') detail = fields(before?.[part], after?.[part]);
+        else if (part === 'builds') {
+            const a = before?.builds || [];
+            const b = after?.builds || [];
+            const parse = (sig) => {
+                try {
+                    return JSON.parse(sig);
+                } catch {
+                    return null;
+                }
+            };
+            if (a.length === b.length) {
+                detail = [...new Set(a.flatMap((sig, i) => (sig === b[i] ? [] : fields(parse(sig), parse(b[i])))))];
+            }
+        }
+        out.push(detail.length ? `${name} (${detail.join(', ')})` : name);
+    }
+    return out;
+}
+
+/** Settings the upgrade advisor reads that change a zone's rows: part of the reuse key */
+const ZONE_RUN_SETTING_KEYS = [
+    'combatSim_sharedSeed',
+    'combatSim_upgradeSkipSkillingRooms',
+    'equipmentWatch_routePreference',
+    'labSim_keepReplacedGear',
+    'profitCalc_pricingMode',
+    'upgradeAdvisor_compareRoutes',
+    'combatSim_resimMaxMinutes',
+];
+
+/** Hover help on the Upgrade tab's Compare zones box (#547) */
+const ZONES_COMPARE_HELP =
+    'Run the same upgrade analysis in two or three zones and combine the gains by your share of play time. The ' +
+    'first zone is the one picked on the Configure tab. Each zone is a full analysis, so the run takes that many ' +
+    'times as long. One player at a time, with the same loadout in every zone.';
 
 const UPGRADE_CHAT_BTN_STYLE =
     'background:rgba(74, 158, 255, 0.2); border:1px solid rgba(74, 158, 255, 0.4); color:#4a9eff; ' +
@@ -4967,6 +5081,19 @@ class CombatSimUI {
         allPlayersNote.id = 'mwi-csim-upgrade-all-note';
         allPlayersNote.style.cssText = `display:none; padding:2px 14px 6px; flex-shrink:0; font-size:11px; color:${GAME_COLORS.textDim};`;
         upgradeContent.appendChild(allPlayersNote);
+        // Compare zones (#547): the same analysis in two or three zones, combined by share of play time
+        const zonesRow = document.createElement('div');
+        zonesRow.id = 'mwi-csim-upgrade-zones';
+        zonesRow.style.cssText = `display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:2px 14px 6px; flex-shrink:0; font-size:12px; color:#888;`;
+        zonesRow.innerHTML =
+            `<label title="${escapeAttribute(ZONES_COMPARE_HELP)}" style="display:flex; align-items:center; gap:4px; cursor:pointer;">` +
+            `<input type="checkbox" id="mwi-csim-upgrade-zones-on" style="margin:0; cursor:pointer;">Compare zones</label>` +
+            `<span id="mwi-csim-upgrade-zones-list" style="display:none; flex-wrap:wrap; align-items:center; gap:6px 10px;"></span>` +
+            `<label id="mwi-csim-upgrade-zones-fresh-label" title="Measure every zone again, even one whose inputs match a run from the last 30 minutes" ` +
+            `style="display:none; align-items:center; gap:4px; cursor:pointer; font-size:11px;">` +
+            `<input type="checkbox" id="mwi-csim-upgrade-zones-fresh" style="margin:0; cursor:pointer;">Measure all again</label>` +
+            `<div id="mwi-csim-upgrade-zones-note" style="display:none; flex-basis:100%; font-size:11px; color:${GAME_COLORS.textDim};"></div>`;
+        upgradeContent.appendChild(zonesRow);
         upgradeContent.appendChild(combatTargets);
         upgradeContent.appendChild(abilityTargetsGrid);
         upgradeContent.appendChild(houseTargetsGrid);
@@ -5149,6 +5276,7 @@ class CombatSimUI {
             // make the button appear unresponsive for a very long time.
             cancelActiveSimulations();
         });
+        this._wireZoneCompareControls();
         this.panel.querySelectorAll('[data-upgrade-mode]').forEach((box) => this._wireModeBox(box));
         this.panel.querySelector('#mwi-csim-trigger-header')?.addEventListener('click', () => {
             this._triggerOpen = !this._triggerOpen;
@@ -8412,6 +8540,8 @@ class CombatSimUI {
             if (idle) this._setStatus('Search for a combat drop item, then click Seek.');
         } else if (tab === 'upgrade') {
             if (upgradeContent) upgradeContent.style.display = 'flex';
+            // The first zone of Compare zones is Configure's, which may have changed there
+            this._renderZoneScenarioControls();
             if (tabUpgrade) tabUpgrade.style.cssText = activeStyle;
             this._populateUpgradePlayerSelector();
             if (idle) this._setStatus(UPGRADE_IDLE_STATUS);
@@ -12206,6 +12336,8 @@ class CombatSimUI {
         this._orderVerifyRows = null;
         clearTimeout(this._allNoteTimer);
         this._allNoteTimer = null;
+        clearTimeout(this._zonesNoteTimer);
+        this._zonesNoteTimer = null;
         this._unwatchNarrowWindow();
         this._openCards = new Set();
         this._cardShowAll = new Set();
@@ -12255,6 +12387,9 @@ class CombatSimUI {
         this._upgradeResultsData = null;
         // An All players run belongs to the departing character's roster
         this._allPlayersRun = null;
+        // So do the Compare zones runs kept for reuse
+        this._zoneRunCache = null;
+        this._zoneRunNotKept = null;
         this._upgradeAllChosenFlag = false;
         // The runs it counts were the departing panel's
         this._upgradeRunStarted = false;
@@ -13625,6 +13760,7 @@ class CombatSimUI {
     /** Redraw the All players note shortly, after the control that changed has settled. @private */
     _scheduleAllPlayersNote() {
         if (!this.panel) return;
+        if (this._zonesCompareOn()) this._scheduleZonesNote();
         if (!this._upgradeAllChosen()) {
             // Cheap and final: the note is empty whenever All players is not chosen
             this._refreshAllPlayersNote();
@@ -13697,7 +13833,7 @@ class CombatSimUI {
                     ? ', before any close-call re-sims'
                     : '';
                 lines.push(
-                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulations in all${resim} (${per}).`
+                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${per}).`
                 );
             } catch (error) {
                 console.error('[CombatSimUI] Counting the All players simulations failed:', error);
@@ -13844,6 +13980,8 @@ class CombatSimUI {
 
         // Paired by hrid, captured now: nothing below looks a name up again
         const entries = playerDTOs.map((dto, index) => ({
+            // The section key: a player's hrid here, a zone and tier in a Compare zones run
+            key: dto.hrid,
             hrid: dto.hrid,
             name: names[index],
             label: labels[index],
@@ -13952,7 +14090,7 @@ class CombatSimUI {
                 this._allPlayersRun = {
                     entries,
                     skipped,
-                    active: entries.find((e) => e.results)?.hrid ?? null,
+                    active: entries.find((e) => e.results)?.key ?? null,
                 };
                 this._renderUpgradeAllPlayers();
                 this._syncChatToggle();
@@ -14017,7 +14155,7 @@ class CombatSimUI {
             const first = run?.active;
             for (const entry of entries.filter((e) => e.state === 'done')) {
                 if (this._allPlayersRun !== run || !current()) return;
-                run.active = entry.hrid;
+                run.active = entry.key;
                 this._renderUpgradeAllPlayers();
                 await this._autoVerifyCloseCalls(ownerId, entry.results);
                 if (this._upgradeAborted || !current()) return;
@@ -14030,14 +14168,823 @@ class CombatSimUI {
     }
 
     /**
+     * Whether Compare zones (#547) is ticked.
+     * @returns {boolean}
+     * @private
+     */
+    _zonesCompareOn() {
+        return Boolean(this.panel?.querySelector('#mwi-csim-upgrade-zones-on')?.checked);
+    }
+
+    /**
+     * The zone list Compare zones offers: Configure's, in its order (full zones and dungeons ahead of one-monster
+     * targets), each with its top tier.
+     * @returns {Array<{hrid: string, name: string, maxTier: number}>}
+     * @private
+     */
+    _zoneCompareChoices() {
+        const isFullZone = (zone) => zone.isDungeon || zone.maxSpawnCount > 1;
+        return [...getCombatZones()]
+            .sort((a, b) => Number(isFullZone(b)) - Number(isFullZone(a)))
+            .map((zone) => ({
+                hrid: zone.hrid,
+                name: zone.isDungeon ? `[D] ${zone.name}` : zone.name,
+                maxTier: zone.isDungeon ? DUNGEON_MAX_TIER : 5,
+            }));
+    }
+
+    /**
+     * A zone and tier as Compare zones names it.
+     * @param {string} zoneHrid
+     * @param {number} tier
+     * @returns {string}
+     * @private
+     */
+    _zoneScenarioLabel(zoneHrid, tier) {
+        const name = this._zoneCompareChoices().find((z) => z.hrid === zoneHrid)?.name || zoneHrid || '?';
+        return `${name} T${tier}`;
+    }
+
+    /**
+     * The zones a Compare zones run covers, in order: Configure's zone and tier first, then the ones added here.
+     * @returns {Array<{key: string, zoneHrid: string, tier: number, weight: number, label: string}>}
+     * @private
+     */
+    _zoneScenarios() {
+        const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value || '';
+        const tier = parseInt(this.panel?.querySelector('#mwi-csim-tier')?.value) || 0;
+        const list = [{ zoneHrid, tier, weight: this._zoneFirstWeight ?? 50 }, ...(this._zoneExtras || [])];
+        return list
+            .filter((s) => s.zoneHrid)
+            .map((s) => ({
+                key: `${s.zoneHrid}|${s.tier}`,
+                zoneHrid: s.zoneHrid,
+                tier: s.tier,
+                weight: s.weight,
+                label: this._zoneScenarioLabel(s.zoneHrid, s.tier),
+            }));
+    }
+
+    /**
+     * Wire the Compare zones row: the box, the added zones' selects, the weights, add and remove. Delegated on the
+     * row, which is redrawn whenever a zone changes; a weight edit redraws only the shares and the combined table.
+     * @private
+     */
+    _wireZoneCompareControls() {
+        const row = this.panel?.querySelector('#mwi-csim-upgrade-zones');
+        if (!row) return;
+        this._zoneExtras = this._zoneExtras || [];
+        row.addEventListener('change', (event) => {
+            const target = event.target;
+            if (target.id === 'mwi-csim-upgrade-zones-fresh') {
+                this._refreshZonesNote();
+                return;
+            }
+            if (target.id === 'mwi-csim-upgrade-zones-on') {
+                if (target.checked && !this._zoneExtras.length) this._addZoneScenario();
+                this._renderZoneScenarioControls();
+                return;
+            }
+            const zi = target.getAttribute('data-zone-hrid');
+            const ti = target.getAttribute('data-zone-tier');
+            if (zi != null) {
+                const extra = this._zoneExtras[Number(zi)];
+                if (!extra) return;
+                extra.zoneHrid = target.value;
+                const max = this._zoneCompareChoices().find((z) => z.hrid === extra.zoneHrid)?.maxTier ?? 0;
+                extra.tier = Math.min(extra.tier, max);
+                this._renderZoneScenarioControls();
+            } else if (ti != null) {
+                const extra = this._zoneExtras[Number(ti)];
+                if (!extra) return;
+                extra.tier = parseInt(target.value) || 0;
+                this._renderZoneScenarioControls();
+            }
+        });
+        row.addEventListener('input', (event) => {
+            const wi = event.target.getAttribute?.('data-zone-weight');
+            if (wi == null) return;
+            const value = Math.max(0, Number(event.target.value) || 0);
+            if (Number(wi) === 0) this._zoneFirstWeight = value;
+            else if (this._zoneExtras[Number(wi) - 1]) this._zoneExtras[Number(wi) - 1].weight = value;
+            this._onZoneWeightsChanged();
+        });
+        row.addEventListener('click', (event) => {
+            const add = event.target.closest?.('[data-zone-add]');
+            const remove = event.target.closest?.('[data-zone-remove]');
+            if (add) {
+                this._addZoneScenario();
+                this._renderZoneScenarioControls();
+            } else if (remove) {
+                this._zoneExtras.splice(Number(remove.getAttribute('data-zone-remove')), 1);
+                this._renderZoneScenarioControls();
+            }
+        });
+        // Configure's zone and tier are the first zone: a change there renames it here
+        this.panel.addEventListener('change', (event) => {
+            if (event.target?.id === 'mwi-csim-zone' || event.target?.id === 'mwi-csim-tier') {
+                this._renderZoneScenarioControls();
+            }
+        });
+    }
+
+    /**
+     * Add a zone to Compare zones: the first one not already listed, at Configure's tier where it has one.
+     * @private
+     */
+    _addZoneScenario() {
+        if (this._zoneScenarios().length >= MAX_ZONE_SCENARIOS) return;
+        const taken = new Set(this._zoneScenarios().map((s) => s.zoneHrid));
+        const choices = this._zoneCompareChoices();
+        const pick = choices.find((z) => !taken.has(z.hrid)) || choices[0];
+        if (!pick) return;
+        const tier = parseInt(this.panel?.querySelector('#mwi-csim-tier')?.value) || 0;
+        this._zoneExtras.push({ zoneHrid: pick.hrid, tier: Math.min(tier, pick.maxTier), weight: 50 });
+    }
+
+    /**
+     * Draw the Compare zones row: the first zone (Configure's) with its weight, each added zone with its zone,
+     * tier, weight and remove button, an add button below three, and the shares the weights come to.
+     * @private
+     */
+    _renderZoneScenarioControls() {
+        const list = this.panel?.querySelector('#mwi-csim-upgrade-zones-list');
+        if (!list) return;
+        const on = this._zonesCompareOn();
+        list.style.display = on ? 'flex' : 'none';
+        const freshLabel = this.panel.querySelector('#mwi-csim-upgrade-zones-fresh-label');
+        if (freshLabel) freshLabel.style.display = on ? 'flex' : 'none';
+        if (!on) {
+            list.innerHTML = '';
+            this._refreshZonesNote();
+            return;
+        }
+        this._zoneExtras = this._zoneExtras || [];
+        const choices = this._zoneCompareChoices();
+        const selectStyle =
+            `background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; ` +
+            'border-radius:4px; padding:2px 4px; font-size:12px;';
+        const weightInput = (index, value) =>
+            `<input type="number" min="0" max="1000" data-zone-weight="${index}" value="${escapeAttribute(String(value))}" ` +
+            `title="Share of play time in this zone. Any numbers: they are scaled to 100%." ` +
+            `style="width:46px; ${selectStyle} text-align:center;">`;
+        const configureZone = this.panel.querySelector('#mwi-csim-zone')?.value;
+        const configureTier = parseInt(this.panel.querySelector('#mwi-csim-tier')?.value) || 0;
+        const firstLabel = configureZone ? this._zoneScenarioLabel(configureZone, configureTier) : 'Configure: no zone';
+        let html =
+            `<span style="display:inline-flex; align-items:center; gap:4px;" title="The zone and tier picked on the Configure tab">` +
+            `<span style="color:#ccc;">${escapeAttribute(firstLabel)}</span>` +
+            weightInput(0, this._zoneFirstWeight ?? 50) +
+            `</span>`;
+        this._zoneExtras.forEach((extra, i) => {
+            const max = choices.find((z) => z.hrid === extra.zoneHrid)?.maxTier ?? 5;
+            const zoneOptions = choices
+                .map(
+                    (z) =>
+                        `<option value="${escapeAttribute(z.hrid)}"${z.hrid === extra.zoneHrid ? ' selected' : ''}>` +
+                        `${escapeAttribute(z.name)}</option>`
+                )
+                .join('');
+            const tierOptions = Array.from(
+                { length: max + 1 },
+                (_, t) => `<option value="${t}"${t === extra.tier ? ' selected' : ''}>T${t}</option>`
+            ).join('');
+            html +=
+                `<span style="display:inline-flex; align-items:center; gap:4px;">` +
+                `<select class="toolasha-select" data-zone-hrid="${i}" style="${selectStyle} max-width:150px;">` +
+                `${zoneOptions}</select>` +
+                `<select class="toolasha-select" data-zone-tier="${i}" style="${selectStyle}">${tierOptions}</select>` +
+                weightInput(i + 1, extra.weight) +
+                `<button type="button" data-zone-remove="${i}" title="Remove this zone" ` +
+                `style="background:none; border:none; color:#888; cursor:pointer; font-size:13px; padding:0 2px;">×</button>` +
+                `</span>`;
+        });
+        if (this._zoneScenarios().length < MAX_ZONE_SCENARIOS) {
+            html +=
+                `<button type="button" data-zone-add style="background:none; border:1px dashed ${GAME_COLORS.inputBorder}; ` +
+                `color:#aaa; border-radius:4px; padding:1px 8px; font-size:11px; cursor:pointer; font-family:inherit;">+ zone</button>`;
+        }
+        html += `<span data-zone-shares style="font-size:11px;"></span>`;
+        list.innerHTML = html;
+        this._refreshZoneShares();
+        this._refreshZonesNote();
+    }
+
+    /**
+     * The shares the weights come to, beside the weights: "60% / 40%", or a warning when they are all zero.
+     * @private
+     */
+    _refreshZoneShares() {
+        const el = this.panel?.querySelector('[data-zone-shares]');
+        if (!el) return;
+        const fractions = normalizeZoneWeights(this._zoneScenarios().map((s) => s.weight));
+        if (!fractions) {
+            el.style.color = '#e8a87c';
+            el.textContent = 'Give at least one zone a share above 0.';
+            return;
+        }
+        el.style.color = GAME_COLORS.textDim;
+        el.textContent =
+            '= ' +
+            weightPercents(fractions)
+                .map((p) => `${p}%`)
+                .join(' / ') +
+            ' of play time';
+    }
+
+    /**
+     * A weight changed: the shares, and a Compare zones result on screen, are recomputed from the zones already
+     * measured. Nothing is simulated again. A zone of the result that the controls no longer list keeps its weight.
+     * @private
+     */
+    _onZoneWeightsChanged() {
+        this._refreshZoneShares();
+        const run = this._allPlayersRun;
+        if (run?.kind !== 'zones') return;
+        this._syncZoneWeightsInto(run.entries);
+        this._renderZonesCombined();
+    }
+
+    /**
+     * Copy the shares the controls hold onto a run's zones, matched by zone and tier. A zone the controls list
+     * twice (Configure moved onto an added zone) is ambiguous and left as it was.
+     * @param {Array<Object>} entries - A Compare zones run's entries
+     * @private
+     */
+    _syncZoneWeightsInto(entries) {
+        const scenarios = this._zoneScenarios();
+        for (const scenario of scenarios) {
+            if (scenarios.filter((s) => s.key === scenario.key).length > 1) continue;
+            const entry = entries.find((e) => e.key === scenario.key);
+            if (entry) entry.weight = scenario.weight;
+        }
+    }
+
+    /** Redraw the Compare zones note shortly, after the control that changed has settled. @private */
+    _scheduleZonesNote() {
+        if (!this.panel) return;
+        clearTimeout(this._zonesNoteTimer);
+        this._zonesNoteTimer = setTimeout(() => {
+            this._zonesNoteTimer = null;
+            this._refreshZonesNote();
+        }, 60);
+    }
+
+    /**
+     * The line under Compare zones: how many simulations the run will start, zone by zone, and which zones it
+     * can take from an earlier run unchanged.
+     * @private
+     */
+    _refreshZonesNote() {
+        const el = this.panel?.querySelector('#mwi-csim-upgrade-zones-note');
+        if (!el) return;
+        if (!this._zonesCompareOn()) {
+            el.style.display = 'none';
+            el.textContent = '';
+            return;
+        }
+        el.style.display = 'block';
+        if (this._isBusy()) return;
+        const scenarios = this._zoneScenarios();
+        const roster = this._allPlayersRoster();
+        const modes = this._getUpgradeModes();
+        let line;
+        if (this._upgradeAllChosen()) {
+            line = 'Compare zones runs for one player: pick a player instead of All players.';
+        } else if (scenarios.length < 2) {
+            line = 'Add a second zone to compare.';
+        } else if (!roster) {
+            line = 'Open the Configure tab once so the party loads; the simulation count shows here.';
+        } else if (!modes.length) {
+            line = 'Check at least one upgrade type to include.';
+        } else {
+            try {
+                const inputs = this._readUpgradeInputs();
+                const fresh = Boolean(this.panel.querySelector('#mwi-csim-upgrade-zones-fresh')?.checked);
+                const base = {
+                    ...this._allPlayersParams(inputs, this._readUpgradeRunOptions(modes)),
+                    playerDTOs: structuredClone(roster.dtos),
+                    playerIndex: this._upgradePlayerIndex(),
+                    selfHrid: roster.selfHrid,
+                };
+                let total = 0;
+                const parts = scenarios.map((s) => {
+                    const params = { ...base, zoneHrid: s.zoneHrid, difficultyTier: s.tier };
+                    if (!fresh && this._reusableZoneRun(this._zoneRunSig(params))) {
+                        return `${s.label} measured already`;
+                    }
+                    const n = estimateUpgradeSims(params);
+                    total += n;
+                    return `${s.label} ${formatWithSeparator(n)}`;
+                });
+                const resim = this.panel.querySelector('#mwi-csim-upgrade-resim')?.checked
+                    ? ', before any close-call re-sims'
+                    : '';
+                line = `Compare zones: ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${parts.join(', ')}).`;
+            } catch (error) {
+                console.error('[CombatSimUI] Counting the Compare zones simulations failed:', error);
+                line = 'Compare zones: the simulation count is not available.';
+            }
+        }
+        el.textContent = line;
+    }
+
+    /**
+     * Where the prices a run reads stand: the market snapshot's time and the newest patch. Any price refresh
+     * changes it, so a zone measured before one is measured again rather than combined with zones priced after it.
+     * @returns {string}
+     * @private
+     */
+    _zonePriceStamp() {
+        const patches = Object.values(marketAPI.pricePatchs || {});
+        let newest = 0;
+        for (const patch of patches) if (patch?.timestamp > newest) newest = patch.timestamp;
+        // The price rule's own stamp: pricing modes, patient ticks, Iron Cow valuation, custom prices, value map
+        return `${marketAPI.lastFetchTimestamp || 0}|${newest}|${patches.length}|${pricingStamp()}`;
+    }
+
+    /**
+     * Everything one zone's analysis depends on, part by part: who it is for, every party member's build, the zone
+     * and tier, every option, the pricing mode and the price stamp, and for the live character its held
+     * equipment, levels and read books. A zone whose parts all match a finished one is taken from it instead of
+     * being simulated again.
+     *
+     * Held items count by equipment only. Drops and consumables change the bag every few seconds of a fight, and
+     * keyed on them no zone was ever reused live (#547). The advisor reads held non-equipment only for a route's
+     * held materials, so those credits can be up to {@link ZONE_RUN_MAX_AGE_MS} old; Measure all again re-reads them.
+     * @param {Object} params - The `runUpgradeAnalysis` params, roster included
+     * @returns {Object}
+     * @private
+     */
+    _zoneRunParts(params) {
+        const { playerDTOs, ...rest } = params;
+        const self = params.selfHrid != null && playerDTOs?.[params.playerIndex]?.hrid === params.selfHrid;
+        const isEquipment = (hrid) => Boolean(dataManager.getItemDetails?.(hrid)?.equipmentDetail);
+        return {
+            owner: dataManager.getCurrentCharacterId?.() ?? null,
+            builds: (playerDTOs || []).map((dto) => buildDtoSignature(dto)),
+            params: rest,
+            pricing: config.getPricingModeDisplayLabel?.() || null,
+            prices: this._zonePriceStamp(),
+            // What the advisor reads besides its params. Held copies, levels and read books are the live
+            // character's: they only move the rows when the measured player is that character
+            ...(self
+                ? {
+                      items: (dataManager.getInventory?.() || [])
+                          .filter((i) => isEquipment(i.itemHrid))
+                          .map(
+                              (i) =>
+                                  `${i.itemHrid}|${i.enhancementLevel || 0}|${i.count || 0}|${i.itemLocationHrid || ''}`
+                          )
+                          .sort(),
+                      skills: (dataManager.getSkills?.() || []).map((sk) => `${sk.skillHrid}|${sk.level}`).sort(),
+                      books: (dataManager.characterData?.characterAbilities || [])
+                          .map((a) => `${a.abilityHrid}|${a.level}`)
+                          .sort(),
+                  }
+                : {}),
+            settings: Object.fromEntries(zoneRunSettings()),
+            // The enhancing bench the advisor prices an enhancement at (enhancementParamsFor('advisor')): detected,
+            // Pro rates or the manual bench, whichever applies to the item
+            enhance: zoneRunEnhanceBench(),
+        };
+    }
+
+    /**
+     * {@link _zoneRunParts} as one key.
+     * @param {Object} params
+     * @returns {string}
+     * @private
+     */
+    _zoneRunSig(params) {
+        return stableStringify(this._zoneRunParts(params));
+    }
+
+    /**
+     * Why a zone is simulated again rather than reused: what changed since the last time it was kept, in the
+     * player's words, or why that run was not kept. Null when the zone was never measured this session.
+     * @param {string} zoneKey - `zoneHrid|tier`
+     * @param {Object} parts - From {@link _zoneRunParts}
+     * @returns {string|null}
+     * @private
+     */
+    _zoneRemeasureReason(zoneKey, parts) {
+        let last = null;
+        for (const hit of this._zoneRunCache?.values() || []) {
+            if (hit.zoneKey === zoneKey && (!last || hit.at > last.at)) last = hit;
+        }
+        if (!last) return this._zoneRunNotKept?.get(zoneKey) || null;
+        const changed = zoneRunChanges(last.parts, parts);
+        if (!changed.length) return Date.now() - last.at > ZONE_RUN_MAX_AGE_MS ? 'measured over 30 minutes ago' : null;
+        return `${changed.join(', ')} changed`;
+    }
+
+    /**
+     * Whether a results object is one Compare zones keeps for reuse.
+     * @param {Object} results
+     * @returns {boolean}
+     * @private
+     */
+    _zoneCacheHolds(results) {
+        for (const hit of this._zoneRunCache?.values() || []) if (hit.results === results) return true;
+        return false;
+    }
+
+    /**
+     * A finished zone analysis whose key matches, while it is younger than {@link ZONE_RUN_MAX_AGE_MS}.
+     * @param {string} sig - From {@link _zoneRunSig}
+     * @returns {Object|null}
+     * @private
+     */
+    _reusableZoneRun(sig) {
+        const hit = this._zoneRunCache?.get(sig);
+        if (!hit) return null;
+        if (Date.now() - hit.at > ZONE_RUN_MAX_AGE_MS) {
+            this._zoneRunCache.delete(sig);
+            return null;
+        }
+        return hit.results;
+    }
+
+    /**
+     * Run the upgrade analysis in each Compare zones zone in turn for the chosen player, then draw the weighted
+     * comparison above one section per zone. Each zone is the ordinary analysis of that zone (Verify, baskets and
+     * Apply in a section act on that zone alone); the weighted table only combines finished zones.
+     *
+     * Every way it can end: all done; Stop (finished zones stay, the zone cut short keeps its measured rows marked
+     * stopped, later zones are not run, and no weighted figure is shown while a weighted zone is unfinished); a
+     * zone's analysis failing (later zones not run, the failure listed); fewer than two zones, a zone listed twice
+     * or every weight zero (nothing runs, the status says why); a character switch or roster swap (nothing drawn).
+     * A zone whose inputs match one measured earlier this session is reused, not simulated again. Never saved to,
+     * or restored from, the remembered results.
+     *
+     * @param {Object} inputs - `{ ownerId, playerIndex, hours, upgradeModes }`, read before any await
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _onUpgradeAnalyzeZones({ ownerId, playerIndex, hours, upgradeModes }) {
+        const scenarios = this._zoneScenarios();
+        if (scenarios.length < 2) {
+            this._setStatus('Compare zones: add a second zone, or untick Compare zones.');
+            return;
+        }
+        const dup = scenarios.find((s, i) => scenarios.findIndex((o) => o.key === s.key) !== i);
+        if (dup) {
+            this._setStatus(`Compare zones: ${dup.label} is listed twice. Pick another zone or tier.`);
+            return;
+        }
+        if (!normalizeZoneWeights(scenarios.map((s) => s.weight))) {
+            this._setStatus('Compare zones: give at least one zone a share of play time above 0.');
+            return;
+        }
+        // Every input read now, before any await: a change to the controls while the run is out is the next run's
+        const inputs = this._readUpgradeInputs();
+        const fresh = Boolean(this.panel.querySelector('#mwi-csim-upgrade-zones-fresh')?.checked);
+        const options = this._readUpgradeRunOptions(upgradeModes);
+
+        this._upgradeRunning = true;
+        this._analysisGen = (this._analysisGen || 0) + 1;
+        const latchGen = this._analysisGen;
+        this._upgradeRunStarted = true;
+        const swapGen = this._rosterSwapGen || 0;
+        this._runOwnRoster = this._editor?.getEditedDTOs?.() ? this._editor.getSelfHrid?.() != null : null;
+        this._tableDroppedByRoster = false;
+        this._runHrid = null;
+        this._runAllPlayers = false;
+        const release = () => {
+            if (latchGen === this._analysisGen) this._upgradeRunning = false;
+        };
+        const current = () => this._stillSameCharacter(ownerId) && latchGen === this._analysisGen;
+
+        let playerDTOs;
+        let selfHrid = null;
+        try {
+            const editedDTOs = this._editor?.getEditedDTOs();
+            if (editedDTOs) {
+                playerDTOs = structuredClone(Object.values(editedDTOs));
+                selfHrid = this._editor.getSelfHrid() ?? null;
+            } else {
+                const result = await buildAllPlayerDTOs();
+                playerDTOs = result.players;
+                selfHrid = result.selfHrid ?? null;
+            }
+        } catch (error) {
+            release();
+            console.error('[CombatSimUI] Failed to load players for upgrade analysis:', error);
+            this._setStatus('Analysis failed: ' + error.message);
+            return;
+        }
+        if (!current()) {
+            release();
+            return;
+        }
+        if (!playerDTOs?.length || !playerDTOs[playerIndex]) {
+            release();
+            this._setStatus('No player data available. Configure a simulation first.');
+            return;
+        }
+        const ownRoster = selfHrid != null;
+        this._runOwnRoster = ownRoster;
+        const playerHrid = playerDTOs[playerIndex].hrid;
+        this._runHrid = playerHrid;
+        const playerName = (this._editor?.getPlayerInfo?.() || [])[playerIndex]?.name || null;
+
+        const progressEl = this.panel.querySelector('#mwi-csim-upgrade-progress');
+        const resultsEl = this.panel.querySelector('#mwi-csim-upgrade-results');
+        const runBtn = this.panel.querySelector('#mwi-csim-upgrade-run');
+        const stopBtn = this.panel.querySelector('#mwi-csim-upgrade-stop');
+        progressEl.style.display = 'block';
+        const prevView = {
+            data: this._upgradeResultsData,
+            restoredAt: this._restoredUpgradeAt,
+            meta: this._restoredUpgradeMeta,
+            remembered: this._rememberedResults,
+            allPlayers: this._allPlayersRun,
+            verdicts: this._upgradeResultsData?.verifyVerdicts,
+            budgetConfirms: { ...this._budgetConfirmSlots() },
+            hrids: new Set(
+                this._allPlayersRun
+                    ? (this._allPlayersRun.entries || []).map((entry) => entry.hrid)
+                    : [this._upgradeResultsData?.ranFor?.hrid]
+            ),
+        };
+        this._runPrevView = prevView;
+        resultsEl.innerHTML = '';
+        this._setTuneButtonBusy(true);
+        this._setUpgradeColumnMenuOpen(false);
+        runBtn.style.display = 'none';
+        stopBtn.style.display = 'inline-block';
+        this._upgradeAborted = false;
+        this._allPlayersRun = null;
+        this._upgradeResultsData = null;
+        this._restoredUpgradeAt = null;
+        this._rememberedResults = null;
+        this._restoredUpgradeMeta = null;
+        this._budgetConfirms = { A: null, B: null };
+
+        const entries = scenarios.map((s, index) => ({
+            key: s.key,
+            hrid: playerHrid,
+            name: playerName,
+            label: s.label,
+            index,
+            zoneHrid: s.zoneHrid,
+            difficultyTier: s.tier,
+            weight: s.weight,
+            state: 'pending',
+            results: null,
+            error: null,
+            reused: false,
+        }));
+        const eta = createEtaTracker();
+        const bar = { pct: 0 };
+        let superseded = false;
+        let swapped = false;
+
+        try {
+            const params = this._allPlayersParams({ ...inputs, hours, upgradeModes }, options);
+            const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
+            this._zoneRunCache = this._zoneRunCache || new Map();
+            for (const entry of entries) {
+                if (this._upgradeAborted) break;
+                const position = `${entry.index + 1}/${entries.length}`;
+                const zoneParams = {
+                    ...params,
+                    zoneHrid: entry.zoneHrid,
+                    difficultyTier: entry.difficultyTier,
+                    playerDTOs: structuredClone(playerDTOs),
+                    playerIndex,
+                    selfHrid,
+                };
+                const parts = this._zoneRunParts(zoneParams);
+                const sig = stableStringify(parts);
+                const cached = fresh ? null : this._reusableZoneRun(sig);
+                if (!cached && !fresh) entry.remeasured = this._zoneRemeasureReason(entry.key, parts);
+                if (cached) {
+                    entry.priceStamp = this._zonePriceStamp();
+                    entry.results = cached;
+                    entry.state = cached.results?.length ? 'done' : 'empty';
+                    entry.reused = true;
+                    continue;
+                }
+                this._setStatus(`Analyzing ${entry.label} (${position})...`);
+                entry.state = 'running';
+                entry.priceStamp = this._zonePriceStamp();
+                let results = null;
+                try {
+                    results = await runUpgradeAnalysis(
+                        zoneParams,
+                        ({ current: done, total, description }) => {
+                            if (this._upgradeAborted || !current()) return;
+                            const fill = this.panel?.querySelector('#mwi-csim-upgrade-progress-fill');
+                            const text = this.panel?.querySelector('#mwi-csim-upgrade-progress-text');
+                            const within = total > 0 ? Math.min(1, done / total) : 0;
+                            const fraction = (entry.index + within) / entries.length;
+                            bar.pct = Math.max(bar.pct, Math.min(100, Math.round(fraction * 100)));
+                            const { text: remaining } = eta.update(fraction);
+                            if (fill) fill.style.width = bar.pct + '%';
+                            if (text) {
+                                text.textContent =
+                                    `${entry.label} (${position}): ${done} / ${total}` +
+                                    (remaining ? ` · ${remaining}` : '');
+                            }
+                            this._setStatus(`${entry.label} (${position}): ${description}`);
+                        },
+                        { abortSignal: () => this._upgradeAborted }
+                    );
+                } catch (error) {
+                    if (!current()) {
+                        superseded = true;
+                        return;
+                    }
+                    console.error(`[CombatSimUI] Upgrade analysis failed for ${entry.label}:`, error);
+                    entry.state = 'failed';
+                    entry.error = error?.message || 'unknown error';
+                    break;
+                }
+                if (!current()) {
+                    superseded = true;
+                    return;
+                }
+                const completed = results?.results?.length || 0;
+                this._stampUpgradeResults(results, {
+                    buildSigs,
+                    upgradeModes,
+                    playerDTO: playerDTOs[playerIndex],
+                    ranFor: {
+                        hrid: playerHrid,
+                        name: playerName,
+                        zoneHrid: entry.zoneHrid,
+                        difficultyTier: entry.difficultyTier,
+                    },
+                    ownRoster,
+                });
+                if (this._upgradeAborted) {
+                    if (completed) {
+                        this._stampStoppedRun(results, completed, upgradeModes);
+                        entry.results = results;
+                        entry.state = 'stopped';
+                    } else {
+                        entry.state = 'notrun';
+                    }
+                    break;
+                }
+                entry.results = results;
+                entry.state = completed ? 'done' : 'empty';
+                // Prices that moved while this zone ran: its figures are priced at two moments, so it is not kept
+                if (this._zonePriceStamp() !== entry.priceStamp) entry.priceStamp = null;
+                this._zoneRunNotKept = this._zoneRunNotKept || new Map();
+                // Only a whole zone is reused, and only while the roster it measured is still the one loaded
+                if (!entry.priceStamp) this._zoneRunNotKept.set(entry.key, 'its prices moved while it ran');
+                else if ((this._rosterSwapGen || 0) !== swapGen) this._zoneRunNotKept.delete(entry.key);
+                else {
+                    this._zoneRunNotKept.delete(entry.key);
+                    this._zoneRunCache.delete(sig);
+                    this._zoneRunCache.set(sig, { results, at: Date.now(), parts, zoneKey: entry.key });
+                    while (this._zoneRunCache.size > ZONE_RUN_CACHE_MAX) {
+                        this._zoneRunCache.delete(this._zoneRunCache.keys().next().value);
+                    }
+                }
+            }
+            for (const entry of entries) {
+                if (entry.state === 'pending' || entry.state === 'running') entry.state = 'notrun';
+            }
+
+            swapped = (this._rosterSwapGen || 0) !== swapGen;
+            if (swapped) {
+                this._clearUpgradeResultsView();
+                this._setStatus(
+                    'Analysis finished, but the loaded players changed meanwhile, so the tables are not shown.'
+                );
+            } else {
+                // Shares edited while the run was out are the ones shown: the controls are read again here
+                this._syncZoneWeightsInto(entries);
+                const stamps = new Set(entries.filter((e) => e.results).map((e) => e.priceStamp));
+                this._allPlayersRun = {
+                    kind: 'zones',
+                    entries,
+                    // A zone whose prices moved mid-run, or zones priced at different moments
+                    pricesMixed: stamps.has(null) || stamps.size > 1,
+                    skipped: [],
+                    objective: this._zoneObjective || 'profit',
+                    active: entries.find((e) => e.results)?.key ?? null,
+                };
+                this._renderUpgradeAllPlayers();
+                this._syncChatToggle();
+                const reused = entries.filter((e) => e.reused).map((e) => e.label);
+                // Why a zone measured before was simulated again, so a miss is never silent
+                const again = entries
+                    .filter((e) => e.remeasured && !e.reused)
+                    .map((e) => `${e.label} (${e.remeasured})`);
+                this._setStatus(
+                    this._allPlayersStatus(entries, [], 'zone') +
+                        (reused.length ? ` Reused from an earlier run: ${reused.join(', ')}.` : '') +
+                        (again.length ? ` Measured again: ${again.join('; ')}.` : '')
+                );
+            }
+        } catch (error) {
+            console.error('[CombatSimUI] Upgrade analysis failed:', error);
+            if (current()) this._setStatus('Analysis failed: ' + error.message);
+        } finally {
+            release();
+            progressEl.style.display = 'none';
+            runBtn.style.display = 'inline-block';
+            stopBtn.style.display = 'none';
+            if (latchGen === this._analysisGen) this._setTuneButtonBusy(false);
+            const drewNothing = entries.every((e) => ['pending', 'running', 'notrun', 'failed'].includes(e.state));
+            if (
+                drewNothing &&
+                prevView.data &&
+                this.panel &&
+                resultsEl.isConnected &&
+                !superseded &&
+                current() &&
+                (this._rosterSwapGen || 0) === swapGen &&
+                !this._upgradeResultsData
+            ) {
+                this._allPlayersRun = null;
+                this._upgradeResultsData = prevView.data;
+                this._putBackUpgradeView(prevView);
+            }
+            if (!superseded && current()) {
+                this._refreshAllPlayersNote();
+                this._refreshZonesNote();
+                this._afterRun();
+            }
+        }
+
+        if (swapped && this._stillSameCharacter(ownerId)) {
+            this._upgradeRunStarted = false;
+            this._restoreUpgradeResults();
+        }
+
+        // Close calls get a second look on fresh seeds when the player asked for it, zone by zone as an All players
+        // run does player by player; each verdict redraws the weighted table. Never after Stop, a failure, a roster
+        // swap or a character switch. A zone reused from an earlier run goes through it too: that run may have had
+        // the setting off or been cut short before its look, and rows it already verified are skipped by verdict
+        if (
+            !superseded &&
+            !swapped &&
+            !this._upgradeAborted &&
+            current() &&
+            entries.every((e) => e.state === 'done' || e.state === 'empty') &&
+            config.getSettingValue('combatSim_autoVerifyCloseCalls', false)
+        ) {
+            const run = this._allPlayersRun;
+            const first = run?.active;
+            for (const entry of entries.filter((e) => e.state === 'done')) {
+                if (this._allPlayersRun !== run || !current()) return;
+                run.active = entry.key;
+                this._renderUpgradeAllPlayers();
+                await this._autoVerifyCloseCalls(ownerId, entry.results);
+                if (this._upgradeAborted || !current()) return;
+            }
+            if (this._allPlayersRun === run && first && current()) {
+                run.active = first;
+                this._renderUpgradeAllPlayers();
+            }
+        }
+    }
+
+    /**
+     * Draw the weighted comparison at the top of a Compare zones view: the objective, the shares, then one row per
+     * candidate with each zone's gain, the weighted gain, its percent, repay time and gold per 0.01%. Redrawn alone
+     * when a weight or the objective changes; the zone sections below are left as they are.
+     * @private
+     */
+    _renderZonesCombined() {
+        const run = this._allPlayersRun;
+        const box = this.panel?.querySelector('#mwi-csim-upgrade-results [data-zones-combined]');
+        if (run?.kind !== 'zones' || !box) return;
+        const objective = ZONE_OBJECTIVES[run.objective] ? run.objective : 'profit';
+        const combined = combineZoneUpgrades(
+            run.entries.map((e) => ({
+                key: e.key,
+                label: e.label,
+                weight: e.weight,
+                state: e.state,
+                results: e.results,
+            })),
+            objective
+        );
+        box.innerHTML = zonesCombinedHtml(run, combined, objective);
+        box.querySelector('[data-zones-objective]')?.addEventListener('change', (event) => {
+            run.objective = event.target.value;
+            this._zoneObjective = run.objective;
+            this._renderZonesCombined();
+        });
+    }
+
+    /**
      * The status line an All players run ends on: who finished, who was cut short, who did not run, who failed
      * and who was skipped.
      * @param {Array<Object>} entries - The run's players
      * @param {string[]} skipped - Members with no loaded profile
+     * @param {string} [noun='player'] - What one entry is: a player, or a zone in a Compare zones run
      * @returns {string}
      * @private
      */
-    _allPlayersStatus(entries, skipped) {
+    _allPlayersStatus(entries, skipped, noun = 'player') {
         const names = (state) => entries.filter((e) => e.state === state).map((e) => e.label);
         const done = [...names('done'), ...names('empty')];
         const stopped = names('stopped');
@@ -14047,7 +14994,7 @@ class CombatSimUI {
         if (!stopped.length && !notRun.length && !failed.length) {
             const evaluated = entries.reduce((sum, e) => sum + (e.results?.results?.length || 0), 0);
             parts.push(
-                `Analysis complete for ${done.length} player${done.length === 1 ? '' : 's'}: ${done.join(', ')}. ` +
+                `Analysis complete for ${done.length} ${noun}${done.length === 1 ? '' : 's'}: ${done.join(', ')}. ` +
                     `${evaluated} upgrades evaluated.`
             );
         } else {
@@ -14093,12 +15040,13 @@ class CombatSimUI {
         for (const entry of run.entries) this._rescoreUpgrades(entry.results);
         const colorOf = (entry) => (entry.state === 'done' || entry.state === 'empty' ? '#7fbf7f' : '#e8a87c');
         const unfinished = run.entries.filter((e) => e.state !== 'done' && e.state !== 'empty');
-        let html = '';
+        const zones = run.kind === 'zones';
+        let html = zones ? `<div data-zones-combined style="margin:0 0 10px;"></div>` : '';
         if (unfinished.length || run.skipped.length) {
             const lines = [];
             if (unfinished.length) {
                 const list = unfinished.map((e) => `${e.label} (${stateText(e)})`).join(', ');
-                lines.push(`Not every player finished: ${list}.`);
+                lines.push(`Not every ${zones ? 'zone' : 'player'} finished: ${list}.`);
             }
             if (run.skipped.length) lines.push(`Skipped, no profile loaded: ${run.skipped.join(', ')}.`);
             html +=
@@ -14108,11 +15056,12 @@ class CombatSimUI {
                 `</div>`;
         }
         for (const entry of run.entries) {
-            const open = Boolean(entry.results) && entry.hrid === run.active;
+            const key = entry.key ?? entry.hrid;
+            const open = Boolean(entry.results) && key === run.active;
             const hint = !open && entry.results ? topUpgradeTexts(entry.results, 1)[0] || '' : '';
             html +=
-                `<div data-allp-section="${escapeAttribute(entry.hrid)}" style="margin:0 0 8px;">` +
-                `<button type="button" data-allp-head="${escapeAttribute(entry.hrid)}" ${entry.results ? '' : 'disabled'} style="` +
+                `<div data-allp-section="${escapeAttribute(key)}" style="margin:0 0 8px;">` +
+                `<button type="button" data-allp-head="${escapeAttribute(key)}" ${entry.results ? '' : 'disabled'} style="` +
                 `display:flex; width:100%; align-items:baseline; gap:8px; text-align:left; ` +
                 `cursor:${entry.results ? 'pointer' : 'default'}; background:${GAME_COLORS.raised}; ` +
                 `border:1px solid ${GAME_COLORS.border}; border-radius:5px; padding:6px 10px; color:#e0e0e0; ` +
@@ -14132,7 +15081,8 @@ class CombatSimUI {
         container.querySelectorAll('[data-allp-head]').forEach((head) => {
             head.addEventListener('click', () => this._activateAllPlayersSection(head.getAttribute('data-allp-head')));
         });
-        const active = run.entries.find((e) => e.results && e.hrid === run.active);
+        if (zones) this._renderZonesCombined();
+        const active = run.entries.find((e) => e.results && (e.key ?? e.hrid) === run.active);
         if (active) {
             this._renderUpgradeResults(active.results);
         } else {
@@ -14143,15 +15093,15 @@ class CombatSimUI {
     }
 
     /**
-     * Open one player's section of an All players view.
-     * @param {string} hrid - The player's hrid
+     * Open one section of an All players or Compare zones view.
+     * @param {string} key - The section key: the player's hrid, or a zone and tier
      * @private
      */
-    _activateAllPlayersSection(hrid) {
+    _activateAllPlayersSection(key) {
         const run = this._allPlayersRun;
-        if (!run || this._isBusy() || run.active === hrid) return;
-        if (!run.entries.some((e) => e.hrid === hrid && e.results)) return;
-        run.active = hrid;
+        if (!run || this._isBusy() || run.active === key) return;
+        if (!run.entries.some((e) => (e.key ?? e.hrid) === key && e.results)) return;
+        run.active = key;
         this._setUpgradeColumnMenuOpen(false);
         this._renderUpgradeAllPlayers();
     }
@@ -14377,6 +15327,21 @@ class CombatSimUI {
         const gameData = buildGameDataPayload();
         if (!gameData) {
             this._setStatus('No game data available.');
+            return;
+        }
+
+        // Compare zones: the same analysis in each zone picked, combined by share of play time (#547)
+        if (this._zonesCompareOn()) {
+            // A Compare zones run is never checkpointed, and the interrupted run on file was one zone's
+            if (resume) {
+                this._setStatus('The interrupted analysis was of one zone. Untick Compare zones, then Resume.');
+                return;
+            }
+            if (this._upgradeAllChosen()) {
+                this._setStatus('Compare zones runs for one player: pick a player instead of All players.');
+                return;
+            }
+            await this._onUpgradeAnalyzeZones({ ownerId, playerIndex, zoneHrid, difficultyTier, hours, upgradeModes });
             return;
         }
 
@@ -14626,8 +15591,11 @@ class CombatSimUI {
         let swappedRun = false;
         let drewNothing = false;
         let finishedResults = null;
-        // The previous analysis' verdicts go with the table this run replaces
-        if (this._upgradeResultsData) delete this._upgradeResultsData.verifyVerdicts;
+        // The previous analysis' verdicts go with the table this run replaces, unless Compare zones keeps that
+        // analysis for reuse: its verdicts are still that zone's evidence (a refuted row stays out of the ranking)
+        if (this._upgradeResultsData && !this._zoneCacheHolds(this._upgradeResultsData)) {
+            delete this._upgradeResultsData.verifyVerdicts;
+        }
         // So do both baskets' confirmations, and a confirming run still in flight lands on nothing
         this._budgetConfirms = { A: null, B: null };
         // Pins and exclusions are remembered per character and filed under the candidate's own id, so a fresh
@@ -15688,6 +16656,15 @@ class CombatSimUI {
      */
     _chatUpgradeOwners() {
         const run = this._allPlayersRun;
+        if (run?.kind === 'zones') {
+            // One player in each zone: the zones' top rows under one name would read as one list, so only the zone
+            // whose section is open speaks (its own zone and tier travel with it)
+            const open = run.entries.find((entry) => entry.results && entry.key === run.active);
+            if (!open) return [];
+            this._rescoreUpgrades(open.results);
+            const owner = this._chatUpgradeOwner(open.results);
+            return owner ? [owner] : [];
+        }
         if (run) {
             // Every section on the one scale the table is scored on, not only the one drawn
             return run.entries
@@ -20351,6 +21328,20 @@ class CombatSimUI {
     }
 
     _renderUpgradeResults(results) {
+        this._renderUpgradeResultsTable(results);
+        // A zone section of a Compare zones view: a Verify, a rescore or a fold there can change what the weighted
+        // table above may rank, so it is drawn again from the zones as they now stand
+        if (this._allPlayersRun?.kind === 'zones' && this._allPlayersRun.entries.some((e) => e.results === results)) {
+            this._renderZonesCombined();
+        }
+    }
+
+    /**
+     * Draw one analysis into the results box (or the open section of an All players or Compare zones view).
+     * @param {Object} results - From `runUpgradeAnalysis`
+     * @private
+     */
+    _renderUpgradeResultsTable(results) {
         const container = this._upgradeResultsTarget();
         if (!container) return;
 
