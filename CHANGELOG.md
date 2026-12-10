@@ -14,6 +14,10 @@ When the guild's shrine levels arrived while a target box was being edited, the 
 
 The ± beside a trigger tuner's gain was one standard error, next to bars that show a 95% range, so it read far narrower than the range. It now prints the same 95% range the verify rows use and says so.
 
+### Settings tag the ones that need a refresh
+
+The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
+
 ### Combat Sim no longer counts a guessed price as a drop's value
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
