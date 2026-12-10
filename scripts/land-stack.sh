@@ -27,7 +27,9 @@
 # checkout and its dev build stay untouched. Without --push it stops after the full gates and prints
 # the plan. With --push it re-checks that nothing moved, then pushes the PR branches in one atomic push and then main:
 # each PR branch is force-with-lease'd from its old head to its stacked commit, then main to the top,
-# so GitHub marks every PR merged.
+# so GitHub marks every PR merged. Afterwards each other open PR of the same author that conflicts with main on
+# CHANGELOG.md alone gets main merged into its branch the same way (fast-forward push, one line each; --no-sync-others
+# skips it). A PR already merged, or held or queued by another land-stack run, is refused before the lock is taken.
 #
 # Worst failure to avoid: pushing something that did not pass the gates, or overwriting a PR branch
 # someone else moved. Refusing too often is the mild failure; every check below errs toward refusing.
@@ -35,6 +37,7 @@ set -euo pipefail
 
 PUSH=0
 SKIP_CI=0
+SYNC_OTHERS=1
 PRS=()
 declare -A REVIEWED_BY_HAND
 want_reviewed=0
@@ -48,6 +51,7 @@ for arg in "$@"; do
         --reviewed) want_reviewed=1 ;;
         --push) PUSH=1 ;;
         --skip-ci) SKIP_CI=1 ;;
+        --no-sync-others) SYNC_OTHERS=0 ;;
         -h | --help) PRS=(); break ;;
         '' | *[!0-9]*) echo "Not a PR number: $arg" >&2; exit 2 ;;
         *) PRS+=("$arg") ;;
@@ -56,6 +60,7 @@ done
 if [ "${#PRS[@]}" -eq 0 ]; then
     echo "Usage: bash scripts/land-stack.sh [--push] [--skip-ci] <pr> [<pr> ...]"
     echo "  --reviewed <pr>: the maintainer accepted a hand check of a head Codex has not reviewed (repeatable)."
+    echo "  --no-sync-others: after a --push, do not merge main into your other open PRs that now conflict on CHANGELOG.md alone."
     echo "  --skip-ci: only when GitHub Actions is down and the maintainer said so; the full gates still run."
     echo "  Order of the PR numbers is the landing order. Without --push, stops after gates and prints the plan."
     exit 2
@@ -208,8 +213,8 @@ sync_restore() { # <orig sha>
 # A PR with no checks because it conflicts with main: when the conflict is CHANGELOG.md alone, merge main into its
 # branch here (see the header). Returns when the PR is not in that state (the caller then fails as before); exits 3
 # after a sync (pushed, or only described without --push).
-sync_changelog_conflict() { # <pr>
-    local n="$1" mstate orig files before added expected after sha rb
+sync_changelog_conflict() { # <pr> [others]
+    local n="$1" mode="${2:-}" mstate orig files before added expected after sha rb
     mstate="$(gh pr view "$n" --json mergeable,mergeStateStatus --jq '"\(.mergeable) \(.mergeStateStatus)"')" || return 0
     case "$mstate" in
         "CONFLICTING "*) ;;
@@ -261,7 +266,11 @@ sync_changelog_conflict() { # <pr>
         git -C "$INTEG" push origin "$sha:refs/heads/${BRANCH[$n]}" ||
             { sync_restore "$orig"; die "PR #$n: push of the sync commit was refused (branch moved?); nothing forced"; }
         sync_restore "$orig"
-        echo "PR #$n: merged main to clear a CHANGELOG.md conflict and pushed; CI will run on $sha; rerun once green"
+        if [ "$mode" = others ]; then
+            echo "PR #$n: synced after the landing: merged main into ${BRANCH[$n]} (CHANGELOG.md was the only conflict) and pushed $sha"
+        else
+            echo "PR #$n: merged main to clear a CHANGELOG.md conflict and pushed; CI will run on $sha; rerun once green"
+        fi
     else
         sync_restore "$orig"
         echo "PR #$n: CHANGELOG.md is the only conflict with main ($before on main + $expected from the PR)."
@@ -637,6 +646,44 @@ push_all() {
     done
 }
 
+# After main moved, each other open PR of the same author that now conflicts with main on CHANGELOG.md alone gets main
+# merged into its branch (the exit-3 path above: fast-forward push only, never forced), so it is ready for CI and the
+# next landing. A PR that conflicts elsewhere, targets another base, or fails to sync is skipped with a line saying so;
+# the landing itself has already succeeded, so nothing here fails the run.
+sync_other_prs() {
+    local line n ref oid base cross mstate tries landed rc out
+    git -C "$INTEG" fetch -q origin || { echo "  (other PRs not synced: fetch failed)"; return 0; }
+    while IFS=$'\t' read -r n ref oid base cross; do
+        [ -n "$n" ] || continue
+        for landed in "${PRS[@]}"; do [ "$landed" != "$n" ] || continue 2; done
+        if [ "$base" != "main" ] || [ "$cross" != "false" ]; then continue; fi
+        # GitHub computes mergeability lazily after main moves: give it a moment
+        for tries in 1 2 3 4 5 6; do
+            mstate="$(gh pr view "$n" --json mergeable --jq .mergeable 2>/dev/null)" || mstate=UNKNOWN
+            [ "$mstate" != "UNKNOWN" ] && break
+            sleep 5
+        done
+        case "$mstate" in
+            CONFLICTING) ;;
+            UNKNOWN) echo "  PR #$n: not synced (GitHub has not said whether it conflicts)"; continue ;;
+            *) continue ;;
+        esac
+        # A subshell: sync_changelog_conflict ends in exit 3 (synced) or die (conflicts elsewhere, or a problem)
+        rc=0
+        out="$(
+            HEAD_SHA[$n]="$oid" BRANCH[$n]="$ref"
+            git -C "$INTEG" fetch -q origin "+pull/$n/head:refs/pr/$n" || exit 1
+            sync_changelog_conflict "$n" others 2>&1
+        )" || rc=$?
+        if [ "$rc" -eq 3 ]; then
+            echo "  $(tail -n 1 <<<"$out")"
+        else
+            echo "  PR #$n: not synced ($(grep -E '^FAIL: ' <<<"$out" | head -n 1 | sed 's/^FAIL: //'))"
+        fi
+    done < <(gh pr list --author @me --state open --json number,headRefName,headRefOid,baseRefName,isCrossRepository \
+        --jq '.[] | [.number,.headRefName,.headRefOid,.baseRefName,.isCrossRepository] | @tsv')
+}
+
 # --- main -------------------------------------------------------------------------------------------
 # One job at a time in the integration worktree (gate-branch.sh takes the same lock). The clean-up trap is set only
 # once the lock is held: set earlier, a run that waited and gave up would revert the holder's tree.
@@ -675,6 +722,10 @@ run_full_checks
 print_plan
 if [ "$PUSH" -eq 1 ]; then
     push_all
+    if [ "$SYNC_OTHERS" -eq 1 ]; then
+        note "Syncing your other open PRs that now conflict on CHANGELOG.md alone"
+        sync_other_prs
+    fi
 else
     echo
     echo "Dry run complete; re-run with --push to land."
