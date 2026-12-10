@@ -11,7 +11,7 @@
  * they were.
  */
 
-import { countedMarkerTimes } from './networth-markers.js';
+import { countedShares } from './networth-markers.js';
 
 /**
  * A snapshot's tax as a share of its total.
@@ -30,12 +30,14 @@ function taxShare(point) {
  * @returns {Map<number, number>} Point `t` to the tax step its counted marker carries
  */
 function taxSteps(original) {
-    const counted = countedMarkerTimes(original);
+    const counted = countedShares(original);
     const steps = new Map();
     for (const point of original) {
-        if (!point?.marker || !counted.has(point.t)) continue;
+        // Only the changes this marker counts as new: a repeat of another device's marking adds nothing
+        const fresh = point?.marker ? counted.get(point.t)?.fresh : null;
+        if (!fresh) continue;
         let sum = 0;
-        for (const change of point.marker.changes || []) if (Number.isFinite(change.taxStep)) sum += change.taxStep;
+        for (const change of fresh) if (Number.isFinite(change.taxStep)) sum += change.taxStep;
         if (sum !== 0) steps.set(point.t, sum);
     }
     return steps;
@@ -46,12 +48,15 @@ function taxSteps(original) {
  * @param {Array<Object>} original - The stored points (carry `tax`)
  * @param {Array<Object>} shifted - The same points with setting-change steps taken out and rebased, same `t`s
  * @param {number|null} [liveShare] - The tax share of the live reading, used when no stored point has a stamp
+ * @param {boolean} [ironCow] - An Iron Cow owes no tax whatever its books setting, so nothing is adjusted
  * @returns {{points: Array<Object>, basis: 'after-tax'|'gross', legacyScaled: boolean}} `gross` when no tax share
  *   is known yet, so nothing is invented
  */
-export function afterTaxSeries(original, shifted, liveShare = null) {
+export function afterTaxSeries(original, shifted, liveShare = null, ironCow = false) {
     const source = original || [];
-    const steps = taxSteps(source);
+    const steps = ironCow ? new Map() : taxSteps(source);
+    let movedTotal = 0;
+    for (const step of steps.values()) movedTotal += step;
     // A stamped point's share with the tax moved by a setting change taken out, so the switch is no step
     const shares = new Map();
     let moved = 0;
@@ -59,7 +64,8 @@ export function afterTaxSeries(original, shifted, liveShare = null) {
         moved += steps.get(point.t) ?? 0;
         const share = taxShare(point);
         if (share !== null && Number.isFinite(point.t)) {
-            shares.set(point.t, Math.min(1, Math.max(0, share - moved / point.total)));
+            // Anchored to the latest setting, so the last point keeps its real tax and only earlier ones move
+            shares.set(point.t, Math.min(1, Math.max(0, share - (moved - movedTotal) / point.total)));
         }
     }
     const stamps = [...shares.entries()].sort((a, b) => a[0] - b[0]);

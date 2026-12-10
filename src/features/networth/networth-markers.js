@@ -639,7 +639,7 @@ export function mergeMarkers(a, b) {
             const share = changeShare(marker, change);
             const held = byKey.get(key);
             if (!held) {
-                byKey.set(key, { change, share, stated: Number.isFinite(change.step) });
+                byKey.set(key, { change, share, stated: Number.isFinite(change.step), taxStep: change.taxStep });
                 continue;
             }
             // Unseparated on one side is a known nothing, not an unknown: the other side's share is the whole
@@ -649,10 +649,15 @@ export function mergeMarkers(a, b) {
                     ? { step: held.share.step + share.step, stepCounted: held.share.stepCounted + share.stepCounted }
                     : null;
             held.stated = held.stated || Number.isFinite(change.step);
+            // Two markings of one change in a prune: the tax they moved adds, like their steps
+            if (Number.isFinite(change.taxStep)) {
+                held.taxStep = (Number.isFinite(held.taxStep) ? held.taxStep : 0) + change.taxStep;
+            }
         }
     }
-    const changes = [...byKey.values()].map(({ change, share, stated }) => {
-        const { step: _step, stepCounted: _stepCounted, ...plain } = change;
+    const changes = [...byKey.values()].map(({ change, share, stated, taxStep }) => {
+        const { step: _step, stepCounted: _stepCounted, taxStep: _taxStep, ...base } = change;
+        const plain = Number.isFinite(taxStep) ? { ...base, taxStep } : base;
         if (!share) return plain;
         // A share of nothing nobody stated stays unstated: an unseparated change carries no figure
         return stated || share.step !== 0 || share.stepCounted !== 0 ? { ...plain, ...share } : plain;
@@ -778,6 +783,7 @@ export function countedShares(history) {
             stepCounted: Number.isFinite(marker.step) && anySeparated ? stepCounted : 0,
             unseparated,
             floor: (marker.floor || []).filter((id) => !repeated.has(id)),
+            fresh,
         });
     }
     return shares;

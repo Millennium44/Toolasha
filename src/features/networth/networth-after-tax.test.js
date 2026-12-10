@@ -217,7 +217,7 @@ describe('turning "Ability books as inventory" on or off', () => {
             { t: 3, total: 10000, tax: 120 },
         ];
         const totals = afterTaxSeries(history, history).points.map((p) => p.total);
-        expect(totals).toEqual([9920, 9920, 9920]);
+        expect(totals).toEqual([9880, 9880, 9880]);
     });
 
     test('turning it back off takes the tax off again without a step', () => {
@@ -225,7 +225,7 @@ describe('turning "Ability books as inventory" on or off', () => {
             { t: 1, total: 10000, tax: 120 },
             { t: 2, total: 10000, tax: 80, marker: books(false, -40) },
         ];
-        expect(afterTaxSeries(history, history).points.map((p) => p.total)).toEqual([9880, 9880]);
+        expect(afterTaxSeries(history, history).points.map((p) => p.total)).toEqual([9920, 9920]);
     });
 
     test("another device's marking of the same change within the window counts once", () => {
@@ -234,6 +234,71 @@ describe('turning "Ability books as inventory" on or off', () => {
             { t: 2, total: 10000, tax: 120, marker: books(true, 40) },
             { t: 3, total: 10000, tax: 120, marker: books(true, 40) },
         ];
-        expect(afterTaxSeries(history, history).points.map((p) => p.total)).toEqual([9920, 9920, 9920]);
+        expect(afterTaxSeries(history, history).points.map((p) => p.total)).toEqual([9880, 9880, 9880]);
+    });
+});
+
+describe('the books switch in harder histories', () => {
+    const H = 3_600_000;
+    const bk = (to, taxStep, extra = []) => ({
+        changes: [
+            { id: 'networth_abilityBooksAsInventory', from: !to, to, step: 0, stepCounted: 0, taxStep },
+            ...extra,
+        ],
+        step: 0,
+        stepCounted: 0,
+        unseparated: [],
+    });
+    const totalsOf = (history, ironCow = false) =>
+        afterTaxSeries(history, history, null, ironCow).points.map((p) => Math.round(p.total));
+
+    test("a repeat of another device's books change is not counted when its marker also carries a fresh change", () => {
+        const other = { id: 'networth_someOther', from: false, to: true };
+        const history = [
+            { t: 0, total: 1000, tax: 30 },
+            { t: 10 * H, total: 1000, tax: 40, marker: bk(true, 10) },
+            { t: 11 * H, total: 1000, tax: 40, marker: { ...bk(true, 10, [other]), unseparated: [other.id] } },
+            { t: 12 * H, total: 1000, tax: 40 },
+        ];
+        expect(totalsOf(history)).toEqual([960, 960, 960, 960]);
+    });
+
+    test('an Iron Cow owes no tax, so turning books off leaves no drop', () => {
+        const history = [
+            { t: 0, total: 1000, tax: 0 },
+            { t: 10 * H, total: 1000, tax: 0, marker: bk(false, -10) },
+            { t: 20 * H, total: 1000, tax: 0 },
+        ];
+        expect(totalsOf(history, true)).toEqual([1000, 1000, 1000]);
+    });
+
+    test('on, off, on ends at the real after-tax figure: the latest setting is the anchor', () => {
+        const history = [
+            { t: 0, total: 1000, tax: 30 },
+            { t: 10 * H, total: 1000, tax: 40, marker: bk(true, 10) },
+            { t: 20 * H, total: 1000, tax: 30, marker: bk(false, -10) },
+            { t: 30 * H, total: 1000, tax: 40, marker: bk(true, 10) },
+            { t: 40 * H, total: 1000, tax: 40 },
+        ];
+        const totals = totalsOf(history);
+        expect(totals).toEqual([960, 960, 960, 960, 960]);
+        // The last point is what the player holds now: 1,000 less its own 40 of tax
+        expect(totals.at(-1)).toBe(1000 - 40);
+    });
+});
+
+describe('merging two markings of the books change', () => {
+    test('keeps the tax both moved rather than dropping the second', async () => {
+        const { mergeMarkers } = await import('./networth-markers.js');
+        const mark = (taxStep) => ({
+            changes: [
+                { id: 'networth_abilityBooksAsInventory', from: false, to: true, step: 0, stepCounted: 0, taxStep },
+            ],
+            step: 0,
+            stepCounted: 0,
+            unseparated: [],
+            raw: 0,
+        });
+        expect(mergeMarkers(mark(10), mark(5)).changes[0].taxStep).toBe(15);
     });
 });
