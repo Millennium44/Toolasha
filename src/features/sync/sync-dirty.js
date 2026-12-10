@@ -45,7 +45,8 @@
  * Only pushes nobody pressed use this. A pressed Push always builds.
  *
  * The same count, with the writes that touched only hot records (sync-split.js `isHotWriteKey`: the XP series,
- * the queue snapshot, alchemy sessions, the newest dated recorder rows) left out, is the cold count. The interval
+ * the queue snapshot, alchemy sessions, the newest dated recorder rows, the running action's loot log hour, the
+ * recent net worth detail snapshots) left out, is the cold count. The interval
  * push to a chunk-layout gist waits up to an hour while only that one has stood still since a clean point (see
  * sync-manager `_mayHoldHotOnly`): those records change on nearly every tick, and each push re-uploads the whole
  * payload for them.

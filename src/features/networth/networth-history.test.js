@@ -303,6 +303,35 @@ describe('detail snapshots are stored one key each', () => {
     });
 });
 
+describe('what the hourly snapshot writes, as the sync write counter reads it (#909)', () => {
+    test('with the window full, every synced key it writes or deletes is one the hourly push may hold', async () => {
+        const { isHotWriteKey } = await import('../sync/sync-split.js');
+        const { DEVICE_ONLY_STORE_KEY_PREFIXES } = await import('../sync/sync-ownership.js');
+        networthHistory.characterId = '603281';
+        dataManagerMock.currentCharacterId = '603281';
+        // A full day of hourly snapshots: the new one pushes the oldest, about 25 hours back, out
+        networthHistory.detailHistory = Array.from({ length: 25 }, (_, i) => ({
+            t: Date.now() - (25 - i) * HOUR,
+            items: {},
+        }));
+        networthHistory.history = [point(1, 100)];
+        networthHistory.networthFeature = { currentData: fakeNetworthData() };
+        storageMock.set.mockClear();
+        storageMock.delete.mockClear();
+
+        await networthHistory.takeSnapshot();
+
+        const deviceOnly = DEVICE_ONLY_STORE_KEY_PREFIXES.networthHistory;
+        // Every write here is to the networthHistory store
+        const synced = [...storageMock.set.mock.calls, ...storageMock.delete.mock.calls]
+            .map(([key]) => String(key))
+            .filter((key) => !deviceOnly.some((prefix) => key.startsWith(prefix)));
+        expect(synced).toContain(`networthDetail_603281_${Date.now()}`);
+        expect(synced).toContain(`networthDetail_603281_${Date.now() - 25 * HOUR}`);
+        for (const key of synced) expect(isHotWriteKey('networthHistory', key), key).toBe(true);
+    });
+});
+
 describe('the compact series is stored one record per month', () => {
     /** Every series record `set()` was asked to write */
     const seriesWrites = () => storageMock.set.mock.calls.filter(([key]) => String(key).startsWith('networthSeries_'));

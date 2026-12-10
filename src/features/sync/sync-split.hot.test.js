@@ -358,6 +358,40 @@ describe('isHotWriteKey (the write counter’s view of the same records)', () =>
         expect(isHotWriteKey('networthHistory', 'prodIncomeRec_603281_2026-12', midMonth)).toBe(true);
     });
 
+    test('a loot log hour is hot within two days, as a long run keeps rewriting the hour it started in', () => {
+        for (const hour of ['2026-12-10T02', '2026-12-09T18', '2026-12-08T03', '2026-12-10T05']) {
+            expect(isHotWriteKey('lootLogHistory', `lootLogRec_603281_${hour}`, now)).toBe(true);
+        }
+        // An older hour (an evicted chunk's delete, an edit to a settled hour) still sends the push
+        expect(isHotWriteKey('lootLogHistory', 'lootLogRec_603281_2026-12-08T02', now)).toBe(false);
+        expect(isHotWriteKey('lootLogHistory', 'lootLogRec_603281_2025-12-10T03', now)).toBe(false);
+        // The cap floor, the deletions record and the pre-chunk array are never hot
+        expect(isHotWriteKey('lootLogHistory', 'lootLogRecFloor_603281_2026-12-10T02', now)).toBe(false);
+        expect(isHotWriteKey('lootLogHistory', 'lootLogRecTomb_603281', now)).toBe(false);
+        expect(isHotWriteKey('lootLogHistory', 'lootLog_603281', now)).toBe(false);
+        expect(isHotWriteKey('lootLogHistory', 'lootLogRec_603281_2026-12-10T2x', now)).toBe(false);
+        // In its own store only
+        expect(isHotWriteKey('networthHistory', 'lootLogRec_603281_2026-12-10T02', now)).toBe(false);
+    });
+
+    test('a net worth detail snapshot is hot within two days, the one a new snapshot deletes included', () => {
+        const hourAgo = now - 60 * 60 * 1000;
+        const dayAgo = now - 25 * 60 * 60 * 1000;
+        expect(isHotWriteKey('networthHistory', `networthDetail_603281_${now}`, now)).toBe(true);
+        expect(isHotWriteKey('networthHistory', `networthDetail_603281_${hourAgo}`, now)).toBe(true);
+        expect(isHotWriteKey('networthHistory', `networthDetail_603281_${dayAgo}`, now)).toBe(true);
+        expect(isHotWriteKey('networthHistory', `networthDetail_603281_${now - 3 * 86400000}`, now)).toBe(false);
+        // The pre-split array key is cold
+        expect(isHotWriteKey('networthHistory', 'networthDetail_603281', now)).toBe(false);
+        expect(isHotWriteKey('networthHistory', `networthDetail_603281_${now}`, NaN)).toBe(false);
+    });
+
+    test('the loot log and detail snapshots stay out of the hot cut, which every device must lay out alike', () => {
+        const hour = 'lootLogRec_603281_2026-12-10T02';
+        expect(hotRecordFlags('lootLogHistory', [hour])).toBeNull();
+        expect(hotRecordFlags('networthHistory', [`networthDetail_603281_${now}`])).toEqual([false]);
+    });
+
     test('anything malformed, or with no clock, is cold', () => {
         expect(isHotWriteKey('networthHistory', 'combatLootRec_603281', now)).toBe(false);
         expect(isHotWriteKey('networthHistory', 'combatLootRecTomb_603281', now)).toBe(false);

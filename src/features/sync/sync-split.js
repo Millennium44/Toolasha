@@ -155,11 +155,52 @@ export function hotRecordFlags(storeName, keys, { newestOnly = true, newestOnlyF
  */
 const HOT_WRITE_DATE_SLACK_MS = 2 * 24 * 60 * 60 * 1000;
 
+/** A loot log hour record, `lootLogRec_<charId>_<YYYY-MM-DDTHH>` (UTC hour); its floor and deletions keys differ */
+const LOOT_LOG_HOUR_KEY = /^lootLogRec_[0-9a-zA-Z]+_(\d{4}-\d{2}-\d{2}T\d{2})$/;
+
+/** A net worth detail snapshot, `networthDetail_<charId>_<ms>`; the pre-split `networthDetail_<charId>` is not */
+const NETWORTH_DETAIL_KEY = /^networthDetail_[0-9a-zA-Z]+_(\d+)$/;
+
+/**
+ * Records the write counter ({@link isHotWriteKey}) counts as hot while they are recent, but the hot cut
+ * ({@link hotRecordFlags}) leaves cold: the cut decides how a split gist is laid out and must stay the same on
+ * every device and build, while the counter only decides whether the interval push to a chunk gist may wait
+ * (sync-manager `_mayHoldHotOnly`). A held record still goes up at the hourly push, a handoff, a pressed Push or
+ * the next page's first push. `recordTime` gives the time a key names (ms), NaN for a malformed one of the
+ * family, or null for a key outside it.
+ * - `lootLogRec_<id>_<hour>`: the loot log (actions/loot-log-history.js), rewritten every few seconds while an
+ *   action runs. The running entry is filed under the hour its run started, which stays put for the whole run,
+ *   so the record being written can be many hours old: an hour up to {@link HOT_WRITE_DATE_SLACK_MS} old is hot.
+ *   A run older than that sends the push on every tick, as before.
+ * - `networthDetail_<id>_<t>`: the hourly item-level net worth snapshot (networth/networth-history.js
+ *   `takeSnapshot`), written once and never edited. Each one also deletes the snapshot about 25 hours older,
+ *   which the same window keeps hot.
+ */
+const HOT_WRITE_ONLY_FAMILIES = {
+    lootLogHistory: [
+        {
+            recordTime: (key) => {
+                const match = LOOT_LOG_HOUR_KEY.exec(key);
+                return match ? Date.parse(`${match[1]}:00:00.000Z`) : null;
+            },
+        },
+    ],
+    networthHistory: [
+        {
+            recordTime: (key) => {
+                const match = NETWORTH_DETAIL_KEY.exec(key);
+                return match ? Number(match[1]) : null;
+            },
+        },
+    ],
+};
+
 /**
  * Whether one written key is a record the hot cut treats as hot ({@link hotRecordFlags}), judged from the key
  * alone, for the write counter (sync-dirty.js): a single write cannot see which date is a family's newest, so a
  * dated record counts as hot when its date is no more than {@link HOT_WRITE_DATE_SLACK_MS} old by this device's
- * clock. Anything else, a malformed key included, is cold.
+ * clock. The recent records of {@link HOT_WRITE_ONLY_FAMILIES} count too. Anything else, a malformed key
+ * included, is cold.
  * @param {string} storeName - The store written
  * @param {string} key - The key written
  * @param {number} [now] - The time to judge a date at
@@ -170,11 +211,14 @@ export function isHotWriteKey(storeName, key, now = Date.now()) {
     if (Object.hasOwn(HOT_KEY_PREFIXES, storeName) && HOT_KEY_PREFIXES[storeName].some((p) => key.startsWith(p))) {
         return true;
     }
+    if (!Number.isFinite(now)) return false;
+    const writeOnly = Object.hasOwn(HOT_WRITE_ONLY_FAMILIES, storeName) ? HOT_WRITE_ONLY_FAMILIES[storeName] : null;
+    const written = writeOnly?.map((family) => family.recordTime(key)).find((t) => t !== null);
+    if (written !== undefined) return Number.isFinite(written) && written >= now - HOT_WRITE_DATE_SLACK_MS;
     const families = datedFamilies(storeName);
     if (families.length === 0) return false;
     const match = DATED_KEY.exec(key);
     if (!match || !families.includes(match[1])) return false;
-    if (!Number.isFinite(now)) return false;
     const floor = new Date(now - HOT_WRITE_DATE_SLACK_MS).toISOString().slice(0, match[3].length);
     return match[3] >= floor;
 }

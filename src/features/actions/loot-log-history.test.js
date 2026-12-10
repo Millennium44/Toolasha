@@ -139,6 +139,26 @@ describe('writes', () => {
     });
 });
 
+describe('what a running action writes, as the sync write counter reads it (#909)', () => {
+    test('a run started hours ago keeps rewriting its start hour, which the hourly push may hold', async () => {
+        const { isHotWriteKey } = await import('../sync/sync-split.js');
+        character.id = '603281';
+        const started = new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
+        await lootLogHistory.mergeAndSave([entry(1, started, { actionCount: 10 })]);
+        storageMock.set.mockClear();
+        storageMock.delete.mockClear();
+
+        for (const actionCount of [11, 12]) {
+            await lootLogHistory.mergeAndSave([entry(1, started, { actionCount, endTime: new Date().toISOString() })]);
+        }
+
+        const written = [...storageMock.set.mock.calls, ...storageMock.delete.mock.calls].map(([key]) => key);
+        expect(written).toContain(`lootLogRec_603281_${timeChunkId(Date.parse(started), 'hour')}`);
+        // Every key the running action touched is one the write counter calls hot: none sends the push early
+        for (const key of written) expect(isHotWriteKey('lootLogHistory', key), key).toBe(true);
+    });
+});
+
 describe('merging while a write is still pending', () => {
     test('successive merges accumulate rather than each landing on stale storage', async () => {
         await lootLogHistory.mergeAndSave([entry(1, '2026-08-01T00:00:00Z')]);

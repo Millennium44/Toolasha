@@ -447,14 +447,73 @@ describe('the interval push to a chunk gist with only hot records written (#909)
         expect(builds()).toBe(0);
     });
 
+    test("the running action's loot log hour and the hourly net worth snapshot wait", async () => {
+        // A run filed under the hour it started, three hours ago, rewritten every few seconds
+        const runHour = new Date(Date.now() - 3 * 60 * MINUTE).toISOString().slice(0, 13);
+        write('lootLogHistory', [`lootLogRec_603281_${runHour}`]);
+        // The new snapshot, and the one about a day older it deletes
+        write('networthHistory', [`networthDetail_603281_${Date.now()}`]);
+        write('networthHistory', [`networthDetail_603281_${Date.now() - 25 * 60 * MINUTE}`]);
+        payload.text = '{"local":2}';
+        expect(await hourlyPush()).toEqual({ ok: true, skipped: true, reason: 'hot-only' });
+        expect(builds()).toBe(0);
+    });
+
+    /**
+     * Active play from the last landed push to the hour: a loot message every five seconds, the XP series every
+     * half minute, the queue snapshot every five minutes, the net worth snapshot once, and the interval's tick a
+     * few seconds short of every 15 minutes (as a real interval lands against the push's stamp).
+     * @param {number} untilMinutes - Where play stops
+     * @param {(minute: number) => void} [atMinute] - Called once at the start of each whole minute
+     * @returns {Promise<Array<Object>>} What each tick returned
+     */
+    async function play(untilMinutes, atMinute = () => {}) {
+        const start = Date.parse(stored.map.toolasha_sync_lastPushedAt);
+        const runHour = new Date(start - 3 * 60 * MINUTE).toISOString().slice(0, 13);
+        const outcomes = [];
+        const clock = vi.spyOn(Date, 'now');
+        for (let second = 5; second <= untilMinutes * 60; second += 5) {
+            clock.mockReturnValue(start + second * 1000);
+            if (second % 60 === 0) atMinute(second / 60);
+            write('lootLogHistory', [`lootLogRec_603281_${runHour}`]);
+            if (second % 30 === 0) write('xpHistory', ['xpHistory_603281']);
+            if (second % 300 === 0) queue('queueSnapshots', ['queueSnapshot_603281']);
+            if (second === 30 * 60) write('networthHistory', [`networthDetail_603281_${start + second * 1000}`]);
+            payload.text = `{"local":"t${second}"}`;
+            if ((second + 5) % (15 * 60) === 0) outcomes.push(await hourlyPush());
+        }
+        return outcomes;
+    }
+
+    test('active play holds the interval push until the hour since the last push, then sends it all', async () => {
+        const outcomes = await play(60);
+        // Ticks at 15, 30 and 45 minutes wait without building; the one at the hour sends everything
+        expect(outcomes.slice(0, 3)).toEqual(Array(3).fill({ ok: true, skipped: true, reason: 'hot-only' }));
+        expect(outcomes[3]).toEqual({ ok: true });
+        expect(builds()).toBe(1);
+        expect(gist.writes).toHaveLength(2);
+        expect(gist.writes[1].manifest.hash).toBe(`h:{"local":"t${60 * 60 - 5}"}`);
+    });
+
+    test('a settings change during active play goes up at the next tick', async () => {
+        const outcomes = await play(30, (minute) => {
+            if (minute === 20) write('settings', ['script_settingsMap_603281']);
+        });
+        expect(outcomes[0].reason).toBe('hot-only');
+        expect(outcomes[1]).toEqual({ ok: true });
+        expect(gist.writes).toHaveLength(2);
+    });
+
     test.each([
         ['an old day of a recorder', 'networthHistory', ['combatLootRec_603281_2025-01-04']],
         ['a daily checkpoint beside the XP series', 'xpHistory', ['skillCheckpointRec_603281_2026-12-01']],
         ['a hot record written with a cold one', 'xpHistory', ['xpHistory_603281', 'skillCheckpointRec_603281_x']],
         ['a setting', 'settings', ['script_settingsMap_603281']],
         ['a bulk write that names no keys', 'xpHistory', null],
-        // Rewritten every few seconds while an action runs, and not a hot record: it sends the push at once
-        ["the loot log's current hour", 'lootLogHistory', [`lootLogRec_603281_${today()}T10`]],
+        // The loot log's settled hours, its cap floor and its deletions are cold
+        ['an old hour of the loot log', 'lootLogHistory', ['lootLogRec_603281_2025-01-04T10']],
+        ["the loot log's cap floor", 'lootLogHistory', [`lootLogRecFloor_603281_${today()}T10`]],
+        ["the loot log's deletions", 'lootLogHistory', ['lootLogRecTomb_603281']],
     ])('%s goes up at once', async (_label, store, keys) => {
         write(store, keys);
         payload.text = '{"local":2}';
