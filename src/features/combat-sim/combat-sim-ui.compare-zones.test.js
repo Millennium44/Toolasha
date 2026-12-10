@@ -621,8 +621,10 @@ vi.mock('../../utils/enhancement-calculator.js', () => ({
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({
-    getEnhancingParams: () => ({}),
+    // A test moves the bench to see a zone measured again
+    getEnhancingParams: () => mocks.enhancingBench ?? {},
     getAutoDetectedParams: () => ({}),
+    getProRatesParams: () => ({}),
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getCheapestProtectionPrice: () => 0,
@@ -1166,6 +1168,35 @@ describe('Compare zones (#547)', () => {
         await press();
         expect(status()).toContain('Measured again: Alpha T0 (its prices moved while it ran).');
         delete marketAPI.lastFetchTimestamp;
+    });
+
+    test('a changed enhancing bench measures every zone again (#1299 review)', async () => {
+        await press();
+        mocks.enhancingBench = { enhancingLevel: 120, toolBonus: 5 };
+        await press();
+        expect(zonesRun).toHaveLength(4);
+        expect(status()).toContain('Alpha T0 (enhancing bench changed)');
+        mocks.enhancingBench = null;
+    });
+
+    test('a single-zone run keeps the verdicts of a zone Compare zones holds for reuse (#1299 review)', async () => {
+        await press();
+        const held = ui._upgradeResultsData;
+        expect(ui._zoneCacheHolds(held)).toBe(true);
+        const verdicts = { profit: { 'Sword|x': { confirmed: false, refuted: true } } };
+        held.verifyVerdicts = verdicts;
+        // Unticked: an ordinary analysis replaces the table on screen
+        const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
+        box.checked = false;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        await press();
+        expect(held.verifyVerdicts).toBe(verdicts);
+        // Ticked again: the zone comes back from the cache with its evidence
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        await press();
+        expect(status()).toContain('Reused from an earlier run: Alpha T0, Beta T0');
+        expect(held.verifyVerdicts).toBe(verdicts);
     });
 
     test('an option change names the option that moved', async () => {

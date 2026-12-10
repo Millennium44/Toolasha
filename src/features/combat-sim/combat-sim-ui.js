@@ -74,6 +74,7 @@ import {
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
+import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '../../utils/panel-geometry.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -87,6 +88,7 @@ import {
     describeCheckpointMismatch,
     loadCheckpoint,
 } from './upgrade-checkpoint.js';
+import { isProRatesActive } from '../enhancement/enhancement-params-source.js';
 import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
@@ -942,7 +944,21 @@ const ZONE_RUN_PART_NAMES = {
     skills: 'levels',
     books: 'ability books',
     settings: 'settings',
+    enhance: 'enhancing bench',
 };
+
+/**
+ * Every enhancing bench `enhancementParamsFor('advisor', …)` can pick from, for the Compare zones reuse key.
+ * @returns {Object}
+ */
+function zoneRunEnhanceBench() {
+    const pro = isProRatesActive();
+    return {
+        auto: getAutoDetectedParams(),
+        manual: getEnhancingParams(),
+        pro: pro ? getProRatesParams() : null,
+    };
+}
 
 /**
  * The parts of two Compare zones reuse keys that differ, named for the status: an option or setting by its own key,
@@ -14509,6 +14525,9 @@ class CombatSimUI {
                   }
                 : {}),
             settings: Object.fromEntries(zoneRunSettings()),
+            // The enhancing bench the advisor prices an enhancement at (enhancementParamsFor('advisor')): detected,
+            // Pro rates or the manual bench, whichever applies to the item
+            enhance: zoneRunEnhanceBench(),
         };
     }
 
@@ -14539,6 +14558,17 @@ class CombatSimUI {
         const changed = zoneRunChanges(last.parts, parts);
         if (!changed.length) return Date.now() - last.at > ZONE_RUN_MAX_AGE_MS ? 'measured over 30 minutes ago' : null;
         return `${changed.join(', ')} changed`;
+    }
+
+    /**
+     * Whether a results object is one Compare zones keeps for reuse.
+     * @param {Object} results
+     * @returns {boolean}
+     * @private
+     */
+    _zoneCacheHolds(results) {
+        for (const hit of this._zoneRunCache?.values() || []) if (hit.results === results) return true;
+        return false;
     }
 
     /**
@@ -15542,8 +15572,11 @@ class CombatSimUI {
         let swappedRun = false;
         let drewNothing = false;
         let finishedResults = null;
-        // The previous analysis' verdicts go with the table this run replaces
-        if (this._upgradeResultsData) delete this._upgradeResultsData.verifyVerdicts;
+        // The previous analysis' verdicts go with the table this run replaces, unless Compare zones keeps that
+        // analysis for reuse: its verdicts are still that zone's evidence (a refuted row stays out of the ranking)
+        if (this._upgradeResultsData && !this._zoneCacheHolds(this._upgradeResultsData)) {
+            delete this._upgradeResultsData.verifyVerdicts;
+        }
         // So do both baskets' confirmations, and a confirming run still in flight lands on nothing
         this._budgetConfirms = { A: null, B: null };
         // Pins and exclusions are remembered per character and filed under the candidate's own id, so a fresh
