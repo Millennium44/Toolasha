@@ -1491,6 +1491,54 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
         expect(game.listeners['guild_shrine_levels_updated']).toHaveLength(0);
     });
 
+    describe('a rebuild while the player is typing in a target box', () => {
+        const rebuild = () => {
+            for (const handler of [...(game.listeners['guild_shrine_levels_updated'] || [])]) handler({});
+        };
+
+        test('keeps the focused box focused, with the text typed so far', () => {
+            const modal = openModal();
+            const before = inputFor(modal, FORCE);
+            before.focus();
+            before.value = '7';
+            before.dispatchEvent(new Event('input'));
+            expect(document.activeElement).toBe(before);
+
+            rebuild();
+
+            const after = inputFor(modal, FORCE);
+            expect(after).not.toBe(before);
+            expect(document.activeElement).toBe(after);
+            expect(after.value).toBe('7');
+            expect(modal.querySelectorAll('.mwi-shrine-planner')).toHaveLength(1);
+        });
+
+        test('keeps a half-typed empty box empty instead of resetting it to the current level', () => {
+            const modal = openModal();
+            const before = inputFor(modal, FORCE);
+            before.focus();
+            before.value = '';
+            before.dispatchEvent(new Event('input'));
+
+            rebuild();
+
+            const after = inputFor(modal, FORCE);
+            expect(document.activeElement).toBe(after);
+            expect(after.value).toBe('');
+        });
+
+        test('leaves focus alone when the player was not typing in the planner', () => {
+            openModal();
+            const outside = document.createElement('input');
+            document.body.appendChild(outside);
+            outside.focus();
+
+            rebuild();
+
+            expect(document.activeElement).toBe(outside);
+        });
+    });
+
     test('with no shrine level known at all, nothing is claimed about any shrine', () => {
         game.buildingLevels = {};
         const modal = openModal();

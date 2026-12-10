@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrine planner keeps your cursor while you type
+
+When the guild's shrine levels arrived while a target box was being edited, the planner redrew itself and dropped focus and half-typed text. The box you are typing in now keeps focus and its text.
+
 ### Trigger tuner prints the 95% range
 
 The ± beside a trigger tuner's gain was one standard error, next to bars that show a 95% range, so it read far narrower than the range. It now prints the same 95% range the verify rows use and says so.
