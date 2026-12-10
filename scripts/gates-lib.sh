@@ -7,6 +7,7 @@
 gates_crashed() {
     local status="$1" log="$2"
     [ "$status" -ne 0 ] || return 1
+    [ "$status" -eq 124 ] && return 1 # killed by gates_run_watched: a hang, not a crash; a rerun would hang again
     if grep -qE '^ *(Test Files|Tests) ' "$log"; then return 1; fi
     [ "$status" -eq 139 ] && return 0
     grep -qE 'Native stack trace|FATAL ERROR|Worker exited unexpectedly|Fatal error in|Check failed|#FailureMessage Object' "$log"
@@ -95,4 +96,42 @@ integ_lock_release() {
     [ -n "$dir" ] || return 0
     [ "$(cut -d' ' -f1 "$dir/holder" 2>/dev/null)" = "$BASHPID" ] && rm -rf "$dir"
     return 0
+}
+
+# gates_run_watched <log-file> <command> [args...]
+# Runs the command with stdout and stderr in the log and kills its process tree when the log has not grown for
+# GATES_SILENCE_SECONDS (default 600), so a hung Vitest cannot hold the shared integ lock for an hour (2026-12-09, 45
+# minutes until killed by hand). Prints "vitest silent for N min, killed" and returns 124; otherwise the command's own
+# status. GATES_WATCH_POLL (default 1) is the check interval in seconds.
+gates_run_watched() {
+    local log="$1" limit="${GATES_SILENCE_SECONDS:-600}" poll="${GATES_WATCH_POLL:-1}" pid size last=-1 changed msg winpid
+    shift
+    "$@" >"$log" 2>&1 &
+    pid=$!
+    changed=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep "$poll"
+        size="$(wc -c <"$log" 2>/dev/null || echo 0)"
+        if [ "$size" != "$last" ]; then
+            last="$size"
+            changed=$SECONDS
+        elif [ $((SECONDS - changed)) -ge "$limit" ]; then
+            if [ "$limit" -ge 60 ]; then
+                msg="vitest silent for $(((limit + 59) / 60)) min, killed"
+            else
+                msg="vitest silent for ${limit} s, killed"
+            fi
+            winpid="$(cat "/proc/$pid/winpid" 2>/dev/null || true)"
+            if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
+                taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
+            else
+                pkill -P "$pid" 2>/dev/null || true
+            fi
+            kill -9 "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            echo "$msg" | tee -a "$log"
+            return 124
+        fi
+    done
+    wait "$pid"
 }

@@ -184,3 +184,46 @@ describe('integ_lock_acquire / integ_lock_release', () => {
         }
     }, 30_000);
 });
+
+/** Runs a shell body with the lib sourced in a scratch dir, `$DIR` standing for it. */
+function inScratch(body, env = '') {
+    const dir = mkdtempSync(join(tmpdir(), 'gates-watch-')).replace(/\\/g, '/');
+    try {
+        return sh(`${env} . "${LIB}"; export DIR="${dir}"; ${body}`, dir);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+describe('gates_run_watched', () => {
+    const FAST = 'export GATES_SILENCE_SECONDS=2 GATES_WATCH_POLL=1;';
+
+    it('kills a command that prints nothing, says so, and returns 124', () => {
+        const r = inScratch(
+            'gates_run_watched "$DIR/log" bash -c \'echo $$ >"$DIR/pid"; sleep 60\'; echo "status=$?"; ' +
+                'cat "$DIR/log"; if kill -0 "$(cat "$DIR/pid")" 2>/dev/null; then echo alive; else echo gone; fi',
+            FAST
+        );
+        expect(r.stdout).toContain('status=124');
+        expect(r.stdout).toContain('vitest silent for 2 s, killed');
+        expect(r.stdout).toContain('gone');
+    }, 30_000);
+
+    it('keeps a command alive while it keeps printing, and returns its own status', () => {
+        const r = inScratch(
+            'gates_run_watched "$DIR/log" bash -c \'for i in 1 2 3 4; do echo tick $i; sleep 1; done; exit 7\'; echo "status=$?"',
+            FAST
+        );
+        expect(r.stdout).toContain('status=7');
+        expect(r.stdout).not.toContain('killed');
+    }, 30_000);
+
+    it('a killed run is not retried as a crash, but a crash without a summary still is', () => {
+        const r = inScratch(
+            'echo "vitest silent for 10 min, killed" >"$DIR/l"; gates_crashed 124 "$DIR/l"; echo "k=$?"; ' +
+                'echo "Native stack trace" >"$DIR/l"; gates_crashed 3 "$DIR/l"; echo "c=$?"'
+        );
+        expect(r.stdout).toContain('k=1');
+        expect(r.stdout).toContain('c=0');
+    });
+});
