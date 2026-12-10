@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Trigger tuner prints the 95% range
+
+The ± beside a trigger tuner's gain was one standard error, next to bars that show a 95% range, so it read far narrower than the range. It now prints the same 95% range the verify rows use and says so.
+
 ### Combat Sim no longer counts a guessed price as a drop's value
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.

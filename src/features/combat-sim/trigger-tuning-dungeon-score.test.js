@@ -135,6 +135,7 @@ describe('runTriggerSearch in a dungeon', () => {
         expect(result.changes).toHaveLength(1);
         expect(result.changes[0].to).toBeGreaterThan(tunable.original);
         expect(result.changes[0].deltaScore).toBeGreaterThan(10);
+        expect(result.changes[0].seeds).toBeGreaterThanOrEqual(2);
     });
 
     test('with no failure figure on the samples nothing is recommended and the result is not a dungeon', async () => {

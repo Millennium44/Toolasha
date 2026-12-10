@@ -355,6 +355,7 @@ describe('the staged search', () => {
         expect(change.toRows.map(rowSignature).sort()).toEqual([frenzyOn, toughOff].map(rowSignature).sort());
         expect(change.fromRows).toEqual(current);
         expect(change.deltaScore).toBeGreaterThan(0.5);
+        expect(change.seeds).toBeGreaterThanOrEqual(2);
         expect(result.combined.deltaScore).toBeGreaterThan(0.5);
         // The screen ran cheap, every candidate plus "always" against the current rows
         const screen = calls.filter((c) => c.stage === 'screen');

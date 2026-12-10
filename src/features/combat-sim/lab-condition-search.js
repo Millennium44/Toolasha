@@ -464,6 +464,7 @@ export async function runConditionSearch({
             kind,
             deltaScore: diff.mean,
             se: diff.se,
+            seeds: diff.n,
             stage,
         });
     };
@@ -616,6 +617,7 @@ export async function runConditionSearch({
             kind: best.kind,
             deltaScore: diff.mean,
             se: diff.se,
+            seeds: diff.n,
         });
     }
 

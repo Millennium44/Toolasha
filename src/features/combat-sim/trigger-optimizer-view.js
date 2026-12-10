@@ -128,7 +128,19 @@ const sign = (v, text) => (v < 0 ? text : `+${text}`);
 const fmtScore = (v) => sign(v, v.toFixed(1));
 const fmtRate = (v) => sign(v, formatKMB(Math.round(v)));
 const fmtDeaths = (v) => sign(v, v.toFixed(3));
-const fmtSe = (v) => (Number.isFinite(v) ? v.toFixed(1) : '?');
+/**
+ * The ± a figure prints: the 95% range (t value for its own seed count times the standard error, the same
+ * `verdictBound` the verify rows use). A record from an older build carries no seed count and prints its bare
+ * standard error, labeled as one.
+ * @param {number} v - Standard error
+ * @param {number} [seeds] - Seeds the figure was measured on
+ * @returns {string} e.g. `2.4 (95%)`
+ */
+const fmtSe = (v, seeds) => {
+    if (!(seeds >= 2)) return Number.isFinite(v) ? `${v.toFixed(1)} (1 SE)` : '?';
+    const bound = verdictBound(v, seeds);
+    return Number.isFinite(bound) ? `${bound.toFixed(1)} (95%)` : '?';
+};
 
 /**
  * The best candidate the search measured when no change was accepted, said plainly as not a
@@ -143,7 +155,7 @@ export function triggerBestHtml(best, gameData) {
     const text =
         best.deltaScore > 0
             ? `Best found: ${esc(best.itemName)} — ${esc(describeRow(best, gameData, best.to))} ` +
-              `(was ${esc(best.from)}), Δscore ${esc(fmtScore(best.deltaScore))} ± ${esc(fmtSe(best.se))} ` +
+              `(was ${esc(best.from)}), Δscore ${esc(fmtScore(best.deltaScore))} ± ${esc(fmtSe(best.se, best.seeds))} ` +
               '(within noise, not a recommendation).'
             : 'Current setting measured best.';
     return `<div style="color:#888; font-size:11px; margin:2px 0 0 8px;" data-csim-trigger-best="${esc(best.key)}">${text}</div>`;
@@ -182,7 +194,7 @@ export function conditionResultsHtml(conditions, gameData) {
             const text =
                 b.deltaScore > 0
                     ? `Best found: ${esc(b.itemName)} (${slotWord(b)}), ${esc(describeTriggerRows(b.toRows, gameData))}, ` +
-                      `Δscore ${esc(fmtScore(b.deltaScore))} ± ${esc(fmtSe(b.se))} (within noise, not a recommendation).`
+                      `Δscore ${esc(fmtScore(b.deltaScore))} ± ${esc(fmtSe(b.se, b.seeds))} (within noise, not a recommendation).`
                     : `${esc(b.itemName)} (${slotWord(b)}): Current setting measured best.`;
             return `<div style="color:#888; font-size:11px; margin:2px 0 0 8px;" data-csim-condition-best="${esc(b.key)}">${text}</div>`;
         })
@@ -204,14 +216,14 @@ export function conditionResultsHtml(conditions, gameData) {
             `<span style="color:#e0e0e0;">${esc(c.itemName)}</span> <span style="color:#888;">(${slotWord(c)})</span><br>` +
             `<span style="color:${ACCENT}; font-weight:700;">${esc(describeTriggerRows(c.toRows, gameData))}</span><br>` +
             `<span style="color:#888;">was: ${esc(describeTriggerRows(c.fromRows, gameData))}</span><br>` +
-            `<span style="color:#4caf50;">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se))}</span></div>`;
+            `<span style="color:#4caf50;">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se, c.seeds))}</span></div>`;
     }
     if (conditions.combined) {
         const c = conditions.combined;
         const good = conditions.reliable !== false && c.deltaScore > 0;
         body +=
             `<div style="font-size:12px; margin-top:6px;"><b>All new conditions together</b> (fresh seeds, ${esc(c.seeds)} runs): ` +
-            `<span style="color:${good ? '#4caf50' : '#ff9800'};">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se))}</span></div>`;
+            `<span style="color:${good ? '#4caf50' : '#ff9800'};">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se, c.seeds))}</span></div>`;
     } else if (changes.length > 0) {
         // Stopped after slots passed one at a time but before the all-together check: not yet recommendations
         body +=
@@ -634,7 +646,7 @@ export function renderTriggerResultsHtml(
                 `<div style="font-size:12px; margin:3px 0 3px 8px;">` +
                 `<span style="color:#e0e0e0;">${esc(c.itemName)}</span> — ${esc(row)} ` +
                 `<span style="color:#888;">(was ${esc(c.from)})</span><br>` +
-                `<span style="color:#4caf50;">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se))}</span>` +
+                `<span style="color:#4caf50;">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se, c.seeds))}</span>` +
                 ` <span style="color:#888;">· ${deltaCells(c, profitKnown)}</span></div>`;
         }
     }
@@ -645,7 +657,7 @@ export function renderTriggerResultsHtml(
         body +=
             `<div style="font-size:12px; margin-top:8px; padding-top:6px; border-top:1px solid ${GAME_COLORS.border};">` +
             `<b>All changes together</b> (fresh seeds, ${c.seeds} runs): ` +
-            `<span style="color:${good ? '#4caf50' : '#ff9800'};">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se))}</span>` +
+            `<span style="color:${good ? '#4caf50' : '#ff9800'};">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se, c.seeds))}</span>` +
             ` <span style="color:#888;">· ${deltaCells(c, profitKnown)}</span></div>`;
     } else if (changes.length > 0) {
         body +=
