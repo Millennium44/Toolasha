@@ -416,6 +416,7 @@ class NetworthHistory {
                     rows: buildRows(data).rows,
                     ...exclusionsOf(data),
                     switchedBooks: data.valuationFacts?.switchedBooks,
+                    bookTax: data.valuationFacts?.bookTax,
                 },
                 prevTotal: prevPoint ? prevPoint.total : null,
                 total: snapshot.total,
@@ -982,7 +983,10 @@ class NetworthHistory {
      * @returns {{points: Array<Object>, basis: 'after-tax'|'gross', legacyScaled: boolean}} The series
      */
     getForecastSeries() {
-        return afterTaxSeries(this.history, rebasedWithoutSteps(this.history), this._liveTaxShare());
+        return {
+            ...afterTaxSeries(this.history, rebasedWithoutSteps(this.history), this._liveTaxShare()),
+            ironCow: this._isIronCow(),
+        };
     }
 
     /**

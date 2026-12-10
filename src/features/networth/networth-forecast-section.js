@@ -392,10 +392,13 @@ export function parseForecastTarget(text) {
  */
 export function basisText(info) {
     if (!info) return '';
+    if (info.ironCow === true) return 'Iron Cow: no market tax';
     if (info.basis !== 'after-tax') {
         return 'Before market tax: no reading has recorded its tax yet, so this is the gross total. It switches to after tax at the next reading.';
     }
-    const base = 'After market tax: 4% off tradable items only; coins and untradable items are not taxed.';
+    const base =
+        'After market tax: 4% off tradable items (18% on a cowbell bag); coins and untradable items are not taxed, ' +
+        'and a sell listing is already net of its fee.';
     return info.legacyScaled
         ? `${base} Readings from before tax was recorded are scaled to match, so past growth is unchanged.`
         : base;
@@ -409,7 +412,9 @@ export function basisText(info) {
  * target never re-simulates; it reads its chances off the fan already drawn.
  *
  * @param {Object} options - Section options
- * @param {Function} options.getHistory - Returns the snapshot series to project
+ * @param {Function} [options.getSeries] - Returns `{points, basis, legacyScaled, ironCow}` once per refresh: the
+ *   series, its last level and its label all read from that one call. Used in place of the three below when given.
+ * @param {Function} [options.getHistory] - Returns the snapshot series to project
  * @param {Function} [options.getCurrent] - Returns the real current net worth the paths start from, when the series is shifted
  * @param {Function} [options.getBasis] - Returns `{basis, legacyScaled}` for the series: whether it is after
  *   market tax, and whether older readings had to be scaled onto it. Without it nothing is labeled.
@@ -417,7 +422,13 @@ export function basisText(info) {
  *   re-render of the same inputs redraws the same fan
  * @returns {{element: HTMLElement, refresh: Function}} The section
  */
-export function createForecastSection({ getHistory, getCurrent = null, getBasis = null, seed = randomSeed() }) {
+export function createForecastSection({
+    getSeries = null,
+    getHistory = null,
+    getCurrent = null,
+    getBasis = null,
+    seed = randomSeed(),
+}) {
     const element = document.createElement('div');
     element.className = 'mwi-nw-forecast-section';
     element.style.cssText = 'margin-top: 10px; border-top: 1px solid #333; padding-top: 8px;';
@@ -514,14 +525,15 @@ export function createForecastSection({ getHistory, getCurrent = null, getBasis 
         targetFigures = [];
         shown = null;
 
-        const basisInfo = getBasis?.() ?? null;
+        const series = getSeries?.() ?? null;
+        const basisInfo = series ?? getBasis?.() ?? null;
         const suffix = basisInfo ? (basisInfo.basis === 'after-tax' ? ' (after tax)' : ' (before tax)') : '';
         basisNote.textContent = basisText(basisInfo);
         basisNote.hidden = !basisInfo;
         targetInput.placeholder = `Target${suffix}`;
 
-        const current = getCurrent?.();
-        const forecast = forecastNetworth(getHistory() || [], {
+        const current = series ? series.points.filter((point) => point.total > 0).at(-1)?.total : getCurrent?.();
+        const forecast = forecastNetworth((series ? series.points : getHistory?.()) || [], {
             days: Number(horizonSelect.value),
             seed,
             ...(current > 0 ? { current } : {}),

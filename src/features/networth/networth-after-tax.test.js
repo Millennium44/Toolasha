@@ -170,3 +170,70 @@ describe('the forecast series', () => {
         expect(series.points.at(-1).total).toBeCloseTo(networthHistory.history.at(-1).total * (1 - 0.008), 6);
     });
 });
+
+describe('a block of points with no stamp between stamped ones', () => {
+    const DAY_MS = 24 * 3_600_000;
+    // A: 3.5% share; three points from an older build; B: 2% share
+    const original = [
+        { t: 0, total: 1000, tax: 35 },
+        { t: DAY_MS, total: 1000 },
+        { t: 2 * DAY_MS, total: 1000 },
+        { t: 3 * DAY_MS, total: 1000 },
+        { t: 4 * DAY_MS, total: 1000, tax: 20 },
+    ];
+
+    test('has no step at either edge: gross flat means after-tax moves only by the share change, evenly', () => {
+        const totals = afterTaxSeries(original, original).points.map((p) => p.total);
+        const steps = totals.slice(1).map((total, i) => total - totals[i]);
+        // 3.5% to 2% over four days: 3.75 a day, the same each day, none concentrated at an edge
+        for (const step of steps) expect(step).toBeCloseTo(3.75, 8);
+    });
+
+    test('points before the first stamp take the first share, after the last the last', () => {
+        const edge = [
+            { t: 1, total: 1000 },
+            { t: 2, total: 1000, tax: 35 },
+            { t: 3, total: 1000, tax: 20 },
+            { t: 4, total: 1000 },
+        ];
+        expect(afterTaxSeries(edge, edge).points.map((p) => p.total)).toEqual([965, 965, 980, 980]);
+    });
+});
+
+describe('turning "Ability books as inventory" on or off', () => {
+    const books = (to, taxStep) => ({
+        changes: [{ id: 'networth_abilityBooksAsInventory', from: !to, to, step: 0, stepCounted: 0, taxStep }],
+        step: 0,
+        stepCounted: 0,
+        unseparated: [],
+        raw: 0,
+    });
+
+    test('leaves no step in the after-tax line: the books tax it adds is taken back out', () => {
+        // Gross flat at 10,000; the switch adds 40 of tax (1,000 of books at 4%) at t=2
+        const history = [
+            { t: 1, total: 10000, tax: 80 },
+            { t: 2, total: 10000, tax: 120, marker: books(true, 40) },
+            { t: 3, total: 10000, tax: 120 },
+        ];
+        const totals = afterTaxSeries(history, history).points.map((p) => p.total);
+        expect(totals).toEqual([9920, 9920, 9920]);
+    });
+
+    test('turning it back off takes the tax off again without a step', () => {
+        const history = [
+            { t: 1, total: 10000, tax: 120 },
+            { t: 2, total: 10000, tax: 80, marker: books(false, -40) },
+        ];
+        expect(afterTaxSeries(history, history).points.map((p) => p.total)).toEqual([9880, 9880]);
+    });
+
+    test("another device's marking of the same change within the window counts once", () => {
+        const history = [
+            { t: 1, total: 10000, tax: 80 },
+            { t: 2, total: 10000, tax: 120, marker: books(true, 40) },
+            { t: 3, total: 10000, tax: 120, marker: books(true, 40) },
+        ];
+        expect(afterTaxSeries(history, history).points.map((p) => p.total)).toEqual([9920, 9920, 9920]);
+    });
+});

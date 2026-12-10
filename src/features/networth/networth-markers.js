@@ -402,7 +402,17 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
             const counted = Number.isFinite(moved?.value) ? (change.to === true ? moved.value : -moved.value) : 0;
             stepCounted += counted;
             separated += 1;
-            shared.push({ ...change, step: 0, stepCounted: Math.round(counted) });
+            // The gross total is untouched, but the tax it would owe moves by the books' tax; the after-tax
+            // forecast takes that out too
+            const taxStep = Number.isFinite(current?.bookTax)
+                ? Math.round(change.to === true ? current.bookTax : -current.bookTax)
+                : null;
+            shared.push({
+                ...change,
+                step: 0,
+                stepCounted: Math.round(counted),
+                ...(taxStep !== null ? { taxStep } : {}),
+            });
             if (moved?.partial === true) floor.push(change.id);
         } else if (predicate && prevRecord) {
             const now = matching(current, predicate);

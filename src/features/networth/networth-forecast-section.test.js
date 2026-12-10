@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
+    basisText,
     createForecastSection,
     doublingLabel,
     parseForecastTarget,
@@ -482,5 +483,27 @@ describe('the basis the forecast says it is on', () => {
         const element = open({ basis: 'gross', legacyScaled: false });
         expect(element.querySelector('.mwi-nw-forecast-figures').textContent).toContain('p50 day 30 (before tax)');
         expect(element.querySelector('.mwi-nw-forecast-basis').textContent).toContain('Before market tax');
+    });
+});
+
+describe('the forecast section reads its series once per refresh', () => {
+    it('calls getSeries once, however many figures it draws, and labels Iron Cow as untaxed', () => {
+        const getSeries = vi.fn(() => ({
+            points: growingHistory(40),
+            basis: 'after-tax',
+            legacyScaled: false,
+            ironCow: true,
+        }));
+        const section = createForecastSection({ getSeries, seed: 5 });
+        section.element.querySelector('.mwi-nw-forecast-toggle').click();
+        expect(getSeries).toHaveBeenCalledTimes(1);
+        expect(section.element.querySelector('.mwi-nw-forecast-basis').textContent).toBe('Iron Cow: no market tax');
+        expect(section.element.querySelector('.mwi-nw-forecast-figures').textContent).toContain('p50 day 30');
+    });
+
+    it('names the 18% cowbell bag rate and that sell listings are already net', () => {
+        const text = basisText({ basis: 'after-tax', legacyScaled: false });
+        expect(text).toContain('18% on a cowbell bag');
+        expect(text).toContain('already net');
     });
 });

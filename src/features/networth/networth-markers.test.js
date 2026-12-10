@@ -932,3 +932,21 @@ describe('stepsAfter with an end', () => {
         expect(stepsAfter(history, 1).step).toBe(500);
     });
 });
+
+describe('buildMarker: the ability books switch moves tax, not the total', () => {
+    const toggle = (to) => ({ id: 'networth_abilityBooksAsInventory', from: !to, to });
+    const base = { prevRecord: null, prevTotal: 10000, total: 10000 };
+
+    test('turned on it carries the books tax as a positive step, turned off as a negative one', () => {
+        const on = buildMarker({ ...base, changes: [toggle(true)], current: { rows: [], bookTax: 40 } });
+        expect(on.step).toBe(0);
+        expect(on.changes[0].taxStep).toBe(40);
+        const off = buildMarker({ ...base, changes: [toggle(false)], current: { rows: [], bookTax: 40 } });
+        expect(off.changes[0].taxStep).toBe(-40);
+    });
+
+    test('without a figure from the calculator no tax step is invented', () => {
+        const marker = buildMarker({ ...base, changes: [toggle(true)], current: { rows: [] } });
+        expect('taxStep' in marker.changes[0]).toBe(false);
+    });
+});

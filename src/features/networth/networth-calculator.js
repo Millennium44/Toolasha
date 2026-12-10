@@ -1356,6 +1356,8 @@ export async function calculateNetworth() {
     // held back while it is off, counted as inventory while it is on. The history's marker for that switch needs
     // this much, since the step shows in the non-excluded line and never in the total.
     const switchedBooks = { value: 0, partial: false };
+    // The tax every held ability book would owe: what "Ability books as inventory" adds to or takes off the total's tax
+    let bookTax = 0;
 
     // Track gold coins separately for header display
     let coinCount = 0;
@@ -1430,6 +1432,7 @@ export async function calculateNetworth() {
         const booksAsInventory = config.getSetting('networth_abilityBooksAsInventory') === true;
         // A book valued as a fixed asset is costed, not sold
         if (!(isAbilityBook && !booksAsInventory)) marketTax += taxOn(item.itemHrid, value);
+        if (isAbilityBook) bookTax += taxOn(item.itemHrid, value);
 
         // Check item-level and category-level exclusions
         if (isExcluded('item', item.itemHrid)) {
@@ -1741,7 +1744,11 @@ export async function calculateNetworth() {
         // 'failed' when a read was attempted and the list is unreadable, else 'loaded'
         exclusionsStatus: combineExclusionStatus(exclusionsAtStart, exclusionsStatus()),
         // What the character holds that decides whether some settings can matter at all
-        valuationFacts: { capeHeld: characterItems.some((item) => isUntradableCape(item.itemHrid)), switchedBooks },
+        valuationFacts: {
+            capeHeld: characterItems.some((item) => isUntradableCape(item.itemHrid)),
+            switchedBooks,
+            bookTax,
+        },
         // Counted items valued on a crafting bill with an input nothing can price: the total
         // includes the priced inputs' cost, so it is a floor by this much of the picture
         partial: { count: partialItems.size, names: [...partialItems.values()] },

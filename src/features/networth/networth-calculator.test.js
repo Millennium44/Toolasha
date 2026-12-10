@@ -2682,3 +2682,35 @@ describe('the market tax the total would owe', () => {
         expect(result.marketTax).toBe(80);
     });
 });
+
+describe('the tax the held ability books would owe', () => {
+    test('is reported whether or not they count as inventory', async () => {
+        const BOOK = '/items/poke_book';
+        mocks.itemDetails[BOOK] = {
+            name: 'Poke',
+            isTradable: true,
+            categoryHrid: '/item_categories/ability_book',
+            sellPrice: 100,
+        };
+        mocks.itemPrices[BOOK] = { ask: 100, bid: 100 };
+        mocks.batchPrices[`${BOOK}:0`] = { ask: 100, bid: 100 };
+        mocks.combinedData = {
+            characterItems: [
+                { itemHrid: BOOK, enhancementLevel: 0, count: 5, itemLocationHrid: '/item_locations/inventory' },
+            ],
+            myMarketListings: [],
+            characterHouseRoomMap: {},
+            characterAbilities: [],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: { [BOOK]: mocks.itemDetails[BOOK] },
+        };
+        mocks.settings.networth_abilityBooksAsInventory = false;
+        const off = await calculateNetworth();
+        mocks.settings.networth_abilityBooksAsInventory = true;
+        const on = await calculateNetworth();
+        expect(off.valuationFacts.bookTax).toBeGreaterThan(0);
+        expect(on.valuationFacts.bookTax).toBeCloseTo(off.valuationFacts.bookTax, 8);
+        // The total's tax is what the switch moves
+        expect(on.marketTax - off.marketTax).toBeCloseTo(off.valuationFacts.bookTax, 8);
+    });
+});

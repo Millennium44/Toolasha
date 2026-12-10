@@ -557,14 +557,15 @@ class NetworthHistoryChart {
         // costs thousands of Monte Carlo paths, so nothing runs until it is opened
         if (config.getSetting('networth_forecast')) {
             this.forecastSection = createForecastSection({
-                getHistory: () => networthHistory.getForecastHistory?.() ?? networthHistory.history,
-                // The forecast starts from where net worth really is, after market tax; its drift reads the rebased
-                // growth series, whose last point is that level
-                getCurrent: () =>
-                    (networthHistory.getForecastHistory?.() ?? networthHistory.history)
-                        .filter((point) => point.total > 0)
-                        .at(-1)?.total ?? null,
-                getBasis: () => networthHistory.getForecastSeries?.() ?? null,
+                // One read per refresh: the series, the level the paths start from (its last point, after market tax) and
+                // its label all come from it
+                getSeries: () =>
+                    networthHistory.getForecastSeries?.() ?? {
+                        points: networthHistory.history,
+                        basis: 'gross',
+                        legacyScaled: false,
+                        ironCow: false,
+                    },
             });
             modal.appendChild(this.forecastSection.element);
         }

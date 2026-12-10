@@ -6,9 +6,12 @@
  * `total - tax`, so a target and a p50 read as what the player could actually keep.
  *
  * Snapshots recorded before `tax` existed carry none. They are rebased rather than mixed in: each is scaled by the
- * tax share of the oldest snapshot that has one. A constant share leaves their percentage changes exactly what
- * they were, and the seam to the first stamped snapshot is continuous, so no artificial step lands in the history.
+ * tax share of the stamped snapshots around them (interpolated by time; the first or last stamp's share outside
+ * them), so no step lands at the edge of a block of them, and a share that does not move leaves percentage changes as
+ * they were.
  */
+
+import { countedMarkerTimes } from './networth-markers.js';
 
 /**
  * A snapshot's tax as a share of its total.
@@ -21,6 +24,24 @@ function taxShare(point) {
 }
 
 /**
+ * The tax each counted setting change moved on its own: a switch that leaves the gross total alone but changes what
+ * would be owed (ability books valued as stock instead of a cost). Stored by the marker as `taxStep` on the change.
+ * @param {Array<Object>} original - The stored points
+ * @returns {Map<number, number>} Point `t` to the tax step its counted marker carries
+ */
+function taxSteps(original) {
+    const counted = countedMarkerTimes(original);
+    const steps = new Map();
+    for (const point of original) {
+        if (!point?.marker || !counted.has(point.t)) continue;
+        let sum = 0;
+        for (const change of point.marker.changes || []) if (Number.isFinite(change.taxStep)) sum += change.taxStep;
+        if (sum !== 0) steps.set(point.t, sum);
+    }
+    return steps;
+}
+
+/**
  * The series with each total taken after tax.
  * @param {Array<Object>} original - The stored points (carry `tax`)
  * @param {Array<Object>} shifted - The same points with setting-change steps taken out and rebased, same `t`s
@@ -29,16 +50,43 @@ function taxShare(point) {
  *   is known yet, so nothing is invented
  */
 export function afterTaxSeries(original, shifted, liveShare = null) {
-    const stamped = (original || []).find((point) => taxShare(point) !== null);
-    const seed = stamped ? taxShare(stamped) : Number.isFinite(liveShare) ? liveShare : null;
-    if (seed === null) return { points: shifted, basis: 'gross', legacyScaled: false };
+    const source = original || [];
+    const steps = taxSteps(source);
+    // A stamped point's share with the tax moved by a setting change taken out, so the switch is no step
+    const shares = new Map();
+    let moved = 0;
+    for (const point of [...source].sort((a, b) => a.t - b.t)) {
+        moved += steps.get(point.t) ?? 0;
+        const share = taxShare(point);
+        if (share !== null && Number.isFinite(point.t)) {
+            shares.set(point.t, Math.min(1, Math.max(0, share - moved / point.total)));
+        }
+    }
+    const stamps = [...shares.entries()].sort((a, b) => a[0] - b[0]);
+    if (stamps.length === 0 && !Number.isFinite(liveShare)) {
+        return { points: shifted, basis: 'gross', legacyScaled: false };
+    }
 
-    const byTime = new Map((original || []).map((point) => [point.t, point]));
+    // An unstamped point (another device on an older build) sits on the line between the stamped points around it,
+    // so no edge of a block of them is a step; before the first stamp it takes the first's share, after the last
+    // the last's
+    const shareAt = (t) => {
+        if (stamps.length === 0) return liveShare;
+        if (t <= stamps[0][0]) return stamps[0][1];
+        for (let i = 1; i < stamps.length; i += 1) {
+            const [t1, s1] = stamps[i];
+            if (t > t1) continue;
+            const [t0, s0] = stamps[i - 1];
+            return s0 + ((s1 - s0) * (t - t0)) / (t1 - t0);
+        }
+        return stamps.at(-1)[1];
+    };
+
     let legacyScaled = false;
     const points = shifted.map((point) => {
-        const share = taxShare(byTime.get(point.t) ?? point);
-        if (share === null) legacyScaled = true;
-        return { ...point, total: point.total * (1 - (share ?? seed)) };
+        const own = shares.get(point.t);
+        if (own === undefined) legacyScaled = true;
+        return { ...point, total: point.total * (1 - (own ?? shareAt(point.t))) };
     });
     return { points, basis: 'after-tax', legacyScaled };
 }
