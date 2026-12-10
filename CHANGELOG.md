@@ -14,6 +14,10 @@ Tick Compare zones on the Upgrade tab and give each zone your share of play time
 
 A drop with no order on the side your pricing mode sells at was valued at the game's estimate, which a single stray order can set: one lone Blueberry bid made a skunk zone read about 200B/h and drop-rate upgrades tens of billions. Such a drop is now left unpriced and named, and the profit is marked as a floor; a chest is still valued by its contents.
 
+### Sync no longer leaves an older Toolasha locked out of a split gist
+
+A push that switched the gist to the split layout over an older device's push, then stopped before putting it back in chunks, now has the next automatic push finish the job, even when nothing on the device has changed since.
+
 ### Alchemy best items and budget baskets: small fixes
 
 - Alchemy best items re-ranks when the price of a catalyst or tea it weighed and rejected moves, and no longer reopens a stale breakdown after closing or switching type.
