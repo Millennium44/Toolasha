@@ -455,6 +455,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateExpectedValue: () => null,
         getCachedValue: () => null,
         calculateSingleContainer: (hrid) => mocks.openableValues?.[hrid] ?? null,
+        resolveContainerValue: (hrid) => mocks.openableValues?.[hrid] ?? null,
         calculateContainerValueAtTaxRate: () => null,
     },
 }));

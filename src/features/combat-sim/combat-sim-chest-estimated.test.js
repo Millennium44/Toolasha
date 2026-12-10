@@ -31,7 +31,8 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({ default: {} }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
