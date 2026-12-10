@@ -623,6 +623,7 @@ vi.mock('../../utils/enhancement-calculator.js', () => ({
 vi.mock('../../utils/enhancement-config.js', () => ({
     getEnhancingParams: () => ({}),
     getAutoDetectedParams: () => ({}),
+    getProRatesParams: () => ({}),
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getCheapestProtectionPrice: () => 0,
