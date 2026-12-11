@@ -26,6 +26,7 @@ import {
     valuedUnderOldRule,
     ruleKey,
 } from './networth-markers.js';
+import { afterTaxSeries } from './networth-after-tax.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const STORE_NAME = 'networthHistory';
@@ -415,6 +416,7 @@ class NetworthHistory {
                     rows: buildRows(data).rows,
                     ...exclusionsOf(data),
                     switchedBooks: data.valuationFacts?.switchedBooks,
+                    bookTax: this._isIronCow() ? 0 : data.valuationFacts?.bookTax,
                 },
                 prevTotal: prevPoint ? prevPoint.total : null,
                 total: snapshot.total,
@@ -670,6 +672,11 @@ class NetworthHistory {
             snapshot.guildShrines = Math.round(shrineCost);
         }
 
+        // The market tax `total` would owe if sold, for the forecast's after-tax series. Written only when the
+        // calculator reported it (a point without it is rebased, not read as untaxed); an Iron Cow cannot sell,
+        // so it owes none.
+        if (Number.isFinite(data.marketTax)) snapshot.tax = this._isIronCow() ? 0 : Math.round(data.marketTax);
+
         const marker = this._markerFor(snapshot, data);
         if (marker) snapshot.marker = marker;
 
@@ -784,7 +791,8 @@ class NetworthHistory {
 
     /**
      * Append a snapshot and compact consecutive identical totals.
-     * If 3+ consecutive entries share the same total, keep only the first and last.
+     * If 3+ consecutive entries share the same total (and the same tax, where stamped), keep only the first and
+     * last.
      * @param {Object} snapshot - Snapshot object with t, total, and breakdown fields
      */
     pushSnapshot(snapshot) {
@@ -795,7 +803,12 @@ class NetworthHistory {
         // Count consecutive same-total entries from the end
         const currentTotal = snapshot.total;
         let runStart = this.history.length - 1;
-        while (runStart > 0 && this.history[runStart - 1].total === currentTotal) {
+        // Same total and, when both readings are stamped, same tax: coins swapped for tradable items leave the
+        // gross flat while the after-tax figure moves, and the forecast reads those daily changes
+        const sameAsCurrent = (point) =>
+            point.total === currentTotal &&
+            !(Number.isFinite(point.tax) && Number.isFinite(snapshot.tax) && point.tax !== snapshot.tax);
+        while (runStart > 0 && sameAsCurrent(this.history[runStart - 1])) {
             runStart--;
         }
 
@@ -968,7 +981,31 @@ class NetworthHistory {
      * @returns {Array<Object>} Points, oldest first
      */
     getForecastHistory() {
-        return rebasedWithoutSteps(this.history);
+        return this.getForecastSeries().points;
+    }
+
+    /**
+     * The forecast's series after market tax, with how it was read. See {@link afterTaxSeries}.
+     * @returns {{points: Array<Object>, basis: 'after-tax'|'gross', legacyScaled: boolean}} The series
+     */
+    getForecastSeries() {
+        return {
+            ...afterTaxSeries(this.history, rebasedWithoutSteps(this.history), this._liveTaxShare(), this._isIronCow()),
+            ironCow: this._isIronCow(),
+        };
+    }
+
+    /**
+     * The tax share of the reading on screen, for a series with no stamped point yet.
+     * @returns {number|null} 0..1, or null when there is no usable reading
+     * @private
+     */
+    _liveTaxShare() {
+        const data = this.networthFeature?.currentData;
+        if (!data || data.unavailable || !Number.isFinite(data.marketTax)) return null;
+        const total = data.totalNetworth + (data.excluded?.total ?? 0);
+        if (!(total > 0)) return null;
+        return this._isIronCow() ? 0 : Math.min(1, Math.max(0, data.marketTax / total));
     }
 
     /**

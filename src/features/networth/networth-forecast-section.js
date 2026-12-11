@@ -386,6 +386,25 @@ export function parseForecastTarget(text) {
 }
 
 /**
+ * What the series is measured in, said once above the plot.
+ * @param {{basis: string, legacyScaled: boolean}|null} info - From the section's `getBasis`
+ * @returns {string} Empty without info
+ */
+export function basisText(info) {
+    if (!info) return '';
+    if (info.ironCow === true) return 'Iron Cow: no market tax';
+    if (info.basis !== 'after-tax') {
+        return 'Before market tax: no reading has recorded its tax yet, so this is the gross total. It switches to after tax at the next reading.';
+    }
+    const base =
+        'After market tax: 4% off tradable items (18% on a cowbell bag); coins and untradable items are not taxed, ' +
+        'and a sell listing is already net of its fee.';
+    return info.legacyScaled
+        ? `${base} Readings from before tax was recorded are scaled to match, so past growth is unchanged.`
+        : base;
+}
+
+/**
  * Build the collapsed Forecast section.
  *
  * The projection is computed on first expand and on every horizon change, not
@@ -393,13 +412,23 @@ export function parseForecastTarget(text) {
  * target never re-simulates; it reads its chances off the fan already drawn.
  *
  * @param {Object} options - Section options
- * @param {Function} options.getHistory - Returns the snapshot series to project
+ * @param {Function} [options.getSeries] - Returns `{points, basis, legacyScaled, ironCow}` once per refresh: the
+ *   series, its last level and its label all read from that one call. Used in place of the three below when given.
+ * @param {Function} [options.getHistory] - Returns the snapshot series to project
  * @param {Function} [options.getCurrent] - Returns the real current net worth the paths start from, when the series is shifted
+ * @param {Function} [options.getBasis] - Returns `{basis, legacyScaled}` for the series: whether it is after
+ *   market tax, and whether older readings had to be scaled onto it. Without it nothing is labeled.
  * @param {number} [options.seed] - RNG seed; one is drawn per section so a
  *   re-render of the same inputs redraws the same fan
  * @returns {{element: HTMLElement, refresh: Function}} The section
  */
-export function createForecastSection({ getHistory, getCurrent = null, seed = randomSeed() }) {
+export function createForecastSection({
+    getSeries = null,
+    getHistory = null,
+    getCurrent = null,
+    getBasis = null,
+    seed = randomSeed(),
+}) {
     const element = document.createElement('div');
     element.className = 'mwi-nw-forecast-section';
     element.style.cssText = 'margin-top: 10px; border-top: 1px solid #333; padding-top: 8px;';
@@ -449,6 +478,10 @@ export function createForecastSection({ getHistory, getCurrent = null, seed = ra
     controls.appendChild(horizonSelect);
     controls.appendChild(targetInput);
 
+    const basisNote = document.createElement('div');
+    basisNote.className = 'mwi-nw-forecast-basis';
+    basisNote.style.cssText = 'color: #888; font-size: 11px; margin-bottom: 6px;';
+
     const plot = document.createElement('div');
     plot.className = 'mwi-nw-forecast-plot';
 
@@ -457,6 +490,7 @@ export function createForecastSection({ getHistory, getCurrent = null, seed = ra
     figures.style.cssText = 'display: flex; flex-wrap: wrap; gap: 18px; margin-top: 8px;';
 
     body.appendChild(controls);
+    body.appendChild(basisNote);
     body.appendChild(plot);
     body.appendChild(figures);
 
@@ -491,8 +525,15 @@ export function createForecastSection({ getHistory, getCurrent = null, seed = ra
         targetFigures = [];
         shown = null;
 
-        const current = getCurrent?.();
-        const forecast = forecastNetworth(getHistory() || [], {
+        const series = getSeries?.() ?? null;
+        const basisInfo = series ?? getBasis?.() ?? null;
+        const suffix = basisInfo ? (basisInfo.basis === 'after-tax' ? ' (after tax)' : ' (before tax)') : '';
+        basisNote.textContent = basisText(basisInfo);
+        basisNote.hidden = !basisInfo;
+        targetInput.placeholder = `Target${suffix}`;
+
+        const current = series ? series.points.filter((point) => point.total > 0).at(-1)?.total : getCurrent?.();
+        const forecast = forecastNetworth((series ? series.points : getHistory?.()) || [], {
             days: Number(horizonSelect.value),
             seed,
             ...(current > 0 ? { current } : {}),
@@ -510,11 +551,11 @@ export function createForecastSection({ getHistory, getCurrent = null, seed = ra
         plot.appendChild(buildFanPlot(forecast));
 
         figures.appendChild(
-            buildFigure(`p50 day ${forecast.days}`, networthFormatter(Math.round(forecast.fan.p50.at(-1))))
+            buildFigure(`p50 day ${forecast.days}${suffix}`, networthFormatter(Math.round(forecast.fan.p50.at(-1))))
         );
         figures.appendChild(
             buildFigure(
-                `p10 – p90 day ${forecast.days}`,
+                `p10 – p90 day ${forecast.days}${suffix}`,
                 `${networthFormatter(Math.round(forecast.fan.p10.at(-1)))} – ${networthFormatter(Math.round(forecast.fan.p90.at(-1)))}`
             )
         );

@@ -2636,3 +2636,81 @@ describe('a total never reads as whole when it rests on a missing price', () => 
         expect((await calculateNetworth()).partial.count).toBe(0);
     });
 });
+
+describe('the market tax the total would owe', () => {
+    const SWORD = '/items/tax_sword';
+    const TROPHY = '/items/tax_trophy';
+
+    /** Coins, two tradable swords at 1,000, and an untradable trophy priced at 3,000 */
+    async function sweep() {
+        mocks.itemDetails[SWORD] = { name: 'Sword', isTradable: true, categoryHrid: '/item_categories/equipment' };
+        mocks.itemDetails[TROPHY] = { name: 'Trophy', categoryHrid: '/item_categories/equipment' };
+        mocks.itemPrices[SWORD] = { ask: 1000, bid: 1000 };
+        mocks.itemPrices[TROPHY] = { ask: 3000, bid: 3000 };
+        mocks.batchPrices[`${SWORD}:0`] = { ask: 1000, bid: 1000 };
+        mocks.batchPrices[`${TROPHY}:0`] = { ask: 3000, bid: 3000 };
+        const inventory = '/item_locations/inventory';
+        mocks.combinedData = {
+            characterItems: [
+                { itemHrid: '/items/coin', enhancementLevel: 0, count: 5000, itemLocationHrid: inventory },
+                { itemHrid: SWORD, enhancementLevel: 0, count: 2, itemLocationHrid: inventory },
+                { itemHrid: TROPHY, enhancementLevel: 0, count: 1, itemLocationHrid: inventory },
+            ],
+            myMarketListings: [],
+            characterHouseRoomMap: {},
+            characterAbilities: [],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: {
+                '/items/coin': { name: 'Coin' },
+                [SWORD]: mocks.itemDetails[SWORD],
+                [TROPHY]: mocks.itemDetails[TROPHY],
+            },
+        };
+        return calculateNetworth();
+    }
+
+    test('is 4% of the tradable items only: coins and an untradable item owe none', async () => {
+        const result = await sweep();
+        expect(result.totalNetworth).toBe(5000 + 2000 + 3000);
+        expect(result.marketTax).toBe(80);
+    });
+
+    test('still counts an excluded tradable item, since the history total counts it', async () => {
+        mocks.excluded.add(`item:${SWORD}`);
+        const result = await sweep();
+        expect(result.totalNetworth + result.excluded.total).toBe(10000);
+        expect(result.marketTax).toBe(80);
+    });
+});
+
+describe('the tax the held ability books would owe', () => {
+    test('is reported whether or not they count as inventory', async () => {
+        const BOOK = '/items/poke_book';
+        mocks.itemDetails[BOOK] = {
+            name: 'Poke',
+            isTradable: true,
+            categoryHrid: '/item_categories/ability_book',
+            sellPrice: 100,
+        };
+        mocks.itemPrices[BOOK] = { ask: 100, bid: 100 };
+        mocks.batchPrices[`${BOOK}:0`] = { ask: 100, bid: 100 };
+        mocks.combinedData = {
+            characterItems: [
+                { itemHrid: BOOK, enhancementLevel: 0, count: 5, itemLocationHrid: '/item_locations/inventory' },
+            ],
+            myMarketListings: [],
+            characterHouseRoomMap: {},
+            characterAbilities: [],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: { [BOOK]: mocks.itemDetails[BOOK] },
+        };
+        mocks.settings.networth_abilityBooksAsInventory = false;
+        const off = await calculateNetworth();
+        mocks.settings.networth_abilityBooksAsInventory = true;
+        const on = await calculateNetworth();
+        expect(off.valuationFacts.bookTax).toBeGreaterThan(0);
+        expect(on.valuationFacts.bookTax).toBeCloseTo(off.valuationFacts.bookTax, 8);
+        // The total's tax is what the switch moves
+        expect(on.marketTax - off.marketTax).toBeCloseTo(off.valuationFacts.bookTax, 8);
+    });
+});

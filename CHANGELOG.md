@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth forecast is after tax
+
+The forecast now projects what you could keep: 4% market tax (18% on a cowbell bag) comes off tradable items only, never coins or untradable items, and sell listings are already net of their fee. Older history is scaled to match so past growth is unchanged, and the section says "after tax" beside its figures.
+
 ### Best Items picks up an item once its first price arrives
 
 An item the table had left out because nothing priced it now appears as soon as its first market quote comes in, without reopening the table.

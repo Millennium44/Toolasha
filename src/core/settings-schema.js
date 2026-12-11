@@ -2970,9 +2970,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Adds a collapsed Forecast section to the net worth history chart: a Monte Carlo projection as a ' +
-                    'p10–p90 fan to 30, 60 or 90 days, with drift, volatility, doubling time and the odds of reaching a ' +
-                    'target you set. Needs the history chart enabled.',
+                    'Adds a collapsed Forecast section to the net worth history chart: a Monte Carlo projection of after-tax ' +
+                    'net worth (4% market tax; 18% on a cowbell bag; sell listings are already net) as a p10–p90 fan ' +
+                    'to 30, 60 or 90 days, with the odds of reaching a target you set. Needs the history chart enabled.',
                 requires: 'networth_historyChart',
             },
             networth_goldSources: {

@@ -975,6 +975,26 @@ describe('setting-change markers on history points', () => {
         expect(networthHistory.history.map((p) => p.t)).toEqual([1, 3]);
     });
 
+    test('readings with the same total but a changing tax are not compacted away', () => {
+        networthHistory.history = Array.from({ length: 7 }, (_, i) => ({ t: i + 1, total: 1000, tax: 10 + i }));
+        networthHistory.pushSnapshot({ t: 8, total: 1000, tax: 17 });
+        expect(networthHistory.history.map((p) => p.t)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // The same tax still compacts, and an unstamped reading compares on total as before
+        networthHistory.history = [
+            { t: 1, total: 1000, tax: 40 },
+            { t: 2, total: 1000, tax: 40 },
+        ];
+        networthHistory.pushSnapshot({ t: 3, total: 1000, tax: 40 });
+        expect(networthHistory.history.map((p) => p.t)).toEqual([1, 3]);
+        networthHistory.history = [
+            { t: 1, total: 1000 },
+            { t: 2, total: 1000 },
+        ];
+        networthHistory.pushSnapshot({ t: 3, total: 1000, tax: 40 });
+        expect(networthHistory.history.map((p) => p.t)).toEqual([1, 3]);
+    });
+
     test('growth reads leave the step out and the stored history is not rewritten', () => {
         const now = Date.now();
         networthHistory.history = [
