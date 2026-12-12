@@ -94,7 +94,14 @@ function field(parent, label, value, change, { type = 'number', min, max, step =
         if (min !== undefined) input.min = min;
         if (max !== undefined) input.max = max;
     }
-    input.addEventListener('input', () => change(type === 'number' ? Number(input.value) : input.value));
+    input.addEventListener('input', () => {
+        if (type !== 'number') {
+            change(input.value);
+        } else if (input.value.trim() !== '' && Number.isFinite(Number(input.value))) {
+            // A cleared box, a lone "-" or a half-typed "1e" reads as '' and Number('') is 0: keep the last real value
+            change(Number(input.value));
+        }
+    });
     wrapper.append(caption, input);
     parent.appendChild(wrapper);
     return input;

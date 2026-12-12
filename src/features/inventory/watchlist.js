@@ -1291,11 +1291,18 @@ export default {
  */
 let feed = 0;
 
-['character_initialized', 'character_switched', 'items_updated', 'action_completed', 'market_listings_updated'].forEach(
-    (event) =>
-        dataManager.on(event, () => {
-            feed++;
-        })
+[
+    'character_initialized',
+    'character_switched',
+    'items_updated',
+    'action_completed',
+    'market_listings_updated',
+    // The game's value map prices an item whose book is empty on a side, and arrives on its own message
+    'market_item_values_updated',
+].forEach((event) =>
+    dataManager.on(event, () => {
+        feed++;
+    })
 );
 
 marketAPI.on(() => {

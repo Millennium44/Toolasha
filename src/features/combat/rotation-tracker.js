@@ -45,6 +45,7 @@ import {
     newRotationState,
     noteRotationKit,
     noteRotationFight,
+    foldRotationEvents,
     foldRotationTick,
     summariseRotation,
     pushFightRecord,
@@ -254,7 +255,6 @@ export function startRotationTracker() {
 
             if (ownIndex === null) return;
             const player = data?.pMap?.[ownIndex];
-            if (!player) return;
 
             // What was being prepared *going into* this tick, before `noteActions`
             // overwrites it with what is being prepared for the next one — the
@@ -267,6 +267,19 @@ export function startRotationTracker() {
             }).filter((event) => event.playerIndex === ownIndex);
             noteActions(state, data?.pMap);
             noteReflectCasts(reflect, data?.pMap, now);
+
+            // Attributed on every tick, this slot named or not: `pMap` and `mMap` are deltas, and a tick of an
+            // ally's swing leaves this slot out. Returning before the attribution left the monster's baseline
+            // behind that hit, so it was paid out to the next tick of ours as our own swing
+            if (!player) {
+                // A bleed of ours can still land on such a tick, but only a solo fight says it is ours: in a party
+                // the attribution falls back to whoever swung last, and the bleed may be an ally's
+                if (Object.keys(state.party || {}).length === 1) {
+                    foldRotationEvents(fight, events, map);
+                    foldRotationEvents(session, events, map);
+                }
+                return;
+            }
 
             const tick = { at: now, player, action, events, detailMap: map };
             foldRotationTick(fight, tick);

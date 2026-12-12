@@ -779,6 +779,11 @@ marketAPI.on(() => {
     priceFeed++;
 });
 
+// The game's value map prices a material with an empty book, and arrives on its own message
+dataManager.on('market_item_values_updated', () => {
+    priceFeed++;
+});
+
 // The build cost follows the player's Buy side: a move of it re-counts the tile and redraws an open panel
 for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
     config.onSettingChange(key, () => {

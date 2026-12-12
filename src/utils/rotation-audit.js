@@ -360,6 +360,20 @@ export function foldRotationTick(state, { at, player, action, events, detailMap 
         state.lastAtk = attacks;
     }
 
+    foldRotationEvents(state, events, detailMap);
+}
+
+/**
+ * Put one tick's hits into the rows, and nothing else.
+ *
+ * On its own for a tick that does not name the player: a bleed of theirs still lands on it, but it states no
+ * mana and no swing counter, so the clocks wait for the next tick that does.
+ *
+ * @param {Object} state - From `newRotationState`, mutated
+ * @param {Array<Object>} events - The player's own events from `attributeTick`
+ * @param {Object} [detailMap] - `abilityDetailMap`
+ */
+export function foldRotationEvents(state, events, detailMap) {
     for (const event of Array.isArray(events) ? events : []) {
         if (event?.isKill) continue;
         const amount = Number(event?.amount) || 0;

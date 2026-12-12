@@ -394,6 +394,13 @@ describe('Balanced', () => {
         expect(text()).not.toMatch(/undefined|NaN/);
     });
 
+    test('a cleared weight box falls back to the default instead of zeroing the weight', () => {
+        pick('metric', 'balanced');
+        q('weight-dps').value = '';
+        q('weight-dps').dispatchEvent(new Event('change'));
+        expect(mocks.settings.combatSim_talismanBalanceDps).not.toBe(0);
+    });
+
     test('a line that raises deaths/hr beyond its error bar is flagged ⚠ and scored lower', async () => {
         mocks.deathsFor = { armor: 10 };
         pick('metric', 'balanced');

@@ -265,6 +265,89 @@ describe('the first hit of a wave', () => {
     });
 });
 
+describe('a tick that does not name this slot', () => {
+    test('still moves the monster baseline, so an ally’s hit is not credited to the next tick of yours', () => {
+        emit('new_battle', {
+            players: {
+                1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] },
+                2: { name: 'Ally', preparingAbilityHrid: CHEAP },
+            },
+            monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints: 1000 }, currentHitpoints: 1000 } },
+        });
+        // Both swing counters get a baseline
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: {
+                1: { cMP: 100, mMP: 1000, atkCounter: 5, abilityHrid: CHEAP },
+                2: { cMP: 100, mMP: 1000, atkCounter: 5, abilityHrid: CHEAP },
+            },
+            mMap: {},
+        });
+        // The ally's swing: this slot is absent from the delta
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 2: { cMP: 90, mMP: 1000, atkCounter: 6, abilityHrid: CHEAP } },
+            mMap: { 0: { cHP: 900, dmgCounter: 1, mHP: 1000 } },
+        });
+        // Then ours
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cMP: 90, mMP: 1000, atkCounter: 6, abilityHrid: CHEAP } },
+            mMap: { 0: { cHP: 800, dmgCounter: 2, mHP: 1000 } },
+        });
+
+        const row = rotationAudit().fight.abilities.find((entry) => entry.hrid === CHEAP);
+        expect(row.damage).toBe(100);
+        expect(row.hits).toBe(1);
+    });
+
+    test('in a party, a bleed on a tick that names nobody is not yours for having swung last', () => {
+        const slot = (atkCounter) => ({ cMP: 100, mMP: 1000, atkCounter, abilityHrid: CHEAP });
+        emit('new_battle', {
+            players: {
+                1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] },
+                2: { name: 'Ally', preparingAbilityHrid: CHEAP },
+                3: { name: 'Other', preparingAbilityHrid: CHEAP },
+            },
+            monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints: 1000 }, currentHitpoints: 1000 } },
+        });
+        emit('battle_updated', { battleId: 'b1', pMap: { 1: slot(5), 2: slot(5), 3: slot(5) }, mMap: {} });
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: slot(6) },
+            mMap: { 0: { cHP: 900, dmgCounter: 1, mHP: 1000 } },
+        });
+        emit('battle_updated', { battleId: 'b1', pMap: {}, mMap: { 0: { cHP: 870, dmgCounter: 1, mHP: 1000 } } });
+
+        const { fight } = rotationAudit();
+        expect(fight.dotDamage).toBe(0);
+        expect(fight.abilities.find((entry) => entry.hrid === CHEAP).damage).toBe(100);
+    });
+
+    test('a bleed of yours on it is still counted, as bleed', () => {
+        emit('new_battle', {
+            players: { 1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] } },
+            monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints: 1000 }, currentHitpoints: 1000 } },
+        });
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cMP: 100, mMP: 1000, atkCounter: 5, abilityHrid: CHEAP } },
+            mMap: {},
+        });
+        // Health lost with no hit counter moving, on a tick that names nobody
+        emit('battle_updated', { battleId: 'b1', pMap: {}, mMap: { 0: { cHP: 970, dmgCounter: 0, mHP: 1000 } } });
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cMP: 90, mMP: 1000, atkCounter: 6, abilityHrid: CHEAP } },
+            mMap: { 0: { cHP: 870, dmgCounter: 1, mHP: 1000 } },
+        });
+
+        const { fight } = rotationAudit();
+        expect(fight.dotDamage).toBe(30);
+        expect(fight.abilities.find((entry) => entry.hrid === CHEAP).damage).toBe(100);
+    });
+});
+
 describe('the per-fight history', () => {
     const START = new Date('2026-08-23T00:00:00Z').getTime();
 

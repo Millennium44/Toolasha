@@ -2980,7 +2980,15 @@ class SettingsUI {
             input.title = `Digits or K/M/B, e.g. 3m (saved as ${value.toLocaleString('en-US')})`;
             input.value = String(value);
         } else if (type === 'number' || type === 'slider') {
-            value = parseFloat(input.value) || 0;
+            const typed = parseFloat(input.value);
+            if (!Number.isFinite(typed)) {
+                // A cleared box, a lone "-" or a half-typed "1e" reads back as '' (or NaN). Saving that as 0
+                // switched off any rule whose 0 means off, so keep the stored value and show it again
+                const kept = this.currentSettings[settingId]?.value ?? this.config.getSettingValue?.(settingId);
+                if (kept !== undefined && kept !== null && kept !== '') input.value = String(kept);
+                return;
+            }
+            value = typed;
             if (type === 'number') {
                 // Typed values bypass the input's min/max attributes, so enforce them here and
                 // show the user the value that was actually saved.

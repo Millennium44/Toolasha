@@ -127,9 +127,13 @@ class ExpectedValueCalculator {
         ];
 
         // A game patch swaps in new drop tables mid-session (openableLootDropMap and the rest)
+        // The game's value map prices an item with an empty book, and arrives on its own message that the
+        // market listener below never hears
         if (typeof dataManager.on === 'function') {
-            dataManager.on('client_data_updated', trigger);
-            this.settingUnsubscribers.push(() => dataManager.off?.('client_data_updated', trigger));
+            for (const event of ['client_data_updated', 'market_item_values_updated']) {
+                dataManager.on(event, trigger);
+                this.settingUnsubscribers.push(() => dataManager.off?.(event, trigger));
+            }
         }
 
         // A burst that only re-confirmed prices already held moves no container's value

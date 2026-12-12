@@ -488,6 +488,20 @@ describe('trial simulator controls and ownership', () => {
         input.dispatchEvent(new Event('input'));
         expect(feature.makeScenario().participantCount).toBe(9);
     });
+    test('a cleared number box keeps the last value instead of becoming 0', () => {
+        feature.kind = 'skilling';
+        feature.skillingMembers = [{ name: 'A', referenceTier: 1, successRate: 0.8, workPower: 100, actionSeconds: 5 }];
+        feature.skillingParticipantCount = 4;
+        feature.panel.render();
+        const input = Array.from(document.querySelectorAll('label'))
+            .find((label) => label.textContent.includes('Participants for work scaling'))
+            .querySelector('input');
+        for (const text of ['', '-', '1e']) {
+            input.value = text;
+            input.dispatchEvent(new Event('input'));
+        }
+        expect(feature.skillingParticipantCount).toBe(4);
+    });
     test('switching to the game curve keeps the measured success instead of resetting to 80%', () => {
         feature.kind = 'skilling';
         feature.skillingMembers = [

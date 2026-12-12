@@ -1112,6 +1112,15 @@ describe('the Watchlist tile summarises its own inputs', () => {
         game.dmHandlers.market_listings_updated({});
         expect(version()).not.toBe(before);
     });
+
+    test('and the game value map arriving, which prices an item whose book is empty', async () => {
+        await clearWatchlist();
+        await watchItem('/items/cheese');
+        const before = version();
+
+        game.dmHandlers.market_item_values_updated({});
+        expect(version()).not.toBe(before);
+    });
 });
 
 describe('a removal and a sync fold with an earlier copy of the list', () => {

@@ -434,6 +434,17 @@ describe('the hold threshold', () => {
         expect(state.settings.dungeonShopPlanner_holdPercent).toBe(0);
         expect(qtyOf('/items/marksman_brooch')).toBe('2');
     });
+
+    test('a cleared % of best box keeps the hold instead of turning it off', async () => {
+        state.settings.dungeonShopPlanner_holdPercent = 80;
+        await openPirate();
+        const hold = body().querySelector('.toolasha-dungeon-plan-hold');
+        hold.value = '';
+        hold.dispatchEvent(new Event('change'));
+        expect(hold.value).toBe('80');
+        expect(state.settings.dungeonShopPlanner_holdPercent).toBe(80);
+        expect(qtyOf('/items/marksman_brooch')).toBe('—');
+    });
 });
 
 /**

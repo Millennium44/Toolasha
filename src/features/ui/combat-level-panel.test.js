@@ -563,6 +563,24 @@ describe("holding a target box's spinner", () => {
         expect(inputs()[1]).not.toBe(box);
     });
 
+    test('a cleared target box keeps the target instead of setting level 1', () => {
+        combatLevelPanel.show();
+        trainStamina();
+
+        const box = inputs()[1];
+        box.value = '150';
+        box.dispatchEvent(new Event('input'));
+        box.dispatchEvent(new Event('blur'));
+        expect(combatLevelPanel.targets.stamina).toBe(150);
+
+        const again = inputs()[1];
+        again.value = '';
+        again.dispatchEvent(new Event('input'));
+        again.dispatchEvent(new Event('blur'));
+
+        expect(combatLevelPanel.targets.stamina).toBe(150);
+    });
+
     test('the panel’s own five-second redraw never lands mid-hold', () => {
         combatLevelPanel.show();
         trainStamina();

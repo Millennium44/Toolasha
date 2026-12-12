@@ -440,6 +440,34 @@ describe('the game value map refreshing', () => {
     });
 });
 
+describe('the expected-value calculator becoming ready', () => {
+    test('re-prices net worth, and is removed on disable', async () => {
+        vi.useFakeTimers();
+        try {
+            networthFeature.isActive = true;
+            calculatorMock.calculateNetworth.mockReset();
+            calculatorMock.calculateNetworth.mockResolvedValue({ totalNetworth: 1, coins: 0 });
+            dataManagerMock.on.mockClear();
+            networthFeature.setupEventListeners();
+
+            const handler = dataManagerMock.on.mock.calls
+                .filter(([n]) => n === 'expected_value_initialized')
+                .at(-1)?.[1];
+            expect(handler).toBeTypeOf('function');
+            handler({ timestamp: 1 });
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(calculatorMock.calculateNetworth).toHaveBeenCalledTimes(1);
+
+            dataManagerMock.off.mockClear();
+            networthFeature.disable();
+            expect(dataManagerMock.off).toHaveBeenCalledWith('expected_value_initialized', handler);
+        } finally {
+            networthFeature.isActive = false;
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe('pricing settings', () => {
     test('a newly captured guild token exchange rate re-prices net worth', async () => {
         const target = new EventTarget();

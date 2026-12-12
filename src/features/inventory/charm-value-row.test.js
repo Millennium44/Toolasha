@@ -13,13 +13,13 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ equipment: new Map(), prices: {}, rows: {}, priceListeners: [] }));
+const game = vi.hoisted(() => ({ equipment: new Map(), prices: {}, rows: {}, priceListeners: [], dmHandlers: {} }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getEquipment: () => game.equipment,
         getItemDetails: () => undefined,
-        on: () => {},
+        on: (event, handler) => (game.dmHandlers[event] ||= []).push(handler),
         off: () => {},
         getCurrentCharacterId: () => 'char1',
     },
@@ -255,6 +255,16 @@ describe('the Next Charm tile summarises its own inputs', () => {
         const before = version();
 
         game.priceListeners.forEach((handler) => handler());
+        expect(version()).not.toBe(before);
+    });
+
+    test('and so does the game value map arriving, with the slot untouched', () => {
+        game.equipment = new Map([
+            ['/item_locations/charm', { itemHrid: '/items/gathering_charm', enhancementLevel: 3 }],
+        ]);
+        const before = version();
+
+        game.dmHandlers.market_item_values_updated.forEach((handler) => handler({}));
         expect(version()).not.toBe(before);
     });
 

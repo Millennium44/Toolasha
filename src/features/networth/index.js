@@ -166,6 +166,9 @@ class NetworthFeature {
         // from it. market-values.js registered its swap-the-cache listener at import, so it runs first.
         this.marketValuesHandler = () => this.priceUpdateHandler();
         dataManager.on('market_item_values_updated', this.marketValuesHandler);
+        // An unpriced chest or crate is valued from the expected-value calculator, which finishes after the
+        // first pass at login and drops its table on every price change: its readiness moves the total too
+        dataManager.on('expected_value_initialized', this.marketValuesHandler);
 
         // Listen for pricing changes. Both settings decide what an item is
         // worth — the value source picks the order book or the game's own
@@ -426,6 +429,7 @@ class NetworthFeature {
 
             if (this.marketValuesHandler) {
                 dataManager.off('market_item_values_updated', this.marketValuesHandler);
+                dataManager.off('expected_value_initialized', this.marketValuesHandler);
                 this.marketValuesHandler = null;
             }
 

@@ -11,7 +11,7 @@ let currentCharacterId = 'char1';
 
 // What the Houses tile reads: the rooms the character has, and the coins the
 // affordability comparison is against
-const game = vi.hoisted(() => ({ combined: {}, rows: {}, settingListeners: {} }));
+const game = vi.hoisted(() => ({ combined: {}, rows: {}, settingListeners: {}, gameListeners: {} }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -31,7 +31,9 @@ vi.mock('../../core/data-manager.js', () => ({
         // told when that changes
         getCurrentCharacterId: () => currentCharacterId,
         getCurrentCharacterGameMode: () => 'standard',
-        on: () => {},
+        on: (event, handler) => {
+            (game.gameListeners[event] ||= []).push(handler);
+        },
         off: () => {},
     },
 }));
@@ -283,6 +285,13 @@ describe('the Houses tile summarises its own inputs', () => {
 
     afterEach(() => {
         game.combined = {};
+    });
+
+    test("the game's value map arriving moves it, with the rooms and coins untouched", () => {
+        game.combined = { characterHouseRoomMap: { '/house_rooms/dojo': { level: 2 } } };
+        const before = version();
+        game.gameListeners.market_item_values_updated.forEach((handler) => handler({}));
+        expect(version()).not.toBe(before);
     });
 
     test('no house data at all is one settled version', () => {

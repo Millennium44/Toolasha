@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
     marketListeners: [],
     marketLoaded: true,
     emitted: [],
+    /** event -> Set<handler>, for dataManager.on */
+    gameListeners: new Map(),
     ironCow: false,
 }));
 
@@ -58,8 +60,11 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => mocks.initData,
         getItemDetails: (hrid) => mocks.itemDetails[hrid] ?? null,
-        on: () => {},
-        off: () => {},
+        on: (event, handler) => {
+            if (!mocks.gameListeners.has(event)) mocks.gameListeners.set(event, new Set());
+            mocks.gameListeners.get(event).add(handler);
+        },
+        off: (event, handler) => mocks.gameListeners.get(event)?.delete(handler),
         emit: (event) => mocks.emitted.push(event),
     },
 }));
@@ -969,6 +974,19 @@ describe('cache invalidation on pricing changes', () => {
             expectedValueCalculator._invalidateTimer = null;
         }
         vi.useRealTimers();
+    });
+
+    test("the game's value map arriving schedules an invalidate", () => {
+        vi.useFakeTimers();
+        const invalidateSpy = vi.spyOn(expectedValueCalculator, 'invalidateCache').mockImplementation(() => {});
+
+        const handlers = mocks.gameListeners.get('market_item_values_updated');
+        expect(handlers?.size).toBeGreaterThan(0);
+        handlers.forEach((handler) => handler({}));
+        vi.runOnlyPendingTimers();
+
+        expect(invalidateSpy).toHaveBeenCalledTimes(1);
+        invalidateSpy.mockRestore();
     });
 
     test.each([

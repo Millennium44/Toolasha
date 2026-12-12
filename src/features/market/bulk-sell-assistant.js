@@ -977,7 +977,8 @@ class BulkSellAssistant {
             // On change rather than on every keystroke: half a typed number is
             // a rule, and one that would be applied the moment it was typed
             input.addEventListener('change', () => {
-                const value = Number(input.value);
+                // A cleared box reads as '' and Number('') is 0, which switched the rule off
+                const value = input.value.trim() === '' ? NaN : Number(input.value);
                 if (!Number.isFinite(value) || value < 0) {
                     input.value = String(config.getSettingValue(tunable.key, tunable.fallback));
                     return;
