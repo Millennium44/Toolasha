@@ -2244,6 +2244,32 @@ describe('planning against the supplies actually held', () => {
             expect(labyrinthClearRate.describeNextStep().code).toBe('no-plan');
         });
 
+        test('the message that ends a run clears its route at once', async () => {
+            await drawWith(3, 5);
+            expect(labyrinthClearRate.describeNextStep().code).not.toBe('no-plan');
+
+            labyrinthClearRate.onLabyrinthUpdated({
+                labyrinth: { isActive: false, currentFloor: 5, roomData: [], startedAt: '2026-12-01T10:00:00.006Z' },
+            });
+
+            expect(labyrinthClearRate._shroudStepPlan).toBeNull();
+            expect(labyrinthClearRate.describeNextStep().code).toBe('no-plan');
+        });
+
+        test('a new run whose predecessor’s ending was never seen still starts without its route', async () => {
+            await drawWith(3, 5);
+            const withRun = (startedAt, rooms) => ({
+                labyrinth: { ...message(3, 5, rooms).labyrinth, startedAt },
+            });
+            labyrinthClearRate.onLabyrinthUpdated(withRun('2026-12-01T10:00:00.006Z'));
+            await labyrinthClearRate.runPathCalculation();
+            expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
+
+            labyrinthClearRate.onLabyrinthUpdated(withRun('2026-12-01T11:30:00.00649767Z', floorRooms()));
+
+            expect(labyrinthClearRate._shroudStepPlan).toBeNull();
+        });
+
         test('a later message of the same run, at the other timestamp precision, keeps the route', async () => {
             await drawWith(3, 5);
             const withRun = (startedAt) => ({ labyrinth: { ...message(3, 5).labyrinth, startedAt } });
@@ -3767,6 +3793,17 @@ describe('the hover preview does not outlive its anchor', () => {
         // injectOverlays is never reached, so this has to be the one that hides it
         labyrinthClearRate.onLabyrinthUpdated({ labyrinth: null });
         expect(isShown()).toBe(false);
+
+        labyrinthClearRate._labyrinth = null;
+        labyrinthClearRate.roomData = null;
+    });
+
+    test('the room-distribution source reports no floor once the game ends a run with an empty grid', () => {
+        labyrinthClearRate.currentFloor = 4;
+        labyrinthClearRate.roomData = [[null]];
+
+        labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { isActive: false, currentFloor: 4, roomData: [] } });
+        expect(labyrinthClearRate.roomDistributionFloor()).toBeNull();
 
         labyrinthClearRate._labyrinth = null;
         labyrinthClearRate.roomData = null;

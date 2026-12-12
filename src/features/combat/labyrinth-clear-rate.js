@@ -1033,12 +1033,12 @@ class LabyrinthClearRate {
 
     /**
      * The floor the room-distribution panel reads. Null once the run has ended:
-     * that update carries no roomData, so `this.roomData` still holds the
-     * finished floor while `currentFloor` has dropped to 0.
+     * that update keeps the floor number it ended on and sends an empty grid
+     * (measured live 2026-12-12: `isActive` false, `currentFloor` 3, `roomData` []).
      * @returns {{rooms: Array, results: Map, floor: number}|null}
      */
     roomDistributionFloor() {
-        if (!this.currentFloor || !this.roomData) return null;
+        if (!this.currentFloor || !this.roomData?.length) return null;
         return { rooms: this.roomData, results: this._tileResults, floor: this.currentFloor };
     }
 
@@ -1065,7 +1065,10 @@ class LabyrinthClearRate {
         const runStamp = labyrinthRunStamp(data.labyrinth?.startedAt);
         const newRun = Boolean(runStamp && this._runStamp && runStamp !== this._runStamp);
         if (runStamp) this._runStamp = runStamp;
-        const floorChanged = previousFloor !== this.currentFloor || newRun;
+        // The ending itself leaves the floor too: its grid is gone, so a route still drawn and a Next still armed
+        // would stand over the Enter Labyrinth page. Only the message that ends it, not a later one repeating that.
+        const runEnded = data.labyrinth?.isActive === false && Boolean(this.roomData?.length);
+        const floorChanged = previousFloor !== this.currentFloor || newRun || runEnded;
         const roomData = data.labyrinth?.roomData;
         if (roomData) {
             this.roomData = roomData;
