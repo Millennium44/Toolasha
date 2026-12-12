@@ -13,6 +13,7 @@ import { dismissTooltips } from '../../utils/dom.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
+import { createOwedScopes, foldWantedList } from '../../utils/owed-edits.js';
 
 /** Settings whose value changes what a cached profitPerHour actually means */
 const PRICING_VALUE_SETTING_KEYS = Object.freeze([
@@ -37,7 +38,8 @@ class ActionPanelSort {
     constructor() {
         this.panels = new Map(); // actionPanel → {actionHrid, profitPerHour, expPerHour, maxProduceable}
         this.pinnedActions = new Set(); // Set of pinned action HRIDs
-        this._unsavedPins = new Map(); // actionHrid -> pinned, for toggles whose save has not landed yet
+        // Toggles whose save has not landed yet, per character's pin key: actionHrid -> pinned
+        this._owedPins = createOwedScopes();
         this.cachedStats = {}; // actionHrid → { profitPerHour, expPerHour }
         this.sortMode = 'default'; // 'default' | 'profit' | 'xp' | 'coinsPerXp' | 'craftable'
         this.sortTimeout = null; // Debounce timer
@@ -95,6 +97,11 @@ class ActionPanelSort {
         if (currentOwner() !== owner) return false;
 
         this.pinnedActions = new Set(pinnedData);
+        // A toggle made here whose write has not landed is still this tab's view of the list
+        for (const [hrid, pinned] of this._owedPins.for(this._getPinnedStorageKey(owner)).entries()) {
+            if (pinned) this.pinnedActions.add(hrid);
+            else this.pinnedActions.delete(hrid);
+        }
         this.sortMode = SORT_MODES.includes(sortMode) ? sortMode : 'default';
         this.initialized = true;
         this._notifySortModeListeners();
@@ -168,7 +175,6 @@ class ActionPanelSort {
     onCharacterSwitching() {
         this.clearAllPanels();
         this.pinnedActions.clear();
-        this._unsavedPins.clear();
         this.cachedStats = {};
         this.initialized = false;
         this._loading = null;
@@ -367,38 +373,19 @@ class ActionPanelSort {
      * Save this tab's pin toggles, folded into whatever the stored list holds by the time the write runs, inside
      * the write's own transaction. The list was read once, so writing the whole copy would unpin what another tab
      * (or a sync pull) pinned since, and after a read that failed it would write a list of one over every pin.
-     * A toggle stays in `_unsavedPins` until a write lands, so a refused write goes out with the next.
+     * A toggle stays owed until a write whose fold ran lands, so a refused write goes out with the next.
      * @param {string} actionHrid - The action just toggled
      * @returns {Promise<void>}
      * @private
      */
     async _savePins(actionHrid) {
-        this._unsavedPins.set(actionHrid, this.pinnedActions.has(actionHrid));
-        const landing = new Map(this._unsavedPins);
+        const key = this._getPinnedStorageKey();
+        const owed = this._owedPins.for(key);
+        owed.note(actionHrid, this.pinnedActions.has(actionHrid));
         const whole = Array.from(this.pinnedActions);
-        const fold = (stored) => {
-            let held = stored;
-            if (typeof held === 'string') {
-                try {
-                    held = JSON.parse(held);
-                } catch {
-                    held = null;
-                }
-            }
-            // Nothing readable to fold into: this tab's whole list goes out, never its last toggle alone
-            if (!Array.isArray(held)) return whole;
-            const next = new Set(held);
-            for (const [hrid, pinned] of landing) {
-                if (pinned) next.add(hrid);
-                else next.delete(hrid);
-            }
-            return [...next];
-        };
-        const landed = await storage.setJSON(this._getPinnedStorageKey(), whole, 'settings', true, { fold });
-        if (landed === false) return;
-        for (const [hrid, pinned] of landing) {
-            if (this._unsavedPins.get(hrid) === pinned) this._unsavedPins.delete(hrid);
-        }
+        // Nothing readable to fold into: this tab's whole list goes out, never its last toggle alone
+        const save = owed.take({ shape: 'array', whole, apply: foldWantedList });
+        save.settle(await storage.setJSON(key, whole, 'settings', true, { fold: save.fold }));
     }
 
     /**
