@@ -29,15 +29,15 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import * as acorn from 'acorn';
 
-const TEST_ORIGIN = 'https://test.milkywayidle.com';
-const CACHE_DIR = path.join('.cache', 'game-bundle');
+export const TEST_ORIGIN = 'https://test.milkywayidle.com';
+export const CACHE_DIR = path.join('.cache', 'game-bundle');
 const MAX_HOPS = 3;
 
 /**
  * @param {string} src
  * @param {boolean} isModule
  */
-function parse(src, isModule) {
+export function parse(src, isModule) {
     return acorn.parse(src, {
         ecmaVersion: 'latest',
         sourceType: isModule ? 'module' : 'script',
@@ -50,7 +50,7 @@ function parse(src, isModule) {
 const isFunction = (n) =>
     n && (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression' || n.type === 'FunctionDeclaration');
 
-function eachChild(node, cb) {
+export function eachChild(node, cb) {
     for (const key of Object.keys(node)) {
         if (key === 'type' || key === 'loc' || key === 'start' || key === 'end') continue;
         const v = node[key];
@@ -518,13 +518,25 @@ function listSourceFiles(dir) {
     return files;
 }
 
-async function fetchBundle() {
+/**
+ * The game page (test server only) and the relative path of its main chunk.
+ * @returns {Promise<{html:string, rel:string}>}
+ */
+export async function fetchGamePage() {
     const page = await fetch(`${TEST_ORIGIN}/game`);
     if (!page.ok) throw new Error(`GET /game -> ${page.status}`);
     const html = await page.text();
     const m = html.match(/src="(\/?static\/js\/main\.[^"]+\.js)"/);
     if (!m) throw new Error('main.*.js script tag not found in the game page');
-    const rel = m[1].replace(/^\//, '');
+    return { html, rel: m[1].replace(/^\//, '') };
+}
+
+/**
+ * Download one game file (a path like `static/js/main.x.chunk.js`) into the cache unless it is already there.
+ * @param {string} rel
+ * @returns {Promise<string>} The cached file's path
+ */
+export async function cachedDownload(rel) {
     const file = path.join(CACHE_DIR, path.basename(rel));
     if (!fs.existsSync(file)) {
         const res = await fetch(`${TEST_ORIGIN}/${rel}`);
@@ -533,6 +545,11 @@ async function fetchBundle() {
         fs.writeFileSync(file, await res.text());
     }
     return file;
+}
+
+async function fetchBundle() {
+    const { rel } = await fetchGamePage();
+    return cachedDownload(rel);
 }
 
 async function main(argv) {

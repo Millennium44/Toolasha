@@ -30,7 +30,8 @@
         "changelog:dedupe": "node scripts/dedupe-release-notes.js",
         "prepare": "husky && node scripts/setup-merge-driver.mjs",
         "check:requires": "node scripts/check-require-urls.mjs",
-        "audit:handlers": "node scripts/audit-game-handlers.mjs"
+        "audit:handlers": "node scripts/audit-game-handlers.mjs",
+        "audit:names": "node scripts/audit-game-names.mjs"
     },
     "keywords": [
         "userscript",

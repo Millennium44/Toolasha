@@ -573,6 +573,10 @@ const value = await storage.get('key', 'storeName', defaultValue);
 - `npm run audit:handlers -- --fetch` (network, test server only; not in gates) compares the fields Toolasha reads
   from `webSocketHook.on(...)` messages with the fields the game's own handlers read. Run it after a game patch;
   a "reads but game never reads" line is the `skills_updated` bug class. `--bundle <file>` uses a saved chunk.
+- `npm run audit:names -- --fetch` (same rules; `--bundle <main.chunk.js>` also reads the chunks and CSS its sibling
+  `index.html` names) checks the names Toolasha relies on against the game: CSS-module class prefixes, setting keys
+  (used vs declared vs read), element ids and event names. Run it after a game patch. Findings that were read and are
+  fine live in `ALLOWLIST` with a reason; whatever prints is new. hrids are not checked (the game data is not in its bundle).
 
 ## Cursor / Copilot Rules
 
