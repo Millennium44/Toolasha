@@ -60,6 +60,11 @@ class LabyrinthBestLevel {
         this.updateHandler = () => this.refreshAll();
         labyrinthTracker.onUpdate(this.updateHandler);
 
+        // The gap counts the tea crate picked, which the player can change with the rows on screen
+        const onSetting = () => this.refreshAll();
+        dataManager.on('setting_updated', onSetting);
+        this.unregisterHandlers.push(() => dataManager.off('setting_updated', onSetting));
+
         // Widen the labyrinth automation section to accommodate badge text.
         // Cells wrap so the shared annotation line renders below the native
         // value/buttons (order applies within the annotation container).

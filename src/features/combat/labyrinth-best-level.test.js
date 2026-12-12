@@ -1,12 +1,18 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ crate: '', skills: [{ skillHrid: '/skills/milking', level: 100 }] }));
+const game = vi.hoisted(() => ({
+    handlers: new Map(),
+    crate: '',
+    skills: [{ skillHrid: '/skills/milking', level: 100 }],
+}));
 
 const crateBuffs = (levels) => [{ typeHrid: '/buff_types/milking_level', ratioBoost: 0, flatBoost: levels }];
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
+        on: (event, handler) => game.handlers.set(event, handler),
+        off: (event, handler) => game.handlers.get(event) === handler && game.handlers.delete(event),
         getSkills: () => game.skills,
         get characterData() {
             return { characterSetting: { labyrinthTeaCrateHrid: game.crate } };
@@ -25,8 +31,10 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
-vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
-vi.mock('./labyrinth-tracker.js', () => ({ default: {} }));
+vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, onReady: () => () => {} } }));
+vi.mock('./labyrinth-tracker.js', () => ({
+    default: { onUpdate: () => {}, offUpdate: () => {}, getBestLevel: () => 120 },
+}));
 
 const { default: bestLevel } = await import('./labyrinth-best-level.js');
 
@@ -51,6 +59,24 @@ describe('the gap beside a best level', () => {
         const el = badge();
         expect(el.textContent).toBe(text);
         expect(el.title).toContain(line);
+    });
+
+    test('picking another crate redraws the rows on screen, until the feature is off', () => {
+        game.crate = '/items/basic_tea_crate';
+        bestLevel.initialize();
+        document.body.innerHTML =
+            '<table><tr><td><div class="LabyrinthPanel_roomLabel"><svg><use href="/static/media/skills_sprite.svg#milking"></use></svg></div></td>' +
+            '<td><div class="LabyrinthPanel_skipThreshold"></div></td></tr></table>';
+        bestLevel.refreshAll();
+        const text = () => document.querySelector('.mwi-labyrinth-best')?.textContent;
+        expect(text()).toBe('Best: 120 (+15)');
+
+        game.crate = '/items/expert_tea_crate';
+        game.handlers.get('setting_updated')();
+        expect(text()).toBe('Best: 120 (+5)');
+
+        bestLevel.disable();
+        expect(game.handlers.has('setting_updated')).toBe(false);
     });
 
     test('a monster room shows no gap', () => {

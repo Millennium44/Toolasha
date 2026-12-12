@@ -90,13 +90,11 @@ class MentionTracker {
         // backlog) — never log a mention nobody else will ever see rendered.
         if (message.isDeleted) return;
 
-        // The game never shows a blocked player's lines, so their @mention is not one the player can see
-        if (this.isBlockedSender(message)) return;
-
         const text = message.m || '';
         const channel = message.chan || '';
 
-        if (this.isMentioned(text)) {
+        // The game never shows a blocked player's lines, so their @mention is not one the player can see
+        if (this.isMentioned(text) && !this.isBlockedSender(message)) {
             const log = this.mentionLog.get(channel) || [];
             log.push({ sName: message.sName, m: text, t: message.t, id: message.id });
             this.mentionLog.set(channel, log);
