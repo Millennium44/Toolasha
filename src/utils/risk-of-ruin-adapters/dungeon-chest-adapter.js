@@ -47,6 +47,23 @@ function getKeyPrice(keyHrid) {
 }
 
 /**
+ * The keys one chest needs that nothing can price (no quote, no recipe). Their cost is modelled as
+ * free above, which understates the loss per open, so a caller that reports a ruin probability
+ * refuses to run while this is not empty rather than showing an optimistic figure.
+ * @param {string} containerHrid
+ * @returns {string[]} Display names of the unpriced keys
+ */
+export function getUnpricedChestKeys(containerHrid) {
+    const unpriced = [];
+    for (const keyHrid of [DUNGEON_ENTRY_KEYS[containerHrid], DUNGEON_CHEST_KEYS[containerHrid]]) {
+        if (keyHrid && getKeyUnitCost(keyHrid) === null) {
+            unpriced.push(dataManager.getItemDetails(keyHrid)?.name || keyHrid);
+        }
+    }
+    return unpriced;
+}
+
+/**
  * Gold cost to open one chest: entry key (regular, non-refinement chests only) + chest key,
  * priced via the existing profitCalc_keyPricingMode setting — the same model
  * combat-stats-calculator.js's calculateKeyCosts() already uses, resolved through

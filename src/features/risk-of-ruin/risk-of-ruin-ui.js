@@ -35,6 +35,7 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import {
     buildDungeonChestModel,
     getChestCostBreakdown,
+    getUnpricedChestKeys,
 } from '../../utils/risk-of-ruin-adapters/dungeon-chest-adapter.js';
 import { buildAlchemyTransmuteModel } from '../../utils/risk-of-ruin-adapters/alchemy-adapter.js';
 import { buildEnhancementModel } from '../../utils/risk-of-ruin-adapters/enhancement-adapter.js';
@@ -758,6 +759,13 @@ class RiskOfRuinUI {
         if (mode === 'chest') {
             const hrid = this.panel.querySelector('#mwi-ror-chest').value;
             const targetActionCount = parseInt(this.panel.querySelector('#mwi-ror-target').value) || 0;
+            // An unpriced key would be modelled as free, so the ruin figure would read lower than the
+            // real one: refused, as an unpriced transmute or enhancement is
+            const unpricedKeys = getUnpricedChestKeys(hrid);
+            if (unpricedKeys.length) {
+                status.textContent = `Cannot estimate risk: no price for ${unpricedKeys.join(' or ')}.`;
+                return;
+            }
             const chestModel = buildDungeonChestModel(hrid);
             maxSinglePossibleLoss = chestModel.maxSinglePossibleLoss;
             simModel = {

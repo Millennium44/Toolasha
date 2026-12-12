@@ -43,8 +43,14 @@ vi.mock('../../features/market/expected-value-calculator.js', () => ({
     },
 }));
 
-const { getChestOpenCost, getChestCostBreakdown, getMinimumGuaranteedPayout, drawChestPayout, buildDungeonChestModel } =
-    await import('./dungeon-chest-adapter.js');
+const {
+    getChestOpenCost,
+    getChestCostBreakdown,
+    getUnpricedChestKeys,
+    getMinimumGuaranteedPayout,
+    drawChestPayout,
+    buildDungeonChestModel,
+} = await import('./dungeon-chest-adapter.js');
 const { createSeededRng } = await import('../risk-of-ruin-engine.js');
 
 const COIN_HRID = '/items/coin';
@@ -86,6 +92,24 @@ describe('getChestOpenCost', () => {
 
     test('is zero for a chest with no known key mapping', () => {
         expect(getChestOpenCost('/items/unmapped_chest')).toBe(0);
+    });
+});
+
+describe('getUnpricedChestKeys', () => {
+    test('names a key with no quote and no recipe, which getChestOpenCost counts as free', () => {
+        marketPrices['/items/chimerical_chest_key'] = { ask: 2000, bid: 1800 };
+        itemDetails['/items/chimerical_entry_key'] = { name: 'Chimerical Entry Key' };
+
+        expect(getChestOpenCost('/items/chimerical_chest')).toBe(2000);
+        expect(getUnpricedChestKeys('/items/chimerical_chest')).toEqual(['Chimerical Entry Key']);
+    });
+
+    test('is empty when every key is priced, and for a chest with no key mapping', () => {
+        marketPrices['/items/chimerical_entry_key'] = { ask: 1000, bid: 900 };
+        marketPrices['/items/chimerical_chest_key'] = { ask: 2000, bid: 1800 };
+
+        expect(getUnpricedChestKeys('/items/chimerical_chest')).toEqual([]);
+        expect(getUnpricedChestKeys('/items/unmapped_chest')).toEqual([]);
     });
 });
 

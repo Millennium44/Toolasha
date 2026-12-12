@@ -91,6 +91,19 @@ vi.mock('../../utils/risk-of-ruin-adapters/enhancement-adapter.js', () => ({
     buildEnhancementModel: vi.fn(() => null),
 }));
 
+// The chest model is priced elsewhere; the panel only reads which of its keys have no price.
+const chestKeys = vi.hoisted(() => ({ unpriced: [] }));
+vi.mock('../../utils/risk-of-ruin-adapters/dungeon-chest-adapter.js', () => ({
+    buildDungeonChestModel: vi.fn(() => ({
+        cost: 0,
+        minimumGuaranteedPayout: 0,
+        maxSinglePossibleLoss: 0,
+        outcomeDistribution: [{ prob: 1, net: 0 }],
+    })),
+    getChestCostBreakdown: vi.fn(() => ({ entryKey: null, chestKey: null, total: 0 })),
+    getUnpricedChestKeys: vi.fn(() => chestKeys.unpriced),
+}));
+
 // The worker pool is not what these tests are about. `sim.gate`, when set, holds a run open so a
 // teardown can land while the simulation is still pending.
 const sim = vi.hoisted(() => ({ gate: null }));
@@ -377,6 +390,35 @@ describe('RiskOfRuinUI tab against a twin from another module copy', () => {
 
         expect(document.querySelectorAll(`#${TAB_ID}`)).toHaveLength(1);
         expect(document.getElementById(TAB_ID)).toBe(twin);
+    });
+});
+
+describe('RiskOfRuinUI chest whose key cannot be priced', () => {
+    beforeEach(() => {
+        mocks.settings = { riskOfRuin: true, riskOfRuin_showLauncher: true };
+        mocks.openState = {};
+        document.body.innerHTML = '';
+        riskOfRuinUI.disable();
+    });
+
+    afterEach(() => {
+        chestKeys.unpriced = [];
+        riskOfRuinUI.disable();
+    });
+
+    test('refuses to report a ruin probability that counts the unpriced key as free', async () => {
+        chestKeys.unpriced = ['Chimerical Entry Key'];
+        riskOfRuinUI.initialize();
+        const root = panel();
+        root.querySelector('#mwi-ror-mode').value = 'chest';
+        riskOfRuinUI._renderModeInputs();
+
+        await riskOfRuinUI._compute();
+
+        expect(root.querySelector('#mwi-ror-status').textContent).toBe(
+            'Cannot estimate risk: no price for Chimerical Entry Key.'
+        );
+        expect(root.querySelector('#mwi-ror-results').textContent).not.toContain('Ruin probability');
     });
 });
 
