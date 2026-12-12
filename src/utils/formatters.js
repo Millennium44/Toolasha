@@ -4,7 +4,7 @@
  */
 
 import config from '../core/config.js';
-import { MAGNITUDE_SUFFIXES } from './number-parser.js';
+import { MAGNITUDE_SUFFIXES, parseShorthandAmount } from './number-parser.js';
 
 /**
  * Check if number abbreviation (K/M/B) is enabled based on user settings.
@@ -178,6 +178,13 @@ export function timeReadable(sec, { maxUnits = TIME_READABLE_MAX_UNITS } = {}) {
  * @returns {number} The value, or NaN when it is not an amount
  */
 export function parseKMB(text) {
+    // What the game's own language writes ("1,5m", "1.000.000" in a comma-decimal one) and what en-US writes both
+    // read as the amount they show; this module's stripping below would read "1,5m" as 15m and "1.000" as 1
+    const typed = String(text ?? '').trim();
+    if (/^\d[\d.,\s]*[kmbKMB]?$/.test(typed)) {
+        const amount = parseShorthandAmount(typed);
+        if (amount !== null) return amount;
+    }
     const cleaned = String(text ?? '')
         .trim()
         .toLowerCase()
