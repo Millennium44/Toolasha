@@ -81,6 +81,7 @@ vi.mock('./build-score-panel.js', () => ({
         toggle: () => {
             game.toggles += 1;
         },
+        isOpen: () => game.panelOpen === true,
     },
     setScoreSource: (source) => {
         game.scoreSource = source;
@@ -321,6 +322,34 @@ describe('the tile and the panel behind it', () => {
         game.rows.buildScore.onOpen();
 
         expect(game.toggles).toBe(1);
+    });
+
+    test('opening from the tile points a closed panel back at your own build', () => {
+        // A profile's breakdown link had pointed the panel at someone else's score
+        const ownReader = game.scoreSource;
+        game.scoreSource = () => ({ total: 999 });
+        game.panelOpen = false;
+        buildScore.score = { total: 42 };
+
+        game.rows.buildScore.onOpen();
+
+        expect(game.scoreSource()).toEqual({ total: 42 });
+        expect(game.scoreSource).toBe(ownReader);
+        expect(game.toggles).toBe(1);
+        game.panelOpen = false;
+    });
+
+    test('a panel already open is only toggled, not re-pointed', () => {
+        const ownReader = game.scoreSource;
+        game.scoreSource = () => ({ total: 999 });
+        game.panelOpen = true;
+
+        game.rows.buildScore.onOpen();
+
+        expect(game.scoreSource()).toEqual({ total: 999 });
+        expect(game.toggles).toBe(1);
+        game.panelOpen = false;
+        game.scoreSource = ownReader;
     });
 
     test('the panel is given a way to read the same figure the tile shows', () => {

@@ -278,6 +278,29 @@ describe('the guild chat line', () => {
         expect(game.sent).toHaveLength(2);
     });
 
+    test('a start line replayed after a character switch is history, not a second start', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(now);
+            guildTrialAlerts.initialized = false;
+            guildTrialAlerts.initialize();
+
+            // The cycle begins an hour into the session and is announced live
+            vi.setSystemTime(now + 3600_000);
+            const line = { m: 'The guild trials have begun!', isSystemMessage: true, t: new Date().toISOString() };
+            game.wsHandlers.chat_message_received({ message: line });
+            expect(game.sent).toHaveLength(1);
+
+            // An hour later the player switches character; the new connection replays the guild's chat
+            vi.setSystemTime(now + 2 * 3600_000);
+            guildTrialAlerts.reset();
+            game.wsHandlers.chat_message_received({ message: { ...line } });
+            expect(game.sent).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('a line that reached no channel is delivered when it is replayed', () => {
         const line = { m: 'The guild trials have begun!', isSystemMessage: true, t: new Date().toISOString() };
         notifyImpl = () => ({ fired: false, channels: [], reason: 'no channel available' });

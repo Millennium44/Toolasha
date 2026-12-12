@@ -29,7 +29,9 @@
  * and the announced target is baked into the notification service's event key
  * too. On startup the current target is seeded silently if it is already
  * reached — a target the player set and long since passed should not greet them
- * with a stale "you reached it" on every reload.
+ * with a stale "you reached it" on every reload. The seed alone is not enough, because the panel reads the
+ * saved selection back asynchronously and a level box accepts any number: a target is only announced after it
+ * has been seen with the level still under it.
  */
 
 import config from '../../core/config.js';
@@ -58,6 +60,8 @@ class TtlTargetAlerts {
     constructor() {
         /** hrid → the target that has already been announced (or seeded) */
         this.notifiedTarget = new Map();
+        /** `hrid:target` pairs seen with the level still under the target; only these can be "reached" */
+        this.sawBelow = new Set();
         this.timers = createTimerRegistry();
         this.skillsUpdatedHandler = null;
         this.characterSwitchingHandler = null;
@@ -111,12 +115,18 @@ class TtlTargetAlerts {
         const level = Number(chosen.level);
         if (!Number.isFinite(target) || !Number.isFinite(level)) return;
 
-        if (level < target) return;
+        const pair = `${chosen.hrid}:${target}`;
+        if (level < target) {
+            this.sawBelow.add(pair);
+            return;
+        }
         // Keyed on the target, not just the skill: raising the goal is a new
         // value here, which re-arms the alert by itself
         if (this.notifiedTarget.get(chosen.hrid) === target) return;
 
-        if (seedOnly) {
+        // A target met the first time it is looked at was not reached while watching: typed in at or below the
+        // current level, or restored from storage after the seed ran. That is recorded, not announced
+        if (seedOnly || !this.sawBelow.has(pair)) {
             this.notifiedTarget.set(chosen.hrid, target);
             return;
         }
@@ -148,6 +158,7 @@ class TtlTargetAlerts {
         }
         this.timers.clearAll();
         this.notifiedTarget.clear();
+        this.sawBelow.clear();
     }
 }
 

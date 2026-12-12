@@ -243,6 +243,9 @@ class GuildTrialAlerts {
         this.lastPayoutAt = null;
         this.resultsAnnouncedAt = null;
         this.lastStartLineAt = null;
+        // The arriving character's chat history is replayed on its own connection; a line from before the
+        // switch is that history and not a start, however long the page itself has been open
+        this.startedAt = Date.now();
         this._clearStartTimer();
     }
 

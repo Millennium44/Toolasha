@@ -309,6 +309,17 @@ export async function ensureOwnScore({ stamp = null, timeoutMs = 15000 } = {}) {
 // The panel behind the tile reads the same figure the tile does.
 setScoreSource(readOwnScore);
 
+/**
+ * Open (or put away) the breakdown for the tile and the command, both of which are about YOUR build. A profile's
+ * "breakdown" link points the panel at that player and nothing points it back, so a panel opened from here after
+ * looking at someone else's profile showed their build under your own tile. Re-pointed when it is not on screen;
+ * one already open is a plain toggle, as before.
+ */
+function toggleOwnBreakdown() {
+    if (!buildScorePanel.isOpen()) setScoreSource(readOwnScore);
+    buildScorePanel.toggle();
+}
+
 // This module lives outside the feature registry — it starts lazily from the
 // overlay row's render rather than from an initialize(), the same shape
 // combat-replay-check.js had — so nothing ever called disable() on a switch.
@@ -393,7 +404,7 @@ registerRow({
             'The same score as your profile card: the build’s cost in millions of coins.\n' +
             'Double-click for what the score is made of.';
     },
-    onOpen: () => buildScorePanel.toggle(),
+    onOpen: () => toggleOwnBreakdown(),
 });
 
 // Module scope, like the tile: there is no initialize. The score is not worked
@@ -402,7 +413,7 @@ registerCommand({
     name: 'Build Score',
     row: 'buildScore',
     hint: 'What your build score is made of',
-    run: () => buildScorePanel.toggle(),
+    run: () => toggleOwnBreakdown(),
     when: () => config.getSetting('combatScore'),
 });
 

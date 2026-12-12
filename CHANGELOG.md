@@ -6,6 +6,32 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Gold sources totals match the measured change
+
+The totals no longer count days outside the first and last net worth readings, such as the first day of a new history, and a line says which days they cover. A day picked from the calendar is forgotten when the panel closes.
+
+### Two-handed weapon goals count the weapon you would sell
+
+Saving for a two-handed weapon now takes off what your one-handed weapon would sell for, and the other way around. Before, such a goal looked more expensive than it was. Equipment Watch also has a Two Hand row now, so a bow or bulwark you wear is shown and a goal can be picked there.
+
+### Budget calculator shows the cost of one action
+
+"Per action cost" read 0 when the budget was too small for a single action. It is also marked "≥" when one of the materials has no price.
+
+### Build Score opens on your own build
+
+After looking at another player's breakdown, your own tile and the Build Score command no longer open on their build.
+
+### Fewer repeated or false alerts
+
+- Watching one item at two enhancement levels no longer repeats the affordable alert on every update.
+- Setting a Time to Level target at or below your current level no longer announces it as reached.
+- An old "trials have begun" message no longer alerts again after a character switch.
+
+### Dungeon trends use the right tier
+
+A run whose tier is filled in a moment later now moves to that tier's trend at once.
+
 ### My Listings colors and sorting
 
 - Your own better-priced listing of the same item no longer shows as a red undercut. Once you have opened its order book, a listing left outside the tradable range is colored by who is really ahead.
