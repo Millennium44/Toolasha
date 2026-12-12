@@ -347,9 +347,12 @@ export function priceRewards(rewards, pricing) {
  * @param {Object} input - Key lookups
  * @param {Function} input.entryKeyFor - `(dungeonHrid) => itemHrid|null`
  * @param {Function} input.keyCost - `(keyHrid) => number|null`
- * @returns {{total: number|null, entries: Array<{itemHrid: string, count: number, unitCost: number|null}>}}
+ * @param {Function} [input.keyEstimated] - `(keyHrid) => boolean`, the key is costed from materials priced from the
+ *   game's value map
+ * @returns {{total: number|null, entries: Array<{itemHrid: string, count: number, unitCost: number|null,
+ *   estimated: boolean}>, complete: boolean, estimated: boolean}} `estimated`: a priced key in the total is a guess
  */
-export function priceKeys(dungeonHrid, rewards, { entryKeyFor, keyCost }) {
+export function priceKeys(dungeonHrid, rewards, { entryKeyFor, keyCost, keyEstimated }) {
     const entries = [];
     let total = 0;
     let anyPriced = false;
@@ -361,7 +364,12 @@ export function priceKeys(dungeonHrid, rewards, { entryKeyFor, keyCost }) {
     if (entryKey && rewards.chestsPerRun > 0) {
         const entryKeys = rewards.chestsPerRun;
         const unitCost = keyCost?.(entryKey) ?? null;
-        entries.push({ itemHrid: entryKey, count: entryKeys, unitCost });
+        entries.push({
+            itemHrid: entryKey,
+            count: entryKeys,
+            unitCost,
+            estimated: Number.isFinite(unitCost) && Boolean(keyEstimated?.(entryKey)),
+        });
         if (Number.isFinite(unitCost)) {
             total += unitCost * entryKeys;
             anyPriced = true;
@@ -382,7 +390,12 @@ export function priceKeys(dungeonHrid, rewards, { entryKeyFor, keyCost }) {
     const chests = rewards.chestsPerRun + rewards.refinementChestsPerRun;
     if (chestKeyHrid && chests > 0) {
         const unitCost = keyCost?.(chestKeyHrid) ?? null;
-        entries.push({ itemHrid: chestKeyHrid, count: chests, unitCost });
+        entries.push({
+            itemHrid: chestKeyHrid,
+            count: chests,
+            unitCost,
+            estimated: Number.isFinite(unitCost) && Boolean(keyEstimated?.(chestKeyHrid)),
+        });
         if (Number.isFinite(unitCost)) {
             total += unitCost * chests;
             anyPriced = true;
@@ -394,7 +407,12 @@ export function priceKeys(dungeonHrid, rewards, { entryKeyFor, keyCost }) {
     // An empty `entries` array is vacuously "every priced", so an unresolved
     // entry key (no entry pushed for it at all) must fail this explicitly.
     const complete = !unresolvedEntryKey && entries.every((entry) => Number.isFinite(entry.unitCost));
-    return { total: anyPriced || complete ? total : null, entries, complete };
+    return {
+        total: anyPriced || complete ? total : null,
+        entries,
+        complete,
+        estimated: entries.some((entry) => entry.estimated),
+    };
 }
 
 /**
@@ -575,6 +593,8 @@ export function buildDungeonRoiRows(input) {
                 wavesPerMinute,
                 keyCostPerRun: keys.total,
                 keyEntries: keys.entries,
+                // The key cost (and the net and gold/hr built on it) rests on materials priced from the value map
+                keyCostEstimated: keys.estimated === true,
                 rewardsKnown,
                 tokenHrid: rewards.tokenHrid,
                 tokensPerRun: rewards.tokensPerRun,

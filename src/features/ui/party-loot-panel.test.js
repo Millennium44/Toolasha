@@ -677,6 +677,15 @@ describe('the plain-text summary', () => {
         expect(out).not.toContain('— 1,000');
     });
 
+    test('a net built on keys costed from estimated materials is marked, a firm one is not', () => {
+        const guessed = buildSummaryText([stats({ keyCosts: { bid: 500, value: 500, estimated: true } })], 'Live');
+        expect(guessed).toContain('Briggsy99: ~7,998,500 coins');
+        expect(buildSummaryText([stats({ keyCosts: { bid: 500, value: 500, estimated: false } })], 'Live')).toContain(
+            'Briggsy99: 7,998,500 coins'
+        );
+        expect(buildSummaryText([stats()], 'Live')).not.toContain('~');
+    });
+
     test('a player with nothing dropped yet says so rather than showing an empty list', () => {
         const out = buildSummaryText([stats({ lootList: [] })], 'Live Session');
         expect(out).toContain('Nothing dropped yet.');

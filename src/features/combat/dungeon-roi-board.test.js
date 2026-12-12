@@ -129,8 +129,8 @@ describe('pricing a completion', () => {
         const rewards = priceRewards(rewardsPerRun(DEN, 0, 1, 0), pricing);
         const keys = priceKeys(DEN, rewards, pricing);
         expect(keys.entries).toEqual([
-            { itemHrid: '/items/chimerical_entry_key', count: 5, unitCost: 3_000 },
-            { itemHrid: '/items/chimerical_chest_key', count: 5.02, unitCost: 1_000 },
+            { itemHrid: '/items/chimerical_entry_key', count: 5, unitCost: 3_000, estimated: false },
+            { itemHrid: '/items/chimerical_chest_key', count: 5.02, unitCost: 1_000, estimated: false },
         ]);
         expect(keys.total).toBeCloseTo(5 * 3_000 + 5.02 * 1_000);
         expect(keys.complete).toBe(true);
@@ -138,7 +138,12 @@ describe('pricing a completion', () => {
 
     test('a full party is charged one entry key, and a quantity bonus buys extra chests at extra keys', () => {
         const full = priceKeys(DEN, priceRewards(rewardsPerRun(DEN, 0, 5, 0), pricing), pricing);
-        expect(full.entries[0]).toEqual({ itemHrid: '/items/chimerical_entry_key', count: 1, unitCost: 3_000 });
+        expect(full.entries[0]).toEqual({
+            itemHrid: '/items/chimerical_entry_key',
+            count: 1,
+            unitCost: 3_000,
+            estimated: false,
+        });
 
         const bonus = priceKeys(DEN, priceRewards(rewardsPerRun(DEN, 0, 5, 0.295), pricing), pricing);
         expect(bonus.entries[0].count).toBeCloseTo(1.295);
@@ -161,16 +166,34 @@ describe('pricing a completion', () => {
         );
         const keys = priceKeys(DEN, rewards, pricing);
         expect(keys.entries).toEqual([
-            { itemHrid: '/items/chimerical_entry_key', count: 1, unitCost: 3_000 },
-            { itemHrid: '/items/chimerical_chest_key', count: 3, unitCost: 1_000 },
+            { itemHrid: '/items/chimerical_entry_key', count: 1, unitCost: 3_000, estimated: false },
+            { itemHrid: '/items/chimerical_chest_key', count: 3, unitCost: 1_000, estimated: false },
         ]);
     });
 
     test('a refinement-only payout charges its chest key without an entry key', () => {
         const rewards = priceRewards(new Map([['/items/chimerical_refinement_chest', 2]]), pricing);
         const keys = priceKeys(DEN, rewards, pricing);
-        expect(keys.entries).toEqual([{ itemHrid: '/items/chimerical_chest_key', count: 2, unitCost: 1_000 }]);
+        expect(keys.entries).toEqual([
+            { itemHrid: '/items/chimerical_chest_key', count: 2, unitCost: 1_000, estimated: false },
+        ]);
         expect(keys.total).toBe(2_000);
+    });
+
+    test('a key costed from estimated materials is flagged on its entry and on the total', () => {
+        const rewards = priceRewards(rewardsPerRun(DEN, 0, 1, 0), pricing);
+        const keys = priceKeys(DEN, rewards, { ...pricing, keyEstimated: (hrid) => hrid.endsWith('_chest_key') });
+
+        expect(keys.estimated).toBe(true);
+        expect(keys.entries.map((entry) => entry.estimated)).toEqual([false, true]);
+        expect(priceKeys(DEN, rewards, pricing).estimated).toBe(false);
+    });
+
+    test('an unpriced key is not an estimated one', () => {
+        const rewards = priceRewards(rewardsPerRun(DEN, 0, 1, 0), pricing);
+        const keys = priceKeys(DEN, rewards, { ...pricing, keyCost: () => null, keyEstimated: () => true });
+
+        expect(keys.estimated).toBe(false);
     });
 
     test('an unpriceable key leaves the total null rather than free', () => {
@@ -186,7 +209,9 @@ describe('pricing a completion', () => {
         // entries.every() on an empty array being vacuously true.
         const rewards = priceRewards(rewardsPerRun(DEN, 0, 1, 0), pricing);
         const keys = priceKeys(DEN, rewards, { ...pricing, entryKeyFor: () => null });
-        expect(keys.entries).toEqual([{ itemHrid: '/items/chimerical_chest_key', count: 5.02, unitCost: 1_000 }]);
+        expect(keys.entries).toEqual([
+            { itemHrid: '/items/chimerical_chest_key', count: 5.02, unitCost: 1_000, estimated: false },
+        ]);
         expect(keys.complete).toBe(false);
     });
 });
@@ -324,6 +349,19 @@ describe('buildDungeonRoiRows', () => {
         const hourly = rows.filter((row) => Number.isFinite(row.netPerHour)).map((row) => row.netPerHour);
         expect(hourly).toEqual([...hourly].sort((a, b) => b - a));
         expect(rows.slice(hourly.length).every((row) => row.netPerHour === null)).toBe(true);
+    });
+
+    test('a row carries whether its key cost rests on estimated materials', () => {
+        const plain = buildDungeonRoiRows({ dungeons, runs, snapshot, pricing });
+        const guessed = buildDungeonRoiRows({
+            dungeons,
+            runs,
+            snapshot,
+            pricing: { ...pricing, keyEstimated: () => true },
+        });
+
+        expect(plain.every((row) => row.keyCostEstimated === false)).toBe(true);
+        expect(guessed.every((row) => row.keyCostEstimated === true)).toBe(true);
     });
 
     test('a measured row takes the median clear time and counts its runs', () => {

@@ -1391,7 +1391,7 @@ class CombatStatsUI {
                 ? [
                       {
                           label: 'Key Costs',
-                          value: formatNum(stats.keyCosts[keyPriceKey]),
+                          value: `${stats.keyCosts.estimated ? '~' : ''}${formatNum(stats.keyCosts[keyPriceKey])}`,
                           color: '#ff6b6b',
                           expandable: true,
                           breakdown: stats.keyBreakdown,
@@ -1706,6 +1706,8 @@ class CombatStatsUI {
                                 const displayQty = row.isDaily ? item.consumedPerDay : item.count;
 
                                 const displayPrice = item.pricePerItem; // Price stays the same
+                                // A key costed from value-map materials is an estimate, not a quote
+                                const guess = item.keyCost?.estimated ? '~' : '';
 
                                 // No quote is not a price of 0: show a dash, and cost nothing as the totals do
                                 const displayCost = row.isDaily
@@ -1715,8 +1717,8 @@ class CombatStatsUI {
                                 itemRow.innerHTML = `
                                     <span>${item.itemName}</span>
                                     <span style="text-align: right;">${formatNum(displayQty)}</span>
-                                    <span style="text-align: right;">${displayPrice === null ? '—' : formatNum(displayPrice)}</span>
-                                    <span style="text-align: right; color: #ff6b6b;">${formatNum(displayCost)}</span>
+                                    <span style="text-align: right;">${displayPrice === null ? '—' : `${guess}${formatNum(displayPrice)}`}</span>
+                                    <span style="text-align: right; color: #ff6b6b;">${guess}${formatNum(displayCost)}</span>
                                 `;
                                 breakdownDiv.appendChild(itemRow);
 

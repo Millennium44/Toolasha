@@ -29,6 +29,16 @@ describe('describeChestValue', () => {
     });
 });
 
+describe('valueMark for a key costed from estimated materials', () => {
+    test('is a "~" with the reason, and a floor beside it keeps both reasons', () => {
+        const mark = valueMark({ keyGuess: true });
+        expect(mark.prefix).toBe(GUESS_MARK);
+        expect(mark.title).toContain('key');
+        expect(valueMark({ keyGuess: true, minimum: true }).prefix).toBe(GUESS_MARK);
+        expect(valueMark({}).prefix).toBe('');
+    });
+});
+
 describe('valueMark', () => {
     test('a minimum is a floor mark, a guess alone is a tilde, neither is nothing', () => {
         expect(valueMark({ minimum: true }).prefix).toBe(MINIMUM_MARK);

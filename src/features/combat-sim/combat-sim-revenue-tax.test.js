@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
     evRateCalls: [],
     // The game's value map, which `reconcileBook` fills a missing book side from (source 'value', estimated)
     values: {},
+    // Dungeon keys whose cost is read as an estimate (crafting materials priced from the value map)
+    estimatedKeys: new Set(),
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -116,6 +118,17 @@ vi.mock('../../utils/market-data.js', () => {
         getItemPriceInfo: priceInfo,
         getItemPrice: (hrid, options) => priceInfo(hrid, options).price,
         getItemPrices: () => ({}),
+    };
+});
+// The real key costing, except that a key in `mocks.estimatedKeys` reads as costed from estimated materials
+vi.mock('../../utils/key-cost.js', async (importOriginal) => {
+    const real = await importOriginal();
+    return {
+        ...real,
+        getKeyCostInfo: (hrid) => {
+            const info = real.getKeyCostInfo(hrid);
+            return mocks.estimatedKeys.has(hrid) && info.unitCost != null ? { ...info, estimated: true } : info;
+        },
     };
 });
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
@@ -586,6 +599,74 @@ describe('calculateSimRevenue unpriced dungeon keys', () => {
         expect(calculateSimRevenue(dungeon.simResult, dungeon.gameData, 'player1', HOURS).unpricedKeys).toEqual([]);
         const zone = simDropping('/items/cheese', KILLS, 1000);
         expect(calculateSimRevenue(zone.simResult, zone.gameData, 'player1', HOURS).unpricedKeys).toEqual([]);
+    });
+});
+
+describe('calculateSimRevenue dungeon keys costed from estimated materials', () => {
+    const ENTRY = '/items/chimerical_entry_key';
+    const CHEST_KEY = '/items/chimerical_chest_key';
+    beforeEach(() => mocks.estimatedKeys.clear());
+
+    test('an estimated key is named with the estimated running costs, at its rate, and still charged', () => {
+        const { simResult, gameData } = simClearingDungeon(10, 5000, 1000);
+        mocks.estimatedKeys.add(CHEST_KEY);
+        const revenue = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
+
+        expect(revenue.estimatedConsumables).toEqual([CHEST_KEY]);
+        // 10 completions over HOURS, one chest key per chest at 0.2 chests per completion
+        expect(revenue.estimatedRates[CHEST_KEY]).toBeCloseTo(0.2, 6);
+        expect(revenue.keyCostPerHour).toBeCloseTo(0.2 * 2000, 6);
+        expect(revenue.unpricedKeys).toEqual([]);
+    });
+
+    test('a run with no estimated key, and a zone run, name none', () => {
+        const dungeon = simClearingDungeon(10, 5000, 1000);
+        expect(calculateSimRevenue(dungeon.simResult, dungeon.gameData, 'player1', HOURS).estimatedConsumables).toEqual(
+            []
+        );
+        mocks.estimatedKeys.add(ENTRY);
+        const zone = simDropping('/items/cheese', KILLS, 1000);
+        expect(calculateSimRevenue(zone.simResult, zone.gameData, 'player1', HOURS).estimatedConsumables).toEqual([]);
+    });
+
+    test('an unpriced key is unpriced, not estimated', () => {
+        const { simResult, gameData } = simClearingDungeon(10, 5000, 1000);
+        delete mocks.prices[CHEST_KEY];
+        mocks.estimatedKeys.add(CHEST_KEY);
+        const revenue = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
+
+        expect(revenue.unpricedKeys).toEqual([CHEST_KEY]);
+        expect(revenue.estimatedConsumables).toEqual([]);
+    });
+
+    test('the held price cache keeps the estimate with the price, so a later result reads the same', () => {
+        const { simResult, gameData } = simClearingDungeon(10, 5000, 1000);
+        mocks.estimatedKeys.add(CHEST_KEY);
+        const priceCache = new Map();
+        const first = calculateSimRevenue(simResult, gameData, 'player1', HOURS, { priceCache });
+
+        mocks.estimatedKeys.clear();
+        const held = calculateSimRevenue(simResult, gameData, 'player1', HOURS, { priceCache });
+        expect(held.estimatedConsumables).toEqual(first.estimatedConsumables);
+        expect(held.estimatedConsumables).toEqual([CHEST_KEY]);
+    });
+
+    test('a seeded snapshot holds the estimate too', () => {
+        const { simResult, gameData } = simClearingDungeon(10, 5000, 1000);
+        mocks.estimatedKeys.add(CHEST_KEY);
+        const zoneData = {
+            ...gameData,
+            actionDetailMap: {
+                '/actions/combat/chimerical_den': gameData.actionDetailMap['/actions/combat/chimerical_den'],
+            },
+        };
+        const priceCache = seedSimPriceCache(new Map(), zoneData, { zoneHrid: '/actions/combat/chimerical_den' });
+        expect(priceCache.get(`keyEstimated|${CHEST_KEY}`)).toBe(true);
+        expect(priceCache.get(`keyEstimated|${ENTRY}`)).toBe(false);
+
+        mocks.estimatedKeys.clear();
+        const revenue = calculateSimRevenue(simResult, gameData, 'player1', HOURS, { priceCache });
+        expect(revenue.estimatedConsumables).toEqual([CHEST_KEY]);
     });
 });
 

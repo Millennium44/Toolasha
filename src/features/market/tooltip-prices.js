@@ -50,7 +50,7 @@ import { shortDuration } from '../../utils/overlay-format.js';
 import { describeAssumedCape } from '../../utils/untradable-cape.js';
 import { parseItemCount, parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
-import { getKeyUnitCost } from '../../utils/key-cost.js';
+import { getKeyCostInfo } from '../../utils/key-cost.js';
 import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import { getActionHridFromName, getActionHridFromFiber } from '../../utils/game-lookups.js';
@@ -1063,17 +1063,19 @@ class TooltipPrices {
             if (evData) {
                 // Compute chest key deduction for dungeon chests
                 let keyPrice = 0;
+                let keyEstimated = false;
                 const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
                 if (chestKeyHrid) {
                     const keyDetails = dataManager.getItemDetails(chestKeyHrid);
                     // null stays null: a key nobody can price is not a free one, and the display says so
-                    keyPrice = getKeyUnitCost(chestKeyHrid);
+                    ({ unitCost: keyPrice, estimated: keyEstimated } = getKeyCostInfo(chestKeyHrid));
                     this.injectExpectedValueDisplay(
                         tooltipElement,
                         evData,
                         isCollectionTooltip,
                         keyPrice,
-                        keyDetails?.name
+                        keyDetails?.name,
+                        keyEstimated
                     );
                 } else {
                     this.injectExpectedValueDisplay(tooltipElement, evData, isCollectionTooltip);
@@ -2150,8 +2152,16 @@ class TooltipPrices {
      * @param {boolean} isCollectionTooltip - True if this is a collection tooltip
      * @param {number|null} [keyPrice=0] - Gold per key to take off; 0 for a chest with no key, null for a key that cannot be priced
      * @param {string|null} [keyName] - The key's name, for its line
+     * @param {boolean} [keyEstimated=false] - The key is costed from materials priced from the game's value map
      */
-    injectExpectedValueDisplay(tooltipElement, evData, isCollectionTooltip = false, keyPrice = 0, keyName = null) {
+    injectExpectedValueDisplay(
+        tooltipElement,
+        evData,
+        isCollectionTooltip = false,
+        keyPrice = 0,
+        keyName = null,
+        keyEstimated = false
+    ) {
         const tooltipText = isCollectionTooltip
             ? tooltipElement.querySelector('[class*="Collection_tooltipContent"]')
             : tooltipElement.querySelector('[class*="ItemTooltipText_itemTooltipText"]');
@@ -2195,13 +2205,20 @@ class TooltipPrices {
         const netShown = !(floor && evData.expectedValue <= 0);
         html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Expected Return: ${evPrefix}${formatTooltipPrice(evData.expectedValue)}${evSuffix}</div>`;
         const keyLabel = keyName ? `Key Cost (${keyName})` : 'Key Cost';
+        // A key costed from materials priced from the game's value map is a guess: the cost and every net built on
+        // it carry "~", with the reason on the cost line
+        const keyGuess = keyEstimated && keyPrice > 0 ? '~' : '';
+        const keyGuessTitle = keyGuess
+            ? ` title="Costed from crafting materials priced from the game's value map, not from live listings"`
+            : '';
+        const netPrefix = keyGuess && !evPrefix.includes('~') ? `${evPrefix}~` : evPrefix;
         if (keyPrice === null) {
             // The chest takes a key but neither the market nor the recipe can price it, so no net is shown
             html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};">- ${keyLabel}: no price, net value not shown</div>`;
         } else if (keyPrice > 0) {
-            html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};">- ${keyLabel}: ${formatTooltipPrice(keyPrice)}</div>`;
+            html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};"${keyGuessTitle}>- ${keyLabel}: ${keyGuess}${formatTooltipPrice(keyPrice)}</div>`;
             if (netShown) {
-                html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Net Value: ${evPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
+                html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Net Value: ${netPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
             }
         }
 
@@ -2253,7 +2270,7 @@ class TooltipPrices {
             html += '<div style="border-top: 1px solid rgba(255,255,255,0.2); margin: 4px 0;"></div>';
             html += `<div style="font-size: 0.9em; margin-left: 8px; font-weight: bold;">Total from ${evData.drops.length} drops: ${evPrefix}${formatTooltipPrice(evData.expectedValue)}</div>`;
             if (keyPrice > 0 && netShown) {
-                html += `<div style="font-size: 0.9em; margin-left: 8px; font-weight: bold;">Net after key: ${evPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
+                html += `<div style="font-size: 0.9em; margin-left: 8px; font-weight: bold;">Net after key: ${netPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
             }
         }
 

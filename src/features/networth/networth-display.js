@@ -14,7 +14,7 @@ import networthHistoryChart, { CHART_BUTTON_ID } from './networth-history-chart.
 import goldSourcesPanel, { BUTTON_ID as GOLD_SOURCES_BUTTON_ID } from './gold-sources-panel.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
-import { getKeyUnitCost } from '../../utils/key-cost.js';
+import { getKeyCostInfo } from '../../utils/key-cost.js';
 import networthExclusionPopup from './networth-exclusion-popup.js';
 import { removeExclusion } from './networth-exclusions.js';
 
@@ -1110,11 +1110,14 @@ class NetworthInventoryDisplay {
             const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[item.itemHrid];
             let keyPrice = 0;
             let keyName = null;
+            let keyEstimated = false;
             if (chestKeyHrid) {
-                keyPrice = getKeyUnitCost(chestKeyHrid) ?? 0;
+                const keyInfo = getKeyCostInfo(chestKeyHrid);
+                keyPrice = keyInfo.unitCost ?? 0;
+                keyEstimated = keyInfo.estimated;
                 keyName = dataManager.getItemDetails(chestKeyHrid)?.name;
             }
-            detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName);
+            detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated);
         }
 
         return `
@@ -1131,14 +1134,16 @@ class NetworthInventoryDisplay {
      * @param {Object} evData - Expected value data from expectedValueCalculator
      * @param {number} keyPrice - Chest key market price (0 for non-dungeon chests)
      * @param {string|null} keyName - Chest key item name
+     * @param {boolean} [keyEstimated] - The key is costed from materials priced from the game's value map
      * @returns {string} HTML string
      */
-    buildChestDropsHTML(evData, keyPrice, keyName) {
+    buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated = false) {
         let html = `<div>EV: ${networthFormatter(Math.round(evData.expectedValue))}/chest</div>`;
         if (keyPrice > 0) {
             const label = keyName ? `Key (${keyName})` : 'Key Cost';
-            html += `<div>\u2212 ${label}: ${networthFormatter(Math.round(keyPrice))}</div>`;
-            html += `<div>Net: ${networthFormatter(Math.round(evData.expectedValue - keyPrice))}/chest</div>`;
+            const guess = keyEstimated ? '~' : '';
+            html += `<div>\u2212 ${label}: ${guess}${networthFormatter(Math.round(keyPrice))}</div>`;
+            html += `<div>Net: ${guess}${networthFormatter(Math.round(evData.expectedValue - keyPrice))}/chest</div>`;
         }
         const pricedDrops = evData.drops.filter((d) => d.hasPriceData);
         if (pricedDrops.length > 0) {

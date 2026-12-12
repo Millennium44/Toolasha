@@ -274,7 +274,7 @@ export function calculateIncomeBreakdown(lootMap) {
  *
  * @param {Object} lootMap - totalLootMap from player data
  * @param {number} durationSeconds - Combat duration in seconds (for daily rate)
- * @returns {Object} { ask, bid, dailyCost, breakdown, pricingMode }
+ * @returns {Object} { ask, bid, dailyCost, breakdown, pricingMode, estimated }
  */
 export function calculateKeyCosts(lootMap, durationSeconds) {
     let totalCost = 0;
@@ -287,7 +287,7 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
     const { priceSide: keyPricingSetting, basis: keyPricingBasis } = resolveKeyPricing();
 
     if (!lootMap) {
-        return { ask: 0, bid: 0, dailyCost: 0, breakdown: [], pricingMode: keyPricingSetting };
+        return { ask: 0, bid: 0, dailyCost: 0, breakdown: [], pricingMode: keyPricingSetting, estimated: false };
     }
 
     // Shared across every key in the run: dungeon key recipes lean on the same
@@ -339,7 +339,15 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
 
     const finalDailyCost = durationSeconds > 0 ? calculateDailyRate(totalCost, durationSeconds) : 0;
 
-    return { ask: totalCost, bid: totalCost, dailyCost: finalDailyCost, breakdown, pricingMode: keyPricingSetting };
+    return {
+        ask: totalCost,
+        bid: totalCost,
+        dailyCost: finalDailyCost,
+        breakdown,
+        pricingMode: keyPricingSetting,
+        // A key in the total is costed from crafting materials priced from the game's value map: an estimate
+        estimated: breakdown.some((row) => row.keyCost?.estimated === true),
+    };
 }
 
 /**
@@ -575,7 +583,7 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     // than the Buy/Sell one — `ask` and `bid` are already the one costed
     // figure (see `calculateKeyCosts`), and `value` is the same number so a
     // generic reader of `.value` does not have to special-case keys
-    const keyCosts = { ask: keyData.ask, bid: keyData.bid, value: keyData.ask };
+    const keyCosts = { ask: keyData.ask, bid: keyData.bid, value: keyData.ask, estimated: keyData.estimated === true };
     const dailyKeyCosts = keyData.dailyCost;
     const keyBreakdown = keyData.breakdown;
     const keyPricingMode = keyData.pricingMode;

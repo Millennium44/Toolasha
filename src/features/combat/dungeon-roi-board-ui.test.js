@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
     ownPrice: {},
     firmValue: 0,
     tokenEstimated: false,
+    keysEstimated: false,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -166,7 +167,16 @@ vi.mock('../../utils/all-zones-snapshot.js', () => ({
 
 vi.mock('../../utils/key-cost.js', () => ({
     describeKeyCosts: (hrids) =>
-        new Map(hrids.map((hrid) => [hrid, { itemHrid: hrid, unitCost: hrid.endsWith('_entry_key') ? 3_000 : 1_000 }])),
+        new Map(
+            hrids.map((hrid) => [
+                hrid,
+                {
+                    itemHrid: hrid,
+                    unitCost: hrid.endsWith('_entry_key') ? 3_000 : 1_000,
+                    estimated: state.keysEstimated,
+                },
+            ])
+        ),
 }));
 
 vi.mock('../../utils/token-valuation.js', () => ({
@@ -230,6 +240,7 @@ beforeEach(() => {
     state.ownPrice = {};
     state.firmValue = 0;
     state.tokenEstimated = false;
+    state.keysEstimated = false;
 });
 
 afterEach(() => {
@@ -682,9 +693,21 @@ describe('a chest or token priced from a guess is marked, never shown as a whole
         expect(cells[9]).toMatch(/^~/);
     });
 
+    test('a dungeon key costed from estimated materials marks its cost, the net and the gold per hour', async () => {
+        state.keysEstimated = true;
+        const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        expect(cells[4]).toMatch(/^~/);
+        expect(den0.children[4].title).toContain('value map');
+        expect(den0.children[4].title).toContain('(estimated)');
+        expect(cells[8]).toMatch(/^~/);
+        expect(cells[9]).toMatch(/^~/);
+        // The token and chest columns do not rest on the keys
+        for (const index of [5, 6]) expect(cells[index]).not.toMatch(/^[≥~]/);
+    });
+
     test('a firm chest and a listed token carry no mark, and sorting still works with marked rows', async () => {
         const { cells, container } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
-        for (const index of [5, 6, 8, 9]) expect(cells[index]).not.toMatch(/^[≥~]/);
+        for (const index of [4, 5, 6, 8, 9]) expect(cells[index]).not.toMatch(/^[≥~]/);
 
         state.chestCounts['/items/pirate_chest'] = { missingCount: 0, estimatedCount: 1 };
         state.firmValue = 1_000;

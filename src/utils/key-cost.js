@@ -61,7 +61,7 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { describeDirectCraft } from '../features/crafting-plan/craft-arbitrage-adapter.js';
-import { getItemPrice, getPricingMode } from './market-data.js';
+import { getItemPriceInfo, getPricingMode } from './market-data.js';
 import { ironCowBook } from './ironcow-valuation.js';
 import { isPatientTickOn, patientTickPrice } from './patient-tick.js';
 import { coinFormatter, timeReadable } from './formatters.js';
@@ -234,7 +234,9 @@ function followsGlobalMode(resolved, mode) {
  *   several keys' craft times in one pass
  * @returns {{itemHrid: string, itemName: string, pricingMode: string, basis: string,
  *   buyPrice: number|null, craftCost: number|null, craftSeconds: number|null,
- *   craftActionHrid: string|null, cheaper: string|null, unitCost: number|null, savings: number}}
+ *   craftActionHrid: string|null, cheaper: string|null, unitCost: number|null, savings: number,
+ *   estimated: boolean, estimatedMaterials: string[]}} `estimated`: the key is costed by crafting and a material is
+ *   priced from the game's value map, not a quote; `estimatedMaterials`: the recipe's such materials, on either route
  */
 export function describeKeyCost(keyHrid, options = {}) {
     const resolved = resolveKeyPricing();
@@ -256,6 +258,8 @@ export function describeKeyCost(keyHrid, options = {}) {
         cheaper: null,
         unitCost: null,
         savings: 0,
+        estimated: false,
+        estimatedMaterials: [],
     };
 
     if (!keyHrid) return empty;
@@ -264,6 +268,8 @@ export function describeKeyCost(keyHrid, options = {}) {
     const buyPrice = buyPriceFor(keyHrid, mode, followsGlobal);
 
     let craft = null;
+    // Materials priced only from the game's value map (an empty book): the craft cost counts them, but it is a guess
+    const estimatedMaterials = new Set();
     try {
         // The key's own recipe only — each material priced at the market by the
         // same side/tick rule `buyPriceFor` already applies to the key itself,
@@ -274,12 +280,15 @@ export function describeKeyCost(keyHrid, options = {}) {
             // Through the canonical buy-side resolver the tooltip's own-use figure uses:
             // custom overrides, the value-map fill and the price-band clamp all apply.
             // Following the global mode leaves `mode` unset so the patient tick applies.
-            getMaterialPrice: (materialHrid) =>
-                getItemPrice(materialHrid, {
+            getMaterialPrice: (materialHrid) => {
+                const info = getItemPriceInfo(materialHrid, {
                     mode: followsGlobal ? undefined : mode,
                     context: 'profit',
                     side: 'buy',
-                }),
+                });
+                if (info?.estimated && info.price != null) estimatedMaterials.add(materialHrid);
+                return info?.price ?? null;
+            },
             actionStats: options.actionStats,
         });
     } catch (error) {
@@ -317,6 +326,11 @@ export function describeKeyCost(keyHrid, options = {}) {
         cheaper: route,
         unitCost,
         savings,
+        // Only the craft route can be a guess: a market quote is read off the book. `estimatedMaterials` names the
+        // recipe's materials priced from the game's value map, whichever route is charged, so a display of the craft
+        // cost beside a market price can mark it
+        estimated: route === 'craft' && estimatedMaterials.size > 0,
+        estimatedMaterials: craftCost !== null ? [...estimatedMaterials] : [],
     };
 }
 
@@ -344,20 +358,16 @@ const CRAFT_COST_TTL_MS = 60_000;
 const craftCostCache = new Map();
 
 /**
- * What one key is worth under the user's setting, as a single number.
+ * What one key is worth under the user's setting, and whether that figure is a guess.
  *
- * For the callers that only ever wanted "what does this key cost me" — the
- * chest-key deductions in net worth, the inventory badges and the item tooltip,
- * and the chest risk-of-ruin model. Each used to read the raw setting and index
- * a price map with it, which resolves nothing: `prices['synced']` is undefined
- * and the `?? ask` beside it would have answered every non-market mode with the
- * ask while looking like it had honoured the setting.
+ * `estimated` is true when the key is costed by crafting and a material is priced only from the game's value map.
+ * A market quote is never estimated.
  *
  * @param {string} keyHrid - Key item HRID
- * @returns {number|null} Gold per key, or null when neither route can be priced
+ * @returns {{unitCost: number|null, estimated: boolean}} `unitCost` is null when neither route can be priced
  */
-export function getKeyUnitCost(keyHrid) {
-    if (!keyHrid) return null;
+export function getKeyCostInfo(keyHrid) {
+    if (!keyHrid) return { unitCost: null, estimated: false };
 
     const resolved = resolveKeyPricing();
     const { priceSide, basis } = resolved;
@@ -365,25 +375,45 @@ export function getKeyUnitCost(keyHrid) {
         const market = buyPriceFor(keyHrid, priceSide, followsGlobalMode(resolved, priceSide));
         // No quote falls through to the recipe, as `describeKeyCost` does; a
         // null here reaches callers that read it as a free key
-        if (market !== null) return market;
+        if (market !== null) return { unitCost: market, estimated: false };
     }
 
     // The tick is in the key for the same reason the side is: toggling it must miss
     const tick = isPatientTickOn('buy') ? 'tick' : '';
     const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}`;
     const cached = craftCostCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) return cached.unitCost;
+    if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) {
+        return { unitCost: cached.unitCost, estimated: Boolean(cached.estimated) };
+    }
 
-    const { unitCost } = describeKeyCost(keyHrid, { mode: priceSide, basis: 'craft' });
+    const { unitCost, estimated } = describeKeyCost(keyHrid, { mode: priceSide, basis: 'craft' });
     // A null is "nothing could price this yet", not an answer worth keeping.
     // The market snapshot loads asynchronously at start-up, so the first pass
     // over an inventory can legitimately see an empty book; caching that for a
     // minute would leave every `?? 0` downstream deducting a free key long
     // after the prices arrived. The market basis has no cache and self-heals on
     // the next read; the craft basis has to be told to.
-    if (unitCost === null) return null;
-    craftCostCache.set(cacheKey, { at: Date.now(), unitCost });
-    return unitCost;
+    if (unitCost === null) return { unitCost: null, estimated: false };
+    craftCostCache.set(cacheKey, { at: Date.now(), unitCost, estimated });
+    return { unitCost, estimated };
+}
+
+/**
+ * What one key is worth under the user's setting, as a single number.
+ *
+ * For the callers that only ever wanted "what does this key cost me" — the
+ * chest-key deductions in net worth, the inventory badges and the item tooltip,
+ * and the chest risk-of-ruin model. Each used to read the raw setting and index
+ * a price map with it, which resolves nothing: `prices['synced']` is undefined
+ * and the `?? ask` beside it would have answered every non-market mode with the
+ * ask while looking like it had honoured the setting. A caller that shows the
+ * figure also asks {@link getKeyCostInfo} whether it is a guess.
+ *
+ * @param {string} keyHrid - Key item HRID
+ * @returns {number|null} Gold per key, or null when neither route can be priced
+ */
+export function getKeyUnitCost(keyHrid) {
+    return getKeyCostInfo(keyHrid).unitCost;
 }
 
 /** Drop the craft-basis cache, for a surface that has just changed the setting. */
@@ -469,6 +499,7 @@ export default {
     resolveKeyPricing,
     getKeyPricingMode,
     getKeyUnitCost,
+    getKeyCostInfo,
     invalidateKeyCostCache,
     describeKeyCost,
     describeKeyCosts,

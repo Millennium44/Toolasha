@@ -24,7 +24,7 @@ import { manualAchievementCombatBuffs, deriveAchievementCombatBuffs } from '../.
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
-import { getKeyUnitCost } from '../../utils/key-cost.js';
+import { getKeyCostInfo } from '../../utils/key-cost.js';
 import { getLoadout, VIEW_LOADOUT_CONTEXT } from '../../utils/view-loadout.js';
 import {
     resolveLoadoutTalismans,
@@ -2367,7 +2367,10 @@ export function seedSimPriceCache(
     for (const itemHrid of zoneDropItems(gameData, zoneHrid)) {
         hold(`${dropKey}${itemHrid}`, () => dropUnitValue(itemHrid, saleTaxRate));
         for (const keyHrid of [DUNGEON_CHEST_ENTRY_KEYS[itemHrid], DUNGEON_CHEST_CHEST_KEYS[itemHrid]]) {
-            if (keyHrid) hold(`key|${keyHrid}`, () => getKeyUnitCost(keyHrid));
+            if (keyHrid) {
+                hold(`key|${keyHrid}`, () => getKeyCostInfo(keyHrid).unitCost);
+                hold(`keyEstimated|${keyHrid}`, () => getKeyCostInfo(keyHrid).estimated);
+            }
         }
     }
     for (const itemHrid of consumableHrids) {
@@ -2478,13 +2481,22 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         // same as an unpriced consumable or drop, rather than turning the dungeon's cost into NaN, and is
         // named in `unpricedKeys`
         const keyPrice = (keyHrid) => {
-            const unitCost = held(`key|${keyHrid}`, () => getKeyUnitCost(keyHrid));
+            const unitCost = held(`key|${keyHrid}`, () => getKeyCostInfo(keyHrid).unitCost);
             if (unitCost == null) unpricedKeys.push(keyHrid);
             return unitCost ?? 0;
         };
         for (const key of calculateDungeonKeyCosts(dropMap, keyPrice)) {
             keyCostPerHour += key.totalCost / hours;
             if (unpricedKeys.includes(key.itemHrid)) unpricedRates[key.itemHrid] = key.count / hours;
+            // A key costed from materials priced from the game's value map is an estimated running cost, named
+            // beside the estimated drinks so every mark and comparison of them covers it
+            else if (
+                key.count > 0 &&
+                held(`keyEstimated|${key.itemHrid}`, () => getKeyCostInfo(key.itemHrid).estimated)
+            ) {
+                estimatedConsumables.push(key.itemHrid);
+                estimatedRates[key.itemHrid] = key.count / hours;
+            }
         }
         costPerHour += keyCostPerHour;
     }

@@ -2869,6 +2869,30 @@ describe('a held chest with estimated contents shows the real-priced floor', () 
         expect(out.match(/not in the total/g)).toHaveLength(2);
     });
 
+    test('a key costed from estimated materials is marked, and so is the net it feeds', () => {
+        const textOf = (keyEstimated) => {
+            const el = itemTooltip('Chimerical Chest');
+            tooltipPrices.injectExpectedValueDisplay(
+                el,
+                { expectedValue: 1000, isPartial: false, missingCount: 0, estimatedCount: 0, drops: [] },
+                false,
+                300,
+                'Chimerical Chest Key',
+                keyEstimated
+            );
+            return el.querySelector('.market-ev-injected');
+        };
+        const guessed = textOf(true).textContent;
+        expect(guessed).toContain('Key Cost (Chimerical Chest Key): ~300');
+        expect(guessed).toContain('Net Value: ~700');
+        expect(textOf(true).innerHTML).toContain('value map');
+
+        const firm = textOf(false).textContent;
+        expect(firm).toContain('Key Cost (Chimerical Chest Key): 300');
+        expect(firm).toContain('Net Value: 700');
+        expect(firm).not.toContain('~');
+    });
+
     test('a chest whose every content is estimated reads at least 0', async () => {
         evState.estimated = 1;
         evState.firm = null;
