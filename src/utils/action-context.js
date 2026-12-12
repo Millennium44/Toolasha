@@ -13,10 +13,10 @@
  *   3. Fall back to currently-equipped gear / current drinks (a non-default loadout is never picked;
  *      combat skips the All Skills one)
  *
- * One exception: while an action of the asked-for type is RUNNING, the answer is the loadout that
- * action was started with (its `characterLoadoutID`), because the game equipped that loadout when it
- * started. "No Loadout" (0) is the gear, talismans and drinks worn now, and so is an id this build
- * has no loadout for (deleted, loadouts off, not loaded): the game equipped it, so it is what is worn.
+ * One exception: while an action of the asked-for type is RUNNING, the answer is the gear, talismans and
+ * drinks worn now, whatever loadout the action was started with (its `characterLoadoutID`): the game
+ * equipped that loadout on start, then applies worn gear at once (measured), so a mid-run gear change
+ * counts. Other skills keep the pick below, what pressing Start would equip.
  *
  * Equipment and drinks are resolved independently — it's valid to inherit the
  * snapshot's equipment while no snapshot drinks exist, in which case the
@@ -67,22 +67,20 @@ function runningLoadoutIdFor(actionTypeHrid) {
  * - `{kind: 'worn'}`: the running action of this type was started with No Loadout (or a saved loadout that names
  *   no gear), so it runs on what is worn and slotted now. `unloaded` when its id is one this build has no loadout
  *   for (deleted, loadouts off, not loaded): the game put it on at the start, so the worn kit is that loadout.
- * - `{kind: 'loadout', snapshot, id}`: the running action's own saved loadout.
  * - null: no action of this type runs, or it carries no numeric id: the per-skill pick.
  *
  * @param {string} actionTypeHrid
- * @returns {{kind: 'worn', id: number, unloaded?: boolean}|{kind: 'loadout', id: number, snapshot: Object}|null}
+ * @returns {{kind: 'worn', id: number, unloaded?: boolean, startedWith?: Object}|null}
  */
 function runningPick(actionTypeHrid) {
     const id = runningLoadoutIdFor(actionTypeHrid);
     if (id === null) return null;
     if (id <= 0) return { kind: 'worn', id: 0 };
     const snapshot = loadouts().getSnapshotById?.(id) ?? null;
-    // Deleted, loadouts off, or not loaded yet: the game equipped it on start, so what is worn now is that loadout
-    // (as resolveRunningContext reads it), closer than the skill default
+    // The game applies worn gear at once (measured), so a saved loadout the run started under is only a name here
     if (!snapshot) return { kind: 'worn', id, unloaded: true };
     if (!snapshot.equipment?.length) return { kind: 'worn', id };
-    return { kind: 'loadout', id, snapshot };
+    return { kind: 'worn', id, startedWith: snapshot };
 }
 
 /**
@@ -93,7 +91,7 @@ function runningPick(actionTypeHrid) {
  */
 export function resolveActionContext(actionTypeHrid) {
     const pick = runningPick(actionTypeHrid);
-    if (pick) return resolveLoadoutContext(actionTypeHrid, pick.kind === 'worn' ? 0 : pick.id);
+    if (pick) return resolveLoadoutContext(actionTypeHrid, 0);
     return skillDefaultContext(actionTypeHrid);
 }
 
@@ -123,9 +121,8 @@ function skillDefaultContext(actionTypeHrid) {
  * @returns {Array<Object>} `{id, talismanTypeHrid, modifiers, slotIndex}` records; empty for none
  */
 export function resolveActionTalismans(actionTypeHrid) {
-    const pick = runningPick(actionTypeHrid);
-    if (pick?.kind === 'worn') return dataManager.getSlottedTalismans?.() || [];
-    const snapshot = pick ? pick.snapshot : (loadouts().findSnapshotForSkill?.(actionTypeHrid) ?? null);
+    if (runningPick(actionTypeHrid)) return dataManager.getSlottedTalismans?.() || [];
+    const snapshot = loadouts().findSnapshotForSkill?.(actionTypeHrid) ?? null;
     if (snapshot) return resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.() || []);
     return dataManager.getSlottedTalismans?.() || [];
 }
@@ -145,14 +142,14 @@ export function describeActionContextSource(actionTypeHrid) {
             label: "The gear you wear now (this run's loadout is not loaded)",
         };
     }
-    if (pick?.kind === 'worn') {
-        return { key: `running:${actionTypeHrid}:${pick.id}`, label: 'No loadout: the gear you wear now' };
+    if (pick?.startedWith) {
+        return {
+            key: `running:${actionTypeHrid}:${pick.id}:${pick.startedWith.name}`,
+            label: `The gear you wear now (this run started with ${pick.startedWith.name})`,
+        };
     }
     if (pick) {
-        return {
-            key: `running:${actionTypeHrid}:${pick.id}:${pick.snapshot.name}`,
-            label: `${pick.snapshot.name}${pick.snapshot.isDefault ? ' ★' : ''} (the loadout the running action uses)`,
-        };
+        return { key: `running:${actionTypeHrid}:${pick.id}`, label: 'No loadout: the gear you wear now' };
     }
     const snapshot = loadouts().findSnapshotForSkill?.(actionTypeHrid) ?? null;
     if (!snapshot) return { key: `worn:${actionTypeHrid}`, label: 'The gear you wear now (no loadout for this skill)' };
