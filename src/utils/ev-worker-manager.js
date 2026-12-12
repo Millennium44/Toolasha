@@ -14,9 +14,25 @@ const idleReaper = createIdlePoolReaper(
 );
 
 // Worker script as inline string
-const WORKER_SCRIPT = `
+export const WORKER_SCRIPT = `
 // Cache for EV calculation results
 const evCache = new Map();
+
+/**
+ * What the seller keeps of one unit listed at \`price\`: the game floors it per unit. Mirrors floorPriceAfterTax in
+ * profit-constants (a worker cannot import it): integer basis points, so 25 at 4% is 24, never 23.999...
+ */
+function floorUnitAfterTax(price, taxRate) {
+    const keep = 1 - taxRate;
+    if (!(price > 0)) return price * keep;
+    const keepBp = Math.round(keep * 10000);
+    if (Number.isInteger(price) && Math.abs(keepBp - keep * 10000) < 1e-6) {
+        const scaled = price * keepBp;
+        if (Number.isSafeInteger(scaled)) return (scaled - (scaled % 10000)) / 10000;
+    }
+    const exact = price * keep;
+    return Math.floor(exact + exact * 1e-12);
+}
 
 /**
  * Calculate expected value for a single container
@@ -61,7 +77,7 @@ function calculateContainerEV(data) {
         const dropValue = isCoin
             ? avgCount * dropRate * price
             : canBeSold
-              ? avgCount * dropRate * price * (1 - MARKET_TAX)
+              ? avgCount * dropRate * floorUnitAfterTax(price, MARKET_TAX)
               : avgCount * dropRate * price;
 
         totalExpectedValue += dropValue;

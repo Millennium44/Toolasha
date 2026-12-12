@@ -107,10 +107,14 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPrice: (hrid, enhancementLevel, side) => mocks.customPrices[`${hrid}:${enhancementLevel}:${side}`] ?? null,
 }));
 
-vi.mock('../../utils/profit-helpers.js', () => ({
-    calculatePriceAfterTax: (price, taxRate = 0.02) => price * (1 - taxRate),
-    calculateValueAfterTax: (price, taxRate = 0.02) => price * (1 - taxRate),
-}));
+vi.mock('../../utils/profit-helpers.js', async () => {
+    const { floorPriceAfterTax } = await vi.importActual('../../utils/profit-constants.js');
+    return {
+        calculatePriceAfterTax: (price, taxRate = 0.02) => floorPriceAfterTax(price, taxRate),
+        calculateValueAfterTax: (price, taxRate = 0.02) => price * (1 - taxRate),
+        floorPriceAfterTax,
+    };
+});
 
 vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -1826,5 +1830,61 @@ describe('getContainerCounts', () => {
             missingCount: 0,
             estimatedCount: 0,
         });
+    });
+});
+
+describe('a chest sold per copy: the game floors the tax on each unit', () => {
+    const ONLY = '/items/only_gem_chest';
+
+    const mainThread = (price, count = 1) => {
+        mocks.itemDetails[ONLY] = { name: 'Only Gem Chest', isOpenable: true };
+        mocks.initData.openableLootDropMap[ONLY] = [
+            { itemHrid: GEM_HRID, dropRate: 1, minCount: count, maxCount: count },
+        ];
+        mocks.prices[GEM_HRID] = price;
+        expectedValueCalculator.containerCache.clear();
+        return expectedValueCalculator.calculateContainerValue(ONLY, mocks.initData).expectedValue;
+    };
+
+    const worker = async (price, count = 1) => {
+        const { WORKER_SCRIPT } = await vi.importActual('../../utils/ev-worker-manager.js');
+        const posted = [];
+        const scope = { postMessage: (m) => posted.push(m) };
+        new Function('self', `${WORKER_SCRIPT}`)(scope);
+        scope.onmessage({
+            data: {
+                taskId: 1,
+                data: {
+                    action: 'calculateBatch',
+                    params: {
+                        containers: [
+                            {
+                                containerHrid: ONLY,
+                                dropTable: [{ itemHrid: GEM_HRID, dropRate: 1, minCount: count, maxCount: count }],
+                                priceMap: { [GEM_HRID]: { price, canBeSold: true } },
+                                COIN_HRID: '/items/coin',
+                                MARKET_TAX: MARKET_TAX,
+                            },
+                        ],
+                    },
+                },
+            },
+        });
+        return posted[0].result[0].ev;
+    };
+
+    test('a drop that lists at 10 nets 9 per copy, not 9.6', () => {
+        expect(mainThread(10)).toBe(9);
+        expect(mainThread(10, 3)).toBe(27);
+    });
+
+    test('the worker pool agrees with the main thread on the same fixture', async () => {
+        for (const price of [10, 25, 99, 1000, 1_000_000]) {
+            expect(await worker(price, 2)).toBe(mainThread(price, 2));
+        }
+    });
+
+    test('a 1,000,000 price is floored without losing a coin to float error', () => {
+        expect(mainThread(1_000_000)).toBe(960_000);
     });
 });

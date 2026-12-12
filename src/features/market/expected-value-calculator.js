@@ -16,7 +16,7 @@ import {
 } from '../../utils/task-shop-value.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
-import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
+import { calculatePriceAfterTax, calculateValueAfterTax, floorPriceAfterTax } from '../../utils/profit-helpers.js';
 import { calculateEVBatch, terminateEVWorkerPool } from '../../utils/ev-worker-manager.js';
 import { MARKET_TAX, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
@@ -598,8 +598,8 @@ class ExpectedValueCalculator {
             const dropValue =
                 canBeSold && resolved.needsTax && !gross
                     ? hasRate
-                        ? avgCount * dropRate * price * (1 - ctx.saleTaxRate)
-                        : calculateValueAfterTax(avgCount * dropRate * price, this.MARKET_TAX)
+                        ? avgCount * dropRate * floorPriceAfterTax(price, ctx.saleTaxRate)
+                        : avgCount * dropRate * calculatePriceAfterTax(price, this.MARKET_TAX)
                     : avgCount * dropRate * price;
             totalExpectedValue += dropValue;
         }
@@ -1068,7 +1068,7 @@ class ExpectedValueCalculator {
             const dropValue =
                 price !== null
                     ? itemCanBeSold && resolved.needsTax
-                        ? calculateValueAfterTax(avgCount * dropRate * price, this.MARKET_TAX)
+                        ? avgCount * dropRate * calculatePriceAfterTax(price, this.MARKET_TAX)
                         : avgCount * dropRate * price
                     : 0;
 

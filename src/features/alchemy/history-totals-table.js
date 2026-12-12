@@ -17,6 +17,7 @@
  * game, and keeps each viewer the single place that knows what its own numbers
  * mean.
  */
+import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
 
 /**
  * The type scale these three modals share.
@@ -261,4 +262,18 @@ export function renderTotalsSection(
     }
 
     return table;
+}
+
+/**
+ * A recorded output total after the market tax. The game pays count * floor(unit * keep), so when the row gives a
+ * whole-coin unit price (total / count) the floor is taken per unit; a total that is not count times a whole
+ * price (mixed fills, no count) has no unit to floor and is taxed as a whole.
+ * @param {number} total - Recorded value of the output
+ * @param {number} count - How many units it covers
+ * @returns {number} Coins after tax
+ */
+export function taxedHistoryTotal(total, count) {
+    const unit = count > 0 ? total / count : NaN;
+    if (Number.isInteger(unit) && unit > 0) return count * calculatePriceAfterTax(unit);
+    return calculateValueAfterTax(total);
 }

@@ -9,7 +9,13 @@
  * would otherwise have been copy-pasted three times live here.
  */
 
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
+import { floorPriceAfterTax } from '../../utils/profit-constants.js';
+
+vi.mock('../../utils/profit-helpers.js', () => ({
+    calculatePriceAfterTax: (price, rate = 0.04) => floorPriceAfterTax(price, rate),
+    calculateValueAfterTax: (value, rate = 0.04) => value * (1 - rate),
+}));
 import {
     HISTORY_TYPE_SCALE,
     breakEvenBound,
@@ -249,5 +255,20 @@ describe('renderTotalsSection with no rows', () => {
         renderTotalsSection(container, { heading: 'T', columns: [], rows: [], controls, emptyText: 'nothing' });
         expect(container.textContent).toBe('Ttogglenothing');
         expect(container.querySelector('table')).toBeNull();
+    });
+});
+
+describe('taxedHistoryTotal', () => {
+    test('floors the tax per unit when the row is count times a whole price', async () => {
+        const { taxedHistoryTotal } = await import('./history-totals-table.js');
+        // 50 units at 10 each pay 9 each, not 9.6
+        expect(taxedHistoryTotal(500, 50)).toBe(450);
+        expect(taxedHistoryTotal(50_000_000, 50)).toBe(48_000_000);
+    });
+
+    test('a total with no whole unit price is taxed as a whole', async () => {
+        const { taxedHistoryTotal } = await import('./history-totals-table.js');
+        expect(taxedHistoryTotal(505, 50)).toBeCloseTo(505 * 0.96);
+        expect(taxedHistoryTotal(500, 0)).toBeCloseTo(480);
     });
 });

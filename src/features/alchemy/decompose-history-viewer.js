@@ -41,6 +41,7 @@ import {
     poolEquivalentGroups,
     renderTotalsSection,
     totalsRowStyle,
+    taxedHistoryTotal,
 } from './history-totals-table.js';
 import { renderCatalystColumnHeader, renderCatalystCountCell } from './alchemy-catalyst-columns.js';
 import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-expected-successes.js';
@@ -454,7 +455,7 @@ class DecomposeHistoryViewer {
                 revenueUnpriced = true;
                 continue;
             }
-            revenue += calculateValueAfterTax(result.totalValue || 0);
+            revenue += taxedHistoryTotal(result.totalValue || 0, result.count || 0);
         }
 
         const netConsumed = attempts * bulkMultiplier;
