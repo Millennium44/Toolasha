@@ -427,7 +427,7 @@ class TaskAutoReroll {
             this._listSeen = true;
         }
         const change = takeListChanges(this.autoRerollHrids, this._storedBaseline);
-        change.settle(await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold }));
+        await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold, onLanded: change.onLanded });
     }
 
     openConfigPopup() {

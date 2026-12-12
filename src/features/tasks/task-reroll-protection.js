@@ -611,7 +611,7 @@ class TaskRerollProtection {
             this._listSeen = true;
         }
         const change = takeListChanges(this.protectedHrids, this._storedBaseline);
-        change.settle(await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold }));
+        await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold, onLanded: change.onLanded });
     }
 
     /**

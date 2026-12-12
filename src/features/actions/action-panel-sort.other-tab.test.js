@@ -20,6 +20,7 @@ vi.mock('../../core/storage.js', () => ({
             if (world.refuse) return false;
             const next = options.fold ? options.fold(structuredClone(world.disk.get(key)), value) : value;
             world.disk.set(key, structuredClone(next ?? value));
+            options.onLanded?.();
             return true;
         },
     },

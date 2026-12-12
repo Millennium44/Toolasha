@@ -373,7 +373,7 @@ class ActionPanelSort {
      * Save this tab's pin toggles, folded into whatever the stored list holds by the time the write runs, inside
      * the write's own transaction. The list was read once, so writing the whole copy would unpin what another tab
      * (or a sync pull) pinned since, and after a read that failed it would write a list of one over every pin.
-     * A toggle stays owed until a write whose fold ran lands, so a refused write goes out with the next.
+     * A toggle stays owed until a write carrying it commits, so a refused write goes out with the next.
      * @param {string} actionHrid - The action just toggled
      * @returns {Promise<void>}
      * @private
@@ -385,7 +385,7 @@ class ActionPanelSort {
         const whole = Array.from(this.pinnedActions);
         // Nothing readable to fold into: this tab's whole list goes out, never its last toggle alone
         const save = owed.take({ shape: 'array', whole, apply: foldWantedList });
-        save.settle(await storage.setJSON(key, whole, 'settings', true, { fold: save.fold }));
+        await storage.setJSON(key, whole, 'settings', true, { fold: save.fold, onLanded: save.onLanded });
     }
 
     /**

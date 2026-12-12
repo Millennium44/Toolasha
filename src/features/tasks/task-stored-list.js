@@ -32,9 +32,9 @@ const pendingByBaseline = new WeakMap();
  * itself, so the key it owns stays readable there.
  * @param {Set<string>} list - The list as this tab now holds it
  * @param {Set<string>} baseline - The list as this tab last read or saved it; brought up to date in place
- * @returns {{whole: Array<string>, fold: (stored: *) => Array<string>, settle: (landed: *) => void}} The value and
- *   fold to write, and what to call with the write's answer: one that did not land leaves its changes to go out
- *   with the next save
+ * @returns {{whole: Array<string>, fold: (stored: *) => Array<string>, onLanded: () => void}} The value to
+ *   write and the two options to hand `storage.set` with it: changes whose write never commits go out with the
+ *   next save
  */
 export function takeListChanges(list, baseline) {
     const whole = [...list];
@@ -45,5 +45,5 @@ export function takeListChanges(list, baseline) {
     baseline.clear();
     for (const hrid of whole) baseline.add(hrid);
     const save = owed.take({ shape: 'array', whole, apply: foldWantedList });
-    return { whole, fold: save.fold, settle: save.settle };
+    return { whole, fold: save.fold, onLanded: save.onLanded };
 }

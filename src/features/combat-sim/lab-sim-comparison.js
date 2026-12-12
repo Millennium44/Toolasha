@@ -476,7 +476,7 @@ export class LabComparisonStore {
         /**
          * Runs this tab added (`{entry}`) or removed (`{removed: true}`) that no write has landed yet, per runs
          * key. A save folds these into whatever list is stored by the time it writes, so a run another tab (or a
-         * sync pull) recorded since the read survives, and a change stays until a write whose fold ran has landed,
+         * sync pull) recorded since the read survives, and a change stays until a write carrying it commits,
          * so a refused write goes out with the next change.
          */
         this._unsaved = createOwedScopes();
@@ -720,15 +720,16 @@ export class LabComparisonStore {
             },
         });
         try {
-            const landed = await storage.set(runsKey, whole, 'settings', false, { fold: save.fold });
+            const landed = await storage.set(runsKey, whole, 'settings', false, {
+                fold: save.fold,
+                onLanded: save.onLanded,
+            });
             if (landed === false) return;
-            // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
-            save.settle(landed);
             // The baseline names a run in the list, so it is written after it, and only when this tab moved it
             const owedPins = this._unsavedPins.for(runsKey);
             if (!owedPins.has('baseline')) return;
             const pin = owedPins.take();
-            pin.settle(await storage.set(baselineKey, pin.edits.get('baseline'), 'settings'));
+            await storage.set(baselineKey, pin.edits.get('baseline'), 'settings', false, { onLanded: pin.onLanded });
         } catch (error) {
             console.error('[LabSimComparison] Failed to save recorded runs:', error);
         }

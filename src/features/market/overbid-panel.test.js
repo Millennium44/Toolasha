@@ -32,6 +32,7 @@ vi.mock('../../core/storage.js', () => ({
             const fold = args[4]?.fold;
             const stored = args[0] in hoisted.store ? structuredClone(hoisted.store[args[0]]) : undefined;
             hoisted.store[args[0]] = fold ? fold(stored, args[1]) : args[1];
+            args[4]?.onLanded?.();
             return true;
         },
     },

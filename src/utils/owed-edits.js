@@ -4,8 +4,10 @@
  *
  * For a record several tabs write that a tab reads once and then edits: writing the whole copy would undo an edit
  * another tab (or a sync pull) saved since, and one written after a read that failed would replace every stored
- * entry with a small list. An edit is kept here until a write whose fold ran has landed it, so a write the store
- * refused goes out again with the next save.
+ * entry with a small list. An edit is kept here until a transaction that carried it commits, so a write the store
+ * refused goes out again with the next save. The commit is what `onLanded` reports, never the write's promise: the
+ * promise answers "failed" for a write that a later retry lands or that commits after its timeout, and an edit still
+ * owed after it landed would be written again over what another tab chose since.
  *
  * Pure and stateless apart from the ledgers it hands out. The caller makes the `storage.set` / `storage.update`
  * call itself, with its own literal key, so `sync-ownership-coverage.test.js` can read the key from the source.
@@ -14,7 +16,7 @@
  * const owed = createOwedEdits();
  * owed.note(hrid, wanted);
  * const save = owed.take({ shape: 'array', whole: list, apply: (held, edits) => foldWantedList(held, edits) });
- * save.settle(await storage.setJSON(KEY, list, 'settings', false, { fold: save.fold }));
+ * await storage.setJSON(KEY, list, 'settings', false, { fold: save.fold, onLanded: save.onLanded });
  * ```
  */
 
@@ -22,7 +24,7 @@
  * @typedef {Object} OwedSave
  * @property {(stored: *) => *} fold - Hand to `storage.set(..., { fold })`, or call from a `storage.update` mutate
  * @property {Map<string, *>} edits - The owed edits this write carries, id → change, oldest first
- * @property {(landed: *) => boolean} settle - Call with the write's answer; true when the edits were landed
+ * @property {() => void} onLanded - Hand to the same `storage.set` / `storage.update`; its edits stop being owed
  */
 
 /**
@@ -73,7 +75,10 @@ export function foldWantedList(held, edits) {
  * }}
  */
 export function createOwedEdits() {
-    /** id → `{change}`; the wrapper is what a landing write is compared against, so a newer edit to the same id survives */
+    /**
+     * id → `{change, landed}`; the wrapper is what a landing write is compared against, so a newer edit to the same
+     * id survives
+     */
     const owed = new Map();
     return {
         /**
@@ -83,7 +88,7 @@ export function createOwedEdits() {
          */
         note(id, change) {
             owed.delete(id);
-            owed.set(id, { change });
+            owed.set(id, { change, landed: false });
         },
         /** @param {string} id @returns {*} The owed change, undefined when none */
         get(id) {
@@ -118,22 +123,23 @@ export function createOwedEdits() {
         take({ shape, whole, apply } = {}) {
             const landing = new Map(owed);
             const edits = new Map([...landing].map(([id, entry]) => [id, entry.change]));
-            // A plain write (no `apply`) has no fold to wait for: its own answer is the landing
-            let folded = !apply;
             return {
                 edits,
                 fold(stored) {
-                    folded = true;
                     const held = readStoredShape(stored, shape);
                     if (!held) return typeof whole === 'function' ? whole() : whole;
-                    return apply(held, edits);
+                    // An edit that landed since this was taken, by an earlier write, is not applied again: what is
+                    // stored may be another tab's later choice. One a newer edit replaced still is, since the
+                    // newer one's own write may be refused
+                    const still = new Map();
+                    for (const [id, entry] of landing) if (!entry.landed) still.set(id, entry.change);
+                    return apply(held, still);
                 },
-                settle(landed) {
-                    // A flush of an older queued save can answer for this one while it still waits: only a fold that
-                    // ran has landed. `false` is a refused `set`, `null` a failed `update`
-                    if (landed === false || landed === null || !folded) return false;
-                    for (const [id, entry] of landing) if (owed.get(id) === entry) owed.delete(id);
-                    return true;
+                onLanded() {
+                    for (const [id, entry] of landing) {
+                        entry.landed = true;
+                        if (owed.get(id) === entry) owed.delete(id);
+                    }
                 },
             };
         },

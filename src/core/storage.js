@@ -346,6 +346,22 @@ function foldForWrite(fold, key, value, stored) {
 }
 
 /**
+ * Tell a writer its value committed. Called only from a transaction's `oncomplete`, and never allowed to throw
+ * into it: the write has landed whatever the listener does.
+ * @param {Function|null|undefined} onLanded - See `set`
+ * @param {string} key - Storage key, for the log
+ * @returns {void}
+ */
+function tellLanded(onLanded, key) {
+    if (typeof onLanded !== 'function') return;
+    try {
+        onLanded();
+    } catch (error) {
+        console.error(`[Storage] The landed listener for ${key} failed:`, error);
+    }
+}
+
+/**
  * How long one IndexedDB write may take before it is reported as failed.
  *
  * Writes settle from the same events reads do — `success`, `error`, `abort` —
@@ -1717,15 +1733,20 @@ class Storage {
      * @param {*} value - Value to store
      * @param {string} storeName - Object store name (default: 'settings')
      * @param {boolean} immediate - If true, save immediately without debouncing
-     * @param {{fold?: (stored: *, value: *) => *}} [options] - `fold` makes the write a
+     * @param {{fold?: (stored: *, value: *) => *, onLanded?: () => void}} [options] - `fold` makes the write a
      *   read-fold-write in one transaction, run when the write actually lands (after the
      *   debounce): it is handed what is stored then and the value queued, and answers what to
      *   put. For a record several tabs (or a sync pull) write, kept in memory by one of them.
      *   The newest `set` of a key brings its own fold; a debounced value keeps the fold it came with.
+     *   `onLanded` is called when a transaction holding this write commits, and only then. The promise cannot
+     *   say that: it answers false for a write that is retried later or commits after its timeout, and true for
+     *   one a newer write replaced. It travels with the queued value through every retry, and is dropped with it
+     *   when a newer write takes the key, so a newer write must carry whatever the older one still owed.
      * @returns {Promise<boolean>} Success status
      */
     async set(key, value, storeName = 'settings', immediate = false, options = {}) {
         const fold = typeof options?.fold === 'function' ? options.fold : null;
+        const onLanded = typeof options?.onLanded === 'function' ? options.onLanded : null;
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
         // Told now, not at commit: a debounced value sits here for seconds
         // before IndexedDB sees it, and a listener asking "has anything been
@@ -1741,7 +1762,7 @@ class Storage {
         // destroyed the value is no worse off than it was, and on a page being
         // frozen into the bfcache the queue comes back with it and the next
         // flush writes it.
-        if (this._closingForTeardown) return this._debouncedSave(key, value, storeName, fold);
+        if (this._closingForTeardown) return this._debouncedSave(key, value, storeName, fold, onLanded);
 
         if (!this.db && !(await this._awaitConnection())) {
             console.warn(`[Storage] Database not available, cannot save key: ${key}`);
@@ -1752,9 +1773,9 @@ class Storage {
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
 
         if (immediate) {
-            return this._writeNow(key, value, storeName, fold);
+            return this._writeNow(key, value, storeName, fold, onLanded);
         } else {
-            return this._debouncedSave(key, value, storeName, fold);
+            return this._debouncedSave(key, value, storeName, fold, onLanded);
         }
     }
 
@@ -1770,10 +1791,11 @@ class Storage {
      * @param {*} value - Value to store
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - See `set`
+     * @param {Function|null} [onLanded] - See `set`
      * @returns {Promise<boolean>} Success status
      * @private
      */
-    async _writeNow(key, value, storeName, fold = null) {
+    async _writeNow(key, value, storeName, fold = null, onLanded = null) {
         const superseded = this._supersedePending(`${storeName}:${key}`);
         // Against a queued plain write, the fold is into that value — see `_debouncedSave`
         const replacing = fold && superseded && !superseded.fold;
@@ -1781,7 +1803,8 @@ class Storage {
             key,
             replacing ? foldForWrite(fold, key, value, superseded.value) : value,
             storeName,
-            replacing ? null : fold
+            replacing ? null : fold,
+            onLanded
         );
         // The coalesced callers were awaiting a write to this key; this is it.
         for (const resolve of superseded?.resolvers || []) resolve(success);
@@ -1824,7 +1847,7 @@ class Storage {
      * Internal: Save to IndexedDB (immediate)
      * @private
      */
-    async _saveToIndexedDB(key, value, storeName, fold = null) {
+    async _saveToIndexedDB(key, value, storeName, fold = null, onLanded = null) {
         // The debounced flush reaches here without `set`'s guard; a write that
         // lands in a reconnect gap waits it out the same way (a refused
         // debounced write is requeued by the caller, so this only shortens the
@@ -1835,7 +1858,9 @@ class Storage {
         }
         // Timer writes reach this path without set()'s post-reconnect check.
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
-        return this._guardedWrite('set', key, storeName, false, () => this._runSave(key, value, storeName, fold));
+        return this._guardedWrite('set', key, storeName, false, () =>
+            this._runSave(key, value, storeName, fold, onLanded)
+        );
     }
 
     /**
@@ -1844,10 +1869,11 @@ class Storage {
      * @param {*} value - Value to store
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - Read the key in the same transaction and write `fold(stored, value)`
+     * @param {Function|null} [onLanded] - Called at commit, even one that comes after the watchdog gave up
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
-    _runSave(key, value, storeName, fold = null) {
+    _runSave(key, value, storeName, fold = null, onLanded = null) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve, _reject) => {
             let settled = false;
@@ -1903,6 +1929,7 @@ class Storage {
                     this._announceCommit(storeName, [key]);
                     // Written over (or deleted): whatever was damaged on disk is not what the key holds now
                     this._noteReadable(key, storeName);
+                    tellLanded(onLanded, key);
                     settle(true, null);
                 };
                 transaction.onerror = () => {
@@ -1947,10 +1974,12 @@ class Storage {
      * @param {string} key - Storage key
      * @param {(current: *, found: boolean) => *} mutate - Next value from the current one
      * @param {string} storeName - Object store name (default: 'settings')
+     * @param {{onLanded?: () => void}} [options] - `onLanded` as in `set`: called when a value was written and
+     *   committed, even after this answered null for taking too long
      * @returns {Promise<{written: boolean, value: *}|null>} What is stored afterwards, or null when
      *   the read, the write or the commit failed (nothing was written)
      */
-    async update(key, mutate, storeName = 'settings') {
+    async update(key, mutate, storeName = 'settings', options = {}) {
         if (typeof mutate !== 'function') return null;
         if (this._refuseDuringRestore(key, storeName, 'save')) return null;
         if (this._closingForTeardown) return null;
@@ -1963,11 +1992,13 @@ class Storage {
         this._emitWrite(storeName, [key], 'local');
         const superseded = this._supersedePending(`${storeName}:${key}`);
         const result = await this._guardedWrite('update', key, storeName, null, () =>
-            this._runUpdate(key, mutate, storeName, superseded)
+            this._runUpdate(key, mutate, storeName, superseded, options?.onLanded)
         );
         for (const resolve of superseded?.resolvers || []) resolve(Boolean(result));
         // The queued value was the newest word on the key; a failed update must not drop it.
-        if (!result && superseded) this._debouncedSave(key, superseded.value, storeName, superseded.fold || null);
+        if (!result && superseded) {
+            this._debouncedSave(key, superseded.value, storeName, superseded.fold || null, superseded.onLanded || null);
+        }
         return result;
     }
 
@@ -1976,11 +2007,13 @@ class Storage {
      * @param {string} key - Storage key
      * @param {Function} mutate - See `update`
      * @param {string} storeName - Object store name
-     * @param {{value: *}|null} queued - A debounced write `update` took over, if any
+     * @param {{value: *, fold?: Function, onLanded?: Function}|null} queued - A debounced write `update` took over,
+     *   if any; it lands with this transaction, so its `onLanded` is called too
+     * @param {Function|null} [onLanded] - See `update`
      * @returns {Promise<{written: boolean, value: *}|null>} See `update`
      * @private
      */
-    _runUpdate(key, mutate, storeName, queued) {
+    _runUpdate(key, mutate, storeName, queued, onLanded = null) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve) => {
             let settled = false;
@@ -2051,6 +2084,8 @@ class Storage {
                     if (written !== NOT_WRITTEN) {
                         this._noteWriteCommitted(failuresAtStart);
                         this._announceCommit(storeName, [key]);
+                        tellLanded(queued?.onLanded, key);
+                        tellLanded(onLanded, key);
                         settle({ written: true, value: written }, null);
                     } else if (unchanged) settle(unchanged, null);
                     else settle(null, null);
@@ -2439,10 +2474,11 @@ class Storage {
      * @param {*} value - Value to store
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - See `set`; travels with the value, so whichever path lands it folds
+     * @param {Function|null} [onLanded] - See `set`; travels with the value too
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
-    _debouncedSave(key, value, storeName, fold = null) {
+    _debouncedSave(key, value, storeName, fold = null, onLanded = null) {
         const timerKey = `${storeName}:${key}`;
 
         // The restore generation this write was scheduled under. A restore that
@@ -2466,7 +2502,14 @@ class Storage {
 
         const generation = (this._writeGeneration.get(timerKey) || 0) + 1;
         this._writeGeneration.set(timerKey, generation);
-        this.pendingWrites.set(timerKey, { value: queued, storeName, resolvers, generation, fold: queuedFold });
+        this.pendingWrites.set(timerKey, {
+            value: queued,
+            storeName,
+            resolvers,
+            generation,
+            fold: queuedFold,
+            onLanded,
+        });
 
         if (this.saveDebounceTimers.has(timerKey)) {
             clearTimeout(this.saveDebounceTimers.get(timerKey));
@@ -2520,7 +2563,13 @@ class Storage {
                 // Tracked from here until it settles: between the delete above
                 // and the await below this write exists nowhere a `flushAll()`
                 // can see it (see `_inFlightWrites`).
-                const inFlight = this._saveToIndexedDB(key, pending.value, pending.storeName, pending.fold);
+                const inFlight = this._saveToIndexedDB(
+                    key,
+                    pending.value,
+                    pending.storeName,
+                    pending.fold,
+                    pending.onLanded
+                );
                 this._inFlightWrites.add(inFlight);
                 let success;
                 try {
@@ -2573,6 +2622,7 @@ class Storage {
                             resolvers: [],
                             generation: pending.generation,
                             fold: pending.fold,
+                            onLanded: pending.onLanded,
                         });
                     }
 
@@ -3073,11 +3123,18 @@ class Storage {
      * @param {Record<string, *>} entries - Map of key → value to write
      * @param {Array<string>} keys - `Object.keys(entries)`, already computed
      * @param {Record<string, Function>|null} [folds] - Keys read in the same transaction and written folded
-     * @param {{strictFolds?: boolean, writeReport?: Object}} [options] - Sync failure policy and committed values
+     * @param {{strictFolds?: boolean, writeReport?: Object, landed?: Record<string, Function>}} [options] - Sync
+     *   failure policy, committed values, and who to tell when a key commits (`onLanded` of `set`, by key)
      * @returns {Promise<Array<string>>} The keys that were written
      * @private
      */
-    _runPutAll(storeName, entries, keys, folds = null, { strictFolds = false, writeReport = null } = {}) {
+    _runPutAll(
+        storeName,
+        entries,
+        keys,
+        folds = null,
+        { strictFolds = false, writeReport = null, landed = null } = {}
+    ) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve) => {
             try {
@@ -3143,6 +3200,7 @@ class Storage {
                         this._noteWriteCommitted(failuresAtStart);
                         this._announceCommit(storeName, written);
                     }
+                    for (const key of written) tellLanded(landed?.[key], key);
                     resolve(written);
                 };
                 // A quota abort fires `abort` and never `complete` or `error`;
@@ -3248,8 +3306,11 @@ class Storage {
             const entries = {};
             /** Keys whose queued value is folded into the stored copy as it lands */
             let folds = null;
+            /** Who to tell when a key commits */
+            const landed = {};
             for (const item of items) {
                 entries[item.key] = item.pending.value;
+                landed[item.key] = item.pending.onLanded;
                 if (item.pending.fold) {
                     folds = folds || {};
                     folds[item.key] = item.pending.fold;
@@ -3270,7 +3331,7 @@ class Storage {
                     // isolating it is exactly right.
                     const timeoutsBefore = this._writeTimeouts;
                     try {
-                        writtenKeys = new Set(await this._putAllWritten(storeName, entries, { folds }));
+                        writtenKeys = new Set(await this._putAllWritten(storeName, entries, { folds, landed }));
                     } catch (error) {
                         console.error(`[Storage] Flush of store ${storeName} failed:`, error);
                         writtenKeys = new Set();
@@ -3313,7 +3374,10 @@ class Storage {
                                 this._putAllWritten(
                                     storeName,
                                     { [item.key]: item.pending.value },
-                                    item.pending.fold ? { folds: { [item.key]: item.pending.fold } } : {}
+                                    {
+                                        folds: item.pending.fold ? { [item.key]: item.pending.fold } : null,
+                                        landed,
+                                    }
                                 )
                             )
                         );

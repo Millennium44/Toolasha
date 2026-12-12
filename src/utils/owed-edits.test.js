@@ -31,11 +31,10 @@ describe('createOwedEdits', () => {
         owed.note('a', true);
         const first = listSave(owed, ['a']);
         first.fold(['x']);
-        expect(first.settle(false)).toBe(false);
         owed.note('b', true);
         const second = listSave(owed, ['a', 'b']);
         expect(second.fold(['x'])).toEqual(['x', 'a', 'b']);
-        expect(second.settle(true)).toBe(true);
+        second.onLanded();
         expect(owed.size).toBe(0);
     });
 
@@ -47,13 +46,12 @@ describe('createOwedEdits', () => {
         owed.note('a', true);
         const third = listSave(owed, ['a']);
         first.fold([]);
-        first.settle(true);
+        first.onLanded();
         // The boolean is equal to the first edit's, but it is a newer edit and still owed
         expect(owed.has('a')).toBe(true);
         third.fold([]);
-        third.settle(false);
         expect(owed.has('a')).toBe(true);
-        third.settle(true);
+        third.onLanded();
         expect(owed.has('a')).toBe(false);
     });
 
@@ -64,29 +62,31 @@ describe('createOwedEdits', () => {
         owed.note('b', true);
         const second = listSave(owed, ['a', 'b']);
         second.fold([]);
-        second.settle(true);
+        second.onLanded();
         expect(owed.size).toBe(0);
         // The older write answers late; nothing owed is disturbed
         first.fold([]);
-        first.settle(true);
+        first.onLanded();
         expect(owed.size).toBe(0);
     });
 
-    it('keeps an edit owed when the answer came from a flush and the fold never ran', () => {
+    it('keeps an edit owed when its fold ran but the transaction never committed', () => {
         const owed = createOwedEdits();
         owed.note('a', true);
-        const save = listSave(owed, ['a']);
-        expect(save.settle(true)).toBe(false);
+        listSave(owed, ['a']).fold([]);
         expect(owed.has('a')).toBe(true);
     });
 
-    it('treats a null answer (a failed update) as not landed', () => {
+    it('a write folding after an earlier one landed its edit does not apply it again', () => {
         const owed = createOwedEdits();
         owed.note('a', true);
-        const save = listSave(owed, ['a']);
-        save.fold([]);
-        expect(save.settle(null)).toBe(false);
-        expect(owed.has('a')).toBe(true);
+        const first = listSave(owed, ['a']);
+        owed.note('b', true);
+        const second = listSave(owed, ['a', 'b']);
+        first.fold([]);
+        first.onLanded();
+        // Another tab dropped `a` after it landed
+        expect(second.fold(['x'])).toEqual(['x', 'b']);
     });
 
     it('adds then removes before landing: the removal is what goes out', () => {
@@ -164,20 +164,17 @@ describe('createOwedEdits', () => {
 });
 
 describe('a plain write with no fold', () => {
-    it('settles on its own answer, and only for the choice it carried', () => {
+    it('lands only the choice it carried', () => {
         const owed = createOwedEdits();
         owed.note('baseline', 'run-1');
         const first = owed.take();
         expect(first.edits.get('baseline')).toBe('run-1');
         owed.note('baseline', 'run-1');
-        expect(first.settle(true)).toBe(true);
+        first.onLanded();
         // The same value chosen again is a newer choice: still owed
         expect(owed.has('baseline')).toBe(true);
         const second = owed.take();
-        expect(second.settle(false)).toBe(false);
-        expect(second.settle(null)).toBe(false);
-        expect(owed.has('baseline')).toBe(true);
-        expect(second.settle(true)).toBe(true);
+        second.onLanded();
         expect(owed.has('baseline')).toBe(false);
     });
 });
@@ -201,7 +198,7 @@ describe('createOwedScopes', () => {
         scopes.for('b').note('x', true);
         const save = listSave(scopes.for('a'), ['x']);
         save.fold([]);
-        save.settle(true);
+        save.onLanded();
         expect(scopes.for('a').size).toBe(0);
         expect(scopes.for('b').size).toBe(1);
     });

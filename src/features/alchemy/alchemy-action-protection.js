@@ -875,7 +875,7 @@ class AlchemyActionProtection {
                 return next;
             },
         });
-        save.settle(await storage.setJSON(key, obj, 'settings', false, { fold: save.fold }));
+        await storage.setJSON(key, obj, 'settings', false, { fold: save.fold, onLanded: save.onLanded });
     }
 
     disable() {

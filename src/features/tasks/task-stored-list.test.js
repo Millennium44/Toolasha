@@ -7,10 +7,10 @@ const { takeListChanges } = await import('./task-stored-list.js');
 describe('saves that overlap', () => {
     test('an edit whose write fails goes out with the save already queued behind it', () => {
         const baseline = new Set();
-        const first = takeListChanges(new Set(['a']), baseline);
+        takeListChanges(new Set(['a']), baseline);
         const second = takeListChanges(new Set(['a', 'b']), baseline);
 
-        first.settle(false);
+        // The first write never commits
         expect(second.fold([])).toEqual(['a', 'b']);
     });
 
@@ -25,7 +25,7 @@ describe('saves that overlap', () => {
 
     test('a failed edit with nothing behind it goes out with the next save', () => {
         const baseline = new Set(['a', 'b']);
-        takeListChanges(new Set(['b']), baseline).settle(false);
+        takeListChanges(new Set(['b']), baseline).fold(['a', 'b']);
 
         expect(takeListChanges(new Set(['b', 'c']), baseline).fold(['a', 'b'])).toEqual(['b', 'c']);
     });
@@ -34,7 +34,7 @@ describe('saves that overlap', () => {
         const baseline = new Set();
         const landed = takeListChanges(new Set(['a']), baseline);
         landed.fold([]);
-        landed.settle(true);
+        landed.onLanded();
 
         // The other tab unprotected `a` after it landed
         expect(takeListChanges(new Set(['a', 'b']), baseline).fold(['x'])).toEqual(['x', 'b']);
@@ -45,17 +45,15 @@ describe('saves that overlap', () => {
         const on = takeListChanges(new Set(['a']), baseline);
         const off = takeListChanges(new Set(), baseline);
         on.fold([]);
-        on.settle(true);
+        on.onLanded();
         off.fold([]);
-        off.settle(false);
 
         expect(takeListChanges(new Set(['b']), baseline).fold(['a'])).toEqual(['b']);
     });
 
-    test('a flush answering for a write whose fold never ran does not clear its edit', () => {
+    test('a write that never commits leaves its edit to go out with the next', () => {
         const baseline = new Set();
-        // A flush of an older snapshot settles the newer queued save's promise while that save still waits
-        takeListChanges(new Set(['a']), baseline).settle(true);
+        takeListChanges(new Set(['a']), baseline);
 
         expect(takeListChanges(new Set(['a', 'b']), baseline).fold(['x'])).toEqual(['x', 'a', 'b']);
     });

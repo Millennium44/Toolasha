@@ -36,6 +36,7 @@ vi.mock('../../core/storage.js', () => ({
         // A write runs its fold against what is stored, as the real store does, so an owed edit can land
         setJSON: async (key, value, _store, _immediate, options = {}) => {
             state.stored[key] = options.fold ? options.fold(structuredClone(state.stored[key]), value) : value;
+            options.onLanded?.();
             return true;
         },
     },

@@ -16,7 +16,7 @@ vi.mock('../core/storage.js', () => ({
             world.disk.set(key, structuredClone(value));
             return true;
         },
-        update: async (key, mutate) => {
+        update: async (key, mutate, _store, options = {}) => {
             if (world.gate) {
                 const verdict = await new Promise((resolve) => world.gate.push(resolve));
                 if (verdict === 'refuse') return null;
@@ -26,6 +26,7 @@ vi.mock('../core/storage.js', () => ({
             if (next === undefined) return { written: false, value: world.disk.get(key) };
             world.writes.push({ key, value: structuredClone(next) });
             world.disk.set(key, structuredClone(next));
+            options.onLanded?.();
             return { written: true, value: next };
         },
     },

@@ -479,7 +479,7 @@ class OverbidPanel {
         /**
          * Hides and unhides not yet known to have landed, per character: key → `{hidden}`, oldest change first.
          * A save folds these into whatever is stored by the time it writes, so another tab's hides survive, and a
-         * change stays until a write whose fold ran has landed, so a refused write goes out with the next one.
+         * change stays until a write carrying it commits, so a refused write goes out with the next one.
          * @type {Map<string, ReturnType<typeof createOwedEdits>>}
          */
         this.hiddenUnsaved = new Map();
@@ -693,7 +693,10 @@ class OverbidPanel {
             },
         });
         try {
-            save.settle(await storage.set(hiddenStorageKey(owner), whole, HIDDEN_STORE, true, { fold: save.fold }));
+            await storage.set(hiddenStorageKey(owner), whole, HIDDEN_STORE, true, {
+                fold: save.fold,
+                onLanded: save.onLanded,
+            });
         } catch (error) {
             console.error('[OverbidPanel] Saving hidden items failed:', error);
         }

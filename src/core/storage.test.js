@@ -1770,7 +1770,13 @@ describe('Storage restore quiescing', () => {
             await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 1);
 
             expect(await write).toBe(true);
-            expect(storage._saveToIndexedDB).toHaveBeenCalledWith('flipPositions', 'mine', 'marketListings', null);
+            expect(storage._saveToIndexedDB).toHaveBeenCalledWith(
+                'flipPositions',
+                'mine',
+                'marketListings',
+                null,
+                null
+            );
         });
 
         test('a failed write to an unlatched key that crossed a keyed restore is requeued, a latched one dropped', async () => {

@@ -133,6 +133,10 @@ When you buy at the bid, a route with no price now says "no live buy order (bid)
 
 A choice whose save fails is kept and saved with your next one. This fixes lost alchemy protection ticks after turning the feature off and on, lost net worth exclusions after a character switch, and pinned actions, task lists, overbid hides, class overrides, player colors and scroll selections falling back to an older choice.
 
+### An old choice no longer comes back over another tab's
+
+With several tabs open, a class override, player color or similar saved choice that saved late could be written again over a newer one made in another tab. Each choice now counts as saved the moment it really is, so it is written once.
+
 ### Saved choices survive a second tab
 
 With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
