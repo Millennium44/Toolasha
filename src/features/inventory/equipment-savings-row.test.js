@@ -431,6 +431,23 @@ describe('costing a target', () => {
         expect(watchedTargets()[0].worn.bid).toBe(96);
     });
 
+    test('a two-handed target is netted against the one-handed weapon being replaced', () => {
+        game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
+        game.prices['/items/war_bow:0'] = { ask: 100_000_000, bid: 90_000_000 };
+        watchTarget('/items/war_bow');
+        const [target] = watchedTargets();
+        expect(target.worn.itemHrid).toBe('/items/cheese_sword');
+        expect(target.cost).toBe(100_000_000 - 38_400_000);
+    });
+
+    test('a one-handed target is netted against the two-handed weapon being replaced', () => {
+        game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
+        game.prices['/items/war_bow:0'] = { ask: 100_000_000, bid: 90_000_000 };
+        game.equipment = new Map([['/item_locations/two_hand', { itemHrid: '/items/war_bow', enhancementLevel: 0 }]]);
+        watchTarget('/items/holy_sword');
+        expect(watchedTargets()[0].cost).toBe(100_000_000 - 86_400_000);
+    });
+
     test('an empty slot has nothing to trade in', () => {
         watchTarget('/items/rough_boots');
         expect(watchedTargets()[0].cost).toBe(5_000_000);
