@@ -23,8 +23,6 @@ In a party, an ally's hit could be added to your ability's damage and hit count 
 
 Turning either off now stops dragging without a page reload, and an open window goes back to its place.
 
-### A new guild no longer shows your last guild's buildings
-
 ### Monthly XP counts days the game stayed open
 
 A tab left open past midnight saved no daily reading until the next page load, so "This month" on a skill and the recent rate in Ability Books could start days late.
