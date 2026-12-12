@@ -196,6 +196,30 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
         expect(floorOf(s, 2).partial).toBe(true);
     });
 
+    test('reaching the hidden exit keeps the floor whole, shown first or cleared in the same message', () => {
+        const NEAR = ['xxxx', 'cccx', 'cccx', 'ccc.'];
+        // Live (floor 2): the exit is shown, then cleared. One message may also carry both.
+        for (const path of [[['xxxx', 'cccx', 'cccx', 'ccct']], []]) {
+            let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+            let torchCount = 99;
+            for (const rows of [
+                ['xcc.', 'cccc', 'cccc', 'ccc.'],
+                ['xxcc', 'cccc', 'cccc', 'ccc.'],
+                ['xxxc', 'cccc', 'cccc', 'ccc.'],
+                ['xxxx', 'cccc', 'cccc', 'ccc.'],
+                ['xxxx', 'cccx', 'cccc', 'ccc.'],
+                NEAR,
+                ...path,
+                ['xxxx', 'cccx', 'cccx', 'cccx'],
+            ]) {
+                s = step(s, { torchCount: torchCount-- }, rows);
+            }
+            const before = floorOf(s, 1).beacons;
+            s = step(s, { currentFloor: 2 }, ['x...', '....', '....', '....']);
+            expect(floorOf(s, 1)).toMatchObject({ shrouds: 0, partial: false, beacons: before });
+        }
+    });
+
     test('the floor a run ended on is partial in the saved record, earlier whole floors are kept', () => {
         let s = step({ phase: 'unknown', run: null }, {}, FRESH);
         s = step(s, {}, OPEN);

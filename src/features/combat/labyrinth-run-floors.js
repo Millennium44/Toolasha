@@ -19,7 +19,7 @@
  *   given up. The skip rule counts such a floor as needing at least N+1 shrouds.
  * - `partial`: the floor was not watched from its first sighting to the descent, so its figures are floors, not
  *   measurements, and no average may read them. Set when the first sighting of the floor already had cleared rooms
- *   (joined mid-floor, a reload), when one update cleared a room that was never seen revealed or cleared two rooms
+ *   (joined mid-floor, a reload), when one update cleared a room (not the exit) never seen revealed or cleared two rooms
  *   at once (a gap in the messages, a floor skip), when a shroud and a torch moved together, when the grid changed
  *   size, when the exit was not seen cleared before the descent, and always for the floor a run ended on.
  *
@@ -166,8 +166,13 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             const now = codes[y][x];
             if (was === '.' && now !== '.') revealed++;
             if (!isCleared(now) || isCleared(was)) continue;
-            if (was === '.') missed++;
-            else if (was === 'c') {
+            // The exit is hidden until it is reached, and is no room a shroud clears: revealed and cleared in one
+            // message is the floor ending, not a gap
+            const isExit = y === codes.length - 1 && x === codes[y].length - 1;
+            if (was === '.') {
+                if (isExit) other++;
+                else missed++;
+            } else if (was === 'c') {
                 if (now === 'x') candidates++;
                 else entered++;
             } else if (was === 'e') {
