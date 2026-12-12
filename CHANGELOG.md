@@ -8,14 +8,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### My Listings colors and sorting
 
-- Your own better-priced listing of the same item no longer shows as a red undercut, and a listing left outside the tradable range is colored by who is really ahead.
+- Your own better-priced listing of the same item no longer shows as a red undercut. Once you have opened its order book, a listing left outside the tradable range is colored by who is really ahead.
 - Sorting by an added column keeps its arrow and order when prices update.
 - A listing you collected on another device no longer makes the added columns disappear after a reconnect.
 - Turning listing prices off gives the game's own headers back.
 
 ### Market prices no longer step back
 
-A refresh that returns an older price file than the one on screen is ignored, so newer prices and the price age stay.
+A refresh that returns an older price file than the one on screen is ignored and not saved, so newer prices and the price age stay. The refresh button says so instead of reporting an update.
 
 ### Sell queue gives stock back
 
@@ -23,11 +23,11 @@ If the marketplace never opens, items queued while it was loading are released, 
 
 ### Item Finder stops crediting market sales to an Iron Cow
 
-Coin-shop routes on an Iron Cow now count only coins: other outputs get no market credit, and market-priced catalysts, teas and chest keys are left out. If you value items at vendor or best, that value is used instead.
+Coin-shop routes on an Iron Cow now count only coins: other outputs get no market credit, and market-priced catalysts, teas and chest keys are left out. Custom prices you set still count, and so does the vendor or best valuation if you chose one.
 
 ### Star Fruit loop rates no longer move with tea prices
 
-Decompose and coinify now always use the teas you have equipped. Before, an expensive or unpriced tea could drop its speed from the loop while its success bonus still counted.
+Decompose and coinify now always use your alchemy teas. Before, an expensive or unpriced tea could drop its speed from the loop while its success bonus still counted.
 
 ### Party Luck follows the zone you are fighting
 
