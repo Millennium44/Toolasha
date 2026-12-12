@@ -19,10 +19,18 @@ const store = vi.hoisted(() => ({
     characterId: 'character',
     writes: [],
     getJSON: async () => null,
+    /** What `tryGet` answers: null is a read the database could not make, `undefined` follows `getJSON` */
+    tryGetResult: undefined,
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: (...args) => store.getJSON(...args),
+        tryGet: async (key) => {
+            if (store.tryGetResult !== undefined) return store.tryGetResult;
+            const value = await store.getJSON(key, 'settings', null);
+            return value === null ? { found: false, value: null } : { found: true, value };
+        },
+        parseJSON: (raw) => raw,
         setJSON: async (key, value) => {
             store.writes.push({ key, value });
         },
@@ -136,6 +144,56 @@ describe('a character switch inside the protected-category read', () => {
 
         await alchemyActionProtection.initialize();
 
+        expect(store.writes).toEqual([]);
+    });
+});
+
+describe('a protected-category list the database could not read', () => {
+    const SAVED = { coinify: [], decompose: ['/item_categories/equipment'], transmute: [], unrefine: [] };
+
+    let instance;
+
+    beforeEach(async () => {
+        ({ alchemyActionProtection: instance } = await import('./alchemy-action-protection.js'));
+        store.characterId = 'character';
+        store.writes = [];
+        alchemyActionProtection.disable();
+    });
+
+    afterEach(() => {
+        store.tryGetResult = undefined;
+        store.getJSON = async () => null;
+        alchemyActionProtection.disable();
+    });
+
+    test('is not replaced by the empty default, at load or by a later checkbox', async () => {
+        // The stored list holds Equipment under Decompose, but this read failed: `null` is "could not be read"
+        store.tryGetResult = null;
+
+        await alchemyActionProtection.initialize();
+        expect(store.writes).toEqual([]);
+
+        // A checkbox pressed now would write the whole map, which holds none of what is on disk
+        instance.protectedMap.get('transmute').add('/item_categories/drink');
+        await instance._saveProtection();
+        expect(store.writes).toEqual([]);
+    });
+
+    test('a list that is simply absent is still seeded once', async () => {
+        store.tryGetResult = { found: false, value: null };
+
+        await alchemyActionProtection.initialize();
+
+        expect(store.writes).toHaveLength(1);
+        expect(store.writes[0].value.decompose).toEqual([]);
+    });
+
+    test('a list that reads back is the one in use', async () => {
+        store.tryGetResult = { found: true, value: SAVED };
+
+        await alchemyActionProtection.initialize();
+
+        expect([...instance.protectedMap.get('decompose')]).toEqual(['/item_categories/equipment']);
         expect(store.writes).toEqual([]);
     });
 });

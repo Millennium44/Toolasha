@@ -59,6 +59,7 @@ class AlchemyActionProtection {
         this._pendingConfirmation = null;
         this._updatingGold = false;
         this._inventoryTotals = null; // Coin balance and per-item counts, rebuilt on items_updated
+        this._listUnreadable = false; // The stored list could not be read, so nothing may be written over it
     }
 
     async initialize() {
@@ -75,9 +76,14 @@ class AlchemyActionProtection {
         // that stands between a click and a decomposed item would simply stop
         // firing, with nothing in the popup to say why.
         const owner = currentOwner();
-        const saved = await storage.getJSON(getStorageKey(owner), 'settings', null);
+        // `tryGet`, not `getJSON`: a read the database could not answer comes back from `getJSON` as the same
+        // null a never-saved list does, and the branch below would then write the empty default over the
+        // categories the player had protected. Unreadable is told apart from absent
+        const key = getStorageKey(owner);
+        const read = await storage.tryGet(key, 'settings');
         if (currentOwner() !== owner) return;
 
+        const saved = read?.found ? storage.parseJSON(read.value, key, null) : null;
         if (saved) {
             for (const [type, categories] of Object.entries(saved)) {
                 this.protectedMap.set(type, new Set(categories));
@@ -86,7 +92,17 @@ class AlchemyActionProtection {
             for (const [type, categories] of Object.entries(DEFAULT_PROTECTION)) {
                 this.protectedMap.set(type, new Set(categories));
             }
-            await this._saveProtection(owner);
+            if (read) {
+                await this._saveProtection(owner);
+            } else {
+                // Nothing is written while the stored list cannot be read: neither the seed above nor a
+                // checkbox pressed later may replace categories that are still on disk. The next page load
+                // reads them again
+                this._listUnreadable = true;
+                console.warn(
+                    '[AlchemyActionProtection] Could not read the protected categories; keeping them on disk.'
+                );
+            }
         }
 
         this._setupClickInterceptor();
@@ -784,6 +800,7 @@ class AlchemyActionProtection {
      * @returns {Promise<void>}
      */
     async _saveProtection(owner) {
+        if (this._listUnreadable) return;
         const obj = {};
         for (const [type, set] of this.protectedMap) {
             obj[type] = [...set];
@@ -799,6 +816,7 @@ class AlchemyActionProtection {
         this._teardownPanel();
 
         this.isInitialized = false;
+        this._listUnreadable = false;
         this.protectedMap.clear();
 
         const warning = document.querySelector('.mwi-alchemy-protection-warning');

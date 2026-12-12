@@ -19,6 +19,8 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (_k, _s, fallback) => fallback,
+        tryGet: async () => ({ found: false, value: null }),
+        parseJSON: (raw) => raw,
         setJSON: async () => true,
     },
 }));
