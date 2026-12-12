@@ -139,4 +139,20 @@ describe('hidden items saved while another tab saves too', () => {
 
         expect([...overbidPanel.hidden]).toEqual([MILK, EGG]);
     });
+
+    it('a hide whose write was refused is still hidden after disable() and initialize()', async () => {
+        await overbidPanel.initialize();
+        world.refuse = true;
+        overbidPanel.setHidden(row('/items/egg'), true);
+        await settle();
+
+        overbidPanel.disable();
+        await overbidPanel.initialize();
+
+        expect([...overbidPanel.hidden]).toEqual([EGG]);
+        world.refuse = false;
+        overbidPanel.setHidden(row('/items/cheese'), true);
+        await settle();
+        expect(stored()).toEqual([EGG, CHEESE]);
+    });
 });
