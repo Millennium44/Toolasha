@@ -14,9 +14,6 @@ const game = vi.hoisted(() => ({
     clientData: {},
     prices: {},
     settings: {},
-    captured: [],
-    hydrated: 0,
-    hydrateFails: false,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -36,14 +33,6 @@ vi.mock('../../utils/market-data.js', () => ({
         return { price, source: price > 0 ? 'book' : null, estimated: false };
     },
 }));
-vi.mock('./guild-token-exchange-capture.js', () => ({
-    GUILD_TOKEN_EXCHANGE_EVENT: 'toolasha:guild-token-exchange-changed',
-    capturedTokenExchanges: () => game.captured,
-    hydrateCapturedTokenExchanges: vi.fn(async () => {
-        if (game.hydrateFails) throw new Error('storage closed');
-        game.hydrated += 1;
-    }),
-}));
 
 const {
     DEFAULT_TOKEN_CREDIT_RATE,
@@ -52,7 +41,6 @@ const {
     exchangesFromClientData,
     explainGuildTokenValue,
     formatTokenExchangeReport,
-    hydrateTokenExchangeCaptures,
     goldPerGuildToken,
     readTokenCreditExchange,
     tokenExchangeOptions,
@@ -72,9 +60,6 @@ function creditsFromBronze() {
 beforeEach(() => {
     game.clientData = {};
     game.settings = {};
-    game.captured = [];
-    game.hydrated = 0;
-    game.hydrateFails = false;
     game.prices = { '/items/bronze_bar': { ask: 100, bid: 90 } };
 });
 
@@ -206,50 +191,6 @@ describe('finding the exchange in client data', () => {
         expect(exchanges[0].creditsPerToken).toBe(4);
     });
 
-    test('client data wins over a reading taken off the dialog', () => {
-        game.captured = [{ creditItemHrid: '/items/green_guild_credit', creditsPerToken: 10 }];
-        game.clientData = {
-            itemDetailMap: {
-                '/items/guild_token': {
-                    guildCreditConversions: [{ creditItemHrid: '/items/guild_credit_1', itemCount: 1, creditCount: 4 }],
-                },
-            },
-        };
-
-        expect(readTokenCreditExchange().source).toBe('client');
-    });
-
-    test('a reading taken off the dialog wins over the setting, and is not an assumption', () => {
-        game.settings = { guildTokenCreditRate: 1 };
-        game.captured = [
-            {
-                creditItemHrid: '/items/green_guild_credit',
-                creditsPerToken: 10,
-                tokensPerExchange: 1,
-                creditsPerExchange: 10,
-            },
-        ];
-
-        const { exchanges, source } = readTokenCreditExchange();
-        expect(source).toBe('captured');
-        expect(exchanges).toEqual([
-            {
-                creditItemHrid: '/items/green_guild_credit',
-                creditsPerToken: 10,
-                tokensPerExchange: 1,
-                creditsPerExchange: 10,
-                via: 'captured',
-            },
-        ]);
-    });
-
-    test('a captured reading with no rate in it is ignored rather than believed', () => {
-        game.settings = { guildTokenCreditRate: 3 };
-        game.captured = [{ creditItemHrid: '/items/green_guild_credit', creditsPerToken: 0 }];
-
-        expect(readTokenCreditExchange().source).toBe('setting');
-    });
-
     test('with no client exchange, the setting stands in and says so', () => {
         game.settings = { guildTokenCreditRate: 3 };
 
@@ -265,20 +206,6 @@ describe('finding the exchange in client data', () => {
 
     test('a rate of zero is the off switch, not a rate', () => {
         game.settings = { guildTokenCreditRate: 0 };
-
-        expect(readTokenCreditExchange()).toEqual({ exchanges: [], source: 'unknown' });
-    });
-
-    test('the off switch keeps captured shop rates unpriced', () => {
-        game.settings = { guildTokenCreditRate: 0 };
-        game.captured = [
-            {
-                creditItemHrid: '/items/green_guild_credit',
-                creditsPerToken: 10,
-                tokensPerExchange: 1,
-                creditsPerExchange: 10,
-            },
-        ];
 
         expect(readTokenCreditExchange()).toEqual({ exchanges: [], source: 'unknown' });
     });
@@ -454,18 +381,6 @@ describe('goldPerGuildToken', () => {
         expect(options.find((o) => o.creditItemHrid === '/items/gold_guild_credit').gold).toBeNull();
     });
 
-    test('a reading off the dialog prices the token the same way client data would', () => {
-        game.settings = { guildTokenCreditRate: 1 };
-        game.prices = { '/items/bronze_bar': { ask: 100 } };
-        game.clientData = { itemDetailMap: twoCreditColors() };
-        game.captured = [{ creditItemHrid: '/items/green_guild_credit', creditsPerToken: 10 }];
-
-        const valuation = explainGuildTokenValue('ask');
-        expect(valuation.gold).toBe(1000);
-        expect(valuation).toMatchObject({ source: 'captured', assumed: false });
-        expect(valuation.note).not.toContain('assumed');
-    });
-
     test('a credit nothing converts into leaves the token unpriced rather than free', () => {
         game.clientData = {
             itemDetailMap: {
@@ -597,23 +512,6 @@ describe('the dump command', () => {
         expect(text).toContain('guildTokenCreditRate');
     });
 
-    test('a reading off the dialog is reported as one rather than as client data', () => {
-        game.clientData = { itemDetailMap: twoCreditColors() };
-        game.captured = [
-            {
-                creditItemHrid: '/items/green_guild_credit',
-                creditsPerToken: 10,
-                tokensPerExchange: 1,
-                creditsPerExchange: 10,
-                via: 'arrow',
-            },
-        ];
-
-        const text = formatTokenExchangeReport(collectTokenExchangeDebug('ask'));
-        expect(text).toContain('read off the screen');
-        expect(text).toContain('[captured]');
-    });
-
     test('the summary line names the gold, the color and how many exchanges were compared', () => {
         expect(tokenExchangeSummaryLine()).toBe('Guild token ≈ 1.0Kg via Green Guild Credit — 2 exchanges known');
     });
@@ -691,28 +589,6 @@ describe('the per-color table fallback (defaultRates)', () => {
         expect(valuation.creditItemHrid).toBe('/items/blue_guild_credit');
     });
 
-    test('one captured color shadows only its own color, the table fills the rest', () => {
-        game.clientData = { itemDetailMap: colorItems(LIVE) };
-        game.captured = [
-            {
-                creditItemHrid: '/items/blue_guild_credit',
-                creditsPerToken: 5,
-                tokensPerExchange: 1,
-                creditsPerExchange: 5,
-            },
-        ];
-
-        const { options, source } = tokenExchangeOptions('ask', { defaultRates: true });
-
-        expect(source).toBe('captured');
-        const byHrid = Object.fromEntries(options.map((option) => [option.creditItemHrid, option]));
-        expect(byHrid['/items/blue_guild_credit'].creditsPerToken).toBe(5);
-        expect(byHrid['/items/blue_guild_credit'].via).toBe('captured');
-        expect(byHrid['/items/gold_guild_credit'].via).toBe('default');
-        // Not the one capture alone: purple is still the best
-        expect(explainGuildTokenValue('ask', { defaultRates: true }).creditItemHrid).toBe('/items/purple_guild_credit');
-    });
-
     test('a color with no priced conversion stays unpriced rather than dropping the others', () => {
         game.clientData = { itemDetailMap: colorItems({ ...LIVE, purple: 0 }) };
 
@@ -740,23 +616,5 @@ describe('the per-color table fallback (defaultRates)', () => {
 
         expect(valuation.source).toBe('unknown');
         expect(valuation.gold).toBeNull();
-    });
-});
-
-describe('loading the stored readings', () => {
-    test('asks the capture module to hydrate', async () => {
-        await hydrateTokenExchangeCaptures();
-
-        expect(game.hydrated).toBe(1);
-    });
-
-    test('a storage failure is logged, never thrown into the analysis', async () => {
-        game.hydrateFails = true;
-        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-        await expect(hydrateTokenExchangeCaptures()).resolves.toBeUndefined();
-
-        expect(error).toHaveBeenCalled();
-        error.mockRestore();
     });
 });

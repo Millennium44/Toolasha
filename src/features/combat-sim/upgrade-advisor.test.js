@@ -107,7 +107,6 @@ vi.mock('../guild/guild-token-value.js', () => {
     });
     return {
         explainGuildTokenValue: vi.fn(valuation),
-        hydrateTokenExchangeCaptures: vi.fn(async () => {}),
         describeGuildTokenGold: vi.fn((tokens, _mode, options = {}) => {
             const rate = (options.valuation || valuation()).gold;
             if (!(tokens > 0) || !(rate > 0)) return null;

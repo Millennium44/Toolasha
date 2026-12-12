@@ -5,7 +5,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { isStarterAbility } from '../../utils/ability-cost-calculator.js';
-import { readTokenCreditExchange, hydrateTokenExchangeCaptures } from '../guild/guild-token-value.js';
+import { readTokenCreditExchange } from '../guild/guild-token-value.js';
 
 /** The share of a level's experience that moves the key, where that is more than one book */
 const BOOK_STEP_SHARE = 0.01;
@@ -46,8 +46,7 @@ export function abilityBookKeys() {
 /**
  * The guild inputs a shrine row reads that no build carries: the guild's shrine building levels (the cap and
  * `needsShrineLevel`, read through `getGuildBuildingLevel`) and the token to credit exchange the token cost is
- * valued at (client data, the readings taken off the Guild Shop dialog, the game's per-color table, the rate
- * setting), read the way the advisor reads them (`defaultRates`). The credit prices are in the price stamp.
+ * valued at (client data, the game's per-color table, the rate setting), read the way the advisor reads them (`defaultRates`). The credit prices are in the price stamp.
  * @returns {{buildings: string[], exchange: string[]}}
  */
 export function guildZoneInputs() {
@@ -64,13 +63,4 @@ export function guildZoneInputs() {
         console.error('[ZoneRunKey] Could not read the guild token exchange:', error);
     }
     return { buildings, exchange };
-}
-
-/**
- * Load the stored Guild Shop readings so a key built now matches the one the run builds after the advisor
- * loads them itself; the key reads memory and the advisor awaits the same load first.
- * @returns {Promise<void>}
- */
-export async function loadZoneRunInputs() {
-    await hydrateTokenExchangeCaptures();
 }

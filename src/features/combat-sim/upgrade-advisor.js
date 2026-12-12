@@ -73,11 +73,7 @@ import { copiesForPricing, heldCopies, isSelfEnhancedItem, planSelfEnhance } fro
 import { buildOverridesForSkill } from './skilling-sim-helpers.js';
 import { priceGuildCreditCosts } from '../../utils/guild-credit-pricing.js';
 import { createWorkEstimator } from '../../utils/progress-eta.js';
-import {
-    describeGuildTokenGold,
-    explainGuildTokenValue,
-    hydrateTokenExchangeCaptures,
-} from '../guild/guild-token-value.js';
+import { describeGuildTokenGold, explainGuildTokenValue } from '../guild/guild-token-value.js';
 import { COMBAT_SCROLL_LABELS, COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
 import {
     FALLBACK_MAX_HOUSE_ROOM_LEVEL,
@@ -6006,8 +6002,6 @@ export function estimateUpgradeSims(params) {
  *   re-run a chosen set of picks under the same conditions this analysis ran under
  */
 export async function runUpgradeAnalysis(params, onProgress, options = {}) {
-    // Shrine rows value guild tokens off the stored Guild Shop readings, which only load on request
-    await hydrateTokenExchangeCaptures();
     const {
         playerDTOs,
         playerIndex,
@@ -8481,7 +8475,6 @@ function explainLabCandidateCostAtTax(candidate, gameData, isSelf, route = true)
  * @returns {Promise<Object>} { baseline, results: [{candidate, costType, ...}] }
  */
 export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = {}) {
-    await hydrateTokenExchangeCaptures();
     const {
         playerDTOs,
         playerIndex,
@@ -10834,7 +10827,6 @@ export function labAllFightsTrialBudget(sims, hours, budget = ALL_FIGHTS_SIM_BUD
  *   attemptsDelta, avgWinDelta}], budget }
  */
 export async function runLabyrinthAllFightsAnalysis(params, onProgress, options = {}) {
-    await hydrateTokenExchangeCaptures();
     const {
         fights,
         crates,
@@ -12912,7 +12904,6 @@ export function priceMergedAcquisition(members, gameData, pricing = {}) {
  * @returns {Promise<Object>} { baseline, results }
  */
 export async function runSkillingUpgradeAnalysis(params, onProgress, options = {}) {
-    await hydrateTokenExchangeCaptures();
     const {
         editorDTO,
         roomLevel,

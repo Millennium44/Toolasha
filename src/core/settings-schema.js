@@ -5254,7 +5254,7 @@ export const settingsGroups = {
                 type: 'number',
                 default: 1,
                 min: 0,
-                help: 'A last-resort guess for credits per guild token, used only when the game publishes no exchange rate and no Guild Shop dialog has been read. Figures built on it say "assumed rate", the upgrade advisor marks them, and net worth ignores them. Set to 0 to leave tokens unpriced.',
+                help: 'A last-resort guess for credits per guild token, used only when the game publishes no exchange rate. Figures built on it say "assumed rate", the upgrade advisor marks them, and net worth ignores them. Set to 0 to leave tokens unpriced.',
             },
             guildCreditValue: {
                 id: 'guildCreditValue',

@@ -73,7 +73,7 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
-import { abilityBookKeys, guildZoneInputs, loadZoneRunInputs } from './zone-run-key.js';
+import { abilityBookKeys, guildZoneInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '../../utils/panel-geometry.js';
@@ -14550,15 +14550,6 @@ class CombatSimUI {
     }
 
     /**
-     * Load the stored inputs the Compare zones reuse key reads from memory, then draw the line under it again.
-     * @private
-     */
-    async _loadZoneInputs() {
-        await loadZoneRunInputs();
-        this._refreshZonesNote();
-    }
-
-    /**
      * The line under Compare zones: how many simulations the run will start, zone by zone, and which zones it
      * can take from an earlier run unchanged.
      * @private
@@ -14573,11 +14564,6 @@ class CombatSimUI {
         }
         el.style.display = 'block';
         if (this._isBusy()) return;
-        if (!this._zoneInputsLoaded) {
-            // The keys below read the stored Guild Shop readings from memory: draw this line again once loaded
-            this._zoneInputsLoaded = true;
-            this._loadZoneInputs();
-        }
         const scenarios = this._zoneScenarios();
         const roster = this._allPlayersRoster();
         const modes = this._getUpgradeModes();
@@ -14803,9 +14789,6 @@ class CombatSimUI {
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
-            // The reuse keys read the stored Guild Shop readings from memory; load them first so the key built
-            // here is the one the estimate line builds
-            await loadZoneRunInputs();
         } catch (error) {
             release();
             console.error('[CombatSimUI] Failed to load players for upgrade analysis:', error);

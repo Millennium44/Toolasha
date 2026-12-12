@@ -642,8 +642,7 @@ vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
 }));
 vi.mock('../guild/guild-token-value.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    readTokenCreditExchange: () => ({ exchanges: mocks.tokenExchanges || [], source: 'captured' }),
-    hydrateTokenExchangeCaptures: async () => {},
+    readTokenCreditExchange: () => ({ exchanges: mocks.tokenExchanges || [], source: 'client' }),
 }));
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
     isStarterAbility: (hrid) => /fireball|poke/.test(hrid),

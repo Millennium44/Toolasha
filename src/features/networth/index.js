@@ -30,7 +30,6 @@ import { initExclusions } from './networth-exclusions.js';
 import networthExclusionPopup from './networth-exclusion-popup.js';
 import { terminateItemValueWorkerPool } from '../../utils/networth-worker-manager.js';
 import { VALUATION_SETTINGS } from './networth-markers.js';
-import { GUILD_TOKEN_EXCHANGE_EVENT } from '../guild/guild-token-exchange-capture.js';
 import { registerCommand } from '../../utils/command-registry.js';
 
 /**
@@ -185,8 +184,6 @@ class NetworthFeature {
             }
         };
         for (const key of NETWORTH_RECALC_SETTINGS) config.onSettingChange(key, this.pricingModeHandler);
-        // A newly captured guild token exchange rate re-prices held guild tokens
-        if (typeof window !== 'undefined') window.addEventListener(GUILD_TOKEN_EXCHANGE_EVENT, this.pricingModeHandler);
 
         // Listen for inventory changes
         this.itemsUpdateHandler = () => {
@@ -435,9 +432,6 @@ class NetworthFeature {
 
             if (this.pricingModeHandler) {
                 for (const key of NETWORTH_RECALC_SETTINGS) config.offSettingChange(key, this.pricingModeHandler);
-                if (typeof window !== 'undefined') {
-                    window.removeEventListener(GUILD_TOKEN_EXCHANGE_EVENT, this.pricingModeHandler);
-                }
                 this.pricingModeHandler = null;
             }
 

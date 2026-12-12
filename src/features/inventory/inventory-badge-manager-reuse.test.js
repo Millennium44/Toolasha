@@ -283,10 +283,6 @@ describe('a pass over unchanged inputs', () => {
             'a custom price edit, which moves its own version without a market notification',
             () => (mocks.customVersion += 1),
         ],
-        [
-            'a captured guild token exchange rate',
-            () => window.dispatchEvent(new CustomEvent('toolasha:guild-token-exchange-changed')),
-        ],
     ])('%s prices every tile again', async (_name, move) => {
         await pricedTiles();
         move();

@@ -16,7 +16,6 @@ const game = vi.hoisted(() => ({
     shrineCapturedAt: null,
     shrineHydrated: false,
     prices: {},
-    capturedExchanges: [],
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -80,10 +79,6 @@ vi.mock('../../utils/market-data.js', () => ({
         const price = game.prices[itemHrid]?.[mode] ?? 0;
         return { price, source: price > 0 ? 'book' : null, estimated: false };
     },
-}));
-vi.mock('../guild/guild-token-exchange-capture.js', () => ({
-    GUILD_TOKEN_EXCHANGE_EVENT: 'toolasha:guild-token-exchange-changed',
-    capturedTokenExchanges: () => game.capturedExchanges,
 }));
 
 const chatCommandsModule = await import('./chat-commands.js');
@@ -322,7 +317,6 @@ describe('/shrines', () => {
         game.shrineCapturedAt = null;
         game.shrineHydrated = false;
         game.prices = {};
-        game.capturedExchanges = [];
         cmd = await makeInstance();
     });
 
@@ -468,7 +462,6 @@ describe('Toolasha.debug.tokenExchange', () => {
         game.setting = true;
         game.itemDetailMap = tokenBuysTenGreen();
         game.prices = { '/items/bronze_bar': { ask: 100 } };
-        game.capturedExchanges = [];
         await makeInstance();
     });
 

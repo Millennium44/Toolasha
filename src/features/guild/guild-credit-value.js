@@ -51,14 +51,9 @@ import {
     DEFAULT_TOKEN_RATES,
     defaultTokenRate,
     describeGuildTokenGold,
+    exchangesFromClientData,
     explainGuildTokenValue,
 } from './guild-token-value.js';
-import {
-    capturedTokenExchange,
-    capturedTokenExchanges,
-    captureTokenExchangeFromModal,
-    hydrateCapturedTokenExchanges,
-} from './guild-token-exchange-capture.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 
 const CSS_CLASS = 'mwi-guild-credit-value';
@@ -466,61 +461,26 @@ export function shortCreditName(name) {
 const PATH_TIE_TOLERANCE = 1e-9;
 
 /**
- * The Guild Shop's token→credit rate for one color: what was seen, else what is
+ * The Guild Shop's token→credit rate for one color: what the game publishes, else what is
  * standard.
  *
- * Precedence is observation over constant. A capture is a reading of the shop as
- * it is now; the table is a reading of the shop as it was when the rates were
- * written down, and the game can rebalance. Everything below the capture is
- * still answered, which is why the "rate not seen yet" annotation now only
- * belongs to a color the table does not name either.
+ * The game publishes every rate in the guild token's own `guildCreditConversions`; the table is
+ * a reading of the shop as it was when the rates were written down, and the game can rebalance,
+ * so the published one wins and the table fills any color it does not name.
  *
  * @param {string} creditHrid - Credit hrid
  * @returns {Object|null} The rate, tagged with its `source`, or null
  */
 export function tokenRateFor(creditHrid) {
     try {
-        const seen = capturedTokenExchange(creditHrid);
-        if (seen && Number(seen.creditsPerToken) > 0) return { ...seen, source: 'captured' };
+        const published = exchangesFromClientData(dataManager.getInitClientData?.()).find(
+            (exchange) => exchange.creditItemHrid === creditHrid && Number(exchange.creditsPerToken) > 0
+        );
+        if (published) return { ...published, source: 'client' };
     } catch {
-        // A capture module that cannot answer is not a reason to lose the default
+        // Client data that cannot be read is not a reason to lose the default
     }
     return defaultTokenRate(creditHrid);
-}
-
-/**
- * Every token→credit exchange this script believes in, captures first.
- *
- * The list the gold-per-token bridge is maximised over. One entry per color:
- * a captured reading shadows the standard rate for its own color and nothing
- * else, so the defaults fill every gap the shop has not been opened for.
- *
- * @param {Object} [itemDetailMap] - The game's items, for the credit hrids to default
- * @returns {Array<Object>} Exchanges, in the shape `guild-token-value.js` reads
- */
-export function mergedTokenExchanges(itemDetailMap = {}) {
-    const exchanges = [];
-    const seen = new Set();
-
-    let captures = [];
-    try {
-        captures = capturedTokenExchanges() || [];
-    } catch {
-        captures = [];
-    }
-    for (const entry of captures) {
-        if (!entry?.creditItemHrid || !(Number(entry.creditsPerToken) > 0)) continue;
-        exchanges.push({ ...entry, source: 'captured' });
-        seen.add(entry.creditItemHrid);
-    }
-
-    for (const hrid of Object.keys(itemDetailMap || {})) {
-        if (!hrid.includes('guild_credit') || seen.has(hrid)) continue;
-        const rate = defaultTokenRate(hrid);
-        if (rate) exchanges.push(rate);
-    }
-
-    return exchanges;
 }
 
 /**
@@ -530,8 +490,7 @@ export function mergedTokenExchanges(itemDetailMap = {}) {
  * question — the best gold-per-token across colors, `credits per token × that
  * color's cheapest gold-per-credit`, maximised — and answering it twice is how
  * two parts of one modal end up disagreeing. All this adds is the exchange list
- * to maximise over, which is this file's merged captures-over-defaults table
- * rather than the capture module's captures alone.
+ * to maximise over, which is the game's published rates over this file's defaults.
  *
  * The pricing side is `ask` to match everything else the planner buys with: the
  * alternative to spending a token is buying the materials at their ask price, so
@@ -544,7 +503,8 @@ export function mergedTokenExchanges(itemDetailMap = {}) {
 export function goldPerTokenFor(itemDetailMap, pricingMode = 'ask') {
     try {
         const valuation = explainGuildTokenValue(pricingMode, {
-            capturedExchanges: mergedTokenExchanges(itemDetailMap),
+            clientData: { itemDetailMap },
+            defaultRates: true,
         });
         return Number(valuation?.gold) > 0 ? valuation.gold : null;
     } catch {
@@ -560,7 +520,7 @@ export function goldPerTokenFor(itemDetailMap, pricingMode = 'ask') {
  * blue credit up to a whole token would price it at ten times what the next one
  * costs.
  *
- * @param {Object|null} rate - A rate, captured or standard
+ * @param {Object|null} rate - A rate, published or standard
  * @returns {number|null} Tokens per credit, or null without a usable rate
  */
 export function tokensPerCredit(rate) {
@@ -693,7 +653,7 @@ export function applySpendMode(decision, mode = 'auto') {
  * which is the same rule at a batch size of one.
  *
  * @param {number} credits - Credits wanted
- * @param {Object|null} rate - A captured exchange, or null when none was ever read
+ * @param {Object|null} rate - An exchange, or null when none is known
  * @returns {number|null} Tokens needed, or null when no rate is known
  */
 export function tokensForCredits(credits, rate) {
@@ -1183,20 +1143,13 @@ const NO_RATE_TITLE =
 /**
  * How a rate should be spoken about, which depends on where it came from.
  *
- * A **captured** reading is approximate and says so with a `≈`: it is a number
- * scraped off a dialog, kept with the strategy that read it (`via`) and when it
- * was taken (`capturedAt`), and neither of those is a guarantee that the shop
- * still says the same thing. A reading taken from the item tiles rather than the
- * dialog's own stated arrow, or one with no capture time at all, carries that
- * caveat into the tooltip as well.
+ * A rate the game publishes (`source: 'client'`) and a **standard** rate from
+ * {@link DEFAULT_TOKEN_RATES} are both exact — it is the rate the game charges — so figures
+ * derived from one drop the `≈`. The tooltip still names a standard rate as the standard rate
+ * rather than as something published, because the game can rebalance. Any other rate is an
+ * approximation and says so.
  *
- * A **standard** rate from {@link DEFAULT_TOKEN_RATES} is exact — it is the rate
- * the game charges, checked against the exchange dialog — so figures derived
- * from one drop the `≈`. The tooltip still names it as the standard rate rather
- * than as something observed, because the difference is the whole reason a
- * capture outranks it.
- *
- * @param {Object|null} rate - A rate, captured or standard
+ * @param {Object|null} rate - A rate, published or standard
  * @returns {{rateText: string, title: string, approx: boolean}|null} Captions, or null without a rate
  */
 function describeRate(rate) {
@@ -1208,6 +1161,14 @@ function describeRate(rate) {
             ? `${rate.tokensPerExchange} token${rate.tokensPerExchange === 1 ? '' : 's'} → ${rate.creditsPerExchange}`
             : `${Number(per.toPrecision(3))} credits per token`;
 
+    if (rate.source === 'client') {
+        return {
+            rateText,
+            approx: false,
+            title: `Exchange rate: the guild shop trades ${rateText}. Whole exchanges only, so a part-filled one costs a full one.`,
+        };
+    }
+
     if (rate.source === 'default') {
         return {
             rateText,
@@ -1216,16 +1177,10 @@ function describeRate(rate) {
         };
     }
 
-    const caveats = [];
-    if (rate.via && rate.via !== 'arrow')
-        caveats.push(`read from the exchange's item tiles rather than its stated rate`);
-    if (!(Number(rate.capturedAt) > 0)) caveats.push('capture time unknown');
-    else caveats.push(`read on ${new Date(Number(rate.capturedAt)).toLocaleDateString()}`);
-
     return {
         rateText,
         approx: true,
-        title: `Approximate: the guild shop was seen exchanging ${rateText} (${caveats.join('; ')}). Whole exchanges only, so a part-filled one costs a full one.`,
+        title: `Approximate: the guild shop was seen exchanging ${rateText}. Whole exchanges only, so a part-filled one costs a full one.`,
     };
 }
 
@@ -1511,15 +1466,7 @@ class GuildCreditValue {
         // its inputs when the load finishes (see `_renderShrinePlanner`).
         shrinePlanRecord.load();
 
-        // The stored token exchange, read once so the synchronous valuation can
-        // see it. Nothing waits on it: until it lands, tokens are priced the way
-        // they were before.
-        hydrateCapturedTokenExchanges();
-
         const unregister = domObserver.onClass('GuildCreditValue', 'GuildPanel_exchangeModalContent', (el) => {
-            // Before the table is drawn, because the reading is of the game's
-            // own markup and this script is about to add markup of its own
-            this._captureTokenExchange(el);
             this._render(el);
         });
         this.unregisterObservers.push(unregister);
@@ -1552,50 +1499,6 @@ class GuildCreditValue {
         this.unregisterObservers.push(unregisterPicker);
 
         this.initialized = true;
-    }
-
-    /**
-     * Read the token→credit rate off an open exchange dialog.
-     *
-     * The Guild Shop states this rate and nothing in the client data has been
-     * found that does, so this dialog is where it comes from. Runs regardless of
-     * the `guildCreditValue` setting: that setting governs a table this script
-     * draws, and reading a number off the game's own markup is not drawing
-     * anything. Failures are swallowed inside the capture module — a dialog that
-     * does not parse must never stop the table below it from rendering.
-     *
-     * @param {Element} modalEl - The exchange modal
-     * @returns {void}
-     */
-    _captureTokenExchange(modalEl) {
-        const gameData = dataManager.getInitClientData();
-        const itemDetailMap = gameData?.itemDetailMap;
-        if (!itemDetailMap) return;
-
-        const titleText = modalEl.querySelector('[class*="GuildPanel_header"]')?.textContent?.trim() || '';
-        if (!titleText) return;
-
-        const creditHrid = Object.keys(itemDetailMap).find(
-            (hrid) => hrid.includes('guild_credit') && itemDetailMap[hrid].name === titleText
-        );
-        if (!creditHrid) return;
-
-        const tokenHrid = Object.keys(itemDetailMap).find((hrid) => hrid.includes('guild_token'));
-        const selectorContainer = modalEl.querySelector('[class*="ItemSelector_itemContainer"]');
-        // Identity from the icon sprite (locale independent); the translatable
-        // aria-label only backs up the name comparison for older markup
-        const selectedItemHrid = itemHridFromIcon(selectorContainer, itemDetailMap);
-        const selectedItemName =
-            selectorContainer?.querySelector('svg[aria-label]')?.getAttribute('aria-label') || null;
-
-        captureTokenExchangeFromModal(modalEl, {
-            creditItemHrid: creditHrid,
-            creditName: titleText,
-            selectedItemHrid,
-            selectedItemName,
-            tokenHrid: tokenHrid || null,
-            tokenName: (tokenHrid && itemDetailMap[tokenHrid]?.name) || 'Guild Token',
-        });
     }
 
     _render(modalEl) {
@@ -2849,8 +2752,8 @@ class GuildCreditValue {
                 tok.className = 'mwi-shrine-next-buy-tok';
                 tok.style.cssText = `margin-left:auto; flex:0 0 auto; white-space:nowrap; color:${affordable ? '#e0e0e0' : '#6b7280'};`;
                 tok.textContent = `${entry.effective.toLocaleString()} tok`;
-                // "about" only where a captured reading is doing the converting:
-                // a standard rate is exact, so hedging it would be a caveat about
+                // "about" only where an approximate rate is doing the converting:
+                // a published or standard rate is exact, so hedging it would be a caveat about
                 // nothing. The gold half is named too, so the token figure is not
                 // mistaken for the whole bill.
                 const hedged = entry.conversions.some((c) => describeRate(c.rate)?.approx);

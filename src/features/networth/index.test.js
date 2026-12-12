@@ -469,22 +469,6 @@ describe('the expected-value calculator becoming ready', () => {
 });
 
 describe('pricing settings', () => {
-    test('a newly captured guild token exchange rate re-prices net worth', async () => {
-        const target = new EventTarget();
-        vi.stubGlobal('window', target);
-        try {
-            networthFeature.isActive = true;
-            networthFeature.currentData = { totalNetworth: 10, coins: 0 };
-            networthFeature.setupEventListeners();
-            calculatorMock.calculateNetworth.mockResolvedValueOnce({ totalNetworth: 77, coins: 0 });
-            target.dispatchEvent(new Event('toolasha:guild-token-exchange-changed'));
-            await vi.waitFor(() => expect(networthFeature.currentData.totalNetworth).toBe(77));
-        } finally {
-            networthFeature.isActive = false;
-            vi.unstubAllGlobals();
-        }
-    });
-
     test('settings that affect valuation invoke recalculation and publish the new total', async () => {
         networthFeature.isActive = true;
         networthFeature.currentData = { totalNetworth: 10, coins: 0 };
