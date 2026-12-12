@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
     /** estimated-content counts per chest, and the firm (real-priced) value the calculator returns */
     chestCounts: {},
     cachedOverride: {},
+    ownPrice: {},
     firmValue: 0,
     tokenEstimated: false,
 }));
@@ -119,7 +120,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateSingleContainer: () => null,
         getContainerCounts: (hrid) => state.chestCounts[hrid] || { missingCount: 0, estimatedCount: 0 },
         calculateFirmContainerValue: () => state.firmValue,
-        resolveSellSideValue: () => null,
+        resolveSellSideValue: (hrid) => state.ownPrice?.[hrid] ?? null,
     },
 }));
 
@@ -226,6 +227,7 @@ beforeEach(() => {
     state.missingRewardTable = null;
     state.chestCounts = {};
     state.cachedOverride = {};
+    state.ownPrice = {};
     state.firmValue = 0;
     state.tokenEstimated = false;
 });
@@ -659,6 +661,15 @@ describe('a chest or token priced from a guess is marked, never shown as a whole
         // 5 chests at a flagged 0, plus the refinement chest's own 1K
         expect(cells[6]).toBe('≥ 1.0K');
         expect(den0.children[6].title).toContain('A minimum');
+    });
+
+    test('a chest with nothing priced in it but a market price of its own keeps that price, unflagged', async () => {
+        state.cachedOverride['/items/chimerical_chest'] = 0;
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 4, estimatedCount: 0 };
+        state.ownPrice['/items/chimerical_chest'] = { value: 7_000, needsTax: false };
+        const { cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        // 5 chests at their own 7K plus the refinement chest's 1K
+        expect(cells[6]).toBe('36.0K');
     });
 
     test('a guessed dungeon token is marked and still counted', async () => {
