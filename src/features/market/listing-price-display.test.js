@@ -497,3 +497,66 @@ describe('My Listings scrolls sideways on phones', () => {
         expect(document.getElementById('mwi-market-mobile-layout')).toBeNull();
     });
 });
+
+describe('the Top Order Price cell without an opened book', () => {
+    const RED = '#FF0000';
+    const GREEN = '#00FF00';
+    const own = (id, price, overrides = {}) => ({
+        id,
+        isSell: true,
+        itemHrid: ITEM,
+        enhancementLevel: 3,
+        price,
+        orderQuantity: 5,
+        filledQuantity: 2,
+        ...overrides,
+    });
+    /**
+     * Draw the cell the way addPriceDisplays does, with getPrice and the batch agreeing on one quote.
+     * @param {Object} listing - The row's listing
+     * @param {{ask: number|null, bid: number|null}} quote - The market's figure for the item
+     * @returns {HTMLElement} The value span
+     */
+    const draw = (listing, quote) => {
+        marketMock.getPrice.mockReturnValue(quote);
+        marketMock.getPriceTimestamp.mockReturnValue(2000);
+        return listingPriceDisplay
+            .createTopOrderPriceCell(
+                ITEM,
+                3,
+                listing.isSell,
+                listing.price,
+                new Map([[`${ITEM}:3`, quote]]),
+                new Set(Object.values(listingPriceDisplay.allListings).map((l) => l.id))
+            )
+            .querySelector('span');
+    };
+
+    afterEach(() => {
+        listingPriceDisplay.allListings = {};
+        bandMax.value = Infinity;
+    });
+
+    test('your own cheaper sell is not drawn as a red undercut on your dearer one', () => {
+        const listings = { 1: own(1, 900_000), 2: own(2, 920_000), 3: own(3, 940_000) };
+        listingPriceDisplay.allListings = listings;
+        for (const id of [2, 3]) {
+            const cell = draw(listings[id], { ask: 900_000, bid: null });
+            expect(cell.style.color).not.toBe(RED);
+            expect(cell.textContent).not.toContain('900');
+        }
+        // The cheapest of them still reads the market's figure, in green
+        const cheapest = draw(listings[1], { ask: 900_000, bid: null });
+        expect(cheapest.style.color).toBe(GREEN);
+        expect(cheapest.textContent).toContain('900');
+        // and a real rival is still red on every row
+        for (const id of [1, 2, 3]) expect(draw(listings[id], { ask: 890_000, bid: null }).style.color).toBe(RED);
+    });
+
+    test('nor is your own higher buy order on your lower one', () => {
+        const listings = { 1: own(1, 100, { isSell: false }), 2: own(2, 90, { isSell: false }) };
+        listingPriceDisplay.allListings = listings;
+        expect(draw(listings[2], { ask: null, bid: 100 }).style.color).not.toBe(RED);
+        expect(draw(listings[2], { ask: null, bid: 105 }).style.color).toBe(RED);
+    });
+});

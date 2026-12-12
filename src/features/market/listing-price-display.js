@@ -1097,10 +1097,6 @@ class ListingPriceDisplay {
     }
 
     /**
-     * Get the top competing order price for a listing (shared by cell display and sort)
-     * @returns {number|null} Price or null if unavailable
-     */
-    /**
      * The market snapshot's competing price when it shows you have been beaten and
      * is newer than the opened-book cache — the undercut a stale book hides.
      *
@@ -1168,9 +1164,25 @@ class ListingPriceDisplay {
         );
     }
 
+    /**
+     * Get the top competing order price for a listing (shared by cell display and sort)
+     * @returns {number|null} Price or null if unavailable
+     */
     _getTopOrderPrice(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, ownPrice = null) {
+        return (
+            this._getTopOrder(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, ownPrice)?.price ?? null
+        );
+    }
+
+    /**
+     * The top competing order for a listing, and whether it stands ahead of the listing's own price.
+     * @returns {{price: number, beaten: boolean}|null} Null when no competing price is known
+     */
+    _getTopOrder(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, ownPrice = null) {
+        const aheadOfYou = (price) => typeof ownPrice === 'number' && (isSell ? price < ownPrice : price > ownPrice);
         const cacheEntry = estimatedListingAge.orderBooksCache[itemHrid];
         let bookPrice = null;
+        let bookBeaten = false;
         // The opened book was read and nobody but you is resting on this side
         let bookHasNoCompetitor = false;
         const bookUpdated = cacheEntry?.lastUpdated ?? null;
@@ -1185,24 +1197,33 @@ class ListingPriceDisplay {
                     // tradable range has since moved away from, and no order
                     // could reach it today. The other two sources come through
                     // marketAPI.getPrice, which already clamps.
-                    if (topCompeting) bookPrice = clampToBand(topCompeting.price, itemHrid, enhancementLevel);
-                    else bookHasNoCompetitor = true;
+                    if (topCompeting) {
+                        bookPrice = clampToBand(topCompeting.price, itemHrid, enhancementLevel);
+                        bookBeaten = aheadOfYou(bookPrice);
+                    } else {
+                        bookHasNoCompetitor = true;
+                    }
                 }
             }
         }
 
         // A fresh undercut in the snapshot beats a staler book's reading
         const beat = this._freshMarketBeat(itemHrid, enhancementLevel, isSell, ownPrice, bookUpdated);
-        if (beat) return beat.price;
-        if (bookPrice !== null) return bookPrice;
+        if (beat) return { price: beat.price, beaten: true };
+        if (bookPrice !== null) return { price: bookPrice, beaten: bookBeaten };
         // The snapshot cannot tell your order from a rival's, so with the book saying
         // you are alone on this side it would only echo your own price back — and
         // contradict the age cell beside it, which reads "None" for the same book
         if (bookHasNoCompetitor) return null;
 
         const key = `${itemHrid}:${enhancementLevel}`;
-        const marketPrice = priceCache.get(key);
-        return marketPrice ? (isSell ? marketPrice.ask : marketPrice.bid) : null;
+        const quote = priceCache.get(key);
+        const price = quote ? (isSell ? quote.ask : quote.bid) : null;
+        if (typeof price !== 'number') return null;
+        const beaten = aheadOfYou(price);
+        // A better price that is another listing of yours says nothing about a rival (see _freshMarketBeat)
+        if (beaten && this._isOwnRestingPrice(itemHrid, enhancementLevel, isSell, price)) return null;
+        return { price, beaten };
     }
 
     /**
@@ -1247,31 +1268,18 @@ class ListingPriceDisplay {
      * @returns {HTMLElement} Table cell element
      */
     createTopOrderPriceCell(itemHrid, enhancementLevel, isSell, price, priceCache, ownListingIds = new Set()) {
-        const topOrderPrice = this._getTopOrderPrice(
-            itemHrid,
-            enhancementLevel,
-            isSell,
-            priceCache,
-            ownListingIds,
-            price
-        );
+        const topOrder = this._getTopOrder(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, price);
         const lastUpdated = estimatedListingAge.orderBooksCache[itemHrid]?.lastUpdated ?? null;
 
-        if (topOrderPrice === null || topOrderPrice === -1) {
+        if (!topOrder) {
             return createStyledCell(coinFormatter(null), '#004FFF');
         }
 
-        const color = isSell
-            ? topOrderPrice < price
-                ? '#FF0000'
-                : '#00FF00'
-            : topOrderPrice > price
-              ? '#FF0000'
-              : '#00FF00';
+        const color = topOrder.beaten ? '#FF0000' : '#00FF00';
         const title = lastUpdated ? estimatedListingAge.getStalenessTooltip(lastUpdated) : undefined;
 
         return createStyledCell(
-            formatKMB(topOrderPrice, config.getSettingValue('market_listingPricePrecision', 1)),
+            formatKMB(topOrder.price, config.getSettingValue('market_listingPricePrecision', 1)),
             color,
             { title }
         );
