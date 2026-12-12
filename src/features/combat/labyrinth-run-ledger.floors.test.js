@@ -372,6 +372,42 @@ describe('two tabs recording the same run', () => {
         expect(stored()[1].floors[2].gaveUp).toBe(true);
     });
 
+    describe('the second tab to save an ending', () => {
+        // The same instant at the two precisions the server spells it in
+        const FIRST = '2026-12-01T00:00:00.123456789Z';
+        const SECOND = '2026-12-01T00:00:00.123Z';
+        const run = (key, over) => ({ key, floor: 3, endedAt: 5, spent: { torch: 40 }, ...over });
+        const partial = (shrouds) => ({ ...whole(shrouds), partial: true });
+
+        test('fills in the floors the first joined part-way, and leaves its totals alone', async () => {
+            storageMock
+                .storeFor('labyrinth')
+                .set(KEY, [run(FIRST, { floors: { 2: partial(1), 3: whole(4) } }), ending('0')]);
+            const landed = await labyrinthRunLedger._append(
+                run(SECOND, { endedAt: 9, spent: { torch: 1 }, floors: { 1: whole(0), 2: whole(2), 3: whole(7) } })
+            );
+            expect(landed).toBe(true);
+            expect(stored()).toEqual([run(FIRST, { floors: { 1: whole(0), 2: whole(2), 3: whole(4) } }), ending('0')]);
+        });
+
+        test('adds floors to a record that has none', async () => {
+            storageMock.storeFor('labyrinth').set(KEY, [run(FIRST, {})]);
+            await labyrinthRunLedger._append(run(SECOND, { floors: { 1: whole(2) } }));
+            expect(stored()).toEqual([run(FIRST, { floors: { 1: whole(2) } })]);
+        });
+
+        test('writes nothing when it knows no more', async () => {
+            const before = [run(FIRST, { floors: { 2: whole(2) } })];
+            storageMock.storeFor('labyrinth').set(KEY, before);
+            const write = vi.spyOn(storageMock, 'set');
+            expect(await labyrinthRunLedger._append(run(SECOND, { floors: { 2: partial(9) } }))).toBe(false);
+            expect(await labyrinthRunLedger._append(run(SECOND, {}))).toBe(false);
+            expect(write).not.toHaveBeenCalled();
+            write.mockRestore();
+            expect(stored()).toEqual(before);
+        });
+    });
+
     test('older records without floors pass through the fold untouched', async () => {
         storageMock.storeFor('labyrinth').set(KEY, [ending('1'), ending('0')]);
         await labyrinthRunLedger._append(ending('2'));

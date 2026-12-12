@@ -414,8 +414,14 @@ class LabyrinthRunLedger {
         // was first seen with (nanoseconds, from the door), and a post-reload
         // re-send spells the same instant at milliseconds
         const stamp = labyrinthRunStamp(ended.key);
-        if (ledger.get().some((run) => run?.key === ended.key || (!!stamp && labyrinthRunStamp(run?.key) === stamp))) {
-            return false;
+        const sameRun = (run) => run?.key === ended.key || (!!stamp && labyrinthRunStamp(run?.key) === stamp);
+        const held = ledger.get().find(sameRun);
+        if (held) {
+            // Its totals stand, but this ending may have watched a floor the first one joined part-way. The held
+            // copy wins a tie, so a re-send can only fill in a floor, never change one already measured
+            const floors = mergeFloors(ended.floors, held.floors);
+            if (!floors || JSON.stringify(floors) === JSON.stringify(held.floors)) return false;
+            return ledger.update((runs) => runs.map((run) => (run === held ? { ...run, floors } : run)));
         }
         return ledger.update((runs) => [ended, ...runs].slice(0, MAX_RUNS));
     }
