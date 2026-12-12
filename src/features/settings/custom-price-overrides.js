@@ -5,9 +5,11 @@
  *
  * The map is a curated record: a read that cannot be made leaves the cache as
  * it is rather than blanking it, no write goes out over a store that could not
- * be read first, and once the map has been read back what is in memory is the
- * map — a cleared override stays cleared. Before that, a write folds the
- * stored map under memory so nothing typed in is lost either way.
+ * be read first, and once the map has been read back a save writes what this
+ * tab changed since and follows the stored map for everything else, so a
+ * cleared override stays cleared and an override another tab saved stays.
+ * Before the read, a write folds the stored map under memory so nothing typed
+ * in is lost either way.
  */
 
 import marketAPI from '../../api/marketplace.js';
@@ -22,6 +24,9 @@ const record = createCuratedRecord({
     scoped: false,
     empty: () => ({}),
     merge: mergeMaps(),
+    // The map is account-wide: an alt's tab may save an override between this tab's read and its save. A save
+    // writes what this tab changed and follows the stored map for the rest.
+    threeWay: true,
     immediate: true,
     label: 'CustomPriceOverrides',
 });
