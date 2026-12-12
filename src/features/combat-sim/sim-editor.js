@@ -5244,13 +5244,14 @@ export class SimEditor {
                 dto[key] = val;
                 // A combat level moved, so who in the roster is highest (and every gap debuff) may have too
                 if (COMBAT_LEVEL_KEYS.has(key)) this._recomputeLevelGapDebuffs();
-                this._refreshLevelWarnings(dto);
                 // A typed Intelligence is a known one
                 if (key === 'intelligenceLevel') {
                     delete dto.intelligenceUnknown;
                     // Intelligence opens and shuts ability slots, which the move buttons depend on
                     this._refreshAbilityMoveButtons(dto);
                 }
+                // After the level is marked known, or a slot it locks would still read as open
+                this._refreshLevelWarnings(dto);
             });
         });
 

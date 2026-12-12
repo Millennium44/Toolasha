@@ -1,11 +1,13 @@
 /** @vitest-environment happy-dom */
 import { describe, test, expect, vi } from 'vitest';
 
+const game = vi.hoisted(() => ({ data: { itemDetailMap: {}, abilityDetailMap: {} } }));
+
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         characterData: null,
         getCurrentCharacterId: () => 'me',
-        getInitClientData: () => ({ itemDetailMap: {}, abilityDetailMap: {} }),
+        getInitClientData: () => game.data,
         getItemDetails: () => null,
         getHouseRooms: () => null,
         getPartyMembers: () => ({ members: [], source: 'none', updatedAt: null }),
@@ -81,5 +83,28 @@ describe('the editor shows the lines and updates them when a skill level is type
         const dto = build({ attackLevel: 100 });
         editor._editorEl.querySelector('[data-level-warnings]').innerHTML = editor._levelWarningsHtml(dto, gameData);
         expect(editor._editorEl.querySelectorAll('[data-level-warning]')).toHaveLength(0);
+    });
+
+    test('typing Intelligence into a build that never carried it shows the locked slot at once', () => {
+        game.data = gameData;
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        const dto = build({
+            attackLevel: 100,
+            intelligenceLevel: 1,
+            intelligenceUnknown: true,
+            abilities: [null, null, null, null, { hrid: '/abilities/fireball', level: 5 }],
+        });
+        const el = editor._editorEl;
+        el.innerHTML =
+            `<div data-level-warnings>${editor._levelWarningsHtml(dto, gameData)}</div>` +
+            '<input data-skill="intelligenceLevel" value="1">';
+        expect(el.querySelectorAll('[data-level-warning]')).toHaveLength(0);
+
+        editor._wireEditorEvents(el, dto);
+        const input = el.querySelector('[data-skill]');
+        input.value = '60';
+        input.dispatchEvent(new Event('change'));
+
+        expect(el.querySelector('[data-level-warnings]').textContent).toContain('Fireball in slot 4');
     });
 });
