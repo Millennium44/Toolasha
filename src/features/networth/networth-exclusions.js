@@ -15,13 +15,17 @@
 
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
-import { createOwedEdits } from '../../utils/owed-edits.js';
+import { createOwedScopes } from '../../utils/owed-edits.js';
 
 const STORAGE_KEY_PREFIX = 'networth_exclusions';
 
 // A read keeps the state object it started with. Switching character or clearing
 // the list replaces the owner, so an old read cannot republish or save over it.
 let state = null;
+
+// Adds and removes whose write has not landed, per character's list key. They outlive the state object, which is
+// replaced when another character is read, so a visit elsewhere does not forget them.
+const owedByList = createOwedScopes();
 
 // A rapid A -> B -> A switch can skip B's feature initialization entirely.
 // Retire the old owner on teardown, not only when a getter notices a new ID.
@@ -55,7 +59,7 @@ function storageKey(charId) {
 function currentState() {
     const charId = currentCharId();
     if (!state || state.charId !== charId) {
-        state = { charId, list: null, loading: null, failed: false, unsaved: createOwedEdits() };
+        state = { charId, list: null, loading: null, failed: false, unsaved: owedByList.for(storageKey(charId)) };
     }
     return state;
 }
@@ -128,6 +132,12 @@ async function loadExclusions(owner = currentState()) {
                     return null;
                 }
                 owner.failed = false;
+                // An edit made here whose write has not landed is still this tab's view of the list
+                for (const [id, change] of owner.unsaved.entries()) {
+                    const at = list.findIndex((row) => rowId(row?.type, row?.value) === id);
+                    if (change.added && at === -1) list.push({ type: change.type, value: change.value });
+                    else if (!change.added && at !== -1) list.splice(at, 1);
+                }
                 owner.list = list;
                 return list;
             } finally {
@@ -230,6 +240,18 @@ export async function removeExclusion(type, value) {
  */
 export async function clearExclusions() {
     const owner = currentState();
-    state = { charId: owner.charId, list: [], loading: null, failed: false, unsaved: createOwedEdits() };
-    storage.setJSON(storageKey(owner.charId), state.list, 'settings');
+    const key = storageKey(owner.charId);
+    const rows = [...(owner.list ?? [])];
+    // The clear replaces whatever was owed before it
+    owedByList.drop(key);
+    state = { charId: owner.charId, list: [], loading: null, failed: false, unsaved: owedByList.for(key) };
+    const cleared = state;
+    // Not awaited: the write is debounced. A refused clear is owed as a removal of each row it dropped, so the
+    // rows do not come back on the next read
+    (async () => {
+        const landed = await storage.setJSON(key, cleared.list, 'settings');
+        if (landed !== false) return;
+        for (const row of rows) cleared.unsaved.note(rowId(row.type, row.value), { ...row, added: false });
+        if (cleared.unsaved.size > 0) persist(cleared);
+    })();
 }

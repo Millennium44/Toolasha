@@ -89,4 +89,18 @@ describe('an exclusion saved while another tab saves too', () => {
         await settle();
         expect(world.disk.get(KEY)).toEqual([HOUSES, MILK, FOOD]);
     });
+
+    test('a clear the store refused does not bring the cleared rows back with the next edit', async () => {
+        const { clearExclusions } = await import('./networth-exclusions.js');
+        world.refuse = true;
+        await clearExclusions();
+        await settle();
+        expect(getExclusions()).toEqual([]);
+        expect(world.disk.get(KEY)).toEqual([HOUSES]);
+
+        world.refuse = false;
+        await addExclusion(MILK.type, MILK.value);
+        await settle();
+        expect(world.disk.get(KEY)).toEqual([MILK]);
+    });
 });
