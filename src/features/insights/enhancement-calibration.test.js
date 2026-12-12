@@ -159,6 +159,11 @@ describe('recording a completed session', () => {
         expect(await calibration.recordCompletion(completedSession({ gapAttempts: 0 }))).toBe(true);
     });
 
+    test('declines a run that used a Philosopher’s Mirror, whose attempts cannot fail', async () => {
+        expect(await calibration.recordCompletion(completedSession({ mirrorCount: 2 }))).toBe(false);
+        expect(await calibration.getRecords()).toEqual([]);
+    });
+
     test('measures an extended session on its current leg only', async () => {
         // 40 attempts over the whole session, 25 of them before the extension —
         // the prediction was recomputed at extend time, so the draw is the 15

@@ -13,7 +13,7 @@ The game uses a Philosopher's Mirror from your protect-from level up. Below that
 ### Combined enhancing sessions and calibration
 
 - Combining a session that has no forecast with one that does no longer shows an inflated attempt factor.
-- Runs that missed attempts during a page reload no longer count toward the enhancing calibration, where they made your luck look better than it was.
+- Runs that missed attempts during a page reload, or used a Philosopher's Mirror, no longer count toward the enhancing calibration. They made your luck look better than it was.
 
 ### Clearing a number box no longer saves 0
 
