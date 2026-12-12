@@ -120,14 +120,22 @@ class TabReorder {
         tab.setAttribute('draggable', 'true');
         tab.style.cursor = 'grab';
 
-        tab.addEventListener('dragstart', (e) => {
+        // Kept so disable() can take the mouse drag path off the game's tab again: React reuses these
+        // nodes, so listeners left behind answered drags while the feature was off and doubled up on re-enable
+        const native = [];
+        const listen = (type, handler) => {
+            tab.addEventListener(type, handler);
+            native.push([type, handler]);
+        };
+
+        listen('dragstart', (e) => {
             this._dragLabel = tab.textContent.trim();
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('text/plain', this._dragLabel);
             tab.style.opacity = '0.4';
         });
 
-        tab.addEventListener('dragend', () => {
+        listen('dragend', () => {
             tab.style.opacity = '';
             this._dragLabel = null;
             // Clean all drop indicators
@@ -140,22 +148,29 @@ class TabReorder {
             }
         });
 
-        tab.addEventListener('dragover', (e) => {
+        listen('dragover', (e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
             this._showIndicator(tab, e.clientX);
         });
 
-        tab.addEventListener('dragleave', () => {
+        listen('dragleave', () => {
             tab.style.removeProperty('border-left');
             tab.style.removeProperty('border-right');
         });
 
-        tab.addEventListener('drop', (e) => {
+        listen('drop', (e) => {
             e.preventDefault();
             tab.style.removeProperty('border-left');
             tab.style.removeProperty('border-right');
             this._dropOn(tab, e.dataTransfer.getData('text/plain'), e.clientX);
+        });
+
+        this.touchTeardowns.push({
+            tab,
+            run: () => {
+                for (const [type, handler] of native) tab.removeEventListener(type, handler);
+            },
         });
 
         this._wireTouchDrag(tab);

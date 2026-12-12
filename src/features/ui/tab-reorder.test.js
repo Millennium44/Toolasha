@@ -218,3 +218,30 @@ describe('finger-driven reordering (no native drag events)', () => {
         expect(tabInventory.style.opacity).toBe('');
     });
 });
+
+describe('switching the feature off and on again', () => {
+    test('disable takes the mouse drag path off the tabs', () => {
+        tabReorder.disable();
+
+        const dt = dataTransfer();
+        tabInventory.dispatchEvent(dragEvent('dragstart', dt));
+        expect(tabInventory.style.opacity).toBe('');
+
+        const over = dragEvent('dragover', dt, { clientX: tabToolasha.getBoundingClientRect().left });
+        tabToolasha.dispatchEvent(over);
+        expect(over.defaultPrevented).toBe(false);
+        expect(tabToolasha.style.borderLeft || tabToolasha.style.borderRight).toBeFalsy();
+    });
+
+    test('switching back on wires each tab once: one drop saves one order', async () => {
+        tabReorder.disable();
+        await tabReorder.initialize();
+        onReadyCallback();
+
+        const dt = dataTransfer();
+        tabInventory.dispatchEvent(dragEvent('dragstart', dt));
+        tabToolasha.dispatchEvent(dragEvent('drop', dt, { clientX: tabToolasha.getBoundingClientRect().right }));
+
+        expect(storage.setJSON).toHaveBeenCalledTimes(1);
+    });
+});
