@@ -155,6 +155,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { buildAlchemyTransmuteModel } from '../../utils/risk-of-ruin-adapters/alchemy-adapter.js';
 import { buildEnhancementModel } from '../../utils/risk-of-ruin-adapters/enhancement-adapter.js';
+import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { reopenIfLeftOpen, clampPanelToViewport, saveGeometry, restoreGeometry } from '../../utils/panel-geometry.js';
 import riskOfRuinUI from './risk-of-ruin-ui.js';
 import { suggestProtectionSubstituteProxyPrice } from '../../utils/protection-substitute-lookup.js';
@@ -527,6 +528,39 @@ describe('RiskOfRuinUI enhancement with incomplete input prices', () => {
 
         expect(root.querySelector('#mwi-ror-status').textContent).toContain('price');
         expect(riskOfRuinUI.getDepthCapContext()).toBeNull();
+    });
+
+    test('hands the worn Conservation chance to the enhancement model', async () => {
+        const itemDetailMap = {
+            '/items/cheese_sword': {
+                name: 'Cheese Sword',
+                itemLevel: 1,
+                enhancementCosts: [{ itemHrid: '/items/coin', count: 12 }],
+            },
+        };
+        dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap }));
+        dataManager.getItemDetails.mockImplementation((hrid) => itemDetailMap[hrid] ?? null);
+        vi.mocked(getEnhancingParams).mockReturnValueOnce({
+            enhancingLevel: 100,
+            houseLevel: 0,
+            toolBonus: 0,
+            speedBonus: 0,
+            teas: { blessed: false },
+            guzzlingBonus: 1,
+            blessedTeaBonus: 0.01,
+            conservation: 0.046,
+        });
+        buildEnhancementModel.mockClear();
+        buildEnhancementModel.mockReturnValueOnce({ error: 'incomplete-prices' });
+        riskOfRuinUI.initialize();
+        const root = panel();
+        root.querySelector('#mwi-ror-mode').value = 'enhancement';
+        riskOfRuinUI._renderModeInputs();
+        root.querySelector('#mwi-ror-item').value = '/items/cheese_sword';
+
+        await riskOfRuinUI._compute();
+
+        expect(buildEnhancementModel.mock.calls[0][1].conservation).toBe(0.046);
     });
 
     test('rejects protect-from +1 because the game disables that action setting', async () => {
@@ -1161,5 +1195,53 @@ describe('RiskOfRuinUI resize grip', () => {
         expect(old.querySelector('.toolasha-resize-grip')).toBeNull();
         riskOfRuinUI.initialize();
         expect(grips()).toHaveLength(1);
+    });
+});
+
+describe('RiskOfRuinUI enhancement details with a worn Conservation talisman', () => {
+    const levelRow = (html) => {
+        const holder = document.createElement('div');
+        holder.innerHTML = html;
+        return [...holder.querySelectorAll('tr')].map((tr) =>
+            [...tr.querySelectorAll('td')].map((td) => td.textContent)
+        );
+    };
+
+    test('the success column is the chance of moving up, and the kept share is said once', () => {
+        // Level 2 is protected: 40% success, 60% failure of which a tenth keeps the protection
+        const outcomes = [
+            [
+                { prob: 0.6, nextLevel: 0, net: -10 },
+                { prob: 0.4, nextLevel: 1, net: -10 },
+            ],
+            [
+                { prob: 0.6, nextLevel: 0, net: -10 },
+                { prob: 0.4, nextLevel: 2, net: -10 },
+            ],
+            [
+                { prob: 0.54, nextLevel: 1, net: -510 },
+                { prob: 0.06, nextLevel: 1, net: -10 },
+                { prob: 0.4, nextLevel: 3, net: -10 },
+            ],
+        ];
+        const html = riskOfRuinUI._enhancementDetailsHTML(
+            {
+                perLevelOutcomeDistributions: outcomes,
+                costPerAttempt: 10,
+                protectionCostOnFailure: 500,
+                protectionKeepChance: 0.1,
+                startLevel: 0,
+                targetLevel: 3,
+            },
+            1000,
+            510,
+            3
+        );
+        const rows = levelRow(html).filter((cells) => cells.length === 5);
+        expect(rows[2][1]).toBe('40.00%');
+        expect(rows[2][3]).toBe('+1');
+        expect(rows[2][4]).not.toBe('—');
+        expect(rows[0][4]).toBe('—');
+        expect(html).toContain('the protection is kept');
     });
 });

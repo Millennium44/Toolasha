@@ -871,6 +871,7 @@ class RiskOfRuinUI {
                 blessedTea: enhancingParams.teas.blessed,
                 guzzlingBonus: enhancingParams.guzzlingBonus,
                 blessedTeaBonus: enhancingParams.blessedTeaBonus,
+                conservation: enhancingParams.conservation,
             });
             if (enhancementModel?.error === 'incomplete-prices') {
                 status.textContent =
@@ -897,6 +898,7 @@ class RiskOfRuinUI {
                 perLevelOutcomeDistributions: enhancementModel.perLevelOutcomeDistributions,
                 costPerAttempt: enhancementModel.costPerAttempt,
                 protectionCostOnFailure: enhancementModel.protectionCostOnFailure,
+                protectionKeepChance: enhancementModel.protectionKeepChance,
                 startLevel,
                 targetLevel,
             };
@@ -1334,15 +1336,24 @@ class RiskOfRuinUI {
     }
 
     _enhancementDetailsHTML(
-        { perLevelOutcomeDistributions, costPerAttempt, protectionCostOnFailure, startLevel, targetLevel },
+        {
+            perLevelOutcomeDistributions,
+            costPerAttempt,
+            protectionCostOnFailure,
+            protectionKeepChance = 0,
+            startLevel,
+            targetLevel,
+        },
         startingBalance,
         maxSinglePossibleLoss,
         minActions
     ) {
         const rows = perLevelOutcomeDistributions
             .map((outcomes, level) => {
+                // The first outcome is the failure that spends its protection; Conservation adds a second failure
+                // (protection kept) after it, so the success rate is the chance of moving up, not 1 - failure.prob
                 const [failure] = outcomes;
-                const successRate = 1 - failure.prob;
+                const successRate = outcomes.reduce((sum, o) => sum + (o.nextLevel > level ? o.prob : 0), 0);
                 const isProtected = failure.net !== -costPerAttempt;
                 return `<tr>
                     <td style="padding:2px 6px;">+${level} → +${level + 1}</td>
@@ -1361,6 +1372,11 @@ class RiskOfRuinUI {
             rows2.push(
                 `<div><strong>Protection cost (charged only on a protected failure):</strong> ${fmtGold(protectionCostOnFailure)}</div>`
             );
+            if (protectionKeepChance > 0) {
+                rows2.push(
+                    `<div><strong>Conservation:</strong> the protection is kept ${formatPercentage(protectionKeepChance, 1)} of the time</div>`
+                );
+            }
         }
         rows2.push(
             `<div style="margin-top:6px;"><strong>Max single-action loss:</strong> ${fmtGold(maxSinglePossibleLoss)} ` +
