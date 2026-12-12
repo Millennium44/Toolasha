@@ -60,6 +60,8 @@ import { createPersistedRecord, mergeById } from '../../utils/persisted-record.j
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import { labyrinthRunState } from '../notifications/notification-predicates.js';
+import { foldFloors, closeFloors, mergeFloors } from './labyrinth-run-floors.js';
+import { setLiveFloor, clearLiveFloor, setLedgerRecording } from './labyrinth-live-floor.js';
 
 const STORAGE_KEY = 'labyrinthRunLedger';
 const STORE = 'labyrinth';
@@ -75,7 +77,24 @@ const newestFirst = (a, b) => (Number(b?.endedAt) || 0) - (Number(a?.endedAt) ||
  * endings another tab recorded. Merged by the run's own start stamp (`key`),
  * newest first, capped at MAX_RUNS.
  */
-const mergeLedgers = (base, fresh) => mergeById((run) => run?.key, newestFirst)(base, fresh).slice(0, MAX_RUNS);
+const mergeRuns = mergeById((run) => run?.key, newestFirst);
+
+/**
+ * The same run recorded twice (two tabs, two devices) keeps the copy in hand, but its per-floor figures are folded
+ * from both copies: a copy that never saw a floor, or saw it only in part, must not erase what the other measured.
+ */
+const mergeLedgers = (base, fresh) => {
+    const held = new Map();
+    for (const run of Array.isArray(base) ? base : []) if (run?.key != null) held.set(run.key, run);
+    return mergeRuns(base, fresh)
+        .map((run) => {
+            const other = held.get(run?.key);
+            if (!other || other === run) return run;
+            const floors = mergeFloors(other.floors, run.floors);
+            return floors ? { ...run, floors } : run;
+        })
+        .slice(0, MAX_RUNS);
+};
 
 const ledgerRecord = createPersistedRecord({
     base: STORAGE_KEY,
@@ -163,8 +182,9 @@ export function foldSighting(state, labyrinth, nowMs) {
         // the run spent after the last sighting is unrecorded.
         const inferred =
             state.phase === 'active' && state.run && state.run.key !== key
-                ? { ...state.run, endedAt: nowMs, endedByInference: true }
+                ? withFloors({ ...state.run, endedAt: nowMs, endedByInference: true }, state.grid)
                 : null;
+        const prevGrid = previous ? (state.grid ?? null) : null;
         const count = (field) => {
             const n = Number(labyrinth?.[field]);
             return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : (previous?.left?.[field] ?? null);
@@ -200,11 +220,27 @@ export function foldSighting(state, labyrinth, nowMs) {
             const fall = Number.isFinite(prevLeft) && Number.isFinite(left[kind]) ? prevLeft - left[kind] : 0;
             spent[kind] = (previous?.spent?.[kind] ?? 0) + Math.max(0, fall);
         }
+        // The floors, per floor: see labyrinth-run-floors.js. `grid` is the tracker's own memory of the last
+        // grid, kept beside the run and never saved with it
+        const floorFold = foldFloors(
+            previous?.floors,
+            prevGrid,
+            labyrinth,
+            Object.fromEntries(
+                ['torch', 'shroud', 'beacon'].map((kind) => {
+                    const prevLeft = previous?.left?.[kind];
+                    const fall = Number.isFinite(prevLeft) && Number.isFinite(left[kind]) ? prevLeft - left[kind] : 0;
+                    return [kind, Math.max(0, fall)];
+                })
+            )
+        );
         return {
             state: {
                 phase: 'active',
                 endedKey: state.endedKey ?? null,
+                grid: floorFold.grid,
                 run: {
+                    floors: floorFold.floors,
                     key,
                     startTrusted,
                     floor: Math.max(previous?.floor ?? 0, Math.floor(Number(labyrinth?.currentFloor) || 0)),
@@ -228,8 +264,20 @@ export function foldSighting(state, labyrinth, nowMs) {
     }
     return {
         state: { phase: 'ended', run: null, endedKey: state.run.key },
-        ended: { ...state.run, endedAt: nowMs },
+        ended: withFloors({ ...state.run, endedAt: nowMs }, state.grid),
     };
+}
+
+/**
+ * A run record ready to save: its floors closed (the floor it ended on is partial) and dropped when empty.
+ * @param {Object} run
+ * @param {{floor: number}|null} grid
+ * @returns {Object}
+ */
+function withFloors(run, grid) {
+    const { floors, ...rest } = run;
+    const closed = closeFloors(floors, grid);
+    return closed ? { ...rest, floors: closed } : rest;
 }
 
 class LabyrinthRunLedger {
@@ -260,6 +308,7 @@ class LabyrinthRunLedger {
 
     initialize() {
         if (this.unregister) return;
+        setLedgerRecording(true);
         const onUpdate = (data, context) => {
             if (!isFromActiveSocket(context)) return;
             try {
@@ -283,6 +332,8 @@ class LabyrinthRunLedger {
         this.state = { phase: 'unknown', run: null };
         this.stateOwner = null;
         this.recorded.clear();
+        clearLiveFloor();
+        setLedgerRecording(false);
     }
 
     /**
@@ -314,12 +365,34 @@ class LabyrinthRunLedger {
 
         const { state, ended } = foldSighting(this.state, labyrinth, Date.now());
         this.state = state;
+        this._publishLiveFloor(owner);
         if (ended && !this.recorded.has(ended.key)) {
             this.recorded.add(ended.key);
             this._append(ended).catch((error) =>
                 console.error('[LabyrinthRunLedger] Recording a run ending failed:', error)
             );
         }
+    }
+
+    /**
+     * Tell the readers outside this bundle's storage path what the floor in hand has cost so far (the Next
+     * button's skip-beacons rule needs the shrouds used on this floor, with preserved ones counted).
+     * @param {string|null} owner - The character this state follows
+     */
+    _publishLiveFloor(owner) {
+        const run = this.state.run;
+        const floor = this.state.grid?.floor;
+        const entry = run && floor ? run.floors?.[floor] : null;
+        if (!entry) return clearLiveFloor();
+        setLiveFloor({
+            characterId: owner,
+            runKey: labyrinthRunStamp(run.key) || run.key,
+            floor,
+            // Never below what the supply count says was spent: a shroud no room accounted for still went
+            shrouds: Math.max(Number(entry.shrouds) || 0, Number(entry.spent?.shroud) || 0),
+            beacons: Number(entry.beacons) || 0,
+            partial: entry.partial === true,
+        });
     }
 
     /**
@@ -341,8 +414,14 @@ class LabyrinthRunLedger {
         // was first seen with (nanoseconds, from the door), and a post-reload
         // re-send spells the same instant at milliseconds
         const stamp = labyrinthRunStamp(ended.key);
-        if (ledger.get().some((run) => run?.key === ended.key || (!!stamp && labyrinthRunStamp(run?.key) === stamp))) {
-            return false;
+        const sameRun = (run) => run?.key === ended.key || (!!stamp && labyrinthRunStamp(run?.key) === stamp);
+        const held = ledger.get().find(sameRun);
+        if (held) {
+            // Its totals stand, but this ending may have watched a floor the first one joined part-way. The held
+            // copy wins a tie, so a re-send can only fill in a floor, never change one already measured
+            const floors = mergeFloors(ended.floors, held.floors);
+            if (!floors || JSON.stringify(floors) === JSON.stringify(held.floors)) return false;
+            return ledger.update((runs) => runs.map((run) => (run === held ? { ...run, floors } : run)));
         }
         return ledger.update((runs) => [ended, ...runs].slice(0, MAX_RUNS));
     }

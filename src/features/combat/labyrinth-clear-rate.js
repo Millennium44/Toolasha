@@ -112,6 +112,9 @@ import {
 import { createScaleControl } from './labyrinth-grid-scale.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { labyrinthCratesInForce, labyrinthRunStamp } from '../../utils/labyrinth-session.js';
+import { readScopedChecked } from '../../utils/character-key.js';
+import { getLiveFloor, isLedgerRecording } from './labyrinth-live-floor.js';
+import { judgeSkip, SKIP_BEACONS_MAX_DEFAULT } from './labyrinth-skip-beacons.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -353,6 +356,14 @@ class LabyrinthClearRate {
                 this.syncStepButtons();
                 this.syncStepButtonsSwitch();
             }),
+            // Editable from the Settings page too: the gear panel and the Next hover follow
+            ...['labyrinthSkipBeacons', 'labyrinthSkipBeaconsMax'].map((key) =>
+                config.onSettingChange(key, () => {
+                    this.resetSkipLatch();
+                    this.syncSkipBeaconsControls();
+                    this.refreshStepButtons();
+                })
+            ),
             // The four beacon planner settings are also editable from the Settings
             // page, which does not go through the toolbar's handlers
             ...BEACON_PLANNER_SETTINGS.map((key) =>
@@ -871,6 +882,10 @@ class LabyrinthClearRate {
             this.currentFloor = 0;
             // The floor's beacon record (plan, used count) is this character's
             this._stagedBeaconPlan = null;
+            // And so are the skip-beacons history and the verdict latched for the floor
+            this._skipHistory = null;
+            this._skipHistoryFailed = null;
+            this._skipLatch = null;
             this.combatCache.clear();
             this._combatCacheMeta.clear();
             this._combatCacheLoaded = false;
@@ -3933,6 +3948,47 @@ class LabyrinthClearRate {
         settingsPanel.appendChild(stepButtonsButton);
         this.syncStepButtonsSwitch(stepButtonsButton);
 
+        // Skip beacons: the switch and its shroud limit, beside the step buttons they change
+        const skipRow = document.createElement('div');
+        skipRow.className = `${TILE_CONTROLS_CLASS}-skip-beacons-row`;
+        skipRow.style.cssText = 'display:flex; align-items:center; gap:4px 6px; flex-wrap:wrap;';
+        const skipButton = document.createElement('button');
+        skipButton.type = 'button';
+        skipButton.className = `${TILE_CONTROLS_CLASS}-skip-beacons`;
+        skipButton.style.cssText = autoButton.style.cssText;
+        skipButton.title =
+            'Skip the lighting beacons on a floor that usually needs only a few shrouds. Next walks, lets rooms ' +
+            'reveal as they clear and shrouds only when blocked. It needs three whole floors recorded at that floor ' +
+            'number by the run ledger, and goes back to beacons when the floor passes the limit or shrouds run low';
+        skipButton.addEventListener('click', () => {
+            config.setSetting('labyrinthSkipBeacons', config.getSettingValue('labyrinthSkipBeacons', false) !== true);
+            this.resetSkipLatch();
+            this.syncSkipBeaconsControls();
+            this.refreshStepButtons();
+        });
+        const skipLimit = document.createElement('input');
+        skipLimit.type = 'number';
+        skipLimit.className = `${TILE_CONTROLS_CLASS}-skip-beacons-max`;
+        skipLimit.min = '0';
+        skipLimit.max = '10';
+        skipLimit.step = '1';
+        skipLimit.style.cssText = precisionInput.style.cssText;
+        skipLimit.title = 'Shrouds a floor may use before Next goes back to beacons (0 to 10)';
+        skipLimit.addEventListener('change', () => {
+            const n = Math.min(10, Math.max(0, Math.floor(Number(skipLimit.value))));
+            config.setSettingValue('labyrinthSkipBeaconsMax', Number.isFinite(n) ? n : SKIP_BEACONS_MAX_DEFAULT);
+            this.resetSkipLatch();
+            this.syncSkipBeaconsControls();
+            this.refreshStepButtons();
+        });
+        const skipUnit = document.createElement('span');
+        skipUnit.textContent = 'shrouds or fewer';
+        skipUnit.title = skipLimit.title;
+        skipRow.append(skipButton, skipLimit, skipUnit);
+        settingsPanel.appendChild(skipRow);
+        // The panel is not in the document yet, so the controls are handed over rather than looked up
+        this.syncSkipBeaconsControls(skipButton, skipLimit);
+
         // How the beacon planner ranks placements; any change redraws a plan on the map
         const beaconGroup = document.createElement('div');
         beaconGroup.className = `${TILE_CONTROLS_CLASS}-beacon-settings`;
@@ -4445,6 +4501,8 @@ class LabyrinthClearRate {
 
     /** One Next press: carry out `describeNextStep()` and, on the beacon stage, re-run Path once the beacons are in */
     async pressNextStep() {
+        // A failed history read is tried again on a press, never in a loop
+        this._skipHistoryFailed = null;
         // Held for the re-path a reveal set off: the stored plan is from before the reveal, so nothing is queued
         if (this.stepHoldActive()) {
             this.refreshStepButtons();
@@ -4591,12 +4649,228 @@ class LabyrinthClearRate {
         this._stepHoldTimer = null;
     }
 
+    /** Whether the "skip beacons when a floor usually needs few shrouds" option is on */
+    skipOptionOn() {
+        // Next only exists with the step buttons; without them Path must not change either
+        return (
+            !!config.getSetting('labyrinthPathStepper') &&
+            config.getSettingValue('labyrinthSkipBeacons', false) === true
+        );
+    }
+
+    /** Forget the verdict latched for the floor; the next reading decides again (and relatches if it must) */
+    resetSkipLatch() {
+        this._skipLatch = null;
+    }
+
+    /** The shroud limit N of the skip-beacons option, whole, 0-10 */
+    skipMax() {
+        const n = Math.floor(Number(config.getSettingValue('labyrinthSkipBeaconsMax', SKIP_BEACONS_MAX_DEFAULT)));
+        return Number.isFinite(n) ? Math.min(10, Math.max(0, n)) : SKIP_BEACONS_MAX_DEFAULT;
+    }
+
+    /**
+     * How a "?" room is costed by Path: the toolbar's choice, else the setting. The skip-beacons option may
+     * override a "shroud" choice for one drawing (never the saved setting); see `skipDecision`.
+     * @returns {string}
+     */
+    playerUnknownMode() {
+        const select = document.querySelector(`.${TILE_CONTROLS_CLASS}-path-unknown`);
+        return select?.value || config.getSettingValue('labyrinthPathUnknownMode', 'shroud');
+    }
+
+    /**
+     * Read the run ledger for the skip-beacons history, once per character and run. A result that arrives after
+     * the character or run changed is dropped. Never writes.
+     * @param {*} characterId - Captured before the read
+     * @param {string} run - The run stamp captured before the read
+     */
+    loadSkipHistory(characterId, run) {
+        const pending = this._skipHistoryLoading;
+        if (pending && pending.characterId === characterId && pending.run === run) return;
+        this._skipHistoryLoading = { characterId, run };
+        void readScopedChecked('labyrinthRunLedger', 'labyrinth')
+            .catch(() => ({ ok: false, value: null }))
+            .then((read) => {
+                const runs = read?.ok ? (Array.isArray(read.value) ? read.value : []) : null;
+                if (this._skipHistoryLoading?.characterId === characterId && this._skipHistoryLoading.run === run) {
+                    this._skipHistoryLoading = null;
+                }
+                if ((dataManager.getCurrentCharacterId() ?? null) !== characterId) return;
+                const now = labyrinthRunStamp(findLabyrinthPanel()?.props?.characterLabyrinth?.startedAt);
+                if (now !== run) return;
+                // A read that failed is "could not be read", never an empty history; the next press tries once more
+                this._skipHistory = runs ? { characterId, run, runs } : null;
+                this._skipHistoryFailed = runs ? null : { characterId, run };
+                this.refreshStepButtons();
+            });
+    }
+
+    /**
+     * Whether Next skips the lighting beacons on this floor, and why (see labyrinth-skip-beacons.js for the
+     * rules). A verdict that goes back to beacons is kept for the floor of this run, so Next cannot flip between
+     * presses. Option off: `{ mode: 'off' }` and nothing is read.
+     * @returns {{mode: 'off'|'skip'|'beacons'|'pending', latch?: boolean, code?: string, text?: string}}
+     */
+    skipDecision() {
+        if (!this.skipOptionOn()) return { mode: 'off' };
+        const lab = findLabyrinthPanel()?.props?.characterLabyrinth;
+        const floor = Math.floor(Number(lab?.currentFloor) || 0);
+        const run = labyrinthRunStamp(lab?.startedAt);
+        if (!lab || floor < 1 || !run) return { mode: 'off' };
+        const characterId = dataManager.getCurrentCharacterId() ?? null;
+        const latched = this._skipLatch;
+        if (latched && latched.characterId === characterId && latched.run === run && latched.floor === floor) {
+            return latched.verdict;
+        }
+        const history = this._skipHistory;
+        const known = history && history.characterId === characterId && history.run === run;
+        const failed = this._skipHistoryFailed;
+        const readFailed = !known && !!failed && failed.characterId === characterId && failed.run === run;
+        if (!known && !readFailed) this.loadSkipHistory(characterId, run);
+        const live = getLiveFloor();
+        const mine = live && live.characterId === characterId && live.runKey === run && live.floor === floor;
+        const supplies = this.getSupplyCounts();
+        const verdict = judgeSkip({
+            max: this.skipMax(),
+            floor,
+            runs: known ? history.runs : null,
+            live: mine ? live : null,
+            held: supplies.known && Number.isFinite(supplies.shroud) ? supplies.shroud : null,
+            ledgerOn: !!config.getSetting('labyrinthRunLedger'),
+            recording: isLedgerRecording(),
+            readFailed,
+        });
+        if (verdict.latch) this._skipLatch = { characterId, run, floor, verdict };
+        return verdict;
+    }
+
+    /**
+     * Go back to beacons for the rest of this floor of this run, for a reason only the route knows (the next
+     * room is hidden and nothing can reveal it, the next shroud would pass the limit).
+     * @param {string} code
+     * @param {string} text - The hover line
+     */
+    latchSkipFallback(code, text) {
+        const lab = findLabyrinthPanel()?.props?.characterLabyrinth;
+        this._skipLatch = {
+            characterId: dataManager.getCurrentCharacterId() ?? null,
+            run: labyrinthRunStamp(lab?.startedAt),
+            floor: Math.floor(Number(lab?.currentFloor) || 0),
+            verdict: { mode: 'beacons', latch: true, code, text },
+        };
+    }
+
+    /**
+     * The step while the route in hand was drawn for the other posture: with skip on, hidden rooms are costed as
+     * clearable instead of as shrouds (only when the player's "?" choice is Shroud), and back again after a
+     * fallback. Pressing it draws the route again.
+     * @param {boolean} skipping
+     * @returns {Object|null}
+     */
+    skipPlanStaleStep(skipping) {
+        const plan = this._shroudStepPlan;
+        if (!plan || this.playerUnknownMode() !== 'shroud' || !!plan.drawnForSkip === skipping) return null;
+        // No map or another floor: the stepper's own "draw it again" answers
+        const lab = findLabyrinthPanel()?.props?.characterLabyrinth;
+        if (!lab?.roomData?.length || plan.floor !== lab.currentFloor) return null;
+        return {
+            kind: null,
+            action: 'none',
+            code: 'stale',
+            label: 'Next ▸ path',
+            reason: skipping
+                ? 'The route is drawn again first, counting rooms you have not seen as clearable.'
+                : 'The route is drawn again first, with your unrevealed-room setting.',
+        };
+    }
+
+    /**
+     * Skip mode's checks on the route's next room, before it is queued or shrouded.
+     * @param {Object} r - The stepper's route step
+     * @param {function(Object): string} at - "x,y" of a step
+     * @returns {Object|null} A step to show instead, or null to carry on as normal
+     */
+    skipRouteStep(r, at) {
+        const lab = findLabyrinthPanel()?.props?.characterLabyrinth;
+        const plan = this._shroudStepPlan;
+        // A run that has ended keeps its panel with an empty grid: nothing to judge, nothing to latch
+        if (!lab?.roomData?.length || !plan || !Number.isInteger(r.idx)) return null;
+        const hidden = !isRoomRevealed(lab.roomData[r.y]?.[r.x]);
+        const named = at(r);
+        if (r.code === 'shroud-first') {
+            if (hidden) {
+                this.latchSkipFallback(
+                    'hidden',
+                    `Back to beacons: room ${named} needs a shroud but is not revealed, so a beacon has to reveal it.`
+                );
+                return this.describeNextStepBase();
+            }
+            const used = getLiveFloor()?.shrouds ?? 0;
+            if (used >= this.skipMax()) {
+                this.latchSkipFallback(
+                    'count',
+                    `Back to beacons: this floor has used ${used} shroud${used === 1 ? '' : 's'}, your limit, ` +
+                        `and room ${named} needs another.`
+                );
+                return this.describeNextStepBase();
+            }
+            return null;
+        }
+        if (!['path', 'not-pathable', 'cap'].includes(r.code) && r.action !== 'path') return null;
+        if (hidden) {
+            // Nothing queued and nothing running means nothing will clear and reveal it: a beacon is the way
+            const queued = (parseGamePath(lab.pathData) || []).some((q) => !lab.roomData?.[q.y]?.[q.x]?.isCleared);
+            if (queued || isLabyrinthFightActive()) {
+                return {
+                    ...r,
+                    kind: null,
+                    action: 'none',
+                    code: 'wait-reveal',
+                    label: `Next ▸ wait for ${named}`,
+                    reason:
+                        `Room ${named} is not revealed yet. It is revealed once the room before it is cleared. ` +
+                        "Press the game's Start if the run is standing still.",
+                };
+            }
+            this.latchSkipFallback(
+                'stuck',
+                `Back to beacons: room ${named} is not revealed and no cleared room is left to reveal it.`
+            );
+            return this.describeNextStepBase();
+        }
+        if (plan.unknownIdx?.has(r.idx)) {
+            // Revealed since the route was drawn: it was costed as clearable without being seen, so the route is
+            // drawn again before the room is queued (it may be below the clear threshold)
+            return {
+                ...r,
+                kind: null,
+                action: 'none',
+                code: 'stale',
+                label: 'Next ▸ path',
+                reason: `Room ${named} was not revealed when the route was drawn; the route is drawn again now it is.`,
+            };
+        }
+        return null;
+    }
+
+    /**
+     * The Next step, with the skip-beacons verdict in front of its hover when the option is on.
+     * @returns {Object}
+     */
+    describeNextStep() {
+        const step = this.describeNextStepBase();
+        const skip = this.skipDecision();
+        if (skip.mode === 'off' || !skip.text || typeof step?.reason !== 'string') return step;
+        return { ...step, reason: `${skip.text} ${step.reason}` };
+    }
+
     /**
      * The one step the Next button carries out: the underlying step plus the `kind` to press ('route', 'shroud'
      * or 'beacon'; null when nothing can be pressed) and its own `label`. A supply already armed finishes first.
      * @returns {Object}
      */
-    describeNextStep() {
+    describeNextStepBase() {
         if (this.stepHoldActive()) return this.heldNextStep();
         const stepper = this.getStepper();
         const at = (step) => `${step.x + 1},${step.y + 1}`;
@@ -4619,10 +4893,20 @@ class LabyrinthClearRate {
             const armed = stepper.describe(mode);
             if (armed.action === 'room') return { ...armed, kind: mode, label: `Next ▸ pick ${at(armed)}` };
         }
+        // Skip beacons (the option, off by default): walk and let the rooms reveal as they clear
+        const skipping = this.skipDecision().mode === 'skip';
+        if (skipping || this._shroudStepPlan?.drawnForSkip) {
+            const stale = this.skipPlanStaleStep(skipping);
+            if (stale) return stale;
+        }
         // Light the way to the exit before rooms are queued: place the Beacons plan's "now" beacons first
-        const exit = this.exitBeaconStep();
+        const exit = skipping ? null : this.exitBeaconStep();
         if (exit) return exit;
         const r = stepper.describe('route');
+        if (skipping) {
+            const held = this.skipRouteStep(r, at);
+            if (held) return held;
+        }
         if (r.action === 'path') return this.withDescentHint({ ...r, kind: 'route', label: `Next ▸ queue ${at(r)}` });
         if (r.code === 'shroud-first') {
             // Only the route's own next room is shrouded: a later planned shroud is never taken ahead of it, or a
@@ -5857,7 +6141,7 @@ class LabyrinthClearRate {
      *   null when the room has not been judged
      * @returns {{tiles: Array<Object|null>, unjudged: Array<Object>}}
      */
-    buildPathTiles(flat, { threshold, unknownMode, chanceOf, secondsOf = null }) {
+    buildPathTiles(flat, { threshold, unknownMode, chanceOf, secondsOf = null, unjudgedMode = unknownMode }) {
         const tiles = new Array(flat.length).fill(null);
         const unjudged = [];
 
@@ -5899,9 +6183,12 @@ class LabyrinthClearRate {
             const tile = tiles[i];
             if (!tile || tile.cleared || tile.isEntrance || tile.isExit) continue;
             if (!tile.isUnknown && !tile.unjudged) continue;
-            if (unknownMode === 'shroud') {
+            // A revealed room the sims could not judge keeps the player's own choice even when skipping counts
+            // unseen rooms as clearable
+            const mode = tile.isUnknown ? unknownMode : unjudgedMode;
+            if (mode === 'shroud') {
                 tile.needsShroud = true;
-            } else if (unknownMode === 'avoid') {
+            } else if (mode === 'avoid') {
                 tiles[i] = null;
             }
         }
@@ -5961,8 +6248,12 @@ class LabyrinthClearRate {
         config.setSettingValue('labyrinthPathClearThreshold', thresholdPct);
         const threshold = thresholdPct / 100;
 
-        const unknownSelect = document.querySelector(`.${TILE_CONTROLS_CLASS}-path-unknown`);
-        const unknownMode = unknownSelect?.value || config.getSettingValue('labyrinthPathUnknownMode', 'shroud');
+        // Skip beacons costs rooms nobody has seen as clearable, not as shrouds (which would make the route wait on
+        // every hidden room); the saved "?" setting and the toolbar choice are left as they are
+        const playerMode = this.playerUnknownMode();
+        let unknownMode = playerMode;
+        const skipOverride = unknownMode === 'shroud' && this.skipDecision().mode === 'skip';
+        if (skipOverride) unknownMode = 'clearable';
 
         this.clearPathOverlays();
         this.pathCalcRunning = true;
@@ -6015,7 +6306,7 @@ class LabyrinthClearRate {
 
             // First pass, against the board as it was when the button went
             // down, only to find the fights worth simulating
-            const scouted = this.buildPathTiles(flat, { threshold, unknownMode, chanceOf });
+            const scouted = this.buildPathTiles(flat, { threshold, unknownMode, chanceOf, unjudgedMode: playerMode });
             const combatToSim = [];
             const queued = new Set();
             for (const { room, roomLevel } of scouted.unjudged) {
@@ -6098,7 +6389,13 @@ class LabyrinthClearRate {
                 seconds.delete(key);
             }
             skillingResults.clear();
-            const { tiles } = this.buildPathTiles(fresh, { threshold, unknownMode, chanceOf, secondsOf });
+            const { tiles } = this.buildPathTiles(fresh, {
+                threshold,
+                unknownMode,
+                chanceOf,
+                secondsOf,
+                unjudgedMode: playerMode,
+            });
             this._pathThreshold = threshold;
             this.syncSkillingTileBadges(fresh, cells, cols, skillingResults);
 
@@ -6224,6 +6521,14 @@ class LabyrinthClearRate {
                 walkOrder,
                 path.target
             );
+            if (this._shroudStepPlan) {
+                // What posture drew it, and which route rooms nobody had seen: skip mode never queues one of those
+                // before a new drawing has judged it
+                this._shroudStepPlan.drawnForSkip = skipOverride;
+                this._shroudStepPlan.unknownIdx = new Set(
+                    walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared && !tiles[idx].isExit)
+                );
+            }
 
             const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
             const unknownText = unknownCount ? ` · ${plural(unknownCount, 'unrevealed room')}` : '';
@@ -6311,7 +6616,8 @@ class LabyrinthClearRate {
                     text:
                         `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
                         `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote(n)}` +
-                        `${budgetNote(n)}${unsimmedNote}`,
+                        `${budgetNote(n)}${unsimmedNote}` +
+                        (skipOverride ? ' · skipping beacons: unrevealed rooms counted as clearable' : ''),
                     warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,
                 }),
                 supplies.torch
@@ -7027,6 +7333,23 @@ class LabyrinthClearRate {
         button.textContent = on ? 'Step buttons: on' : 'Step buttons: off';
         button.style.background = on ? 'rgba(60,180,120,0.85)' : 'rgba(120,134,160,0.85)';
         button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+
+    /**
+     * Label the gear panel's skip-beacons switch and limit to match their settings. The switch shows its own
+     * setting, not whether it applies: with the step buttons off a press must still be seen to flip it
+     */
+    syncSkipBeaconsControls(
+        button = document.querySelector(`.${TILE_CONTROLS_CLASS}-skip-beacons`),
+        input = document.querySelector(`.${TILE_CONTROLS_CLASS}-skip-beacons-max`)
+    ) {
+        const on = config.getSettingValue('labyrinthSkipBeacons', false) === true;
+        if (button) {
+            button.textContent = on ? 'Skip beacons: on' : 'Skip beacons: off';
+            button.style.background = on ? 'rgba(60,180,120,0.85)' : 'rgba(120,134,160,0.85)';
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        if (input) input.value = String(this.skipMax());
     }
 
     syncBeaconDotsButton(button = document.querySelector(`.${TILE_CONTROLS_CLASS}-beacon-dots`)) {

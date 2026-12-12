@@ -2037,6 +2037,26 @@ describe('the labyrinth burn trend', () => {
         expect(consumablesPanel.bodyEl.textContent).not.toContain('Rush floor:');
     });
 
+    test('shrouded rooms per floor: whole floors only, the count of floors beside each, no data is not zero', async () => {
+        const whole = (shrouds, beacons = 0) => ({
+            shrouds,
+            beacons,
+            spent: { shroud: 0, beacon: 0 },
+            partial: false,
+        });
+        const withFloors = (key, floors) => ({ ...ledgerRun({ key }), floors });
+        const none = await draw([ledgerRun({ key: 'a' })]);
+        expect(none).toContain('Shrouded rooms per floor:');
+        expect(none).toContain('no data yet');
+
+        const text = await draw([
+            withFloors('a', { 3: whole(1, 2), 4: { ...whole(9), partial: true } }),
+            withFloors('b', { 3: whole(2, 1) }),
+        ]);
+        expect(text).toContain('F3 1.5 shrouded, 1.5 beacons (2)');
+        expect(text).not.toContain('F4');
+    });
+
     test('the rush-floor verdict refuses one stale gear cohort against current snapshots', async () => {
         const previousBridge = window.Toolasha;
         window.Toolasha = {

@@ -133,6 +133,8 @@ import {
     torchesPerFloor,
     sparkText,
     measuredRuns,
+    floorSummary,
+    recordedFloorNumbers,
 } from '../combat/labyrinth-run-ledger-math.js';
 import { labCapacity, labPerRunNeed, labShortfall } from '../combat/labyrinth-stock-target.js';
 import { labyrinthPickedCrates } from '../../utils/labyrinth-session.js';
@@ -4074,7 +4076,53 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             out.push(trendLine);
         }
 
+        out.push(this._floorShroudLine(runs, dim));
+
         return out;
+    }
+
+    /**
+     * Rooms shrouded and beacons placed per floor, averaged over the floors the ledger watched from the first
+     * room to the descent. A floor seen only in part is left out of every figure, so the count in brackets is the
+     * number of whole floors behind the average, and a floor with none says nothing rather than 0.
+     * @param {Array<Object>} runs - Ledger records
+     * @param {function(HTMLElement): HTMLElement} dim - The panel's dim-line styling
+     * @returns {HTMLElement}
+     */
+    _floorShroudLine(runs, dim) {
+        const line = dim(document.createElement('div'));
+        const label = document.createElement('span');
+        label.textContent = 'Shrouded rooms per floor:';
+        line.appendChild(label);
+        const floors = recordedFloorNumbers(runs);
+        if (!floors.length) {
+            const none = document.createElement('span');
+            none.textContent = 'no data yet (a floor counts once you watch it from its first room to the way down)';
+            line.appendChild(none);
+            return line;
+        }
+        const parts = [];
+        for (const floor of floors) {
+            const sum = floorSummary(runs, floor);
+            if (!sum) continue;
+            const chip = document.createElement('span');
+            const shown = (n) => n.toFixed(1);
+            chip.textContent = `F${floor} ${shown(sum.shroudAverage)} shrouded, ${shown(sum.beaconAverage)} beacons (${sum.floors})`;
+            const lit = sum.lit
+                ? ` ${sum.lit} of them had beacons placed, which can hide shrouds the floor needed.`
+                : '';
+            chip.title =
+                `Floor ${floor}: on average ${sum.shroudAverage.toFixed(2)} rooms shrouded and ` +
+                `${sum.beaconAverage.toFixed(2)} beacons placed, over ${sum.floors} whole floor` +
+                `${sum.floors === 1 ? '' : 's'} (watched from the first room to the way down; floors you joined ` +
+                `part-way are not counted).${lit}`;
+            parts.push(chip);
+        }
+        parts.forEach((chip) => line.appendChild(chip));
+        line.title =
+            'Per floor number: rooms cleared by a shroud and beacons placed, averaged over whole floors only. ' +
+            'The figure in brackets is how many floors are behind it.';
+        return line;
     }
 
     /**

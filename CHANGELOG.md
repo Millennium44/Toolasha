@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrouds and beacons per floor
+
+The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
+
+### Skip beacons on easy floors
+
+New labyrinth option, off to start. When a floor usually needs 2 shrouds or fewer, Next walks and shrouds only when blocked instead of placing beacons. It goes back to beacons if the floor passes your limit or your shrouds run low. It needs 3 whole floors recorded at that floor number.
+
 ### Books and materials you hold come off the bill
 
 - Ability book counts and costs leave out books already in your bag, in the book panel, the Item Dictionary calculator, savings goals and the simulators.
