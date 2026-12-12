@@ -4825,3 +4825,68 @@ describe('party controls by mode', () => {
         expect(editor.refreshFromGame()).toBe(false);
     });
 });
+
+/**
+ * A combat level typed into the Skill Levels box moves who is highest in the party, so every member's level-gap
+ * debuff has to follow it: a run reads `debuffOnLevelGap` off the DTO as it stands.
+ */
+describe('typing a combat level recomputes the level-gap debuffs', () => {
+    const typeSkill = (el, key, value) => {
+        const input = el.querySelector(`[data-skill="${key}"]`);
+        input.value = String(value);
+        input.dispatchEvent(new Event('change'));
+    };
+    const partyOfTwo = () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        editor.importPlayers(
+            [emptyDTO('low'), { ...emptyDTO('high'), attackLevel: 100, meleeLevel: 100 }],
+            ['Low', 'High']
+        );
+        return { el, editor };
+    };
+
+    test('raising the lower player to the top level lifts their penalty', () => {
+        const { el, editor } = partyOfTwo();
+        expect(editor._editedDTOs.player1.debuffOnLevelGap).toBeLessThan(0);
+        el.querySelector('[data-edit-tab="player1"]').click();
+
+        typeSkill(el, 'attackLevel', 100);
+        typeSkill(el, 'meleeLevel', 100);
+
+        expect(editor.getEditedDTOs().player1.debuffOnLevelGap).toBe(0);
+        expect(editor.getEditedDTOs().player2.debuffOnLevelGap).toBe(0);
+    });
+
+    test('lowering the top player lifts the penalty off the one below', () => {
+        const { el, editor } = partyOfTwo();
+        expect(editor._editedDTOs.player1.debuffOnLevelGap).toBeLessThan(0);
+        el.querySelector('[data-edit-tab="player2"]').click();
+
+        typeSkill(el, 'attackLevel', 1);
+        typeSkill(el, 'meleeLevel', 1);
+
+        expect(editor.getEditedDTOs().player1.debuffOnLevelGap).toBe(0);
+    });
+
+    test('a level typed and then reverted with Current Gear gives the other player their penalty back', () => {
+        const { el, editor } = partyOfTwo();
+        expect(editor._editedDTOs.player2.debuffOnLevelGap).toBe(0);
+        el.querySelector('[data-edit-tab="player1"]').click();
+        typeSkill(el, 'attackLevel', 200);
+        typeSkill(el, 'meleeLevel', 200);
+        expect(editor._editedDTOs.player2.debuffOnLevelGap).toBeLessThan(0);
+
+        // Current Gear puts player 1's build back as it was loaded, typed levels included
+        bridge.snapshots = [{ id: 1, name: 'Tank', actionTypeHrid: '/action_types/combat' }];
+        editor.renderEditor();
+        const select = () => el.querySelector('#mwi-csim-loadout-select');
+        select().value = 'Tank';
+        select().dispatchEvent(new Event('change'));
+        select().value = '';
+        select().dispatchEvent(new Event('change'));
+
+        expect(editor._editedDTOs.player1.attackLevel).toBe(1);
+        expect(editor._editedDTOs.player2.debuffOnLevelGap).toBe(0);
+    });
+});

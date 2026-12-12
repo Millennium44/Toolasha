@@ -119,6 +119,17 @@ const MAX_COMMUNITY_BUFF_LEVEL = 20;
  */
 const MAX_PARTY_SIZE = 5;
 
+/** The skill inputs that make up the combat level, which the level-gap debuff is measured from */
+const COMBAT_LEVEL_KEYS = new Set([
+    'staminaLevel',
+    'intelligenceLevel',
+    'attackLevel',
+    'meleeLevel',
+    'defenseLevel',
+    'rangedLevel',
+    'magicLevel',
+]);
+
 /**
  * A game mode as a player reads it.
  * @param {string} mode - As the game sends it (`standard`, `ironcow`, …)
@@ -5194,6 +5205,8 @@ export class SimEditor {
                 const val = Math.max(1, parseInt(input.value) || 1);
                 input.value = val;
                 dto[key] = val;
+                // A combat level moved, so who in the roster is highest (and every gap debuff) may have too
+                if (COMBAT_LEVEL_KEYS.has(key)) this._recomputeLevelGapDebuffs();
                 // A typed Intelligence is a known one
                 if (key === 'intelligenceLevel') {
                     delete dto.intelligenceUnknown;
@@ -5545,6 +5558,8 @@ export class SimEditor {
                     this._forgetAppliedLoadouts(activePlayer);
                     if (this._originalDTOs?.[activePlayer]) {
                         this._editedDTOs[activePlayer] = structuredClone(this._originalDTOs[activePlayer]);
+                        // Hand-typed combat levels went with it
+                        this._recomputeLevelGapDebuffs();
                     }
                     this._saveLoadoutMemory();
                 } else if (this._applyLoadoutToDTO(selectedName)) {
