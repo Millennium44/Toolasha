@@ -4890,3 +4890,48 @@ describe('typing a combat level recomputes the level-gap debuffs', () => {
         expect(editor._editedDTOs.player2.debuffOnLevelGap).toBe(0);
     });
 });
+
+/**
+ * Typed levels stop at the game's cap, as the enhancement, house room and shrine boxes do and as an import does:
+ * the box's own `max` only limits the spinner, not what is typed.
+ */
+describe('typed skill and ability levels stop at the cap', () => {
+    const type = (el, selector, value) => {
+        const input = el.querySelector(selector);
+        input.value = String(value);
+        input.dispatchEvent(new Event('change'));
+        return input;
+    };
+    const editorWithAbility = () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        const dto = emptyDTO('p');
+        dto.abilities = [null, { hrid: '/abilities/fireball', level: 5, triggers: null }, null, null, null];
+        editor.importPlayers([dto], ['P']);
+        return { el, editor };
+    };
+
+    test('a skill level above the cap is cut to it, and 0 becomes 1', () => {
+        const { el, editor } = editorWithAbility();
+        const input = type(el, '[data-skill="attackLevel"]', 9999);
+        expect(editor._editedDTOs.player1.attackLevel).toBe(200);
+        expect(input.value).toBe('200');
+        type(el, '[data-skill="attackLevel"]', 0);
+        expect(editor._editedDTOs.player1.attackLevel).toBe(1);
+    });
+
+    test('an ability level above the cap is cut to it', () => {
+        const { el, editor } = editorWithAbility();
+        const input = type(el, '[data-ability-idx="1"]', 5000);
+        expect(editor._editedDTOs.player1.abilities[1].level).toBe(200);
+        expect(input.value).toBe('200');
+    });
+
+    test('a level inside the cap is kept as typed', () => {
+        const { el, editor } = editorWithAbility();
+        type(el, '[data-skill="attackLevel"]', 137);
+        type(el, '[data-ability-idx="1"]', 88);
+        expect(editor._editedDTOs.player1.attackLevel).toBe(137);
+        expect(editor._editedDTOs.player1.abilities[1].level).toBe(88);
+    });
+});

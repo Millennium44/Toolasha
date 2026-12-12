@@ -5191,7 +5191,7 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-ability-idx]').forEach((input) => {
             input.addEventListener('change', () => {
                 const idx = parseInt(input.dataset.abilityIdx);
-                const val = Math.max(1, parseInt(input.value) || 1);
+                const val = Math.min(maxLevel(), Math.max(1, parseInt(input.value) || 1));
                 input.value = val;
                 if (dto.abilities[idx]) {
                     dto.abilities[idx].level = val;
@@ -5202,7 +5202,7 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-skill]').forEach((input) => {
             input.addEventListener('change', () => {
                 const key = input.dataset.skill;
-                const val = Math.max(1, parseInt(input.value) || 1);
+                const val = Math.min(maxLevel(), Math.max(1, parseInt(input.value) || 1));
                 input.value = val;
                 dto[key] = val;
                 // A combat level moved, so who in the roster is highest (and every gap debuff) may have too
