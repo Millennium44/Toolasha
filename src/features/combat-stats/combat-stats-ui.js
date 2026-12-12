@@ -9,6 +9,7 @@ import { settingsGroups } from '../../core/settings-schema.js';
 import marketAPI from '../../api/marketplace.js';
 import combatStatsDataCollector from './combat-stats-data-collector.js';
 import { calculateAllPlayerStats, describeLuckAdjustment } from './combat-stats-calculator.js';
+import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { loadSessions } from './combat-session-history.js';
 import {
     buildCombatChatMessage,
@@ -596,7 +597,7 @@ class CombatStatsUI {
      */
     liveDurationSeconds(combatData, isLive = true) {
         if (isLive && combatData?.combatStartTime) {
-            return Date.now() / 1000 - new Date(combatData.combatStartTime).getTime() / 1000;
+            return liveRunSeconds(combatData);
         }
         return combatData?.durationSeconds || null;
     }

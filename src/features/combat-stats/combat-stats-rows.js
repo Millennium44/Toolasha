@@ -55,6 +55,7 @@ import {
     skillTtlRow,
 } from '../../utils/bundle-bridge.js';
 import { runningAction } from '../../utils/combat-actions.js';
+import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { SELL_TAX_EXCLUDED_TOOLTIP } from '../../utils/profit-constants.js';
 import { sellTaxMarker } from '../../utils/sell-tax-marker.js';
 import { runningSkillingProfit, skillingProfitVersion } from './skilling-profit-estimate.js';
@@ -152,7 +153,7 @@ export function partyStats() {
     // start time may belong to a run that ended hours ago
     let duration = data.durationSeconds || null;
     if (data.combatStartTime) {
-        const elapsed = Date.now() / 1000 - new Date(data.combatStartTime).getTime() / 1000;
+        const elapsed = liveRunSeconds(data);
         if (elapsed > 0) duration = elapsed;
     }
 
@@ -969,7 +970,7 @@ function currentAction() {
 function sessionSeconds(data) {
     if (!data) return 0;
     if (data.combatStartTime) {
-        const elapsed = Date.now() / 1000 - new Date(data.combatStartTime).getTime() / 1000;
+        const elapsed = liveRunSeconds(data);
         if (elapsed > 0) return elapsed;
     }
     return data.durationSeconds || 0;

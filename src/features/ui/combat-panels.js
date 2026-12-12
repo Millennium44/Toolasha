@@ -49,6 +49,7 @@ import { ROW_COLORS } from '../../utils/overlay-format.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { fitValueToBox } from '../../utils/wrap-long-value.js';
 import { getItemPrices } from '../../utils/market-data.js';
+import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { expectedKills, killComparison } from '../../utils/expected-kills.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
@@ -83,7 +84,7 @@ const COLORS = {
 function runSeconds(data) {
     let duration = data?.durationSeconds || 0;
     if (data?.combatStartTime) {
-        const elapsed = Date.now() / 1000 - new Date(data.combatStartTime).getTime() / 1000;
+        const elapsed = liveRunSeconds(data);
         if (elapsed > 0) duration = elapsed;
     }
     return duration;
