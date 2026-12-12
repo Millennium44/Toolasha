@@ -288,6 +288,22 @@ describe('the marketplace cleanup watchdog', () => {
         expect(tabsState.unregisters[0]).toHaveBeenCalled();
     });
 
+    test('a queue that sold out and is started again does not leave the first watch running', () => {
+        queueCheese();
+        const first = tabsState.unregisters.length - 1;
+        // Everything sells: the sold-out sweep empties the queue without a teardown
+        dataManagerMock.inventory = [];
+        socketState.handler({ type: 'items_updated' });
+        dataManagerMock.inventory = [
+            { itemHrid: '/items/cheese', itemLocationHrid: '/item_locations/inventory', count: 3 },
+        ];
+        queueCheese();
+
+        expect(tabsState.unregisters).toHaveLength(first + 2);
+        expect(tabsState.unregisters[first]).toHaveBeenCalledTimes(1);
+        expect(tabsState.unregisters[first + 1]).not.toHaveBeenCalled();
+    });
+
     test('disabling the feature leaves no watch behind', () => {
         queueCheese();
         sellQueue.cleanup();

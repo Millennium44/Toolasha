@@ -524,6 +524,8 @@ async function addToQueue(itemHrid, itemName) {
             return;
         }
 
+        // A queue that sold out emptied itself without a teardown, so its watchdog is still polling
+        cleanupObserver?.();
         cleanupObserver = setupMarketplaceCleanupObserver(handleMarketplaceCleanup, currentTabs);
         setupInventoryListener();
     }
