@@ -202,7 +202,8 @@ function breakdownLine(entry, suffix = '') {
     }
 
     const value = document.createElement('span');
-    value.textContent = entry.value;
+    // A piece built from a recipe with an input nothing prices is a floor, not a price
+    value.textContent = entry.partial && !entry.unpriced ? `≥ ${entry.value}` : entry.value;
     // A row nobody is selling the parts for is dim rather than gold: it is not a
     // small contribution, it is one the market cannot put a number on, and it is
     // not in the total above it
@@ -213,7 +214,7 @@ function breakdownLine(entry, suffix = '') {
         const books = entry.books ? `${formatWithSeparator(Math.ceil(entry.books))} books, ` : '';
         line.title = `${entry.name}: ${books}none of them listed on the market, so it is not counted in the score`;
     } else {
-        line.title = `${entry.name}: ${formatWithSeparator(Math.round(rowCost(entry)))} coins`;
+        line.title = `${entry.name}: ${entry.partial ? 'at least ' : ''}${formatWithSeparator(Math.round(rowCost(entry)))} coins`;
     }
     if (entry.tokens > 0) line.title += `, and ${formatWithSeparator(entry.tokens)} guild tokens, which have no price`;
     return line;
@@ -297,11 +298,11 @@ export function buildScoreSummaryText(score, owner) {
     if (!score) return '';
 
     const lines = [owner ? `Build Score — ${owner}` : 'Build Score'];
-    lines.push(`Combat Score: ${(score.total || 0).toFixed(1)}`);
+    lines.push(`Combat Score: ${score.incomplete ? '≥ ' : ''}${(score.total || 0).toFixed(1)}`);
     for (const section of combatSections(score)) {
         lines.push(`  ${section.title}: ${section.score.toFixed(1)}`);
     }
-    lines.push(`Skiller Score: ${(score.skillerTotal || 0).toFixed(1)}`);
+    lines.push(`Skiller Score: ${score.skillerIncomplete ? '≥ ' : ''}${(score.skillerTotal || 0).toFixed(1)}`);
     for (const section of skillerSections(score)) {
         lines.push(`  ${section.title}: ${section.score.toFixed(1)}`);
     }
@@ -346,9 +347,10 @@ function copyBar(text) {
  * @param {HTMLElement} body - Where it goes
  * @param {string} title - What score this is
  * @param {number} total - The figure
+ * @param {boolean} [incomplete] - Something in it has no price, so the figure is a floor
  * @returns {HTMLElement} The card, to add sections to
  */
-function scoreCard(body, title, total) {
+function scoreCard(body, title, total, incomplete = false) {
     const card = panelCard(body);
 
     const header = document.createElement('div');
@@ -365,7 +367,7 @@ function scoreCard(body, title, total) {
     Object.assign(label.style, { color: GAME_COLORS.text, flex: '1' });
 
     const value = document.createElement('span');
-    value.textContent = total.toFixed(1);
+    value.textContent = `${incomplete ? '≥ ' : ''}${total.toFixed(1)}`;
     Object.assign(value.style, { color: ROW_COLORS.good, whiteSpace: 'nowrap' });
 
     header.append(label, value);
@@ -537,10 +539,10 @@ export const buildScorePanel = createPanel({
 
         body.appendChild(copyBar(buildScoreSummaryText(score, scoreOwner)));
 
-        const combat = scoreCard(body, 'Combat Score', score.total || 0);
+        const combat = scoreCard(body, 'Combat Score', score.total || 0, Boolean(score.incomplete));
         for (const definition of combatSections(score)) contributionSection(combat, definition);
 
-        const skiller = scoreCard(body, 'Skiller Score', score.skillerTotal || 0);
+        const skiller = scoreCard(body, 'Skiller Score', score.skillerTotal || 0, Boolean(score.skillerIncomplete));
         for (const definition of skillerSections(score)) contributionSection(skiller, definition);
 
         drawContributors(body, score);

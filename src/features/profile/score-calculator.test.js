@@ -23,10 +23,15 @@ const mocks = vi.hoisted(() => ({
     books: {},
     mirrorCalls: [],
     basePrices: {},
+    abilityCalls: [],
+    abilityResult: { books: 0, bookPrice: null, total: null },
 }));
 
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
-    explainAbilityCost: () => ({ books: 0, bookPrice: null, total: null }),
+    explainAbilityCost: (hrid, level, options) => {
+        mocks.abilityCalls.push({ hrid, level, options });
+        return mocks.abilityResult;
+    },
 }));
 vi.mock('../../utils/house-cost-calculator.js', () => ({
     calculateBattleHousesCost: () => ({ totalCost: 0, breakdown: [] }),
@@ -117,6 +122,8 @@ beforeEach(() => {
     mocks.books = {};
     mocks.mirrorCalls = [];
     mocks.basePrices = {};
+    mocks.abilityCalls = [];
+    mocks.abilityResult = { books: 0, bookPrice: null, total: null };
     mocks.clientData = {
         itemDetailMap: {},
         guildBuffDetailMap: {
@@ -372,6 +379,11 @@ describe('crafting-cost fallback for a piece with no ask', () => {
         const expected = (4 * 45 * 0.9 + 1_000_000) / 2;
         expect(score.equipment).toBeCloseTo(expected / 1_000_000, 10);
         expect(score.equipmentUnpriced).toBe(1); // blade2 has no recipe at all
+        // The blade's recipe has an input nothing prices (mystery_dust): counted at what is known, but a floor
+        expect(score.equipmentPartial).toBe(1);
+        expect(score.incomplete).toBe(true);
+        const bladeRow = score.breakdown.equipment.find((entry) => entry.itemHrid === '/items/blade');
+        expect(bladeRow.partial).toBe(true);
         expect(scans).toBeLessThanOrEqual(1);
     });
 });
@@ -561,5 +573,73 @@ describe('a shrine cost nothing could price', () => {
 
         expect(score.guildShrineUnpricedCredits).toBe(0);
         expect(score.skillerBreakdown.guildShrines[0]).toMatchObject({ unpricedCredits: 0, partial: false });
+    });
+});
+
+describe('build score pricing rules', () => {
+    const wearing = (itemHrid, enhancementLevel) => ({
+        profile: {
+            equippedAbilities: [],
+            wearableItemMap: { '/item_locations/back': { itemHrid, enhancementLevel } },
+        },
+    });
+
+    test('a recipe with every input priced is complete, not a floor', async () => {
+        mocks.clientData.actionDetailMap = {
+            '/actions/make_blade': {
+                inputItems: [{ itemHrid: '/items/ore', count: 2 }],
+                outputItems: [{ itemHrid: '/items/blade', count: 1 }],
+            },
+        };
+        mocks.clientData.itemDetailMap['/items/blade'] = { name: 'Blade', equipmentDetail: {} };
+        mocks.askPrices['/items/ore'] = 1_000_000;
+        const score = await calculateCombatScore(wearing('/items/blade', 0));
+        expect(score.equipmentPartial).toBe(0);
+        expect(score.incomplete).toBe(false);
+        expect(score.breakdown.equipment[0].partial).toBe(false);
+    });
+
+    test('ability books are priced at the ask, not the bid/ask midpoint', async () => {
+        mocks.abilityResult = { books: 4, bookPrice: 100, total: 400 };
+        await calculateCombatScore({
+            profile: { equippedAbilities: [{ abilityHrid: '/abilities/fireball', level: 3 }], wearableItemMap: {} },
+        });
+        expect(mocks.abilityCalls).toEqual([{ hrid: '/abilities/fireball', level: 3, options: { side: 'ask' } }]);
+    });
+
+    test('an unpriced ability book marks the score incomplete', async () => {
+        const score = await calculateCombatScore({
+            profile: { equippedAbilities: [{ abilityHrid: '/abilities/fireball', level: 3 }], wearableItemMap: {} },
+        });
+        expect(score.incomplete).toBe(true);
+    });
+
+    describe('a token cape', () => {
+        const CAPE = '/items/sinister_cape';
+
+        beforeEach(() => {
+            mocks.clientData.itemDetailMap[CAPE] = {
+                name: 'Sinister Cape',
+                itemLevel: 90,
+                equipmentDetail: {},
+                enhancementCosts: [{ itemHrid: '/items/rare_charm', count: 2 }],
+            };
+            // 4,000,000 / 2000 tokens = 2000 a token, x 27000 tokens
+            mocks.askPrices['/items/acrobats_ribbon'] = 4_000_000;
+            mocks.books['/items/rare_charm'] = { ask: 5, bid: 3 };
+            mocks.workerResults = { attempts: 10, protectionCount: 0 };
+        });
+
+        test('at +0 is worth its token price', async () => {
+            const score = await calculateCombatScore(wearing(CAPE, 0));
+            expect(score.equipment).toBeCloseTo(54_000_000 / 1_000_000, 10);
+        });
+
+        test('at +3 is its token price plus the enhancing, not the +0 price', async () => {
+            const score = await calculateCombatScore(wearing(CAPE, 3));
+            // Token base + 2 charms x 10 attempts x 5 coins
+            expect(score.equipment).toBeCloseTo(54_000_100 / 1_000_000, 10);
+            expect(score.breakdown.equipment[0].enhancementLevel).toBe(3);
+        });
     });
 });

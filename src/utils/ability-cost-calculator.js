@@ -62,10 +62,11 @@ export function heldBookCount(abilityHrid) {
  *
  * @param {string} abilityHrid - Ability HRID, e.g. `/abilities/fireball`
  * @param {number} targetLevel - Level being priced
+ * @param {Object} [options] - See `explainAbilityLevelUpCost`
  * @returns {Object} Same shape as `explainAbilityLevelUpCost`; `total` is null when unpriced
  */
-export function explainAbilityCost(abilityHrid, targetLevel) {
-    return explainAbilityLevelUpCost(abilityHrid, 0, 0, targetLevel);
+export function explainAbilityCost(abilityHrid, targetLevel, options = {}) {
+    return explainAbilityLevelUpCost(abilityHrid, 0, 0, targetLevel, options);
 }
 
 /**
@@ -81,9 +82,12 @@ export function explainAbilityCost(abilityHrid, targetLevel) {
  * @param {number} currentLevel - Level it is at now (0 = not learned)
  * @param {number} currentXp - XP it has now
  * @param {number} targetLevel - Level being priced
- * @param {{heldBooks?: number}} [options] - `heldBooks`: copies of this book already in the bag, taken off the
- *   books to buy. Only a caller pricing what is still to BUY passes it; the cost of owning the ability (net
- *   worth, build score) does not, since a held book is still worth what it cost
+ * @param {Object} [options]
+ * @param {number} [options.heldBooks] - Copies of this book already in the bag, taken off the books to buy. Only a
+ *   caller pricing what is still to BUY passes it; the cost of owning the ability (net worth, build score) does
+ *   not, since a held book is still worth what it cost
+ * @param {'mid'|'ask'} [options.side='mid'] - Which price a book costs: the bid/ask midpoint (the default),
+ *   or the ask alone, the instant-buy price gear and houses are priced at in the Build Score
  * @returns {Object} `{ bookHrid, bookName, books, xpPerBook, bookPrice, total, learnBook, held }`,
  *   with `bookPrice` and `total` null when the book has no market listing (a `total` of 0 when no book is left
  *   to buy); `held` is how many held books were counted off
@@ -136,6 +140,6 @@ export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, 
         return { ...blank, books, xpPerBook, learnBook, held, total: books === 0 && held > 0 ? 0 : null };
     }
 
-    const bookPrice = (ask + bid) / 2;
+    const bookPrice = options?.side === 'ask' ? ask : (ask + bid) / 2;
     return { bookHrid, bookName, books, xpPerBook, bookPrice, total: books * bookPrice, learnBook, held };
 }
