@@ -710,6 +710,72 @@ describe('mergeThreeWay', () => {
     });
 });
 
+describe('mergeThreeWay with a unit', () => {
+    const unit = (path) => path.length === 2 && path[0] === 'goals';
+    const goal = (targetLevel, cost) => ({ targetLevel, cost });
+
+    test("a unit this tab changed is written whole and never mixed with the other tab's fields", () => {
+        const base = { goals: { a: goal(40, 100) } };
+        const stored = { goals: { a: goal(50, 400), b: goal(10, 5) } };
+        // Re-costed here at the same level: only the cost differs from base
+        const held = { goals: { a: goal(40, 120) } };
+        expect(mergeThreeWay(base, stored, held, { unit })).toEqual({ goals: { a: goal(40, 120), b: goal(10, 5) } });
+        // Without the unit the two tabs' fields would mix into a level nobody costed
+        expect(mergeThreeWay(base, stored, held).goals.a).toEqual(goal(50, 120));
+    });
+
+    test('a unit this tab left alone follows what is stored', () => {
+        const base = { goals: { a: goal(40, 100) } };
+        expect(mergeThreeWay(base, { goals: { a: goal(50, 400) } }, { goals: { a: goal(40, 100) } }, { unit })).toEqual(
+            {
+                goals: { a: goal(50, 400) },
+            }
+        );
+    });
+});
+
+describe('curated record with threeWay groups, as two tabs', () => {
+    const KEY = 'fav_char1';
+    const tab = () =>
+        createCuratedRecord({
+            base: 'fav',
+            empty: () => ({}),
+            threeWay: { groups: [['mode', 'switch']] },
+            label: 'Test',
+        });
+
+    test('a mode and the switch derived from it come from one tab, never one from each', async () => {
+        const store = storageMock.storeFor('settings');
+        store.set(KEY, { mode: 'auto', switch: true, note: 'x' });
+        const a = tab();
+        const b = tab();
+        await a.load();
+        await b.load();
+
+        // The other tab picks none (switch off); this tab picks prime (switch on): the same switch as the base
+        Object.assign(a.get(), { mode: 'none', switch: false });
+        await a.save();
+        Object.assign(b.get(), { mode: 'prime', switch: true });
+        await b.save();
+        expect(store.get(KEY)).toEqual({ mode: 'prime', switch: true, note: 'x' });
+    });
+
+    test("a tab that left the mode alone takes the other tab's pair, and its own other edits stand", async () => {
+        const store = storageMock.storeFor('settings');
+        store.set(KEY, { mode: 'auto', switch: true, note: 'x' });
+        const a = tab();
+        const b = tab();
+        await a.load();
+        await b.load();
+
+        Object.assign(a.get(), { mode: 'none', switch: false });
+        await a.save();
+        b.get().note = 'y';
+        await b.save();
+        expect(store.get(KEY)).toEqual({ mode: 'none', switch: false, note: 'y' });
+    });
+});
+
 describe('curated record with threeWay, as two tabs', () => {
     const FAV = 'fav_char1';
     const tab = (extra = {}) =>
