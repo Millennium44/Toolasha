@@ -2248,12 +2248,15 @@ describe('planning against the supplies actually held', () => {
             await drawWith(3, 5);
             expect(labyrinthClearRate.describeNextStep().code).not.toBe('no-plan');
 
+            const status = vi.spyOn(labyrinthClearRate, 'setTileStatus');
             labyrinthClearRate.onLabyrinthUpdated({
                 labyrinth: { isActive: false, currentFloor: 5, roomData: [], startedAt: '2026-12-01T10:00:00.006Z' },
             });
 
             expect(labyrinthClearRate._shroudStepPlan).toBeNull();
             expect(labyrinthClearRate.describeNextStep().code).toBe('no-plan');
+            expect(status).toHaveBeenLastCalledWith('');
+            status.mockRestore();
         });
 
         test('a new run whose predecessor’s ending was never seen still starts without its route', async () => {

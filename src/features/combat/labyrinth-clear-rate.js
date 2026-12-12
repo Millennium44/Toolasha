@@ -1088,6 +1088,8 @@ class LabyrinthClearRate {
                 if (!floorChanged) this.refreshRevealedPathOverlays();
                 if (floorChanged) {
                     this.clearPathOverlays();
+                    // The toolbar outlives the grid, and so would the ended route's "Path: 5 rooms…" line
+                    if (runEnded) this.setTileStatus('');
                     this.clearBeaconOverlays();
                     this._exitBeaconsTried = null;
                     this._exitStage = null;
