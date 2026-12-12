@@ -142,7 +142,14 @@ vi.mock('../market/expected-value-calculator.js', () => ({
             return mocks.ev.initialized;
         },
         calculateExpectedValue: (hrid) =>
-            hrid in mocks.ev.values ? { expectedValue: mocks.ev.values[hrid], isPartial: false } : null,
+            hrid in mocks.ev.values
+                ? {
+                      expectedValue: mocks.ev.values[hrid],
+                      isPartial: mocks.ev.partial?.[hrid] ?? false,
+                      estimatedCount: mocks.ev.estimated?.[hrid] ?? 0,
+                  }
+                : null,
+        calculateFirmContainerValue: (hrid) => mocks.ev.firm?.[hrid] ?? null,
     },
 }));
 vi.mock('./networth-cache.js', () => ({
@@ -492,6 +499,38 @@ describe('calculateItemValue', () => {
             expect(value).toBe(12000);
         }
     );
+
+    test('a held chest with an estimated content counts its real-priced contents and is flagged partial', async () => {
+        mocks.itemDetails['/items/crate'] = { isOpenable: true };
+        mocks.ev = {
+            initialized: true,
+            values: { '/items/crate': 4000 },
+            estimated: { '/items/crate': 2 },
+            firm: { '/items/crate': 1500 },
+        };
+
+        const detail = await calculateItemValueDetailed({ itemHrid: '/items/crate', enhancementLevel: 0, count: 3 });
+
+        expect(detail).toMatchObject({ value: 4500, partial: true });
+    });
+
+    test('a held chest whose every content is estimated is a flagged 0, not its full expected value', async () => {
+        mocks.itemDetails['/items/crate'] = { isOpenable: true };
+        mocks.ev = { initialized: true, values: { '/items/crate': 4000 }, estimated: { '/items/crate': 3 } };
+
+        const detail = await calculateItemValueDetailed({ itemHrid: '/items/crate', enhancementLevel: 0, count: 3 });
+
+        expect(detail).toMatchObject({ value: 0, partial: true });
+    });
+
+    test('a held chest with an unpriced content keeps its figure and is flagged partial', async () => {
+        mocks.itemDetails['/items/crate'] = { isOpenable: true };
+        mocks.ev = { initialized: true, values: { '/items/crate': 4000 }, partial: { '/items/crate': true } };
+
+        const detail = await calculateItemValueDetailed({ itemHrid: '/items/crate', enhancementLevel: 0, count: 3 });
+
+        expect(detail).toMatchObject({ value: 12000, partial: true });
+    });
 
     test('a container read before the calculator is up stays unpriced, never a made-up figure', async () => {
         mocks.settings.itemTooltip_expectedValue = false;

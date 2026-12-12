@@ -36,6 +36,7 @@ import { getItemPrice, getItemPrices } from '../../utils/market-data.js';
 import { refreshMarketValues, marketValueFor, reconcileBook } from '../../utils/market-values.js';
 import { calculateItemValueBatch } from '../../utils/networth-worker-manager.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
+import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { readValuationSignature } from './networth-markers.js';
@@ -431,19 +432,24 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
         const itemDetails = dataManager.getItemDetails(itemHrid);
         if (itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
             const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
-            if (evData && evData.expectedValue > 0) {
-                let netValue = evData.expectedValue;
+            // A chest holding a price only the game's value map supplied is valued on its real-priced contents
+            // (a floor), and one with an unpriced content is a floor too: either way the total says so
+            const chest = describeChestValue(evData, () =>
+                expectedValueCalculator.calculateFirmContainerValue(itemHrid)
+            );
+            if (chest && (chest.value > 0 || chest.minimum)) {
+                let netValue = chest.value;
 
                 // Deduct chest key cost for dungeon chests
                 const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
-                if (chestKeyHrid) {
+                if (chestKeyHrid && netValue > 0) {
                     // Through the key pricing resolver, not the raw setting: an
                     // unresolved 'synced' or 'craft' indexes nothing on the price
                     // map and would quietly deduct the ask instead
                     netValue -= getKeyUnitCost(chestKeyHrid) ?? 0;
                 }
 
-                return { price: netValue, partial: false };
+                return { price: netValue, partial: chest.minimum };
             }
         }
 
