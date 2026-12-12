@@ -6,6 +6,24 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Loot log and Dungeon ROI count only real chest prices
+
+A chest holding something priced only from the game's estimate is now valued on its real-priced contents, and every total, profit and gold per hour built from it shows "≥" as a minimum. A chest holding something with no price at all gets the same mark. A guessed dungeon token price is marked "~", and the Combat Sim no longer counts a guessed token or cowbell as a firm chest drop.
+
+### Item Finder says when a price is missing or guessed
+
+- The open list rebuilds when you change the Iron Cow valuation or the craft-upgrade-item settings.
+- A row whose byproduct credit leaves out an item nobody is bidding on says its net cost is an upper bound.
+- A chest row says when its key was priced at craft cost, and when that cost is an estimate.
+
+### Compare zones no longer reuses out-of-date costs
+
+A zone measured earlier is now measured again once you gain about an ability book's worth of experience, a guild shrine building changes level, or the guild shop's token rates change. Smaller experience gains still reuse it.
+
+### Combat Sim marks estimated running costs in more places
+
+A food or drink priced from the game's estimate now shows "~" on the Results totals, the comparison tables, All Zones, the party finder and upgrade cards, and is named in the CSV exports. No figure or ranking changes.
+
 ### Net worth forecast is after tax
 
 The forecast now projects what you could keep: 4% market tax (18% on a cowbell bag) comes off tradable items only, never coins or untradable items, and sell listings are already net of their fee. Older history is scaled to match so past growth is unchanged, and the section says "after tax" beside its figures.
