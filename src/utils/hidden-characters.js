@@ -4,7 +4,7 @@
  * Hiding never deletes anything: the record is one entry per character in the `settings` store,
  * `hiddenCharacters: { [characterId]: hiddenAtMs }`, and both panels read it. A hidden character is listed
  * again by itself once it has been played since, which is told by the character's OWN newest activity time
- * (a networth point or queue snapshot time) being later than `hiddenAt`. The time a sync pull or a legacy
+ * (a networth point, a queue snapshot time, or this device's last look at an unchanged queue) being later than `hiddenAt`. The time a sync pull or a legacy
  * migration wrote a row is never used, so a row another device wrote with old activity stays hidden.
  *
  * The record is device-local (see `sync-payload.js` LOCAL_ONLY_KEY_PREFIXES): it is a choice about this

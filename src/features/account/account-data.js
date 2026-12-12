@@ -38,6 +38,8 @@ export const SETTINGS_STORE = 'settings';
 
 const NETWORTH_PREFIX = 'networth_';
 const QUEUE_PREFIX = 'queueSnapshot_';
+/** This device's last look at a character's queue (`queue-snapshot.js`), in the same store; no sync carries it */
+const QUEUE_SEEN_PREFIX = 'queueSeen_';
 const LOOT_PREFIX = 'lootLog_';
 const TRADE_PREFIX = 'tradeHistory_';
 
@@ -456,7 +458,7 @@ export async function readAccount(now = Date.now()) {
     }
 
     // Hidden by hand, and not played since. Told by the character's own newest reading (a networth point
-    // `t` or the queue snapshot's `timestamp`), never by when a row was written here. The logged-in
+    // `t`, the queue snapshot's `timestamp`, or this device's last look at an unchanged queue), never by when a row was written here. The logged-in
     // character is never hidden. A failed read answers nobody, so everyone shows
     const hiddenAt = await readHiddenCharacters();
     const hiddenIds = [];
@@ -465,7 +467,8 @@ export async function readAccount(now = Date.now()) {
         const series = allSeries[id] || [];
         const activityAt = Math.max(
             series.length ? series[series.length - 1].t || 0 : 0,
-            snapshotsById[id]?.timestamp || 0
+            snapshotsById[id]?.timestamp || 0,
+            Number(queueValues[`${QUEUE_SEEN_PREFIX}${id}`]?.seenAt) || 0
         );
         if (id !== currentId && isHiddenNow(hiddenAt, id, activityAt)) hiddenIds.push(id);
         else shownIds.push(id);

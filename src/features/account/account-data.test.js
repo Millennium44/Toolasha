@@ -698,6 +698,25 @@ describe('characters hidden by hand', () => {
         expect(account.hiddenCount).toBe(0);
     });
 
+    test('a character played here since with an unchanged queue is listed again (only the look is newer)', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+        db.stores.queueSnapshots.queueSeen_b = { seenAt: now - HOUR / 2 };
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id)).toContain('b');
+        expect(account.hiddenCount).toBe(0);
+    });
+
+    test('a look from before it was hidden does not bring it back', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+        db.stores.queueSnapshots.queueSeen_b = { seenAt: now - 2 * HOUR };
+
+        expect((await readAccount(now)).hiddenCount).toBe(1);
+    });
+
     test('a row a sync pull wrote, whose readings are old, stays hidden', async () => {
         seed();
         // The pull wrote these just now, but every reading in them is from before it was hidden

@@ -390,10 +390,14 @@ class QueueMonitorUI {
         if (!this.bodyEl) return;
 
         // A hidden character stays out until it has been played since: the snapshot's own `timestamp` (when
-        // that character's queue was taken) is later than when it was hidden. A snapshot a sync pull wrote
-        // keeps the timestamp it was taken with, so it does not bring the character back
+        // that character's queue was taken) or this device's last look at the queue is later than when it was
+        // hidden. The look matters because an unchanged queue is not written again for an hour. A snapshot a
+        // sync pull wrote keeps the timestamp it was taken with and is no look, so it brings nobody back
         const all = queueSnapshot.getOtherCharacterSnapshots();
-        const snapshots = all.filter((snap) => !isHiddenNow(this._hidden, snap.characterId, snap.timestamp));
+        const snapshots = all.filter((snap) => {
+            const playedAt = Math.max(snap.timestamp || 0, queueSnapshot.getSeenAt(snap.characterId));
+            return !isHiddenNow(this._hidden, snap.characterId, playedAt);
+        });
         const hiddenCount = all.length - snapshots.length;
 
         if (snapshots.length === 0) {

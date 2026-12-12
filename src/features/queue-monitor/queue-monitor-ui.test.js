@@ -489,12 +489,24 @@ describe('hiding a character from the list', () => {
         expect(document.body.textContent).toContain('Alt Cow');
     });
 
+    test('a character played since with an unchanged queue is listed again (only the look is newer)', async () => {
+        const hiddenAt = Date.now() - 30 * 60 * 1000;
+        game.hiddenRecord = { 7: hiddenAt };
+        game.snapshots = [snapshot(7, 'Alt Cow', hiddenAt - 3 * 60 * 60 * 1000)];
+        game.seen = { 7: hiddenAt + 60_000 };
+        await queueMonitorUI.initialize();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(document.body.textContent).toContain('Alt Cow');
+    });
+
     test('a row a sync pull wrote, with old activity, stays hidden', async () => {
         const hiddenAt = Date.now() - 30 * 60 * 1000;
         game.hiddenRecord = { 7: hiddenAt };
-        // Written just now by a pull, but the snapshot itself is from before it was hidden
+        // Written just now by a pull, but the snapshot itself and this device's last look are from before it
+        // was hidden (a pull never records a look)
         game.snapshots = [snapshot(7, 'Alt Cow', hiddenAt - 3 * 60 * 60 * 1000)];
-        game.seen = { 7: Date.now() };
+        game.seen = { 7: hiddenAt - 60_000 };
         await queueMonitorUI.initialize();
         await vi.advanceTimersByTimeAsync(0);
 
