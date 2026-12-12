@@ -228,6 +228,7 @@ describe('a stack the game shortens', () => {
         ['857K', 857771],
         ['4852K', 4852451],
         ['73M', 73633306],
+        ['10M', 10849311],
         ['5249M', 5249691800],
     ])('"%s" counts as the stack held', (text, held) => {
         expect(tileCount(text, held)).toBe(held);

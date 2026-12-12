@@ -35,7 +35,7 @@ A dungeon chest whose key had no price was treated as free to open, so the risk 
 
 ### Inventory values, sorting and watchlist
 
-- Large stacks are valued at their exact count. The game shortens 857,771 to "857K", which left badges and category totals up to 1% low.
+- Large stacks are valued at their exact count. The game shortens 10,849,311 to "10M", which left badges and category totals up to 9% low.
 - Turning Inventory Sort off puts the items back in the game's order, and the next character no longer inherits the sort.
 - An item watched only at a higher enhancement level no longer shows "Untrack" in its item menu, where pressing it did nothing.
 

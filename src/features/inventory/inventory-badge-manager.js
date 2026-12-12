@@ -88,16 +88,18 @@ function setTileData(el, key, value) {
 }
 
 /**
- * How many items a tile stands for. From 100K the game shortens the text and rounds it down (857,771 reads
- * "857K"), so a shortened figure takes the stack's own count when that count is one it could stand for.
+ * How many items a tile stands for. From 100K the game shortens the text and rounds it down to a whole
+ * unit (857,771 reads "857K", 10,849,311 reads "10M"), so a shortened figure takes the stack's own count when
+ * that count is less than one unit above it.
  * @param {string} text - The tile's count text
  * @param {number|undefined} held - Count of the inventory stack with the tile's item and level
  * @returns {number}
  */
 export function tileCount(text, held) {
     const shown = parseItemCount(text, 0);
-    if (!/[kmbt]/i.test(text || '') || !Number.isFinite(held)) return shown;
-    return held >= shown && held < shown * 1.02 ? held : shown;
+    const suffix = String(text || '').match(/[kmbt]/i)?.[0];
+    if (!suffix || !Number.isFinite(held)) return shown;
+    return held >= shown && held < shown + parseItemCount(`1${suffix}`, 0) ? held : shown;
 }
 
 /**
