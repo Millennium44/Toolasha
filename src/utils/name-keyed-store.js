@@ -28,6 +28,7 @@
  */
 
 import storage from '../core/storage.js';
+import { createOwedEdits } from './owed-edits.js';
 
 /**
  * The key a name is stored under.
@@ -57,7 +58,7 @@ export function createNameKeyedStore({ key, storeName = 'settings', max = 500, i
     /** Names written since the current read began, which that read must not overwrite */
     let touched = new Set();
     /** nameKey → this tab's choice (`{value, at}`, or null for a forgotten name) until a save has landed it */
-    let unsaved = new Map();
+    const unsaved = createOwedEdits();
 
     function load() {
         if (loading) return loading;
@@ -114,7 +115,7 @@ export function createNameKeyedStore({ key, storeName = 'settings', max = 500, i
             entries[k] = { value, at: Date.now() };
             choice = entries[k];
         }
-        unsaved.set(k, choice);
+        unsaved.note(k, choice);
         prune();
 
         await load();
@@ -129,40 +130,29 @@ export function createNameKeyedStore({ key, storeName = 'settings', max = 500, i
      * @returns {Promise<void>}
      */
     async function save() {
-        const landing = new Map(unsaved);
-        if (landing.size === 0) return;
+        if (unsaved.size === 0) return;
+        // Nothing readable under the key: what this tab holds is all there is to write
+        const owed = unsaved.take({
+            shape: 'object',
+            whole: () => ({ ...entries }),
+            apply: (held, landing) => {
+                const next = { ...held };
+                for (const [name, choice] of landing) {
+                    if (choice) next[name] = choice;
+                    else delete next[name];
+                }
+                const names = Object.keys(next);
+                if (names.length > max) {
+                    names
+                        .sort((a, b) => (Number(next[a]?.at) || 0) - (Number(next[b]?.at) || 0))
+                        .slice(0, names.length - max)
+                        .forEach((name) => delete next[name]);
+                }
+                return next;
+            },
+        });
         try {
-            const result = await storage.update(
-                key,
-                (stored) => {
-                    let held = stored;
-                    if (typeof held === 'string') {
-                        try {
-                            held = JSON.parse(held);
-                        } catch {
-                            held = null;
-                        }
-                    }
-                    // Nothing readable under the key: what this tab holds is all there is to write
-                    const next =
-                        held && typeof held === 'object' && !Array.isArray(held) ? { ...held } : { ...entries };
-                    for (const [name, choice] of landing) {
-                        if (choice) next[name] = choice;
-                        else delete next[name];
-                    }
-                    const names = Object.keys(next);
-                    if (names.length > max) {
-                        names
-                            .sort((a, b) => (Number(next[a]?.at) || 0) - (Number(next[b]?.at) || 0))
-                            .slice(0, names.length - max)
-                            .forEach((name) => delete next[name]);
-                    }
-                    return next;
-                },
-                storeName
-            );
-            if (!result) return;
-            for (const [name, choice] of landing) if (unsaved.get(name) === choice) unsaved.delete(name);
+            owed.settle(await storage.update(key, (stored) => owed.fold(stored), storeName));
         } catch (error) {
             console.error(`[NameKeyedStore] Saving ${key} failed:`, error);
         }
@@ -179,7 +169,7 @@ export function createNameKeyedStore({ key, storeName = 'settings', max = 500, i
             entries = {};
             loading = null;
             touched = new Set();
-            unsaved = new Map();
+            unsaved.clear();
         },
     };
 }
