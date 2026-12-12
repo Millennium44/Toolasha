@@ -88,9 +88,13 @@ vi.mock('../../core/storage.js', () => ({
             const k = `${store}:${key}`;
             return k in game.storage ? game.storage[k] : fallback;
         },
-        set: async (key, value, store = 'settings') => {
+        // A write's fold runs against what is stored, as IndexedDB does inside the write's own transaction
+        set: async (key, value, store = 'settings', _immediate = false, options = {}) => {
             game.writes += 1;
-            game.storage[`${store}:${key}`] = JSON.parse(JSON.stringify(value));
+            const k = `${store}:${key}`;
+            const stored = k in game.storage ? JSON.parse(JSON.stringify(game.storage[k])) : undefined;
+            const next = options.fold ? options.fold(stored, value) : value;
+            game.storage[k] = JSON.parse(JSON.stringify(next ?? value));
             return true;
         },
     },
