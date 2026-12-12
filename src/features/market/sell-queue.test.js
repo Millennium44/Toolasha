@@ -369,6 +369,36 @@ describe('what the queue holds back from every other plan', () => {
         expect(ledger.released).toContain('sellQueue');
     });
 
+    test('a marketplace that never opens gives back what a second item claimed meanwhile', async () => {
+        vi.useFakeTimers();
+        const nav = document.createElement('div');
+        try {
+            dataManagerMock.inventory = [
+                { itemHrid: '/items/cheese', itemLocationHrid: '/item_locations/inventory', count: 12 },
+                { itemHrid: '/items/wine', itemLocationHrid: '/item_locations/inventory', count: 6 },
+            ];
+            tabsState.container = null;
+            nav.className = 'NavigationBar_nav__3uuUl';
+            nav.innerHTML = '<svg aria-label="navigationBar.marketplace"></svg>';
+            document.body.appendChild(nav);
+
+            observerState.handler(popper('<a href="/items/cheese">Cheese</a>'));
+            shiftRightClickInventory();
+            observerState.handler(popper('<a href="/items/wine">Wine</a>'));
+            shiftRightClickInventory();
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(ledger.reserved.at(-1).lines).toHaveLength(2);
+            expect(ledger.released).toHaveLength(0);
+
+            // The wait for the marketplace tabs runs out
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(ledger.released).toContain('sellQueue');
+        } finally {
+            nav.remove();
+            vi.useRealTimers();
+        }
+    });
+
     /*
      * `addToQueue` awaits the reservation write (and, on a cold start, the
      * marketplace opening) while the queue it is building is module state

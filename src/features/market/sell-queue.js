@@ -481,7 +481,8 @@ async function addToQueue(itemHrid, itemName) {
             const success = await openMarketplacePage();
             if (era !== generation) return;
             if (!success) {
-                queue.length = 0;
+                // Not just the entries: an item queued while this one waited has claimed its stock already
+                handleMarketplaceCleanup();
                 return;
             }
             await new Promise((resolve) => {
