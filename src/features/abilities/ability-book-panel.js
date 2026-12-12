@@ -738,8 +738,10 @@ class AbilityBookPanel {
         Object.assign(booksCell.style, { color: COLORS.books, fontWeight: 'bold', fontSize: '17px' });
         booksCell.title = `${plan.name}: ${books === null ? 'no' : formatWithSeparator(books)} books at ${formatWithSeparator(plan.perBookExperience)} experience each.`;
 
-        const costCell = this._cell(cost === null ? 'no price' : formatKMB(cost));
-        costCell.style.color = cost === null ? ROW_COLORS.bad : ROW_COLORS.gold;
+        // No book count means nothing to buy (at the level cap, or aimed past it), which is not a missing price
+        const nothingToBuy = books === null;
+        const costCell = this._cell(nothingToBuy ? '—' : cost === null ? 'no price' : formatKMB(cost));
+        costCell.style.color = nothingToBuy ? COLORS.textDim : cost === null ? ROW_COLORS.bad : ROW_COLORS.gold;
         // A shop-floored figure is not a market quote and must not read as one.
         // The column has no room for the whole phrase the dictionary panel
         // prints, so it carries the same word and the tooltip says the rest
@@ -748,11 +750,12 @@ class AbilityBookPanel {
             label.style.fontSize = '9px';
             costCell.appendChild(label);
         }
-        costCell.title =
-            cost === null
-                ? 'Nobody is selling this book, so its cost is unknown rather than nothing.'
-                : `${formatWithSeparator(books)} books at ${formatWithSeparator(plan.bookPrice)} each` +
-                  (shop ? ', the Tester shop price, cheaper than the market.' : '.');
+        costCell.title = nothingToBuy
+            ? `${plan.name} is at the level cap, or aimed past it, so there is nothing to buy.`
+            : cost === null
+              ? 'Nobody is selling this book, so its cost is unknown rather than nothing.'
+              : `${formatWithSeparator(books)} books at ${formatWithSeparator(plan.bookPrice)} each` +
+                (shop ? ', the Tester shop price, cheaper than the market.' : '.');
 
         line.append(booksCell, costCell, this._targetInput(plan));
         return line;
