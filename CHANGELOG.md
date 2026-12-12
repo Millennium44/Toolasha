@@ -14,6 +14,33 @@ A task you protected after the page loaded could still be rerolled if reroll pro
 
 If a task finished, changed or appeared since you opened the list, "Start merged walk" shows the updated merges instead of walking the old plan.
 
+### Simulator boxes show what will run
+
+- Hours boxes are corrected to the hours that will run. An empty box uses the default, 0 becomes 1, and "1e3" is 1,000.
+- The Lab Sim room level is held to 1 to 1,300.
+
+### Simulators say when a setup would not be allowed
+
+- The sim editor warns about gear above the character's level and abilities in a locked slot. It still runs them.
+- The Skilling Simulator takes off gear the planned level cannot wear and names the pieces.
+
+### Old or partial results are marked
+
+- Optimizer results say when the actions, loadout or alchemy item have changed since the run.
+- Threshold changes copied from a stopped search say they came from a partial run.
+
+### Risk of Ruin counts a Conservation talisman
+
+Enhancing with a Conservation talisman on now counts the protections it keeps, so the cost no longer reads too high.
+
+### Alchemy item sort follows "Exclude sell tax"
+
+The item picker's Profit/hr sort and labels now leave out the tax when that setting is on, like the panel beside it.
+
+### Labyrinth restock uses your current crates
+
+The Consumables panel sizes the next runs from the crates you have picked now, not the ones your last run used.
+
 ### Saved choices survive a second tab
 
 With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
