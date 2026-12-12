@@ -1606,16 +1606,33 @@ describe('LootLogStats marks a figure built over a missing price', () => {
         expect(stats.calculateTotalValue({ '/items/milk': 3 })).toMatchObject({ askTotal: 0, minimum: false });
     });
 
-    test('an input nothing prices flags the cost, and the profit carries the flag', () => {
-        getItemPrices.mockImplementation((hrid) => (hrid === '/items/coin' ? null : null));
-        const cost = stats.calculateInputCost('/actions/x', 5);
-        expect(cost.unpricedInput).toBe(true);
+    test('an input with no ask flags the ask side only, and no bid flags the bid side only', () => {
+        getItemPrices.mockImplementation(() => ({ ask: 0, bid: 8 }));
+        let cost = stats.calculateInputCost('/actions/x', 5);
+        expect(cost).toMatchObject({ unpricedAsk: true, unpricedBid: false });
+        getItemPrices.mockImplementation(() => ({ ask: 10, bid: 0 }));
+        cost = stats.calculateInputCost('/actions/x', 5);
+        expect(cost).toMatchObject({ unpricedAsk: false, unpricedBid: true });
         const profit = stats.calculateProfit({
             actionHrid: '/actions/x',
             actionCount: 5,
             drops: { '/items/coin': 10 },
         });
-        expect(profit.unpricedInput).toBe(true);
+        expect(profit).toMatchObject({ unpricedAsk: false, unpricedBid: true });
+    });
+
+    test('a profit row marks only the side whose cost left an input out', () => {
+        getItemPrices.mockImplementation(() => ({ ask: 10, bid: 0 }));
+        const profit = stats.calculateProfit({
+            actionHrid: '/actions/x',
+            actionCount: 5,
+            drops: { '/items/coin': 100 },
+        });
+        const text = buildLootLogSummaryText(
+            { actionHrid: '/actions/x', actionCount: 5, drops: { '/items/coin': 100 } },
+            { itemInfo: (hrid) => stats.resolveItemPricing(hrid), actionName: () => 'X', profit }
+        );
+        expect(text).toMatch(/Profit: [^~\n]+\/~/);
     });
 
     test('fully priced inputs leave the profit unflagged', () => {
@@ -1625,6 +1642,6 @@ describe('LootLogStats marks a figure built over a missing price', () => {
             actionCount: 5,
             drops: { '/items/coin': 10 },
         });
-        expect(profit.unpricedInput).toBe(false);
+        expect(profit).toMatchObject({ unpricedAsk: false, unpricedBid: false });
     });
 });

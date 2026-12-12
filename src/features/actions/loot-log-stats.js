@@ -82,6 +82,31 @@ export const LOOT_LOG_CSV_COLUMNS = [
 ];
 
 /**
+ * A profit pair as text, with each side marked on its own: a side whose cost leaves out an unpriced input reads
+ * "~", the other keeps whatever minimum or guess mark the figure carries.
+ * @param {number} ask - Ask-side figure
+ * @param {number} bid - Bid-side figure
+ * @param {{minimum?: boolean, guess?: boolean, unpricedAsk?: boolean, unpricedBid?: boolean}} profit - From `calculateProfit`
+ * @returns {{text: string, title: string}} `ask/bid` with marks, and the tooltip
+ */
+function profitPair(ask, bid, profit) {
+    const askMark = valueMark({ minimum: profit.minimum, guess: profit.guess, unpricedInput: profit.unpricedAsk });
+    const bidMark = valueMark({ minimum: profit.minimum, guess: profit.guess, unpricedInput: profit.unpricedBid });
+    const askText = formatLargeNumber(ask, 1);
+    const bidText = formatLargeNumber(bid, 1);
+    if (askMark.prefix === bidMark.prefix) {
+        return { text: `${askMark.prefix}${askText}/${bidText}`, title: askMark.title };
+    }
+    return {
+        text: `${askMark.prefix}${askText}/${bidMark.prefix}${bidText}`,
+        title: [askMark.title, bidMark.title]
+            .filter(Boolean)
+            .filter((t, i, a) => a.indexOf(t) === i)
+            .join(' '),
+    };
+}
+
+/**
  * The enhancement level a drop key carries (`/items/foo::12` is +12), 0 for a plain one.
  * @param {string} hrid - A drops key
  * @returns {number}
@@ -186,14 +211,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
     const totalMark = valueMark({ minimum, guess }).prefix;
     lines.push(`Total: ${totalMark}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)} (ask/bid)`);
     if (profit) {
-        const profitMark = valueMark({
-            minimum: profit.minimum,
-            guess: profit.guess,
-            unpricedInput: profit.unpricedInput,
-        }).prefix;
-        lines.push(
-            `Profit: ${profitMark}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`
-        );
+        lines.push(`Profit: ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
     }
 
     return lines.join('\n');
@@ -263,14 +281,7 @@ export function buildLootLogChatLine(
             `total ${valueMark({ minimum, guess }).prefix}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`
         );
         if (profit) {
-            const profitMark = valueMark({
-                minimum: profit.minimum,
-                guess: profit.guess,
-                unpricedInput: profit.unpricedInput,
-            }).prefix;
-            parts.push(
-                `profit ${profitMark}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`
-            );
+            parts.push(`profit ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
         }
         const luck = luckPart();
         if (luck) parts.push(luck);
@@ -964,7 +975,9 @@ class LootLogStats {
 
         let askCost = 0;
         let bidCost = 0;
-        let unpricedInput = false;
+        // Per side: a profit read on the ask is not wrong because the bid is missing, and the reverse
+        let unpricedAsk = false;
+        let unpricedBid = false;
         const inputs = [];
         for (const { hrid, count } of consumed) {
             let askPerItem = 1;
@@ -975,7 +988,8 @@ class LootLogStats {
                 askPerItem = prices?.ask || 0;
                 bidPerItem = prices?.bid || 0;
                 // A side nothing quotes counts as no cost at all: the profit is overstated, so say so
-                if (!(askPerItem > 0) || !(bidPerItem > 0)) unpricedInput = true;
+                if (!(askPerItem > 0)) unpricedAsk = true;
+                if (!(bidPerItem > 0)) unpricedBid = true;
                 name = dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
             }
             askCost += askPerItem * count;
@@ -983,7 +997,7 @@ class LootLogStats {
             inputs.push({ hrid, name, count, askTotal: askPerItem * count, bidTotal: bidPerItem * count });
         }
 
-        return { askCost, bidCost, inputs, unpricedInput };
+        return { askCost, bidCost, inputs, unpricedAsk, unpricedBid };
     }
 
     /**
@@ -1050,7 +1064,8 @@ class LootLogStats {
             inputs: inputCost.inputs,
             minimum,
             guess,
-            unpricedInput: inputCost.unpricedInput,
+            unpricedAsk: inputCost.unpricedAsk,
+            unpricedBid: inputCost.unpricedBid,
         };
     }
 
@@ -1324,12 +1339,8 @@ class LootLogStats {
         if (profit) {
             const profitLine = document.createElement('div');
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(profit.askProfit, profit.bidProfit)};`;
-            const profitMark = valueMark({
-                minimum: profit.minimum,
-                guess: profit.guess,
-                unpricedInput: profit.unpricedInput,
-            });
-            profitLine.textContent = `Profit: ${profitMark.prefix}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`;
+            const profitMark = profitPair(profit.askProfit, profit.bidProfit, profit);
+            profitLine.textContent = `Profit: ${profitMark.text}`;
             if (profitMark.title) profitLine.title = profitMark.title;
             wrapper.appendChild(profitLine);
         }
@@ -2054,14 +2065,8 @@ class LootLogStats {
             dayProfitSpan.className = 'mwi-loot-log-day-profit';
             const dayProfitAsk = (profit.askProfit * 86400) / duration;
             const dayProfitBid = (profit.bidProfit * 86400) / duration;
-            const dayProfitMark = valueMark({
-                minimum: profit.minimum,
-                guess: profit.guess,
-                unpricedInput: profit.unpricedInput,
-            });
-            dayProfitSpan.textContent =
-                `Daily Profit: ${dayProfitMark.prefix}${formatLargeNumber(dayProfitAsk, 1)}/${formatLargeNumber(dayProfitBid, 1)}` +
-                rateSuffix;
+            const dayProfitMark = profitPair(dayProfitAsk, dayProfitBid, profit);
+            dayProfitSpan.textContent = `Daily Profit: ${dayProfitMark.text}` + rateSuffix;
             const dayProfitTitle = [dayProfitMark.title, rateTitle].filter(Boolean).join(' ');
             if (dayProfitTitle) dayProfitSpan.title = dayProfitTitle;
             dayProfitSpan.style.float = 'right';
