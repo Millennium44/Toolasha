@@ -818,6 +818,68 @@ describe('inventory index', () => {
         expect(dataManager._itemIndexOf('nope')).toBe(-1);
     });
 
+    test('action_completed removes a stack it used up, and the rest stay findable', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+        const at = (id, count) => ({
+            id,
+            count,
+            itemHrid: `/items/${id}`,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        dataManager.characterItems = [at('cotton_fabric', 10), at('egg', 5)];
+        dataManager._itemIndexById = null;
+        dataManager.characterActions = [];
+
+        webSocketHandlers.get('action_completed')(
+            buildActionCompleted({
+                endCharacterAction: buildCharacterAction({ id: 99, isDone: true }),
+                endCharacterItems: [at('cotton_fabric', 0), at('cotton_hat', 1), at('egg', 7), at('never_held', 0)],
+            })
+        );
+
+        expect(dataManager.characterItems.map((i) => [i.id, i.count])).toEqual([
+            ['egg', 7],
+            ['cotton_hat', 1],
+        ]);
+    });
+
+    test('action_completed moves the progress of the task it advanced, and leaves the others', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+        const quest = (id, currentCount, status = '/quest_status/in_progress') => ({
+            id,
+            category: '/quest_category/random_task',
+            actionHrid: `/actions/foraging/${id}`,
+            currentCount,
+            goalCount: 236,
+            status,
+        });
+        dataManager.characterItems = [];
+        dataManager.characterActions = [];
+        dataManager.characterQuests = [quest('misty_forest', 0), quest('egg', 4)];
+        const complete = (endCharacterQuests) =>
+            webSocketHandlers.get('action_completed')(
+                buildActionCompleted({
+                    endCharacterAction: buildCharacterAction({ id: 99, isDone: true }),
+                    endCharacterItems: [],
+                    endCharacterQuests,
+                })
+            );
+
+        complete([quest('misty_forest', 1)]);
+        complete([]);
+        complete(null);
+        expect(dataManager.characterQuests.map((q) => [q.id, q.currentCount])).toEqual([
+            ['misty_forest', 1],
+            ['egg', 4],
+        ]);
+
+        // Finished: no longer a running task, but still on the board to claim
+        complete([quest('misty_forest', 236, '/quest_status/completed')]);
+        expect(dataManager.getActiveTaskActionHrids()).toEqual(['/actions/foraging/egg']);
+        expect(dataManager.characterQuests).toHaveLength(2);
+        dataManager.characterQuests = [];
+    });
+
     test('action_completed inventory updates go through the same index', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         const { default: webSocketHook } = await import('./websocket.js');
