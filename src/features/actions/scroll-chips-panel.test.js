@@ -155,6 +155,7 @@ beforeEach(async () => {
     scrollSimulator.scrollsByLoadout = {};
     scrollSimulator.initialized = false;
     scrollSimulator.switchHandler = null;
+    scrollSimulator._unsaved = new Map(); // selections owed to the store outlive a reload
     scrollSimulator.owner = null;
     await scrollSimulator.initialize();
 });

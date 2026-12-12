@@ -104,6 +104,10 @@ class ScrollSimulator {
                     next[name] = new Set(arr);
                 }
             }
+            // A selection saved here whose write has not landed is still this character's choice
+            for (const [name, arr] of this._owedFor(charId).entries()) {
+                if (!(name in held)) next[name] = new Set(arr);
+            }
             this.scrollsByLoadout = next;
             this.owner = charId;
             this.initialized = true;

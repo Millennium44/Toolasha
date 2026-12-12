@@ -214,6 +214,7 @@ beforeEach(() => {
     scrollSimulator.scrollsByLoadout = {};
     scrollSimulator.initialized = false;
     scrollSimulator.switchHandler = null;
+    scrollSimulator._unsaved = new Map(); // selections owed to the store outlive a reload
     scrollSimulator.owner = null;
     // What startObserving() wires, without its panel scan
     onSelection = () => quickInputButtons._onScrollSelectionChanged();

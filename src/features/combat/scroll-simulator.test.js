@@ -52,6 +52,7 @@ describe('scroll simulator', () => {
         scrollSimulator.scrollsByLoadout = {};
         scrollSimulator.initialized = false;
         scrollSimulator.switchHandler = null;
+        scrollSimulator._unsaved = new Map(); // selections owed to the store outlive a reload
         scrollSimulator.owner = null;
         await scrollSimulator.initialize();
     });
@@ -178,6 +179,7 @@ describe('scroll simulator', () => {
         scrollSimulator.owner = null;
         scrollSimulator.initialized = false;
         scrollSimulator.switchHandler = null;
+        scrollSimulator._unsaved = new Map(); // selections owed to the store outlive a reload
         game.switchHandlers = [];
 
         let release;
