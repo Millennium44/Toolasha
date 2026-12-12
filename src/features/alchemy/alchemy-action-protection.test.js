@@ -73,6 +73,7 @@ vi.mock('../../utils/character-key.js', () => ({
 }));
 
 const { default: alchemyActionProtection } = await import('./alchemy-action-protection.js');
+const { alchemyActionProtection: protectionInstance } = await import('./alchemy-action-protection.js');
 const { default: alchemyItemPins } = await import('./alchemy-item-pins.js');
 
 /**
@@ -105,6 +106,8 @@ const catalystSlot = () => document.querySelector('[class*="ItemSelector_emptySl
 const allCatalystSlots = () => document.querySelectorAll('[class*="ItemSelector_emptySlot"]');
 
 beforeEach(() => {
+    // Ticks owed to the store outlive disable(), so a test starts with none
+    protectionInstance._owedTicks.clear();
     document.body.innerHTML = '';
     document.head.innerHTML = '';
     observerReady.handlers = [];

@@ -91,10 +91,12 @@ class AlchemyActionProtection {
             for (const [type, categories] of Object.entries(saved)) {
                 this.protectedMap.set(type, new Set(categories));
             }
+            this._applyOwedTicks(key);
         } else {
             for (const [type, categories] of Object.entries(DEFAULT_PROTECTION)) {
                 this.protectedMap.set(type, new Set(categories));
             }
+            this._applyOwedTicks(key);
             if (read) {
                 await this._saveProtection(owner);
             } else {
@@ -802,6 +804,22 @@ class AlchemyActionProtection {
     }
 
     /**
+     * Put the ticks made here that no write has landed back on a list just read, so a tick still queued or
+     * refused when the feature was switched off (or the character left) is not undone by the list read back.
+     * @param {string} key - The list's storage key
+     * @private
+     */
+    _applyOwedTicks(key) {
+        for (const [tick, checked] of this._owedTicks.for(key).entries()) {
+            const [type, hrid] = tick.split('|');
+            const set = this.protectedMap.get(type) || new Set();
+            if (checked) set.add(hrid);
+            else set.delete(hrid);
+            this.protectedMap.set(type, set);
+        }
+    }
+
+    /**
      * @param {string} [owner] - Whose list to file this under; defaults to
      *   whoever is logged in, which is right for every call made from a click
      * @returns {Promise<void>}
@@ -867,8 +885,6 @@ class AlchemyActionProtection {
 
         this.isInitialized = false;
         this._listUnreadable = false;
-        // Turning the feature off ends its session: ticks still owed are dropped with the in-memory list
-        this._owedTicks.clear();
         this.protectedMap.clear();
 
         const warning = document.querySelector('.mwi-alchemy-protection-warning');

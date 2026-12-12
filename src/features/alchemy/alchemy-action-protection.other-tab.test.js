@@ -92,6 +92,7 @@ const press = async (category, checked) => {
 };
 
 beforeEach(() => {
+    protection._owedTicks.clear();
     protection.disable();
     world.refuse = false;
     world.queued = false;
