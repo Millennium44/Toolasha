@@ -318,3 +318,80 @@ export function sparkText(values) {
         )
         .join('');
 }
+
+/**
+ * Every floor the ledger watched from its first sighting to the descent, one entry per floor per run. A partial
+ * floor (joined mid-floor, a gap in the messages, the floor a run ended on) is left out entirely: its figures are
+ * floors, not measurements, and an average over them would read low. A record from before floors were kept has
+ * none to give. Each run is read once (`distinctRuns`); the run's own trust does not matter, a floor's fullness is
+ * its own.
+ * @param {Array<Object>} runs - Ledger records
+ * @returns {Array<{floor: number, shrouds: number, beacons: number}>}
+ */
+export function fullFloors(runs) {
+    const out = [];
+    for (const run of distinctRuns(runs)) {
+        const floors = run?.floors;
+        if (!floors || typeof floors !== 'object') continue;
+        for (const [key, entry] of Object.entries(floors)) {
+            const floor = Math.floor(Number(key));
+            if (!(floor >= 1) || !entry || typeof entry !== 'object' || entry.partial !== false) continue;
+            const shrouds = Number(entry.shrouds);
+            const beacons = Number(entry.beacons);
+            if (!Number.isFinite(shrouds) || shrouds < 0 || !Number.isFinite(beacons) || beacons < 0) continue;
+            out.push({ floor, shrouds, beacons });
+        }
+    }
+    return out;
+}
+
+/** Floors a figure needs before it is quoted as an average or acted on */
+export const MIN_FLOORS_FOR_DECISION = 3;
+
+/**
+ * What the full floors say about one floor number (or, with no number, about each floor).
+ * `shroudAverage` reads every full floor; `freeAverage` only the ones where no beacon was placed. A floor cleared
+ * with beacons lets the route avoid rooms it would otherwise shroud, so `shroudAverage` over lit floors is a lower
+ * bound of what the floor needs without them: callers that act on it say how many floors were lit.
+ * @param {Array<Object>} runs - Ledger records
+ * @param {number} floor - Floor number
+ * @returns {{floors: number, shroudAverage: number, beaconAverage: number, lit: number, free: number,
+ *   freeAverage: number|null}|null} Null when no full floor is recorded at this number: "no data" is not zero
+ */
+export function floorSummary(runs, floor) {
+    const rows = fullFloors(runs).filter((row) => row.floor === floor);
+    if (!rows.length) return null;
+    const mean = (list, pick) => list.reduce((sum, row) => sum + pick(row), 0) / list.length;
+    const free = rows.filter((row) => row.beacons === 0);
+    return {
+        floors: rows.length,
+        shroudAverage: mean(rows, (row) => row.shrouds),
+        beaconAverage: mean(rows, (row) => row.beacons),
+        lit: rows.length - free.length,
+        free: free.length,
+        freeAverage: free.length ? mean(free, (row) => row.shrouds) : null,
+    };
+}
+
+/** The floor numbers that have at least one full floor, ascending */
+export function recordedFloorNumbers(runs) {
+    return [...new Set(fullFloors(runs).map((row) => row.floor))].sort((a, b) => a - b);
+}
+
+/**
+ * The figure the skip-beacons rule judges a floor by: beacon-free floors once there are enough of them (they are
+ * what skipping beacons would look like), otherwise every full floor, flagged when some were lit.
+ * @param {Object|null} summary - From `floorSummary`
+ * @returns {{average: number, floors: number, lit: number, basis: 'beacon-free'|'all'}|null} Null under
+ *   MIN_FLOORS_FOR_DECISION floors
+ */
+export function decisionSample(summary) {
+    if (!summary) return null;
+    if (summary.free >= MIN_FLOORS_FOR_DECISION) {
+        return { average: summary.freeAverage, floors: summary.free, lit: 0, basis: 'beacon-free' };
+    }
+    if (summary.floors >= MIN_FLOORS_FOR_DECISION) {
+        return { average: summary.shroudAverage, floors: summary.floors, lit: summary.lit, basis: 'all' };
+    }
+    return null;
+}
