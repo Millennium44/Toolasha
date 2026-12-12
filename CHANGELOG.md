@@ -6,6 +6,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Enhancement Tracker charges the mirror only when it is used
+
+The game uses a Philosopher's Mirror from your protect-from level up. Below that the tracker charged a mirror and a copy for an ordinary attempt, and at +1 it charged materials when the mirror was used.
+
+### Combined enhancing sessions and calibration
+
+- Combining a session that has no forecast with one that does no longer shows an inflated attempt factor.
+- Runs that missed attempts during a page reload no longer count toward the enhancing calibration, where they made your luck look better than it was.
+
 ### Clearing a number box no longer saves 0
 
 Emptying a number setting, or a box in the Bulk Sell rules, dungeon shop planner, Guild Trial Sim or Combat Level targets, saved 0 or the lowest value, which could switch a rule off. An empty box is now ignored, and an empty Talisman "Balanced" weight goes back to its default. Type 0 to save 0.
