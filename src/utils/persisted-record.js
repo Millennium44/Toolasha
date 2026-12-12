@@ -746,10 +746,11 @@ export function createPersistedRecord({
          * @param {Object} [options]
          * @param {boolean} [options.overwrite=false] - Write memory as-is; for
          *   intentional removals only
+         * @param {() => void} [options.onLanded] - For an `overwrite`: called when it commits, as `storage.set`'s
          * @returns {Promise<boolean>} Whether a write landed
          */
-        save({ overwrite = false } = {}) {
-            if (overwrite || !isAtomic()) return record._queueSave({ overwrite });
+        save({ overwrite = false, onLanded } = {}) {
+            if (overwrite || !isAtomic()) return record._queueSave({ overwrite, onLanded });
             if (!unwritten) unwrittenKey = key();
             unwritten = true;
             if (deferMs === 0) return record._queueSave({ overwrite: false });
@@ -797,10 +798,11 @@ export function createPersistedRecord({
          * behind the saves already asked for. See `save`.
          * @param {Object} [options]
          * @param {boolean} [options.overwrite=false] - As `save`
+         * @param {() => void} [options.onLanded] - As `save`
          * @returns {Promise<boolean>} Whether a write landed
          * @private
          */
-        _queueSave({ overwrite = false } = {}) {
+        _queueSave({ overwrite = false, onLanded } = {}) {
             if (!overwrite && saving && waitingSave) return waitingSave;
             /**
              * The generation the save was ASKED FOR in, not the one its queued
@@ -879,7 +881,7 @@ export function createPersistedRecord({
                         immediate,
                         // A merge that needs an awaited `prepare` cannot run inside a transaction
                         overwrite || prepare
-                            ? {}
+                            ? { onLanded: overwrite ? onLanded : undefined }
                             : { fold: (stored, held) => (stored === undefined ? held : merge(stored, held)) }
                     );
                 } catch (error) {
@@ -1042,7 +1044,7 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
  * never folds against, or into, another's list. A line's `base` moves only when one of its own asks is
  * known to have landed, and to what that ask's view held: never to what the write put down, which can
  * hold what another tab added and this view has not got, so that its absence would read as a removal made
- * here.
+ * here. What says it landed is the commit itself (`onLanded`), however late that comes.
  *
  * An ask goes straight to `storage.set` rather than through the save chain, which would hold it behind the
  * one before for that one's whole debounce, out of reach of a flush. Storage's queue coalesces them: the
@@ -1054,13 +1056,11 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
  *
  * Before the first readable load, and during one, there is no line to trust: an ask folds through `merge`,
  * which keeps everything on both sides. A write that fails moves nothing and its ask stays unlanded, so the
- * next save or load still carries it. Storage then lands it from its requeue, or commits it late after
- * reporting failure, and tells nobody, so from that failure `base` may be behind what is stored, and a
- * re-added item would read as one another tab removed. So a failure marks its line untrusted, and every ask
- * of that line, the failed one included, folds through `merge` when it lands. Nothing is deleted; a removal
- * made on that line waits and comes back at the next load, which is what ends it: a new line's `base` is what
- * that load read, its view holds all of that (a failed ask folds over it as a union), so only a removal made
- * after it can take anything out. With no load a line stays untrusted for the rest of the page.
+ * next save or load still carries it. A write that was rolled back changed nothing, so `base` is still right. One
+ * that timed out may yet commit, and until storage says which, `base` may be behind what is stored and a re-added
+ * item would read as one another tab removed: every ask of that line that folds meanwhile goes through `merge`,
+ * which deletes nothing (a removal made in that window comes back at the next load). The answer, or a later ask
+ * of the line landing, ends that.
  *
  * Once loaded, memory stays exactly what the owner last `set` or mutated: what another tab added reaches
  * this tab's view at its next load. An owner must adopt `get()` after a load.
@@ -1105,10 +1105,20 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
 
     let trustMemory = false;
     /**
-     * The newest readable load's `{key, base, landed, untrusted}`: what it read, which ask last moved that on,
-     * and whether a write of this line has failed, so that `base` can no longer be relied on
+     * The newest readable load's `{key, base, landed, untrusted, open}`: what it read, which ask last moved that
+     * on, whether a clear of this line was reported as failed, and the asks whose fold ran in a transaction that
+     * has not said how it ended. While either of those holds, `base` cannot be relied on (`isUnsure`)
      */
     let line = null;
+    const isUnsure = (of) => of.untrusted || of.open.size > 0;
+    /** A write stating `value` landed: what is stored was made from it, whatever became of older writes */
+    const advance = (of, seq, value) => {
+        for (const ask of of.open) if (ask.seq <= seq) of.open.delete(ask);
+        if (seq <= of.landed) return;
+        of.base = value;
+        of.landed = seq;
+        of.untrusted = false;
+    };
     /** Bumped by every load and reset, so one that was overtaken does not speak for the record */
     let epoch = 0;
     let lastSeq = 0;
@@ -1123,15 +1133,15 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
     /**
      * What an ask puts down over a stored value. `under` is an older ask of another line, which its view
      * was not read over, so its edits are folded in first rather than replaced. Untrusted is read here, as
-     * the fold runs, so a failed ask's requeue is held to it as well.
-     * @param {{value: *, line: ?{base: *, untrusted: boolean}, under: ?Object}} ask
+     * the fold runs, so an ask that is tried again is held to it as well.
+     * @param {{value: *, line: ?{base: *, untrusted: boolean, open: Set}, under: ?Object}} ask
      * @param {*} stored - undefined when nothing is stored
      * @returns {*} The value to write
      */
     const foldAsk = (ask, stored) => {
         const beneath = ask.under ? foldAsk(ask.under, stored) : stored;
         if (beneath === undefined) return ask.value;
-        if (!ask.line || ask.line.untrusted) return merge(beneath, ask.value);
+        if (!ask.line || isUnsure(ask.line)) return merge(beneath, ask.value);
         return withGroups(
             ask.line.base,
             beneath,
@@ -1152,9 +1162,16 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
         unlanded.set(ask.key, ask);
         const fold = (stored) => {
             ask.refused = false;
+            if (stored !== undefined && ask.line && seq < ask.line.landed) {
+                // A newer ask of this line got there first (writes waiting for a connection can run out of
+                // order), and its view already carried or undid everything here
+                ask.folded = true;
+                return stored;
+            }
             try {
                 const next = foldAsk(ask, stored);
                 ask.folded = true;
+                ask.line?.open.add(ask);
                 return next;
             } catch (error) {
                 // The stored copy goes back as it was: writing the view whole could erase the other tab's edits
@@ -1163,29 +1180,29 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
                 return stored;
             }
         };
+        const onRolledBack = () => ask.line?.open.delete(ask);
+        const onLanded = () => {
+            // A refused fold wrote the stored copy back as it was, so `base` is no further behind than it was
+            if (ask.refused || !ask.folded) return onRolledBack();
+            if (unlanded.get(ask.key) === ask) unlanded.delete(ask.key);
+            if (ask.line) advance(ask.line, seq, ask.value);
+        };
+        const writeOptions = { fold, onLanded, onRolledBack };
         const landing = (async () => {
             let written = false;
             try {
-                written = await storage.set(ask.key, ask.value, store, immediate, { fold });
+                written = await storage.set(ask.key, ask.value, store, immediate, writeOptions);
                 // Answered for a write that was not this one: a flush in flight when this was queued shares its
                 // callers with the slot, and a plain write can replace it. Still on its way, so ask again
                 if (written && !ask.folded && !ask.refused && unlanded.get(ask.key) === ask) {
-                    written = await storage.set(ask.key, ask.value, store, immediate, { fold });
+                    written = await storage.set(ask.key, ask.value, store, immediate, writeOptions);
                 }
             } catch (error) {
                 console.error(`[${label}] Saving ${base} failed:`, error);
             }
-            if (!written && ask.line) ask.line.untrusted = true;
-            // A refused fold wrote the stored copy back as it was, so `base` is no further behind than it was
             if (!written || ask.refused) return false;
             // An ask a newer one replaced in the queue never ran: what landed is the newer one's business
-            if (ask.folded) {
-                if (unlanded.get(ask.key) === ask) unlanded.delete(ask.key);
-                if (ask.line && seq > ask.line.landed) {
-                    ask.line.base = ask.value;
-                    ask.line.landed = seq;
-                }
-            }
+            if (ask.folded) onLanded();
             return true;
         })();
         lastLanding = landing;
@@ -1198,7 +1215,7 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
         merge: (stored, memory) => {
             const read = snapshotOf(stored);
             const folded = merge(stored, memory);
-            line = read ? { key: readKey, base: read.value, landed: 0, untrusted: false } : null;
+            line = read ? { key: readKey, base: read.value, landed: 0, untrusted: false, open: new Set() } : null;
             const newest = unlanded.get(readKey);
             const ask = !newest || newest.seq === carried?.seq ? carried : newest;
             const rebased = ask ? snapshotOf(foldAsk(ask, folded)) : null;
@@ -1222,8 +1239,9 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
                   ...before,
                   line: from && {
                       base: from.base,
+                      open: new Set(),
                       get untrusted() {
-                          return from.untrusted;
+                          return isUnsure(from);
                       },
                   },
               }
@@ -1245,13 +1263,13 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
         const cleared = line;
         unlanded.delete(cleared ? cleared.key : keyNow());
         const seq = ++lastSeq;
-        const written = await save(saveOptions);
-        // Storage requeues a failed clear like any other write
-        if (!written && cleared) cleared.untrusted = true;
-        if (written && copy && cleared && seq > cleared.landed) {
-            cleared.base = copy.value;
-            cleared.landed = seq;
-        }
+        const onLanded = () => {
+            if (copy && cleared) advance(cleared, seq, copy.value);
+        };
+        const written = await save({ ...saveOptions, onLanded });
+        // Storage requeues a failed clear like any other write. Until it, or a later ask, lands there is no telling
+        if (written) onLanded();
+        else if (cleared && seq > cleared.landed) cleared.untrusted = true;
         return written;
     };
     record.save = (saveOptions = {}) => {

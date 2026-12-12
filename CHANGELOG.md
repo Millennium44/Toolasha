@@ -135,7 +135,7 @@ A choice whose save fails is kept and saved with your next one. This fixes lost 
 
 ### An old choice no longer comes back over another tab's
 
-With several tabs open, a class override, player color or similar saved choice that saved late could be written again over a newer one made in another tab. Each choice now counts as saved the moment it really is, so it is written once.
+With several tabs open, a slow or failed save in one tab could later put its old class overrides, player colors, custom prices or collection filters back over newer ones made in another. Each change is now written once, and the other tab's changes stay.
 
 ### Saved choices survive a second tab
 

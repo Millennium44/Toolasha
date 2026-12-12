@@ -140,6 +140,97 @@ describe('an edit that landed is not written over another tab', () => {
     });
 });
 
+describe('a write that commits after its timeout is not written a second time', () => {
+    const late = async (start) => {
+        const release = holdAnswers();
+        const answer = start();
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + storage.writeTimeoutMs + 20);
+        release();
+        await settle();
+        return answer;
+    };
+
+    test('a plain value: the queued copy goes, and another tab is left alone', async () => {
+        expect(await late(() => storage.set(KEY, ['mine'], 'settings'))).toBe(false);
+        expect(storage.pendingWrites.size).toBe(0);
+        data.set(KEY, ['theirs']);
+        await storage.flushAll();
+        expect(data.get(KEY)).toEqual(['theirs']);
+    });
+
+    test('a flushed value the same way', async () => {
+        storage.set(KEY, ['mine'], 'settings');
+        const release = holdAnswers();
+        const flushing = storage.flushAll();
+        await vi.advanceTimersByTimeAsync(storage.writeTimeoutMs + 10);
+        await flushing;
+        expect(storage.pendingWrites.size).toBe(1);
+        release();
+        await settle();
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('a newer value queued meanwhile is kept', async () => {
+        const release = holdAnswers();
+        storage.set(KEY, ['old'], 'settings');
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + storage.writeTimeoutMs + 20);
+        storage.set(KEY, ['new'], 'settings');
+        release();
+        await settle();
+        expect(data.get(KEY)).toEqual(['old']);
+        await debounce();
+        expect(data.get(KEY)).toEqual(['new']);
+    });
+
+    test('an edit made over the queued copy folds into what is stored by then', async () => {
+        const release = holdAnswers();
+        storage.set(KEY, ['reset'], 'settings');
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + storage.writeTimeoutMs + 20);
+        edit('a', true);
+        release();
+        await settle();
+        data.set(KEY, ['reset', 'theirs']);
+        await debounce();
+        expect(data.get(KEY)).toEqual(['reset', 'theirs', 'a']);
+    });
+
+    test('an edit made over a queued copy that never commits folds into that copy', async () => {
+        holds.refuse = true;
+        storage.set(KEY, ['reset'], 'settings');
+        await debounce();
+        edit('a', true);
+        edit('b', true);
+        holds.refuse = false;
+        await debounce();
+        expect(data.get(KEY)).toEqual(['reset', 'a', 'b']);
+    });
+
+    test('an immediate edit over a queued copy that never commits folds into that copy', async () => {
+        holds.refuse = true;
+        storage.set(KEY, ['reset'], 'settings');
+        await debounce();
+        holds.refuse = false;
+        await Promise.all([edit('a', true, { immediate: true }), settle()]);
+        expect(data.get(KEY)).toEqual(['reset', 'a']);
+    });
+
+    test('a queued write an update took over, when the update commits late', async () => {
+        edit('a', true);
+        const release = holdAnswers();
+        const updating = storage.update(KEY, (held) => [...held, 'u'], 'settings');
+        await vi.advanceTimersByTimeAsync(storage.writeTimeoutMs + 10);
+        expect(await updating).toBeNull();
+        expect(storage.pendingWrites.size).toBe(1);
+        release();
+        await settle();
+        expect(storage.pendingWrites.size).toBe(0);
+        expect(owed.size).toBe(0);
+        data.set(KEY, ['theirs']);
+        await debounce();
+        expect(data.get(KEY)).toEqual(['theirs']);
+    });
+});
+
 describe('an edit whose write never committed stays owed', () => {
     test('its fold ran and the transaction was aborted', async () => {
         holds.refuse = true;

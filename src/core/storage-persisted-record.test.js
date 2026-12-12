@@ -821,7 +821,7 @@ describe('a threeWay record whose save has not landed yet', () => {
             expect(pinned(PINS_A)).toEqual(['s', 'x']);
         });
 
-        test('a failed write that lands from its requeue costs at worst a removal coming back', async () => {
+        test('a failed write that lands from its requeue is written as it was asked', async () => {
             seed({ [PINS_A]: { act: ['s', 'r'] } });
             const record = pinsTab();
             await record.load();
@@ -829,14 +829,13 @@ describe('a threeWay record whose save has not landed yet', () => {
             writePins(record, ['s', 'x', 'k']);
             await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 10);
             await storage.flushAll();
-            expect(pinned(PINS_A)).toEqual(['s', 'r', 'x', 'k']);
+            expect(pinned(PINS_A)).toEqual(['s', 'x', 'k']);
 
-            // The mild direction: x, taken off now, stays stored until the next load
             writePins(record, ['s', 'k', 'y']);
             await settle();
-            expect(pinned(PINS_A).sort()).toEqual(['k', 'r', 's', 'x', 'y']);
+            expect(pinned(PINS_A).sort()).toEqual(['k', 's', 'y']);
 
-            // The severe direction: r, put back, is not read as something another tab took off
+            // r, put back, is not read as something another tab took off
             writePins(record, ['s', 'k', 'y', 'r']);
             await settle();
             expect(pinned(PINS_A)).toContain('r');
@@ -923,7 +922,7 @@ describe('a threeWay record whose save has not landed yet', () => {
         });
     });
 
-    describe('a list whose write failed folds as a union until its next load', () => {
+    describe('a list whose write failed', () => {
         const refused = async (record, list) => {
             const failed = writePins(record, list);
             await writeIsRefused();
@@ -1117,58 +1116,57 @@ describe('a threeWay record whose save has not landed yet', () => {
             expect(data.get('list')).toEqual(['Y']);
         });
 
-        test('a goal whose removal failed comes back at the next press, and adding it again makes one', async () => {
+        test('a goal whose removal failed is gone once the retry lands, and adding it again makes one', async () => {
             seed({ [GOALS_A]: [goal('s', 1), goal('r', 2)] });
             press(() => removeGoal('r'));
             await vi.advanceTimersByTimeAsync(10);
             await writeIsRefused();
             await storage.flushAll();
-            expect(goalAmounts()).toEqual([1, 2]);
+            expect(goalAmounts()).toEqual([1]);
 
             press(() => addGoal({ type: 'gold', amount: 2 }));
             await settle();
             expect(goalAmounts()).toEqual([1, 2]);
 
-            // That press read the list again, so the next removal takes
-            press(() => removeGoal('r'));
+            const added = data.get(GOALS_A).find((entry) => entry.amount === 2);
+            press(() => removeGoal(added.id));
             await settle();
             expect(goalAmounts()).toEqual([1]);
         });
 
-        test('a removal made after the failure and the recovery waits for the load, and then one takes', async () => {
+        test('a removal made after the failure and the recovery takes at once', async () => {
             seed({ [PINS_A]: { act: ['a', 'Y', 'Z'] } });
             const record = pinsTab();
             await readPins(record);
             await refused(record, ['a', 'Z']);
             await storage.flushAll();
 
-            // Storage works again, and the write lands, but this list cannot yet say what it may take out
             expect(await landed(writePins(record, ['a']))).toBe(true);
-            expect(pinned(PINS_A).sort()).toEqual(['Y', 'Z', 'a']);
+            expect(pinned(PINS_A)).toEqual(['a']);
 
-            expect((await readPins(record)).sort()).toEqual(['Y', 'Z', 'a']);
+            expect(await readPins(record)).toEqual(['a']);
             writePins(record, ['a', 'Y']);
             await settle();
             expect(pinned(PINS_A)).toEqual(['a', 'Y']);
         });
 
-        test('a load reads behind the requeue: nothing is lost, and the list it starts is trusted', async () => {
+        test('a load reads behind the requeue: both edits are kept, and the list it starts is trusted', async () => {
             seed({ [PINS_A]: { act: ['a', 'Y'] } });
             const record = pinsTab();
             await readPins(record);
             await refused(record, ['a', 'X']);
 
             expect(pinned(PINS_A)).toEqual(['a', 'Y']);
-            expect((await readPins(record)).sort()).toEqual(['X', 'Y', 'a']);
+            expect((await readPins(record)).sort()).toEqual(['X', 'a']);
             await settle();
-            expect(pinned(PINS_A).sort()).toEqual(['X', 'Y', 'a']);
+            expect(pinned(PINS_A).sort()).toEqual(['X', 'a']);
 
             writePins(record, ['a']);
             await settle();
             expect(pinned(PINS_A)).toEqual(['a']);
         });
 
-        test('the requeue lands after the read was made: nothing is lost, and what the read missed stays', async () => {
+        test('the requeue lands after the read was made: both edits are kept', async () => {
             seed({ [PINS_A]: { act: ['a', 'Y'] } });
             const record = pinsTab();
             await readPins(record);
@@ -1178,14 +1176,14 @@ describe('a threeWay record whose save has not landed yet', () => {
             const loading = readPins(record);
             await vi.advanceTimersByTimeAsync(1);
             await storage.flushAll();
-            expect(pinned(PINS_A).sort()).toEqual(['X', 'Y', 'a']);
+            expect(pinned(PINS_A).sort()).toEqual(['X', 'a']);
             release();
-            expect((await loading).sort()).toEqual(['X', 'Y', 'a']);
+            expect((await loading).sort()).toEqual(['X', 'a']);
             await settle();
-            expect(pinned(PINS_A).sort()).toEqual(['X', 'Y', 'a']);
+            expect(pinned(PINS_A).sort()).toEqual(['X', 'a']);
         });
 
-        test('a write that fails while the load is reading is held to the same rule', async () => {
+        test('a removal whose write fails while the load is reading still takes', async () => {
             seed({ [PINS_A]: { act: ['Y', 'a'] } });
             const record = pinsTab();
             await readPins(record);
@@ -1196,9 +1194,78 @@ describe('a threeWay record whose save has not landed yet', () => {
             const loading = readPins(record);
             await writeIsRefused();
             release();
-            expect((await loading).sort()).toEqual(['Y', 'a']);
+            expect(await loading).toEqual(['a']);
             await settle();
-            expect(pinned(PINS_A).sort()).toEqual(['Y', 'a']);
+            expect(pinned(PINS_A)).toEqual(['a']);
+        });
+
+        test('a write that commits after its timeout: what another tab changed since is not put back', async () => {
+            seed({ prices: { a: 1, z: 1, gone: 1 } });
+            storage.writeTimeoutMs = 50;
+            const record = createCuratedRecord({
+                base: 'prices',
+                scoped: false,
+                empty: () => ({}),
+                threeWay: true,
+                label: 'Test',
+            });
+            await record.load();
+            const release = hold('answer');
+            record.get().a = 100;
+            const late = record.save();
+            await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 100);
+            expect(await late).toBe(false);
+            release();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(storage.pendingWrites.size).toBe(0);
+
+            data.set('prices', { a: 200, z: 2 });
+            record.get().b = 5;
+            await landed(record.save());
+            expect(data.get('prices')).toEqual({ a: 200, z: 2, b: 5 });
+        });
+
+        test('a refused write landed later by a flush keeps what another tab changed meanwhile', async () => {
+            seed({ prices: { a: 1, z: 1, gone: 1 } });
+            const record = createCuratedRecord({
+                base: 'prices',
+                scoped: false,
+                empty: () => ({}),
+                threeWay: true,
+                label: 'Test',
+            });
+            await record.load();
+            record.get().a = 100;
+            record.save();
+            await writeIsRefused();
+            data.set('prices', { a: 1, z: 2 });
+            await storage.flushAll();
+            expect(data.get('prices')).toEqual({ a: 100, z: 2 });
+        });
+
+        test('a clear that commits after its timeout, then an item added back: it stays, and so do new ones', async () => {
+            seed({ list: ['a', 'Y'] });
+            storage.writeTimeoutMs = 50;
+            const record = createCuratedRecord({
+                base: 'list',
+                scoped: false,
+                empty: () => [],
+                merge: mergeById((hrid) => hrid),
+                threeWay: { idOf: (hrid) => hrid },
+                label: 'Test',
+            });
+            await record.load();
+            const release = hold('answer');
+            const cleared = record.clear();
+            await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 200);
+            expect(await cleared).toBe(false);
+            release();
+            await vi.advanceTimersByTimeAsync(1);
+            data.set('list', ['other']);
+            record.set(['Y']);
+            record.save();
+            await settle();
+            expect(data.get('list').sort()).toEqual(['Y', 'other']);
         });
 
         test('three failed flushes drop the write: the load still has the pin, and it lands', async () => {

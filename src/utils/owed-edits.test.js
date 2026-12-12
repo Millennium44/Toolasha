@@ -89,6 +89,35 @@ describe('createOwedEdits', () => {
         expect(second.fold(['x'])).toEqual(['x', 'b']);
     });
 
+    it('an older write that folds after a newer one landed does not bring its edit back', () => {
+        const owed = createOwedEdits();
+        owed.note('a', true);
+        const pin = listSave(owed, ['a']);
+        owed.note('a', false);
+        const unpin = listSave(owed, []);
+        unpin.fold(['x']);
+        unpin.onLanded();
+        expect(pin.fold(['x'])).toEqual(['x']);
+    });
+
+    it('an older edit is still applied while the newer one to the same id has not landed', () => {
+        const owed = createOwedEdits();
+        owed.note('a', true);
+        const first = listSave(owed, ['a']);
+        owed.note('a', false);
+        expect(first.fold(['x'])).toEqual(['x', 'a']);
+    });
+
+    it('an edit some other write made is no longer owed, a newer one to the id still is', () => {
+        const owed = createOwedEdits();
+        const done = owed.note('a', false);
+        const save = listSave(owed, []);
+        owed.note('b', false);
+        done();
+        expect(owed.entries()).toEqual([['b', false]]);
+        expect(save.fold(['a'])).toEqual(['a']);
+    });
+
     it('adds then removes before landing: the removal is what goes out', () => {
         const owed = createOwedEdits();
         owed.note('a', true);

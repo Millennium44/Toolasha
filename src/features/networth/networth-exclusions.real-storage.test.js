@@ -68,6 +68,25 @@ describe('a character left while an exclusion is still queued', () => {
 describe('a clear whose write is refused', () => {
     const later = (times = 1) => vi.advanceTimersByTimeAsync((storage.SAVE_DEBOUNCE_DELAY + 10) * times);
 
+    test('that commits after its timeout leaves what another tab excluded since', async () => {
+        character.id = 'L';
+        data.set('networth_exclusions_L', [X, W]);
+        await initExclusions();
+        let release;
+        holds.answer = new Promise((resolve) => (release = resolve));
+        await clearExclusions();
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + storage.writeTimeoutMs + 20);
+        holds.answer = null;
+        release();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(data.get('networth_exclusions_L')).toEqual([]);
+
+        // Another tab excludes one of the same rows again, and a new one
+        data.set('networth_exclusions_L', [X, Z]);
+        await later(2);
+        expect(data.get('networth_exclusions_L')).toEqual([X, Z]);
+    });
+
     test('keeps a row added back before the store answered, and drops the rest', async () => {
         character.id = 'C';
         data.set('networth_exclusions_C', [X, W]);

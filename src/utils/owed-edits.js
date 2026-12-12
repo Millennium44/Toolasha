@@ -65,7 +65,7 @@ export function foldWantedList(held, edits) {
 /**
  * A ledger of one record's owed edits.
  * @returns {{
- *   note: (id: string, change: *) => void,
+ *   note: (id: string, change: *) => () => void,
  *   get: (id: string) => *,
  *   has: (id: string) => boolean,
  *   size: number,
@@ -76,19 +76,29 @@ export function foldWantedList(held, edits) {
  */
 export function createOwedEdits() {
     /**
-     * id → `{change, landed}`; the wrapper is what a landing write is compared against, so a newer edit to the same
+     * id → `{change, number}`; the wrapper is what a landing write is compared against, so a newer edit to the same
      * id survives
      */
     const owed = new Map();
+    /** Edits are numbered as they are noted; id → the newest one known to have landed */
+    const newestLanded = new Map();
+    let lastNumber = 0;
+    const land = (id, entry) => {
+        if (entry.number > (newestLanded.get(id) || 0)) newestLanded.set(id, entry.number);
+        if (owed.get(id) === entry) owed.delete(id);
+    };
     return {
         /**
          * Note an edit, replacing any older one to the same id. Newest last.
          * @param {string} id - What was edited (a key, a row, a loadout)
          * @param {*} change - What this tab wants there; any value, a boolean or null included
+         * @returns {() => void} For an edit some other write turns out to have made: call it and it is not owed
          */
         note(id, change) {
+            const entry = { change, number: ++lastNumber };
             owed.delete(id);
-            owed.set(id, { change, landed: false });
+            owed.set(id, entry);
+            return () => land(id, entry);
         },
         /** @param {string} id @returns {*} The owed change, undefined when none */
         get(id) {
@@ -128,18 +138,18 @@ export function createOwedEdits() {
                 fold(stored) {
                     const held = readStoredShape(stored, shape);
                     if (!held) return typeof whole === 'function' ? whole() : whole;
-                    // An edit that landed since this was taken, by an earlier write, is not applied again: what is
-                    // stored may be another tab's later choice. One a newer edit replaced still is, since the
-                    // newer one's own write may be refused
+                    // An edit that landed since this was taken, or that a newer edit of the same id landed over
+                    // (writes waiting for a connection can run out of order), is not applied again: what is
+                    // stored is the later choice, perhaps another tab's. One whose newer edit has not landed
+                    // still is, since that write may be refused
                     const still = new Map();
-                    for (const [id, entry] of landing) if (!entry.landed) still.set(id, entry.change);
+                    for (const [id, entry] of landing) {
+                        if (entry.number > (newestLanded.get(id) || 0)) still.set(id, entry.change);
+                    }
                     return apply(held, still);
                 },
                 onLanded() {
-                    for (const [id, entry] of landing) {
-                        entry.landed = true;
-                        if (owed.get(id) === entry) owed.delete(id);
-                    }
+                    for (const [id, entry] of landing) land(id, entry);
                 },
             };
         },
