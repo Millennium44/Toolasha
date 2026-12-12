@@ -609,6 +609,7 @@ class SkillingSimulatorUI {
 
             panel.appendChild(optimizeBtn);
             panel.appendChild(resultsArea);
+            this._resultsArea = resultsArea;
 
             if (this.lastOptimizerResult)
                 this._renderOptimizerResults(resultsArea, this.lastOptimizerResult, null, null);
@@ -823,13 +824,22 @@ class SkillingSimulatorUI {
             this.currentLevel = getPlayerSkillLevel(this.currentSkill);
             this.teas = [null, null, null];
             this.selectedActionHrids = null;
+            // The last Optimize was for the other skill: drawn under this one it reads as this skill's answer
+            this.lastOptimizerResult = null;
             this._rebuildPanel();
         });
 
         levelInput.addEventListener('change', () => {
-            this.currentLevel = Math.max(1, Math.min(maxLevel(), parseInt(levelInput.value, 10) || 1));
-            levelInput.value = String(this.currentLevel);
+            const level = Math.max(1, Math.min(maxLevel(), parseInt(levelInput.value, 10) || 1));
+            levelInput.value = String(level);
+            const changed = level !== this.currentLevel;
+            this.currentLevel = level;
             resetActions();
+            if (!changed) return;
+            // Both modes drew their figures at the old level and nothing marks them stale: clear them. Only
+            // the results: this fires as the box loses focus to a press on Optimize, so the button must stay
+            this.lastOptimizerResult = null;
+            this._resultsArea?.replaceChildren();
         });
 
         return wrap;

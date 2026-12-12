@@ -4825,3 +4825,166 @@ describe('party controls by mode', () => {
         expect(editor.refreshFromGame()).toBe(false);
     });
 });
+
+/**
+ * A combat level typed into the Skill Levels box moves who is highest in the party, so every member's level-gap
+ * debuff has to follow it: a run reads `debuffOnLevelGap` off the DTO as it stands.
+ */
+describe('typing a combat level recomputes the level-gap debuffs', () => {
+    const typeSkill = (el, key, value) => {
+        const input = el.querySelector(`[data-skill="${key}"]`);
+        input.value = String(value);
+        input.dispatchEvent(new Event('change'));
+    };
+    const partyOfTwo = () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        editor.importPlayers(
+            [emptyDTO('low'), { ...emptyDTO('high'), attackLevel: 100, meleeLevel: 100 }],
+            ['Low', 'High']
+        );
+        return { el, editor };
+    };
+
+    test('raising the lower player to the top level lifts their penalty', () => {
+        const { el, editor } = partyOfTwo();
+        expect(editor._editedDTOs.player1.debuffOnLevelGap).toBeLessThan(0);
+        el.querySelector('[data-edit-tab="player1"]').click();
+
+        typeSkill(el, 'attackLevel', 100);
+        typeSkill(el, 'meleeLevel', 100);
+
+        expect(editor.getEditedDTOs().player1.debuffOnLevelGap).toBe(0);
+        expect(editor.getEditedDTOs().player2.debuffOnLevelGap).toBe(0);
+    });
+
+    test('lowering the top player lifts the penalty off the one below', () => {
+        const { el, editor } = partyOfTwo();
+        expect(editor._editedDTOs.player1.debuffOnLevelGap).toBeLessThan(0);
+        el.querySelector('[data-edit-tab="player2"]').click();
+
+        typeSkill(el, 'attackLevel', 1);
+        typeSkill(el, 'meleeLevel', 1);
+
+        expect(editor.getEditedDTOs().player1.debuffOnLevelGap).toBe(0);
+    });
+
+    test('a level typed and then reverted with Current Gear gives the other player their penalty back', () => {
+        const { el, editor } = partyOfTwo();
+        expect(editor._editedDTOs.player2.debuffOnLevelGap).toBe(0);
+        el.querySelector('[data-edit-tab="player1"]').click();
+        typeSkill(el, 'attackLevel', 200);
+        typeSkill(el, 'meleeLevel', 200);
+        expect(editor._editedDTOs.player2.debuffOnLevelGap).toBeLessThan(0);
+
+        // Current Gear puts player 1's build back as it was loaded, typed levels included
+        bridge.snapshots = [{ id: 1, name: 'Tank', actionTypeHrid: '/action_types/combat' }];
+        editor.renderEditor();
+        const select = () => el.querySelector('#mwi-csim-loadout-select');
+        select().value = 'Tank';
+        select().dispatchEvent(new Event('change'));
+        select().value = '';
+        select().dispatchEvent(new Event('change'));
+
+        expect(editor._editedDTOs.player1.attackLevel).toBe(1);
+        expect(editor._editedDTOs.player2.debuffOnLevelGap).toBe(0);
+    });
+});
+
+/**
+ * Typed levels stop at the game's cap, as the enhancement, house room and shrine boxes do and as an import does:
+ * the box's own `max` only limits the spinner, not what is typed.
+ */
+describe('typed skill and ability levels stop at the cap', () => {
+    const type = (el, selector, value) => {
+        const input = el.querySelector(selector);
+        input.value = String(value);
+        input.dispatchEvent(new Event('change'));
+        return input;
+    };
+    const editorWithAbility = () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el });
+        const dto = emptyDTO('p');
+        dto.abilities = [null, { hrid: '/abilities/fireball', level: 5, triggers: null }, null, null, null];
+        editor.importPlayers([dto], ['P']);
+        return { el, editor };
+    };
+
+    test('a skill level above the cap is cut to it, and 0 becomes 1', () => {
+        const { el, editor } = editorWithAbility();
+        const input = type(el, '[data-skill="attackLevel"]', 9999);
+        expect(editor._editedDTOs.player1.attackLevel).toBe(200);
+        expect(input.value).toBe('200');
+        type(el, '[data-skill="attackLevel"]', 0);
+        expect(editor._editedDTOs.player1.attackLevel).toBe(1);
+    });
+
+    test('an ability level above the cap is cut to it', () => {
+        const { el, editor } = editorWithAbility();
+        const input = type(el, '[data-ability-idx="1"]', 5000);
+        expect(editor._editedDTOs.player1.abilities[1].level).toBe(200);
+        expect(input.value).toBe('200');
+    });
+
+    test('a level inside the cap is kept as typed', () => {
+        const { el, editor } = editorWithAbility();
+        type(el, '[data-skill="attackLevel"]', 137);
+        type(el, '[data-ability-idx="1"]', 88);
+        expect(editor._editedDTOs.player1.attackLevel).toBe(137);
+        expect(editor._editedDTOs.player1.abilities[1].level).toBe(88);
+    });
+});
+
+/**
+ * The engine adds up every worn slot, so a two-hand weapon left beside a main hand or an off hand would count
+ * both. The game never wears them together: a two-hand weapon takes both hands.
+ */
+describe('equipment picker keeps two-hand weapons apart from one-hand slots', () => {
+    const TWO = '/equipment_types/two_hand';
+    const MAIN = '/equipment_types/main_hand';
+    const OFF = '/equipment_types/off_hand';
+    const items = {
+        '/items/staff': { name: 'Staff', itemLevel: 1, equipmentDetail: { type: TWO, levelRequirements: [] } },
+        '/items/sword': { name: 'Sword', itemLevel: 1, equipmentDetail: { type: MAIN, levelRequirements: [] } },
+        '/items/shield': { name: 'Shield', itemLevel: 1, equipmentDetail: { type: OFF, levelRequirements: [] } },
+    };
+    const pick = (editor, slot, hrid) => {
+        editor._openEquipmentPicker(slot, editor._editedDTOs.player1, { itemDetailMap: items });
+        document.querySelector(`#mwi-csim-equipment-picker [data-pick-hrid="${hrid}"]`).click();
+    };
+    const editorWearing = (equipment) => {
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        editor.importPlayers([{ ...emptyDTO('p'), equipment }], ['P']);
+        return editor;
+    };
+    afterEach(() => {
+        for (const id of ['equipment-picker', 'equipment-backdrop'])
+            document.getElementById(`mwi-csim-${id}`)?.remove();
+    });
+
+    test('a two-hand weapon replaces the main hand and the off hand', () => {
+        const editor = editorWearing({
+            [MAIN]: { hrid: '/items/sword', enhancementLevel: 3 },
+            [OFF]: { hrid: '/items/shield', enhancementLevel: 2 },
+        });
+        pick(editor, TWO, '/items/staff');
+        expect(Object.keys(editor._editedDTOs.player1.equipment)).toEqual([TWO]);
+    });
+
+    test.each([
+        [MAIN, '/items/sword'],
+        [OFF, '/items/shield'],
+    ])('a %s item replaces the two-hand weapon', (slot, hrid) => {
+        const editor = editorWearing({ [TWO]: { hrid: '/items/staff', enhancementLevel: 4 } });
+        pick(editor, slot, hrid);
+        expect(Object.keys(editor._editedDTOs.player1.equipment)).toEqual([slot]);
+    });
+
+    test('a main hand beside an off hand leaves the off hand alone', () => {
+        const editor = editorWearing({ [OFF]: { hrid: '/items/shield', enhancementLevel: 2 } });
+        pick(editor, MAIN, '/items/sword');
+        expect(editor._editedDTOs.player1.equipment[OFF]).toEqual({ hrid: '/items/shield', enhancementLevel: 2 });
+        expect(editor._editedDTOs.player1.equipment[MAIN].hrid).toBe('/items/sword');
+    });
+});

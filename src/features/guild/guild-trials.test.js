@@ -4112,6 +4112,27 @@ describe('the panel, end to end', () => {
             expect(guildTrials._trialHistory(now).rows).toEqual([]);
         });
 
+        test('the record that stands after another guild’s is put away is this guild’s, and keeps what it samples', () => {
+            guildTrials.guildName = 'New Guild';
+            guildTrials.record = {
+                weekStart: trialWeekStart(now),
+                guildName: 'Old Guild',
+                tiles: { 'skilling::alchemy': { ...alchemy(4, 600), completed: false } },
+                history: [],
+            };
+
+            guildTrials._healStaleRecord({ phase: 'live' }, [], now);
+            expect(guildTrials.record.tiles).toEqual({});
+            // Still named for the guild left, every save would be judged against that name: this guild's own
+            // stored week read as another's and was written over
+            expect(guildTrials.record.guildName).toBe('New Guild');
+
+            // The next sample of the new guild's trial is not put away as the old guild's again
+            guildTrials.record = { ...guildTrials.record, tiles: { 'skilling::alchemy': alchemy(1, 100) } };
+            guildTrials._healStaleRecord({ phase: 'live' }, [], now);
+            expect(Object.keys(guildTrials.record.tiles)).toEqual(['skilling::alchemy']);
+        });
+
         test('a trial history row with no name is dropped rather than stopping the panel', () => {
             const root = buildTab([{ name: 'Alchemy', level: 130, bar: '18,850 / 65,280' }]);
             const result = (trial, name) => ({

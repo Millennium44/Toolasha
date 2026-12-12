@@ -5244,9 +5244,16 @@ class GuildTrials {
             guildName: this.guildName,
         });
         if (provenance === 'foreign') {
-            this.record = archiveCycle(this.record, FOREIGN_CYCLE_REASON, now, {
-                accuracy: guildTrialDamage.accuracySummary?.({ trace: guildTrialTrace.status?.() ?? null }) || null,
-            });
+            // What stands afterwards is this guild's own record: left naming the guild put away, it read as
+            // foreign again (its next samples archived as that guild's) and every save judged the stored copy
+            // of this guild's own week against the wrong name
+            this.record = {
+                ...archiveCycle(this.record, FOREIGN_CYCLE_REASON, now, {
+                    accuracy: guildTrialDamage.accuracySummary?.({ trace: guildTrialTrace.status?.() ?? null }) || null,
+                }),
+                guildId: this._guildId() ?? null,
+                guildName: this.guildName ?? null,
+            };
             this.blockHtml.clear();
             return;
         }

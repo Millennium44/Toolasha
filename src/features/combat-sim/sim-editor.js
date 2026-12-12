@@ -119,6 +119,17 @@ const MAX_COMMUNITY_BUFF_LEVEL = 20;
  */
 const MAX_PARTY_SIZE = 5;
 
+/** The skill inputs that make up the combat level, which the level-gap debuff is measured from */
+const COMBAT_LEVEL_KEYS = new Set([
+    'staminaLevel',
+    'intelligenceLevel',
+    'attackLevel',
+    'meleeLevel',
+    'defenseLevel',
+    'rangedLevel',
+    'magicLevel',
+]);
+
 /**
  * A game mode as a player reads it.
  * @param {string} mode - As the game sends it (`standard`, `ironcow`, …)
@@ -4074,6 +4085,16 @@ export class SimEditor {
                 row.addEventListener('click', () => {
                     const hrid = row.dataset.pickHrid;
                     if (hrid) {
+                        // The game wears a two-hand weapon instead of a main hand and an off hand, never beside them
+                        if (slotType === '/equipment_types/two_hand') {
+                            delete dto.equipment['/equipment_types/main_hand'];
+                            delete dto.equipment['/equipment_types/off_hand'];
+                        } else if (
+                            slotType === '/equipment_types/main_hand' ||
+                            slotType === '/equipment_types/off_hand'
+                        ) {
+                            delete dto.equipment['/equipment_types/two_hand'];
+                        }
                         dto.equipment[slotType] = { hrid, enhancementLevel: 0 };
                     } else {
                         delete dto.equipment[slotType];
@@ -5180,7 +5201,7 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-ability-idx]').forEach((input) => {
             input.addEventListener('change', () => {
                 const idx = parseInt(input.dataset.abilityIdx);
-                const val = Math.max(1, parseInt(input.value) || 1);
+                const val = Math.min(maxLevel(), Math.max(1, parseInt(input.value) || 1));
                 input.value = val;
                 if (dto.abilities[idx]) {
                     dto.abilities[idx].level = val;
@@ -5191,9 +5212,11 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-skill]').forEach((input) => {
             input.addEventListener('change', () => {
                 const key = input.dataset.skill;
-                const val = Math.max(1, parseInt(input.value) || 1);
+                const val = Math.min(maxLevel(), Math.max(1, parseInt(input.value) || 1));
                 input.value = val;
                 dto[key] = val;
+                // A combat level moved, so who in the roster is highest (and every gap debuff) may have too
+                if (COMBAT_LEVEL_KEYS.has(key)) this._recomputeLevelGapDebuffs();
                 // A typed Intelligence is a known one
                 if (key === 'intelligenceLevel') {
                     delete dto.intelligenceUnknown;
@@ -5545,6 +5568,8 @@ export class SimEditor {
                     this._forgetAppliedLoadouts(activePlayer);
                     if (this._originalDTOs?.[activePlayer]) {
                         this._editedDTOs[activePlayer] = structuredClone(this._originalDTOs[activePlayer]);
+                        // Hand-typed combat levels went with it
+                        this._recomputeLevelGapDebuffs();
                     }
                     this._saveLoadoutMemory();
                 } else if (this._applyLoadoutToDTO(selectedName)) {
