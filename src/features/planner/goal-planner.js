@@ -425,6 +425,8 @@ export function createResourceLedger(startingGold = 0) {
     let goldClaimed = 0;
     /** @type {Array<string>} titles of goals whose coin spend could not be fully priced, in claim order */
     const unknownCostGoals = [];
+    /** @type {Map<string, {count: number, goals: Array<string>}>} held stock each earlier goal needs, by item */
+    const stockClaims = new Map();
 
     /**
      * The same rate, with what earlier goals took already gone from its ceiling.
@@ -503,8 +505,27 @@ export function createResourceLedger(startingGold = 0) {
                 decorated = affordable;
             }
 
+            // With the reservation ledger on, `owned` already takes every other goal's stored claim off the
+            // bag; the claims below are the same stock, so they apply only while it is off
+            const claimsApply = () => !ask(context, 'reservationsOn', [], false);
+
             return {
                 ...context,
+                // What the goals above have taken of the bag comes off what this one may plan against, in the
+                // order the goals are listed: the first goal to need a held item has it
+                owned: (itemHrid, goalId) => {
+                    const free = num(ask(context, 'owned', [itemHrid, goalId], 0));
+                    const taken = claimsApply() ? num(stockClaims.get(itemHrid)?.count) : 0;
+                    return Math.max(0, free - taken);
+                },
+                reservationNote: (short, itemHrid, goalId) => {
+                    const own = ask(context, 'reservationNote', [short, itemHrid, goalId], '');
+                    const claim = claimsApply() ? stockClaims.get(itemHrid) : null;
+                    if (!claim || !(claim.count > 0)) return own;
+                    const who = claim.goals.map((title) => `"${title}"`).join(' and ');
+                    const earlier = `${Math.max(0, Math.floor(num(short))).toLocaleString()} short — held for ${who} above`;
+                    return own ? `${own}; ${earlier}` : earlier;
+                },
                 gold: Math.max(0, startingGold - goldClaimed),
                 goldRates: () => {
                     if (!decorated) build();
@@ -544,6 +565,15 @@ export function createResourceLedger(startingGold = 0) {
          */
         record(plan) {
             if (!plan) return;
+
+            // The held stock this plan needs is spoken for, as the reservation ledger would hold it: the full
+            // requirement, so what it holds towards it is not free to the goals below
+            for (const line of reservationLines(plan)) {
+                const claim = stockClaims.get(line.itemHrid) || { count: 0, goals: [] };
+                claim.count += line.count;
+                if (!claim.goals.includes(plan.title)) claim.goals.push(plan.title);
+                stockClaims.set(line.itemHrid, claim);
+            }
 
             for (const step of plan.steps || []) {
                 if (step.done) continue;

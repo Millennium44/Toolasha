@@ -645,6 +645,7 @@ vi.mock('../guild/guild-token-value.js', async (importOriginal) => ({
     readTokenCreditExchange: () => ({ exchanges: mocks.tokenExchanges || [], source: 'client' }),
 }));
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
+    heldBookCount: () => 0,
     isStarterAbility: (hrid) => /fireball|poke/.test(hrid),
     // 1,000 XP a level, 500 XP a book — enough arithmetic for a book count
     explainAbilityLevelUpCost: (abilityHrid, level, xp, targetLevel) => ({

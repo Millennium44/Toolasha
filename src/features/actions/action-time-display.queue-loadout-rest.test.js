@@ -18,6 +18,7 @@ const game = vi.hoisted(() => ({
     predictionCalls: [],
     successCalls: [],
     penaltyCalls: [],
+    profitCalls: [],
     actions: [],
 }));
 
@@ -86,6 +87,22 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         },
         // The context's own tea, as the real calculator reads the context's drinks
         successBonusFromContext: (ctx) => (ctx ? ctx.tea : null),
+        calculateCoinifyProfit: (...args) => {
+            game.profitCalls.push(['coinify', args]);
+            return null;
+        },
+        calculateDecomposeProfit: (...args) => {
+            game.profitCalls.push(['decompose', args]);
+            return null;
+        },
+        calculateTransmuteProfit: (...args) => {
+            game.profitCalls.push(['transmute', args]);
+            return null;
+        },
+        calculateUnrefineProfit: (...args) => {
+            game.profitCalls.push(['unrefine', args]);
+            return null;
+        },
         calculateSuccessRateBreakdown: (base, catalyst, teaOverride, penalty) => {
             game.successCalls.push(teaOverride);
             const tea = teaOverride !== null ? teaOverride : 0.2; // 0.2: the live buff map
@@ -107,6 +124,7 @@ beforeEach(() => {
     game.predictionCalls.length = 0;
     game.successCalls.length = 0;
     game.penaltyCalls.length = 0;
+    game.profitCalls.length = 0;
     game.actions = [];
     game.details = {
         [CHEESE]: {
@@ -232,5 +250,36 @@ describe('the queued alchemy success rate follows the row loadout', () => {
             row({ characterLoadoutID: 0 })
         );
         expect(game.successCalls).toEqual([0]);
+    });
+});
+
+describe('a queued alchemy row is costed on its own loadout', () => {
+    const item = 'c::/item_locations/inventory::/items/cheese::0';
+    const ask = (actionHrid, extra) => {
+        game.details[actionHrid] = { hrid: actionHrid, type: '/action_types/alchemy' };
+        actionTimeDisplay.calculateAlchemyProfitForAction({
+            id: 3,
+            actionHrid,
+            primaryItemHash: item,
+            characterLoadoutID: 30284,
+            ...extra,
+        });
+        return game.profitCalls[game.profitCalls.length - 1][1];
+    };
+
+    test('every alchemy action hands the calculator the row context, so profit and XP match its time', () => {
+        // coinify and decompose take the context 5th, transmute 5th after its catalyst, unrefine 5th
+        expect(ask('/actions/alchemy/coinify')[4].tag).toBe('loadout_30284');
+        expect(ask('/actions/alchemy/decompose')[4].tag).toBe('loadout_30284');
+        expect(ask('/actions/alchemy/transmute')[4].tag).toBe('loadout_30284');
+        expect(ask('/actions/alchemy/unrefine')[4].tag).toBe('loadout_30284');
+    });
+
+    test('No Loadout is the worn gear; the running row reads the worn gear; a bare row keeps the default', () => {
+        expect(ask('/actions/alchemy/coinify', { characterLoadoutID: 0 })[4].tag).toBe('loadout_0');
+        game.actions = [{ id: 3, ordinal: 0, isDone: false, actionHrid: '/actions/alchemy/coinify' }];
+        expect(ask('/actions/alchemy/coinify')[4].running).toBe(true);
+        game.actions = [];
+        expect(ask('/actions/alchemy/coinify', { characterLoadoutID: undefined })[4]).toBeNull();
     });
 });

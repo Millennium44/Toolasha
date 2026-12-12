@@ -444,12 +444,72 @@ describe('costing a target', () => {
         expect(target.cost).toBe(100_000_000 - 38_400_000);
     });
 
+    test('a two-handed target also credits the off-hand it displaces, by the same rule', () => {
+        game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
+        game.prices['/items/war_bow:0'] = { ask: 100_000_000, bid: 90_000_000 };
+        game.equipment = new Map([
+            ['/item_locations/main_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+            ['/item_locations/off_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+        ]);
+        watchTarget('/items/war_bow');
+        const [target] = watchedTargets();
+        // The sword in each hand is sold: the main hand's 38.4M, and the same piece in the off-hand
+        expect(target.cost).toBe(100_000_000 - 2 * 38_400_000);
+        expect(target.worn.offHandName).toBeTruthy();
+        expect(costFigureTitle(target)).toContain(' and ');
+    });
+
+    test('a one-handed target never credits the off-hand', () => {
+        game.equipment = new Map([
+            ['/item_locations/main_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+            ['/item_locations/off_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+        ]);
+        watchTarget('/items/holy_sword');
+        expect(watchedTargets()[0].cost).toBe(game.prices['/items/holy_sword:0'].ask - 38_400_000);
+    });
+
     test('a one-handed target is netted against the two-handed weapon being replaced', () => {
         game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
         game.prices['/items/war_bow:0'] = { ask: 100_000_000, bid: 90_000_000 };
         game.equipment = new Map([['/item_locations/two_hand', { itemHrid: '/items/war_bow', enhancementLevel: 0 }]]);
         watchTarget('/items/holy_sword');
         expect(watchedTargets()[0].cost).toBe(100_000_000 - 86_400_000);
+    });
+
+    test('a goal for a piece you now hold at the level wanted is reached, not still costed', () => {
+        game.inventory.push({
+            itemHrid: '/items/holy_sword',
+            enhancementLevel: 0,
+            count: 1,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        watchTarget('/items/holy_sword');
+        const [target] = watchedTargets();
+
+        expect(target.done).toBe(true);
+        expect(target.cost).toBe(0);
+        expect(target.affordable).toBe(true);
+        expect(everything().cost).toBe(0);
+    });
+
+    test('a copy below the level wanted, or one listed on the market, is not reached', () => {
+        game.inventory.push(
+            {
+                itemHrid: '/items/holy_sword',
+                enhancementLevel: 3,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            },
+            {
+                itemHrid: '/items/holy_sword',
+                enhancementLevel: 9,
+                count: 1,
+                itemLocationHrid: '/item_locations/market_listing',
+            }
+        );
+        watchTarget('/items/holy_sword', 5);
+
+        expect(watchedTargets()[0].done).toBe(false);
     });
 
     test('an empty slot has nothing to trade in', () => {
@@ -2233,6 +2293,14 @@ describe('ability levels on the savings list', () => {
         expect(goals[0].cost).toBe(200_000_000);
     });
 
+    test("an ability goal follows today's book price, not the cost from when it was added", async () => {
+        await watchAbility('/abilities/fierce_aura', 46);
+        const before = watchedAbilityGoals()[0].cost;
+
+        game.bookPrices['/items/fierce_aura'] = { ask: 24_000, bid: 16_000 };
+        expect(watchedAbilityGoals()[0].cost).toBe(before * 2);
+    });
+
     test('a level already reached is done rather than lingering at full price', async () => {
         await watchAbility('/abilities/fierce_aura', 30);
 
@@ -2262,6 +2330,20 @@ describe('ability levels on the savings list', () => {
         game.bookPrices['/items/toxic_pollen'] = { ask: 1_000, bid: 1_000 };
         // 30M of experience at 500 a book, plus the one that learns it
         expect(abilityBookCost('/abilities/toxic_pollen', 30)).toBe(60_001_000);
+    });
+
+    test('books already in the bag are not counted as still to buy', () => {
+        game.bookPrices['/items/toxic_pollen'] = { ask: 1_000, bid: 1_000 };
+        const held = (count, itemLocationHrid = '/item_locations/inventory') => ({
+            itemHrid: '/items/toxic_pollen',
+            count,
+            enhancementLevel: 0,
+            itemLocationHrid,
+        });
+        game.inventory.push(held(1_000), held(500, '/item_locations/market_listing'));
+
+        // 60,001 books to buy, 1,000 held: the listed copies are not in the bag
+        expect(abilityBookCost('/abilities/toxic_pollen', 30)).toBe(59_001_000);
     });
 
     test('removing one takes it off the list', async () => {
@@ -2300,6 +2382,27 @@ describe('house levels on the savings list', () => {
         expect(goal.name).toBe('Mystical Study Lv5');
         expect(goal.currentLevel).toBe(3);
         expect(goal.targetLevel).toBe(5);
+    });
+
+    test("a house goal follows today's prices, not the cost from when it was added", async () => {
+        await watchHouse('/house_rooms/mystical_study', 5);
+        expect(watchedHouseGoals()[0].cost).toBe(80_000_000);
+
+        // Logs double: 50 logs across the two levels cost 50M more
+        const key = Object.keys(game.prices).find((hrid) => hrid.includes('lumber'));
+        game.prices[key] = { ask: 2_000_000, bid: 2_000_000 };
+        expect(watchedHouseGoals()[0].cost).toBe(130_000_000);
+    });
+
+    test('a typed cost stands only while the market cannot say', async () => {
+        const key = Object.keys(game.prices).find((hrid) => hrid.includes('lumber'));
+        const saved = game.prices[key];
+        delete game.prices[key];
+        await watchHouse('/house_rooms/mystical_study', 5, 70_000_000);
+        expect(watchedHouseGoals()[0].cost).toBe(70_000_000);
+
+        game.prices[key] = saved;
+        expect(watchedHouseGoals()[0].cost).toBe(80_000_000);
     });
 
     test('coins in the build list count at face value rather than being priced', () => {

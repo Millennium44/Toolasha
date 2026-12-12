@@ -77,7 +77,7 @@ import { shopPurchasePriceByMode } from '../../utils/token-valuation.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
-import { explainAbilityLevelUpCost } from '../../utils/ability-cost-calculator.js';
+import { explainAbilityLevelUpCost, heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import {
@@ -935,7 +935,13 @@ function abilityName(abilityHrid) {
  */
 export function abilityBookCost(abilityHrid, targetLevel) {
     if (!abilityHrid || !(targetLevel > 0)) return null;
+    // Once per costing pass: the goal list, the totals and the alerts all ask for the same goal
+    return oncePerPass(`abilityBookCost:${abilityHrid}:${targetLevel}`, () =>
+        abilityBookCostUncached(abilityHrid, targetLevel)
+    );
+}
 
+function abilityBookCostUncached(abilityHrid, targetLevel) {
     const owned = learnedAbilityLevels().get(abilityHrid) || null;
     const level = owned?.level || 0;
     if (level >= targetLevel) return 0;
@@ -943,7 +949,10 @@ export function abilityBookCost(abilityHrid, targetLevel) {
     // The experience on a book already read is a position within its level, not
     // the floor of it — those books count towards the next one
     const floorXp = dataManager.getInitClientData?.()?.levelExperienceTable?.[level] || 0;
-    const total = explainAbilityLevelUpCost(abilityHrid, level, owned?.experience ?? floorXp, targetLevel)?.total;
+    // Books already in the bag are read, not bought
+    const total = explainAbilityLevelUpCost(abilityHrid, level, owned?.experience ?? floorXp, targetLevel, {
+        heldBooks: heldBookCount(abilityHrid),
+    })?.total;
 
     return Number.isFinite(total) ? Math.max(0, total) : null;
 }
@@ -966,8 +975,9 @@ function watchedAbilityGoalsBody() {
         const currentLevel = levels.get(goal.abilityHrid)?.level || 0;
         const done = abilityGoalReached(goal, currentLevel);
         // A goal already reached costs nothing more, whatever it was costed at
-        // when it went on the list
-        const cost = done ? 0 : (goal.cost ?? null);
+        // when it went on the list. Otherwise today's price: the stored figure is the quote from
+        // when it was added (or a typed one) and only stands in when the market cannot say now
+        const cost = done ? 0 : (abilityBookCost(goal.abilityHrid, goal.targetLevel) ?? goal.cost ?? null);
         const progress = savingsProgress(cost, coins);
 
         return {
@@ -1058,7 +1068,13 @@ function houseRoomName(houseRoomHrid) {
  */
 export function houseUpgradeCost(houseRoomHrid, targetLevel) {
     if (!houseRoomHrid || !(targetLevel > 0)) return null;
+    // Once per costing pass, as the ability goals' cost is
+    return oncePerPass(`houseUpgradeCost:${houseRoomHrid}:${targetLevel}`, () =>
+        houseUpgradeCostUncached(houseRoomHrid, targetLevel)
+    );
+}
 
+function houseUpgradeCostUncached(houseRoomHrid, targetLevel) {
     const currentLevel = houseRoomLevels().get(houseRoomHrid) || 0;
     if (currentLevel >= targetLevel) return 0;
 
@@ -1108,8 +1124,9 @@ function watchedHouseGoalsBody() {
         const currentLevel = levels.get(goal.houseRoomHrid) || 0;
         const done = houseGoalReached(goal, currentLevel);
         // A room already built costs nothing more, whatever it was costed at
-        // when it went on the list
-        const cost = done ? 0 : (goal.cost ?? null);
+        // when it went on the list. Otherwise today's price, with the stored figure (the quote from
+        // when it was added, or a typed one) only standing in when the market cannot say now
+        const cost = done ? 0 : (houseUpgradeCost(goal.houseRoomHrid, goal.targetLevel) ?? goal.cost ?? null);
         const progress = savingsProgress(cost, coins);
 
         return {
@@ -1388,6 +1405,9 @@ function nameOf(itemHrid) {
  */
 function wornTradeIn(worn) {
     if (!worn) return 0;
+    // A two-handed weapon pushes the off-hand out of its slot: that piece is sold or freed on the
+    // way, by the same rule as the weapon it replaces (and Keep old gear turns both off together)
+    if (worn.alsoDisplaced) return wornTradeIn({ ...worn, alsoDisplaced: null }) + wornTradeIn(worn.alsoDisplaced);
     const level = worn.enhancementLevel || 0;
     const bid = sellPrice(worn.itemHrid, level);
     // The game floors the after-tax price of a sale to whole coins per unit
@@ -1417,6 +1437,13 @@ function wornRivalOfBody(itemHrid) {
     const slot = type.split('/').pop();
     const equipment = dataManager.getEquipment?.();
     const worn = equipment?.get?.(`/item_locations/${slot}`);
+    if (slot === 'two_hand') {
+        // Wielding it two-handed frees the off-hand slot too
+        const offHand = equipment?.get?.('/item_locations/off_hand') || null;
+        const main = worn || equipment?.get?.('/item_locations/main_hand') || null;
+        if (main) return offHand ? { ...main, alsoDisplaced: offHand } : main;
+        return null;
+    }
     if (worn) return worn;
 
     // A two-handed weapon sits in its own location, so a one-handed weapon and a
@@ -2664,8 +2691,8 @@ function costEveryTarget() {
         const itemHrid = target.itemHrid || key;
         const enhancementLevel = target.enhancementLevel || 0;
         const {
-            cost,
-            realCost,
+            cost: routeCost,
+            realCost: routeRealCost,
             route,
             mirrorBuild,
             routes,
@@ -2692,6 +2719,13 @@ function costEveryTarget() {
 
         const worn = wornRivalOf(itemHrid);
         const wornBid = wornTradeIn(worn);
+
+        // Got it, bought, crafted or enhanced to at least the level wanted: nothing is left to save for,
+        // whatever the route would cost now (a listed copy is not held; a worn one is)
+        const heldLevel = highestOwnedLevel(itemHrid);
+        const done = heldLevel !== null && heldLevel >= enhancementLevel;
+        const cost = done ? 0 : routeCost;
+        const realCost = done ? 0 : routeRealCost;
 
         // An advisor's figure is only a reference: it was frozen when Watch was pressed, and it
         // ignored the route chip. Every card is costed here, live, along its route
@@ -2721,9 +2755,18 @@ function costEveryTarget() {
             upgradeBaseLevel: upgradeBaseLevel || 0,
             upgradeBaseAcquisition,
             wornConsumed: Boolean(wornConsumed),
+            // The item is already in hand at this level or better
+            done,
             noSell: targetNoSell(itemHrid, enhancementLevel),
             ownNoSell: target.noSell !== undefined,
-            worn: worn ? { ...worn, name: nameOf(worn.itemHrid), bid: wornBid } : null,
+            worn: worn
+                ? {
+                      ...worn,
+                      name: nameOf(worn.itemHrid),
+                      bid: wornBid,
+                      offHandName: worn.alsoDisplaced ? nameOf(worn.alsoDisplaced.itemHrid) : null,
+                  }
+                : null,
             // Coins to find: what the bar, the countdown, the sort and the totals fill against
             cost,
             // The cost with the sale value of any owned copy a route consumes counted in. Only
@@ -2768,7 +2811,11 @@ function costEverything() {
     const houses = watchedHouseGoals();
     // A level already reached is not part of what is left to save for, and
     // totalling it would keep the plan expensive after it got cheaper
-    const outstanding = [...targets, ...abilities.filter((goal) => !goal.done), ...houses.filter((goal) => !goal.done)];
+    const outstanding = [
+        ...targets.filter((target) => !target.done),
+        ...abilities.filter((goal) => !goal.done),
+        ...houses.filter((goal) => !goal.done),
+    ];
 
     const { cost, unpriced } = totalSavings(outstanding);
     const progress = savingsProgress(outstanding.length ? cost : null, spendable());
@@ -3084,8 +3131,8 @@ function headline(target) {
     });
 
     const cost = document.createElement('span');
-    cost.textContent = target.cost === null ? 'no price' : formatKMB(target.cost);
-    cost.style.color = target.cost === null ? ROW_COLORS.bad : ROW_COLORS.neutral;
+    cost.textContent = target.done ? 'Reached' : target.cost === null ? 'no price' : formatKMB(target.cost);
+    cost.style.color = target.done ? ROW_COLORS.good : target.cost === null ? ROW_COLORS.bad : ROW_COLORS.neutral;
     // Which run the headline is quoting, because the two figures differ by a
     // lot and a number with no path attached is the wrong one half the time
     cost.title =
@@ -3096,7 +3143,13 @@ function headline(target) {
               : '';
 
     const eta = document.createElement('span');
-    eta.textContent = target.affordable ? 'Affordable' : target.seconds === null ? '--' : shortDuration(target.seconds);
+    eta.textContent = target.done
+        ? 'Reached'
+        : target.affordable
+          ? 'Affordable'
+          : target.seconds === null
+            ? '--'
+            : shortDuration(target.seconds);
     Object.assign(eta.style, {
         color: target.affordable ? ROW_COLORS.good : 'rgba(232, 236, 245, 0.6)',
         marginLeft: 'auto',
@@ -3214,7 +3267,10 @@ export function costFigureTitle(target) {
     }
 
     const sells = Boolean(target.worn) && !target.noSell && !target.wornConsumed;
-    const sale = sells ? `your ${target.worn.name} for ${formatKMB(target.worn.bid)}` : '';
+    const wornNames = target.worn?.offHandName
+        ? `${target.worn.name} and ${target.worn.offHandName}`
+        : target.worn?.name;
+    const sale = sells ? `your ${wornNames} for ${formatKMB(target.worn.bid)}` : '';
     if (target.enhancing) {
         // Enhancing the worn piece itself sells nothing, and the ladder's figure is its own
         const sold = sale && target.worn.itemHrid !== target.itemHrid && target.mode !== 'ladder';
@@ -3226,7 +3282,7 @@ export function costFigureTitle(target) {
     if (target.worn) {
         return target.noSell
             ? `${formatKMB(target.ask)} to buy. Keeping your ${target.worn.name}, so nothing is traded in.`
-            : `${formatKMB(target.ask)} to buy${sells ? `, less ${formatKMB(target.worn.bid)} for your ${target.worn.name}` : ''}.`;
+            : `${formatKMB(target.ask)} to buy${sells ? `, less ${formatKMB(target.worn.bid)} for your ${wornNames}` : ''}.`;
     }
     return `${formatKMB(target.ask)} to buy. Nothing in that slot to trade in.`;
 }
@@ -4015,6 +4071,7 @@ function percentLine(target) {
  * @returns {string}
  */
 function statusText(target) {
+    if (target.done) return 'Reached';
     if (target.cost === null) return 'unpriced';
     if (target.affordable) return 'Affordable';
 
@@ -5069,7 +5126,7 @@ export const equipmentSavingsPanel = createPanel({
         const building = plan.houses.filter((goal) => !goal.done).length;
         all.appendChild(
             panelNote(
-                `${formatKMB(plan.cost)} for ${plan.targets.length} pieces` +
+                `${formatKMB(plan.cost)} for ${plan.targets.filter((target) => !target.done).length} pieces` +
                     (pending ? `, ${pending} ability level${pending === 1 ? '' : 's'}` : '') +
                     (building ? `, ${building} house level${building === 1 ? '' : 's'}` : '') +
                     (plan.unpriced ? ` (+${plan.unpriced} unpriced)` : '')

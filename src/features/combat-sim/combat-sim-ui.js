@@ -30,7 +30,7 @@ import { addAbilityGoal, addHouseGoal } from '../../utils/equipment-savings.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { navigateToAction, navigateToEnhanceItem } from '../../utils/item-navigation.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
-import { explainAbilityLevelUpCost } from '../../utils/ability-cost-calculator.js';
+import { explainAbilityLevelUpCost, heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import {
@@ -1892,12 +1892,14 @@ export function upgradeRowNotesHtml(result) {
             title =
                 `You already own this ability at Lv${detail.ownedFromLevel}, so the cost is the ` +
                 `${count ? `${count} ${books.bookName}${count === 1 ? '' : 's'}` : 'books'} that take it from there ` +
-                'to the target — not a book learned from nothing.';
+                'to the target — not a book learned from nothing.' +
+                heldNote(books);
         } else {
             label = 'fresh book';
             title = count
                 ? `Cost assumes ${count} ${books.bookName}${count === 1 ? '' : 's'} — learning the ability and ` +
-                  'levelling it from nothing, which is what an ability you do not own costs.'
+                  'levelling it from nothing, which is what an ability you do not own costs.' +
+                  heldNote(books)
                 : 'Cost assumes learning the ability and levelling a book from nothing, which is what an ability ' +
                   'you do not own costs.';
         }
@@ -3439,6 +3441,17 @@ function houseMarketTitle(buy) {
 }
 
 /**
+ * The clause saying how many books in the bag the row already counted off, as the Ability Books panel
+ * words it. Empty when none were held.
+ * @param {{held?: number}|null} books - The row's `costDetail.books`
+ * @returns {string}
+ */
+function heldNote(books) {
+    const held = Math.floor(Number(books?.held) || 0);
+    return held > 0 ? ` ${held.toLocaleString()} already in your bag ${held === 1 ? 'is' : 'are'} counted off.` : '';
+}
+
+/**
  * How many books an ability row buys.
  *
  * The advisor already worked this out to price the row — `costDetail.books.books`
@@ -3448,11 +3461,14 @@ function houseMarketTitle(buy) {
  * one; you still have to buy it, hence the ceiling.
  *
  * @param {Object} result - An upgrade result row
- * @returns {number} Books to buy, at least one, or 1 when the row never priced
+ * @returns {number} Books to buy: at least one, 1 when the row never priced, and 0 when the books already
+ *   in the bag cover the whole level (the row costs nothing and says so)
  */
 export function abilityBookCount(result) {
     const books = result?.costDetail?.books?.books;
     if (Number.isFinite(books) && books > 0) return Math.max(1, Math.ceil(books));
+    // Every book needed is already held: nothing to buy, not one
+    if (books === 0 && result?.costDetail?.books?.held > 0) return 0;
 
     // A row that never priced (no book on the market) still knows its levels:
     // count the books from the character's own progress in the ability
@@ -3467,8 +3483,12 @@ export function abilityBookCount(result) {
             const level = Math.floor(Number(owned?.level) || 0);
             const floorXp = dataManager.getInitClientData?.()?.levelExperienceTable?.[level] || 0;
             const xp = Number.isFinite(Number(owned?.experience)) ? Number(owned.experience) : floorXp;
-            const fromLive = explainAbilityLevelUpCost(abilityHrid, level, xp, targetLevel)?.books;
+            const live = explainAbilityLevelUpCost(abilityHrid, level, xp, targetLevel, {
+                heldBooks: heldBookCount(abilityHrid),
+            });
+            const fromLive = live?.books;
             if (Number.isFinite(fromLive) && fromLive > 0) return Math.max(1, Math.ceil(fromLive));
+            if (fromLive === 0 && live?.held > 0) return 0;
         }
     } catch (error) {
         console.error('[CombatSimUI] Counting an ability row’s books failed:', error);
@@ -17227,7 +17247,8 @@ class CombatSimUI {
             parts.push(
                 `<span style="color:#8ab4f8;">Priced from the ${simItemLabelHtml(detail.books.bookHrid, detail.books.bookName)} you already own at ` +
                     `Lv${detail.ownedFromLevel}: ` +
-                    `${count == null ? 'the level path from there' : `${formatWithSeparator(count)} more books`}.</span>`
+                    `${count == null ? 'the level path from there' : `${formatWithSeparator(count)} more books`}.` +
+                    `${heldNote(detail.books)}</span>`
             );
         }
 

@@ -1591,7 +1591,7 @@ class ActionTimeDisplay {
                       true,
                       null,
                       this.queuedCatalystChoice(actionObj),
-                      null
+                      this.queuedActionContext(dataManager.getActionDetails(actionObj.actionHrid), actionObj)
                   )
                 : profitData;
         if (!itemHrid || !alchemyType || !metrics) return none;
@@ -6069,10 +6069,12 @@ class ActionTimeDisplay {
         const actionHrid = action.actionHrid;
         const catalystChoice = this.queuedCatalystChoice(action);
 
-        // Tea still comes from the live drink slots, which is what the queued action will
-        // drink; the catalyst is the queued action's own. Coinify and decompose receive the
+        // Gear, tea and the alchemy level come from the row's own loadout (null for a row with no loadout
+        // id: the per-skill pick), the same context its time and success rate use; the running row reads
+        // the gear worn now. The catalyst is the queued action's own. Coinify and decompose receive the
         // choice as their sixth argument, mirroring transmute's catalystChoice; a calculator
         // that does not read it falls back to the open panel's catalyst.
+        const rowContext = this.queuedActionContext(dataManager.getActionDetails(actionHrid), action);
         // The bar and the queue follow the personal-use sell-tax switch, as their other rows do.
         const taxOptions = { honorExcludeSellTax: true };
         if (actionHrid === '/actions/alchemy/coinify') {
@@ -6081,7 +6083,7 @@ class ActionTimeDisplay {
                 enhancementLevel || 0,
                 true,
                 null,
-                null,
+                rowContext,
                 catalystChoice,
                 null,
                 taxOptions
@@ -6092,7 +6094,7 @@ class ActionTimeDisplay {
                 true,
                 null,
                 catalystChoice,
-                null,
+                rowContext,
                 enhancementLevel || 0,
                 null,
                 taxOptions
@@ -6103,7 +6105,7 @@ class ActionTimeDisplay {
                 enhancementLevel || 0,
                 true,
                 null,
-                null,
+                rowContext,
                 catalystChoice,
                 null,
                 taxOptions
@@ -6115,7 +6117,7 @@ class ActionTimeDisplay {
                     enhancementLevel || 0,
                     true,
                     null,
-                    null,
+                    rowContext,
                     taxOptions
                 ) ?? null
             );

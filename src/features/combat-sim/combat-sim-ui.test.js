@@ -650,6 +650,7 @@ vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     getProductionCost: () => 0,
 }));
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
+    heldBookCount: () => 0,
     // 1,000 XP a level, 500 XP a book — enough arithmetic for a book count
     explainAbilityLevelUpCost: (abilityHrid, level, xp, targetLevel) => ({
         books: (1000 * targetLevel - xp) / 500,
@@ -7250,6 +7251,15 @@ describe('upgrade row handoff', () => {
         // Nothing to read, and a book you cannot count is still one book
         expect(abilityBookCount({})).toBe(1);
         expect(abilityBookCount({ costDetail: { books: { books: 0 } } })).toBe(1);
+    });
+
+    test('a row whose books are all in the bag buys none, rather than one', () => {
+        // books 0 with held 12: the cost is 0 and the count beside it must not say 1
+        expect(abilityBookCount({ costDetail: { books: { books: 0, held: 12, total: 0 } } })).toBe(0);
+        // Still one book when nothing was held and the figure is simply missing
+        expect(abilityBookCount({ costDetail: { books: { books: 0, held: 0 } } })).toBe(1);
+        // A partly held row buys what is left
+        expect(abilityBookCount({ costDetail: { books: { books: 3.2, held: 9 } } })).toBe(4);
     });
 
     test('a row that never priced still counts its books from the character’s own progress', () => {

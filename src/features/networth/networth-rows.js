@@ -169,25 +169,31 @@ registerRow({
         const best = cheapestNextLevel(abilityPlans(null));
         if (!best) return blank(container);
 
+        const free = best.booksToNext === 0;
+        const buy = [
+            // Counted, not abbreviated: "2.8K books" is a number you cannot
+            // put in a buy order, and this is a figure you act on
+            { text: formatWithSeparator(best.booksToNext), color: ROW_COLORS.good, bold: true },
+            { text: 'books', color: ROW_COLORS.dim },
+            { text: formatLargeNumber(Math.round(best.costToNext)), color: ROW_COLORS.gold },
+            // A cost floored at the Tester shop is not a market quote and
+            // must not read as one, the same as in the panel behind this row
+            ...(best.shopPriced ? [{ text: 'shop', color: ROW_COLORS.dim }] : []),
+        ];
         row(
             container,
             [
                 { icon: best.itemHrid, size: 18 },
-                // Counted, not abbreviated: "2.8K books" is a number you cannot
-                // put in a buy order, and this is a figure you act on
-                { text: formatWithSeparator(best.booksToNext), color: ROW_COLORS.good, bold: true },
-                { text: 'books', color: ROW_COLORS.dim },
-                { text: formatLargeNumber(Math.round(best.costToNext)), color: ROW_COLORS.gold },
-                // A cost floored at the Tester shop is not a market quote and
-                // must not read as one, the same as in the panel behind this row
-                ...(best.shopPriced ? [{ text: 'shop', color: ROW_COLORS.dim }] : []),
+                ...(free ? [{ text: 'books held', color: ROW_COLORS.good, bold: true }] : buy),
             ],
             { center: true }
         );
         container.title =
-            `${best.name} is the cheapest next ability level: ${best.booksToNext} books at ` +
-            `${Math.round(best.bookPrice).toLocaleString()} each` +
-            (best.shopPriced ? ', the Tester shop price.' : '.') +
+            (free
+                ? `${best.name}: the books you hold already cover its next level.`
+                : `${best.name} is the cheapest next ability level: ${best.booksToNext} books at ` +
+                  `${Math.round(best.bookPrice).toLocaleString()} each` +
+                  (best.shopPriced ? ', the Tester shop price.' : '.')) +
             (breakdown.length
                 ? `\nYou hold ${formatLargeNumber(held)} unread books worth ` +
                   `${formatLargeNumber(Math.round(books.totalCost || 0))}.`

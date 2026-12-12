@@ -742,8 +742,24 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
         excludeOwner: planOwner(output.itemHrid),
     });
     const craftExecutionPlan = normalizePlannedSurplus(plan, { inventory: effectiveInventory });
+    // The list and its total are what is still to BUY: stock held (less other plans' claims) is credited, as
+    // Crafting Steps and Buy Missing Materials credit it, so all four read the same bag
     const buyItems = new Map();
-    collectBuyItems(executionPlan, buyItems);
+    collectBuyItems(craftExecutionPlan, buyItems);
+    const fromScratchBuyItems = new Map();
+    collectBuyItems(executionPlan, fromScratchBuyItems);
+
+    if (buyItems.size === 0 && fromScratchBuyItems.size > 0) {
+        // Everything the plan would buy is already held: say so rather than dropping the list without a word
+        const divider = document.createElement('div');
+        divider.style.cssText = 'border-top: 1px solid var(--border-color, #333); margin: 6px 0;';
+        content.appendChild(divider);
+        const heldHeader = document.createElement('div');
+        heldHeader.style.cssText = 'font-weight: 500; color: var(--text-color-primary, #fff); margin-bottom: 4px;';
+        heldHeader.textContent = 'Shopping List';
+        content.appendChild(heldHeader);
+        content.appendChild(createRow('Nothing to buy', 'you hold every material'));
+    }
 
     if (buyItems.size > 0) {
         const divider = document.createElement('div');
@@ -785,7 +801,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
 
         // Total buy cost
         const totalBuyCost = sortedItems.reduce((sum, item) => sum + item.totalCost, 0);
-        const totalRow = createRow('Total material cost', formatWithSeparator(Math.round(totalBuyCost)), {
+        const totalRow = createRow('Total still to buy', formatWithSeparator(Math.round(totalBuyCost)), {
             leftColor: 'var(--text-color-primary, #fff)',
         });
         totalRow.style.borderTop = '1px solid var(--border-color, #333)';

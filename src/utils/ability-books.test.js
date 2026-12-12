@@ -56,6 +56,61 @@ describe('booksToLevel', () => {
     });
 });
 
+describe('books already held', () => {
+    const base = { perBookExperience: 500, table, level: 2, experience: 1000, targetLevel: 3 };
+
+    test('each held book is one less to buy', () => {
+        expect(booksToLevel(base)).toBe(2);
+        expect(booksToLevel({ ...base, heldBooks: 1 })).toBe(1);
+    });
+
+    test('held books past what is needed leave nothing to buy, never a negative order', () => {
+        expect(booksToLevel({ ...base, heldBooks: 7 })).toBe(0);
+    });
+
+    test('the book that teaches an unlearned ability can be a held one', () => {
+        expect(booksToLevel({ ...base, level: 0, experience: 0, targetLevel: 2, heldBooks: 1 })).toBe(
+            booksToLevel({ ...base, level: 0, experience: 0, targetLevel: 2 }) - 1
+        );
+        // Already past the level but never learned: one held book is that book
+        expect(booksToLevel({ ...base, level: 0, experience: 99999, heldBooks: 1 })).toBe(0);
+    });
+
+    test('a plan counts them off the next level and the target alike, and costs zero rather than unknown', () => {
+        const ability = { abilityHrid: '/abilities/poke', level: 2, experience: 1000 };
+        const plan = abilityPlan({
+            ability,
+            perBookExperience: 500,
+            bookPrice: 0,
+            table,
+            targetLevel: 5,
+            heldBooks: 2,
+        });
+
+        // Two held books cover the next level, so an unpriced book is not what stops the figure
+        expect(plan.booksToNext).toBe(0);
+        expect(plan.costToNext).toBe(0);
+        expect(plan.booksToTarget).toBe(4);
+        expect(plan.costToTarget).toBeNull();
+        expect(plan.heldBooks).toBe(2);
+
+        const priced = abilityPlan({
+            ability,
+            perBookExperience: 500,
+            bookPrice: 300,
+            table,
+            targetLevel: 5,
+            heldBooks: 2,
+        });
+        expect(priced.costToTarget).toBe(1200);
+    });
+
+    test('no held books is the plan as it was', () => {
+        const ability = { abilityHrid: '/abilities/poke', level: 2, experience: 1000 };
+        expect(abilityPlan({ ability, perBookExperience: 500, bookPrice: 300, table }).booksToNext).toBe(2);
+    });
+});
+
 describe('abilityPlan', () => {
     const ability = { abilityHrid: '/abilities/poke', level: 2, experience: 1000 };
     const base = { ability, perBookExperience: 500, bookPrice: 300, table };
@@ -105,6 +160,26 @@ describe('cheapestNextLevel', () => {
     test('an unpriced plan cannot win by being unpriced', () => {
         const best = cheapestNextLevel([plan('/abilities/a', null), plan('/abilities/b', 4000)]);
         expect(best.abilityHrid).toBe('/abilities/b');
+    });
+
+    test('a next level the held books cover is free and wins, over a paid or a capped one', () => {
+        const table = [0, 0, 1000, 5000];
+        const of = (abilityHrid, level, heldBooks, bookPrice = 10) =>
+            abilityPlan({
+                ability: { abilityHrid, level, experience: table[level] },
+                perBookExperience: 500,
+                bookPrice,
+                table,
+                heldBooks,
+            });
+        const free = of('/abilities/a', 1, 2, 0);
+        expect(free.costToNext).toBe(0);
+        // Level 3 is the end of the table: books in the bag do not make it a candidate
+        const capped = of('/abilities/c', 3, 99);
+
+        expect(cheapestNextLevel([of('/abilities/b', 1, 0), capped, free])).toBe(free);
+        expect(cheapestNextLevel([free])).toBe(free);
+        expect(cheapestNextLevel([capped])).toBeNull();
     });
 
     test('nothing priced is no answer', () => {

@@ -139,6 +139,7 @@ vi.mock('../../utils/market-data.js', () => ({
 vi.mock('./skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));
 // One book per level above the starting one, a thousand coins each
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
+    heldBookCount: () => 0,
     explainAbilityLevelUpCost: vi.fn((hrid, fromLevel, _xp, toLevel) => {
         const books = Math.max(0, toLevel - fromLevel);
         return { books, total: books * 1000, bookName: hrid };
@@ -335,7 +336,7 @@ describe('what it costs', () => {
     test('is the ability books from the level the character has now', () => {
         state.abilities = [{ abilityHrid: CRIT_AURA, level: 5, experience: 1234 }];
         const built = buildCombatAbilityCandidates({ hrid: CRIT_AURA, level: 7 }, [fourAbilities()], gameData);
-        expect(explainAbilityLevelUpCost).toHaveBeenCalledWith(CRIT_AURA, 5, expect.any(Number), 7);
+        expect(explainAbilityLevelUpCost).toHaveBeenCalledWith(CRIT_AURA, 5, expect.any(Number), 7, { heldBooks: 0 });
         expect(built.candidates[0].cost).toBe(2000);
     });
 

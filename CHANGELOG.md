@@ -6,6 +6,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Books and materials you hold come off the bill
+
+- Ability book counts and costs leave out books already in your bag, in the book panel, the Item Dictionary calculator, savings goals and the simulators.
+- The crafting plan's Shopping List and total show only what is still to buy.
+- Two goals in one plan no longer both count the same held items.
+
+### Savings goals keep up with you
+
+- A gear goal is marked Reached once you have the item, and leaves the total.
+- Ability and house goals follow current prices instead of the price on the day you added them.
+- A two-handed weapon goal also counts the sale of the off-hand it replaces.
+
+### Queue times stop at the materials you hold
+
+Queue Time Left and the Queue Monitor now count like the action bar, instead of assuming every queued craft can finish.
+
+### Figures for running and queued skills use the right gear
+
+The skill you are running is figured on the gear you wear now, even after a change mid-run. A queued alchemy row's profit and XP use the loadout it was queued with.
+
 ### The reroll walk always skips protected tasks
 
 A task you protected after the page loaded could still be rerolled if reroll protection was switched off. The walk now skips every protected task, whatever that setting says.

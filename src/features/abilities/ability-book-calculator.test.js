@@ -12,7 +12,7 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ data: {}, price: null, testerOn: false, shopCost: 0 }));
+const game = vi.hoisted(() => ({ data: {}, price: null, testerOn: false, shopCost: 0, inventory: [] }));
 const calls = vi.hoisted(() => ({ market: [], openShop: 0, filter: [], quantity: [], pending: [] }));
 
 vi.mock('../../core/config.js', () => ({
@@ -27,6 +27,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.data,
         getItemDetails: (hrid) => game.data?.itemDetailMap?.[hrid] || null,
+        getInventory: () => game.inventory,
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => game.price } }));
@@ -70,6 +71,7 @@ beforeEach(() => {
     game.price = { ask: 100, bid: 90 };
     game.testerOn = false;
     game.shopCost = 0;
+    game.inventory = [];
     calls.market.length = 0;
     calls.filter.length = 0;
     calls.quantity.length = 0;
@@ -110,6 +112,51 @@ describe('the level 200 cap', () => {
         expect(input.value).toBe('200');
         // 1,000 experience to level 200 at 500 a book
         expect(el.textContent).toContain('Books needed: 2');
+    });
+});
+
+describe('books already in the bag', () => {
+    const bag = (count, extra = {}) => ({
+        itemHrid: '/items/poke',
+        count,
+        enhancementLevel: 0,
+        itemLocationHrid: '/item_locations/inventory',
+        ...extra,
+    });
+
+    test('held books come off the count, the cost and the quantity the button buys', async () => {
+        game.inventory = [bag(1)];
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 199, xp: table[199] }, 500, '/items/poke');
+
+        // 1,000 experience at 500 a book is 2 books; one is already held
+        expect(el.textContent).toContain('Books needed: 1');
+        expect(el.textContent).toContain('1 held');
+        expect(el.textContent).toContain('Cost: 100 / 90');
+        el.querySelector('button').click();
+        await Promise.resolve();
+        expect(calls.quantity[0][0]).toBe(1);
+    });
+
+    test('a retargeted level keeps counting them off', async () => {
+        game.inventory = [bag(3)];
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 1, xp: 0 }, 500, '/items/poke');
+
+        const input = el.querySelector('#tillLevelInput');
+        input.value = '3';
+        input.dispatchEvent(new Event('change'));
+        // Level 3 is at 2,000: 4 books, 3 held
+        expect(el.querySelector('#tillLevelNumber').textContent).toContain('Books needed: 1');
+    });
+
+    test('a listed copy or an empty bag changes nothing', async () => {
+        game.inventory = [bag(5, { itemLocationHrid: '/item_locations/market_listing' })];
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 199, xp: table[199] }, 500, '/items/poke');
+
+        expect(el.textContent).toContain('Books needed: 2');
+        expect(el.textContent).not.toContain('held');
     });
 });
 

@@ -1,7 +1,7 @@
 /**
- * The running action's own loadout: while an action of the asked-for type runs, resolveActionContext,
- * resolveActionTalismans and describeActionContextSource answer with the loadout it was started with
- * (`characterLoadoutID`, 0 for No Loadout), never the skill default.
+ * The running action's gear: while an action of the asked-for type runs, resolveActionContext,
+ * resolveActionTalismans and describeActionContextSource answer with the gear, drinks and talismans worn now
+ * (the game applies worn gear at once), whatever loadout it was started with, never the skill default.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 
@@ -114,16 +114,16 @@ describe('a running action of the same type', () => {
         });
     });
 
-    test('a saved loadout id: that loadout, with its own talismans and drinks', () => {
+    test('a saved loadout id: the worn gear, live drinks and slotted talismans, not the loadout the run started with', () => {
         queue(buildCharacterAction({ actionHrid: '/actions/enhancing/enhance', characterLoadoutID: 39840 }));
 
         const context = resolveActionContext(ENHANCING);
-        expect(context.equipment).toBe(LOADOUT_EQ);
-        expect(context.drinks).toEqual([{ itemHrid: '/items/loadout_tea' }]);
-        expect(resolveActionTalismans(ENHANCING)).toEqual([{ ...OWNED[0], slotIndex: 1 }]);
+        expect(context.equipment).toBe(WORN_EQ);
+        expect(context.drinks).toEqual(WORN_DRINKS);
+        expect(resolveActionTalismans(ENHANCING)).toBe(SLOTTED);
         const source = describeActionContextSource(ENHANCING);
         expect(source.key).toBe(`running:${ENHANCING}:39840:Enhance Kit`);
-        expect(source.label).toBe('Enhance Kit (the loadout the running action uses)');
+        expect(source.label).toBe('The gear you wear now (this run started with Enhance Kit)');
     });
 
     test('an id this build has no loadout for: the worn gear the game equipped on start, with its own label', () => {

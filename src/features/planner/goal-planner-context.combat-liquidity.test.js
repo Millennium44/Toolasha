@@ -95,6 +95,7 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
+    reservationsEnabled: () => false,
     effectiveInventory: (_itemHrid, _level, { held } = {}) => held || 0,
     shortfallNote: () => '',
 }));

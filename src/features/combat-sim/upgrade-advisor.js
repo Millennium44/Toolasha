@@ -63,7 +63,7 @@ import { testerShopEnabled, testerGearPrice } from '../../utils/tester-shop.js';
 import { getItemPrices, getPricingMode } from '../../utils/market-data.js';
 import { shopPurchasePriceByMode } from '../../utils/token-valuation.js';
 import { describeEnhancementSource } from '../enhancement/enhancement-params-source.js';
-import { explainAbilityLevelUpCost } from '../../utils/ability-cost-calculator.js';
+import { explainAbilityLevelUpCost, heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { calculateDirectEnhancementCost, enhancementSweepParams } from './direct-enhancement-cost.js';
 import { MIRROR_FIRST_LEVEL, MIRROR_ITEM_HRID, cheapestWithMirror, mirrorsToBuy } from '../../utils/mirror-route.js';
 import { blessedMirrorChance } from '../../utils/enhancement-calculator.js';
@@ -4990,7 +4990,9 @@ function explainAbilityCandidateCost(candidate, gameData, isSelf = true) {
     const ownedXp = owned && owned.level === fromLevel ? Number(owned.experience) || 0 : 0;
     const currentXp = Math.max(ownedXp, levelFloorXp);
 
-    const priced = explainAbilityLevelUpCost(hrid, fromLevel, currentXp, candidate.upgradeLevel || 0);
+    // Books of the live character's own already in the bag are read, not bought; another player's are unknown
+    const heldBooks = isSelf ? heldBookCount(hrid) : 0;
+    const priced = explainAbilityLevelUpCost(hrid, fromLevel, currentXp, candidate.upgradeLevel || 0, { heldBooks });
     // A book already at or past the target buys nothing rather than a negative
     // number of books, which is what the level arithmetic hands back for it.
     // Zero books is free whether or not the market lists the book, so this is
@@ -5010,7 +5012,7 @@ function explainAbilityCandidateCost(candidate, gameData, isSelf = true) {
         // from nothing. That is the single biggest thing about such a row and it
         // used to live only in a tab tooltip, where a row claiming a 900M cost
         // gave no hint that the 900M assumes you own none of it
-        freshBook: swap && !owned,
+        freshBook: swap && !owned && !(heldBooks > 0),
         // What an owned swap was costed from, so the row can say so rather than
         // leaving a suspiciously cheap swap unexplained
         ownedFromLevel: swap && owned ? fromLevel : null,

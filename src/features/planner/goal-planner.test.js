@@ -1737,6 +1737,68 @@ describe('a shortfall that is somebody else’s claim', () => {
     });
 });
 
+describe('two goals in one plan share the held stock, in the order listed', () => {
+    const observatory = '/house_rooms/observatory';
+    const gym = '/house_rooms/gym';
+
+    /**
+     * Two house goals that each need 400 logs, over a bag of 500.
+     * @param {Object} [overrides] - Context fields to replace
+     * @returns {Array<Object>} The two plans
+     */
+    const bothGoals = (overrides = {}) =>
+        planGoals(
+            [
+                { id: 'a', type: 'house', roomHrid: observatory, targetLevel: 8 },
+                { id: 'b', type: 'house', roomHrid: gym, targetLevel: 8 },
+            ],
+            context({
+                gold: 1_000_000_000,
+                houseLevel: () => 6,
+                itemName: () => 'Log',
+                owned: () => 500,
+                houseCost: () => ({
+                    coins: 0,
+                    totalValue: 800_000,
+                    materials: [{ itemHrid: '/items/log', count: 400, marketPrice: 2000, totalValue: 800_000 }],
+                }),
+                ...overrides,
+            })
+        );
+
+    test('the first goal has the stock and the second is short of what it left, with the reservation ledger off', () => {
+        const [first, second] = bothGoals();
+
+        expect(step(first, 'materials').done).toBe(true);
+        expect(step(second, 'materials').done).toBe(false);
+        expect(step(second, 'materials').details.materials[0].missing).toBe(300);
+        expect(second.warnings.join(' ')).toContain('held for "');
+    });
+
+    test('with the ledger on the stored claims already cover it, so nothing is taken twice', () => {
+        const [first, second] = bothGoals({ reservationsOn: () => true });
+
+        expect(step(first, 'materials').done).toBe(true);
+        expect(step(second, 'materials').done).toBe(true);
+    });
+
+    test('a goal that needs none of the item is untouched', () => {
+        const [, second] = bothGoals({
+            houseCost: (room) => ({
+                coins: 0,
+                totalValue: 1,
+                materials:
+                    room === observatory
+                        ? [{ itemHrid: '/items/log', count: 400, marketPrice: 2000, totalValue: 1 }]
+                        : [{ itemHrid: '/items/plank', count: 5, marketPrice: 10, totalValue: 50 }],
+            }),
+            owned: () => 5,
+        });
+
+        expect(step(second, 'materials').done).toBe(true);
+    });
+});
+
 describe('a skill target - recurring teas on an enhancing climb', () => {
     const enhancing = '/skills/enhancing';
     const BLESSED = '/items/blessed_tea';

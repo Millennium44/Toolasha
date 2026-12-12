@@ -198,6 +198,7 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
     };
 });
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
+    heldBookCount: vi.fn(() => 0),
     explainAbilityLevelUpCost: vi.fn(() => ({
         bookHrid: '/items/fireball',
         bookName: 'Fireball',
@@ -297,7 +298,7 @@ const { getItemPrices } = await import('../../utils/market-data.js');
 const { calculateEnhancement } = await import('../../utils/enhancement-calculator.js');
 const { getCheapestProtectionPrice, perAttemptMaterialCost } = await import('../../utils/enhancement-input-pricing.js');
 const { getEnhancingParams } = await import('../../utils/enhancement-config.js');
-const { explainAbilityLevelUpCost } = await import('../../utils/ability-cost-calculator.js');
+const { explainAbilityLevelUpCost, heldBookCount } = await import('../../utils/ability-cost-calculator.js');
 const { runSimulation, plannedWorkerCount } = await import('./combat-sim-runner.js');
 const { buildGameDataPayload, calculateSimRevenue, seedSimPriceCache } = await import('./combat-sim-adapter.js');
 const { runLabyrinthSimulation } = await import('./combat-sim-runner.js');
@@ -6060,7 +6061,33 @@ describe('what an ability upgrade costs', () => {
         explainUpgradeCost(levelUp, gameData);
 
         // XP at the current level, not from zero — the books already read count
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53, { heldBooks: 0 });
+    });
+
+    test("books already in the bag come off what the live character buys, and never a stranger's", () => {
+        vi.mocked(heldBookCount).mockReturnValue(7);
+        try {
+            explainUpgradeCost(levelUp, gameData);
+            expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53, {
+                heldBooks: 7,
+            });
+
+            explainUpgradeCost(levelUp, gameData, false);
+            expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53, {
+                heldBooks: 0,
+            });
+        } finally {
+            vi.mocked(heldBookCount).mockReturnValue(0);
+        }
+    });
+
+    test('a swap to an unread ability whose books are in the bag is not a fresh purchase', () => {
+        vi.mocked(heldBookCount).mockReturnValue(3);
+        try {
+            expect(explainUpgradeCost(swap, gameData).freshBook).toBe(false);
+        } finally {
+            vi.mocked(heldBookCount).mockReturnValue(0);
+        }
     });
 
     test('a level-up is priced from the experience already into the level', () => {
@@ -6070,7 +6097,9 @@ describe('what an ability upgrade costs', () => {
         character.characterAbilities = [{ abilityHrid: '/abilities/fireball', level: 48, experience: 99_999 }];
         explainUpgradeCost(levelUp, gameData);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 99_999, 53);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 99_999, 53, {
+            heldBooks: 0,
+        });
     });
 
     test('a live book that disagrees about its level falls back to the floor', () => {
@@ -6079,13 +6108,15 @@ describe('what an ability upgrade costs', () => {
         character.characterAbilities = [{ abilityHrid: '/abilities/fireball', level: 47, experience: 99_999 }];
         explainUpgradeCost(levelUp, gameData);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53, { heldBooks: 0 });
     });
 
     test('a swap to an ability you have never read is learned from scratch', () => {
         const detail = explainUpgradeCost(swap, gameData);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 0, 0, 20);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 0, 0, 20, {
+            heldBooks: 0,
+        });
         expect(detail.freshBook).toBe(true);
         expect(detail.ownedFromLevel).toBeNull();
     });
@@ -6100,7 +6131,9 @@ describe('what an ability upgrade costs', () => {
         ];
         const detail = explainUpgradeCost(swap, gameData);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 14, 12_345, 20);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 14, 12_345, 20, {
+            heldBooks: 0,
+        });
         expect(detail.freshBook).toBe(false);
         expect(detail.ownedFromLevel).toBe(14);
     });
@@ -6113,7 +6146,9 @@ describe('what an ability upgrade costs', () => {
         character.characterAbilities = [{ abilityHrid: '/abilities/critical_aura', level: 14, experience: 12_345 }];
         const detail = explainUpgradeCost(swap, gameData, false);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 0, 0, 20);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 0, 0, 20, {
+            heldBooks: 0,
+        });
         expect(detail.freshBook).toBe(true);
         expect(detail.ownedFromLevel).toBeNull();
     });
@@ -6128,14 +6163,18 @@ describe('what an ability upgrade costs', () => {
         character.characterAbilities = [{ abilityHrid: '/abilities/critical_aura', level: 14, experience: 12_345 }];
         calculateUpgradeCost(swap, gameData);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 14, 12_345, 20);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 14, 12_345, 20, {
+            heldBooks: 0,
+        });
     });
 
     test("the ranking cost of a stranger's swap still ignores the live book bag", () => {
         character.characterAbilities = [{ abilityHrid: '/abilities/critical_aura', level: 14, experience: 12_345 }];
         calculateUpgradeCost(swap, gameData, false);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 0, 0, 20);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 0, 0, 20, {
+            heldBooks: 0,
+        });
     });
 
     test("a stranger's level-up ignores the live character owning the same ability at the same level", () => {
@@ -6146,7 +6185,7 @@ describe('what an ability upgrade costs', () => {
         character.characterAbilities = [{ abilityHrid: '/abilities/fireball', level: 48, experience: 99_999 }];
         explainUpgradeCost(levelUp, gameData, false);
 
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/fireball', 48, 0, 53, { heldBooks: 0 });
     });
 
     test('an owned book with no experience recorded starts at its level, not at zero', () => {
@@ -6155,7 +6194,9 @@ describe('what an ability upgrade costs', () => {
 
         // levelExperienceTable[1] — the floor of the level it is on, which is
         // the same reading a level-up candidate takes
-        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 1, 100, 20);
+        expect(explainAbilityLevelUpCost).toHaveBeenLastCalledWith('/abilities/critical_aura', 1, 100, 20, {
+            heldBooks: 0,
+        });
     });
 
     test('a book already past the target buys nothing, not a negative number of books', () => {

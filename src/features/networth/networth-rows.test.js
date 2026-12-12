@@ -234,6 +234,16 @@ describe('the next ability book tile', () => {
         cheapest.best = null;
     });
 
+    test('a level the held books cover says so instead of "0 books" for 0', () => {
+        cheapest.best = { ...best(false), booksToNext: 0, costToNext: 0 };
+        const container = document.createElement('div');
+        game.rows.skillBooks.render(container);
+
+        expect(container.textContent).toContain('books held');
+        expect(container.textContent).not.toContain('0');
+        expect(container.title).toContain('already cover its next level');
+    });
+
     test('a cost floored at the Tester shop says so rather than reading as a market quote', () => {
         cheapest.best = best(true);
         const container = draw('skillBooks');
