@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### The reroll walk always skips protected tasks
+
+A task you protected after the page loaded could still be rerolled if reroll protection was switched off. The walk now skips every protected task, whatever that setting says.
+
+### Merged crafting walks check the task board first
+
+If a task finished, changed or appeared since you opened the list, "Start merged walk" shows the updated merges instead of walking the old plan.
+
 ### Saved choices survive a second tab
 
 With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
@@ -363,9 +371,9 @@ The ± beside a trigger tuner's gain was one standard error, next to bars that s
 
 The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
 
-### Task reroll prices match the game
+### Free task rerolls are found in any language
 
-Coin rerolls cost 10K every time (they do not double), so the "Rerolls spent" badge, the cap shield and the reroll walk no longer overstate coin spend. Only cowbells double, 1 up to 32. The free reroll is now recognized by its shape (no number, no icon), so it works in other languages.
+The free reroll is now recognized by its shape (no number, no icon), so it works when the game is not in English.
 
 ### Combat Sim chests no longer count guessed contents
 
