@@ -6,7 +6,7 @@
  */
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ values: new Map(), refuse: false, unreadable: false }));
+const db = vi.hoisted(() => ({ values: new Map(), refuse: false, unreadable: false, holdPin: null, queued: false }));
 
 vi.mock('../../utils/character-key.js', () => ({ characterKey: (base) => `${base}_char1` }));
 // A store that runs a write's fold against the disk in the write's own step, as IndexedDB does
@@ -18,6 +18,9 @@ vi.mock('../../core/storage.js', () => ({
         },
         set: async (key, value, _store, _immediate, options = {}) => {
             if (db.refuse) return false;
+            // An older save's flush answering for this one, whose own fold has not run
+            if (db.queued && options.fold) return true;
+            if (db.holdPin && key.includes('aseline')) await db.holdPin;
             const stored = db.values.has(key) ? structuredClone(db.values.get(key)) : undefined;
             const next = options.fold ? options.fold(stored, value) : value;
             db.values.set(key, structuredClone(next ?? value));
@@ -51,6 +54,8 @@ beforeEach(() => {
     db.values = new Map();
     db.refuse = false;
     db.unreadable = false;
+    db.holdPin = null;
+    db.queued = false;
 });
 
 describe('recorded runs saved while another tab saves too', () => {
@@ -140,6 +145,41 @@ describe('recorded runs saved while another tab saves too', () => {
 
         await store.add(run(120, 3000));
 
+        expect(db.values.get(BASELINE)).toBe(second.id);
+    });
+
+    test('a baseline chosen while an earlier choice is still being written is saved by the next change', async () => {
+        const [first, second, third] = [run(100, 1000), run(105, 1500), run(110, 1600)];
+        db.values.set(RUNS, [first, second, third]);
+        db.values.set(BASELINE, first.id);
+        const store = new LabComparisonStore();
+        await store.load();
+
+        let release;
+        db.holdPin = new Promise((resolve) => (release = resolve));
+        const earlier = store.setBaseline(second.id);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        // The newer choice's own save is refused while the earlier one is still out
+        db.refuse = true;
+        await store.setBaseline(third.id);
+        db.refuse = false;
+        release();
+        await earlier;
+        expect(db.values.get(BASELINE)).toBe(second.id);
+
+        await store.add(run(120, 3000));
+        expect(db.values.get(BASELINE)).toBe(third.id);
+    });
+
+    test('a baseline is saved even when an older save answers for the runs', async () => {
+        const [first, second] = [run(100, 1000), run(105, 1500)];
+        db.values.set(RUNS, [first, second]);
+        db.values.set(BASELINE, first.id);
+        const store = new LabComparisonStore();
+        await store.load();
+
+        db.queued = true;
+        await store.setBaseline(second.id);
         expect(db.values.get(BASELINE)).toBe(second.id);
     });
 });

@@ -480,8 +480,12 @@ export class LabComparisonStore {
          * @type {Map<string, {adds: Map<string, Object>, removes: Set<string>}>}
          */
         this._unsaved = new Map();
-        /** Whether this tab changed the baseline since a write landed it: only then does a save write the baseline */
-        this._baselineDirty = false;
+        /**
+         * The baseline this tab chose that no write has landed yet, per runs key. A save writes the baseline only
+         * when there is one, and a choice is dropped only by the write that landed that very choice.
+         * @type {Map<string, {id: string|null}>}
+         */
+        this._unsavedPins = new Map();
     }
 
     /**
@@ -493,6 +497,16 @@ export class LabComparisonStore {
     _unsavedFor(runsKey) {
         if (!this._unsaved.has(runsKey)) this._unsaved.set(runsKey, { adds: new Map(), removes: new Set() });
         return this._unsaved.get(runsKey);
+    }
+
+    /**
+     * Make a run the baseline, not yet saved.
+     * @param {string|null} id - The run's id, or null for none
+     * @private
+     */
+    _pin(id) {
+        this.baselineId = id;
+        if (this._keys) this._unsavedPins.set(this._keys.runs, { id });
     }
 
     /**
@@ -550,7 +564,8 @@ export class LabComparisonStore {
                 }
                 this.runs = this.runs.slice(-MAX_LAB_COMPARISON_RUNS);
             }
-            const savedBaseline = read.get(baselineKey) ?? null;
+            const pin = this._unsavedPins.get(runsKey);
+            const savedBaseline = pin ? pin.id : (read.get(baselineKey) ?? null);
             this.baselineId = this.runs.some((entry) => entry.id === savedBaseline) ? savedBaseline : null;
         } catch (error) {
             console.error('[LabSimComparison] Failed to load recorded runs:', error);
@@ -611,16 +626,14 @@ export class LabComparisonStore {
             const evicted = this.runs.shift();
             this._noteRemoved(evicted.id);
             if (evicted.id === this.baselineId) {
-                this.baselineId = null;
-                this._baselineDirty = true;
+                this._pin(null);
             }
         }
         // The first run has nothing to compare against, so the second is where a
         // baseline starts to mean something — and the oldest is the one people
         // mean by "before"
         if (!this.baselineId && this.runs.length > 1) {
-            this.baselineId = this.runs[0].id;
-            this._baselineDirty = true;
+            this._pin(this.runs[0].id);
         }
         await this._persist();
         return this.runs;
@@ -634,8 +647,7 @@ export class LabComparisonStore {
     async setBaseline(id) {
         await this._afterReload();
         if (!this.runs.some((entry) => entry.id === id)) return;
-        this.baselineId = id;
-        this._baselineDirty = true;
+        this._pin(id);
         await this._persist();
     }
 
@@ -653,11 +665,9 @@ export class LabComparisonStore {
         if (this.runs.length === before) return this.runs;
         this._noteRemoved(id);
         if (this.runs.length <= 1) {
-            this.baselineId = null;
-            this._baselineDirty = true;
+            this._pin(null);
         } else if (this.baselineId === id) {
-            this.baselineId = this.runs[0].id;
-            this._baselineDirty = true;
+            this._pin(this.runs[0].id);
         }
         await this._persist();
         return this.runs;
@@ -672,8 +682,7 @@ export class LabComparisonStore {
         // Only the runs this tab holds are forgotten: one another tab recorded since stays
         for (const entry of this.runs) this._noteRemoved(entry.id);
         this.runs = [];
-        this.baselineId = null;
-        this._baselineDirty = true;
+        this._pin(null);
         await this._persist();
     }
 
@@ -725,18 +734,19 @@ export class LabComparisonStore {
                 .map(({ entry }) => entry);
             return ordered.slice(-MAX_LAB_COMPARISON_RUNS);
         };
-        const baselineChanged = this._baselineDirty;
         try {
             const landed = await storage.set(runsKey, whole, 'settings', false, { fold });
+            if (landed === false) return;
             // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
-            if (landed === false || !folded) return;
-            for (const [id, entry] of adds) if (pending.adds.get(id) === entry) pending.adds.delete(id);
-            for (const id of removes) pending.removes.delete(id);
-            // The baseline names a run in the list, so it is written only when this tab moved it
-            if (baselineChanged) {
-                await storage.set(baselineKey, this.baselineId, 'settings');
-                this._baselineDirty = false;
+            if (folded) {
+                for (const [id, entry] of adds) if (pending.adds.get(id) === entry) pending.adds.delete(id);
+                for (const id of removes) pending.removes.delete(id);
             }
+            // The baseline names a run in the list, so it is written after it, and only when this tab moved it
+            const pin = this._unsavedPins.get(runsKey);
+            if (!pin) return;
+            const pinLanded = await storage.set(baselineKey, pin.id, 'settings');
+            if (pinLanded !== false && this._unsavedPins.get(runsKey) === pin) this._unsavedPins.delete(runsKey);
         } catch (error) {
             console.error('[LabSimComparison] Failed to save recorded runs:', error);
         }
