@@ -382,14 +382,16 @@ function consumableCostPerHour(simResult, playerHrid, priceCache) {
 }
 
 /**
- * Slot payload for a chosen consumable, carrying the item's default combat
- * triggers so the sim eats it the way the game would out of the box.
+ * Slot payload for a chosen consumable. The slot keeps the triggers the player set on it (the tier changes, not
+ * when the character eats, as {@link maxTierFoodSlots} does); a slot with none of its own gets the item's default
+ * combat triggers so the sim eats it the way the game would out of the box.
  * @param {Object|null} entry - Pool entry
+ * @param {Array<Object>|null} [ownTriggers] - The triggers on the player's slot, when it has any
  * @returns {Object|null} Food slot DTO
  */
-function toSlot(entry) {
+function toSlot(entry, ownTriggers = null) {
     if (!entry) return null;
-    return { hrid: entry.hrid, triggers: entry.triggers };
+    return { hrid: entry.hrid, triggers: ownTriggers || entry.triggers };
 }
 
 /**
@@ -463,7 +465,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         const food = dtos[playerIndex].food || [];
         while (food.length < FOOD_SLOTS) food.push(null);
         for (const slot of searchSlots) {
-            food[slot.index] = toSlot(choices.get(slot.index));
+            food[slot.index] = toSlot(choices.get(slot.index), originalFood[slot.index]?.triggers);
         }
         dtos[playerIndex].food = food;
 

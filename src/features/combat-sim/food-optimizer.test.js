@@ -492,6 +492,32 @@ describe('runFoodOptimization', () => {
         expect(hpSlot.changed).toBe(false);
     });
 
+    test('every trial eats on the triggers the player set on the slot, whichever tier it tries', async () => {
+        mockSimFromFood();
+        const inner = runSimulation.getMockImplementation();
+        const seen = [];
+        runSimulation.mockImplementation(async (args) => {
+            seen.push(
+                args.playerDTOs[0].food.map((slot) => (slot ? { hrid: slot.hrid, triggers: slot.triggers } : null))
+            );
+            return inner(args);
+        });
+        const eatEarly = [
+            { conditionHrid: '/combat_trigger_conditions/current_hp', comparatorHrid: 'lte', value: 800 },
+        ];
+        const p = params();
+        p.playerDTOs[0].food = [{ hrid: '/items/marsberry_cake', triggers: eatEarly }, { hrid: '/items/donut' }, null];
+
+        await runFoodOptimization(p, null, {});
+
+        // Slot 0 is searched (the cake walks down and up its tier), and every time it holds something it holds
+        // the player's own rows; the slot with none of its own gets the item's default (none in this data)
+        const slotZero = seen.map((food) => food[0]).filter(Boolean);
+        expect(slotZero.length).toBeGreaterThan(1);
+        for (const slot of slotZero) expect(slot.triggers).toEqual(eatEarly);
+        for (const food of seen) if (food[1]) expect(food[1].triggers).toBeNull();
+    });
+
     test('recommends keeping current food when it is viable and cheapest', async () => {
         mockSimFromFood();
         const p = params();
