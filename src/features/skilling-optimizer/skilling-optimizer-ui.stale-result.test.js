@@ -37,7 +37,8 @@ vi.mock('../../utils/house-roi.js', () => ({
 }));
 vi.mock('../../utils/loadout-scraper.js', () => ({ buildEnhancementLevelMap: () => new Map() }));
 vi.mock('../combat/loadout-snapshot.js', () => ({ default: { getAllSnapshots: () => [] } }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
