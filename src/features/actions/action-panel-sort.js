@@ -37,6 +37,7 @@ class ActionPanelSort {
     constructor() {
         this.panels = new Map(); // actionPanel → {actionHrid, profitPerHour, expPerHour, maxProduceable}
         this.pinnedActions = new Set(); // Set of pinned action HRIDs
+        this._unsavedPins = new Map(); // actionHrid -> pinned, for toggles whose save has not landed yet
         this.cachedStats = {}; // actionHrid → { profitPerHour, expPerHour }
         this.sortMode = 'default'; // 'default' | 'profit' | 'xp' | 'coinsPerXp' | 'craftable'
         this.sortTimeout = null; // Debounce timer
@@ -167,6 +168,7 @@ class ActionPanelSort {
     onCharacterSwitching() {
         this.clearAllPanels();
         this.pinnedActions.clear();
+        this._unsavedPins.clear();
         this.cachedStats = {};
         this.initialized = false;
         this._loading = null;
@@ -348,7 +350,7 @@ class ActionPanelSort {
         }
 
         // Save to storage
-        await storage.setJSON(this._getPinnedStorageKey(), Array.from(this.pinnedActions), 'settings', true);
+        await this._savePins(actionHrid);
 
         for (const cb of this.pinChangeListeners) {
             try {
@@ -359,6 +361,44 @@ class ActionPanelSort {
         }
 
         return this.pinnedActions.has(actionHrid);
+    }
+
+    /**
+     * Save this tab's pin toggles, folded into whatever the stored list holds by the time the write runs, inside
+     * the write's own transaction. The list was read once, so writing the whole copy would unpin what another tab
+     * (or a sync pull) pinned since, and after a read that failed it would write a list of one over every pin.
+     * A toggle stays in `_unsavedPins` until a write lands, so a refused write goes out with the next.
+     * @param {string} actionHrid - The action just toggled
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _savePins(actionHrid) {
+        this._unsavedPins.set(actionHrid, this.pinnedActions.has(actionHrid));
+        const landing = new Map(this._unsavedPins);
+        const whole = Array.from(this.pinnedActions);
+        const fold = (stored) => {
+            let held = stored;
+            if (typeof held === 'string') {
+                try {
+                    held = JSON.parse(held);
+                } catch {
+                    held = null;
+                }
+            }
+            // Nothing readable to fold into: this tab's whole list goes out, never its last toggle alone
+            if (!Array.isArray(held)) return whole;
+            const next = new Set(held);
+            for (const [hrid, pinned] of landing) {
+                if (pinned) next.add(hrid);
+                else next.delete(hrid);
+            }
+            return [...next];
+        };
+        const landed = await storage.setJSON(this._getPinnedStorageKey(), whole, 'settings', true, { fold });
+        if (landed === false) return;
+        for (const [hrid, pinned] of landing) {
+            if (this._unsavedPins.get(hrid) === pinned) this._unsavedPins.delete(hrid);
+        }
     }
 
     /**
