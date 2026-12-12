@@ -1533,6 +1533,18 @@ describe('MarketAPI persisted retry deferral', () => {
             }
         });
 
+        test('Fetch Latest Prices does not report it as an update, but an unchanged copy still is', async () => {
+            const marketAPI = await heldAndExpired();
+            expect(await marketAPI.clearCacheAndRefetch()).toBeNull();
+            expect(await marketAPI.getRateLimitRetryAt()).toBe(0);
+            expect(marketAPI.getPrice('/items/cheese').ask).toBe(900);
+
+            serve(900, 900);
+            expect(await marketAPI.clearCacheAndRefetch()).toEqual(book(900));
+            serve(950, 1800);
+            expect(await marketAPI.clearCacheAndRefetch()).toEqual(book(950));
+        });
+
         test('a newer copy another tab stored is picked up during the wait', async () => {
             const marketAPI = await heldAndExpired();
             await marketAPI.fetch();

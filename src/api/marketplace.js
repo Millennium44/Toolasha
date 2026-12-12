@@ -416,7 +416,8 @@ class MarketAPI {
                 // Settled before returning, so a tab waiting on the refresh lock reads this copy
                 await cacheWritten;
                 await this.clearDeferral(requestStartedAt);
-                this._freshFetches += 1;
+                // A thrown-away older copy is not an update; the same copy served again still is one
+                if (!refused) this._freshFetches += 1;
                 return this.marketData;
             }
         } catch (error) {
