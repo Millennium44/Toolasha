@@ -51,7 +51,13 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../../core/storage.js', () => ({
-    default: { getJSON: async () => state.protectedList, setJSON: async () => {} },
+    default: {
+        getJSON: async () => state.protectedList,
+        tryGet: async () =>
+            state.protectedList === null ? { found: false, value: null } : { found: true, value: state.protectedList },
+        parseJSON: (raw) => raw,
+        setJSON: async () => {},
+    },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {

@@ -61,6 +61,7 @@ describe('triggerChatPlayers', () => {
             {
                 changes: [change(), change({ playerHrid: 'p2', playerName: 'Bob' }), change({ itemName: 'Heal' })],
                 conditions: {
+                    combined: { deltaScore: 3, se: 1, seeds: 8 },
                     changes: [{ itemName: 'Smack', fromRows: [], toRows: [] }],
                 },
             },
@@ -75,7 +76,10 @@ describe('triggerChatPlayers', () => {
 
     test('condition-only results work, and an unreliable result lists nothing', () => {
         const only = triggerChatPlayers(
-            { noTunables: true, conditions: { changes: [{ itemName: 'X', fromRows: [], toRows: [] }] } },
+            {
+                noTunables: true,
+                conditions: { combined: { deltaScore: 3 }, changes: [{ itemName: 'X', fromRows: [], toRows: [] }] },
+            },
             gameData,
             { hrid: 'p1', name: 'Solo' }
         );
@@ -87,6 +91,24 @@ describe('triggerChatPlayers', () => {
         expect(triggerHasChatContent(null)).toBe(false);
         expect(triggerHasChatContent({ changes: [] })).toBe(false);
         expect(triggerHasChatContent({ changes: [change()] })).toBe(true);
+    });
+});
+
+describe('a stopped condition search', () => {
+    test('is not copied to chat: its changes passed one at a time, with no all-together check behind them', () => {
+        // What a Stop leaves: slots accepted one by one, `combined` and `reliable` never set
+        const stopped = {
+            noTunables: true,
+            stopped: true,
+            conditions: {
+                stopped: true,
+                reliable: null,
+                combined: null,
+                changes: [{ itemName: 'Smack', fromRows: [], toRows: [] }],
+            },
+        };
+        expect(triggerChatPlayers(stopped, gameData, { hrid: 'p1', name: 'Solo' })).toEqual([]);
+        expect(triggerHasChatContent(stopped)).toBe(false);
     });
 });
 

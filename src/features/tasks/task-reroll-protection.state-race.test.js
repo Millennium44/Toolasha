@@ -8,6 +8,7 @@ const world = vi.hoisted(() => ({
     writeGate: null,
     batches: [],
     singleReads: [],
+    unreadable: false,
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
 vi.mock('../../core/data-manager.js', () => ({
@@ -84,7 +85,9 @@ vi.mock('../../core/storage.js', () => ({
         // The protected list rides in the same batch as the cap records, so the startup read parks here
         getMany: async (keys) => {
             world.batches.push([...keys]);
-            const value = new Map(keys.map((key) => [key, structuredClone(world.disk.get(key) ?? null)]));
+            const value = new Map(
+                keys.map((key) => [key, world.unreadable ? null : structuredClone(world.disk.get(key) ?? null)])
+            );
             if (world.gate?.stage === 'batch') {
                 const gate = world.gate;
                 world.gate = null;
@@ -93,6 +96,8 @@ vi.mock('../../core/storage.js', () => ({
             }
             return value;
         },
+        tryGet: async (key) =>
+            world.unreadable ? null : { found: world.disk.has(key), value: structuredClone(world.disk.get(key)) },
         parseJSON: (raw, _key, fallback = null) => (raw === null ? fallback : raw),
         set: vi.fn(async (key, value) => {
             world.disk.set(key, structuredClone(value));
@@ -145,6 +150,7 @@ beforeEach(() => {
     world.writeGate = null;
     world.batches = [];
     world.singleReads = [];
+    world.unreadable = false;
     storage.setJSON.mockClear();
     storage.set.mockClear();
     document.body.innerHTML = '';
@@ -189,6 +195,23 @@ test('startup reads the protected list and the cap records in one batch, absent 
     expect(protection.capProtectionEnabled).toBe(false);
     expect(protection.coinThreshold).toBe(40000);
     expect(protection.cowbellThreshold).toBeGreaterThan(0);
+});
+
+test('a protected list the database could not read at startup is never written over, and joins the next save', async () => {
+    world.disk.set('taskProtectedHrids_alice', [MILKING, KEEPER]);
+    world.unreadable = true;
+    await feature.initialize();
+    expect(protection.getProtectedHrids()).toEqual(new Set());
+    // Still unreadable: the edit holds in memory, the stored list stays as it was
+    await protection.addProtected(THIRD);
+    expect(world.disk.get('taskProtectedHrids_alice')).toEqual([MILKING, KEEPER]);
+    // Readable again: the next edit brings the stored rows back and saves everything
+    world.unreadable = false;
+    await protection.addProtected('/monsters/fly');
+    expect([...world.disk.get('taskProtectedHrids_alice')].sort()).toEqual(
+        [MILKING, KEEPER, THIRD, '/monsters/fly'].sort()
+    );
+    expect(protection.isTaskProtected({ quest: { actionHrid: KEEPER } })).toBe(true);
 });
 
 test('startup with no stored list starts empty', async () => {

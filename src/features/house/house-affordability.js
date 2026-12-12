@@ -656,6 +656,10 @@ class HousesPanel {
 
         const inventory = dataManager.getCombinedData()?.characterItems || [];
         let shortfall = 0;
+        // What the missing-materials line has to own up to: a missing material with no quote is not
+        // free, and missing coins are not a material to buy
+        let unpricedMissing = 0;
+        let coinsMissing = 0;
 
         for (const material of room.materials) {
             const line = document.createElement('div');
@@ -707,6 +711,8 @@ class HousesPanel {
 
             const price = missing && material.itemHrid !== '/items/coin' ? priceOfMaterial(material.itemHrid) : 0;
             if (price > 0) shortfall += price * missing;
+            else if (missing && material.itemHrid === '/items/coin') coinsMissing += missing;
+            else if (missing) unpricedMissing++;
 
             line.title = missing
                 ? `Short ${formatLargeNumber(missing)} ${name.textContent}` +
@@ -721,14 +727,22 @@ class HousesPanel {
         // What finishing this level would actually cost from here, which is not
         // the upgrade cost: that prices every material, and you already own some
         const remaining = document.createElement('div');
-        remaining.textContent = shortfall
-            ? `Missing materials cost about ${formatLargeNumber(Math.round(shortfall))}`
-            : 'Every material is already in hand';
+        const shortParts = [];
+        if (shortfall) {
+            shortParts.push(
+                `Missing materials cost about ${formatLargeNumber(Math.round(shortfall))}` +
+                    (unpricedMissing ? ` (+${unpricedMissing} unpriced)` : '')
+            );
+        } else if (unpricedMissing) {
+            shortParts.push(`${unpricedMissing} missing material${unpricedMissing === 1 ? ' has' : 's have'} no price`);
+        }
+        if (coinsMissing) shortParts.push(`Short ${formatLargeNumber(coinsMissing)} coins`);
+        remaining.textContent = shortParts.length ? shortParts.join(' · ') : 'Every material is already in hand';
         Object.assign(remaining.style, {
             marginTop: '6px',
             paddingTop: '4px',
             borderTop: `1px solid ${COLORS.border}`,
-            color: shortfall ? COLORS.textDim : COLORS.accent,
+            color: shortParts.length ? COLORS.textDim : COLORS.accent,
         });
         this.detailEl.appendChild(remaining);
     }

@@ -16503,7 +16503,9 @@ class CombatSimUI {
                 return;
             }
             // Condition wins count too: a loadout with no numeric thresholds can still gain a new condition
-            const foundCount = (result?.changes?.length || 0) + (result?.conditions?.changes?.length || 0);
+            // the ones Apply would make, as the headline counts them
+            const foundCount =
+                (result?.changes?.length || 0) + buildConditionEditorChanges(result?.conditions, 'x').length;
             this._setStatus(
                 foundCount
                     ? `Trigger tuning ${this._upgradeAborted ? 'stopped' : 'complete'}: ${foundCount} change(s) found.`

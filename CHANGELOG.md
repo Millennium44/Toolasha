@@ -22,6 +22,45 @@ the saved record for your current guild could be overwritten. New trial data now
 Results for one skill stayed on screen after switching to another, and results for the old level stayed after typing a new
 one. They now clear until you press Optimize or Simulate again.
 
+### Talisman budget says when a cost is only an upper limit
+
+When no talisman target fit your budget, the cheapest cost was shown as exact even when it was only an upper limit. The
+text now says "at most" and how many targets over the budget may still fit.
+
+### Lab combined check no longer shows gold per 1% with a price missing
+
+Checking several upgrades together worked out gold per 1% from the priced ones only, which made the set look cheaper than
+it is. The figure is now left out while any checked upgrade has no price.
+
+### Combat Sim food search uses your own food triggers
+
+The Upgrade tab's food search tried every food on the item's default triggers, even when you had set your own, so its
+results did not match your setup. It now keeps the triggers you set on each slot.
+
+### Stopped trigger searches no longer recommend unconfirmed changes
+
+When you stopped a condition search early, the headline and Copy for chat still listed changes that had not been checked
+together, though Apply refused them. The headline now says the search stopped early, and the copied text leaves them out.
+
+### Protection lists survive a failed read
+
+If the browser could not read its storage at login, the saved alchemy protection, task reroll protection and auto-reroll
+lists could be overwritten with an empty list. They are now kept and come back with your next change or page reload.
+
+### Reroll spending stays on a task after a free reroll
+
+The "Reroll spent" line disappeared when a free reroll replaced a task you had already paid to reroll. It now stays, and
+the task history names the new task.
+
+### Shrine upgrade costs count large credit amounts
+
+The game shortens credit costs of 100,000 and more, such as "240K", and the shrine cost table in the guild shop read that as 240. The totals, conversion amounts and Missing Mats list now use the full amount.
+
+### Houses panel no longer says "in hand" when you are short
+
+The line under a selected room said every material was in hand when you were missing only coins or an item nobody is
+selling. It now says how many coins you are short and how many missing materials have no price.
+
 ### Amounts you type are read as you mean them
 
 - The Philo calculator's price boxes read "1.5m" as 15 coins and "10k" as 10. They now take K, M and B.

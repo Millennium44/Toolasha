@@ -42,6 +42,7 @@ import { openShoppingList } from '../../utils/shopping-list.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { heldInInventory } from '../../utils/dungeon-key-forecast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
+import { parseItemCount } from '../../utils/number-parser.js';
 import { walkForQuantity, walkForBudget } from '../../utils/order-book.js';
 import { estimatedListingAge } from '../../utils/bundle-bridge.js';
 import { renderTierBadge, TIER_BADGE_CLASS } from './guild-trial-tier-badge.js';
@@ -3499,7 +3500,8 @@ class GuildCreditValue {
             if (!spriteId) return;
 
             const itemHrid = `/items/${spriteId}`;
-            const required = parseInt(inputCounts[i]?.textContent?.replace(/[^0-9]/g, '') || '', 10) || 0;
+            // "/ 240K": the game shortens a cost from 100,000 up. Every such cost is a whole thousand, so it is exact
+            const required = parseItemCount((inputCounts[i]?.textContent || '').split('/').pop().trim(), 0);
             const owned = inventory
                 .filter((inv) => inv.itemHrid === itemHrid && inv.itemLocationHrid === '/item_locations/inventory')
                 .reduce((sum, inv) => sum + (inv.count || 0), 0);

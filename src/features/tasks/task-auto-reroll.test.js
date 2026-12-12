@@ -10,12 +10,12 @@
  * direction costs real coins — badging good tasks, or staying quiet on bad ones.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest';
 
 /** Who is logged in, and whether the feature's own setting is on */
 const world = vi.hoisted(() => ({ charId: 'test', enabled: false }));
 /** The settings store the two per-character lists live in: key -> array */
-const db = vi.hoisted(() => ({ map: new Map(), hold: null, transactions: [] }));
+const db = vi.hoisted(() => ({ map: new Map(), hold: null, transactions: [], unreadable: false }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => world.enabled, getSettingValue: (_k, d) => d },
@@ -48,8 +48,10 @@ vi.mock('../../core/storage.js', () => ({
             // read buys, and what a test counting transactions is looking at
             db.transactions.push([...keys]);
             if (db.hold) await db.hold;
-            return new Map(keys.map((key) => [key, db.map.has(key) ? db.map.get(key) : null]));
+            return new Map(keys.map((key) => [key, !db.unreadable && db.map.has(key) ? db.map.get(key) : null]));
         },
+        tryGet: async (key) =>
+            db.unreadable ? null : { found: db.map.has(key), value: db.map.has(key) ? db.map.get(key) : null },
         parseJSON: (raw, _key, fallback = null) => (raw === null ? fallback : raw),
         setJSON: async (key, value) => {
             db.map.set(key, value);
@@ -285,5 +287,39 @@ describe('starting and stopping against a board that is already there', () => {
             vi.useRealTimers();
             document.body.innerHTML = '';
         }
+    });
+});
+
+describe('a list the database could not read at startup', () => {
+    const KEY = 'taskAutoRerollHrids_market';
+
+    beforeEach(() => {
+        taskAutoReroll.disable();
+        world.charId = 'market';
+        world.enabled = true;
+        db.map.clear();
+        db.hold = null;
+        db.map.set(KEY, ['/actions/milking/cow']);
+        db.unreadable = true;
+    });
+
+    afterEach(() => {
+        db.unreadable = false;
+        taskAutoReroll.disable();
+    });
+
+    test('a save does not write over it while it still cannot be read', async () => {
+        await taskAutoReroll.initialize();
+        taskAutoReroll.autoRerollHrids.add('/monsters/fly');
+        await taskAutoReroll._save();
+        expect(db.map.get(KEY)).toEqual(['/actions/milking/cow']);
+    });
+
+    test('a save joins it once it can be read again', async () => {
+        await taskAutoReroll.initialize();
+        db.unreadable = false;
+        taskAutoReroll.autoRerollHrids.add('/monsters/fly');
+        await taskAutoReroll._save();
+        expect([...db.map.get(KEY)].sort()).toEqual(['/actions/milking/cow', '/monsters/fly']);
     });
 });

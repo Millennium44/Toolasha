@@ -49,6 +49,17 @@ export function conditionChangeText(change, gameData) {
 }
 
 /**
+ * Whether a result's condition search has recommendations: its all-together check ran and held. A run stopped
+ * after slots passed one at a time has `changes` but no `combined`; the results box calls those "not yet
+ * recommendations" and Apply refuses them (`buildConditionEditorChanges`), so a chat message must not list them.
+ * @param {Object|null|undefined} conditions - `result.conditions`
+ * @returns {boolean}
+ */
+function conditionsRecommended(conditions) {
+    return Boolean(conditions?.combined) && conditions.reliable !== false && (conditions.changes || []).length > 0;
+}
+
+/**
  * The players a trigger result has recommendations for, one entry each, in order of first appearance.
  * Threshold changes carry their own player; the condition search is for one player (the simulated one), so
  * its changes go to `selected`.
@@ -76,7 +87,7 @@ export function triggerChatPlayers(result, gameData, selected = {}) {
         }
     }
     const conditions = result.conditions;
-    if (conditions && conditions.reliable !== false && (conditions.changes || []).length > 0) {
+    if (conditionsRecommended(conditions)) {
         const target = entry(selected.hrid || selected.name || 'selected', selected.name);
         for (const change of conditions.changes) target.changes.push(conditionChangeText(change, gameData));
     }
@@ -91,7 +102,7 @@ export function triggerChatPlayers(result, gameData, selected = {}) {
 export function triggerHasChatContent(result) {
     if (!result) return false;
     if (result.reliable !== false && (result.changes || []).length > 0) return true;
-    return Boolean(result.conditions && result.conditions.reliable !== false && result.conditions.changes?.length);
+    return conditionsRecommended(result.conditions);
 }
 
 /**
