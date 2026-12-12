@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Protection lists survive a failed read
+
+If the browser could not read its storage at login, alchemy protection lost its protected categories at once, and the
+task reroll protection and auto-reroll lists were replaced by the next change you made. The saved lists are now kept.
+
+### Reroll spending stays on a task after a free reroll
+
+The "Reroll spent" line disappeared when a free reroll replaced a task you had already paid to reroll. It now stays, and
+the task history names the new task.
+
 ### Action bar and queue figures use the right gear
 
 - Changing gear, a loadout or teas mid-action now updates the action bar at once. It could keep showing the loadout you started with, while the game uses what you wear.

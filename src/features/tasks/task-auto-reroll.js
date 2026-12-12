@@ -23,6 +23,7 @@ import { readVisibleTaskRatings } from './task-profit-display.js';
 import { isCardInConfirmState, armConfirmSettleWatch, onConfirmFlowSettled } from './task-card-state.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { GAME } from '../../utils/selectors.js';
+import { readStoredList } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -107,6 +108,9 @@ class TaskAutoReroll {
          * nothing has been loaded. `_save()` refuses to write anything else's.
          */
         this._listOwner = null;
+        // Whether the stored list was really read: an empty start may be a read the database could not answer, so
+        // it is checked again before the first write
+        this._listSeen = false;
         /**
          * Bumped by {@link disable}. A load that began under the departing
          * character finds the number moved and drops its result rather than
@@ -140,6 +144,7 @@ class TaskAutoReroll {
         if (!current()) return;
         this.autoRerollHrids = new Set(storage.parseJSON(read.get(keys.list), keys.list, []));
         this._listOwner = charId;
+        this._listSeen = read.get(keys.list) != null;
         this.protectedHrids = new Set(storage.parseJSON(read.get(keys.protected), keys.protected, []));
 
         const unregister = domObserver.onClass('TaskAutoReroll', 'RandomTask_randomTask', () => {
@@ -407,7 +412,20 @@ class TaskAutoReroll {
             );
             return;
         }
-        await storage.setJSON(storageKeys(charId).list, Array.from(this.autoRerollHrids), 'settings', true);
+        const key = storageKeys(charId).list;
+        if (!this._listSeen) {
+            const started = this._generation;
+            const stored = await readStoredList(key);
+            if (this._generation !== started || currentCharId() !== charId) return;
+            if (!stored) {
+                console.warn('[TaskAutoReroll] Could not read the auto-reroll list; not writing over it.');
+                return;
+            }
+            // Another save may have joined it meanwhile; joining again could bring back a row removed since
+            if (!this._listSeen) for (const hrid of stored) this.autoRerollHrids.add(hrid);
+            this._listSeen = true;
+        }
+        await storage.setJSON(key, Array.from(this.autoRerollHrids), 'settings', true);
     }
 
     openConfigPopup() {
@@ -662,6 +680,7 @@ class TaskAutoReroll {
         this.autoRerollHrids = new Set();
         this.protectedHrids = new Set();
         this._listOwner = null;
+        this._listSeen = false;
 
         const cards = document.querySelectorAll('[class*="RandomTask_randomTask"]');
         for (const card of cards) {

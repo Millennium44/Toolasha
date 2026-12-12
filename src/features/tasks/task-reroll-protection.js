@@ -20,6 +20,7 @@ import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { characterKey, readScopedFrom } from '../../utils/character-key.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
+import { readStoredList } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -53,6 +54,9 @@ class TaskRerollProtection {
     constructor() {
         this.isInitialized = false;
         this.isInitializing = false;
+        // Whether the stored list was really read. `getMany` gives the same null for a list never saved and for a
+        // read the database could not answer, so an empty start is checked again before the first write
+        this._listSeen = false;
         this._listOwner = null;
         this._closePopup = null;
         this.protectedHrids = new Set();
@@ -116,6 +120,7 @@ class TaskRerollProtection {
         // Publish this owned list before awaiting caps, so edits made while
         // the cap read is pending are not replaced by a stale saved snapshot.
         this.protectedHrids = new Set(saved);
+        this._listSeen = caps.get(listKey) != null;
         this._listOwner = ticket;
         const capProtectionEnabled = await readScopedFrom('taskCapProtection', caps, 'settings', false);
         if (!stillOurs(ticket)) return;
@@ -587,8 +592,21 @@ class TaskRerollProtection {
      * @private
      */
     async _save() {
-        if (!stillOurs(this._listOwner)) return;
-        await storage.setJSON(getStorageKey(), Array.from(this.protectedHrids), 'settings', true);
+        const ticket = this._listOwner;
+        if (!stillOurs(ticket)) return;
+        const key = getStorageKey();
+        if (!this._listSeen) {
+            const stored = await readStoredList(key);
+            if (!stillOurs(ticket)) return;
+            if (!stored) {
+                console.warn('[TaskRerollProtection] Could not read the protected tasks; not writing over them.');
+                return;
+            }
+            // Another save may have joined it meanwhile; joining again could bring back a row removed since
+            if (!this._listSeen) for (const hrid of stored) this.protectedHrids.add(hrid);
+            this._listSeen = true;
+        }
+        await storage.setJSON(key, Array.from(this.protectedHrids), 'settings', true);
     }
 
     /**
@@ -1074,6 +1092,7 @@ class TaskRerollProtection {
         noteTeardown(this);
         this.isInitializing = false;
         this._listOwner = null;
+        this._listSeen = false;
         this._closePopup?.();
         document.querySelectorAll('.mwi-task-protection-btn').forEach((button) => button.remove());
         for (const unregister of this.unregisterHandlers) {
