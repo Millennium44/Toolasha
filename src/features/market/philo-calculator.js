@@ -227,6 +227,15 @@ const settingsRecord = createCuratedRecord({
     empty: () => ({}),
     merge: mergeSettings,
     migrate: 'adopt',
+    // The calculator is read when it opens and saved on every change, so a second tab's cost override or toggle
+    // saved since would be erased by this tab's whole copy. Each mode is stored beside the old switch derived
+    // from it, which comes from the same tab as the mode.
+    threeWay: {
+        groups: [
+            ['catalystMode', 'useCatalyst'],
+            ['teaMode', 'useCatalyticTea'],
+        ],
+    },
     immediate: true,
     label: 'PhiloCalculator',
 });
