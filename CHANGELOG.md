@@ -33,9 +33,10 @@ one. They now clear until you press Optimize or Simulate again.
 
 Leaving a run open to fight a regular zone added that zone's damage to the run's table. The zone now gets its own.
 
-### Combat text shows damage you take and heals
+### Combat text works
 
-Floating and scrolling combat text only ever showed the hits you dealt. Damage taken and heals now appear too.
+- Floating Combat Text never drew a number, because it looked for the units under a name the game does not use. It now shows hits over each unit.
+- Damage you take and heals now appear too, floating and in the Combat Log.
 
 ### DPS and death alerts are right after a labyrinth run
 

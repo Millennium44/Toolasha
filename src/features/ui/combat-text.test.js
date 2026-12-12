@@ -59,21 +59,19 @@ const combatText = (await import('./combat-text.js')).default;
 /**
  * Put a battle panel on screen, shaped the way the game builds one.
  *
- * The two *Area wrappers matter: their class names contain the tile prefixes as
- * substrings, so a plain `[class*=]` match picks them up alongside the tiles
- * they contain. Every unit here is identifiable so a test can say which tile a
- * number landed on.
+ * Read live: both sides use the same unit class, so only the area around it says which side a tile is on. Every
+ * unit here is identifiable so a test can say which tile a number landed on.
  */
 function mountBattlePanel() {
     document.body.innerHTML = `
-        <div class="BattlePanel_monstersArea__0a0b">
-            <div class="BattlePanel_monster__x1" data-unit="monster-0"></div>
-            <div class="BattlePanel_monster__x2" data-unit="monster-1"></div>
-        </div>
-        <div class="BattlePanel_playersArea__1a2b">
-            <div class="BattlePanel_player__y1" data-unit="player-0"></div>
-            <div class="BattlePanel_player__y2" data-unit="player-1"></div>
-        </div>`;
+        <div class="BattlePanel_playersArea__vvwlB"><div class="BattlePanel_combatUnitGrid__2hTAM">
+            <div class="CombatUnit_combatUnit__1m3XT" data-unit="player-0"><div class="CombatUnit_name__1SlO1"></div></div>
+            <div class="CombatUnit_combatUnit__1m3XT" data-unit="player-1"><div class="CombatUnit_name__1SlO1"></div></div>
+        </div></div>
+        <div class="BattlePanel_monstersArea__2dzrY"><div class="BattlePanel_combatUnitGrid__2hTAM">
+            <div class="CombatUnit_combatUnit__1m3XT" data-unit="monster-0"></div>
+            <div class="CombatUnit_combatUnit__1m3XT" data-unit="monster-1"></div>
+        </div></div>`;
 }
 
 /** Which units currently carry a floating number */
@@ -254,7 +252,7 @@ describe('which unit a number lands on', () => {
         // exactly the case the old freshness check could not see: it held the
         // wrapper, the wrapper was still connected, so the stale list stood.
         document.querySelector('[class*="BattlePanel_playersArea"]').innerHTML =
-            '<div class="BattlePanel_player__z1" data-unit="player-0"></div>';
+            '<div class="CombatUnit_combatUnit__1m3XT" data-unit="player-0"></div>';
         clearFloats();
         hooks.battle(tick());
 

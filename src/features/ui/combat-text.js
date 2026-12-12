@@ -45,17 +45,12 @@ const FLOAT_MS = 1100;
 /**
  * The battle panel's own unit tiles, which is what the numbers sit over.
  *
- * The `:not(...)` halves are load-bearing. `BattlePanel_monstersArea__…` and
- * `BattlePanel_playersArea__…` both contain `BattlePanel_monster` /
- * `BattlePanel_player` as substrings, so the plain prefix match also selected
- * the two *containers*. A container outlives the tiles inside it, so the cache's
- * freshness check ("is the first thing I held still in the document?") stayed
- * true across a re-render and every number after that was drawn onto detached
- * nodes; and the containers sat at the front of the list, so the index the
- * payload gives was one or two units off.
+ * Both sides draw the same `CombatUnit_combatUnit__…` tile (read live), told apart only by the area they sit in.
+ * The areas themselves are never matched: one outlives the tiles inside it, so holding it would keep a stale list
+ * alive, and it would take a slot in the index join.
  */
-const MONSTER_SELECTOR = '[class*="BattlePanel_monster"]:not([class*="BattlePanel_monstersArea"])';
-const PLAYER_SELECTOR = '[class*="BattlePanel_player"]:not([class*="BattlePanel_playersArea"])';
+const MONSTER_SELECTOR = '[class*="BattlePanel_monstersArea"] [class*="CombatUnit_combatUnit__"]';
+const PLAYER_SELECTOR = '[class*="BattlePanel_playersArea"] [class*="CombatUnit_combatUnit__"]';
 
 const log = createCombatLog(200);
 const enemyHealth = new Map();
