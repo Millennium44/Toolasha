@@ -61,6 +61,15 @@ The game shortens credit costs of 100,000 and more, such as "240K", and the shri
 The line under a selected room said every material was in hand when you were missing only coins or an item nobody is
 selling. It now says how many coins you are short and how many missing materials have no price.
 
+### A new labyrinth run starts without the last run's route
+
+If a run ended on floor 1, the next run opened with the old route, beacon plan and Next step still active. They now clear as
+soon as a run ends.
+
+### Closing the reroll walk keeps its spending summary
+
+Pressing the x partway through a reroll walk showed the previous walk's summary and hid what this one had spent.
+
 ### Amounts you type are read as you mean them
 
 - The Philo calculator's price boxes read "1.5m" as 15 coins and "10k" as 10. They now take K, M and B.
