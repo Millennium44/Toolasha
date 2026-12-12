@@ -15,6 +15,7 @@ import goldSourcesPanel, { BUTTON_ID as GOLD_SOURCES_BUTTON_ID } from './gold-so
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyCostInfo } from '../../utils/key-cost.js';
+import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import networthExclusionPopup from './networth-exclusion-popup.js';
 import { removeExclusion } from './networth-exclusions.js';
 
@@ -1117,7 +1118,11 @@ class NetworthInventoryDisplay {
                 keyEstimated = keyInfo.estimated;
                 keyName = dataManager.getItemDetails(chestKeyHrid)?.name;
             }
-            detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated);
+            // The same figure the row above was valued at: real-priced contents only, marked as a minimum
+            const chest = describeChestValue(evData, () =>
+                expectedValueCalculator.calculateFirmContainerValue(item.itemHrid)
+            );
+            detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated, chest);
         }
 
         return `
@@ -1135,22 +1140,30 @@ class NetworthInventoryDisplay {
      * @param {number} keyPrice - Chest key market price (0 for non-dungeon chests)
      * @param {string|null} keyName - Chest key item name
      * @param {boolean} [keyEstimated] - The key is costed from materials priced from the game's value map
+     * @param {{value: number, minimum: boolean}|null} [chest] - What net worth counts the chest at before its key
+     *   (`describeChestValue`); the plain expected value when absent
      * @returns {string} HTML string
      */
-    buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated = false) {
-        let html = `<div>EV: ${networthFormatter(Math.round(evData.expectedValue))}/chest</div>`;
+    buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated = false, chest = null) {
+        const { value, minimum } = chest ?? { value: evData.expectedValue, minimum: false };
+        const floor = minimum ? '\u2265 ' : '';
+        const left = minimum && evData.estimatedCount > 0 ? ' (drops marked ~ not counted)' : '';
+        let html = `<div>EV: ${floor}${networthFormatter(Math.round(value))}/chest${left}</div>`;
         if (keyPrice > 0) {
             const label = keyName ? `Key (${keyName})` : 'Key Cost';
             const guess = keyEstimated ? '~' : '';
             html += `<div>\u2212 ${label}: ${guess}${networthFormatter(Math.round(keyPrice))}</div>`;
-            html += `<div>Net: ${guess}${networthFormatter(Math.round(evData.expectedValue - keyPrice))}/chest</div>`;
+            // Net worth never counts a minimum below zero, so neither does its breakdown
+            const net = minimum ? Math.max(0, value - keyPrice) : value - keyPrice;
+            html += `<div>Net: ${floor}${guess}${networthFormatter(Math.round(net))}/chest</div>`;
         }
         const pricedDrops = evData.drops.filter((d) => d.hasPriceData);
         if (pricedDrops.length > 0) {
             html += '<div style="margin-top: 3px;">';
             for (const drop of pricedDrops) {
                 const pct = (drop.dropRate * 100).toFixed(1);
-                html += `<div>\u2022 ${drop.itemName} (${pct}%): ${networthFormatter(Math.round(drop.expectedValue))}</div>`;
+                const estimate = minimum && (drop.estimated || drop.estimatedCount > 0) ? '~' : '';
+                html += `<div>\u2022 ${drop.itemName} (${pct}%): ${estimate}${networthFormatter(Math.round(drop.expectedValue))}</div>`;
             }
             html += '</div>';
         }

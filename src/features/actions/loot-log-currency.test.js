@@ -43,7 +43,9 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPriceInfo: mocks.getItemPriceInfo,
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
-    calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
+    // Floored per listed unit, as the real one is; a token's share of a listing is not
+    calculatePriceAfterTax: (price, rate = 0.04) => Math.floor(price * (1 - rate) + 1e-9),
+    calculateValueAfterTax: (value, rate = 0.04) => value * (1 - rate),
 }));
 
 import { resolveCurrencyValue, isNonMarketCurrency, isCurrencyValueGuessed } from './loot-log-currency.js';
@@ -90,6 +92,13 @@ describe('resolveCurrencyValue', () => {
     test('a labyrinth token is its best shop reward after market tax', () => {
         mocks.labyrinth.mockReturnValue({ value: 2_000, itemHrid: '/items/x' });
         expect(resolveCurrencyValue('/items/labyrinth_token')).toBeCloseTo(1_920, 6);
+    });
+
+    test('a token worth a fraction of a listing keeps its fraction: only a listed unit is floored', () => {
+        mocks.dungeon.mockReturnValue(1_500.75);
+        expect(resolveCurrencyValue('/items/pirate_token')).toBeCloseTo(1_440.72, 6);
+        mocks.labyrinth.mockReturnValue({ value: 2_000.5, itemHrid: '/items/x' });
+        expect(resolveCurrencyValue('/items/labyrinth_token')).toBeCloseTo(1_920.48, 6);
     });
 
     test('task tokens use the task shop valuation, starting the EV calculator if nothing else did', () => {

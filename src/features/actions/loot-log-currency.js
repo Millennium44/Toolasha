@@ -27,7 +27,7 @@ import {
 } from '../../utils/token-valuation.js';
 import { explainGuildTokenValue, isGuildTokenHrid } from '../guild/guild-token-value.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 
 const LABYRINTH_TOKEN_HRID = '/items/labyrinth_token';
@@ -98,13 +98,14 @@ export function resolveCurrencyValue(baseHrid, side = 'ask') {
     } else if (baseHrid === LABYRINTH_TOKEN_HRID) {
         // The best shop reward's market quote: a sale of it pays the market tax
         const quote = calculateLabyrinthTokenValueDetail(undefined, undefined, bookSide)?.value;
-        value = quote > 0 ? calculatePriceAfterTax(quote) : null;
+        value = quote > 0 ? calculateValueAfterTax(quote) : null;
     } else {
         // The token is worth its best shop item, and turning that into coins is a market sale that
         // pays the tax (the expected-value chain leaves it untaxed for its own purposes). Iron Cow
-        // characters sell nothing on the market; calculatePriceAfterTax already waives it for them
+        // characters sell nothing on the market; calculateValueAfterTax already waives it for them. A per-token
+        // share of a listing is a fraction, so it is not floored like one
         const quote = calculateDungeonTokenValue(baseHrid, undefined, undefined, bookSide);
-        value = quote > 0 ? calculatePriceAfterTax(quote) : null;
+        value = quote > 0 ? calculateValueAfterTax(quote) : null;
     }
     return value > 0 ? value : null;
 }
