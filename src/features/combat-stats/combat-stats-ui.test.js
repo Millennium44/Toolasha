@@ -401,6 +401,16 @@ describe('combatSessionText', () => {
         expect(combatSessionText(null)).toContain('No data.');
     });
 
+    test('a consumable with no quote is named, not silently costed at nothing', () => {
+        const text = combatSessionText([
+            stats('A', { consumableBreakdown: [{ pricePerItem: 12 }, { pricePerItem: null }, { pricePerItem: null }] }),
+            stats('B', { consumableBreakdown: [{ pricePerItem: 12 }] }),
+        ]);
+        expect(text).toContain('Consumable costs: 50 (2 consumables unpriced, not counted)');
+        expect(text).toContain('Daily profit: 23000/d *');
+        expect(text.split('\n').filter((line) => line.includes('unpriced'))).toHaveLength(1);
+    });
+
     test('the formatter passed in is what renders every number', () => {
         const text = combatSessionText([stats('A')], { formatNum: (n) => `<${n}>` });
         expect(text).toContain('Encounters/hour: <10>');
@@ -1156,5 +1166,47 @@ describe('Combat Stats pricing sides', () => {
         expect(text).not.toContain('Income:900');
         expect(text).toContain('222');
         expect(text).not.toContain('111');
+    });
+});
+
+describe('the popup with an unpriced consumable', () => {
+    const run = () => [
+        {
+            name: 'LiveGuy',
+            isCurrentPlayer: true,
+            durationFormatted: '1h 0m',
+            income: { ask: 1000, bid: 900 },
+            dailyIncome: { ask: 24000, bid: 21600 },
+            consumableCosts: { ask: 50, bid: 50 },
+            dailyConsumableCosts: 1200,
+            consumableBreakdown: [
+                { itemName: 'Priced Tea', count: 5, consumedPerDay: 120, pricePerItem: 10, totalCost: 50 },
+                { itemName: 'Mystery Food', count: 7, consumedPerDay: 168, pricePerItem: null, totalCost: 0 },
+            ],
+            dailyProfit: { ask: 22800, bid: 20400 },
+            keyBreakdown: [],
+            totalExp: 0,
+            expPerHour: 0,
+            deathCount: 0,
+            deathsPerHour: 0,
+        },
+    ];
+
+    test('flags the cost and profit rows and shows the item as unpriced rather than 0', async () => {
+        mocks.statsOverride = run();
+        await combatStatsUI.showPopup();
+        const labelled = (label) =>
+            [...popup().querySelectorAll('div')].find((el) => el.firstChild?.textContent?.replace('▶ ', '') === label);
+
+        for (const label of ['Consumable Costs:', 'Daily Consumable Costs:', 'Daily Profit:']) {
+            expect(labelled(label).title).toContain('no market price');
+        }
+        expect(labelled('Total EXP:').title).toBe('');
+
+        labelled('Consumable Costs:').click();
+        const item = [...popup().querySelectorAll('div')].find((el) =>
+            el.textContent.trim().startsWith('Mystery Food')
+        );
+        expect(item.textContent.replace(/\s+/g, '')).toBe('MysteryFood7—0');
     });
 });

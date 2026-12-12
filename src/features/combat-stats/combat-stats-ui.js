@@ -115,6 +115,16 @@ export function archivedSessionLabel(session, { zoneNameOf, formatDuration = sho
 }
 
 /**
+ * How many consumed items had no ask quote, so the consumable costs and the profit built on them leave them out.
+ * A consumable with no market entry is costed at nothing, which reads as a cheaper run unless it is said.
+ * @param {Object} stats - One player's stats
+ * @returns {number}
+ */
+export function unpricedConsumableCount(stats) {
+    return (stats?.consumableBreakdown || []).filter((item) => item.pricePerItem === null).length;
+}
+
+/**
  * The whole popup — every player card, flattened — as plain text for the
  * clipboard. Close enough to the on-screen figures that pasting it into a
  * guild chat or a bug report tells the same story, but without the
@@ -145,8 +155,12 @@ export function combatSessionText(
         lines.push(`  Encounters/hour: ${formatNum(stats.encountersPerHour)}`);
         lines.push(`  Income (${priceKey}): ${formatNum(stats.income?.[priceKey])}`);
         lines.push(`  Daily income: ${formatNum(stats.dailyIncome?.[priceKey])}/d`);
-        lines.push(`  Consumable costs: ${formatNum(stats.consumableCosts?.[priceKey] ?? 0)}`);
-        lines.push(`  Daily profit: ${formatNum(stats.dailyProfit?.[priceKey])}/d`);
+        const unpriced = unpricedConsumableCount(stats);
+        const unpricedNote = unpriced
+            ? ` (${unpriced} consumable${unpriced === 1 ? '' : 's'} unpriced, not counted)`
+            : '';
+        lines.push(`  Consumable costs: ${formatNum(stats.consumableCosts?.[priceKey] ?? 0)}${unpricedNote}`);
+        lines.push(`  Daily profit: ${formatNum(stats.dailyProfit?.[priceKey])}/d${unpriced ? ' *' : ''}`);
         lines.push(`  Total EXP: ${formatNum(stats.totalExp)}`);
         lines.push(`  EXP/hour: ${formatNum(stats.expPerHour)}`);
         lines.push(`  Deaths: ${stats.deathCount ?? 0} (${(stats.deathsPerHour ?? 0).toFixed(2)}/h)`);
@@ -1322,6 +1336,14 @@ class CombatStatsUI {
 
         const burnLine = this.burnVsSimLine(stats);
 
+        // A consumable with no quote costs nothing in the totals below; say so on every figure it flatters
+        const unpriced = unpricedConsumableCount(stats);
+        const unpricedNote = unpriced
+            ? `${unpriced} consumable${unpriced === 1 ? ' has' : 's have'} no market price and ${
+                  unpriced === 1 ? 'is' : 'are'
+              } left out of this figure.`
+            : null;
+
         const statsRows = [
             { label: 'Duration', value: stats.durationFormatted || '0s' },
             { label: 'Encounters/Hour', value: formatNum(stats.encountersPerHour) },
@@ -1338,6 +1360,7 @@ class CombatStatsUI {
                 label: 'Consumable Costs',
                 value: formatNumDecimals(stats.consumableCosts?.[priceKey] ?? 0),
                 color: '#ff6b6b',
+                note: unpricedNote,
                 expandable: true,
                 breakdown: stats.consumableBreakdown,
             },
@@ -1345,6 +1368,7 @@ class CombatStatsUI {
                 label: 'Daily Consumable Costs',
                 value: `${formatNumDecimals(stats.dailyConsumableCosts)}/d`,
                 color: '#ff6b6b',
+                note: unpricedNote,
                 expandable: true,
                 breakdown: stats.consumableBreakdown,
                 isDaily: true,
@@ -1389,7 +1413,7 @@ class CombatStatsUI {
                 label: 'Daily Profit',
                 value: `${formatNum(stats.dailyProfit[priceKey])}/d`,
                 color: stats.dailyProfit[priceKey] >= 0 ? '#51cf66' : '#ff6b6b',
-                note: luckNote,
+                note: [luckNote, unpricedNote].filter(Boolean).join('\n') || null,
             },
             { label: 'Total EXP', value: formatNum(stats.totalExp) },
             { label: 'EXP/hour', value: `${formatNum(stats.expPerHour)}/h` },
@@ -1682,14 +1706,15 @@ class CombatStatsUI {
 
                                 const displayPrice = item.pricePerItem; // Price stays the same
 
+                                // No quote is not a price of 0: show a dash, and cost nothing as the totals do
                                 const displayCost = row.isDaily
-                                    ? item.consumedPerDay * item.pricePerItem
+                                    ? item.consumedPerDay * (item.pricePerItem ?? 0)
                                     : item.totalCost;
 
                                 itemRow.innerHTML = `
                                     <span>${item.itemName}</span>
                                     <span style="text-align: right;">${formatNum(displayQty)}</span>
-                                    <span style="text-align: right;">${formatNum(displayPrice)}</span>
+                                    <span style="text-align: right;">${displayPrice === null ? '—' : formatNum(displayPrice)}</span>
                                     <span style="text-align: right; color: #ff6b6b;">${formatNum(displayCost)}</span>
                                 `;
                                 breakdownDiv.appendChild(itemRow);
