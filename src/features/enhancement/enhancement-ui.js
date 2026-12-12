@@ -1747,6 +1747,14 @@ class EnhancementUI {
         const detailsId = `worth-details-${session.id}`;
         const keep = 1 - worth.sellTax;
         const feePct = (worth.sellTax * 100).toFixed(0);
+        // Attempts a reload gap missed were never costed, so the net is at most what it reads
+        const gapNote =
+            worth.gapAttempts > 0
+                ? `${worth.gapAttempts} attempt${worth.gapAttempts === 1 ? '' : 's'} missed during a gap ${
+                      worth.gapAttempts === 1 ? 'is' : 'are'
+                  } not costed`
+                : '';
+        const netPrefix = gapNote ? '≤ ' : '';
 
         // A row of the breakdown: label left, figure right.
         const row = (label, value, valueColor = STYLE.colors.textPrimary) => `
@@ -1760,14 +1768,15 @@ class EnhancementUI {
             <div style="display: flex; justify-content: space-between; cursor: pointer; font-weight: bold; padding: 3px 0;"
                  onclick="document.getElementById('${detailsId}').style.display = document.getElementById('${detailsId}').style.display === 'none' ? 'block' : 'none'">
                 <span>💎 Worth it (net, click for details)</span>
-                <span style="color: ${color};">${sign}${this.formatNumber(Math.abs(worth.net))}</span>
+                <span style="color: ${color};"${gapNote ? ` title="${gapNote}: the real net is lower"` : ''}>${netPrefix}${sign}${this.formatNumber(Math.abs(worth.net))}</span>
             </div>`;
         html += `<div id="${detailsId}" style="display: none; margin-left: 10px; margin-top: 3px;">`;
         html += row(`+${worth.level} sale value`, this.formatNumber(worth.valueN));
         html += row(`After ${feePct}% sell fee`, this.formatNumber(worth.valueN * keep));
         html += row(`Starting +${worth.baseLevel} value (after fee)`, `− ${this.formatNumber(worth.value0 * keep)}`);
         html += row('Spent enhancing', `− ${this.formatNumber(worth.spent)}`);
-        html += row('Net', `${sign}${this.formatNumber(Math.abs(worth.net))}`, color);
+        if (gapNote) html += row(gapNote, 'net is at most', STYLE.colors.textSecondary);
+        html += row('Net', `${netPrefix}${sign}${this.formatNumber(Math.abs(worth.net))}`, color);
         html += '</div></div>';
         return html;
     }

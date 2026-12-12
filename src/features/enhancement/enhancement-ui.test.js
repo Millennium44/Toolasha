@@ -135,6 +135,26 @@ describe('worth-it value', () => {
         expect(html).not.toContain('(bid)');
     });
 
+    test('a session with a reload gap flags its net as at most, naming the missed attempts', () => {
+        prices['/items/foo::0'] = { price: 1000 };
+        prices['/items/foo::3'] = { price: 15000 };
+
+        const html = enhancementUI.generateWorthItHTML(sessionFixture({ currentLevel: 3, gapAttempts: 4 }));
+
+        expect(html).toContain('≤ +');
+        expect(html).toContain('4 attempts missed during a gap are not costed');
+    });
+
+    test('a session with no gap reads as before: no flag', () => {
+        prices['/items/foo::0'] = { price: 1000 };
+        prices['/items/foo::3'] = { price: 15000 };
+
+        const html = enhancementUI.generateWorthItHTML(sessionFixture({ currentLevel: 3 }));
+
+        expect(html).not.toContain('≤');
+        expect(html).not.toContain('missed during a gap');
+    });
+
     test('names the level the session started from as the piece given up', () => {
         prices['/items/foo::0'] = { price: 1000 };
         prices['/items/foo::5'] = { price: 6000 };

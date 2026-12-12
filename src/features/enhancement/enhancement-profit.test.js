@@ -106,6 +106,11 @@ describe('costVsExpected', () => {
 describe('valueVsCost', () => {
     const prices = (n) => (hrid, level) => (level === 0 ? { price: 0 } : { price: n });
 
+    test('carries the attempts a reload gap missed, so a caller can flag the net', () => {
+        expect(valueVsCost(session({ currentLevel: 3, gapAttempts: 3 }), prices(10000)).gapAttempts).toBe(3);
+        expect(valueVsCost(session({ currentLevel: 3 }), prices(10000)).gapAttempts).toBe(0);
+    });
+
     test('a protection entry with units and no cost nulls both readings despite a positive total', () => {
         const run = session({
             protectionCount: 5,
