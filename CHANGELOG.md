@@ -25,6 +25,14 @@ Turning either off now stops dragging without a page reload, and an open window 
 
 ### A new guild no longer shows your last guild's buildings
 
+### Monthly XP counts days the game stayed open
+
+A tab left open past midnight saved no daily reading until the next page load, so "This month" on a skill and the recent rate in Ability Books could start days late.
+
+### Ability Books at the level cap
+
+A maxed ability, or a target past the cap, showed "no price" and counted as unpriced in the total. It now shows a dash, since there is nothing to buy.
+
 ### Leaving or changing guilds clears the old guild
 
 - After moving to a guild that has built nothing, the Guild Trial Sim and shrine limits kept using the levels saved from your previous guild.
