@@ -151,12 +151,13 @@ describe('double-click on the drag bar resets that modal', () => {
 
     test('after disable() neither a reset nor a drag writes the emptied map', async () => {
         const storage = await getStorage();
+        const staleBar = bar();
         draggableModals.disable();
         storage.set.mockClear();
-        press(120, 120);
+        staleBar.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 120, clientY: 120 }));
         move(200, 180);
         release();
-        dbl(bar());
+        dbl(staleBar);
         expect(storage.set).not.toHaveBeenCalled();
     });
 
@@ -167,5 +168,28 @@ describe('double-click on the drag bar resets that modal', () => {
         expect(() => doubleClickBar()).not.toThrow();
         await Promise.resolve();
         expect(draggableModals.offsets['Buy Now']).toBeUndefined();
+    });
+});
+
+describe('switching the feature off with a modal open', () => {
+    test('the open modal loses its grip bar and goes back where the game centers it', () => {
+        press(120, 120);
+        move(200, 180);
+        release();
+        expect(modalBox.style.transform).toContain('translate(');
+
+        draggableModals.disable();
+
+        expect(bar()).toBeNull();
+        expect(modalBox.style.transform).toBe('');
+        expect(modalBox.dataset.mwiDraggable).toBeUndefined();
+    });
+
+    test('switching back on gives the open modal one bar, not two', async () => {
+        draggableModals.disable();
+        await draggableModals.initialize();
+        onClassCallback(contentEl);
+
+        expect(document.querySelectorAll('.mwi-drag-bar')).toHaveLength(1);
     });
 });

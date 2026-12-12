@@ -283,6 +283,14 @@ class DraggableModals {
         }
         this.offsets = {};
         this.initialized = false;
+
+        // A modal already open keeps its grip bar and its dragged position otherwise, and stays draggable
+        // until it is closed. Its marker goes too, so switching back on gives it one bar, not two.
+        for (const box of document.querySelectorAll('[data-mwi-draggable]')) {
+            box.querySelector('.mwi-drag-bar')?.remove();
+            box.style.transform = '';
+            delete box.dataset.mwiDraggable;
+        }
     }
 }
 
