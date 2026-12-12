@@ -446,6 +446,9 @@ class ListingPriceDisplay {
         // Add table headers
         this.addTableHeaders(tableNode);
         this.wireHeaderSorting(tableNode);
+        // The injected headers were just rebuilt without the arrow. The sort itself still stands, and the
+        // arrow is what tells the drag order and collectable-first features to leave the rows alone
+        if (this.activeSortColumn) this._updateHeaderIndicator(this.activeSortColumn, this.activeSortDirection);
 
         // Add data to rows
         this.addDataToRows(tbody);

@@ -603,3 +603,63 @@ describe('the Top Order Price cell when the tradable range has moved away from t
         expect(draw(false, 570, 580).style.color).toBe('#FF0000');
     });
 });
+
+describe('a column sort and the table being redrawn', () => {
+    /** The game's table: two sells of different items, three native cells plus the price */
+    const build = () => {
+        const row = (id, item, price) =>
+            `<tr data-id="${id}"><td>Active</td><td>Sell</td><td><svg><use href="/s.svg#${item}"></use></svg>0 / 5</td><td>${price}</td><td></td></tr>`;
+        const host = document.createElement('div');
+        host.innerHTML =
+            '<table class="MarketplacePanel_myListingsTable__x"><thead><tr><th>Status</th><th>Type</th><th>Progress</th><th>Price</th><th>Collect</th></tr></thead>' +
+            `<tbody>${row(1, 'bag', 300)}${row(2, 'cheese', 100)}${row(3, 'wine', 200)}</tbody></table>`;
+        document.body.append(host);
+        return host.querySelector('table');
+    };
+    const header = (table, text) =>
+        [...table.querySelectorAll('thead th')].find((th) => th.textContent.replace(/\s*[▲▼#]$/, '') === text);
+    const order = (table) => [...table.querySelectorAll('tbody tr')].map((row) => row.dataset.id).join();
+
+    beforeEach(() => {
+        for (const key of Object.keys(settings)) delete settings[key];
+        marketMock.getPrice.mockReturnValue(null);
+        marketMock.getPriceTimestamp.mockReturnValue(null);
+        const listing = (id, itemHrid, price) => ({
+            id,
+            isSell: true,
+            itemHrid,
+            enhancementLevel: 0,
+            price,
+            orderQuantity: 5,
+            filledQuantity: 0,
+        });
+        listingPriceDisplay.allListings = {
+            1: listing(1, ITEM, 300),
+            2: listing(2, '/items/cheese', 100),
+            3: listing(3, '/items/wine', 200),
+        };
+    });
+
+    afterEach(() => {
+        listingPriceDisplay.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('a price update keeps the arrow on a Toolasha column, and the next click carries on from it', () => {
+        const table = build();
+        listingPriceDisplay.updateTable(table);
+        header(table, 'Total Price').click();
+        expect(header(table, 'Total Price').textContent).toBe('Total Price ▲');
+        expect(order(table)).toBe('2,3,1');
+
+        // What the market price listener does
+        table.classList.remove('mwi-listing-prices-set');
+        listingPriceDisplay.updateTable(table);
+        expect(header(table, 'Total Price').textContent).toBe('Total Price ▲');
+        expect(order(table)).toBe('2,3,1');
+
+        header(table, 'Total Price').click();
+        expect(header(table, 'Total Price').textContent).toBe('Total Price ▼');
+        expect(order(table)).toBe('1,3,2');
+    });
+});
