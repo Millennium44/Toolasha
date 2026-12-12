@@ -585,6 +585,9 @@ class GuildXPTracker {
         this.initialized = false;
         this.ownGuildName = null;
         this.ownGuildID = null;
+        /** The guild last left (name and id), until the next guild is joined; see `_onGuildLeft` */
+        this.departedGuildName = null;
+        this.departedGuildID = null;
         /** Guild object identity, separate from the member-derived ID while messages catch up. */
         this.guildSnapshotID = null;
         this.ownGuildLevel = null;
@@ -1089,6 +1092,31 @@ class GuildXPTracker {
     }
 
     /**
+     * The character left its guild (`guild_updated` with `guild: null`). Everything that named the guild
+     * and its roster goes, as a guildless login holds none of it; the departed guild's saved history stays
+     * in storage for if they go back. The departed name and id are held only so the next guild is read as a
+     * change from it, which loads that guild's record instead of carrying this one's.
+     */
+    _onGuildLeft() {
+        this._epoch += 1;
+        const previous = this.ownGuildName;
+        if (previous) this.departedGuildName = previous;
+        if (this.ownGuildID != null) this.departedGuildID = this.ownGuildID;
+        this.ownGuildName = null;
+        this.ownGuildID = null;
+        this.guildSnapshotID = null;
+        this.ownGuildLevel = null;
+        this.guildCreatedAt = null;
+        this.guildType = null;
+        this.currentWeekStartAt = null;
+        this.memberMeta = {};
+        this.rawSharableMap = {};
+        setScheduleHourOffset(null);
+        this._notifyOwnGuildChange(previous);
+        this._notifyMetaChanged();
+    }
+
+    /**
      * Handle guild_updated — record guild-level XP.
      * @param {Object} data - guild_updated message
      * @param {Object} [context] - The frame's socket
@@ -1096,6 +1124,11 @@ class GuildXPTracker {
     async _onGuildUpdated(data, context) {
         if (this._isStaleSocket(context)) return;
         const guild = data.guild;
+        // `guild: null` is the game saying the character left its guild; a missing field says nothing
+        if (guild === null) {
+            this._onGuildLeft();
+            return;
+        }
         if (!guild) return;
         // A character switch (or the feature turning off) tears the tracker down while a history load this message is
         // waiting on is in flight; resuming afterwards would put the departed character's guild into the next one
@@ -1121,9 +1154,13 @@ class GuildXPTracker {
         if (scheduleOffset !== undefined && scheduleOffset !== null) setScheduleHourOffset(scheduleOffset);
 
         const name = guild.name;
-        const previous = this.ownGuildName;
+        // A guild left earlier counts as the one being changed from, so joining another reads that
+        // guild's record rather than starting from what the left one held
+        const previous = this.ownGuildName || this.departedGuildName;
+        this.departedGuildName = null;
+        const previousShown = this.ownGuildName;
         this.ownGuildName = name;
-        this._notifyOwnGuildChange(previous);
+        this._notifyOwnGuildChange(previousShown);
         this.ownGuildLevel = typeof guild.level === 'number' ? guild.level : this.ownGuildLevel;
         this.guildCreatedAt = guild.createdAt;
         if (!this._recordsHistory()) {
@@ -1178,7 +1215,9 @@ class GuildXPTracker {
         const clearDepartedSchedule = () => {
             if (String(newGuildID) !== this.guildSnapshotID) setScheduleHourOffset(null);
         };
-        if (newGuildID && this.ownGuildID && String(newGuildID) !== String(this.ownGuildID)) {
+        // A guild left earlier counts as the one being changed from
+        const heldGuildID = this.ownGuildID ?? this.departedGuildID;
+        if (newGuildID && heldGuildID && String(newGuildID) !== String(heldGuildID)) {
             this.memberMeta = {};
             clearDepartedSchedule();
         }
@@ -1186,7 +1225,7 @@ class GuildXPTracker {
         if (epoch !== this._epoch) return;
         this.rawSharableMap = sharableMap;
 
-        if (newGuildID && this.ownGuildID && newGuildID !== this.ownGuildID) {
+        if (newGuildID && heldGuildID && newGuildID !== heldGuildID) {
             // Readers must not pair the arriving guild ID with the departed guild's signups while history loads.
             this.memberMeta = {};
             clearDepartedSchedule();
@@ -1214,6 +1253,7 @@ class GuildXPTracker {
         } else if (newGuildID) {
             this.ownGuildID = newGuildID;
         }
+        if (newGuildID) this.departedGuildID = null;
 
         // A refresh that carries most of the roster is the roster, and anybody
         // missing from it has left. A *delta* — one member's XP ticking over —
@@ -1685,6 +1725,8 @@ class GuildXPTracker {
 
         this.ownGuildName = null;
         this.ownGuildID = null;
+        this.departedGuildName = null;
+        this.departedGuildID = null;
         this.guildSnapshotID = null;
         this.ownGuildLevel = null;
         this.guildCreatedAt = null;
