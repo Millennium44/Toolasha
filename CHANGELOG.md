@@ -14,7 +14,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Items per hour counts every drop
 
-In areas that drop several items, the action bar counted only the first one. Farmland read 1,681 items an hour where it brings about 7,900.
+In areas that drop several items, the action bar counted only the first one. Farmland read 1,681 items an hour where it brings about 7,900. During alchemy it repeated the action count as items; that part is now left out.
 
 ### Account panel lists your current character once
 

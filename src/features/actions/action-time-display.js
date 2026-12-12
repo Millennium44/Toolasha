@@ -3189,8 +3189,9 @@ class ActionTimeDisplay {
                 itemsPerHour += gourmetBonusItems;
             }
         } else {
-            // Fallback - no items produced
-            itemsPerHour = actionsPerHourWithEfficiency;
+            // Alchemy: what an action gives depends on the item, the success roll and the catalyst, so there is
+            // no one count to show, and the action count repeated as items would be wrong
+            itemsPerHour = null;
         }
 
         // Calculate material limit for infinite actions
@@ -3343,7 +3344,8 @@ class ActionTimeDisplay {
         // Actions/hr and items/hr
         if (config.getSetting('actionBar_showActionsPerHour')) {
             statsToAppend.push(
-                `${actionsPerHourWithEfficiency.toFixed(0)} actions/hr (${itemsPerHour.toFixed(0)} items/hr)`
+                `${actionsPerHourWithEfficiency.toFixed(0)} actions/hr` +
+                    (itemsPerHour === null ? '' : ` (${itemsPerHour.toFixed(0)} items/hr)`)
             );
         }
 
