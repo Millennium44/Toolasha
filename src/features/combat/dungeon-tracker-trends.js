@@ -222,7 +222,7 @@ export function buildRunDeltas(runs) {
  * itself is never the same object twice and identity is no use as a cache key.
  * The runs that make up a signature are the ones the figures are computed from:
  * a run added, removed, amended or re-filtered changes the length, the ends or
- * the total, and any of those misses the cache.
+ * the total, and any of those misses the cache. So does a run moving to another dungeon+tier group.
  *
  * @param {Array<Object>} runs - Runs, newest first
  * @returns {string} Signature
@@ -232,8 +232,15 @@ function signature(runs) {
     const list = runs || [];
     if (!list.length) return '0';
     let total = 0;
-    for (const run of list) total += runDurationMs(run) ?? 0;
-    return `${list.length}|${runIdentity(list[0])}|${runIdentity(list[list.length - 1])}|${total}`;
+    // The group each run falls in is read too: a run recorded from chat has no tier until the live tracker
+    // fills it, which changes where the run is trended and nothing else about the list
+    let groups = 0;
+    for (const run of list) {
+        total += runDurationMs(run) ?? 0;
+        const key = trendKey(run);
+        for (let i = 0; i < key.length; i++) groups = (Math.imul(groups, 31) + key.charCodeAt(i)) | 0;
+    }
+    return `${list.length}|${runIdentity(list[0])}|${runIdentity(list[list.length - 1])}|${total}|${groups}`;
 }
 
 /** The last computation, kept so a redraw that changed nothing costs nothing */

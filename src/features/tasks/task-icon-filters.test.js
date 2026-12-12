@@ -196,3 +196,40 @@ describe('after the fold', () => {
         expect(taskIconFilters.getDungeonFilterEnabled('/actions/combat/pirate_cove')).toBe(true);
     });
 });
+
+describe('filter counts', () => {
+    function card(...dungeons) {
+        const el = document.createElement('div');
+        el.innerHTML = '<div class="mwi-task-icon mwi-task-icon-monster"></div>';
+        for (const id of dungeons) {
+            const badge = document.createElement('div');
+            badge.className = 'mwi-task-icon mwi-task-icon-dungeon';
+            badge.innerHTML = `<svg><use href="/actions_sprite.svg#${id}"></use></svg>`;
+            el.appendChild(badge);
+        }
+        return el;
+    }
+
+    test('a monster found in two dungeons counts for both, not only the first badge', () => {
+        const panel = document.createElement('div');
+        panel.appendChild(card('chimerical_den', 'sinister_circus'));
+        panel.appendChild(card('sinister_circus'));
+        panel.appendChild(card());
+        // Task cards are found by the game's own class, which the shared selector names
+        panel.querySelectorAll(':scope > div').forEach((el) => el.setAttribute('class', 'RandomTask_randomTask__x'));
+
+        taskIconFilters.filterIcons.clear();
+        for (const id of ['battle', 'chimerical_den', 'sinister_circus']) {
+            const icon = document.createElement('div');
+            icon.innerHTML = '<span data-count-badge="true"></span>';
+            taskIconFilters.filterIcons.set(id, icon);
+        }
+
+        taskIconFilters.updateCounts(panel);
+
+        expect(taskIconFilters.currentCounts.get('battle')).toBe(3);
+        expect(taskIconFilters.currentCounts.get('chimerical_den')).toBe(1);
+        expect(taskIconFilters.currentCounts.get('sinister_circus')).toBe(2);
+        taskIconFilters.filterIcons.clear();
+    });
+});

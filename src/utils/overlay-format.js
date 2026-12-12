@@ -700,7 +700,9 @@ export function blank(container) {
  * @returns {{text: string, color: string}}
  */
 export function signedPercent(percent, band = 5) {
-    const text = `${percent >= 0 ? '+' : ''}${percent.toFixed(1)}%`;
+    // A value that rounds to zero at one decimal is zero: "-0.0%" would read as a loss
+    const fixed = Number(percent.toFixed(1)) === 0 ? (0).toFixed(1) : percent.toFixed(1);
+    const text = `${percent >= 0 || Number(fixed) === 0 ? '+' : ''}${fixed}%`;
     if (percent > band) return { text, color: ROW_COLORS.good };
     if (percent < -band) return { text, color: ROW_COLORS.bad };
     return { text, color: ROW_COLORS.dim };
@@ -720,7 +722,12 @@ export function signedPercent(percent, band = 5) {
 export function shortDuration(seconds) {
     if (!Number.isFinite(seconds) || seconds < 0) return '—';
 
-    if (seconds < 60) return `${Math.round(seconds)}s`;
+    if (seconds < 60) {
+        // 59.6 rounds to 60, which is a minute and not "60s"
+        const whole = Math.round(seconds);
+        if (whole < 60) return `${whole}s`;
+        return '1m';
+    }
     if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
 
     if (seconds < 86400) {

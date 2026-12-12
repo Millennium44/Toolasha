@@ -1675,7 +1675,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   from: number, to: number,
  *   days: Array<{day: string, sources: Object, explained: number, delta: number|null, residual: number|null,
  *     categories: Object|null}>,
- *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null},
+ *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null,
+ *     coveredDays: {first: string, last: string}|null},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
  *   unpricedAlchemySessions: number,
@@ -2011,43 +2012,6 @@ export function attributeGoldSources(input) {
         return best?.snapshot ?? null;
     };
 
-    const rows = [];
-    const totalsSources = emptyTally();
-    let totalExplained = 0;
-
-    for (const day of days) {
-        const sources = tallies.get(day);
-        let explained = 0;
-        for (const key of SOURCE_KEYS) {
-            explained += sources[key];
-            totalsSources[key] += sources[key];
-        }
-        totalExplained += explained;
-
-        const closeSnapshot = closeSnapshots[day] || null;
-        const previousSnapshot = snapshotBefore(day);
-        const close = closes[day];
-        const previous = previousSnapshot?.total ?? null;
-        const delta = Number.isFinite(close) && Number.isFinite(previous) ? close - previous : null;
-
-        // A setting change (turning on a token switch) moves net worth without anyone earning anything: the day
-        // delta stays the real one, and the step is named in its own line instead of sitting in the residual
-        const settingChange =
-            delta === null ? 0 : stepBetween(series, previousSnapshot?.t ?? -Infinity, closeSnapshot?.t ?? -Infinity);
-
-        rows.push({
-            day,
-            sources,
-            explained,
-            delta,
-            settingChange,
-            residual: delta === null ? null : delta - explained - settingChange,
-            // What the day's change was made of, by asset category — null on a
-            // day with only one close, because there is no pair to difference
-            categories: delta === null ? null : categoryBreakdown(previousSnapshot, closeSnapshot),
-        });
-    }
-
     // The window's delta is measured end to end, not summed from the days: a
     // day with no snapshot has no delta of its own, and summing would silently
     // drop whatever happened across it.
@@ -2073,12 +2037,63 @@ export function attributeGoldSources(input) {
             ? 0
             : stepBetween(series, openingSnapshot?.t ?? -Infinity, closingSnapshot?.t ?? -Infinity);
 
+    // The days the window's measured change actually covers. It runs from the opening close to the last
+    // close, so with the history starting inside the window the opening day is already in the opening
+    // figure (the change measured from its close on), and days after the last close are not in the
+    // closing one. Adding those days' sources to the explained total, while the change leaves them out,
+    // pushed their income out of the residual and into a window that never measured it.
+    const firstCovered = windowDelta === null || firstClosed === 0 ? 0 : days.indexOf(closedDays[0]) + 1;
+    const lastCovered = windowDelta === null ? days.length - 1 : days.indexOf(closedDays[closedDays.length - 1]);
+
+    const rows = [];
+    const totalsSources = emptyTally();
+    let totalExplained = 0;
+
+    for (const [index, day] of days.entries()) {
+        const sources = tallies.get(day);
+        let explained = 0;
+        for (const key of SOURCE_KEYS) explained += sources[key];
+        if (index >= firstCovered && index <= lastCovered) {
+            for (const key of SOURCE_KEYS) totalsSources[key] += sources[key];
+            totalExplained += explained;
+        }
+
+        const closeSnapshot = closeSnapshots[day] || null;
+        const previousSnapshot = snapshotBefore(day);
+        const close = closes[day];
+        const previous = previousSnapshot?.total ?? null;
+        const delta = Number.isFinite(close) && Number.isFinite(previous) ? close - previous : null;
+
+        // A setting change (turning on a token switch) moves net worth without anyone earning anything: the day
+        // delta stays the real one, and the step is named in its own line instead of sitting in the residual
+        const settingChange =
+            delta === null ? 0 : stepBetween(series, previousSnapshot?.t ?? -Infinity, closeSnapshot?.t ?? -Infinity);
+
+        rows.push({
+            day,
+            sources,
+            explained,
+            delta,
+            settingChange,
+            residual: delta === null ? null : delta - explained - settingChange,
+            // What the day's change was made of, by asset category — null on a
+            // day with only one close, because there is no pair to difference
+            categories: delta === null ? null : categoryBreakdown(previousSnapshot, closeSnapshot),
+        });
+    }
+
     return {
         from,
         to,
         days: rows,
         totals: {
             sources: totalsSources,
+            // The first and last day the totals span, null when that is every day of the window or nothing was
+            // measured
+            coveredDays:
+                windowDelta !== null && days.length > 0 && (firstCovered > 0 || lastCovered < days.length - 1)
+                    ? { first: days[firstCovered], last: days[lastCovered] }
+                    : null,
             explained: totalExplained,
             delta: windowDelta,
             settingChange: windowSettingChange,

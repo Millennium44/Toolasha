@@ -174,6 +174,7 @@ const SLOTS = [
     'head',
     'legs',
     'main_hand',
+    'two_hand',
     'neck',
     'off_hand',
     'pouch',
@@ -1413,8 +1414,16 @@ function wornRivalOfBody(itemHrid) {
     const type = dataManager.getItemDetails?.(itemHrid)?.equipmentDetail?.type;
     if (!type) return null;
 
-    const location = `/item_locations/${type.split('/').pop()}`;
-    return dataManager.getEquipment?.()?.get?.(location) || null;
+    const slot = type.split('/').pop();
+    const equipment = dataManager.getEquipment?.();
+    const worn = equipment?.get?.(`/item_locations/${slot}`);
+    if (worn) return worn;
+
+    // A two-handed weapon sits in its own location, so a one-handed weapon and a
+    // two-handed one never share a slot by name. Either one still replaces the
+    // other, and that is the piece sold on the way.
+    const sibling = slot === 'two_hand' ? 'main_hand' : slot === 'main_hand' ? 'two_hand' : null;
+    return (sibling && equipment?.get?.(`/item_locations/${sibling}`)) || null;
 }
 
 /**

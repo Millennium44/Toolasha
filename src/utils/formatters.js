@@ -97,6 +97,13 @@ const TIME_READABLE_MAX_UNITS = 2;
  * timeReadable(100000000, { maxUnits: 3 }) // "3 years 2 months 1 day"
  */
 export function timeReadable(sec, { maxUnits = TIME_READABLE_MAX_UNITS } = {}) {
+    // The clock below runs through a Date, which reads -1 s as 23h 59m 59s and NaN as "NaNh NaNm NaNs".
+    // A countdown that has passed is "0s"; a missing value is a dash, since "0s" would say it is done
+    if (Number.isNaN(Number(sec))) return '—';
+    if (!(sec > 0)) return '0s';
+    // Whole seconds up front, so 86399.6 s becomes a day (below) instead of wrapping the clock to "0s"
+    if (sec < 86400) sec = Math.round(sec);
+
     // For times >= 1 year, show in years/months/days
     if (sec >= 31536000) {
         // 365 days

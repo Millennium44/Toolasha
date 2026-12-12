@@ -166,6 +166,19 @@ describe('timeReadable', () => {
             expect(timeReadable(86399)).toBe('23h 59m 59s');
         });
 
+        test('a countdown already past reads 0s, and a missing one a dash, not a wrapped clock', () => {
+            expect(timeReadable(-1)).toBe('0s');
+            expect(timeReadable(-3700)).toBe('0s');
+            expect(timeReadable(NaN)).toBe('—');
+            expect(timeReadable(undefined)).toBe('—');
+            expect(timeReadable(0)).toBe('0s');
+        });
+
+        test('a fraction of a second under a day rounds up into the day, not to 0s', () => {
+            expect(timeReadable(86399.6)).toBe('1 day');
+            expect(timeReadable(59.6)).toBe('1m 00s');
+        });
+
         test('a surface that needs the third unit can ask for it', () => {
             expect(timeReadable(2_327_961_600, { maxUnits: 3 })).toBe('73 years 9 months 25 days');
             expect(timeReadable(358_860, { maxUnits: 3 })).toBe('4 days 3h 41m');

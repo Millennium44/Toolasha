@@ -23,6 +23,56 @@ In a party, an ally's hit could be added to your ability's damage and hit count 
 
 Turning either off now stops dragging without a page reload, and an open window goes back to its place.
 
+### Gold sources totals match the measured change
+
+The totals no longer count days outside the first and last net worth readings, such as the first day of a new history, and a line says which days they cover. A day picked from the calendar is forgotten when the panel closes.
+
+### Two-handed weapon goals count the weapon you would sell
+
+Saving for a two-handed weapon now takes off what your one-handed weapon would sell for, and the other way around. Before, such a goal looked more expensive than it was. Equipment Watch also has a Two Hand row now, so a bow or bulwark you wear is shown and a goal can be picked there.
+
+### Budget calculator shows the cost of one action
+
+"Per action cost" read 0 when the budget was too small for a single action. It is also marked "≥" when one of the materials has no price.
+
+### Build Score opens on your own build
+
+After looking at another player's breakdown, your own tile and the Build Score command no longer open on their build.
+
+### Fewer repeated or false alerts
+
+- Watching one item at two enhancement levels no longer repeats the affordable alert on every update.
+- Setting a Time to Level target at or below your current level no longer announces it as reached.
+- An old "trials have begun" message no longer alerts again after a character switch.
+
+### Dungeon trends use the right tier
+
+A run whose tier is filled in a moment later now moves to that tier's trend at once.
+
+### Clearing a buy rule no longer turns it off
+
+Emptying a field in the Consumables buy settings saved 0, which switches that rule off. It now puts the old value back; type 0 to turn a rule off.
+
+### Saved combat graph after a page reload
+
+Reloading in the middle of a run no longer draws all the earlier damage as one tall spike in the saved graph.
+
+### Build Score after a reload
+
+The score could leave out abilities, guild shrines and current prices after a page load until your inventory next changed. It now updates when those arrive.
+
+### Collection Navigation switches off at once
+
+Turning it off now stops the popup on uncollected items without a page reload.
+
+### Task filters count a monster in every dungeon
+
+A task whose monster spawns in two dungeons now counts for every one of them whose filter is on.
+
+### Timers that run out read 0s
+
+A countdown that had already passed could show "23h 59m 59s".
+
 ### My Listings colors and sorting
 
 - Your own better-priced listing of the same item no longer shows as a red undercut. Once you have opened its order book, a listing left outside the tradable range is colored by who is really ahead.

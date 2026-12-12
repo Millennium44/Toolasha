@@ -13,11 +13,17 @@
 import { describe, test, expect, vi } from 'vitest';
 
 vi.mock('../core/config.js', () => ({
-    default: { Z_FLOATING_PANEL: 9000, getSetting: () => false, getSettingValue: (_key, fallback) => fallback },
+    default: {
+        Z_FLOATING_PANEL: 9000,
+        getSetting: () => false,
+        getSettingValue: (_key, fallback) => fallback,
+        setSetting: vi.fn(),
+    },
 }));
 vi.mock('../core/storage.js', () => ({ default: { get: async () => null, set: async () => true } }));
 
-const { createFloatingWidget } = await import('./floating-widget.js');
+const { createFloatingWidget, widgetNumberRow } = await import('./floating-widget.js');
+const { default: mockConfig } = await import('../core/config.js');
 
 describe('text-appearance', () => {
     test('the widget is marked as a surface, so the text size and font reach it', () => {
@@ -152,5 +158,35 @@ describe('a main button sized to the widest label it will ever carry', () => {
 
         expect(widget.main.style.display).toBe('');
         expect(widget.main.textContent).toBe('▶ Go');
+    });
+});
+
+describe('a number row in the settings drawer', () => {
+    function edit(typed) {
+        mockConfig.setSetting.mockClear();
+        const onChange = vi.fn();
+        const row = widgetNumberRow({ key: 'buyAbove', fallback: 25, label: 'Buy above', onChange });
+        const input = row.querySelector('input');
+        input.value = typed;
+        input.dispatchEvent(new Event('change'));
+        return { input, onChange };
+    }
+
+    test('a typed number is saved', () => {
+        const { onChange } = edit('40');
+        expect(mockConfig.setSetting).toHaveBeenCalledWith('buyAbove', 40);
+        expect(onChange).toHaveBeenCalledWith(40);
+    });
+
+    test('0 is saved, because it is how a rule is turned off', () => {
+        edit('0');
+        expect(mockConfig.setSetting).toHaveBeenCalledWith('buyAbove', 0);
+    });
+
+    test('a cleared field puts the old value back instead of turning the rule off', () => {
+        const { input, onChange } = edit('');
+        expect(mockConfig.setSetting).not.toHaveBeenCalled();
+        expect(onChange).not.toHaveBeenCalled();
+        expect(input.value).toBe('25');
     });
 });

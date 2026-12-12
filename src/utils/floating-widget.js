@@ -367,7 +367,9 @@ export function widgetNumberRow({ key, fallback, label, suffix = '', title = '',
         `width:90px; border:1px solid ${GAME_COLORS.border}; border-radius:4px; background:${GAME_COLORS.background}; ` +
         `color:${GAME_COLORS.text}; font-size:11px; padding:2px 4px; font-family:inherit;`;
     input.addEventListener('change', () => {
-        const value = Number(input.value);
+        // A cleared field (or text a number input refuses, which reads as '') is not 0: Number('')
+        // is 0, and 0 is a real answer here ("off"), so blank has to be refused by hand
+        const value = input.value.trim() === '' ? NaN : Number(input.value);
         if (!Number.isFinite(value) || value < 0) {
             input.value = String(config.getSettingValue(key, fallback));
             return;

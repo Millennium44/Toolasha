@@ -47,6 +47,7 @@ const {
     categoryLineText,
     marketMovementText,
     formatAttributionAsText,
+    coveredDaysText,
     MODAL_ID,
 } = await import('./gold-sources-panel.js');
 const { restoreGeometry } = await import('../../utils/panel-geometry.js');
@@ -548,6 +549,43 @@ describe('the panel chrome', () => {
         expect(collectGoldSourceInputs).toHaveBeenCalledTimes(2);
 
         goldSourcesPanel.closeModal();
+    });
+});
+
+describe('a day picked from the calendar', () => {
+    test('is forgotten when the panel closes, so the next opening is today', async () => {
+        collectGoldSourceInputs.mockResolvedValue({ series: [{ t: D19, total: 1_000 }] });
+        await goldSourcesPanel.openModal();
+        document.querySelector('.mwi-nw-calendar-toggle').click();
+        const cell = document.querySelector('.mwi-nw-calendar-cell');
+        const picked = cell.dataset.day;
+        cell.click();
+        await vi.waitFor(() => expect(document.getElementById(MODAL_ID).textContent).toContain(`— ${picked}`));
+
+        goldSourcesPanel.closeModal();
+        await goldSourcesPanel.openModal();
+
+        const modal = document.getElementById(MODAL_ID);
+        expect(modal.textContent).not.toContain(picked);
+        expect(modal.textContent).not.toContain('Back to today');
+        goldSourcesPanel.closeModal();
+        collectGoldSourceInputs.mockImplementation(async () => ({}));
+    });
+});
+
+describe('the covered days line', () => {
+    const coveredDays = { first: '2026-12-20', last: '2026-12-25' };
+
+    test('is drawn and copied only when the totals cover fewer days than the window', () => {
+        const partial = attribution({ totals: { ...attribution().totals, coveredDays } });
+        const line = buildPanelBody(partial).querySelector('.mwi-gold-sources-covered');
+        expect(line.textContent).toBe(coveredDaysText(partial.totals));
+        expect(line.textContent).toContain('2026-12-20 to 2026-12-25');
+        expect(formatAttributionAsText(partial)).toContain(line.textContent);
+
+        const full = attribution();
+        expect(buildPanelBody(full).querySelector('.mwi-gold-sources-covered')).toBeNull();
+        expect(formatAttributionAsText(full)).not.toContain('Totals cover');
     });
 });
 

@@ -239,3 +239,46 @@ describe('collected-item popovers arrive through the shared tooltip observer', (
         expect(tooltipObserver.subscribers.has('CollectionNavigation')).toBe(false);
     });
 });
+
+describe('a gray tile listener does not outlive the feature', () => {
+    beforeEach(() => {
+        registrations.length = 0;
+        observerReady.handlers = [];
+        observerReady.domReady = true;
+        document.body.innerHTML = '';
+    });
+
+    afterEach(() => {
+        shell.disable();
+        tooltipObserver.disable();
+        document.querySelectorAll('.mwi-collection-popover').forEach((el) => el.remove());
+    });
+
+    function grayTile() {
+        const panel = document.createElement('div');
+        panel.className = 'Collection_collectionContainer__1';
+        panel.innerHTML =
+            '<div class="Collection_collection__2 Collection_tierGray__3"><svg><use href="/sprite#cheese"></use></svg></div>';
+        document.body.appendChild(panel);
+        return panel.firstElementChild;
+    }
+
+    test('a gray tile opens the uncollected popover', () => {
+        const tile = grayTile();
+        shell.initialize();
+        tile.click();
+        expect(document.querySelector('.mwi-collection-popover')).not.toBeNull();
+    });
+
+    test('after the feature is switched off the tile does nothing', () => {
+        const tile = grayTile();
+        shell.initialize();
+        shell.disable();
+        const reachedGame = vi.fn();
+        document.body.addEventListener('click', reachedGame);
+        tile.click();
+        document.body.removeEventListener('click', reachedGame);
+        expect(document.querySelector('.mwi-collection-popover')).toBeNull();
+        expect(reachedGame).toHaveBeenCalledTimes(1);
+    });
+});

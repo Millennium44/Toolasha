@@ -196,8 +196,11 @@ export function sampleCombatHistory(now = Date.now(), inputs = {}) {
     if (ended) {
         saving = archive(last, graphFromSeries(series, last.at));
         // The tracker's totals began at zero with this run, unless the change
-        // was a character switch, whose first reading has no such promise
-        series = newDpsSeries({ fromZero: last.characterId === characterId });
+        // was a character switch, whose first reading has no such promise, or
+        // the tracker adopting the run a page refresh interrupted: that moves
+        // `startedAt` back and lands the whole earlier run in the totals at
+        // once, which drawn from zero is one spike in the first bucket
+        series = newDpsSeries({ fromZero: last.characterId === characterId && !dealt?.restored });
         audit = null;
         lastAuditAt = 0;
     } else if (last === null) {

@@ -186,6 +186,20 @@ export function marketMovementText(movement) {
 }
 
 /**
+ * The one line saying which days the totals span, when that is fewer than the window shows.
+ * @param {Object|null} totals - `attribution.totals`
+ * @returns {string} The line, or '' when every day is covered or nothing was measured
+ */
+export function coveredDaysText(totals) {
+    const covered = totals?.coveredDays;
+    if (!covered) return '';
+    return (
+        `Totals cover ${covered.first} to ${covered.last}, the days between the first and last net worth ` +
+        'readings. The bars show every day.'
+    );
+}
+
+/**
  * The whole attribution as plain text, for pasting into a chat or a note.
  *
  * Mirrors what the bars and table already draw — the same day rows, the same
@@ -216,6 +230,12 @@ export function formatAttributionAsText(attribution) {
                 : 'no data';
             lines.push(`  ${row.day}: ${value}`);
         }
+        lines.push('');
+    }
+
+    const coveredLine = coveredDaysText(attribution?.totals);
+    if (coveredLine) {
+        lines.push(coveredLine);
         lines.push('');
     }
 
@@ -664,6 +684,15 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     note.textContent =
         'Days run midnight to midnight in your local time. Everything is priced at today’s market, not the day’s.';
     body.appendChild(note);
+
+    const coveredLine = coveredDaysText(attribution?.totals);
+    if (coveredLine) {
+        const covered = document.createElement('div');
+        covered.className = 'mwi-gold-sources-covered';
+        covered.style.cssText = 'font-size: 10px; color: #9ca3af; margin-bottom: 6px;';
+        covered.textContent = coveredLine;
+        body.appendChild(covered);
+    }
 
     body.appendChild(buildBars(attribution));
     body.appendChild(buildTotalsTable(attribution));
@@ -1266,6 +1295,9 @@ goldSourcesPanel.show = function show(...args) {
     ensureLoaded();
 };
 goldSourcesPanel.hide = function hide(...args) {
+    // A day picked from the calendar belongs to the opening it was picked in: reopened later, or for another
+    // character after a switch, the panel would otherwise open on that old day instead of now
+    anchorTo = null;
     invalidate();
     rawHide(...args);
 };

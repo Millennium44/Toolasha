@@ -509,10 +509,12 @@ class TaskIconFilters {
             if (isCombatTask) {
                 counts.battle++;
 
-                // Check which dungeon this task is for
-                const dungeonType = this.getTaskDungeonType(taskItem);
-                if (dungeonType && counts.hasOwnProperty(dungeonType)) {
-                    counts[dungeonType]++;
+                // Every dungeon this task's monster appears in: a monster that spawns in two
+                // dungeons is a task for each of them, not only the first badge drawn
+                for (const dungeonType of this.getTaskDungeonTypes(taskItem)) {
+                    if (Object.prototype.hasOwnProperty.call(counts, dungeonType)) {
+                        counts[dungeonType]++;
+                    }
                 }
             }
         });
@@ -540,33 +542,30 @@ class TaskIconFilters {
     }
 
     /**
-     * Get the dungeon type for a combat task
+     * Get every dungeon a combat task's badges name
      * @param {HTMLElement} taskItem - Task item element
-     * @returns {string|null} Dungeon ID or null if not a dungeon task
+     * @returns {string[]} Dungeon IDs, each once, in badge order; empty if none is shown
      */
-    getTaskDungeonType(taskItem) {
+    getTaskDungeonTypes(taskItem) {
         // Look for dungeon badge icons (using class, not ID)
         const badges = taskItem.querySelectorAll('.mwi-task-icon-dungeon svg use');
+        const found = [];
 
-        if (!badges || badges.length === 0) {
-            return null;
-        }
-
-        // Check each badge to identify the dungeon
         for (const badge of badges) {
             const href = badge.getAttribute('href') || badge.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
 
             if (!href) continue;
 
             // Match href to dungeon config
-            for (const [_hrid, dungeon] of Object.entries(this.dungeonConfig)) {
-                if (href.includes(dungeon.spriteId)) {
-                    return dungeon.id;
+            for (const dungeon of Object.values(this.dungeonConfig)) {
+                if (href.includes(dungeon.spriteId) && !found.includes(dungeon.id)) {
+                    found.push(dungeon.id);
+                    break;
                 }
             }
         }
 
-        return null;
+        return found;
     }
 
     /**

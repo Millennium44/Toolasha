@@ -23,6 +23,7 @@ const game = vi.hoisted(() => ({
         blessedTeaBonus: 0,
     },
     priceVersion: 1,
+    priceListeners: new Set(),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -66,6 +67,8 @@ vi.mock('../../api/marketplace.js', () => ({
         get priceVersion() {
             return game.priceVersion;
         },
+        on: (listener) => game.priceListeners.add(listener),
+        off: (listener) => game.priceListeners.delete(listener),
     },
 }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => game.stamp }));
@@ -81,6 +84,7 @@ vi.mock('./build-score-panel.js', () => ({
         toggle: () => {
             game.toggles += 1;
         },
+        isOpen: () => game.panelOpen === true,
     },
     setScoreSource: (source) => {
         game.scoreSource = source;
@@ -229,6 +233,41 @@ describe('BuildScore', () => {
         expect(buildScore.score).toEqual({ total: 42 });
     });
 
+    test.each([
+        ['a new set of prices', () => game.priceListeners.forEach((listener) => listener({ full: true }))],
+        ['guild shrine levels', () => game.dmHandlers.guild_shrine_levels_updated()],
+        ['a guild shrine upgrade', () => game.dmHandlers.guild_buffs_updated()],
+    ])('%s landing just after the first score is scored once the interval is up', async (_name, arrive) => {
+        buildScore.ensureWatching();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(buildScore.score).toEqual({ total: 42 });
+
+        game.scoreResult = { total: 99 };
+        arrive();
+        await vi.advanceTimersByTimeAsync(29_000);
+        expect(buildScore.score).toEqual({ total: 42 });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(buildScore.score).toEqual({ total: 99 });
+    });
+
+    test('a single patched price does not rescore the build', async () => {
+        buildScore.ensureWatching();
+        await vi.advanceTimersByTimeAsync(0);
+        game.scoreResult = { total: 99 };
+        game.priceListeners.forEach((listener) => listener({ full: false }));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(buildScore.score).toEqual({ total: 42 });
+    });
+
+    test('switched off, it stops listening for prices and shrines', () => {
+        buildScore.ensureWatching();
+        expect(game.priceListeners.size).toBe(1);
+        buildScore.disable();
+        expect(game.priceListeners.size).toBe(0);
+        expect(game.dmHandlers.guild_shrine_levels_updated).toBeUndefined();
+        expect(game.dmHandlers.guild_buffs_updated).toBeUndefined();
+    });
+
     test('a zero-total result does not overwrite a previously good score', async () => {
         buildScore.ensureWatching();
         await vi.runAllTimersAsync();
@@ -321,6 +360,34 @@ describe('the tile and the panel behind it', () => {
         game.rows.buildScore.onOpen();
 
         expect(game.toggles).toBe(1);
+    });
+
+    test('opening from the tile points a closed panel back at your own build', () => {
+        // A profile's breakdown link had pointed the panel at someone else's score
+        const ownReader = game.scoreSource;
+        game.scoreSource = () => ({ total: 999 });
+        game.panelOpen = false;
+        buildScore.score = { total: 42 };
+
+        game.rows.buildScore.onOpen();
+
+        expect(game.scoreSource()).toEqual({ total: 42 });
+        expect(game.scoreSource).toBe(ownReader);
+        expect(game.toggles).toBe(1);
+        game.panelOpen = false;
+    });
+
+    test('a panel already open is only toggled, not re-pointed', () => {
+        const ownReader = game.scoreSource;
+        game.scoreSource = () => ({ total: 999 });
+        game.panelOpen = true;
+
+        game.rows.buildScore.onOpen();
+
+        expect(game.scoreSource()).toEqual({ total: 999 });
+        expect(game.toggles).toBe(1);
+        game.panelOpen = false;
+        game.scoreSource = ownReader;
     });
 
     test('the panel is given a way to read the same figure the tile shows', () => {
