@@ -208,7 +208,8 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
     _afterMount() {
         for (const [key, id] of Object.entries(BALANCE_WEIGHT_SETTINGS)) {
             this._on(this._q(`weight-${key}`), 'change', (e) => {
-                const value = Number(e.target.value);
+                // A cleared box is '' and Number('') is 0, which would zero the weight
+                const value = e.target.value.trim() === '' ? NaN : Number(e.target.value);
                 config.setSettingValue(id, Number.isFinite(value) && value >= 0 ? value : DEFAULT_BALANCE_WEIGHTS[key]);
                 this._refreshStale();
             });
