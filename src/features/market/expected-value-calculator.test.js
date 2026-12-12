@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     prices: {},
     /** hrids whose price in `prices` is a value-map estimate, not a listing */
     estimatedPrices: new Set(),
+    /** token hrids whose shop-line price is a value-map stand-in */
+    estimatedTokens: new Set(),
     priceCalls: [],
     customPrices: {},
     dungeonTokenValues: {},
@@ -72,7 +74,12 @@ vi.mock('../../utils/token-valuation.js', () => ({
     calculateDungeonTokenValue: (hrid) => (hrid in mocks.dungeonTokenValues ? mocks.dungeonTokenValues[hrid] : null),
     calculateDungeonTokenValueDetail: (hrid) =>
         hrid in mocks.dungeonTokenValues
-            ? { value: mocks.dungeonTokenValues[hrid], itemHrid: null, via: 'shop' }
+            ? {
+                  value: mocks.dungeonTokenValues[hrid],
+                  itemHrid: null,
+                  via: 'shop',
+                  estimated: mocks.estimatedTokens.has(hrid),
+              }
             : null,
     calculateLabyrinthTokenValueDetail: () => null,
 }));
@@ -130,6 +137,7 @@ beforeEach(() => {
     mocks.estimatedPrices = new Set();
     mocks.customPrices = {};
     mocks.dungeonTokenValues = {};
+    mocks.estimatedTokens = new Set();
     mocks.initData = {
         openableLootDropMap: {
             [CHEST_HRID]: [
@@ -270,6 +278,7 @@ describe('resolveBuySideValue', () => {
         expect(expectedValueCalculator.resolveBuySideValue('/items/cowbell')).toEqual({
             value: 100,
             source: 'cowbell',
+            estimated: false,
         });
     });
 
@@ -1675,5 +1684,85 @@ describe('Task Tokens and Task Crystals in a chest', () => {
     test('nothing else is treated as a Task Shop item', () => {
         expect(expectedValueCalculator.resolveTaskShopDrop(GEM_HRID)).toBeNull();
         expect(expectedValueCalculator.resolveTaskShopDrop('/items/task_badge')).toBeNull();
+    });
+});
+
+describe('an estimated dungeon token or cowbell is a guess, not a firm drop', () => {
+    const TOKEN = '/items/chimerical_token';
+    const BAG = '/items/bag_of_10_cowbells';
+    const TOKEN_CHEST = '/items/token_chest';
+
+    beforeEach(() => {
+        mocks.itemDetails[TOKEN_CHEST] = { name: 'Token Chest', isOpenable: true };
+        mocks.dungeonTokenValues[TOKEN] = 1000;
+    });
+
+    const setDrops = (drops) => {
+        mocks.initData.openableLootDropMap[TOKEN_CHEST] = drops;
+    };
+
+    test('a token priced from the value map counts as an estimated drop and is left out of the firm value', () => {
+        mocks.estimatedTokens.add(TOKEN);
+        setDrops([
+            { itemHrid: TOKEN, dropRate: 1, minCount: 3, maxCount: 3 },
+            { itemHrid: '/items/coin', dropRate: 1, minCount: 100, maxCount: 100 },
+        ]);
+        const full = expectedValueCalculator.calculateContainerValue(TOKEN_CHEST);
+        expect(full.estimatedCount).toBe(1);
+        expect(full.expectedValue).toBeCloseTo(3 * 1000 * (1 - MARKET_TAX) + 100, 6);
+        // Coins are firm; the guessed token is dropped from the floor and counted missing
+        expect(expectedValueCalculator.calculateFirmContainerValue(TOKEN_CHEST)).toBe(100);
+    });
+
+    test('a chest whose only content is an estimated token has a firm value of 0, not null', () => {
+        mocks.estimatedTokens.add(TOKEN);
+        setDrops([{ itemHrid: TOKEN, dropRate: 1, minCount: 1, maxCount: 1 }]);
+        expect(expectedValueCalculator.calculateFirmContainerValue(TOKEN_CHEST)).toBe(0);
+        expect(expectedValueCalculator.calculateContainerValue(TOKEN_CHEST).estimatedCount).toBe(1);
+    });
+
+    test('a token priced from a real listing stays firm', () => {
+        setDrops([{ itemHrid: TOKEN, dropRate: 1, minCount: 2, maxCount: 2 }]);
+        expect(expectedValueCalculator.calculateContainerValue(TOKEN_CHEST).estimatedCount).toBe(0);
+        expect(expectedValueCalculator.calculateFirmContainerValue(TOKEN_CHEST)).toBeCloseTo(
+            2 * 1000 * (1 - MARKET_TAX),
+            6
+        );
+    });
+
+    test('a cowbell priced off an estimated bag is estimated, and a listed bag is firm', () => {
+        mocks.prices[BAG] = 1000;
+        setDrops([{ itemHrid: '/items/cowbell', dropRate: 1, minCount: 10, maxCount: 10 }]);
+        expect(expectedValueCalculator.calculateContainerValue(TOKEN_CHEST).estimatedCount).toBe(0);
+        mocks.estimatedPrices.add(BAG);
+        expectedValueCalculator.containerEstimatedCounts.clear();
+        expect(expectedValueCalculator.calculateContainerValue(TOKEN_CHEST).estimatedCount).toBe(1);
+        expect(expectedValueCalculator.calculateFirmContainerValue(TOKEN_CHEST)).toBe(0);
+    });
+
+    test('the sell and buy side resolvers both carry the flag', () => {
+        mocks.estimatedTokens.add(TOKEN);
+        mocks.prices[BAG] = 1000;
+        mocks.estimatedPrices.add(BAG);
+        expect(expectedValueCalculator.resolveSellSideValue(TOKEN)).toMatchObject({ estimated: true });
+        expect(expectedValueCalculator.resolveBuySideValue(TOKEN)).toMatchObject({ estimated: true });
+        expect(expectedValueCalculator.resolveSellSideValue('/items/cowbell')).toMatchObject({ estimated: true });
+        expect(expectedValueCalculator.resolveBuySideValue('/items/cowbell')).toMatchObject({ estimated: true });
+        mocks.estimatedTokens.clear();
+        mocks.estimatedPrices.clear();
+        expect(expectedValueCalculator.resolveSellSideValue(TOKEN).estimated).toBe(false);
+    });
+
+    test('a chest nesting a chest with an estimated token is estimated and its firm value leaves it out', () => {
+        mocks.estimatedTokens.add(TOKEN);
+        setDrops([{ itemHrid: TOKEN, dropRate: 1, minCount: 1, maxCount: 1 }]);
+        const OUTER = '/items/outer_chest';
+        mocks.itemDetails[OUTER] = { name: 'Outer', isOpenable: true };
+        mocks.initData.openableLootDropMap[OUTER] = [
+            { itemHrid: TOKEN_CHEST, dropRate: 1, minCount: 1, maxCount: 1 },
+            { itemHrid: GEM_HRID, dropRate: 1, minCount: 1, maxCount: 1 },
+        ];
+        expect(expectedValueCalculator.calculateContainerValue(OUTER).estimatedCount).toBe(1);
+        expect(expectedValueCalculator.calculateFirmContainerValue(OUTER)).toBeCloseTo(1000 * (1 - MARKET_TAX), 6);
     });
 });

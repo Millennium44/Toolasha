@@ -7,7 +7,7 @@ import marketAPI from '../../api/marketplace.js';
 import { pricesMoved } from '../../utils/price-change.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { calculateDungeonTokenValue } from '../../utils/token-valuation.js';
+import { calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
 import {
     findBestTaskShopValue,
     taskShopTokenPrice,
@@ -636,7 +636,8 @@ class ExpectedValueCalculator {
                 return { value: 0, source: 'cowbell', needsTax: false };
             }
             // Get Cowbell Bag price using profit context (sell side - you're selling the bag)
-            const bagValue = getItemPrice(this.COWBELL_BAG_HRID, { context: 'profit', side: 'sell' }) || 0;
+            const bagInfo = getItemPriceInfo(this.COWBELL_BAG_HRID, { context: 'profit', side: 'sell' });
+            const bagValue = bagInfo.price || 0;
 
             if (bagValue > 0) {
                 // Apply the Cowbell Bag's own market tax, then divide by 10. The gross
@@ -650,6 +651,8 @@ class ExpectedValueCalculator {
                               : calculatePriceAfterTax(bagValue, COWBELL_BAG_TAX)) / 10,
                     source: 'cowbell',
                     needsTax: false,
+                    // A bag priced only from the value map makes the cowbell a guess too
+                    estimated: Boolean(bagInfo.estimated),
                 };
             }
             return null; // No bag price available
@@ -657,12 +660,13 @@ class ExpectedValueCalculator {
 
         // Special case: Dungeon Tokens (calculate value from shop items)
         if (this.DUNGEON_TOKENS.includes(itemHrid)) {
-            const value = calculateDungeonTokenValue(
+            const detail = calculateDungeonTokenValueDetail(
                 itemHrid,
                 'profitCalc_pricingMode',
                 'expectedValue_respectPricingMode'
             );
-            if (value === null) return null;
+            if (detail === null) return null;
+            const value = detail.value;
             // The token is worth what its best shop item sells for, and selling that pays the market
             // tax (as the loot log and the dungeon ROI board value it). The result is netted here and
             // flagged needsTax:false so callers don't tax it twice. The gross (personal-use) traversal
@@ -674,7 +678,8 @@ class ExpectedValueCalculator {
                     : Number.isFinite(context?.saleTaxRate)
                       ? value * (1 - context.saleTaxRate)
                       : calculatePriceAfterTax(value, this.MARKET_TAX);
-            return { value: net, source: 'dungeonToken', needsTax: false };
+            // A token whose best shop item is priced only from the value map is a guess, not a quote
+            return { value: net, source: 'dungeonToken', needsTax: false, estimated: Boolean(detail.estimated) };
         }
 
         // Nested container: worth its contents, computed on demand rather than read out of
@@ -817,17 +822,22 @@ class ExpectedValueCalculator {
             if (!config.getSetting('expectedValue_includeCowbells')) {
                 return { value: 0, source: 'cowbell' };
             }
-            const bagValue = getItemPrice(this.COWBELL_BAG_HRID, { context: 'profit', side: 'buy' }) || 0;
-            return bagValue > 0 ? { value: bagValue / 10, source: 'cowbell' } : null;
+            const bagInfo = getItemPriceInfo(this.COWBELL_BAG_HRID, { context: 'profit', side: 'buy' });
+            const bagValue = bagInfo.price || 0;
+            return bagValue > 0
+                ? { value: bagValue / 10, source: 'cowbell', estimated: Boolean(bagInfo.estimated) }
+                : null;
         }
 
         if (this.DUNGEON_TOKENS.includes(itemHrid)) {
-            const value = calculateDungeonTokenValue(
+            const detail = calculateDungeonTokenValueDetail(
                 itemHrid,
                 'profitCalc_pricingMode',
                 'expectedValue_respectPricingMode'
             );
-            return value !== null ? { value, source: 'dungeonToken' } : null;
+            return detail !== null
+                ? { value: detail.value, source: 'dungeonToken', estimated: Boolean(detail.estimated) }
+                : null;
         }
 
         // Ordinary market item (including a consumed openable, valued as a purchase rather than
