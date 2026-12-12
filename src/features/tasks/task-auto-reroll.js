@@ -23,7 +23,7 @@ import { readVisibleTaskRatings } from './task-profit-display.js';
 import { isCardInConfirmState, armConfirmSettleWatch, onConfirmFlowSettled } from './task-card-state.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { GAME } from '../../utils/selectors.js';
-import { readStoredList, saveListChanges } from './task-stored-list.js';
+import { readStoredList, takeListChanges } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -428,7 +428,8 @@ class TaskAutoReroll {
             if (!this._listSeen) for (const hrid of stored) this.autoRerollHrids.add(hrid);
             this._listSeen = true;
         }
-        await saveListChanges(key, this.autoRerollHrids, this._storedBaseline);
+        const change = takeListChanges(this.autoRerollHrids, this._storedBaseline);
+        change.settle(await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold }));
     }
 
     openConfigPopup() {

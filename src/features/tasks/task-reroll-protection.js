@@ -20,7 +20,7 @@ import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { characterKey, readScopedFrom } from '../../utils/character-key.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
-import { readStoredList, saveListChanges } from './task-stored-list.js';
+import { readStoredList, takeListChanges } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -609,7 +609,8 @@ class TaskRerollProtection {
             if (!this._listSeen) for (const hrid of stored) this.protectedHrids.add(hrid);
             this._listSeen = true;
         }
-        await saveListChanges(key, this.protectedHrids, this._storedBaseline);
+        const change = takeListChanges(this.protectedHrids, this._storedBaseline);
+        change.settle(await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold }));
     }
 
     /**

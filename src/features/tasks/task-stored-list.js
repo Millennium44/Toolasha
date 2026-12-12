@@ -18,15 +18,16 @@ export async function readStoredList(key) {
 }
 
 /**
- * Save this tab's additions and removals, folded into whatever the list holds by then inside the write's own
- * transaction. Writing the whole copy instead would undo what a second tab changed since this one read it.
- * @param {string} key - Settings key
+ * This tab's additions and removals, as a write that folds them into whatever the list holds by then. Writing the
+ * whole copy instead would undo what a second tab changed since this one read it. The caller makes the write
+ * itself, so the key it owns stays readable there.
  * @param {Set<string>} list - The list as this tab now holds it
- * @param {Set<string>} baseline - The list as this tab last read or saved it; brought up to date in place, and put
- *   back where the write does not land so the changes go out with the next save
- * @returns {Promise<void>}
+ * @param {Set<string>} baseline - The list as this tab last read or saved it; brought up to date in place
+ * @returns {{whole: Array<string>, fold: (stored: *) => Array<string>, settle: (landed: *) => void}} The value and
+ *   fold to write, and what to call with the write's answer: one that did not land leaves its changes to go out
+ *   with the next save
  */
-export async function saveListChanges(key, list, baseline) {
+export function takeListChanges(list, baseline) {
     const whole = [...list];
     const added = whole.filter((hrid) => !baseline.has(hrid));
     const removed = new Set([...baseline].filter((hrid) => !list.has(hrid)));
@@ -46,9 +47,10 @@ export async function saveListChanges(key, list, baseline) {
         if (!Array.isArray(held)) return whole;
         return [...new Set([...held, ...added])].filter((hrid) => !removed.has(hrid));
     };
-    const landed = await storage.setJSON(key, whole, 'settings', true, { fold });
-    if (landed === false) {
+    const settle = (landed) => {
+        if (landed !== false) return;
         for (const hrid of added) baseline.delete(hrid);
         for (const hrid of removed) baseline.add(hrid);
-    }
+    };
+    return { whole, fold, settle };
 }
