@@ -28,8 +28,8 @@ together, though Apply refused them. The headline now says the search stopped ea
 
 ### Protection lists survive a failed read
 
-If the browser could not read its storage at login, alchemy protection lost its protected categories at once, and the
-task reroll protection and auto-reroll lists were replaced by the next change you made. The saved lists are now kept.
+If the browser could not read its storage at login, the saved alchemy protection, task reroll protection and auto-reroll
+lists could be overwritten with an empty list. They are now kept and come back with your next change or page reload.
 
 ### Reroll spending stays on a task after a free reroll
 

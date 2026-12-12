@@ -640,7 +640,9 @@ class TaskRerollTracker {
 
         // Check if character data already loaded (in case we missed the event)
         if (dataManager.characterData && dataManager.characterData.characterQuests) {
-            initHandler(dataManager.characterData);
+            // The quests as they are now, not `characterData`'s login-time rows: those name the task a later
+            // reroll replaced, and a tracker switched on mid-session would put that name back on the record
+            initHandler({ characterQuests: dataManager.characterQuests ?? dataManager.characterData.characterQuests });
         }
 
         this.unregisterHandlers.push(() => {

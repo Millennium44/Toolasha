@@ -1273,7 +1273,7 @@ export class TalismanRankingSectionBase {
                         ? 'the orb solve limit was reached before the rest could be planned.'
                         : 'no further target fit the budget.') +
                     (set.overUpperBound > 0
-                        ? ` ${set.overUpperBound} targets over it were costed only as an upper bound, so they may fit.`
+                        ? ` ${set.overUpperBound} target${set.overUpperBound === 1 ? '' : 's'} over it ${set.overUpperBound === 1 ? 'was' : 'were'} costed only as an upper bound, so ${set.overUpperBound === 1 ? 'it' : 'they'} may fit.`
                         : '')
             );
         }

@@ -179,6 +179,22 @@ describe('a protected-category list the database could not read', () => {
         expect(store.writes).toEqual([]);
     });
 
+    test('joins the next save once it can be read again', async () => {
+        store.tryGetResult = null;
+        await alchemyActionProtection.initialize();
+
+        store.tryGetResult = { found: true, value: SAVED };
+        instance.protectedMap.get('transmute').add('/item_categories/drink');
+        await instance._saveProtection();
+
+        expect(store.writes).toHaveLength(1);
+        expect(store.writes[0].value).toMatchObject({
+            decompose: ['/item_categories/equipment'],
+            transmute: ['/item_categories/drink'],
+        });
+        expect([...instance.protectedMap.get('decompose')]).toEqual(['/item_categories/equipment']);
+    });
+
     test('a list that is simply absent is still seeded once', async () => {
         store.tryGetResult = { found: false, value: null };
 

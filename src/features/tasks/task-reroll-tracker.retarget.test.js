@@ -61,6 +61,7 @@ vi.mock('../../utils/sync-merge-registry.js', () => ({
 vi.mock('../../utils/dom.js', () => ({ addStyles: () => {} }));
 
 const { default: tracker } = await import('./task-reroll-tracker.js');
+const { default: dataManager } = await import('../../core/data-manager.js');
 
 /**
  * @param {string} name - The card's task name
@@ -130,5 +131,23 @@ describe('a task replaced by a free reroll', () => {
             goalCount: 100,
             coinRerollCount: 1,
         });
+    });
+
+    test('keeps its new name when the tracker is switched off and on again', async () => {
+        const cow = { id: 7, actionHrid: '/actions/milking/cow', goalCount: 100, coinRerollCount: 0 };
+        const egg = { id: 7, actionHrid: '/actions/foraging/egg', goalCount: 250, coinRerollCount: 1 };
+        // What login sent stays as it was; the live list moves with each message
+        dataManager.characterData = { characterQuests: [cow] };
+        dataManager.characterQuests = [egg];
+        try {
+            deliver([egg]);
+            tracker.disable();
+            await tracker.initialize();
+            expect(tracker.taskRerollData.get(7)).toMatchObject({ actionHrid: egg.actionHrid, goalCount: 250 });
+            expect(tracker.getTaskIdFromElement(card('Foraging - Egg', 250), new Set())).toBe(7);
+        } finally {
+            dataManager.characterData = null;
+            dataManager.characterQuests = [];
+        }
     });
 });

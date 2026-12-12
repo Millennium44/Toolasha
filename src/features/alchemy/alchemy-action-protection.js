@@ -96,8 +96,8 @@ class AlchemyActionProtection {
                 await this._saveProtection(owner);
             } else {
                 // Nothing is written while the stored list cannot be read: neither the seed above nor a
-                // checkbox pressed later may replace categories that are still on disk. The next page load
-                // reads them again
+                // checkbox pressed later may replace categories that are still on disk. Each later save reads
+                // them again and joins them (`_saveProtection`)
                 this._listUnreadable = true;
                 console.warn(
                     '[AlchemyActionProtection] Could not read the protected categories; keeping them on disk.'
@@ -800,12 +800,25 @@ class AlchemyActionProtection {
      * @returns {Promise<void>}
      */
     async _saveProtection(owner) {
-        if (this._listUnreadable) return;
+        const key = getStorageKey(owner);
+        if (this._listUnreadable) {
+            // The list never loaded: read it again and join it, or write nothing while it still cannot be read
+            const who = currentOwner();
+            const read = await storage.tryGet(key, 'settings');
+            if (!read || currentOwner() !== who || !this.isInitialized) return;
+            if (this._listUnreadable) {
+                const saved = read.found ? storage.parseJSON(read.value, key, null) : null;
+                for (const [type, categories] of Object.entries(saved || {})) {
+                    this.protectedMap.set(type, new Set([...categories, ...(this.protectedMap.get(type) || [])]));
+                }
+                this._listUnreadable = false;
+            }
+        }
         const obj = {};
         for (const [type, set] of this.protectedMap) {
             obj[type] = [...set];
         }
-        await storage.setJSON(getStorageKey(owner), obj, 'settings');
+        await storage.setJSON(key, obj, 'settings');
     }
 
     disable() {
