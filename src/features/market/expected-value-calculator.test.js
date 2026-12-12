@@ -803,6 +803,37 @@ describe('a self-dropping openable', () => {
         expect(map[PURPLES_GIFT].price).toBeCloseTo(rest / (1 - SELF_RATE), 6);
     });
 
+    test('one unpriced drop is one unpriced drop in the breakdown, not one more for the self row', async () => {
+        // The self row's price is the container's own opening value, which already carries the one unpriced
+        // drop; adding that count to the self row reported two unpriced drops for a table with one
+        mocks.initData.openableLootDropMap[PURPLES_GIFT].push({
+            itemHrid: '/items/unlisted_thing',
+            dropRate: 1,
+            minCount: 1,
+            maxCount: 1,
+        });
+        mocks.itemDetails['/items/unlisted_thing'] = { name: 'Unlisted Thing', isTradable: true };
+        expectedValueCalculator.isInitialized = true;
+        try {
+            const ev = expectedValueCalculator.calculateExpectedValue(PURPLES_GIFT);
+            expect(ev.isPartial).toBe(true);
+            expect(ev.missingCount).toBe(1);
+            expect(expectedValueCalculator.calculateContainerValue(PURPLES_GIFT, mocks.initData).missingCount).toBe(1);
+
+            // The worker path records its own count through the real caller
+            const { calculateEVBatch } = await import('../../utils/ev-worker-manager.js');
+            calculateEVBatch.mockReset();
+            calculateEVBatch.mockImplementation(async (containers) =>
+                containers.map(({ containerHrid }) => ({ containerHrid, ev: 1 }))
+            );
+            expectedValueCalculator.containerMissingCounts.clear();
+            await expectedValueCalculator.calculateNestedContainers(expectedValueCalculator.generation);
+            expect(expectedValueCalculator.containerMissingCounts.get(PURPLES_GIFT)).toBe(1);
+        } finally {
+            expectedValueCalculator.isInitialized = false;
+        }
+    });
+
     test('a gross pass and an explicit-rate pass scale the same way', () => {
         const gross = expectedValueCalculator.calculateContainerValue(PURPLES_GIFT, mocks.initData, {
             path: new Set(),

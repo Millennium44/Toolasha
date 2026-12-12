@@ -66,8 +66,10 @@ vi.mock('../../utils/tea-optimizer.js', () => ({
 // to when a level has no quote: the item's production cost, which is the +0 craft whatever level
 // was asked for.
 const priceBook = vi.hoisted(() => ({ entries: {}, craftCost: {}, partialCraft: new Set(), calls: [] }));
+const saleTax = vi.hoisted(() => ({ rate: 0 }));
 const enhancementPricing = vi.hoisted(() => ({ cost: null, calls: [] }));
 vi.mock('../../utils/profit-helpers.js', () => ({
+    outputTaxRate: () => saleTax.rate,
     resolveItemPrice: (itemHrid, options = {}) => {
         priceBook.calls.push({ itemHrid, options });
         const { side, enhancementLevel = 0 } = options;
@@ -619,6 +621,21 @@ describe('calculateSlotUpgradeCost', () => {
         priceBook.entries[`sell:${CHEESE_TOOL}@3`] = 200;
         const cost = calculateSlotUpgradeCost(VERDANT_TOOL, 10, { itemHrid: CHEESE_TOOL, enhancementLevel: 3 });
         expect(cost).toBe(550);
+    });
+
+    test('the sale of the current item is credited net of the market tax, floored per unit', () => {
+        saleTax.rate = 0.04;
+        try {
+            priceBook.entries[`buy:${VERDANT_TOOL}@0`] = 1000;
+            priceBook.entries[`sell:${CHEESE_TOOL}@0`] = 1000;
+            // 1000 sells for 960, so the swap is not free
+            expect(calculateSlotUpgradeCost(VERDANT_TOOL, 0, { itemHrid: CHEESE_TOOL, enhancementLevel: 0 })).toBe(40);
+            // 999 * 0.96 = 959.04 pays 959
+            priceBook.entries[`sell:${CHEESE_TOOL}@0`] = 999;
+            expect(calculateSlotUpgradeCost(VERDANT_TOOL, 0, { itemHrid: CHEESE_TOOL, enhancementLevel: 0 })).toBe(41);
+        } finally {
+            saleTax.rate = 0;
+        }
     });
 
     test('both legs resolve under the player pricing mode, so neither side is priced differently', () => {

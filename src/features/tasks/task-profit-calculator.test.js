@@ -11,6 +11,8 @@ import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 const game = vi.hoisted(() => ({
     initClientData: null,
     taskSpeedBonus: 0,
+    skills: [],
+    actionDetails: {},
 }));
 
 const market = vi.hoisted(() => ({
@@ -40,6 +42,12 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.initClientData,
         getTaskSpeedBonus: () => game.taskSpeedBonus,
+        getActionDetails: (hrid) => game.actionDetails?.[hrid] ?? null,
+        getSkills: () => game.skills,
+        getCurrentActions: () => [],
+        getEquipment: () => new Map(),
+        getActionDrinkSlots: () => game.drinks ?? [],
+        getInventory: () => (game.drinks ?? []).map((d) => ({ itemHrid: d.itemHrid, count: 5 })),
     },
 }));
 
@@ -123,6 +131,8 @@ function shopWithTwoLines() {
 beforeEach(() => {
     game.initClientData = shopWithTwoLines().initClientData;
     game.taskSpeedBonus = 0;
+    game.skills = [];
+    game.actionDetails = {};
     market.evInitialized = true;
     market.mode = 'conservative';
     market.prices = { '/items/task_crystal': 5000, '/items/bag_of_10_cowbells': 2000000 };
@@ -294,6 +304,52 @@ describe('best alternative profit per hour', () => {
 
     test('returns null when nothing has been priced', () => {
         expect(getBestAlternativeProfitPerHour('/actions/milking/cow')).toBe(null);
+    });
+
+    test('an action above the character level is not an alternative', () => {
+        game.skills = [{ skillHrid: '/skills/woodcutting', level: 40 }];
+        game.actionDetails = {
+            '/actions/woodcutting/redwood_tree': {
+                type: '/action_types/woodcutting',
+                levelRequirement: { skillHrid: '/skills/woodcutting', level: 70 },
+            },
+            '/actions/woodcutting/tree': {
+                type: '/action_types/woodcutting',
+                levelRequirement: { skillHrid: '/skills/woodcutting', level: 1 },
+            },
+        };
+        actions.cachedStats = {
+            '/actions/woodcutting/redwood_tree': { profitPerHour: 90000 },
+            '/actions/woodcutting/tree': { profitPerHour: 4000 },
+        };
+        expect(getBestAlternativeProfitPerHour('/actions/milking/cow')).toBe(4000);
+    });
+
+    test('an action the active skill tea makes startable is an alternative', () => {
+        game.initClientData = {
+            ...game.initClientData,
+            itemDetailMap: {
+                '/items/ultra_woodcutting_tea': {
+                    consumableDetail: {
+                        buffs: [{ typeHrid: '/buff_types/woodcutting_level', ratioBoost: 0, flatBoost: 8 }],
+                    },
+                },
+            },
+        };
+        game.skills = [{ skillHrid: '/skills/woodcutting', level: 65 }];
+        game.actionDetails = {
+            '/actions/woodcutting/redwood_tree': {
+                type: '/action_types/woodcutting',
+                levelRequirement: { skillHrid: '/skills/woodcutting', level: 70 },
+            },
+        };
+        actions.cachedStats = { '/actions/woodcutting/redwood_tree': { profitPerHour: 90000 } };
+
+        game.drinks = [];
+        expect(getBestAlternativeProfitPerHour('/actions/milking/cow')).toBeNull();
+        game.drinks = [{ itemHrid: '/items/ultra_woodcutting_tea' }];
+        expect(getBestAlternativeProfitPerHour('/actions/milking/cow')).toBe(90000);
+        game.drinks = [];
     });
 });
 

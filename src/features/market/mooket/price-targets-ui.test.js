@@ -13,6 +13,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { _resetGameNumberSeparators } from '../../../utils/number-parser.js';
 
 const store = vi.hoisted(() => ({ prices: {} }));
 
@@ -154,6 +155,38 @@ describe('the editor', () => {
         input.value = '4,200,000';
         input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         expect(panel.watchlist[0].target).toEqual({ side: 'ask', price: 4_200_000 });
+    });
+
+    test.each([
+        ['4.2m', 4_200_000],
+        ['750k', 750_000],
+    ])('a shorthand %j is read as %i coins', (typed, price) => {
+        const input = open();
+        input.value = typed;
+        input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(panel.watchlist[0].target).toEqual({ side: 'ask', price });
+    });
+
+    test('an unreadable price leaves the target alone', () => {
+        panel.watchlist[0].target = { side: 'ask', price: 4_000_000 };
+        const input = open();
+        input.value = '4.2x';
+        input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(panel.watchlist[0].target).toEqual({ side: 'ask', price: 4_000_000 });
+    });
+
+    test('a comma-decimal game reads "4.200.000" as four million two hundred thousand', () => {
+        localStorage.setItem('i18nextLng', 'de-DE');
+        _resetGameNumberSeparators();
+        try {
+            const input = open();
+            input.value = '4.200.000';
+            input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            expect(panel.watchlist[0].target).toEqual({ side: 'ask', price: 4_200_000 });
+        } finally {
+            localStorage.removeItem('i18nextLng');
+            _resetGameNumberSeparators();
+        }
     });
 
     test('the side toggle reseeds from that side rather than carrying the ask across', () => {
