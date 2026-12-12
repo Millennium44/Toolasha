@@ -392,7 +392,7 @@ class XPTracker {
         // The sidebar rate otherwise changes only when an action completes: an action that stopped (queue
         // finished, cancelled, fight over) left its last rate on the bar until some other skill completed one
         this.timerRegistry.registerInterval(
-            setInterval(() => this._updateNavBars(), NAV_REFRESH_MS),
+            setInterval(() => this._expireNavRates(), NAV_REFRESH_MS),
             'xpTracker-nav'
         );
 
@@ -539,6 +539,21 @@ class XPTracker {
     _rateFor(skillId, history) {
         const sessionRate = COMBAT_SKILL_IDS.has(skillId) ? this._calcSessionRate(skillId) : 0;
         return sessionRate > 0 ? sessionRate : calcStats(history).lastXPH;
+    }
+
+    /**
+     * Take the XP/hr span off any sidebar entry whose rate has ended. Only removes: a figure still above 0 is
+     * left exactly as the last completion drew it, since a combat session's rate is measured to the present
+     * and would sag between completions if it were redrawn on a timer.
+     */
+    _expireNavRates() {
+        document.querySelectorAll('[class*="NavigationBar_nav"]').forEach((navEl) => {
+            const span = navEl.querySelector('.mwi-xp-rate');
+            if (!span) return;
+            const skillId = skillIdForNavEntry(navEl);
+            const history = skillId ? this.xpHistory[skillId] : null;
+            if (!history || this._rateFor(skillId, history) <= 0) span.remove();
+        });
     }
 
     /**

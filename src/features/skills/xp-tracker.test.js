@@ -751,12 +751,12 @@ describe('skills named by their icon, in any game language', () => {
 describe('the sidebar rate once an action has stopped', () => {
     const SPRITE = '/static/media/skills_sprite.0a1b2c.svg';
 
-    const navEntry = () => {
+    const navEntry = (fragment = 'milking', label = 'Milking') => {
         const nav = document.createElement('div');
         nav.className = 'NavigationBar_nav__abc';
         nav.innerHTML =
-            `<svg><use href="${SPRITE}#milking"></use></svg>` +
-            '<span class="NavigationBar_label__x">Milking</span>' +
+            `<svg><use href="${SPRITE}#${fragment}"></use></svg>` +
+            `<span class="NavigationBar_label__x">${label}</span>` +
             '<div><div class="NavigationBar_currentExperience__y"></div></div>';
         return nav;
     };
@@ -791,6 +791,35 @@ describe('the sidebar rate once an action has stopped', () => {
         expect(nav.querySelector('.mwi-xp-rate')).toBeNull();
     });
 
+    test('a running combat session keeps its figure between completions and loses it once the fight ends', async () => {
+        const nav = navEntry('melee', 'Melee');
+        document.body.appendChild(nav);
+        xpTracker.characterId = 'char1';
+        xpTracker.xpHistory.melee = [
+            { t: 10 * HOUR - 60_000, xp: 1_000_000 },
+            { t: 10 * HOUR, xp: 1_010_000 },
+        ];
+        // Two completions a minute apart, the second one just now
+        xpTracker.combatSession.melee = { startExp: 1_000_000, startTime: 10 * HOUR - 60_000, lastExp: 1_010_000 };
+        await xpTracker.initialize();
+        xpTracker._updateNavBars();
+        const drawn = nav.querySelector('.mwi-xp-rate').textContent;
+
+        // A dungeon run of nine minutes: only timer ticks, no completion
+        vi.advanceTimersByTime(9 * 60_000);
+        expect(nav.querySelector('.mwi-xp-rate').textContent).toBe(drawn);
+
+        // Another feature wipes the span: the timer does not draw a sagged one in its place
+        nav.querySelector('.mwi-xp-rate').remove();
+        vi.advanceTimersByTime(30_000);
+        expect(nav.querySelector('.mwi-xp-rate')).toBeNull();
+
+        xpTracker._updateNavBars();
+        xpTracker._resetCombatSession();
+        vi.advanceTimersByTime(2 * 60_000);
+        expect(nav.querySelector('.mwi-xp-rate')).toBeNull();
+    });
+
     test('disabling stops the redraw', async () => {
         const nav = navEntry();
         document.body.appendChild(nav);
@@ -800,7 +829,7 @@ describe('the sidebar rate once an action has stopped', () => {
             { t: 10 * HOUR, xp: 1_010_000 },
         ];
         await xpTracker.initialize();
-        const spy = vi.spyOn(xpTracker, '_updateNavBars');
+        const spy = vi.spyOn(xpTracker, '_expireNavRates');
         xpTracker.disable();
 
         vi.advanceTimersByTime(60_000);
