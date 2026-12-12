@@ -16,6 +16,11 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => ({ coinify: ['/item_categories/equipment'], decompose: ['/item_categories/equipment'] }),
+        tryGet: async () => ({
+            found: true,
+            value: { coinify: ['/item_categories/equipment'], decompose: ['/item_categories/equipment'] },
+        }),
+        parseJSON: (raw) => raw,
         setJSON: async () => true,
     },
 }));

@@ -458,13 +458,22 @@ describe('a condition-only run that left profit out', () => {
 
 describe('triggerHeadline with no thresholds to tune', () => {
     const cond = { playerHrid: 'player1', deltaScore: 5 };
+    test('a search stopped before its all-together check recommends nothing, as Apply does', () => {
+        const stopped = { changes: [], conditions: { combined: null, reliable: null, changes: [cond] } };
+        const text = 'Stopped early: 1 condition change not checked together yet';
+        expect(triggerHeadline({ ...stopped, noTunables: true })).toBe(text);
+        expect(triggerHeadline(stopped)).toBe(text);
+        // A threshold change that was confirmed is still counted, without the unconfirmed one
+        expect(triggerHeadline({ ...stopped, changes: [{}] })).toBe('1 change recommended');
+    });
+
     test('counts the condition changes the expanded view still shows', () => {
-        expect(triggerHeadline({ noTunables: true, changes: [], conditions: { changes: [cond] } })).toBe(
+        expect(triggerHeadline({ noTunables: true, changes: [], conditions: { combined: {}, changes: [cond] } })).toBe(
             '1 condition change recommended'
         );
-        expect(triggerHeadline({ noTunables: true, changes: [], conditions: { changes: [cond, cond] } })).toBe(
-            '2 condition changes recommended'
-        );
+        expect(
+            triggerHeadline({ noTunables: true, changes: [], conditions: { combined: {}, changes: [cond, cond] } })
+        ).toBe('2 condition changes recommended');
     });
     test('still says there is nothing to tune when the condition search found nothing or did not run', () => {
         expect(triggerHeadline({ noTunables: true, changes: [], conditions: { changes: [] } })).toBe('Nothing to tune');
@@ -755,6 +764,7 @@ describe('Copy for chat bar', () => {
             scope: 'me',
             changes: [],
             conditions: {
+                combined: { deltaScore: 2, se: 0.5, seeds: 8 },
                 changes: [
                     {
                         key: 'k',

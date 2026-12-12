@@ -897,6 +897,8 @@ export async function rebuildCombatLineRanking(previous, controls, onProgress, d
         noise: noiseSummary(rows),
         setReason: plan.reason ?? null,
         cheapest: plan.cheapest ?? null,
+        cheapestIsUpperBound: Boolean(plan.cheapestIsUpperBound),
+        overUpperBound: plan.overUpperBound ?? 0,
         rerollTargets: toRerollTargets(set),
         // Said in the header: what this result is, and what it could not redo
         rebuilt: {
@@ -1219,6 +1221,8 @@ export async function runCombatLineRanking(params, onProgress, deps, options = {
         noise: noiseSummary(rows),
         setReason: plan.reason ?? null,
         cheapest: plan.cheapest ?? null,
+        cheapestIsUpperBound: Boolean(plan.cheapestIsUpperBound),
+        overUpperBound: plan.overUpperBound ?? 0,
         rerollTargets: toRerollTargets(set),
         // What a rebuild from these rows (a new metric, a new set mode) needs and the result does not carry
         rebuild: {

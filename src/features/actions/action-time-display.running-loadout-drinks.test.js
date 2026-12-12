@@ -190,6 +190,15 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         expect(stats()).toContain('1000 actions/hr (4950 items/hr)');
     });
 
+    test('an alchemy action shows no items/hr, not its action count again', () => {
+        game.details = { ...FORAGE, type: '/action_types/alchemy', dropTable: null, outputItems: null };
+        game.wornDrinks = [];
+        game.loadoutDrinks = [];
+        actionTimeDisplay.updateDisplay();
+        expect(stats()).toContain('1000 actions/hr');
+        expect(stats()).not.toContain('items/hr');
+    });
+
     test('a buff change mid-run repaints the bar (an endless action never changes its header text)', () => {
         game.details = FORAGE;
         game.loadoutDrinks = [];
