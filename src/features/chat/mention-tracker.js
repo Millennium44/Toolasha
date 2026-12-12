@@ -90,6 +90,9 @@ class MentionTracker {
         // backlog) — never log a mention nobody else will ever see rendered.
         if (message.isDeleted) return;
 
+        // The game never shows a blocked player's lines, so their @mention is not one the player can see
+        if (this.isBlockedSender(message)) return;
+
         const text = message.m || '';
         const channel = message.chan || '';
 
@@ -99,6 +102,19 @@ class MentionTracker {
             this.mentionLog.set(channel, log);
             this.updateBadge(channel);
         }
+    }
+
+    /**
+     * Whether the sender is a player this character blocked, by character id or by name (any case).
+     * @param {Object} message - The chat message
+     * @returns {boolean}
+     */
+    isBlockedSender(message) {
+        const blocked = dataManager.getBlockedCharacterMap?.();
+        if (!blocked || typeof blocked !== 'object') return false;
+        if (message.cId != null && Object.prototype.hasOwnProperty.call(blocked, String(message.cId))) return true;
+        const name = String(message.sName || '').toLowerCase();
+        return Object.values(blocked).some((entry) => String(entry).toLowerCase() === name);
     }
 
     /**

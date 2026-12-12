@@ -6,6 +6,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 const game = vi.hoisted(() => ({
     setting: true,
     characterName: 'Millennium44',
+    blocked: {},
     wsHandlers: {},
     dmHandlers: {},
     observers: {},
@@ -19,6 +20,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterName: () => game.characterName,
+        getBlockedCharacterMap: () => game.blocked,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
         },
@@ -72,6 +74,7 @@ describe('mention tracker — detection', () => {
     beforeEach(async () => {
         game.setting = true;
         game.characterName = 'Millennium44';
+        game.blocked = {};
         game.wsHandlers = {};
         game.observers = {};
         mentionTracker.disable();
@@ -112,6 +115,18 @@ describe('mention tracker — detection', () => {
         game.wsHandlers.chat_message_received(chatMessage({ m: '@Millennium44Junior said hi' }));
 
         expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toBeUndefined();
+    });
+
+    test("a blocked player's @mention is not counted, by id or by name in any case", () => {
+        game.blocked = { 4711: 'Griefer' };
+
+        game.wsHandlers.chat_message_received(chatMessage({ sName: 'Renamed', cId: 4711, m: '@Millennium44 hi' }));
+        game.wsHandlers.chat_message_received(chatMessage({ sName: 'GRIEFER', m: '@Millennium44 hi' }));
+        expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toBeUndefined();
+
+        // A name that merely contains a blocked name is another player
+        game.wsHandlers.chat_message_received(chatMessage({ sName: 'GrieferFan', cId: 99, m: '@Millennium44 hi' }));
+        expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toHaveLength(1);
     });
 
     test('a message with no mention is not recorded', () => {
