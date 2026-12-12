@@ -112,7 +112,6 @@ vi.mock('../../utils/profit-helpers.js', async () => {
     return {
         calculatePriceAfterTax: (price, taxRate = 0.02) => floorPriceAfterTax(price, taxRate),
         calculateValueAfterTax: (price, taxRate = 0.02) => price * (1 - taxRate),
-        floorPriceAfterTax,
     };
 });
 
