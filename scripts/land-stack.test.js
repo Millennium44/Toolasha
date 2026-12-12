@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 // land-stack.sh pushes to main, so it is never run here: the one function that decides what happens to the author's
 // other PRs after a landing is cut out of the script and run against stubs of gh, git and the sync step.
@@ -92,7 +93,99 @@ describe('land-stack sync_other_prs', () => {
     });
 });
 
+/**
+ * Runs check_revert_pairs in a throwaway repo. `prs` maps a PR number to its commits, oldest first; `$<name>` in a
+ * body becomes the sha of the commit saved under that name, and `main` holds commits already landed.
+ */
+function revertPairs({ prs, main = [], merge = [], allow = 0 }) {
+    const dir = mkdtempSync(join(tmpdir(), 'land-stack-'));
+    const commit = ({ subject, body = '', as = 'last' }) =>
+        `git commit -q --allow-empty -m "$(cat <<'S'\n${subject}\nS\n)" -m "${body}"; ${as}=$(git rev-parse HEAD)`;
+    const branches = Object.entries(prs).map(
+        ([n, commits]) =>
+            `git checkout -q --detach origin/main\n${commits.map(commit).join('\n')}\ngit update-ref refs/pr/${n} HEAD`
+    );
+    const script = `
+set -euo pipefail
+git init -q .; git config user.email t@example.invalid; git config user.name t; git config commit.gpgsign false
+git config core.hooksPath /dev/null
+git commit -q --allow-empty -m 'chore: root'
+${main.map(commit).join('\n')}
+git update-ref refs/remotes/origin/main HEAD
+${branches.join('\n')}
+declare -A MERGE_PR PARENT
+${merge.map((n) => `MERGE_PR[${n}]=1`).join('\n')}
+PRS=(${Object.keys(prs).join(' ')}); ALLOW_REVERTS=${allow}
+die() { echo "FAIL: $*" >&2; exit 1; }
+note() { echo "==> $*"; }
+${extractFunction('range_base')}
+${extractFunction('check_revert_pairs')}
+check_revert_pairs
+echo passed
+`;
+    try {
+        return spawnSync('bash', ['-c', script], { encoding: 'utf8', cwd: dir });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+describe('land-stack check_revert_pairs', () => {
+    const fix = { subject: 'fix: item finder notes a chest key priced at craft cost', as: 'fix' };
+    const other = { subject: 'fix: something else' };
+
+    it('refuses a revert that names the commit by sha, even under another subject', () => {
+        const r = revertPairs({
+            prs: { 10: [fix, other, { subject: 'fix: drop the key note', body: 'This reverts commit $fix.' }] },
+        });
+        expect(r.status).toBe(1);
+        expect(r.stderr).toContain(fix.subject);
+        expect(r.stderr).toContain('fix: drop the key note (PR #10)');
+        expect(r.stdout).not.toContain('passed');
+    });
+
+    it.each([
+        'revert: item finder notes a chest key priced at craft cost',
+        'Revert "fix: item finder notes a chest key priced at craft cost"',
+    ])('refuses a revert whose sha is stale after a rebase, by subject: %s', (subject) => {
+        const r = revertPairs({ prs: { 10: [fix, { subject, body: `This reverts commit ${'a'.repeat(40)}.` }] } });
+        expect(r.status).toBe(1);
+        expect(r.stderr).toContain('--allow-reverts');
+    });
+
+    it('finds a pair split across two PRs, and one in a PR landed as a merge', () => {
+        const revert = { subject: 'revert: item finder notes a chest key priced at craft cost' };
+        expect(revertPairs({ prs: { 10: [fix], 11: [other, revert] } }).status).toBe(1);
+        expect(revertPairs({ prs: { 10: [fix, revert] }, merge: [10] }).status).toBe(1);
+    });
+
+    it('lets through a revert of something already on main, and a run with no revert', () => {
+        const revert = { subject: 'revert: old thing', body: 'This reverts commit $old.' };
+        const landed = revertPairs({ main: [{ subject: 'fix: old thing', as: 'old' }], prs: { 10: [other, revert] } });
+        expect(landed.stderr).toBe('');
+        expect(landed.stdout).toContain('passed');
+        expect(revertPairs({ prs: { 10: [fix, other] } }).stdout).toContain('passed');
+    });
+
+    it('lands the pair with --allow-reverts, naming it', () => {
+        const r = revertPairs({
+            prs: { 10: [fix, { subject: 'fix: drop it', body: 'This reverts commit $fix.' }] },
+            allow: 1,
+        });
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain(fix.subject);
+        expect(r.stdout).toContain('passed');
+    });
+});
+
 describe('land-stack.sh wiring', () => {
+    it('looks for a commit and its revert before CI is read and anything is stacked', () => {
+        const flow = SCRIPT.slice(SCRIPT.indexOf('integ_lock_acquire "land-stack'));
+        expect(flow.indexOf('\ncheck_revert_pairs\n')).toBeGreaterThan(flow.indexOf('check_pr_state "$n"'));
+        expect(flow.indexOf('\ncheck_revert_pairs\n')).toBeLessThan(flow.indexOf('check_ci "$n"'));
+        expect(SCRIPT).toContain('--allow-reverts) ALLOW_REVERTS=1');
+    });
+
     it('syncs the others only after a --push, and never forces a branch for them', () => {
         const mainFlow = SCRIPT.slice(SCRIPT.indexOf('\nif [ "$PUSH" -eq 1 ]; then\n    push_all'));
         expect(mainFlow).toContain('sync_other_prs');

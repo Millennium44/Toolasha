@@ -182,6 +182,8 @@ push to `main` or merge.
   `bash scripts/land-stack.sh [--push] <pr> ...` does this in `../Toolasha-integ`: it checks each PR (open, CI,
   Codex review or carry-over, no unresolved threads), cherry-picks them in order with `HUSKY=0` (restacking a PR cut from an older head of the PR below it), verifies each
   stacked patch equals its PR head's, runs the full gates, and with `--push` pushes the PR branches atomically, then main (one push for both makes GitHub close the PRs instead of merging them).
+  It refuses a run that holds both a commit and its revert (release-please would list the reverted change): drop both
+  from the PR branch, or pass `--allow-reverts`.
   A PR whose branch has merge commits (Auto-fix merges main into it to clear a changelog conflict) is not
   cherry-picked: the script merges it with `--no-ff` onto the stack, rebuilds `CHANGELOG.md` as the stack's file plus
   the PR's own entries (`node scripts/changelog-pr-entries.mjs --pr <ref> [--base origin/main] [--write]`, which also

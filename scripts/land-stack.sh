@@ -31,6 +31,9 @@
 # CHANGELOG.md alone gets main merged into its branch the same way (fast-forward push, one line each; --no-sync-others
 # skips it). A PR already merged, or held or queued by another land-stack run, is refused before the lock is taken.
 #
+# A run whose PRs hold both a commit and the commit that reverts it stops before CI is read (check_revert_pairs):
+# release-please lists the first in the public notes although the change is gone. --allow-reverts lands it anyway.
+#
 # Worst failure to avoid: pushing something that did not pass the gates, or overwriting a PR branch
 # someone else moved. Refusing too often is the mild failure; every check below errs toward refusing.
 set -euo pipefail
@@ -38,6 +41,7 @@ set -euo pipefail
 PUSH=0
 SKIP_CI=0
 SYNC_OTHERS=1
+ALLOW_REVERTS=0
 PRS=()
 declare -A REVIEWED_BY_HAND
 want_reviewed=0
@@ -52,15 +56,17 @@ for arg in "$@"; do
         --push) PUSH=1 ;;
         --skip-ci) SKIP_CI=1 ;;
         --no-sync-others) SYNC_OTHERS=0 ;;
+        --allow-reverts) ALLOW_REVERTS=1 ;;
         -h | --help) PRS=(); break ;;
         '' | *[!0-9]*) echo "Not a PR number: $arg" >&2; exit 2 ;;
         *) PRS+=("$arg") ;;
     esac
 done
 if [ "${#PRS[@]}" -eq 0 ]; then
-    echo "Usage: bash scripts/land-stack.sh [--push] [--skip-ci] <pr> [<pr> ...]"
+    echo "Usage: bash scripts/land-stack.sh [--push] [--skip-ci] [--allow-reverts] <pr> [<pr> ...]"
     echo "  --reviewed <pr>: the maintainer accepted a hand check of a head Codex has not reviewed (repeatable)."
     echo "  --no-sync-others: after a --push, do not merge main into your other open PRs that now conflict on CHANGELOG.md alone."
+    echo "  --allow-reverts: land a commit together with its revert; the release notes may then list the reverted change."
     echo "  --skip-ci: only when GitHub Actions is down and the maintainer said so; the full gates still run."
     echo "  Order of the PR numbers is the landing order. Without --push, stops after gates and prints the plan."
     exit 2
@@ -196,6 +202,48 @@ check_pr_state() { # <pr>
     if [ -n "${PARENT[$n]:-}" ] && [ -n "${MERGE_PR[${PARENT[$n]}]:-}" ]; then
         die "PR #$n is stacked on #${PARENT[$n]}, which is landed as a merge; land them separately"
     fi
+}
+
+# --- a2. a commit and its revert ------------------------------------------------------------------------
+# Refuses a run whose PRs hold both a commit and its revert. A revert is matched to an earlier commit by the sha its
+# body names, or by the subject it repeats: a rebase or a landing changes the sha but not the subject. A revert of
+# something already on main is untouched. Run inside a checkout, after every PR head is fetched.
+check_revert_pairs() {
+    local n c e i base subject text named pairs=""
+    local type_re='^[a-z]+(\([^)]*\))?!?: (.*)$' quoted_re='^Revert "(.*)"$' colon_re='^[Rr]evert(\([^)]*\))?!?: (.*)$'
+    local sha_re='This reverts commit ([0-9a-f]{7,40})'
+    local shas=() subjects=()
+    for n in "${PRS[@]}"; do
+        if [ -n "${MERGE_PR[$n]:-}" ]; then base=origin/main; else base="$(range_base "$n")"; fi
+        for c in $(git rev-list --reverse --topo-order --no-merges "$base..refs/pr/$n"); do
+            subject="$(git log -1 --format=%s "$c")"
+            named=""
+            [[ "$(git log -1 --format=%b "$c")" =~ $sha_re ]] && named="${BASH_REMATCH[1]}"
+            text=""
+            if [[ "$subject" =~ $quoted_re ]]; then text="${BASH_REMATCH[1]}"; elif [[ "$subject" =~ $colon_re ]]; then text="${BASH_REMATCH[2]}"; fi
+            [[ "$text" =~ $type_re ]] && text="${BASH_REMATCH[2]}"
+            if [ -n "$named$text" ]; then
+                for i in "${!shas[@]}"; do
+                    e="${subjects[$i]}"
+                    [[ "$e" =~ $type_re ]] && e="${BASH_REMATCH[2]}"
+                    if { [ -n "$named" ] && [[ "${shas[$i]}" == "$named"* ]]; } || { [ -n "$text" ] && [ "$e" = "$text" ]; }; then
+                        pairs+="  ${shas[$i]:0:9} ${subjects[$i]}"$'\n'"    reverted by ${c:0:9} $subject (PR #$n)"$'\n'
+                        break
+                    fi
+                done
+            fi
+            shas+=("$c")
+            subjects+=("$subject")
+        done
+    done
+    [ -n "$pairs" ] || return 0
+    if [ "$ALLOW_REVERTS" -eq 1 ]; then
+        note "Landing a commit together with its revert (--allow-reverts):"
+        printf '%s' "$pairs"
+        return 0
+    fi
+    printf '%s' "$pairs" >&2
+    die "this run holds a commit and its revert; the release notes would list a change that is gone. Drop both from the PR branch, or pass --allow-reverts"
 }
 
 # --- b. CI ------------------------------------------------------------------------------------------
@@ -714,6 +762,7 @@ for n in "${PRS[@]}"; do check_pr_state "$n"; done
 # Fill PAST_HEADS here, in this shell: range_base runs in $(...) subshells, where a cache fill is lost
 cd "$INTEG"
 for n in "${PRS[@]}"; do [ -z "${PARENT[$n]:-}" ] || parent_heads "${PARENT[$n]}" >/dev/null; done
+check_revert_pairs
 cd "$ROOT"
 if [ "$SKIP_CI" -eq 1 ]; then
     note "SKIPPING the GitHub CI check (--skip-ci); the full gates below stand in for it"
