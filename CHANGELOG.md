@@ -44,9 +44,9 @@ Reloading in the middle of a run no longer draws all the earlier damage as one t
 
 The score could leave out abilities, guild shrines and current prices after a page load until your inventory next changed. It now updates when those arrive.
 
-### Collected items open their own popup
+### Collection Navigation switches off at once
 
-In Collections, a tile you have just collected opens the game's popup again instead of the "uncollected" one. Turning the feature off takes effect without a reload.
+Turning it off now stops the popup on uncollected items without a page reload.
 
 ### Task filters count a monster in every dungeon
 
