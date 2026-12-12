@@ -56,15 +56,20 @@ describe('number setting range clamping', () => {
         expect(input.value).toBe('100');
     });
 
-    test('a typed value below min (or empty) is saved as min', async () => {
+    test('a typed value below min is saved as min', async () => {
         input.value = '0';
         await settingsUI.handleSettingChange({ target: input });
         expect(settingsStorage.setSetting).toHaveBeenLastCalledWith('someNumberSetting', 1);
         expect(input.value).toBe('1');
+    });
 
+    test('a cleared box keeps the stored value instead of saving 0 or the minimum', async () => {
+        settingsUI.currentSettings.someNumberSetting = { value: 40 };
         input.value = '';
         await settingsUI.handleSettingChange({ target: input });
-        expect(settingsStorage.setSetting).toHaveBeenLastCalledWith('someNumberSetting', 1);
+        expect(settingsStorage.setSetting).not.toHaveBeenCalled();
+        expect(config.setSettingValue).not.toHaveBeenCalled();
+        expect(input.value).toBe('40');
     });
 
     test('an in-range value is saved unchanged', async () => {
