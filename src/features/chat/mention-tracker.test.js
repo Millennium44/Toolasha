@@ -117,6 +117,16 @@ describe('mention tracker — detection', () => {
         expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toBeUndefined();
     });
 
+    test("the player's own line naming themselves is not a mention, by name in any case or by id", () => {
+        game.wsHandlers.chat_message_received(chatMessage({ sName: 'Millennium44', m: 'note to self @Millennium44' }));
+        game.wsHandlers.chat_message_received(chatMessage({ sName: 'MILLENNIUM44', m: '@Millennium44 again' }));
+        expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toBeUndefined();
+
+        // Somebody else, whose name merely contains it, still counts
+        game.wsHandlers.chat_message_received(chatMessage({ sName: 'Millennium44Fan', m: '@Millennium44 hi' }));
+        expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toHaveLength(1);
+    });
+
     test("a blocked player's @mention is not counted, by id or by name in any case", () => {
         game.blocked = { 4711: 'Griefer' };
 

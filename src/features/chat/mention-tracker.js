@@ -94,7 +94,8 @@ class MentionTracker {
         const channel = message.chan || '';
 
         // The game never shows a blocked player's lines, so their @mention is not one the player can see
-        if (this.isMentioned(text) && !this.isBlockedSender(message)) {
+        // The player's own line naming themselves is not a mention either
+        if (this.isMentioned(text) && !this.isBlockedSender(message) && !this.isOwnMessage(message)) {
             const log = this.mentionLog.get(channel) || [];
             log.push({ sName: message.sName, m: text, t: message.t, id: message.id });
             this.mentionLog.set(channel, log);
@@ -103,6 +104,20 @@ class MentionTracker {
             // it drops a mention nobody saw
             mentionPopup.updateIfOpen(channel, log, this.getChannelDisplayName(channel));
         }
+    }
+
+    /**
+     * Whether this character sent the message, by character id or by name (any case).
+     * @param {Object} message - The chat message
+     * @returns {boolean}
+     */
+    isOwnMessage(message) {
+        const ownId = dataManager.getCurrentCharacterId?.();
+        if (message.cId != null && ownId != null && String(message.cId) === String(ownId)) return true;
+        return (
+            Boolean(this.characterName) &&
+            String(message.sName || '').toLowerCase() === this.characterName.toLowerCase()
+        );
     }
 
     /**
