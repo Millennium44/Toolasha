@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Profit panel and chest tooltip counts
+
+- Typing an amount like "10k" in an action's count box showed a total profit of 0. The game reads it as 10 actions, and the total now does too.
+- A chest that can drop itself, such as Purple's Gift, counted each unpriced drop twice in its tooltip.
+
 ### Account panel lists your current character once
 
 The character you were logged in as could appear twice, with the second copy able to show as an idle alt.
