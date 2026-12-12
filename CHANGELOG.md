@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Gold sources totals match the measured change
 
-When your net worth history starts partway through the window, the totals no longer count income from before the first reading, and a line says which days they cover. A day picked from the calendar is forgotten when the panel closes.
+The totals no longer count days outside the first and last net worth readings, such as the first day of a new history, and a line says which days they cover. A day picked from the calendar is forgotten when the panel closes.
 
 ### Two-handed weapon goals count the weapon you would sell
 
@@ -17,10 +17,6 @@ Saving for a two-handed weapon now takes off what your one-handed weapon would s
 ### Budget calculator shows the cost of one action
 
 "Per action cost" read 0 when the budget was too small for a single action.
-
-### Buff Board keeps up with combat drinks
-
-A drink that starts or ends during a fight now stays correct on the board, instead of going back to what was active when the fight began.
 
 ### Build Score opens on your own build
 
