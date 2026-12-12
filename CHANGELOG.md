@@ -15,7 +15,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Market prices no longer step back
 
-A refresh that returns an older price file than the one on screen is ignored and not saved, so newer prices and the price age stay. The refresh button says so instead of reporting an update.
+A refresh that returns an older price file than the one on screen is ignored and not saved, so newer prices and the price age stay. The refresh button reports a failed refresh instead of an update.
 
 ### Sell queue gives stock back
 
