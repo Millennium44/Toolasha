@@ -33,6 +33,15 @@ one. They now clear until you press Optimize or Simulate again.
 
 Leaving a run open to fight a regular zone added that zone's damage to the run's table. The zone now gets its own.
 
+### Protected tasks survive a second tab
+
+Protecting a task in one tab was undone when another tab changed the list, so the task could be rerolled after a reload.
+The protected and auto-reroll lists now keep changes made in both tabs.
+
+### Labyrinth room logs stop when the run ends
+
+Leaving a run mid-room kept its log open, so experience from whatever you did next was added to that room.
+
 ### Alchemy Best Items filters start empty after a character switch
 
 The table kept hiding rows by the last character's price range and search while every box looked blank.
