@@ -15,6 +15,7 @@
 
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
+import { createOwedEdits } from '../../utils/owed-edits.js';
 
 const STORAGE_KEY_PREFIX = 'networth_exclusions';
 
@@ -54,7 +55,7 @@ function storageKey(charId) {
 function currentState() {
     const charId = currentCharId();
     if (!state || state.charId !== charId) {
-        state = { charId, list: null, loading: null, failed: false, unsaved: new Map() };
+        state = { charId, list: null, loading: null, failed: false, unsaved: createOwedEdits() };
     }
     return state;
 }
@@ -68,36 +69,26 @@ function currentState() {
  * @returns {Promise<void>}
  */
 async function persist(owner) {
-    const landing = new Map(owner.unsaved);
-    const whole = owner.list;
-    let folded = false;
-    const fold = (stored) => {
-        folded = true;
-        let held = stored;
-        if (typeof held === 'string') {
-            try {
-                held = JSON.parse(held);
-            } catch {
-                held = null;
+    // Nothing readable to fold into: this tab's whole list goes out, never its last change alone
+    const save = owner.unsaved.take({
+        shape: 'array',
+        whole: owner.list,
+        apply: (held, landing) => {
+            const next = held.filter(
+                (row) => !landing.has(rowId(row.type, row.value)) || landing.get(rowId(row.type, row.value)).added
+            );
+            for (const [id, change] of landing) {
+                if (change.added && !next.some((row) => rowId(row.type, row.value) === id)) {
+                    next.push({ type: change.type, value: change.value });
+                }
             }
-        }
-        // Nothing readable to fold into: this tab's whole list goes out, never its last change alone
-        if (!Array.isArray(held)) return whole;
-        const next = held.filter(
-            (row) => !landing.has(rowId(row.type, row.value)) || landing.get(rowId(row.type, row.value)).added
-        );
-        for (const [id, change] of landing) {
-            if (change.added && !next.some((row) => rowId(row.type, row.value) === id)) {
-                next.push({ type: change.type, value: change.value });
-            }
-        }
-        return next;
-    };
+            return next;
+        },
+    });
     try {
-        const landed = await storage.setJSON(storageKey(owner.charId), whole, 'settings', false, { fold });
-        // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
-        if (landed === false || !folded) return;
-        for (const [id, change] of landing) if (owner.unsaved.get(id) === change) owner.unsaved.delete(id);
+        save.settle(
+            await storage.setJSON(storageKey(owner.charId), owner.list, 'settings', false, { fold: save.fold })
+        );
     } catch (error) {
         console.error('[NetworthExclusions] Saving exclusions failed:', error);
     }
@@ -204,7 +195,7 @@ export async function addExclusion(type, value) {
     if (!list) return;
     if (!list.some((e) => e.type === type && e.value === value)) {
         list.push({ type, value });
-        owner.unsaved.set(rowId(type, value), { type, value, added: true });
+        owner.unsaved.note(rowId(type, value), { type, value, added: true });
         // Fire-and-forget: persist in background so the UI updates instantly
         persist(owner);
     }
@@ -227,7 +218,7 @@ export async function removeExclusion(type, value) {
     const idx = list.findIndex((e) => e.type === type && e.value === value);
     if (idx !== -1) {
         list.splice(idx, 1);
-        owner.unsaved.set(rowId(type, value), { type, value, added: false });
+        owner.unsaved.note(rowId(type, value), { type, value, added: false });
         // Fire-and-forget: persist in background so the UI updates instantly
         persist(owner);
     }
@@ -239,6 +230,6 @@ export async function removeExclusion(type, value) {
  */
 export async function clearExclusions() {
     const owner = currentState();
-    state = { charId: owner.charId, list: [], loading: null, failed: false, unsaved: new Map() };
+    state = { charId: owner.charId, list: [], loading: null, failed: false, unsaved: createOwedEdits() };
     storage.setJSON(storageKey(owner.charId), state.list, 'settings');
 }
