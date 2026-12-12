@@ -748,6 +748,67 @@ describe('skills named by their icon, in any game language', () => {
     });
 });
 
+describe('the sidebar rate once an action has stopped', () => {
+    const SPRITE = '/static/media/skills_sprite.0a1b2c.svg';
+
+    const navEntry = () => {
+        const nav = document.createElement('div');
+        nav.className = 'NavigationBar_nav__abc';
+        nav.innerHTML =
+            `<svg><use href="${SPRITE}#milking"></use></svg>` +
+            '<span class="NavigationBar_label__x">Milking</span>' +
+            '<div><div class="NavigationBar_currentExperience__y"></div></div>';
+        return nav;
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(10 * HOUR);
+    });
+
+    afterEach(() => {
+        xpTracker.disable();
+        vi.useRealTimers();
+        document.body.innerHTML = '';
+    });
+
+    test('the rate of a finished action leaves the bar once its samples are 10 minutes old, with no new event', async () => {
+        const nav = navEntry();
+        document.body.appendChild(nav);
+        // The last two completions of an action that then stopped
+        xpTracker.characterId = 'char1';
+        xpTracker.xpHistory.milking = [
+            { t: 10 * HOUR - 60_000, xp: 1_000_000 },
+            { t: 10 * HOUR, xp: 1_010_000 },
+        ];
+        await xpTracker.initialize();
+        xpTracker._updateNavBars();
+        expect(nav.querySelector('.mwi-xp-rate')).not.toBeNull();
+
+        // Nothing completes, nothing is cancelled: only time passes
+        vi.advanceTimersByTime(11 * 60_000);
+
+        expect(nav.querySelector('.mwi-xp-rate')).toBeNull();
+    });
+
+    test('disabling stops the redraw', async () => {
+        const nav = navEntry();
+        document.body.appendChild(nav);
+        xpTracker.characterId = 'char1';
+        xpTracker.xpHistory.milking = [
+            { t: 10 * HOUR - 60_000, xp: 1_000_000 },
+            { t: 10 * HOUR, xp: 1_010_000 },
+        ];
+        await xpTracker.initialize();
+        const spy = vi.spyOn(xpTracker, '_updateNavBars');
+        xpTracker.disable();
+
+        vi.advanceTimersByTime(60_000);
+
+        expect(spy).not.toHaveBeenCalled();
+    });
+});
+
 describe('the sync fold of a skill XP history', () => {
     const MINUTE = 60_000;
     const at = (minutes, xp) => ({ t: 1_790_000_000_000 + minutes * MINUTE, xp });

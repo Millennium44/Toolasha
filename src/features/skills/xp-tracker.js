@@ -21,6 +21,11 @@ const STORE_NAME = 'xpHistory';
 const WINDOW_10M = 10 * 60 * 1000;
 const WINDOW_1H = 60 * 60 * 1000;
 const WINDOW_1W = 7 * 24 * 60 * 60 * 1000;
+/**
+ * How often the sidebar rates are redrawn with no game event behind it. A rate is only recomputed when an
+ * action completes, so without this the last figure of a finished action stays on screen for good.
+ */
+const NAV_REFRESH_MS = 15 * 1000;
 
 /**
  * Skill definitions matching game skill HRIDs
@@ -383,6 +388,13 @@ class XPTracker {
 
         // Watch for skill tooltip appearing
         this._watchSkillTooltip();
+
+        // The sidebar rate otherwise changes only when an action completes: an action that stopped (queue
+        // finished, cancelled, fight over) left its last rate on the bar until some other skill completed one
+        this.timerRegistry.registerInterval(
+            setInterval(() => this._updateNavBars(), NAV_REFRESH_MS),
+            'xpTracker-nav'
+        );
 
         this.initialized = true;
     }
