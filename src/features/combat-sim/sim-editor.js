@@ -4085,6 +4085,16 @@ export class SimEditor {
                 row.addEventListener('click', () => {
                     const hrid = row.dataset.pickHrid;
                     if (hrid) {
+                        // The game wears a two-hand weapon instead of a main hand and an off hand, never beside them
+                        if (slotType === '/equipment_types/two_hand') {
+                            delete dto.equipment['/equipment_types/main_hand'];
+                            delete dto.equipment['/equipment_types/off_hand'];
+                        } else if (
+                            slotType === '/equipment_types/main_hand' ||
+                            slotType === '/equipment_types/off_hand'
+                        ) {
+                            delete dto.equipment['/equipment_types/two_hand'];
+                        }
                         dto.equipment[slotType] = { hrid, enhancementLevel: 0 };
                     } else {
                         delete dto.equipment[slotType];

@@ -4935,3 +4935,56 @@ describe('typed skill and ability levels stop at the cap', () => {
         expect(editor._editedDTOs.player1.abilities[1].level).toBe(88);
     });
 });
+
+/**
+ * The engine adds up every worn slot, so a two-hand weapon left beside a main hand or an off hand would count
+ * both. The game never wears them together: a two-hand weapon takes both hands.
+ */
+describe('equipment picker keeps two-hand weapons apart from one-hand slots', () => {
+    const TWO = '/equipment_types/two_hand';
+    const MAIN = '/equipment_types/main_hand';
+    const OFF = '/equipment_types/off_hand';
+    const items = {
+        '/items/staff': { name: 'Staff', itemLevel: 1, equipmentDetail: { type: TWO, levelRequirements: [] } },
+        '/items/sword': { name: 'Sword', itemLevel: 1, equipmentDetail: { type: MAIN, levelRequirements: [] } },
+        '/items/shield': { name: 'Shield', itemLevel: 1, equipmentDetail: { type: OFF, levelRequirements: [] } },
+    };
+    const pick = (editor, slot, hrid) => {
+        editor._openEquipmentPicker(slot, editor._editedDTOs.player1, { itemDetailMap: items });
+        document.querySelector(`#mwi-csim-equipment-picker [data-pick-hrid="${hrid}"]`).click();
+    };
+    const editorWearing = (equipment) => {
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        editor.importPlayers([{ ...emptyDTO('p'), equipment }], ['P']);
+        return editor;
+    };
+    afterEach(() => {
+        for (const id of ['equipment-picker', 'equipment-backdrop'])
+            document.getElementById(`mwi-csim-${id}`)?.remove();
+    });
+
+    test('a two-hand weapon replaces the main hand and the off hand', () => {
+        const editor = editorWearing({
+            [MAIN]: { hrid: '/items/sword', enhancementLevel: 3 },
+            [OFF]: { hrid: '/items/shield', enhancementLevel: 2 },
+        });
+        pick(editor, TWO, '/items/staff');
+        expect(Object.keys(editor._editedDTOs.player1.equipment)).toEqual([TWO]);
+    });
+
+    test.each([
+        [MAIN, '/items/sword'],
+        [OFF, '/items/shield'],
+    ])('a %s item replaces the two-hand weapon', (slot, hrid) => {
+        const editor = editorWearing({ [TWO]: { hrid: '/items/staff', enhancementLevel: 4 } });
+        pick(editor, slot, hrid);
+        expect(Object.keys(editor._editedDTOs.player1.equipment)).toEqual([slot]);
+    });
+
+    test('a main hand beside an off hand leaves the off hand alone', () => {
+        const editor = editorWearing({ [OFF]: { hrid: '/items/shield', enhancementLevel: 2 } });
+        pick(editor, MAIN, '/items/sword');
+        expect(editor._editedDTOs.player1.equipment[OFF]).toEqual({ hrid: '/items/shield', enhancementLevel: 2 });
+        expect(editor._editedDTOs.player1.equipment[MAIN].hrid).toBe('/items/sword');
+    });
+});
