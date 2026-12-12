@@ -16,6 +16,7 @@ import config from '../../core/config.js';
 import storage from '../../core/storage.js';
 import loadoutSnapshot from './loadout-snapshot.js';
 import { SELECTION_CHANGED_EVENT } from '../../utils/scroll-buff-values.js';
+import { createOwedEdits } from '../../utils/owed-edits.js';
 
 const STORAGE_KEY_PREFIX = 'scroll_simulation';
 export const DEFAULT_KEY = '__default__';
@@ -63,7 +64,6 @@ class ScrollSimulator {
          * Selections saved here and not yet known to have landed, per character: key → loadout → hrids. A save
          * folds these into whatever is stored by the time it writes, and a change stays until a write whose
          * fold ran has landed, so a write the store refused goes out with the next one.
-         * @type {Map<string, Map<string, string[]>>}
          */
         this._unsaved = new Map();
     }
@@ -209,7 +209,7 @@ class ScrollSimulator {
         }
         const key = loadoutName ?? DEFAULT_KEY;
         this.scrollsByLoadout[key] = new Set(buffTypeHrids);
-        this._unsavedFor(charId).set(key, [...this.scrollsByLoadout[key]]);
+        this._owedFor(charId).note(key, [...this.scrollsByLoadout[key]]);
         // Before the write: memory is already the truth readers see
         if (typeof document !== 'undefined' && typeof CustomEvent !== 'undefined') {
             document.dispatchEvent(new CustomEvent(SELECTION_CHANGED_EVENT, { detail: { key } }));
@@ -219,13 +219,13 @@ class ScrollSimulator {
     }
 
     /**
-     * One character's selections not yet known to have landed.
+     * One character's owed selections (loadout or default key → hrids), kept when the character is left.
      * @param {string} charId - Whose selections
-     * @returns {Map<string, string[]>} Loadout (or the default key) → its hrids
+     * @returns {ReturnType<typeof createOwedEdits>}
      * @private
      */
-    _unsavedFor(charId) {
-        if (!this._unsaved.has(charId)) this._unsaved.set(charId, new Map());
+    _owedFor(charId) {
+        if (!this._unsaved.has(charId)) this._unsaved.set(charId, createOwedEdits());
         return this._unsaved.get(charId);
     }
 
@@ -241,30 +241,18 @@ class ScrollSimulator {
         for (const [name, set] of Object.entries(this.scrollsByLoadout)) {
             whole[name] = [...set];
         }
-        const pending = this._unsavedFor(charId);
-        const landing = new Map(pending);
-        let folded = false;
-        const fold = (stored) => {
-            folded = true;
-            let held = stored;
-            if (typeof held === 'string') {
-                try {
-                    held = JSON.parse(held);
-                } catch {
-                    held = null;
-                }
-            }
-            // Nothing readable to fold into: this tab's whole map goes out, never its last change alone
-            if (!held || typeof held !== 'object' || Array.isArray(held)) return whole;
-            const next = { ...held };
-            for (const [name, hrids] of landing) next[name] = [...hrids];
-            return next;
-        };
+        // Nothing readable to fold into: this tab's whole map goes out, never its last change alone
+        const save = this._owedFor(charId).take({
+            shape: 'object',
+            whole,
+            apply: (held, landing) => {
+                const next = { ...held };
+                for (const [name, hrids] of landing) next[name] = [...hrids];
+                return next;
+            },
+        });
         try {
-            const landed = await storage.setJSON(storageKeyFor(charId), whole, 'settings', false, { fold });
-            // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
-            if (landed === false || !folded) return;
-            for (const [name, change] of landing) if (pending.get(name) === change) pending.delete(name);
+            save.settle(await storage.setJSON(storageKeyFor(charId), whole, 'settings', false, { fold: save.fold }));
         } catch (error) {
             console.error('[ScrollSimulator] Saving scroll selections failed:', error);
         }
