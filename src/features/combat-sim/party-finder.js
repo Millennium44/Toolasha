@@ -593,7 +593,15 @@ function priceRow(simResult, gameData, simHours, priceCache, saleTaxRate = null)
         console.error('[PartyFinder] Pricing a result failed:', error);
     }
     if (!revenue || !Number.isFinite(revenue.netPerHour)) {
-        return { profitPerHour: null, uncappedProfit: null, liquidityLimit: null, unpriced: [], unpricedCost: [] };
+        return {
+            profitPerHour: null,
+            uncappedProfit: null,
+            liquidityLimit: null,
+            unpriced: [],
+            unpricedCost: [],
+            estimatedCost: [],
+            estimatedCostRates: {},
+        };
     }
     // The expense side (consumables, dungeon keys) apart from the drops: a drop nothing priced makes profit a floor,
     // an expense nothing priced makes it a ceiling
@@ -615,7 +623,17 @@ function priceRow(simResult, gameData, simHours, priceCache, saleTaxRate = null)
     } catch (error) {
         console.error('[PartyFinder] Bounding a row by market volume failed:', error);
     }
-    return { profitPerHour, uncappedProfit, liquidityLimit, unpriced, unpricedCost };
+    // Consumables priced from the game's market value (an empty book): counted, but an estimate. The names match
+    // `computeMetrics` so the advisor's `newlyEstimatedCosts` can compare two rows. Rows are in memory only
+    return {
+        profitPerHour,
+        uncappedProfit,
+        liquidityLimit,
+        unpriced,
+        unpricedCost,
+        estimatedCost: revenue.estimatedConsumables || [],
+        estimatedCostRates: revenue.estimatedRates || {},
+    };
 }
 
 /**
@@ -884,6 +902,7 @@ export const CSV_COLUMNS = Object.freeze([
     { key: 'profitVsSolo', label: 'Profit vs solo' },
     { key: 'comparedAt', label: 'Compared at' },
     { key: 'unpriced', label: 'Unpriced items' },
+    { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
     { key: 'note', label: 'Note' },
 ]);
 
@@ -910,6 +929,7 @@ export function csvRow(row, baseline) {
         profitVsSolo: round(delta.profitDelta, 0),
         comparedAt: delta.stage === 'full' ? 'full hours' : delta.stage === 'quick' ? 'quick pass' : '',
         unpriced: shown?.unpriced?.length ? shown.unpriced.join(' ') : '',
+        costEstimated: shown?.estimatedCost?.length ? shown.estimatedCost.join(' ') : '',
         note: !shown
             ? 'sim failed'
             : shown.profitPerHour == null

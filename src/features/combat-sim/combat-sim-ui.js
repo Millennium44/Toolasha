@@ -503,6 +503,17 @@ function estimatedCostTitle(hrids) {
 }
 
 /**
+ * The "~" in front of a figure that rests on a running cost priced from the game's market value, as HTML.
+ * An unpriced mark outranks it: callers show this only where no "≥" floor mark already stands.
+ * @param {string[]} hrids - The estimated items
+ * @returns {string} '' when none
+ */
+export function estimatedFigureMark(hrids) {
+    if (!hrids?.length) return '';
+    return `<span data-cost-estimated style="color:#e8a87c;" title="${escapeAttribute(estimatedCostTitle(hrids))}">~</span>`;
+}
+
+/**
  * An upkeep figure marked for what it leaves out: "≥" when an unpriced running cost was counted as free, "~" when
  * an unpriced drink's saving is missing too. Never shown as complete when it is not.
  * @param {number} value - Gold per hour (from `budgetUpkeepSum` or one pick's `budgetUpkeepOf`)
@@ -1735,12 +1746,22 @@ export function cardWithinNoise(row, metric, unpricedOf = row) {
 }
 
 /**
- * The card figure saying a profit gain is only a ceiling because a running cost has no price.
+ * The card figure saying a profit gain is only a ceiling because a running cost has no price, or (when every cost
+ * is priced) that it rests on a running cost estimated from the game's market value.
  * @param {Object} row - A result row
- * @returns {Object|null} A card figure, or null when nothing is unpriced
+ * @returns {Object|null} A card figure, or null when nothing is unpriced or estimated
  */
 function ceilingFigure(row) {
-    if (!row?.costUnpriced?.length) return null;
+    // An unpriced running cost outranks an estimated one: the ceiling is shown, never both
+    if (!row?.costUnpriced?.length) {
+        if (!row?.costEstimated?.length) return null;
+        return figure(
+            'Profit gain uses estimated prices',
+            escapeAttribute(costItemNames(row.costEstimated)),
+            'muted',
+            estimatedCostTitle(row.costEstimated)
+        );
+    }
     return figure(
         row.costUnpricedBaseline?.length ? 'Profit gain is unknown' : 'Profit gain is a ceiling',
         `no price for ${escapeAttribute(row.costUnpriced.join(', '))}`,
@@ -2084,6 +2105,16 @@ export function unpricedFloorMark(itemHrids) {
     const names = itemHrids.map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid).split('/').pop());
     const title = `A floor: no real price for ${names.join(', ')}. An item with none counts as 0; a chest counts only its priced contents.`;
     return `<span data-unpriced-floor title="${escapeAttribute(title)}" style="color:#ff9800;">≥&nbsp;</span>`;
+}
+
+/**
+ * The mark in front of a run's profit figure: "≥" when a drop nothing prices counted as 0, else "~" when a running
+ * cost rests on the game's market value. The unpriced mark outranks the estimate.
+ * @param {{unpricedDrops?: string[], estimatedConsumables?: string[]}} metrics - A run's stored metrics
+ * @returns {string} HTML, '' for none (a record saved before `estimatedConsumables` has none)
+ */
+export function profitFigureMark(metrics) {
+    return unpricedFloorMark(metrics?.unpricedDrops) || estimatedFigureMark(metrics?.estimatedConsumables);
 }
 
 /**
@@ -2787,6 +2818,11 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
                 // queued-actions panel's "Estimated Value" mode has no other figure to answer
                 // with, and a net one under that label would be a different question's answer.
                 revenuePerHour: Number.isFinite(result.revenue?.revenuePerHour) ? result.revenue.revenuePerHour : null,
+                // Consumables priced from the game's market value, so a reader can mark the profit "~". Written only
+                // when there are some: an older build ignores it, and a row saved before it reads as none
+                ...(result.revenue?.estimatedConsumables?.length
+                    ? { costEstimated: [...result.revenue.estimatedConsumables] }
+                    : {}),
                 xpPerHour: totalXp / simHours,
                 // The one figure that turns a zone into a *duration*: the results
                 // table computes it, shows it and throws it away, so anything
@@ -6561,6 +6597,9 @@ class CombatSimUI {
                     expenses: r.revenue?.costPerHour || 0,
                     profit: r.revenue?.netPerHour || 0,
                     profitDay: (r.revenue?.netPerHour || 0) * 24,
+                    // Consumables priced from the game's market value: marked "~" on the cost and profit cells.
+                    // Not in the saved snapshot, so a restored table shows no mark
+                    _costEstimated: r.revenue?.estimatedConsumables || [],
                     _sells: (r.revenue?.dropEntries || [])
                         .filter((entry) => entry?.itemHrid && Number(entry.countPerHour) > 0)
                         .map((entry) => ({
@@ -6924,6 +6963,12 @@ class CombatSimUI {
                             display = col.key === 'score' ? String(val ?? 0) : formatKMB(Math.round(val));
                             if (col.key !== 'score') exactTitle = exactTitleAttr(val);
                             style += ' text-align:right; font-variant-numeric:tabular-nums;';
+
+                            // A figure resting on a running cost priced from the game's market value is marked, never
+                            // left out or re-ranked
+                            if (col.key === 'expenses' || col.key === 'profitDay' || col.key === 'profit') {
+                                display = estimatedFigureMark(row._costEstimated) + display;
+                            }
 
                             // A volume-bounded figure is never shown silently
                             if ((col.key === 'profitDay' || col.key === 'profit') && row.liquidityLimit) {
@@ -10085,6 +10130,8 @@ class CombatSimUI {
         let dropGoldTotal = 0;
         let consumableGoldPerHr = 0;
         let consumableGoldTotal = 0;
+        // Consumables priced from the game's market value: the cost totals and the net profit rest on them
+        const consumableEstimated = [];
         let keyCostPerHr = 0;
         let keyCostTotal = 0;
         let dungeonKeyCosts = [];
@@ -10233,9 +10280,8 @@ class CombatSimUI {
                 // Priced from the game's market value, the book being empty: counted, marked as an estimate
                 const estimated =
                     cons.unitCost > 0 && isPriceEstimated(cons.itemHrid, { context: 'profit', side: 'buy' });
-                const estMark = estimated
-                    ? `<span data-cost-estimated style="color:#e8a87c;" title="${escapeAttribute(estimatedCostTitle([cons.itemHrid]))}">~</span>`
-                    : '';
+                if (estimated) consumableEstimated.push(cons.itemHrid);
+                const estMark = estimatedFigureMark(estimated ? [cons.itemHrid] : []);
 
                 html += `<div class="mwi-csim-loot-row" style="${costRowStyle}">`;
                 html += `<span style="${labelStyle} flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(cons.itemHrid, name)}</span>`;
@@ -10248,6 +10294,7 @@ class CombatSimUI {
                 html += '</div>';
             }
             // Totals row
+            const totalEstMark = estimatedFigureMark(consumableEstimated);
             const prevConsumableCostPerHr = compMetrics?.consumableCostPerHr ?? null;
             const expDelta =
                 prevConsumableCostPerHr !== null && prevConsumableCostPerHr !== undefined
@@ -10261,10 +10308,10 @@ class CombatSimUI {
             html += `<span style="color:#aaa; font-weight:700; flex:1;">Total Expenses</span>`;
             html += `<span style="${colNum}"></span>`;
             html += `<span style="${colNum}"></span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldPerHr)}>${formatKMB(Math.round(consumableGoldPerHr))}<br>${expDelta}</span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldPerHr * 24)}>${formatKMB(Math.round(consumableGoldPerHr * 24))}<br>${expDayDelta}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldPerHr)}>${totalEstMark}${formatKMB(Math.round(consumableGoldPerHr))}<br>${expDelta}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldPerHr * 24)}>${totalEstMark}${formatKMB(Math.round(consumableGoldPerHr * 24))}<br>${expDayDelta}</span>`;
             html += `<span style="${colNum}"></span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldTotal)}>${formatKMB(Math.round(consumableGoldTotal))}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldTotal)}>${totalEstMark}${formatKMB(Math.round(consumableGoldTotal))}</span>`;
             html += '</div>';
             html += '</div>';
         }
@@ -10344,7 +10391,8 @@ class CombatSimUI {
 
         const netProfitPerDay = netProfitPerHr * 24;
         const profitDaySign = netProfitPerDay >= 0 ? '' : '-';
-        const profitFloor = unpricedFloorMark(dropUnpriced);
+        // An unpriced drop (a floor, "≥") outranks an estimated running cost ("~"): one mark, never both
+        const profitFloor = unpricedFloorMark(dropUnpriced) || estimatedFigureMark(consumableEstimated);
 
         html += `<div style="${sectionStyle}">`;
         html += collapseHeaderHtml({ key: 'results-profit', title: 'Net Profit', style: headingStyle });
@@ -10515,6 +10563,8 @@ class CombatSimUI {
             expensesPerHr: totalExpensesPerHr,
             netProfitPerHr,
             prevProfitPerHr: prevProfit,
+            profitMark: profitFloor,
+            costMark: estimatedFigureMark(consumableEstimated),
             numberOfPlayers,
         });
         // Function replacement: a literal one would read `$&` and friends in the
@@ -10617,6 +10667,7 @@ class CombatSimUI {
                 { key: 'keyCostPerHr', label: 'Key cost/hr' },
                 { key: 'profitPerHr', label: 'Profit/hr' },
                 { key: 'unpricedDrops', label: 'Unpriced drops (revenue and profit are a floor)' },
+                { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
                 { key: 'player', label: 'Profit and XP are for' },
                 { key: 'successRate', label: 'Dungeon success rate' },
                 { key: 'ranAt', label: 'Run at' },
@@ -10639,6 +10690,7 @@ class CombatSimUI {
                     keyCostPerHr: m.keyCostPerHr ?? null,
                     profitPerHr: m.profitPerHr ?? null,
                     unpricedDrops: (m.unpricedDrops || []).join('; '),
+                    costEstimated: (m.estimatedConsumables || []).join('; '),
                     player: this._metricsOwnerLabel(entry),
                     successRate: m.successRate ?? null,
                     ranAt: entry.timestamp ? new Date(entry.timestamp).toISOString() : '',
@@ -10739,6 +10791,8 @@ class CombatSimUI {
             expensesPerHr,
             netProfitPerHr,
             prevProfitPerHr,
+            profitMark = '',
+            costMark = '',
             numberOfPlayers = 1,
         } = data;
 
@@ -10774,7 +10828,7 @@ class CombatSimUI {
         tiles.push(
             tile(
                 'Profit/day',
-                `<span${exactTitleAttr(profitPerDay)}>${profitSign}${formatKMB(Math.abs(Math.round(profitPerDay)))}</span>${profitDelta}`,
+                `<span${exactTitleAttr(profitPerDay)}>${profitMark}${profitSign}${formatKMB(Math.abs(Math.round(profitPerDay)))}</span>${profitDelta}`,
                 profitColor
             )
         );
@@ -10860,7 +10914,7 @@ class CombatSimUI {
         const subLine =
             `<div style="margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};">` +
             `Revenue ${formatKMB(Math.round(revenuePerHr * 24))}/day &nbsp;·&nbsp; ` +
-            `Costs ${formatKMB(Math.round(expensesPerHr * 24))}/day` +
+            `Costs ${costMark}${formatKMB(Math.round(expensesPerHr * 24))}/day` +
             (xpPerHrBySkill.length > 0
                 ? ` &nbsp;·&nbsp; ` +
                   xpPerHrBySkill
@@ -11174,7 +11228,7 @@ class CombatSimUI {
                     ? metricsFor(compResult, compHours, compEntry.gameData, hrid)
                     : null
             );
-            const money = (label, field, { higherIsBetter, color, signed, floor }) => ({
+            const money = (label, field, { higherIsBetter, color, signed, floor, estimates }) => ({
                 label,
                 cells: now.map((metrics, i) => {
                     if (!metrics) return NONE;
@@ -11182,18 +11236,23 @@ class CombatSimUI {
                     const sign = signed && value < 0 ? '-' : '';
                     const delta = before[i] ? this._formatDelta(value, before[i][field], higherIsBetter, true) : '';
                     const tint = typeof color === 'function' ? color(value) : color;
-                    const mark = floor ? unpricedFloorMark(metrics.unpricedDrops) : '';
+                    // "≥" for a revenue or profit that counted an unpriced drop as 0 outranks "~" on a cost or profit
+                    // resting on a consumable priced from the game's market value
+                    const mark =
+                        (floor ? unpricedFloorMark(metrics.unpricedDrops) : '') ||
+                        (estimates ? estimatedFigureMark(metrics.estimatedConsumables) : '');
                     return `<span style="color:${tint}; font-weight:600;"${exactTitleAttr(value)}>${mark}${sign}${formatKMB(Math.abs(Math.round(value)))}${delta}</span>`;
                 }),
             });
             section('Gold/hr').push(
                 money('Revenue', 'revenuePerHr', { higherIsBetter: true, color: '#e8a87c', floor: true }),
-                money('Expenses', 'expensesPerHr', { higherIsBetter: false, color: '#ff6b6b' }),
+                money('Expenses', 'expensesPerHr', { higherIsBetter: false, color: '#ff6b6b', estimates: true }),
                 money('Profit', 'profitPerHr', {
                     higherIsBetter: true,
                     color: (value) => (value >= 0 ? '#7ec87e' : '#ff6b6b'),
                     signed: true,
                     floor: true,
+                    estimates: true,
                 })
             );
         }
@@ -11530,10 +11589,15 @@ class CombatSimUI {
 
         // Expenses from consumables
         let consumableCostPerHr = 0;
+        // Consumables priced from the game's market value (an empty book): counted, but an estimate
+        const estimatedConsumables = [];
         const selfConsumables = simResult.consumablesUsed?.[activeTab] || {};
         for (const [itemHrid, count] of Object.entries(selfConsumables)) {
             const unitCost = this._getBuyPrice(itemHrid);
             consumableCostPerHr += (count / hours) * unitCost;
+            if (count > 0 && unitCost > 0 && isPriceEstimated(itemHrid, { context: 'profit', side: 'buy' })) {
+                estimatedConsumables.push(itemHrid);
+            }
         }
 
         // Dungeon key costs
@@ -11558,6 +11622,7 @@ class CombatSimUI {
             consumableCostPerHr,
             keyCostPerHr: keyCostPerHrMetric,
             unpricedDrops,
+            estimatedConsumables,
             profitPerHr: revenuePerHr - expensesPerHr,
             successRate: simResult.isDungeon
                 ? simResult.dungeonsCompleted / Math.max(1, simResult.dungeonsCompleted + simResult.dungeonsFailed)
@@ -11866,7 +11931,7 @@ class CombatSimUI {
             ';"' +
             (baseM ? exactTitleAttr(baseM.profitPerHr) : '') +
             '>' +
-            (baseM ? unpricedFloorMark(baseM.unpricedDrops) + formatKMB(Math.round(baseM.profitPerHr)) : '—') +
+            (baseM ? profitFigureMark(baseM) + formatKMB(Math.round(baseM.profitPerHr)) : '—') +
             '</td>';
         html +=
             '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
@@ -11927,7 +11992,7 @@ class CombatSimUI {
                 ';"' +
                 (m ? exactTitleAttr(m.profitPerHr) : '') +
                 '>' +
-                (m ? unpricedFloorMark(m.unpricedDrops) + formatKMB(Math.round(m.profitPerHr)) : '—') +
+                (m ? profitFigureMark(m) + formatKMB(Math.round(m.profitPerHr)) : '—') +
                 profitDelta +
                 '</td>';
             html +=
@@ -21703,6 +21768,7 @@ class CombatSimUI {
                     { key: 'costPartial', label: 'Price left out or guessed' },
                     { key: 'costUnpriced', label: 'Unpriced running cost' },
                     { key: 'costUnpricedBaseline', label: 'Unpriced replaced drink' },
+                    { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
                 ],
@@ -21752,6 +21818,7 @@ class CombatSimUI {
                         costPartial: partialCostOf(r) ? `${partialCostOf(r).kind}: ${partialCostOf(r).reason}` : '',
                         costUnpriced: (r.costUnpriced || []).join('; '),
                         costUnpricedBaseline: (r.costUnpricedBaseline || []).join('; '),
+                        costEstimated: (r.costEstimated || []).join('; '),
                         tradeNote: isCheaperSwap(r) ? cheaperSwapText(r) : '',
                         // Every row is exported; this says which the screen folded behind "+N more"
                         folded: this._foldedRows?.has(r) || this._orderFolded?.has(r) ? 'yes' : '',
@@ -22010,7 +22077,7 @@ class CombatSimUI {
             // The figures are the combined run's when there is one, so the ceiling is the combined run's too:
             // it can leave an item unpriced that the level alone does not. A record from before that was kept
             // has no list on `alongside`, and the level's own list stands as it always did
-            const unpricedOf = e !== r && e.costUnpriced?.length ? e : r;
+            const unpricedOf = e !== r && (e.costUnpriced?.length || e.costEstimated?.length) ? e : r;
             const titles = levelRowTitles(r, baseline);
             const gain = (label, delta, pct) =>
                 figure(label, levelDeltaCell(delta, pct), signTone(delta), titles.alongTitle);

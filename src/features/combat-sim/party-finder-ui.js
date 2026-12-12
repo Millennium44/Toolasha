@@ -38,7 +38,7 @@ import {
     parseShykaiImport,
 } from './combat-sim-adapter.js';
 import { runAllZonesSimulation, cancelAllZonesSimulation } from './all-zones-runner.js';
-import { saleTaxRateOf } from './upgrade-advisor.js';
+import { saleTaxRateOf, newlyEstimatedCosts } from './upgrade-advisor.js';
 import { seedRunPriceCache } from './sim-price-seed.js';
 import {
     PARTY_ROSTER_KEY,
@@ -188,6 +188,36 @@ export function unpricedMark(metrics) {
     }
     const names = [...revenueSide, ...costSide].join(', ');
     return `<span title="No price for ${esc(names)}; counted as 0, so this is ${note}" style="color:#ff9800;">${mark}</span>`;
+}
+
+/**
+ * The "~" beside a profit or Score figure that rests on a running cost priced from the game's market value (an empty
+ * order book). A figure with an unpriced mark ({@link unpricedMark}) shows that one instead: it outranks this.
+ * @param {Object} metrics - A row's shown metrics (`estimatedCost`)
+ * @returns {string} HTML, empty when none
+ */
+export function estimatedMark(metrics) {
+    const names = metrics?.estimatedCost || [];
+    if (!names.length) return '';
+    const label = names.map((hrid) => dataManager.getItemDetails?.(hrid)?.name || String(hrid).split('/').pop());
+    return `<span data-pf-estimated title="Estimated: ${esc(label.join(', '))} priced from the game's market value (no order book), not a market quote." style="color:#e8a87c;">~</span>`;
+}
+
+/**
+ * The "~" beside a "vs solo" profit difference when an estimated running cost is used at a different rate by the
+ * party and by solo. One drunk at the same rate on both sides cancels out of the difference and is not marked.
+ * @param {Object} row - A results row
+ * @param {Object|null} baseline - The solo row of the same zone/tier
+ * @returns {string} HTML, empty when nothing estimated moves the difference
+ */
+export function estimatedDeltaMark(row, baseline) {
+    const mine = row?.full && !row.full.failed && baseline?.full && !baseline.full.failed ? row.full : row?.quick;
+    const theirs = mine === row?.full ? baseline?.full : baseline?.quick;
+    if (!mine || !theirs) return '';
+    const moved = newlyEstimatedCosts(theirs, mine);
+    if (!moved.length) return '';
+    const names = moved.map((hrid) => dataManager.getItemDetails?.(hrid)?.name || String(hrid).split('/').pop());
+    return `<span data-pf-delta-estimated title="Estimated: ${esc(names.join(', '))} priced from the game's market value (no order book), and the party and solo use different amounts." style="color:#e8a87c;">~</span>`;
 }
 
 /**
@@ -3257,7 +3287,7 @@ export class PartyFinderTab {
             if (!shown) {
                 html += `${td('sim failed', `color:${RED};`)}${td('')}${td('')}${td('')}${td('')}${td('')}`;
             } else {
-                const unpriced = unpricedMark(shown);
+                const unpriced = unpricedMark(shown) || estimatedMark(shown);
                 const capped =
                     shown.uncappedProfit != null
                         ? ` <span title="Limited by market volume (uncapped ${esc(formatKMB(shown.uncappedProfit))})" style="color:#ff9800;">*</span>`
@@ -3285,7 +3315,7 @@ export class PartyFinderTab {
                               esc(formatKMB(delta.profitDelta)) +
                                   (delta.unpriced?.length
                                       ? `<span data-pf-delta-unpriced title="No price for ${esc(delta.unpriced.join(', '))} (this party or solo); counted as 0 on that side" style="color:#ff9800;">~</span>`
-                                      : '')
+                                      : estimatedDeltaMark(row, baseline))
                           ));
             }
             html += td(

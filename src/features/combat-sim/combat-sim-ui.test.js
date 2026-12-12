@@ -1986,6 +1986,12 @@ describe('the panel', () => {
         mocks.upgradeResult = { baseline: BASELINE, results: [estimated], food: null };
         selectZone();
         ui._upgradeHiddenColumns = new Set();
+        const exported = [];
+        const original = ui._addCsvExport.bind(ui);
+        vi.spyOn(ui, '_addCsvExport').mockImplementation((container, stem, build) => {
+            exported.push(build);
+            return original(container, stem, build);
+        });
 
         await ui._onUpgradeAnalyze();
 
@@ -1998,6 +2004,11 @@ describe('the panel', () => {
         // Still a figure: not a ceiling, and nothing is excluded
         expect(results.querySelector('[data-cost-unpriced]')).toBeNull();
         expect(results.textContent).toContain('Cheap ring');
+        // The export carries the same flag beside costUnpriced, and a row without it exports an empty cell
+        const sheet = exported[exported.length - 1]();
+        expect(sheet.columns.map((c) => c.key)).toContain('costEstimated');
+        expect(sheet.rows[0].costEstimated).toBe('/items/wisdom_coffee');
+        expect(sheet.rows[0].costUnpriced).toBe('');
     });
 
     test('a shrine row priced without its tokens marks every figure built on that price, and a guess reads as one', async () => {
@@ -5123,6 +5134,17 @@ describe('all-zones snapshot', () => {
         expect(loaded.zones[1].difficultyTier).toBe(2);
     });
 
+    test('a zone priced from the market value carries the estimated items, and others carry no field (#1293)', async () => {
+        const estimated = zoneResult('Fly');
+        estimated.revenue = { netPerHour: 100, estimatedConsumables: ['/items/donut'] };
+        const snapshot = buildAllZonesSnapshot([estimated, zoneResult('Jungle')], { hours: 4, savedAt: 1700000000000 });
+        expect(snapshot.zones[0].costEstimated).toEqual(['/items/donut']);
+        // Additive: a zone with none writes nothing, which is also how a snapshot from an older build reads
+        expect('costEstimated' in snapshot.zones[1]).toBe(false);
+        expect(await saveAllZonesSnapshot(snapshot)).toBe(true);
+        expect((await loadAllZonesSnapshot()).zones[0].costEstimated).toEqual(['/items/donut']);
+    });
+
     test('a zone with no result is left out rather than stored as a zero', () => {
         const snapshot = buildAllZonesSnapshot([zoneResult('Fly'), null, { zone: { name: 'X' } }]);
         expect(snapshot.zones).toHaveLength(1);
@@ -5457,6 +5479,30 @@ describe('the all-zones table', () => {
             expect(headers).toContain('score');
             expect(headers).not.toContain('magic');
             expect(headers).not.toContain('stamina');
+        });
+
+        test('Cost/hr and the profit cells of a zone with an estimated running cost carry the mark, no ranking moves (#1293)', async () => {
+            mocks.estimated = new Set(['/items/donut']);
+            const estimatedZone = result('Fly', { xp: { defense: 900 }, profit: 100 });
+            estimatedZone.revenue.estimatedConsumables = ['/items/donut'];
+            await ui._displayAllZonesResults([estimatedZone, result('Jungle', { xp: { defense: 1500 } })], 1, {});
+            const cells = (name, col) => {
+                const tr = [...ui.panel.querySelectorAll('#mwi-csim-results tbody tr')].find((r) =>
+                    r.cells[0].textContent.includes(name)
+                );
+                const index = [...ui.panel.querySelectorAll('#mwi-csim-results th')].findIndex(
+                    (th) => th.dataset.col === col
+                );
+                return tr.cells[index];
+            };
+            for (const col of ['expenses', 'profit', 'profitDay']) {
+                expect(cells('Fly', col).querySelector('[data-cost-estimated]')).not.toBeNull();
+                expect(cells('Jungle', col).querySelector('[data-cost-estimated]')).toBeNull();
+            }
+            expect(cells('Fly', 'revenue').querySelector('[data-cost-estimated]')).toBeNull();
+            // The figure itself is unchanged: 100 gold an hour
+            expect(cells('Fly', 'profit').textContent).toContain('100');
+            mocks.estimated = null;
         });
 
         test('a party slot left selected does not follow the panel into its next opening', async () => {
@@ -9765,6 +9811,84 @@ describe('the All pill: every player side by side', () => {
             mocks.drops = new Map([['/items/coin', 1000]]);
             const results = show(partyFight());
             expect(results.querySelector('[data-unpriced-floor]')).toBeNull();
+        });
+    });
+
+    describe('running costs priced from the game market value (#1293)', () => {
+        beforeEach(() => {
+            mocks.drops = new Map([['/items/coin', 1000]]);
+            mocks.prices = { '/items/donut': { bid: 4, ask: 5 } };
+            mocks.estimated = new Set(['/items/donut']);
+        });
+        afterEach(() => {
+            mocks.estimated = null;
+        });
+        const cellOf = (results, label) =>
+            [...results.querySelectorAll('div')].find((d) => d.children[0]?.textContent === label)?.children[3];
+        const marked = (node) => node?.querySelector('[data-cost-estimated]') != null;
+
+        test('the single view marks the expense total, the net profit and the summary tiles, and no figure moves', () => {
+            const plain = (() => {
+                mocks.estimated = null;
+                return show(partyFight(), { all: false, tab: 'player1' }).textContent.replace(/~/g, '');
+            })();
+            mocks.estimated = new Set(['/items/donut']);
+            const results = show(partyFight(), { all: false, tab: 'player1' });
+            expect(marked(cellOf(results, 'Total Expenses'))).toBe(true);
+            expect(marked(cellOf(results, 'Profit'))).toBe(true);
+            const summary = [...results.querySelectorAll('div')].find((d) => d.textContent.startsWith('Profit/day'));
+            expect(marked(summary)).toBe(true);
+            expect(results.textContent.replace(/~/g, '')).toBe(plain);
+            // The revenue is not an estimate
+            expect(marked(cellOf(results, 'Total Revenue'))).toBe(false);
+            expect(results.querySelector('[data-cost-estimated]').title).toContain('donut');
+        });
+
+        test('the All table marks Expenses and Profit for the player who used it, not the one who did not', () => {
+            const all = show(partyFight());
+            expect(marked(row(all, 'Expenses')[1])).toBe(true);
+            expect(marked(row(all, 'Profit')[1])).toBe(true);
+            expect(marked(row(all, 'Expenses')[3])).toBe(true);
+            expect(marked(row(all, 'Profit')[2])).toBe(false);
+            expect(marked(row(all, 'Revenue')[1])).toBe(false);
+        });
+
+        test('an unpriced drop outranks the estimate: one mark, the floor', () => {
+            mocks.drops = new Map([
+                ['/items/mystery', 10],
+                ['/items/coin', 1000],
+            ]);
+            const all = show(partyFight());
+            expect(row(all, 'Profit')[1].querySelector('[data-unpriced-floor]')).not.toBeNull();
+            expect(marked(row(all, 'Profit')[1])).toBe(false);
+            // The expense side has no drop in it: still an estimate
+            expect(marked(row(all, 'Expenses')[1])).toBe(true);
+        });
+
+        test('the comparison table, its CSV and a stored run with no field read as the field says', () => {
+            const fight = partyFight();
+            pushHistory('a', fight, 1, { playerInfo: ROSTER });
+            pushHistory('b', fight, 1, { playerInfo: ROSTER });
+            const saved = [];
+            ui._wireCsvButton = ((original) => (button, stem, build) => {
+                saved.push({ stem, build });
+                return original.call(ui, button, stem, build);
+            })(ui._wireCsvButton);
+            try {
+                show(fight);
+                const panel = ui.panel.querySelector('.mwi-utable-wrap');
+                expect(panel.querySelector('[data-cost-estimated]')).not.toBeNull();
+                const csv = saved.find((entry) => entry.stem === 'combatsim-comparison').build();
+                expect(csv.rows[0].costEstimated).toBe('/items/donut');
+                expect(csv.columns.some((c) => c.key === 'costEstimated')).toBe(true);
+                // A run saved before the field existed has none: no mark, an empty cell
+                ui._simHistory[0].metrics = { ...ui._simHistory[0].metrics, estimatedConsumables: undefined };
+                expect(saved.find((entry) => entry.stem === 'combatsim-comparison').build().rows[0].costEstimated).toBe(
+                    ''
+                );
+            } finally {
+                delete ui._wireCsvButton;
+            }
         });
     });
 
@@ -20795,6 +20919,24 @@ describe('upgrade results as cards', () => {
             expect(text).toContain('Counted as free in the profit');
             expect(text).toContain('Cost assumes 40 Berserks');
             expect(text).toContain('What the upgrade nets out at');
+        });
+
+        test('a card whose profit gain rests on an estimated running cost says so, and an unpriced one shows only the ceiling (#1293)', () => {
+            const list = [row('Estimated', { cost: 100, profitGain: 50 }), row('Both', { cost: 100, profitGain: 40 })];
+            list[0].costEstimated = ['/items/donut'];
+            list[1].costEstimated = ['/items/donut'];
+            list[1].costUnpriced = ['Wisdom Coffee'];
+            ui._upgradeHiddenColumns = new Set();
+            ui._upgradeSort = { key: 'deltaProfit', asc: true };
+            draw({}, list);
+            showCards();
+            const text = (name) => cardNamed(name).textContent;
+            expect(text('Estimated')).toContain('Profit gain uses estimated prices');
+            expect(text('Estimated')).not.toContain('ceiling');
+            // The headline still shows the figure, marked
+            expect(cardNamed('Estimated').querySelector('[data-cost-estimated]')).not.toBeNull();
+            expect(text('Both')).toContain('Profit gain is a ceiling');
+            expect(text('Both')).not.toContain('estimated prices');
         });
 
         test('a gain inside the noise says so on the card and explains it in the Details', () => {

@@ -5,7 +5,14 @@
 
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 
-const pricing = vi.hoisted(() => ({ throwFor: null, unpriced: [], consumables: [], keys: [], capped: null }));
+const pricing = vi.hoisted(() => ({
+    throwFor: null,
+    unpriced: [],
+    consumables: [],
+    keys: [],
+    capped: null,
+    estimated: {},
+}));
 
 vi.mock('./combat-sim-adapter.js', () => ({
     // Profit read from a test-only `__profit` map, keyed by the player asked for
@@ -17,6 +24,8 @@ vi.mock('./combat-sim-adapter.js', () => ({
             unpricedDrops: pricing.unpriced,
             unpricedConsumables: pricing.consumables,
             unpricedKeys: pricing.keys,
+            estimatedConsumables: Object.keys(pricing.estimated),
+            estimatedRates: pricing.estimated,
         };
     },
     // Highest combat level takes no penalty; everyone below takes 0.1 per member above them, enough to tell
@@ -274,6 +283,25 @@ describe('readResult', () => {
         pricing.consumables = [];
         pricing.keys = [];
         expect(readResult(sim(100, 100), {}, 2).unpricedCost).toEqual([]);
+    });
+
+    test('a consumable priced from the market value is named with its rate, and a repriced row keeps it (#1293)', () => {
+        pricing.estimated = { '/items/donut': 12 };
+        try {
+            const m = readResult(sim(100, 100), {}, 2);
+            expect(m.estimatedCost).toEqual(['/items/donut']);
+            expect(m.estimatedCostRates).toEqual({ '/items/donut': 12 });
+            expect(repriceMetrics(m, {}).estimatedCost).toEqual(['/items/donut']);
+            expect(csvRow({ id: 'r', zone: {}, comp: { members: [] }, full: m }, null).costEstimated).toBe(
+                '/items/donut'
+            );
+            // Unpriced is its own list: an estimate never lands in it
+            expect(m.unpriced).toEqual([]);
+        } finally {
+            pricing.estimated = {};
+        }
+        expect(readResult(sim(100, 100), {}, 2).estimatedCost).toEqual([]);
+        expect(readResult(null, {}, 2)).toEqual({ failed: true });
     });
 
     test('unpriced loot is named on the row', () => {

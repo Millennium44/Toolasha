@@ -145,6 +145,8 @@ vi.mock('./combat-sim-adapter.js', () => ({
             unpricedDrops: sim.__unpriced || [],
             unpricedConsumables: [],
             unpricedKeys: [],
+            estimatedConsumables: Object.keys(sim.__estimated || {}),
+            estimatedRates: sim.__estimated || {},
         };
     },
     recomputeLevelGapDebuffs: () => {},
@@ -181,7 +183,8 @@ vi.mock('./all-zones-runner.js', () => ({
 }));
 
 const { default: webSocketHook } = await import('../../core/websocket.js');
-const { PartyFinderTab, displayNames, unpricedMark } = await import('./party-finder-ui.js');
+const { PartyFinderTab, displayNames, unpricedMark, estimatedMark, estimatedDeltaMark } =
+    await import('./party-finder-ui.js');
 const { announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 const { PARTY_TEMPLATES, templateTeammateName } = await import('./party-templates.js');
 
@@ -225,13 +228,15 @@ function seedRoster(entries) {
 }
 
 /** A sim result in which you (player1) earn `xp` EXP and `profit` gold over `hours` */
-function sim(xp, profit, { hours = 2, deaths = 0, unpriced } = {}) {
+function sim(xp, profit, { hours = 2, deaths = 0, unpriced, estimated } = {}) {
     return {
         simulatedTime: hours * HOUR,
         experienceGained: { player1: { magic: xp * hours } },
         deaths: { player1: deaths * hours },
         __profit: { player1: profit * hours },
         __unpriced: unpriced,
+        // item hrid -> used per hour, for a consumable priced from the game's market value
+        __estimated: estimated,
     };
 }
 
@@ -1994,6 +1999,43 @@ describe('the mark on a profit built from unpriced items (#651 T02)', () => {
         expect(both).toContain('Gem, Coffee');
         // A row read before the cost list existed keeps the floor it always showed
         expect(unpricedMark({ unpriced: ['Gem'] })).toContain('\u2265');
+    });
+});
+
+describe('the mark on a profit built from market-value running costs (#1293)', () => {
+    test('a row with an estimated consumable gets "~"; the unpriced mark outranks it', () => {
+        expect(estimatedMark({ estimatedCost: [] })).toBe('');
+        expect(estimatedMark(undefined)).toBe('');
+        expect(estimatedMark({ estimatedCost: ['/items/donut'] })).toContain('donut');
+        expect(estimatedMark({ estimatedCost: ['/items/donut'] })).toContain('~');
+    });
+
+    test('vs solo marks an estimated item used at a different rate, never one used at the same rate', () => {
+        const metrics = (rate) => ({ estimatedCost: ['/items/donut'], estimatedCostRates: { '/items/donut': rate } });
+        const row = (m) => ({ quick: { failed: false, ...m } });
+        expect(estimatedDeltaMark(row(metrics(100)), row(metrics(100)))).toBe('');
+        expect(estimatedDeltaMark(row(metrics(150)), row(metrics(100)))).toContain('data-pf-delta-estimated');
+        expect(estimatedDeltaMark(row({}), row(metrics(100)))).toContain('donut');
+        expect(estimatedDeltaMark(row({}), row({}))).toBe('');
+    });
+
+    test('a full run marks the profit and Score cells of the party that eats an estimate, and ranks nothing differently', async () => {
+        seedRoster([['a', 'Ann', build(80)]]);
+        await mountTab();
+        el('top-k').value = '0';
+        tab.start();
+        await flush();
+        await finishPass(
+            (_zone, index) => [sim(1000, 100), sim(1200, 150, { estimated: { '/items/donut': 40 } })][index]
+        );
+        const rows = resultRows();
+        const ann = rows.find((r) => r.textContent.includes('You + Ann'));
+        const solo = rows.find((r) => r.textContent.includes('You alone'));
+        expect(ann.querySelectorAll('td')[3].querySelector('[data-pf-estimated]')).not.toBeNull();
+        expect(ann.querySelectorAll('td')[4].querySelector('[data-pf-estimated]')).not.toBeNull();
+        expect(solo.querySelector('[data-pf-estimated]')).toBeNull();
+        // Eaten by one side only: the difference rests on it
+        expect(ann.querySelector('[data-pf-delta-estimated]')).not.toBeNull();
     });
 });
 
