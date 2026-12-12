@@ -1102,3 +1102,54 @@ describe('InventorySort collapse all button', () => {
         expect(headings().map((heading) => heading.textContent)).toEqual(['Food', '+ Drinks (3)']);
     });
 });
+
+describe('InventorySort.disable — leaves the inventory as the game draws it', () => {
+    afterEach(() => {
+        inventorySort.disable();
+        inventorySort.currentInventoryElem = null;
+        document.body.innerHTML = '';
+    });
+
+    test('tiles and labels lose the price order this module gave them', async () => {
+        const inv = buildOldInventory([
+            [
+                'Food',
+                [
+                    ['f1', 1],
+                    ['f2', 9],
+                ],
+            ],
+        ]);
+        inventorySort.currentInventoryElem = inv;
+        inventorySort.currentMode = 'ask';
+        await inventorySort.applyCurrentSort();
+        expect(inv.querySelector('[class*="Item_itemContainer"]').style.order).toBe('1');
+        expect(inv.querySelector('[class*="Inventory_label"]').style.order).not.toBe('');
+
+        inventorySort.disable();
+
+        for (const node of inv.querySelectorAll('[class*="Item_itemContainer"], [class*="Inventory_label"]')) {
+            expect(node.style.order).toBe('');
+        }
+    });
+
+    test('a layout custom tabs manages keeps its own order', async () => {
+        const inv = buildOldInventory([['Food', [['f1', 1]]]]);
+        inv.classList.add('toolasha-ct-active');
+        const tileEl = inv.querySelector('[class*="Item_itemContainer"]');
+        tileEl.style.order = '7';
+        inventorySort.currentInventoryElem = inv;
+
+        inventorySort.disable();
+
+        expect(tileEl.style.order).toBe('7');
+    });
+
+    test('the sort side does not carry over to the next character', () => {
+        inventorySort.currentMode = 'bid';
+
+        inventorySort.disable();
+
+        expect(inventorySort.currentMode).toBe('none');
+    });
+});

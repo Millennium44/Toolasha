@@ -918,10 +918,23 @@ class InventorySort {
             const badges = document.querySelectorAll('.mwi-stack-price');
             badges.forEach((badge) => badge.remove());
 
+            // Put the tiles back in the game's own order: the inline `order` this module wrote would
+            // otherwise keep them price-sorted (and frozen) after the feature is off. A layout managed
+            // by custom tabs owns its own order and is left alone.
+            for (const copy of this._inventoryCopies()) {
+                if (copy.classList.contains('toolasha-ct-active')) continue;
+                copy.querySelectorAll('[class*="Item_itemContainer"], [class*="Inventory_label"]').forEach((node) =>
+                    node.style.removeProperty('order')
+                );
+            }
+
             this.unregisterHandlers.forEach((unregister) => unregister());
             this.unregisterHandlers = [];
 
-            // Clear caches and state
+            // Clear caches and state. The mode is this character's saved choice, read back by the next
+            // initialize(); left behind, another character without one would inherit it, and the badges
+            // and category totals that read it would price on the wrong side.
+            this.currentMode = 'none';
             this.warnedItems.clear();
             this.currentInventoryElem = null;
             this.isInitialized = false;
