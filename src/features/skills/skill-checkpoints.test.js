@@ -130,6 +130,46 @@ describe('character scoping', () => {
     });
 });
 
+describe('a tab left open across midnight', () => {
+    test('the first completed action of a new day takes that day’s checkpoint, and the rest of the day takes none', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(noon(2026, 3, 1));
+            await skillCheckpoints.initialize();
+            expect(state.saved.entries.map((entry) => entry.d)).toEqual(['2026-03-01', '2026-03-01']);
+
+            // Skilling experience arrives on action_completed alone: no skills_updated fires for it
+            state.skills = [{ skillHrid: '/skills/milking', experience: 4000, level: 14 }];
+            vi.setSystemTime(noon(2026, 3, 3));
+            state.handlers.get('action_completed')();
+            await vi.waitFor(() => expect(state.saved.entries.some((entry) => entry.d === '2026-03-03')).toBe(true));
+
+            const dayThree = state.saved.entries.filter((entry) => entry.d === '2026-03-03');
+            expect(dayThree).toEqual([{ d: '2026-03-03', k: '/skills/milking', xp: 4000, level: 14 }]);
+
+            // Later the same day: nothing is read again
+            const saves = checkpoints._store.save.mock.calls.length;
+            state.skills = [{ skillHrid: '/skills/milking', experience: 9000, level: 15 }];
+            state.handlers.get('action_completed')();
+            state.handlers.get('action_completed')();
+            await Promise.resolve();
+            expect(checkpoints._store.save.mock.calls.length).toBe(saves);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('a character switch re-arms the day, and cleanup drops the listener', async () => {
+        await skillCheckpoints.initialize();
+        state.handlers.get('action_completed')();
+        state.handlers.get('character_switching')();
+        expect(skillCheckpoints._dayTried).toBeNull();
+
+        skillCheckpoints.cleanup();
+        expect(state.handlers.has('action_completed')).toBe(false);
+    });
+});
+
 describe('the sync merge', () => {
     test('two devices’ copies of one month are unioned rather than overwritten', () => {
         const merge = mergeForKey('xpHistory', `${RECORD_PREFIX}_char-1_2026-03`);

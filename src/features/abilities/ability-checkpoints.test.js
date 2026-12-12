@@ -78,6 +78,41 @@ beforeEach(() => {
     checkpoints._store.forget = vi.fn();
 });
 
+describe('a tab left open across midnight', () => {
+    test('the first completed action of a new day takes that day’s checkpoint, and the rest of the day takes none', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(noon(2026, 3, 1));
+            await abilityCheckpoints.initialize();
+            expect(state.saved.entries.map((entry) => entry.d)).toEqual(['2026-03-01']);
+
+            // Ability experience ticks on action_completed, which emits neither skills_updated nor
+            // abilities_updated
+            state.characterData = { characterAbilities: [{ abilityHrid: PUNCTURE, experience: 6000, level: 6 }] };
+            vi.setSystemTime(noon(2026, 3, 3));
+            state.handlers.get('action_completed')();
+            await vi.waitFor(() => expect(state.saved.entries.some((entry) => entry.d === '2026-03-03')).toBe(true));
+
+            const dayThree = state.saved.entries.filter((entry) => entry.d === '2026-03-03');
+            expect(dayThree).toEqual([{ d: '2026-03-03', k: `char-1|${PUNCTURE}`, xp: 6000, level: 6 }]);
+
+            const saves = checkpoints._store.save.mock.calls.length;
+            state.handlers.get('action_completed')();
+            state.handlers.get('action_completed')();
+            await Promise.resolve();
+            expect(checkpoints._store.save.mock.calls.length).toBe(saves);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('cleanup drops the listener', async () => {
+        await abilityCheckpoints.initialize();
+        abilityCheckpoints.cleanup();
+        expect(state.handlers.has('action_completed')).toBe(false);
+    });
+});
+
 describe('per-character keying', () => {
     test('the series key names the character as well as the ability', () => {
         expect(seriesKey('char-1', PUNCTURE)).toBe(`char-1|${PUNCTURE}`);
