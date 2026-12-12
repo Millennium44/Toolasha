@@ -35,6 +35,7 @@ import { alchemyLevelRequirement } from '../../utils/alchemy-level.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 import { compareActionQueueOrder, runningAction } from '../../utils/combat-actions.js';
 import { resolveLoadoutContext } from '../../utils/action-context.js';
+import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
 
 /**
  * Whether a queued action is a fight, whose count is battles rather than timed actions.
@@ -54,6 +55,11 @@ function isFight(action, details) {
  * be running tomorrow. Everything queued *behind* an infinite action is still
  * included in the queue size, but contributes no duration: the figure is the
  * time to reach the first infinite action.
+ *
+ * Rows are timed by the action bar's own walk when the actions bundle is present (see `actionTimeDisplay`): a
+ * counted row is cut at the materials held, an unlimited row is bounded by them rather than treated as endless,
+ * and each row spends its materials (and credits its outputs) before the next is costed. Only an unlimited row
+ * with nothing to bound it is infinite. Without the bundle the plain count arithmetic below applies.
  *
  * A counted action this cannot time is not charged as zero: a counted fight is a number of
  * battles, not of timed actions (the action bar prices one from the last simulation or calls it
@@ -83,6 +89,13 @@ export function queueTimeLeft() {
     // single finite action, if any, has already burned part of its current unit.
     const current = runningAction(actions);
 
+    // The action bar's own walk (a running ledger of what the bag holds, spent row by row), so a row stops at
+    // the materials held, an unlimited row is bounded by them, and two rows sharing a material or one fed by an
+    // earlier row's output are costed against what is left. Null when the actions bundle is absent: the plain
+    // count arithmetic below is the fallback.
+    const engine = actionTimeDisplay();
+    const ledger = engine ? engine.buildInventoryLookup(dataManager.getInventory?.()) : null;
+
     for (const action of [...actions].sort(compareActionQueueOrder)) {
         if (action?.isDone) continue;
         queued += 1;
@@ -91,12 +104,42 @@ export function queueTimeLeft() {
         // Keep their queue count, but do not charge their time before that boundary.
         if (infinite) continue;
 
+        const details = dataManager.getActionDetails?.(action.actionHrid);
+
+        if (ledger) {
+            if (!action.hasMaxCount && (!details || isFight(action, details))) {
+                infinite = true;
+                continue;
+            }
+            if (!details || isFight(action, details)) {
+                unknown = true;
+                continue;
+            }
+            const timing = engine.calculateSingleQueueActionTime(action, details, ledger, {
+                limitCountedByMaterials: true,
+            });
+            // Spent before the next row is costed, as the bar does, whether or not this row ends the walk
+            engine.deductQueueActionMaterials(ledger, details, action, timing);
+            if (timing.isTrulyInfinite) {
+                infinite = true;
+                continue;
+            }
+            const asked = Math.max(0, (action.maxCount || 0) - (action.currentCount || 0));
+            // A counted row the engine could not time answers an empty zero with no limit named
+            if (action.hasMaxCount && asked > 0 && !timing.count && !timing.limitType && !timing.totalTime) {
+                unknown = true;
+                continue;
+            }
+            seconds += timing.actionTimeSeconds;
+            finite += 1;
+            continue;
+        }
+
         if (!action.hasMaxCount) {
             infinite = true;
             continue;
         }
 
-        const details = dataManager.getActionDetails?.(action.actionHrid);
         if (!details || isFight(action, details)) {
             unknown = true;
             continue;
