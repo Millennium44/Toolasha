@@ -53,8 +53,9 @@ vi.mock('../../core/storage.js', () => ({
         tryGet: async (key) =>
             db.unreadable ? null : { found: db.map.has(key), value: db.map.has(key) ? db.map.get(key) : null },
         parseJSON: (raw, _key, fallback = null) => (raw === null ? fallback : raw),
-        setJSON: async (key, value) => {
+        setJSON: async (key, value, _store, _immediate, options = {}) => {
             db.map.set(key, value);
+            options.onLanded?.();
             return true;
         },
     },

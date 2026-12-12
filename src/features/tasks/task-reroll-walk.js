@@ -95,6 +95,7 @@ import performanceMonitor from '../../utils/performance-monitor.js';
 import { cardTaskKey } from './task-card-state.js';
 import { questForTaskCard } from './task-card-quest.js';
 import taskRerollProtection from './task-reroll-protection.js';
+import { withOwedChanges } from './task-stored-list.js';
 import { getCowbellValue } from './task-profit-calculator.js';
 import { GAME_COLORS, stopButtonHover, styleGameButton } from '../../utils/game-look.js';
 import { findRerollOptions } from './task-reroll-options.js';
@@ -539,7 +540,9 @@ class TaskRerollWalk {
             const protectedKey = protectedStorageKey();
             const batch = await storage.getMany([protectedKey, PANEL_POSITION_KEY, ...capKeys()], 'settings');
             if (!stillOurs(ticket)) return;
-            const protectedHrids = new Set(storage.parseJSON(batch.get(protectedKey), protectedKey, []));
+            const protectedHrids = new Set(
+                withOwedChanges(protectedKey, storage.parseJSON(batch.get(protectedKey), protectedKey, []))
+            );
             await this._loadThresholds(batch);
             if (!stillOurs(ticket)) return;
             this.protectedHrids = protectedHrids;
@@ -644,7 +647,7 @@ class TaskRerollWalk {
             // and never while the shield is up, whose set is the live one
             if (protectedKey && caps.get(protectedKey) != null && !this._hasLiveCapBlock()) {
                 const stored = storage.parseJSON(caps.get(protectedKey), protectedKey, null);
-                if (Array.isArray(stored)) this.protectedHrids = new Set(stored);
+                if (Array.isArray(stored)) this.protectedHrids = new Set(withOwedChanges(protectedKey, stored));
             }
             const capProtectionEnabled = Boolean(await readScopedFrom('taskCapProtection', caps, 'settings', false));
             if (!current()) return;

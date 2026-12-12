@@ -21,7 +21,7 @@ import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { characterKey, readScopedFrom } from '../../utils/character-key.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
-import { readStoredList, takeListChanges } from './task-stored-list.js';
+import { readStoredList, takeListChanges, withOwedChanges } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -119,7 +119,7 @@ class TaskRerollProtection {
             'settings'
         );
         if (!stillOurs(ticket)) return;
-        const saved = storage.parseJSON(caps.get(listKey), listKey, []);
+        const saved = withOwedChanges(listKey, storage.parseJSON(caps.get(listKey), listKey, []));
         // Publish this owned list before awaiting caps, so edits made while
         // the cap read is pending are not replaced by a stale saved snapshot.
         this.protectedHrids = new Set(saved);
@@ -610,7 +610,7 @@ class TaskRerollProtection {
             if (!this._listSeen) for (const hrid of stored) this.protectedHrids.add(hrid);
             this._listSeen = true;
         }
-        const change = takeListChanges(this.protectedHrids, this._storedBaseline);
+        const change = takeListChanges(key, this.protectedHrids, this._storedBaseline);
         await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold, onLanded: change.onLanded });
     }
 

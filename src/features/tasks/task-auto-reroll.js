@@ -24,7 +24,7 @@ import { readVisibleTaskRatings } from './task-profit-display.js';
 import { isCardInConfirmState, armConfirmSettleWatch, onConfirmFlowSettled } from './task-card-state.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { GAME } from '../../utils/selectors.js';
-import { readStoredList, takeListChanges } from './task-stored-list.js';
+import { readStoredList, takeListChanges, withOwedChanges } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -142,11 +142,15 @@ class TaskAutoReroll {
         const keys = storageKeys(charId);
         const read = await storage.getMany([keys.list, keys.protected], 'settings');
         if (!current()) return;
-        this.autoRerollHrids = new Set(storage.parseJSON(read.get(keys.list), keys.list, []));
+        this.autoRerollHrids = new Set(
+            withOwedChanges(keys.list, storage.parseJSON(read.get(keys.list), keys.list, []))
+        );
         this._storedBaseline = new Set(this.autoRerollHrids);
         this._listOwner = charId;
         this._listSeen = read.get(keys.list) != null;
-        this.protectedHrids = new Set(storage.parseJSON(read.get(keys.protected), keys.protected, []));
+        this.protectedHrids = new Set(
+            withOwedChanges(keys.protected, storage.parseJSON(read.get(keys.protected), keys.protected, []))
+        );
 
         const unregister = domObserver.onClass('TaskAutoReroll', 'RandomTask_randomTask', () => {
             // Always re-read the whole board: the rating rule is relative, so a
@@ -192,7 +196,8 @@ class TaskAutoReroll {
     async _loadProtectedHrids(charId = currentCharId()) {
         const started = this._generation;
         try {
-            const saved = await storage.getJSON(storageKeys(charId).protected, 'settings', []);
+            const key = storageKeys(charId).protected;
+            const saved = withOwedChanges(key, await storage.getJSON(key, 'settings', []));
             // Same reasoning as initialize(): a read that no longer speaks for
             // the character it was made for is dropped, not adopted
             if (this._generation !== started || currentCharId() !== charId) return;
@@ -426,7 +431,7 @@ class TaskAutoReroll {
             if (!this._listSeen) for (const hrid of stored) this.autoRerollHrids.add(hrid);
             this._listSeen = true;
         }
-        const change = takeListChanges(this.autoRerollHrids, this._storedBaseline);
+        const change = takeListChanges(key, this.autoRerollHrids, this._storedBaseline);
         await storage.setJSON(key, change.whole, 'settings', true, { fold: change.fold, onLanded: change.onLanded });
     }
 

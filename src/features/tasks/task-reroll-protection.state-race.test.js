@@ -103,15 +103,17 @@ vi.mock('../../core/storage.js', () => ({
             world.disk.set(key, structuredClone(value));
             return true;
         }),
-        setJSON: vi.fn(async (key, value) => {
+        setJSON: vi.fn(async (key, value, _store, _immediate, options = {}) => {
             const captured = structuredClone(value);
             if (world.writeGate) await world.writeGate;
             world.disk.set(key, captured);
+            options.onLanded?.();
             return true;
         }),
     },
 }));
 import feature from './task-reroll-protection.js';
+import { _resetOwedLists } from './task-stored-list.js';
 import storage from '../../core/storage.js';
 
 const protection = feature.protection;
@@ -144,6 +146,7 @@ const oldState = { hrids: [MILKING], enabled: false, coin: 320000, cowbell: 32 }
 const newState = { hrids: [KEEPER], enabled: true, coin: 40000, cowbell: 4 };
 beforeEach(() => {
     feature.disable();
+    _resetOwedLists();
     world.characterId = 'alice';
     world.disk = new Map();
     world.gate = null;

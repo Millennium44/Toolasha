@@ -48,12 +48,14 @@ vi.mock('../../core/storage.js', () => ({
             if (world.refuse) return false;
             const next = options.fold ? options.fold(world.disk.get(key), value) : value;
             world.disk.set(key, structuredClone(next ?? value));
+            options.onLanded?.();
             return true;
         },
     },
 }));
 import feature from './task-reroll-protection.js';
 import { taskAutoReroll } from './task-auto-reroll.js';
+import { _resetOwedLists } from './task-stored-list.js';
 
 const protection = feature.protection;
 const MILKING = '/actions/milking/cow';
@@ -63,6 +65,8 @@ const KEY = 'taskProtectedHrids_alice';
 
 beforeEach(async () => {
     feature.disable();
+    _resetOwedLists();
+    world.refuse = false;
     document.body.innerHTML = '';
     world.disk = new Map([[KEY, [MILKING]]]);
     await feature.initialize();
@@ -132,5 +136,46 @@ describe('the auto-reroll list, saved the same way', () => {
         await instance.toggleHrid(THIRD);
         expect([...world.disk.get(LIST)].sort()).toEqual([KEEPER, THIRD].sort());
         instance.disable();
+    });
+});
+
+describe('a change whose save was refused, when the list is loaded again', () => {
+    const AUTO_KEY = 'taskAutoRerollHrids_alice';
+    afterEach(() => taskAutoReroll.disable());
+
+    test('a protected task and an unprotected one stay so, and go out with the next save', async () => {
+        world.refuse = true;
+        await protection.toggleProtected(KEEPER);
+        await protection.toggleProtected(MILKING);
+        world.refuse = false;
+        expect(world.disk.get(KEY)).toEqual([MILKING]);
+
+        feature.disable();
+        await feature.initialize();
+        expect([...protection.protectedHrids]).toEqual([KEEPER]);
+
+        await protection.toggleProtected(THIRD);
+        expect([...world.disk.get(KEY)].sort()).toEqual([KEEPER, THIRD].sort());
+    });
+
+    test('auto-reroll leaves that protected task alone too', async () => {
+        world.refuse = true;
+        await protection.toggleProtected(KEEPER);
+        await taskAutoReroll.initialize();
+        expect(taskAutoReroll.protectedHrids.has(KEEPER)).toBe(true);
+    });
+
+    test('the auto-reroll list keeps its change as well', async () => {
+        await taskAutoReroll.initialize();
+        world.refuse = true;
+        await taskAutoReroll.toggleHrid(THIRD);
+        world.refuse = false;
+        expect(world.disk.get(AUTO_KEY)).toBeUndefined();
+
+        taskAutoReroll.disable();
+        await taskAutoReroll.initialize();
+        expect([...taskAutoReroll.autoRerollHrids]).toEqual([THIRD]);
+        await taskAutoReroll.toggleHrid(MILKING);
+        expect([...world.disk.get(AUTO_KEY)].sort()).toEqual([MILKING, THIRD].sort());
     });
 });
