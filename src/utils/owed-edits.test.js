@@ -163,6 +163,25 @@ describe('createOwedEdits', () => {
     });
 });
 
+describe('a plain write with no fold', () => {
+    it('settles on its own answer, and only for the choice it carried', () => {
+        const owed = createOwedEdits();
+        owed.note('baseline', 'run-1');
+        const first = owed.take();
+        expect(first.edits.get('baseline')).toBe('run-1');
+        owed.note('baseline', 'run-1');
+        expect(first.settle(true)).toBe(true);
+        // The same value chosen again is a newer choice: still owed
+        expect(owed.has('baseline')).toBe(true);
+        const second = owed.take();
+        expect(second.settle(false)).toBe(false);
+        expect(second.settle(null)).toBe(false);
+        expect(owed.has('baseline')).toBe(true);
+        expect(second.settle(true)).toBe(true);
+        expect(owed.has('baseline')).toBe(false);
+    });
+});
+
 describe('createOwedScopes', () => {
     it('keeps a scope that was left owed for when it returns', () => {
         const scopes = createOwedScopes();

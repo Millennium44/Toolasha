@@ -21,6 +21,7 @@
 /**
  * @typedef {Object} OwedSave
  * @property {(stored: *) => *} fold - Hand to `storage.set(..., { fold })`, or call from a `storage.update` mutate
+ * @property {Map<string, *>} edits - The owed edits this write carries, id → change, oldest first
  * @property {(landed: *) => boolean} settle - Call with the write's answer; true when the edits were landed
  */
 
@@ -106,7 +107,7 @@ export function createOwedEdits() {
         /**
          * Take the owed edits as one write. A write made while an earlier one is still in flight carries that one's
          * edits too, since the earlier write may yet fail.
-         * @param {Object} options
+         * @param {Object} [options] - Omit for a plain write of a scalar, which needs no fold
          * @param {'array'|'object'} options.shape - What the stored value must be to fold into
          * @param {*} options.whole - What goes out when the stored value cannot be folded into (missing, malformed,
          *   another shape): this tab's whole copy, never its last edit alone. Read when the fold runs if a function
@@ -114,11 +115,13 @@ export function createOwedEdits() {
          *   one and the owed edits (id → change, oldest first); must not mutate `held`
          * @returns {OwedSave}
          */
-        take({ shape, whole, apply }) {
+        take({ shape, whole, apply } = {}) {
             const landing = new Map(owed);
             const edits = new Map([...landing].map(([id, entry]) => [id, entry.change]));
-            let folded = false;
+            // A plain write (no `apply`) has no fold to wait for: its own answer is the landing
+            let folded = !apply;
             return {
+                edits,
                 fold(stored) {
                     folded = true;
                     const held = readStoredShape(stored, shape);
