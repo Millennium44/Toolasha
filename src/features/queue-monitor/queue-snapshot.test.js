@@ -12,6 +12,7 @@ const game = vi.hoisted(() => ({
     stored: {},
     dmHandlers: {},
     calls: [],
+    loadoutAsks: [],
     currentName: 'Me',
     switching: false,
     updateFails: false,
@@ -75,6 +76,13 @@ vi.mock('../../utils/action-calculator.js', () => ({
     },
 }));
 
+vi.mock('../../utils/action-context.js', () => ({
+    resolveLoadoutContext: (type, id, options) => {
+        game.loadoutAsks.push({ type, id, options });
+        return { equipment: new Map([['loadout', id]]), drinks: [{ itemHrid: `/items/tea_${id}` }] };
+    },
+}));
+
 const { default: queueSnapshot, mergeQueueSnapshots } = await import('./queue-snapshot.js');
 const { mergeForKey, isLiveSafeKey } = await import('../../utils/sync-merge-registry.js');
 
@@ -89,6 +97,7 @@ describe('queue snapshot', () => {
         game.stored = {};
         game.dmHandlers = {};
         game.calls = [];
+        game.loadoutAsks = [];
         queueSnapshot.snapshots = new Map();
         queueSnapshot.persisted = new Map();
         queueSnapshot._boundOnSwitching = null;
@@ -894,6 +903,32 @@ describe('queue snapshot', () => {
         game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Someone' });
 
         expect(game.calls.map((c) => c.options.levelRequirementOverride)).toEqual([10, 100, undefined]);
+    });
+
+    test('a row is timed on the loadout it was queued under, as the action bar times it', async () => {
+        game.actionDetails['/actions/milking/basic'] = { name: 'Basic Milking', type: '/action_types/milking' };
+        const row = (extra) => ({
+            actionHrid: '/actions/milking/basic',
+            isDone: false,
+            hasMaxCount: true,
+            maxCount: 5,
+            currentCount: 0,
+            ...extra,
+        });
+        game.actions = [
+            row({ id: 'a', ordinal: 0, characterLoadoutID: 7 }),
+            row({ id: 'b', ordinal: 1, characterLoadoutID: 0 }),
+            row({ id: 'c', ordinal: 2 }),
+        ];
+        queueSnapshot.initialize();
+        await Promise.resolve();
+
+        game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Someone' });
+
+        expect(game.loadoutAsks.map((a) => a.id)).toEqual([7, 0]);
+        expect(game.calls[0].options.equipment.get('loadout')).toBe(7);
+        expect(game.calls[0].options.actionContext.drinks).toEqual([{ itemHrid: '/items/tea_7' }]);
+        expect(game.calls[2].options.actionContext).toBeNull();
     });
 });
 
