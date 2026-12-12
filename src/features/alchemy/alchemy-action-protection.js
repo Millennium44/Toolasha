@@ -840,6 +840,8 @@ class AlchemyActionProtection {
                     for (const category of categories) current.add(category);
                     this.protectedMap.set(type, current);
                 }
+                // What was just read back may hold a category unticked here whose write has not landed
+                this._applyOwedTicks(key);
                 this._listUnreadable = false;
                 // An open popup was drawn from the empty list: tick what came back
                 for (const box of document.querySelectorAll(

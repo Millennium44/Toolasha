@@ -21,11 +21,13 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 }));
 
 const { default: storage } = await import('../../core/storage.js');
-const { initExclusions, addExclusion, getExclusions } = await import('./networth-exclusions.js');
+const { initExclusions, addExclusion, clearExclusions, getExclusions } = await import('./networth-exclusions.js');
 
 const X = { type: 'item', value: '/items/x' };
 const Z = { type: 'item', value: '/items/z' };
+const W = { type: 'item', value: '/items/w' };
 let data;
+let holds;
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -35,6 +37,7 @@ beforeEach(() => {
     const fake = createFakeDb({});
     storage.db = fake.db;
     data = fake.data;
+    holds = fake.holds;
 });
 afterEach(() => {
     vi.useRealTimers();
@@ -59,5 +62,44 @@ describe('a character left while an exclusion is still queued', () => {
         await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 10);
 
         expect(data.get('networth_exclusions_A')).toEqual([X, Z]);
+    });
+});
+
+describe('a clear whose write is refused', () => {
+    const later = (times = 1) => vi.advanceTimersByTimeAsync((storage.SAVE_DEBOUNCE_DELAY + 10) * times);
+
+    test('keeps a row added back before the store answered, and drops the rest', async () => {
+        character.id = 'C';
+        data.set('networth_exclusions_C', [X, W]);
+        await initExclusions();
+
+        holds.refuse = true;
+        await clearExclusions();
+        await addExclusion(X.type, X.value);
+        await later();
+        expect(data.get('networth_exclusions_C')).toEqual([X, W]);
+
+        holds.refuse = false;
+        await later(3);
+        expect(getExclusions()).toEqual([X]);
+        expect(data.get('networth_exclusions_C')).toEqual([X]);
+    });
+
+    test('leaves a second clear to answer for itself', async () => {
+        character.id = 'D';
+        data.set('networth_exclusions_D', [X, W]);
+        await initExclusions();
+
+        holds.refuse = true;
+        await clearExclusions();
+        await addExclusion(X.type, X.value);
+        await clearExclusions();
+        await addExclusion(Z.type, Z.value);
+        await later();
+        holds.refuse = false;
+        await later(3);
+
+        expect(getExclusions()).toEqual([Z]);
+        expect(data.get('networth_exclusions_D')).toEqual([Z]);
     });
 });

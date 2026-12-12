@@ -7,16 +7,17 @@
  * A fake IDBDatabase over one object store. Values are copied on the way in and out, as IndexedDB
  * does, so a record's live memory is never what "storage" holds.
  * @param {Record<string, *>} initial - Seed values by key
- * @returns {{db: object, data: Map<string, *>, holds: {start: ?Promise, answer: ?Promise}}} The fake, its backing
- *   data, and what it is waiting on: `start` stops a transaction before it reads or writes anything, `answer` lets
+ * @returns {{db: object, data: Map<string, *>, holds: {start: ?Promise, answer: ?Promise, refuse: boolean}}} The fake, its backing
+ *   data, and what it is waiting on: `refuse` aborts every write transaction, leaving the data as it was; `start`
+ *   stops a transaction before it reads or writes anything, `answer` lets
  *   it reach the data and stops it reporting (a write that commits but whose report comes too late)
  */
 export function createFakeDb(initial) {
     const data = new Map(Object.entries(initial).map(([key, value]) => [key, structuredClone(value)]));
-    const holds = { start: null, answer: null };
+    const holds = { start: null, answer: null, refuse: false };
     const db = {
         objectStoreNames: ['settings'],
-        transaction() {
+        transaction(_stores, mode) {
             const queue = [];
             const txn = { oncomplete: null, onerror: null, onabort: null };
             const store = {
@@ -51,7 +52,14 @@ export function createFakeDb(initial) {
             };
             const run = () => {
                 // A request may queue another (a fold's put follows its get), so drain until empty
+                const before = new Map(data);
                 while (queue.length > 0) queue.shift()();
+                if (holds.refuse && mode === 'readwrite') {
+                    data.clear();
+                    for (const [key, value] of before) data.set(key, value);
+                    queueMicrotask(() => txn.onabort?.());
+                    return;
+                }
                 queueMicrotask(answer);
             };
             if (holds.start) holds.start.then(run);

@@ -250,8 +250,14 @@ export async function clearExclusions() {
     // rows do not come back on the next read
     (async () => {
         const landed = await storage.setJSON(key, cleared.list, 'settings');
-        if (landed !== false) return;
-        for (const row of rows) cleared.unsaved.note(rowId(row.type, row.value), { ...row, added: false });
+        // A later clear took this one's place, and owes its own rows
+        if (landed !== false || owedByList.for(key) !== cleared.unsaved) return;
+        for (const row of rows) {
+            const id = rowId(row.type, row.value);
+            // Edited again since the clear, perhaps in the same refused write: the newer choice stands
+            if (cleared.unsaved.has(id) || cleared.list.some((held) => rowId(held.type, held.value) === id)) continue;
+            cleared.unsaved.note(id, { ...row, added: false });
+        }
         if (cleared.unsaved.size > 0) persist(cleared);
     })();
 }

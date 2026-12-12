@@ -13,10 +13,12 @@ vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getS
 // A store that runs a write's fold against the disk in the write's own step, as IndexedDB does
 vi.mock('../../core/storage.js', () => ({
     default: {
-        tryGet: async (key) =>
-            world.disk.has(key)
+        tryGet: async (key) => {
+            if (world.unreadable) return null;
+            return world.disk.has(key)
                 ? { found: true, value: structuredClone(world.disk.get(key)) }
-                : { found: false, value: null },
+                : { found: false, value: null };
+        },
         parseJSON: (raw) => raw,
         setJSON: async (key, value, _store, _immediate, options = {}) => {
             if (world.gate) {
@@ -96,6 +98,7 @@ beforeEach(() => {
     protection.disable();
     world.refuse = false;
     world.queued = false;
+    world.unreadable = false;
     world.gate = null;
     world.disk = new Map();
 });
@@ -113,6 +116,27 @@ async function openWith(stored) {
     await protection.initialize();
     await protection.openConfigPopup();
 }
+
+describe('a list that could not be read at start', () => {
+    test('a refused untick is not shown ticked again when the list is read back', async () => {
+        await openWith({ coinify: [], decompose: [EQUIPMENT, FOOD], transmute: [], unrefine: [] });
+        world.refuse = true;
+        await press(EQUIPMENT, false);
+        protection.disable();
+        document.body.innerHTML = '';
+
+        world.refuse = false;
+        world.unreadable = true;
+        await protection.initialize();
+        await protection.openConfigPopup();
+        world.unreadable = false;
+        await press(RESOURCE, true);
+
+        expect(box(EQUIPMENT).checked).toBe(false);
+        expect(protection.protectedMap.get('decompose').has(EQUIPMENT)).toBe(false);
+        expect(diskList().decompose.sort()).toEqual([FOOD, RESOURCE].sort());
+    });
+});
 
 describe('a protected category ticked while another tab ticks too', () => {
     test("a category the other tab ticked after this tab read the list stays ticked after this tab's tick", async () => {
