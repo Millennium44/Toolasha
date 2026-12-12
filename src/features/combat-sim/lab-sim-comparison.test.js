@@ -26,11 +26,15 @@ vi.mock('../../core/storage.js', () => ({
             db.batches.push([...keys]);
             return new Map(keys.map((key) => [key, db.values.has(key) ? db.values.get(key) : null]));
         },
-        set: async (key, value) => {
+        // A write's fold runs against what is stored, as IndexedDB does inside the write's own transaction
+        set: async (key, value, _store, _immediate, options = {}) => {
             if (db.failWrites) throw new Error('quota');
+            const stored = db.values.has(key) ? JSON.parse(JSON.stringify(db.values.get(key))) : undefined;
+            const next = options.fold ? options.fold(stored, value) : value;
             // Round-tripped, because storage is not a place to keep a reference
             // to an object the panel goes on mutating
-            db.values.set(key, JSON.parse(JSON.stringify(value)));
+            db.values.set(key, JSON.parse(JSON.stringify(next ?? value)));
+            return true;
         },
     },
 }));
