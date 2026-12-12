@@ -60,6 +60,9 @@ class TaskRerollProtection {
         this._listOwner = null;
         this._closePopup = null;
         this.protectedHrids = new Set();
+        // The list as this tab last read or wrote it, so a save sends only this tab's own additions and removals
+        // and folds them into whatever another tab has stored since (see `_save`)
+        this._storedBaseline = new Set();
         this.capProtectionEnabled = false;
         this.coinThreshold = DEFAULT_COIN_THRESHOLD;
         this.cowbellThreshold = DEFAULT_COWBELL_THRESHOLD;
@@ -120,6 +123,7 @@ class TaskRerollProtection {
         // Publish this owned list before awaiting caps, so edits made while
         // the cap read is pending are not replaced by a stale saved snapshot.
         this.protectedHrids = new Set(saved);
+        this._storedBaseline = new Set(saved);
         this._listSeen = caps.get(listKey) != null;
         this._listOwner = ticket;
         const capProtectionEnabled = await readScopedFrom('taskCapProtection', caps, 'settings', false);
@@ -606,7 +610,31 @@ class TaskRerollProtection {
             if (!this._listSeen) for (const hrid of stored) this.protectedHrids.add(hrid);
             this._listSeen = true;
         }
-        await storage.setJSON(key, Array.from(this.protectedHrids), 'settings', true);
+        // Only this tab's own changes go out, folded into the stored list inside the write's own transaction: a
+        // second tab that protected a task since this one read the list keeps it, where a whole-list write of
+        // this tab's older copy would have taken it off the disk and the next load would let that task reroll.
+        const baseline = this._storedBaseline;
+        const added = new Set([...this.protectedHrids].filter((hrid) => !baseline.has(hrid)));
+        const removed = new Set([...baseline].filter((hrid) => !this.protectedHrids.has(hrid)));
+        this._storedBaseline = new Set(this.protectedHrids);
+        const fold = (stored) => {
+            let list = stored;
+            if (typeof list === 'string') {
+                try {
+                    list = JSON.parse(list);
+                } catch {
+                    list = [];
+                }
+            }
+            const held = Array.isArray(list) ? list : [];
+            return [...new Set([...held, ...added])].filter((hrid) => !removed.has(hrid));
+        };
+        const landed = await storage.setJSON(key, Array.from(this.protectedHrids), 'settings', true, { fold });
+        // A write that did not land leaves its changes to go out with the next save
+        if (landed === false && stillOurs(ticket)) {
+            for (const hrid of added) this._storedBaseline.delete(hrid);
+            for (const hrid of removed) this._storedBaseline.add(hrid);
+        }
     }
 
     /**
