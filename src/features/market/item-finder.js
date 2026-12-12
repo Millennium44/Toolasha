@@ -529,6 +529,9 @@ class ItemFinder {
             detail.push(`spend ${formatKMB(row.perItem.gross)}, credit ${formatKMB(row.perItem.credit)}/ea`);
         }
         if (row.partialCredit) detail.push('some outputs unpriced: credit partial');
+        if (row.unquotedCredit && row.perItem && !row.incomplete) {
+            detail.push('credit leaves out an unquoted item: net is an upper bound');
+        }
         if (row.incomplete) detail.push(row.incomplete);
         if (Number.isFinite(row.estimate)) detail.push(`≈ ${formatKMB(row.estimate)}/ea at estimated prices`);
         if (note) detail.push(note);

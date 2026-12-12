@@ -127,6 +127,41 @@ export function creditIsPartial(route, targetHrid, sell) {
 }
 
 /**
+ * Whether an item's Sell side is only a value-map estimate, so {@link realizedSalePrice} credits it as 0
+ * (nobody is quoting that side, deliberately: the Collection Optimizer relies on it). Mirrors that
+ * function's own test, so the finder can say a credit leaves such an item out without changing the shared
+ * return shape. A container is not unquoted: it is valued as its contents instead.
+ * @param {string} hrid
+ * @param {(hrid: string) => boolean} isContainer
+ * @returns {boolean}
+ */
+export function isUnquotedSale(hrid, isContainer = () => false) {
+    if (hrid === COIN_HRID || isContainer(hrid)) return false;
+    const info = getItemPriceInfo(hrid, { context: 'profit', side: 'sell' });
+    return Boolean(info) && info.price !== null && info.price !== undefined && Boolean(info.estimated);
+}
+
+/**
+ * Whether any output a route credits (the target excluded: it is kept) is sold at 0 because only an
+ * estimate prices it, so the row's net cost is an upper bound. Looks through opened crates to their contents.
+ * @param {Iterable<string>} hrids - The outputs the route yields
+ * @param {string} targetHrid
+ * @param {(hrid: string) => Array<Object>|null} sell - `saleParts` for one unit
+ * @param {(hrid: string) => boolean} unquoted - {@link isUnquotedSale} for the character
+ * @returns {boolean}
+ */
+export function creditHasUnquoted(hrids, targetHrid, sell, unquoted) {
+    for (const hrid of hrids || []) {
+        if (hrid === targetHrid || hrid === COIN_HRID) continue;
+        for (const part of sell(hrid) || []) {
+            if (part.itemHrid === COIN_HRID || part.unit === null || part.unit === undefined) continue;
+            if (part.itemHrid !== targetHrid && unquoted(part.itemHrid)) return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Decomposing a bought item S, as a source route in the optimizer's shape ({@link perTarget} reads it).
  * Each attempt consumes S, as the calculator charges it; on success it pays S's `decomposeItems`; every
  * attempt also rolls the alchemy-wide bonus drops (essences, rare finds), which are credited.
@@ -380,6 +415,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
     const isContainer = (hrid) => Array.isArray(containerDrops(hrid)) && containerDrops(hrid).length > 0;
     const sales = new Map();
     const saleOf = (hrid) => (hrid === COIN_HRID ? 1 : realizedSalePrice(hrid, isContainer));
+    const unquoted = (hrid) => isUnquotedSale(hrid, isContainer);
     const sell = (hrid) => {
         if (!sales.has(hrid)) sales.set(hrid, saleParts(hrid, { saleOf, containerDrops }));
         return sales.get(hrid);
@@ -445,7 +481,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 if (cancelled()) return null;
                 if (alternative) recipes.push(alternative);
             }
-            for (const data of recipes) rows.push(craftRow(data, itemHrid, { sell, nameOf, ironCow }));
+            for (const data of recipes) rows.push(craftRow(data, itemHrid, { sell, nameOf, ironCow, unquoted }));
         } catch (error) {
             console.error('[ItemFinder] Craft routes failed for', itemHrid, error);
         }
@@ -511,6 +547,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 estimate: !ironCow && !drinksUnpriced && drinksEstimated.length > 0 ? figures.net : undefined,
                 perItem: incomplete ? null : { gross: figures.gross, credit: figures.credit, net: figures.net },
                 partialCredit: !incomplete && creditIsPartial(route, itemHrid, sell),
+                unquotedCredit: !incomplete && creditHasUnquoted(route.yields?.keys?.(), itemHrid, sell, unquoted),
                 secondsPerItem: figures.seconds,
             });
         } catch (error) {
@@ -573,6 +610,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                     detail: `${formatYield(figures.yieldPerSource)} per ${nameOf(sourceHrid)}${bought.from === 'shop' ? ' (shop)' : ''}`,
                     perItem: { gross: figures.gross, credit: figures.credit, net: figures.net },
                     partialCredit: creditIsPartial(route, itemHrid, sell),
+                    unquotedCredit: creditHasUnquoted(route.yields?.keys?.(), itemHrid, sell, unquoted),
                     secondsPerItem: waits ? null : figures.seconds,
                     purchase:
                         bought.from === 'market'
@@ -598,6 +636,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 sell,
                 nameOf,
                 ironCow,
+                unquoted,
                 keyOf: (hrid) => itemDetailMap[hrid]?.openKeyItemHrid ?? null,
             })
         );
@@ -635,7 +674,7 @@ function decomposeSetups(sourceHrid, outputs, opts) {
  * @param {{sell: Function, nameOf: Function}} deps
  * @returns {Object}
  */
-export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
+export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false, unquoted = () => false }) {
     const details = dataManager.getActionDetails?.(data.actionHrid) ?? null;
     const base = {
         kind: 'craft',
@@ -726,6 +765,7 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false }) {
         ...base,
         perItem: { gross, credit, net: gross - credit },
         partialCredit: Boolean(bonus?.partlyUnpriced),
+        unquotedCredit: creditHasUnquoted(bonus?.yields?.keys?.(), itemHrid, sell, unquoted),
         secondsPerItem,
     };
 }
@@ -745,7 +785,7 @@ export function containerRow(
     drops,
     itemHrid,
     perOpen,
-    { sourcePrice, sell, nameOf, ironCow, keyOf = () => null }
+    { sourcePrice, sell, nameOf, ironCow, unquoted = () => false, keyOf = () => null }
 ) {
     // The chest's own `openKeyItemHrid` (every dungeon chest carries one), the shared table as a fallback
     const keyHrid = keyOf(containerHrid) ?? DUNGEON_CHEST_CHEST_KEYS[containerHrid] ?? null;
@@ -789,6 +829,12 @@ export function containerRow(
         detail: `${base.detail}${bought.from === 'shop' ? ' (shop)' : ''}`,
         perItem: { gross, credit: credit / perOpen, net: gross - credit / perOpen },
         partialCredit,
+        unquotedCredit: creditHasUnquoted(
+            drops.map((drop) => (expectedUnits(drop) > 0 ? drop.itemHrid : null)).filter(Boolean),
+            itemHrid,
+            sell,
+            unquoted
+        ),
         secondsPerItem: waits ? null : 0,
         purchase:
             bought.from === 'market' ? { hrid: containerHrid, ask: bought.price, perItem: 1 / perOpen, waits } : null,

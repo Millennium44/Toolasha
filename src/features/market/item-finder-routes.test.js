@@ -706,6 +706,38 @@ describe('findItemRoutes', () => {
         expect(cow.estimate).toBeCloseTo(20 - 100 * TAX);
     });
 
+    test('an output priced only by an estimate is credited 0 and the row says so (gather, alchemy, chest)', async () => {
+        let { rows } = await findItemRoutes('/items/cheese');
+        for (const row of [
+            byLabel(rows, 'gather', 'Cow'),
+            byLabel(rows, 'alchemy', 'Transmute Gem'),
+            byLabel(rows, 'container', 'Open Pirate Chest'),
+        ]) {
+            expect(row.unquotedCredit).toBe(false);
+        }
+        const quoted = byLabel(rows, 'gather', 'Cow').perItem.credit;
+        game.estimated.add('/items/milk');
+        ({ rows } = await findItemRoutes('/items/cheese'));
+        for (const row of [
+            byLabel(rows, 'gather', 'Cow'),
+            byLabel(rows, 'alchemy', 'Transmute Gem'),
+            byLabel(rows, 'container', 'Open Pirate Chest'),
+        ]) {
+            expect(row.unquotedCredit).toBe(true);
+            expect(row.perItem).not.toBeNull();
+        }
+        // The credit stays 0 for it: the shared rule is unchanged
+        expect(byLabel(rows, 'gather', 'Cow').perItem.credit).toBeLessThan(quoted);
+        expect(byLabel(rows, 'gather', 'Cow').perItem.credit).toBe(0);
+    });
+
+    test('an estimated target is not an unquoted credit: it is kept, never sold', async () => {
+        game.estimated.add('/items/cheese');
+        const { rows } = await findItemRoutes('/items/cheese');
+        expect(byLabel(rows, 'gather', 'Cow').unquotedCredit).toBe(false);
+        expect(byLabel(rows, 'container', 'Open Pirate Chest').unquotedCredit).toBe(false);
+    });
+
     test('an Iron Cow gets no market row, and bought sources are unpriced', async () => {
         game.ironCow = true;
         const { rows, ironCow } = await findItemRoutes('/items/cheese');

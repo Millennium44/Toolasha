@@ -245,6 +245,27 @@ describe('Item Finder panel', () => {
         expect(seek.disabled).toBe(true);
     });
 
+    test('a row whose credit leaves out an unquoted item says its net is an upper bound', async () => {
+        state.result = {
+            ...state.result,
+            rows: [
+                {
+                    kind: 'gather',
+                    label: 'Cow',
+                    unquotedCredit: true,
+                    perItem: { gross: 20, credit: 5, net: 15 },
+                    secondsPerItem: 36,
+                },
+                { kind: 'craft', label: 'Cheese', perItem: { gross: 60, credit: 0, net: 60 }, secondsPerItem: 36 },
+            ],
+        };
+        itemFinder.pick(CHEESE);
+        await flush();
+        const rows = [...body().querySelectorAll('[data-finder-row]')];
+        expect(rows[0].textContent).toContain('net is an upper bound');
+        expect(rows[1].textContent).not.toContain('upper bound');
+    });
+
     test('no source at all says so, apart from every route filtered out', async () => {
         state.result = { ironCow: false, tradable: true, rows: [], combat: [] };
         itemFinder.pick(CHEESE);
