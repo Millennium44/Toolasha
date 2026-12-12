@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Saved choices survive a second tab
+
+With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
+
+- Custom prices
+- Class choices and player colors
+- Alchemy protected categories
+- Net worth exclusions
+- Pinned actions
+
 ### Combat Sim editor handles weapons and typed levels correctly
 
 - Picking a two-hand weapon now takes off the main hand and off hand, and the other way round. Their stats were added together.
