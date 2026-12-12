@@ -302,11 +302,19 @@ class ExpectedValueCalculator {
                         // partially priced container as a firm figure.
                         this.containerMissingCounts.set(
                             result.containerHrid,
-                            this.countUnpricedDrops(initData.openableLootDropMap[result.containerHrid], priceMap)
+                            this.countUnpricedDrops(
+                                initData.openableLootDropMap[result.containerHrid],
+                                priceMap,
+                                result.containerHrid
+                            )
                         );
                         this.containerEstimatedCounts.set(
                             result.containerHrid,
-                            this.countEstimatedDrops(initData.openableLootDropMap[result.containerHrid], priceMap)
+                            this.countEstimatedDrops(
+                                initData.openableLootDropMap[result.containerHrid],
+                                priceMap,
+                                result.containerHrid
+                            )
                         );
                     }
                 }
@@ -336,9 +344,11 @@ class ExpectedValueCalculator {
      * available by the time the outer container is recomputed.
      * @param {Array} dropTable - The container's drop table
      * @param {Object} priceMap - Map of itemHrid to {price, canBeSold}
+     * @param {string|null} [containerHrid] - The container the table belongs to: a drop of the container itself
+     *   is its own opening value, whose unpriced drops are this table's own and are not counted a second time
      * @returns {number} Number of drops with no reachable price
      */
-    countUnpricedDrops(dropTable, priceMap) {
+    countUnpricedDrops(dropTable, priceMap, containerHrid = null) {
         if (!dropTable) return 0;
 
         let missing = 0;
@@ -351,7 +361,9 @@ class ExpectedValueCalculator {
             const priceData = priceMap[drop.itemHrid];
             const price = priceData?.price ?? null;
             if (price === null) missing++;
-            else missing += priceData?.missingCount ?? this.containerMissingCounts.get(drop.itemHrid) ?? 0;
+            else if (drop.itemHrid !== containerHrid) {
+                missing += priceData?.missingCount ?? this.containerMissingCounts.get(drop.itemHrid) ?? 0;
+            }
         }
         return missing;
     }
@@ -361,9 +373,10 @@ class ExpectedValueCalculator {
      * counting a nested container's own estimated drops too. Same walk as countUnpricedDrops.
      * @param {Array} dropTable - The container's drop table
      * @param {Object} priceMap - Map of itemHrid to {price, canBeSold, estimated, estimatedCount}
+     * @param {string|null} [containerHrid] - The container the table belongs to; see countUnpricedDrops
      * @returns {number} Number of priced drops that are estimates
      */
-    countEstimatedDrops(dropTable, priceMap) {
+    countEstimatedDrops(dropTable, priceMap, containerHrid = null) {
         if (!dropTable) return 0;
 
         let estimated = 0;
@@ -376,7 +389,9 @@ class ExpectedValueCalculator {
             const priceData = priceMap[drop.itemHrid];
             if ((priceData?.price ?? null) === null) continue;
             if (priceData.estimated) estimated++;
-            estimated += priceData.estimatedCount ?? this.containerEstimatedCounts.get(drop.itemHrid) ?? 0;
+            if (drop.itemHrid !== containerHrid) {
+                estimated += priceData.estimatedCount ?? this.containerEstimatedCounts.get(drop.itemHrid) ?? 0;
+            }
         }
         return estimated;
     }
@@ -1041,8 +1056,11 @@ class ExpectedValueCalculator {
             // only partially, and the breakdown has to say so
             const resolved = this.resolveSellSideValue(itemHrid, 0);
             const price = resolved?.value ?? null;
-            const nestedMissing = resolved?.missingCount || 0;
-            const nestedEstimated = resolved?.estimatedCount || 0;
+            // The container's own copy, dropped back at some rate, is priced at its opening value: whatever is
+            // unpriced or estimated inside it is this table's own, already counted on its own rows
+            const isSelfDrop = itemHrid === containerHrid;
+            const nestedMissing = isSelfDrop ? 0 : resolved?.missingCount || 0;
+            const nestedEstimated = isSelfDrop ? 0 : resolved?.estimatedCount || 0;
 
             // Calculate expected value for this drop
             const itemCanBeSold = itemDetails.isTradable !== false;

@@ -126,7 +126,9 @@ class OutputTotals {
      * @param {HTMLInputElement} inputBox - The action count input
      */
     updateOutputTotals(detailPanel, inputBox) {
-        const amount = parseFloat(inputBox.value);
+        // The game's own Repeat box runs parseInt on what is typed ("10k" is 10, "2.5" is 2, "1e3" is 1), so
+        // a parseFloat here showed totals for a count the game would never run
+        const amount = parseInt(inputBox.value, 10);
 
         // Remove existing totals (cloned outputs and XP)
         detailPanel.querySelectorAll('.mwi-output-total').forEach((el) => el.remove());

@@ -24,6 +24,7 @@ import {
 } from '../../utils/profit-helpers.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { settingsUI as sharedSettingsUI } from '../../utils/bundle-bridge.js';
+import { parseShorthandAmount } from '../../utils/number-parser.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -232,6 +233,21 @@ const settingsRecord = createCuratedRecord({
 
 /** Whose settings the record holds, so a switch never shows one character the other's */
 let settingsOwner = null;
+
+/**
+ * Read a price box: plain digits, grouping in the game's number format or en-US, and K/M/B shorthand ("1.5m").
+ * An empty or unreadable box is not a price, so the figure already in use stays.
+ * @param {string} text - What was typed
+ * @returns {number|null} Whole coins, or null when the box holds no price
+ */
+function readPriceBox(text) {
+    if (String(text ?? '').trim() === '') return null;
+    const amount = parseShorthandAmount(text);
+    if (amount !== null) return Math.round(amount);
+    // The box is seeded with the browser's own grouping, which may not be the game's ("1.234.567" beside an en-US
+    // game), so digits with separators and nothing else still read as the whole number they show
+    return /^\d[\d.,\s\u00a0\u202f']*$/.test(String(text).trim()) ? Number(String(text).replace(/\D/g, '')) : null;
+}
 
 class PhiloCalculator {
     constructor() {
@@ -1683,8 +1699,9 @@ class PhiloCalculator {
         `;
         philoInput.title = 'Sale price per Philosopher’s Stone. Overrides the market quote for every column.';
         philoInput.addEventListener('change', () => {
-            const parsed = parseInt(philoInput.value.replaceAll(',', '').replaceAll('.', ''), 10);
-            if (!isNaN(parsed)) {
+            const parsed = readPriceBox(philoInput.value);
+            if (parsed !== null) {
+                philoInput.value = parsed.toLocaleString();
                 this.philoPrice = parsed;
                 this._manualPhiloPrice = true;
                 this.recalculate();
@@ -1712,8 +1729,9 @@ class PhiloCalculator {
                 font-size: 13px;
             `;
             input.addEventListener('change', () => {
-                const parsed = parseInt(input.value.replaceAll(',', '').replaceAll('.', ''), 10);
-                if (!isNaN(parsed)) {
+                const parsed = readPriceBox(input.value);
+                if (parsed !== null) {
+                    input.value = parsed.toLocaleString();
                     write(parsed);
                     this.recalculate();
                 }

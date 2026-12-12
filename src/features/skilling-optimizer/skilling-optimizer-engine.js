@@ -15,7 +15,7 @@ import {
     resolveActiveAlchemyItemContext,
     isAlchemyContextApplicable,
 } from '../../utils/tea-optimizer.js';
-import { resolveItemPrice } from '../../utils/profit-helpers.js';
+import { resolveItemPrice, outputTaxRate } from '../../utils/profit-helpers.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { calculateDirectEnhancementCost } from '../combat-sim/direct-enhancement-cost.js';
 import { breakpointsFor } from '../../utils/enhancement-breakpoints.js';
@@ -375,7 +375,8 @@ export function buildAchievableEquipment(slots, enhancementLevels, loadoutItemMa
  * sell current). With no current item the cost is the full buy price.
  *
  * Both legs resolve under the player's own pricing mode (`context: 'profit'`), so a comparison
- * never charges one side at the user's mode and credits the other at a different one.
+ * never charges one side at the user's mode and credits the other at a different one. The sale is
+ * credited net of the market tax, since the coins the sale pays are what cover the purchase.
  *
  * A current item that is not tradable (`isTradable === false`) has no sale value and is not
  * netted: it cannot be sold, so the full buy price stands.
@@ -430,7 +431,10 @@ export function calculateSlotUpgradeCost(itemHrid, enhancementLevel, currentEqui
     });
     if (sell.missing || sell.partial || typeof sell.price !== 'number') return null;
 
-    return Math.max(0, buyPrice - sell.price);
+    // Selling the worn piece pays the market tax, floored to whole coins per unit as the game pays it
+    // (none for an Iron Cow), the way the Combat Sim Upgrade Advisor credits a resale
+    const proceeds = Math.floor(sell.price * (1 - outputTaxRate()));
+    return Math.max(0, buyPrice - proceeds);
 }
 
 /**

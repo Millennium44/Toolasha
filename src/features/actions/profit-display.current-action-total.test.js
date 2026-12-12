@@ -303,6 +303,23 @@ describe.each([
         expect(summaryText(panel, id)).toContain('| Total profit: 0');
     });
 
+    test('typing "10k" counts 10 actions, as the game starts, not zero', async () => {
+        calc.mockResolvedValue(data());
+        const { panel, input } = makePanelWithInput('1');
+        await display(panel, actionHrid, '.drop-table');
+        const type = (value) => {
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            return [summaryText(panel, id), panel.querySelector('.mwi-actions-breakdown')?.textContent ?? null];
+        };
+
+        const ten = type('10');
+        expect(ten[1]).not.toBeNull();
+        type('1');
+
+        expect(type('10k')).toEqual(ten);
+    });
+
     test('the ∞ configure-tab case is unaffected — still reads through formatUnlimitedProfitText', async () => {
         calc.mockResolvedValue(data());
         const { panel } = makePanelWithInput('∞');

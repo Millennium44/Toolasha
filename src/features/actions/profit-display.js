@@ -719,7 +719,9 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
         }
 
         // Set up input listener to update X actions breakdown dynamically
-        const breakdownCleanup = attachInputListeners(panel, inputField, (newValue) => {
+        const breakdownCleanup = attachInputListeners(panel, inputField, (typed) => {
+            // parseInt, as the game reads this box: "10k" starts 10 actions
+            const newValue = parseInt(typed) || 0;
             // Remove existing X actions breakdown
             const existingBreakdown = topLevelContent.querySelector('.mwi-actions-breakdown');
             if (existingBreakdown) {
@@ -795,7 +797,10 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
             updateSummary(initialValue);
 
             // Attach listener for future changes
-            trackPanelInputListener(panel, attachInputListeners(panel, inputField, updateSummary));
+            trackPanelInputListener(
+                panel,
+                attachInputListeners(panel, inputField, (typed) => updateSummary(parseInt(typed) || 0))
+            );
         } else if (netMissing) {
             profitSummaryDiv.textContent = `${baseSummary} | Total profit: -- ⚠`;
         } else {
@@ -1420,7 +1425,9 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
         }
 
         // Set up input listener to update X actions breakdown dynamically
-        const breakdownCleanup = attachInputListeners(panel, inputField, (newValue) => {
+        const breakdownCleanup = attachInputListeners(panel, inputField, (typed) => {
+            // parseInt, as the game reads this box: "10k" starts 10 actions
+            const newValue = parseInt(typed) || 0;
             // Remove existing X actions breakdown
             const existingBreakdown = topLevelContent.querySelector('.mwi-actions-breakdown');
             if (existingBreakdown) {
@@ -1496,7 +1503,10 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
             updateSummary(initialValue);
 
             // Attach listener for future changes
-            trackPanelInputListener(panel, attachInputListeners(panel, inputField, updateSummary));
+            trackPanelInputListener(
+                panel,
+                attachInputListeners(panel, inputField, (typed) => updateSummary(parseInt(typed) || 0))
+            );
         } else if (netMissing) {
             profitSummaryDiv.textContent = `${baseSummary} | Total profit: -- ⚠`;
         } else {

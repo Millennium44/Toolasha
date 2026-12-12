@@ -30,6 +30,7 @@ import domObserver from '../../../core/dom-observer.js';
 import marketAPI from '../../../api/marketplace.js';
 import { createCleanupRegistry } from '../../../utils/cleanup-registry.js';
 import { formatKMB, formatWithSeparator } from '../../../utils/formatters.js';
+import { parseShorthandAmount } from '../../../utils/number-parser.js';
 import { navigateToMarketplace, insertTabInOrder } from '../../../utils/marketplace-tabs.js';
 import { hasCoarsePointer } from '../../../utils/mobile.js';
 import { makeResizable } from '../../../utils/floating-panel.js';
@@ -1179,7 +1180,9 @@ class MarketHistoryPanel {
             const raw = input.value.trim();
             // An unreadable value is not a target and not an instruction to
             // clear one either; only an empty box means "stop watching this".
-            const price = raw === '' ? null : Number(raw.replace(/[,\s]/g, ''));
+            // The amount the box shows in the game's number format or en-US, with K/M/B ("4.2m"); the old strip of
+            // commas read "4.200" in a comma-decimal language as 4.2 coins
+            const price = raw === '' ? null : parseShorthandAmount(raw);
             const next = raw === '' || Number.isFinite(price) ? { side, price } : entry.target;
             // The reading at the moment the target was named is what an
             // aftermath is measured against later, so it is recorded with it

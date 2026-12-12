@@ -17,6 +17,7 @@ import {
 } from '../../utils/profit-helpers.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { findBestTaskShopValue } from '../../utils/task-shop-value.js';
+import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 
 export { findBestTaskShopValue };
@@ -225,7 +226,8 @@ export function getCowbellValue() {
  *
  * Reads the profit/hr the action panels have already computed and cached, so
  * this costs nothing extra and only reports a figure once the player has
- * actually seen alternatives. Returns null when there is nothing to compare to.
+ * actually seen alternatives. Returns null when there is nothing to compare to. An action the
+ * character cannot start (level and active teas) is not an alternative, though its tile still carries a figure.
  *
  * @param {string} [excludeActionHrid] - The task's own action, excluded
  * @returns {number|null} Best alternative profit per hour, or null
@@ -240,10 +242,11 @@ export function getBestAlternativeProfitPerHour(excludeActionHrid) {
     for (const [actionHrid, stats] of Object.entries(cached)) {
         if (actionHrid === excludeActionHrid) continue;
         const perHour = stats?.profitPerHour;
-        if (!Number.isFinite(perHour)) continue;
-        if (best === null || perHour > best) {
-            best = perHour;
-        }
+        if (!Number.isFinite(perHour) || (best !== null && perHour <= best)) continue;
+        // Teas count: a skill tea lifts the level and Artisan Tea raises the requirement. Only a known block
+        // removes an action; one whose requirement or setup cannot be read stays
+        if (actionStartEligibility(dataManager.getActionDetails?.(actionHrid)).status === 'blocked') continue;
+        best = perHour;
     }
 
     return best;
