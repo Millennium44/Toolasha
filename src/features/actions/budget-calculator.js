@@ -162,7 +162,13 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
         ownerId: RESERVATION_OWNER,
         upgradeItemLevel,
     });
-    return { n, materials, unresolvedMaterials: unresolvedForN(n + 1) };
+    // With nothing affordable the table holds zero-quantity lines, so the per
+    // action figure needs one action's lines to divide by something real.
+    const unitMaterials =
+        n > 0
+            ? null
+            : calculateMaterialRequirements(actionHrid, 1, false, { ownerId: RESERVATION_OWNER, upgradeItemLevel });
+    return { n, materials, unitMaterials, unresolvedMaterials: unresolvedForN(n + 1) };
 }
 
 /**
@@ -237,6 +243,18 @@ function showBreakdownModal(budget, result) {
     // from the following action are attached to the search result below.
     let hasUnpricedShortfall = false;
 
+    // Per action cost reads the one-action lines when the budget buys no action
+    if (result.n <= 0 && result.unitMaterials) {
+        for (const mat of result.unitMaterials) {
+            if (mat.itemHrid === COIN_HRID) {
+                perActionCost += mat.required;
+                continue;
+            }
+            const price = mat.isTradeable ? marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0) : null;
+            if (price?.ask > 0) perActionCost += price.ask * mat.required;
+        }
+    }
+
     const rows = result.materials
         .map((mat) => {
             const isCoin = mat.itemHrid === COIN_HRID;
@@ -247,7 +265,7 @@ function showBreakdownModal(budget, result) {
             const lineCost = isCoin ? mat.required : ask && mat.missing > 0 ? mat.missing * ask : 0;
             if (!isCoin && mat.isTradeable && mat.missing > 0 && !ask) hasUnpricedShortfall = true;
             totalSpend += lineCost;
-            if (ask) perActionCost += ask * (mat.required / (result.n || 1));
+            if (ask && result.n > 0) perActionCost += ask * (mat.required / result.n);
 
             const toBuyCell = mat.isTradeable
                 ? `<td style="${tdStyle}; color:${mat.missing > 0 ? '#e8a87c' : '#7ec87e'};">${formatWithSeparator(mat.missing)}</td>`

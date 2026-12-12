@@ -201,6 +201,15 @@ describe('budget calculator unpriced materials', () => {
         expect(ledger.reserved).toEqual([]);
     });
 
+    test('per action cost is the price of one action when the budget buys none', () => {
+        stageRecipe();
+        world.prices['/items/truffle'] = { ask: 40 };
+        const modal = calculate(5);
+        expect(modal.textContent).toContain('0 actions');
+        const footer = [...modal.querySelectorAll('tfoot tr')].find((tr) => tr.textContent.includes('Per action'));
+        expect(footer.textContent).toContain('50');
+    });
+
     test('stays quiet when every material a shortfall covers is priced', () => {
         stageRecipe();
         world.prices['/items/truffle'] = { ask: 40 };
