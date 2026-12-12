@@ -36,6 +36,15 @@ lists could be overwritten with an empty list. They are now kept and come back w
 The "Reroll spent" line disappeared when a free reroll replaced a task you had already paid to reroll. It now stays, and
 the task history names the new task.
 
+### Shrine upgrade costs count large credit amounts
+
+The game shortens credit costs of 100,000 and more, such as "240K", and the shrine cost table in the guild shop read that as 240. The totals, conversion amounts and Missing Mats list now use the full amount.
+
+### Houses panel no longer says "in hand" when you are short
+
+The line under a selected room said every material was in hand when you were missing only coins or an item nobody is
+selling. It now says how many coins you are short and how many missing materials have no price.
+
 ### Amounts you type are read as you mean them
 
 - The Philo calculator's price boxes read "1.5m" as 15 coins and "10k" as 10. They now take K, M and B.
