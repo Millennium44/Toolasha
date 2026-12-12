@@ -134,7 +134,8 @@ import {
     sparkText,
     measuredRuns,
 } from '../combat/labyrinth-run-ledger-math.js';
-import { labCapacity, labPerRunNeed, labShortfall, CRATE_SLOTS } from '../combat/labyrinth-stock-target.js';
+import { labCapacity, labPerRunNeed, labShortfall } from '../combat/labyrinth-stock-target.js';
+import { labyrinthPickedCrates } from '../../utils/labyrinth-session.js';
 import { rushFloorVerdict } from '../combat/labyrinth-rush-floor-verdict.js';
 import storage from '../../core/storage.js';
 import { runInBackground } from '../../utils/background-work.js';
@@ -3610,7 +3611,7 @@ class ConsumablesPanel {
      * Per the game's own model: a run takes in up to its capacity of torches,
      * shrouds and beacons (base 100/4/5, raised by the capacity upgrades — the
      * capacities are settings, since the upgrade levels are not in any payload
-     * this reads), plus exactly one crate per selected crate slot. Planned as
+     * this reads), plus exactly one crate per crate slot picked now. Planned as
      * fully spent, which is the ceiling a restock should be sized for.
      *
      * @returns {Array<{itemHrid: string, perRun: number}>} Empty when the game
@@ -3644,9 +3645,11 @@ class ConsumablesPanel {
             const { perRun, observedRuns } = labPerRunNeed(kind, capacity, this._ledgerRuns, basis);
             needs.push({ itemHrid: hrid, perRun, kind, basis, observedRuns, capacity });
         }
-        // One crate per selected slot per run - the slots the run itself names
-        for (const slot of CRATE_SLOTS) {
-            if (lab?.[slot]) needs.push({ itemHrid: lab[slot], perRun: 1 });
+        // One crate per picked slot per run. Sized for the runs still to come, so from the crates picked now: the
+        // last run's record keeps the crates it was entered with, and would size next week's stock from them
+        const picked = labyrinthPickedCrates(dataManager.characterData);
+        for (const itemHrid of [picked.tea, picked.coffee, picked.food]) {
+            if (itemHrid) needs.push({ itemHrid, perRun: 1 });
         }
         return needs;
     }
