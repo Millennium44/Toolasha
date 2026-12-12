@@ -444,6 +444,30 @@ describe('costing a target', () => {
         expect(target.cost).toBe(100_000_000 - 38_400_000);
     });
 
+    test('a two-handed target also credits the off-hand it displaces, by the same rule', () => {
+        game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
+        game.prices['/items/war_bow:0'] = { ask: 100_000_000, bid: 90_000_000 };
+        game.equipment = new Map([
+            ['/item_locations/main_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+            ['/item_locations/off_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+        ]);
+        watchTarget('/items/war_bow');
+        const [target] = watchedTargets();
+        // The sword in each hand is sold: the main hand's 38.4M, and the same piece in the off-hand
+        expect(target.cost).toBe(100_000_000 - 2 * 38_400_000);
+        expect(target.worn.offHandName).toBeTruthy();
+        expect(costFigureTitle(target)).toContain(' and ');
+    });
+
+    test('a one-handed target never credits the off-hand', () => {
+        game.equipment = new Map([
+            ['/item_locations/main_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+            ['/item_locations/off_hand', { itemHrid: '/items/cheese_sword', enhancementLevel: 0 }],
+        ]);
+        watchTarget('/items/holy_sword');
+        expect(watchedTargets()[0].cost).toBe(game.prices['/items/holy_sword:0'].ask - 38_400_000);
+    });
+
     test('a one-handed target is netted against the two-handed weapon being replaced', () => {
         game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
         game.prices['/items/war_bow:0'] = { ask: 100_000_000, bid: 90_000_000 };

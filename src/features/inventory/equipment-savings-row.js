@@ -1391,6 +1391,9 @@ function nameOf(itemHrid) {
  */
 function wornTradeIn(worn) {
     if (!worn) return 0;
+    // A two-handed weapon pushes the off-hand out of its slot: that piece is sold or freed on the
+    // way, by the same rule as the weapon it replaces (and Keep old gear turns both off together)
+    if (worn.alsoDisplaced) return wornTradeIn({ ...worn, alsoDisplaced: null }) + wornTradeIn(worn.alsoDisplaced);
     const level = worn.enhancementLevel || 0;
     const bid = sellPrice(worn.itemHrid, level);
     // The game floors the after-tax price of a sale to whole coins per unit
@@ -1420,6 +1423,13 @@ function wornRivalOfBody(itemHrid) {
     const slot = type.split('/').pop();
     const equipment = dataManager.getEquipment?.();
     const worn = equipment?.get?.(`/item_locations/${slot}`);
+    if (slot === 'two_hand') {
+        // Wielding it two-handed frees the off-hand slot too
+        const offHand = equipment?.get?.('/item_locations/off_hand') || null;
+        const main = worn || equipment?.get?.('/item_locations/main_hand') || null;
+        if (main) return offHand ? { ...main, alsoDisplaced: offHand } : main;
+        return null;
+    }
     if (worn) return worn;
 
     // A two-handed weapon sits in its own location, so a one-handed weapon and a
@@ -2726,7 +2736,14 @@ function costEveryTarget() {
             wornConsumed: Boolean(wornConsumed),
             noSell: targetNoSell(itemHrid, enhancementLevel),
             ownNoSell: target.noSell !== undefined,
-            worn: worn ? { ...worn, name: nameOf(worn.itemHrid), bid: wornBid } : null,
+            worn: worn
+                ? {
+                      ...worn,
+                      name: nameOf(worn.itemHrid),
+                      bid: wornBid,
+                      offHandName: worn.alsoDisplaced ? nameOf(worn.alsoDisplaced.itemHrid) : null,
+                  }
+                : null,
             // Coins to find: what the bar, the countdown, the sort and the totals fill against
             cost,
             // The cost with the sale value of any owned copy a route consumes counted in. Only
@@ -3217,7 +3234,10 @@ export function costFigureTitle(target) {
     }
 
     const sells = Boolean(target.worn) && !target.noSell && !target.wornConsumed;
-    const sale = sells ? `your ${target.worn.name} for ${formatKMB(target.worn.bid)}` : '';
+    const wornNames = target.worn?.offHandName
+        ? `${target.worn.name} and ${target.worn.offHandName}`
+        : target.worn?.name;
+    const sale = sells ? `your ${wornNames} for ${formatKMB(target.worn.bid)}` : '';
     if (target.enhancing) {
         // Enhancing the worn piece itself sells nothing, and the ladder's figure is its own
         const sold = sale && target.worn.itemHrid !== target.itemHrid && target.mode !== 'ladder';
@@ -3229,7 +3249,7 @@ export function costFigureTitle(target) {
     if (target.worn) {
         return target.noSell
             ? `${formatKMB(target.ask)} to buy. Keeping your ${target.worn.name}, so nothing is traded in.`
-            : `${formatKMB(target.ask)} to buy${sells ? `, less ${formatKMB(target.worn.bid)} for your ${target.worn.name}` : ''}.`;
+            : `${formatKMB(target.ask)} to buy${sells ? `, less ${formatKMB(target.worn.bid)} for your ${wornNames}` : ''}.`;
     }
     return `${formatKMB(target.ask)} to buy. Nothing in that slot to trade in.`;
 }
