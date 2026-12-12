@@ -18,28 +18,31 @@ import { row, blank, ROW_COLORS, shortDuration } from '../../utils/overlay-forma
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { accountBriefings, nextAttentionText, rankAttention } from './account-briefing.js';
-import {
-    accountReadFailure,
-    cachedAccount,
-    comparableSegment,
-    refreshAccount,
-    removeAccountCharacter,
-    windowChange,
-} from './account-data.js';
+import { accountReadFailure, cachedAccount, comparableSegment, refreshAccount, windowChange } from './account-data.js';
+import { hideCharacter, showAllCharacters } from '../../utils/hidden-characters.js';
 
 const ACCENT = '#c9a0ff';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The character whose remove button was pressed and is waiting for its "Yes" (never kept across a close) */
+/** The character whose ✕ was pressed and is waiting for its "Yes" (not kept across a close) */
 let confirmingId = null;
 
 /**
- * The small control that takes a character off the account: a press asks, "Yes" deletes. Manual only; the
- * character being played has none.
+ * Read the account again and redraw: what a hide or a Show changed is in the stored record, and the panel
+ * only ever draws what was read.
+ */
+async function reread() {
+    await refreshAccount(0);
+    accountPanel.render?.();
+}
+
+/**
+ * The small control that hides a character: a press asks, "Yes" hides. Nothing is deleted; the character
+ * is listed again when it is played. The character being played has none. A write that fails changes nothing.
  * @param {HTMLElement} detail - The character's second line
  * @param {Object} character - From the account
  */
-function appendRemoveControl(detail, character) {
+function appendHideControl(detail, character) {
     if (character.isCurrent) return;
     const control = document.createElement('span');
     Object.assign(control.style, { fontSize: '11px', whiteSpace: 'nowrap', marginLeft: '8px' });
@@ -53,11 +56,12 @@ function appendRemoveControl(detail, character) {
     };
     if (confirmingId === character.id) {
         control.append(
-            'Remove its saved history? ',
+            'Hide it? Its history is kept; it returns when played. ',
             link('Yes', ROW_COLORS.bad, async () => {
                 confirmingId = null;
-                await removeAccountCharacter(character.id);
-                accountPanel.render?.();
+                const done = await hideCharacter(character.id);
+                if (done) await reread();
+                else accountPanel.render?.();
             }),
             ' / ',
             link('No', ROW_COLORS.dim, () => {
@@ -65,7 +69,6 @@ function appendRemoveControl(detail, character) {
                 accountPanel.render?.();
             })
         );
-        control.title = 'Deletes this character’s networth history, queue snapshot, loot log and trade history here.';
     } else {
         control.append(
             link(
@@ -75,11 +78,31 @@ function appendRemoveControl(detail, character) {
                     confirmingId = character.id;
                     accountPanel.render?.();
                 },
-                'Remove this character from the account list'
+                'Hide this character from the account (its history is kept)'
             )
         );
     }
     detail.appendChild(control);
+}
+
+/**
+ * "N hidden · Show": the way back for characters hidden by hand.
+ * @param {HTMLElement} body - Where it goes
+ * @param {Object} data - The account
+ */
+function drawHiddenLine(body, data) {
+    if (!(data.hiddenCount > 0)) return;
+    const line = document.createElement('div');
+    Object.assign(line.style, { fontSize: '11px', color: ROW_COLORS.dim, margin: '4px 0' });
+    const show = document.createElement('a');
+    show.textContent = 'Show';
+    show.dataset.accountShowHidden = '1';
+    Object.assign(show.style, { color: ROW_COLORS.accent, cursor: 'pointer' });
+    show.addEventListener('click', async () => {
+        if (await showAllCharacters()) await reread();
+    });
+    line.append(`${data.hiddenCount} hidden · `, show);
+    body.appendChild(line);
 }
 
 /**
@@ -205,7 +228,9 @@ function drawNetworth(body, data) {
     const card = panelCard(body, 'Combined networth');
     card.appendChild(
         panelLine(
-            `Total (${counted.length} of ${data.characters.length} characters)`,
+            `Total (${counted.length} of ${data.characters.length} characters${
+                data.hiddenCount > 0 ? `, ${data.hiddenCount} hidden` : ''
+            })`,
             coins(total),
             ROW_COLORS.gold,
             'The sum of each character’s last recorded networth. A character with no networth history is not counted.'
@@ -264,7 +289,7 @@ function drawCharacters(body, data) {
             { text: `Last seen ${seen}`, color: ROW_COLORS.dim, ellipsis: true },
             { text: queue.text, color: queue.color, push: true },
         ]);
-        appendRemoveControl(detail, character);
+        appendHideControl(detail, character);
         card.appendChild(detail);
     }
 }
@@ -413,12 +438,14 @@ export const accountPanel = createPanel({
 
         if (!data.characters.length) {
             body.appendChild(panelNote('No characters found in storage yet.'));
+            drawHiddenLine(body, data);
             return;
         }
 
         drawNetworth(body, data);
         drawNeedsAttention(body, data);
         drawCharacters(body, data);
+        drawHiddenLine(body, data);
         body.appendChild(panelNote(`Read ${formatRelativeTime(Date.now() - data.at)} ago from stored history.`));
         // Stale figures with no sign that the refresh behind them is failing is
         // the one thing worse than no figures
@@ -465,6 +492,7 @@ export function registerAccountRow() {
 
             container.title =
                 `Last known networth across ${counted.length} character(s).` +
+                (data.hiddenCount > 0 ? `\n${data.hiddenCount} hidden` : '') +
                 (idle.length ? `\nIdle: ${idle.map((character) => character.name).join(', ')}` : '') +
                 '\nDouble-click for the whole account.';
         },

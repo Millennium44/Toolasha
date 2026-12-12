@@ -13,6 +13,7 @@ import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } fro
 import { makeResizable } from '../../utils/floating-panel.js';
 import { saveGeometry, restoreGeometry, clearSize } from '../../utils/panel-geometry.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
+import { readHiddenCharacters, hideCharacter, showAllCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import queueSnapshot from './queue-snapshot.js';
 import { queueTimeLeft } from './queue-projection.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -30,7 +31,9 @@ class QueueMonitorUI {
         this.isDragging = false;
         this.dragOffset = { x: 0, y: 0 };
         this._expandedChars = new Set();
-        this._confirmRemoveId = null;
+        this._confirmHideId = null;
+        /** characterId → when it was hidden, as last read from the shared record (empty when the read fails) */
+        this._hidden = {};
         this._initialized = false;
     }
 
@@ -67,12 +70,14 @@ class QueueMonitorUI {
 
         this._buildPanel();
         this._updateDisplay();
+        void this._reloadHidden();
 
         // Refresh display periodically
         this.timers.registerInterval(
             setInterval(async () => {
                 // Other tabs write their own character's entry as they play; pick those up first
                 await queueSnapshot.refresh();
+                this._hidden = await readHiddenCharacters();
                 this._updateDisplay();
             }, UPDATE_INTERVAL)
         );
@@ -372,18 +377,30 @@ class QueueMonitorUI {
         }
     }
 
+    /** Read the shared hidden-characters record and draw with it (a failed read hides nobody) */
+    async _reloadHidden() {
+        this._hidden = await readHiddenCharacters();
+        this._updateDisplay();
+    }
+
     /**
      * Update the display with current snapshot data
      */
     _updateDisplay() {
         if (!this.bodyEl) return;
 
-        const snapshots = queueSnapshot.getOtherCharacterSnapshots();
+        // A hidden character stays out until it has been played since: the snapshot's own `timestamp` (when
+        // that character's queue was taken) is later than when it was hidden. A snapshot a sync pull wrote
+        // keeps the timestamp it was taken with, so it does not bring the character back
+        const all = queueSnapshot.getOtherCharacterSnapshots();
+        const snapshots = all.filter((snap) => !isHiddenNow(this._hidden, snap.characterId, snap.timestamp));
+        const hiddenCount = all.length - snapshots.length;
 
         if (snapshots.length === 0) {
             this.bodyEl.innerHTML = `<div style="color:#666; font-size:11px; text-align:center; padding:4px 0;">
                 No other character data yet.<br>Switch characters to capture queue state.
             </div>`;
+            this._appendHiddenLine(hiddenCount);
             return;
         }
 
@@ -441,13 +458,14 @@ class QueueMonitorUI {
             html += `<span style="font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._escapeHtml(snap.characterName)}</span>`;
             html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;">${timeDisplay}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:10px;">${isExpanded ? '▾' : '▸'}</span>`;
-            // Removing a character is manual only, in two presses; the live character is never listed here
-            if (String(this._confirmRemoveId) === String(snap.characterId)) {
-                html += `<span data-qm-confirm="${snap.characterId}" style="font-size:10px; white-space:nowrap;">`;
-                html += `Remove? <a data-qm-remove-yes="${snap.characterId}" style="color:#e74c3c; cursor:pointer;">Yes</a> / `;
-                html += `<a data-qm-remove-no="${snap.characterId}" style="color:#aaa; cursor:pointer;">No</a></span>`;
+            // Hiding is by hand, in two presses, and deletes nothing; the live character is never listed here
+            if (String(this._confirmHideId) === String(snap.characterId)) {
+                html += `<span style="font-size:10px; white-space:nowrap;">`;
+                html += `Hide it? History is kept; it returns when played. `;
+                html += `<a data-qm-hide-yes="${snap.characterId}" style="color:#e74c3c; cursor:pointer;">Yes</a> / `;
+                html += `<a data-qm-hide-no="${snap.characterId}" style="color:#aaa; cursor:pointer;">No</a></span>`;
             } else {
-                html += `<span data-qm-remove="${snap.characterId}" title="Remove this character from the list" style="color:#666; font-size:11px; cursor:pointer; padding:0 2px;">✕</span>`;
+                html += `<span data-qm-hide="${snap.characterId}" title="Hide this character from the list (its history is kept)" style="color:#666; font-size:11px; cursor:pointer; padding:0 2px;">✕</span>`;
             }
             html += `</div>`;
             html += `<div class="toolasha-qm-age" style="color:${isStale ? '#f39c12' : '#666'}; font-size:10px; margin-left:14px; margin-top:2px;">Updated ${ageLabel}${isStale ? ' · stale' : ''}</div>`;
@@ -496,7 +514,6 @@ class QueueMonitorUI {
 
         this.bodyEl.innerHTML = html;
 
-        // Remove: a press asks, a second one on "Yes" deletes. Neither toggles the row
         const onTarget = (selector, handler) => {
             for (const node of this.bodyEl.querySelectorAll(selector)) {
                 node.addEventListener('click', (event) => {
@@ -505,22 +522,22 @@ class QueueMonitorUI {
                 });
             }
         };
-        onTarget('[data-qm-remove]', (node) => {
-            this._confirmRemoveId = node.dataset.qmRemove;
+        onTarget('[data-qm-hide]', (node) => {
+            this._confirmHideId = node.dataset.qmHide;
             this._updateDisplay();
         });
-        onTarget('[data-qm-remove-no]', () => {
-            this._confirmRemoveId = null;
+        onTarget('[data-qm-hide-no]', () => {
+            this._confirmHideId = null;
             this._updateDisplay();
         });
-        onTarget('[data-qm-remove-yes]', (node) => {
-            const characterId = node.dataset.qmRemoveYes;
-            this._confirmRemoveId = null;
-            queueSnapshot
-                .deleteSnapshot(characterId)
-                .catch((error) => console.error('[QueueMonitorUI] Removing a character failed:', error))
-                .finally(() => this._updateDisplay());
+        onTarget('[data-qm-hide-yes]', async (node) => {
+            const characterId = node.dataset.qmHideYes;
+            this._confirmHideId = null;
+            // A write that fails changes nothing on screen: the list is redrawn from what is stored
+            await hideCharacter(characterId);
+            await this._reloadHidden();
         });
+        this._appendHiddenLine(hiddenCount);
 
         // Attach click handlers for expand/collapse
         const charRows = this.bodyEl.querySelectorAll('[data-char-id]');
@@ -535,6 +552,26 @@ class QueueMonitorUI {
                 this._updateDisplay();
             });
         }
+    }
+
+    /**
+     * "N hidden · Show" under the list, when any character is hidden.
+     * @param {number} hiddenCount - How many are left out
+     */
+    _appendHiddenLine(hiddenCount) {
+        if (!(hiddenCount > 0) || !this.bodyEl) return;
+        const line = document.createElement('div');
+        line.style.cssText = 'color:#888; font-size:10px; margin-top:4px;';
+        const show = document.createElement('a');
+        show.textContent = 'Show';
+        show.dataset.qmShowHidden = '1';
+        show.style.cssText = 'color:#8ab4f8; cursor:pointer;';
+        show.addEventListener('click', async () => {
+            await showAllCharacters();
+            await this._reloadHidden();
+        });
+        line.append(`${hiddenCount} hidden · `, show);
+        this.bodyEl.appendChild(line);
     }
 
     /**

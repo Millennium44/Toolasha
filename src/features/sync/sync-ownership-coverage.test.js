@@ -1417,6 +1417,8 @@ describe('registry coverage', () => {
         // and a typo'd prefix covers nothing.
         // combatZoneTiers: no build writes it any more, but an older build on
         // another device still does, and keeping it owned lets a rollback sync it.
-        expect(unused).toEqual(['combatZoneTiers']);
+        // guildToken: the Guild Shop exchange reading (`guildTokenExchange`) is no longer written, with the
+        // dialog reader gone; copies stay on accounts that hold one and an older build still writes it.
+        expect(unused).toEqual(['combatZoneTiers', 'guildToken']);
     });
 });

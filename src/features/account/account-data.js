@@ -25,10 +25,10 @@ import dataManager from '../../core/data-manager.js';
 import { SNAPSHOT_PREFIX as BRIEFING_PREFIX, readSnapshotsFromKeys } from '../briefing/briefing-snapshot-store.js';
 import { queueTimeLeft } from '../queue-monitor/queue-projection.js';
 import { normalizeLegacySnapshot } from '../queue-monitor/queue-snapshot-legacy.js';
-import queueSnapshot from '../queue-monitor/queue-snapshot.js';
 import { showToast } from '../../utils/toast.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
 import { idsFromRecordKeys, recordKeysFor } from '../../utils/chunked-history.js';
+import { readHiddenCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 
 /** Where each recorder puts its per-character keys */
 export const NETWORTH_STORE = 'networthHistory';
@@ -414,7 +414,8 @@ export async function rememberCurrentCharacter() {
  * Read every character's residue out of storage.
  *
  * @param {number} [now] - Clock, injectable for tests
- * @returns {Promise<Object>} `{at, currentId, characters, combined, trend, changes, briefings}`
+ * @returns {Promise<Object>} `{at, currentId, characters, combined, trend, changes, briefings, hiddenCount}`; hidden
+ *   characters are in none of them
  */
 export async function readAccount(now = Date.now()) {
     // The game sends the character id as a number; every key in storage carries it as text. Left as it
@@ -449,13 +450,32 @@ export async function readAccount(now = Date.now()) {
 
     const namesById = (await storage.get(NAMES_KEY, SETTINGS_STORE, {})) || {};
 
-    const seriesById = {};
+    const allSeries = {};
     for (const id of ids) {
-        seriesById[id] = await readSeries(networthKeys, id);
+        allSeries[id] = await readSeries(networthKeys, id);
     }
 
+    // Hidden by hand, and not played since. Told by the character's own newest reading (a networth point
+    // `t` or the queue snapshot's `timestamp`), never by when a row was written here. The logged-in
+    // character is never hidden. A failed read answers nobody, so everyone shows
+    const hiddenAt = await readHiddenCharacters();
+    const hiddenIds = [];
+    const shownIds = [];
+    for (const id of ids) {
+        const series = allSeries[id] || [];
+        const activityAt = Math.max(
+            series.length ? series[series.length - 1].t || 0 : 0,
+            snapshotsById[id]?.timestamp || 0
+        );
+        if (id !== currentId && isHiddenNow(hiddenAt, id, activityAt)) hiddenIds.push(id);
+        else shownIds.push(id);
+    }
+    const hiddenSet = new Set(hiddenIds);
+    const seriesById = {};
+    for (const id of shownIds) seriesById[id] = allSeries[id];
+
     const characters = summarizeCharacters({
-        ids: [...ids],
+        ids: shownIds,
         seriesById,
         snapshotsById,
         namesById,
@@ -478,80 +498,19 @@ export async function readAccount(now = Date.now()) {
         // Read off the key list already in hand rather than with a scan of its
         // own — a snapshot lives in the settings store beside everything else
         // keyed per character
-        briefings: await readSnapshotsFromKeys(settingsKeys),
+        briefings: await readSnapshotsFromKeys(
+            settingsKeys.filter(
+                (key) =>
+                    !(
+                        typeof key === 'string' &&
+                        key.startsWith(BRIEFING_PREFIX) &&
+                        hiddenSet.has(key.slice(BRIEFING_PREFIX.length))
+                    )
+            )
+        ),
+        // How many were left out of the list and every figure above, for the panels to say so
+        hiddenCount: hiddenIds.length,
     };
-}
-
-/**
- * Every key one character's recorders keep, found from the key lists of their stores.
- *
- * The same prefixes `readAccount` enumerates by, plus the item-level networth snapshots that sit beside the
- * series: a character is on the account for as long as any of these exist.
- *
- * @param {string} id - Character id
- * @param {{networth: Array<string>, loot: Array<string>, settings: Array<string>}} keys - Each store's keys
- * @returns {Array<{store: string, key: string}>}
- */
-export function characterKeys(id, keys) {
-    const found = [];
-    const add = (store, list, match) => {
-        for (const key of list || []) if (typeof key === 'string' && match(key)) found.push({ store, key });
-    };
-    add(NETWORTH_STORE, keys.networth, (key) => {
-        return (
-            key === `${NETWORTH_PREFIX}${id}` ||
-            key === `networthDetail_${id}` ||
-            key.startsWith(`${NETWORTH_RECORD_PREFIX}_${id}_`) ||
-            key.startsWith(`networthDetail_${id}_`)
-        );
-    });
-    add(
-        LOOT_STORE,
-        keys.loot,
-        (key) => key === `${LOOT_PREFIX}${id}` || key.startsWith(`${LOOT_RECORD_PREFIX}_${id}_`)
-    );
-    add(SETTINGS_STORE, keys.settings, (key) => key === `${TRADE_PREFIX}${id}` || key === `${BRIEFING_PREFIX}${id}`);
-    found.push({ store: QUEUE_STORE, key: `${QUEUE_PREFIX}${id}` }, { store: QUEUE_STORE, key: `queueSeen_${id}` });
-    return found;
-}
-
-/**
- * Take one character off the account: delete what its recorders stored, so it stops being listed.
- *
- * Only ever run for a press on that character's remove button, and never for the character being played (its
- * recorders would write it straight back). The deleted history is gone from this device; a device that
- * still holds it can bring it back through the sync.
- *
- * @param {string|number} characterId - Whose records to remove
- * @returns {Promise<boolean>} False when refused (the logged-in character) or when a delete failed
- */
-export async function removeAccountCharacter(characterId) {
-    const id = String(characterId ?? '');
-    if (!id || id === String(dataManager.getCurrentCharacterId() ?? '')) return false;
-
-    try {
-        const [networth, loot, settings] = await Promise.all([
-            storage.getAllKeys(NETWORTH_STORE),
-            storage.getAllKeys(LOOT_STORE),
-            storage.getAllKeys(SETTINGS_STORE),
-        ]);
-        let ok = true;
-        for (const { store, key } of characterKeys(id, { networth, loot, settings })) {
-            if ((await storage.delete(key, store)) === false) ok = false;
-        }
-        // The queue monitor's own copy in memory, which a later reading would otherwise write back
-        await queueSnapshot.deleteSnapshot(id);
-        const names = (await storage.get(NAMES_KEY, SETTINGS_STORE, {})) || {};
-        if (id in names) {
-            const { [id]: _removed, ...rest } = names;
-            await storage.set(NAMES_KEY, rest, SETTINGS_STORE);
-        }
-        clearAccountCache();
-        return ok;
-    } catch (error) {
-        noteFailure('Could not remove the character', error);
-        return false;
-    }
 }
 
 /**

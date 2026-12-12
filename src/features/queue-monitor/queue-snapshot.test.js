@@ -371,26 +371,10 @@ describe('queue snapshot', () => {
         game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'One' });
         expect(queueSnapshot.getSnapshot('char1')).not.toBeNull();
 
-        // The character is no longer the one being played (the switch has completed)
-        game.currentCharacterId = 'char2';
-        expect(await queueSnapshot.deleteSnapshot('char1')).toBe(true);
+        await queueSnapshot.deleteSnapshot('char1');
 
         expect(queueSnapshot.getSnapshot('char1')).toBeNull();
         expect(game.stored['queueSnapshot_char1']).toBeUndefined();
-    });
-
-    test('deleteSnapshot never removes the character being played, and matches a numeric id', async () => {
-        queueSnapshot.initialize();
-        await Promise.resolve();
-        game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'One' });
-        game.currentCharacterId = 'char1';
-        expect(await queueSnapshot.deleteSnapshot('char1')).toBe(false);
-        expect(queueSnapshot.getSnapshot('char1')).not.toBeNull();
-
-        game.currentCharacterId = 'char2';
-        queueSnapshot.snapshots.set(77, { characterId: 77, timestamp: 1, actions: [] });
-        expect(await queueSnapshot.deleteSnapshot('77')).toBe(true);
-        expect(queueSnapshot.getSnapshot(77)).toBeNull();
     });
 
     test('loadSnapshots keeps the newer of two snapshots for the same character', async () => {

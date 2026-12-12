@@ -23,7 +23,13 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ handlers: new Map(), snapshots: [] }));
+const game = vi.hoisted(() => ({
+    handlers: new Map(),
+    snapshots: [],
+    hiddenRecord: {},
+    failRead: false,
+    failWrite: false,
+}));
 
 vi.mock('../../core/config.js', () => ({
     default: { Z_FLOATING_PANEL: 1000 },
@@ -42,7 +48,21 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 vi.mock('../../core/storage.js', () => ({
-    default: { get: vi.fn(async () => false), set: vi.fn() },
+    default: {
+        get: vi.fn(async (key, _store, fallback) => {
+            if (key === 'hiddenCharacters') {
+                if (game.failRead) throw new Error('read failed');
+                return game.hiddenRecord;
+            }
+            return fallback ?? false;
+        }),
+        set: vi.fn(),
+        update: vi.fn(async (key, mutate) => {
+            if (game.failWrite) return null;
+            game.hiddenRecord = mutate(game.hiddenRecord, true);
+            return { written: true, value: game.hiddenRecord };
+        }),
+    },
 }));
 
 vi.mock('../../utils/panel-geometry.js', () => ({
@@ -62,11 +82,6 @@ vi.mock('./queue-snapshot.js', () => ({
     default: {
         getOtherCharacterSnapshots: () => game.snapshots,
         getSeenAt: (id) => game.seen?.[id] || 0,
-        deleteSnapshot: async (id) => {
-            game.deleted = [...(game.deleted || []), id];
-            game.snapshots = game.snapshots.filter((snap) => String(snap.characterId) !== String(id));
-            return true;
-        },
         refresh: async () => {
             game.refreshes = (game.refreshes || 0) + 1;
         },
@@ -79,6 +94,9 @@ beforeEach(() => {
     document.body.innerHTML = '';
     game.handlers.clear();
     game.snapshots = [];
+    game.hiddenRecord = {};
+    game.failRead = false;
+    game.failWrite = false;
     vi.useFakeTimers();
 });
 
@@ -413,42 +431,105 @@ describe('a drag torn down mid-gesture', () => {
     });
 });
 
-describe('removing a character from the list', () => {
-    const snapshot = (id, name) => ({
+describe('hiding a character from the list', () => {
+    const snapshot = (id, name, timestamp = Date.now() - 60 * 60 * 1000) => ({
         characterId: id,
         characterName: name,
-        timestamp: Date.now() - 60 * 60 * 1000,
+        timestamp,
         totalQueueSeconds: 0,
         hasInfiniteAction: false,
         actions: [],
     });
+    const press = async (selector) => {
+        document.querySelector(selector).click();
+        await vi.advanceTimersByTimeAsync(0);
+    };
 
-    test('takes two presses, and "No" removes nothing', async () => {
-        game.deleted = [];
+    test('takes two presses; "No" hides nothing and the history is kept', async () => {
         game.snapshots = [snapshot(7, 'Alt Cow'), snapshot(8, 'Other Cow')];
         await queueMonitorUI.initialize();
 
-        document.querySelector('[data-qm-remove="7"]').click();
-        expect(document.body.textContent).toContain('Remove?');
-        expect(game.deleted).toEqual([]);
+        await press('[data-qm-hide="7"]');
+        expect(document.body.textContent).toContain('History is kept');
+        await press('[data-qm-hide-no="7"]');
+        expect(game.hiddenRecord).toEqual({});
+        expect(document.body.textContent).toContain('Alt Cow');
 
-        document.querySelector('[data-qm-remove-no="7"]').click();
-        expect(document.body.textContent).not.toContain('Remove?');
-        expect(game.deleted).toEqual([]);
-
-        document.querySelector('[data-qm-remove="7"]').click();
-        document.querySelector('[data-qm-remove-yes="7"]').click();
-        await vi.advanceTimersByTimeAsync(0);
-        expect(game.deleted).toEqual(['7']);
-        // Only that character leaves the list
+        await press('[data-qm-hide="7"]');
+        await press('[data-qm-hide-yes="7"]');
+        expect(Object.keys(game.hiddenRecord)).toEqual(['7']);
         expect(document.body.textContent).not.toContain('Alt Cow');
         expect(document.body.textContent).toContain('Other Cow');
+        expect(document.body.textContent).toContain('1 hidden');
+        // Nothing was deleted from the snapshots
+        expect(game.snapshots).toHaveLength(2);
+    });
+
+    test('Show brings every hidden character back', async () => {
+        game.snapshots = [snapshot(7, 'Alt Cow'), snapshot(8, 'Other Cow')];
+        game.hiddenRecord = { 7: Date.now(), 8: Date.now() };
+        await queueMonitorUI.initialize();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(document.body.textContent).toContain('2 hidden');
+
+        await press('[data-qm-show-hidden]');
+        expect(game.hiddenRecord).toEqual({});
+        expect(document.body.textContent).toContain('Alt Cow');
+        expect(document.body.textContent).toContain('Other Cow');
+        expect(document.body.textContent).not.toContain('hidden');
+    });
+
+    test('a character played since is listed again by itself', async () => {
+        const hiddenAt = Date.now() - 30 * 60 * 1000;
+        game.hiddenRecord = { 7: hiddenAt };
+        game.snapshots = [snapshot(7, 'Alt Cow', hiddenAt + 60_000)];
+        await queueMonitorUI.initialize();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(document.body.textContent).toContain('Alt Cow');
+    });
+
+    test('a row a sync pull wrote, with old activity, stays hidden', async () => {
+        const hiddenAt = Date.now() - 30 * 60 * 1000;
+        game.hiddenRecord = { 7: hiddenAt };
+        // Written just now by a pull, but the snapshot itself is from before it was hidden
+        game.snapshots = [snapshot(7, 'Alt Cow', hiddenAt - 3 * 60 * 60 * 1000)];
+        game.seen = { 7: Date.now() };
+        await queueMonitorUI.initialize();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(document.body.textContent).not.toContain('Alt Cow');
+        expect(document.body.textContent).toContain('1 hidden');
+    });
+
+    test('a failed read of the record shows everyone', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        game.failRead = true;
+        game.hiddenRecord = { 7: Date.now() };
+        game.snapshots = [snapshot(7, 'Alt Cow')];
+        await queueMonitorUI.initialize();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(document.body.textContent).toContain('Alt Cow');
+    });
+
+    test('a failed write changes nothing on screen', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        game.failWrite = true;
+        game.snapshots = [snapshot(7, 'Alt Cow')];
+        await queueMonitorUI.initialize();
+
+        await press('[data-qm-hide="7"]');
+        await press('[data-qm-hide-yes="7"]');
+
+        expect(document.body.textContent).toContain('Alt Cow');
+        expect(document.body.textContent).not.toContain('hidden');
     });
 
     test('pressing the button does not expand the row', async () => {
         game.snapshots = [{ ...snapshot(7, 'Alt Cow'), actions: [{ actionName: 'Milking', estimatedSeconds: 60 }] }];
         await queueMonitorUI.initialize();
-        document.querySelector('[data-qm-remove="7"]').click();
+        await press('[data-qm-hide="7"]');
         expect(document.body.textContent).not.toContain('Milking');
     });
 });

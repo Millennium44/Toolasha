@@ -49,8 +49,6 @@ toolashaRoot.Guild = {
     guildXPTrackerInstance,
     guildXPDisplay,
     guildCreditValue,
-    // Shared so guild-token-value (runs live in the sim and ui bundles) reads
-    // the Guild Shop exchange rate captured/hydrated here in the guild bundle
     guildRosterView,
     guildProfileBack,
     guildTrials,
