@@ -416,7 +416,10 @@ export async function rememberCurrentCharacter() {
  * @returns {Promise<Object>} `{at, currentId, characters, combined, trend, changes, briefings}`
  */
 export async function readAccount(now = Date.now()) {
-    const currentId = dataManager.getCurrentCharacterId();
+    // The game sends the character id as a number; every key in storage carries it as text. Left as it
+    // came, the logged-in character was a second member of the account beside its own stored rows
+    const rawId = dataManager.getCurrentCharacterId();
+    const currentId = rawId == null || rawId === '' ? null : String(rawId);
 
     const [networthKeys, queueValues, lootKeys, settingsKeys] = await Promise.all([
         storage.getAllKeys(NETWORTH_STORE),
