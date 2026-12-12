@@ -39,10 +39,10 @@ async function reread() {
 /**
  * The small control that hides a character: a press asks, "Yes" hides. Nothing is deleted; the character
  * is listed again when it is played. The character being played has none. A write that fails changes nothing.
- * @param {HTMLElement} detail - The character's second line
+ * @param {HTMLElement} host - What it is added to
  * @param {Object} character - From the account
  */
-function appendHideControl(detail, character) {
+function appendHideControl(host, character) {
     if (character.isCurrent) return;
     const control = document.createElement('span');
     Object.assign(control.style, { fontSize: '11px', whiteSpace: 'nowrap', marginLeft: '8px' });
@@ -82,7 +82,7 @@ function appendHideControl(detail, character) {
             )
         );
     }
-    detail.appendChild(control);
+    host.appendChild(control);
 }
 
 /**
@@ -272,14 +272,13 @@ function drawCharacters(body, data) {
     const card = panelCard(body, 'Characters');
 
     for (const character of data.characters) {
-        card.appendChild(
-            panelLine(
-                character.isCurrent ? `${character.name} (here)` : character.name,
-                coins(character.networth),
-                character.isCurrent ? ROW_COLORS.accent : ROW_COLORS.neutral,
-                character.named ? '' : 'This character has not been played since names started being recorded.'
-            )
+        const headline = panelLine(
+            character.isCurrent ? `${character.name} (here)` : character.name,
+            coins(character.networth),
+            character.isCurrent ? ROW_COLORS.accent : ROW_COLORS.neutral,
+            character.named ? '' : 'This character has not been played since names started being recorded.'
         );
+        card.appendChild(headline);
 
         const queue = queueText(character.queue);
         const seen = character.lastSeen ? formatRelativeTime(data.at - character.lastSeen) : 'never';
@@ -289,7 +288,8 @@ function drawCharacters(body, data) {
             { text: `Last seen ${seen}`, color: ROW_COLORS.dim, ellipsis: true },
             { text: queue.text, color: queue.color, push: true },
         ]);
-        appendHideControl(detail, character);
+        // The ✕ sits beside the name; the question it asks is a sentence, so it takes the line below
+        appendHideControl(confirmingId === character.id ? detail : headline.firstElementChild, character);
         card.appendChild(detail);
     }
 }
