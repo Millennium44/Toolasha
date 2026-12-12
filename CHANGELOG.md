@@ -16,7 +16,7 @@ Saving for a two-handed weapon now takes off what your one-handed weapon would s
 
 ### Budget calculator shows the cost of one action
 
-"Per action cost" read 0 when the budget was too small for a single action.
+"Per action cost" read 0 when the budget was too small for a single action. It is also marked "≥" when one of the materials has no price.
 
 ### Build Score opens on your own build
 

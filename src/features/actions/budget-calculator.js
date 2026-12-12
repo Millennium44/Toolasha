@@ -238,6 +238,8 @@ function showBreakdownModal(budget, result) {
 
     let totalSpend = 0;
     let perActionCost = 0;
+    // A tradeable input nobody is selling leaves the per action figure a minimum, and it is marked as one
+    let perActionPartial = false;
     // A quote can disappear after the search and before this modal renders.
     // Keep a defensive warning for that narrow race; unresolved requirements
     // from the following action are attached to the search result below.
@@ -252,6 +254,7 @@ function showBreakdownModal(budget, result) {
             }
             const price = mat.isTradeable ? marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0) : null;
             if (price?.ask > 0) perActionCost += price.ask * mat.required;
+            else if (mat.isTradeable && mat.required > 0) perActionPartial = true;
         }
     }
 
@@ -266,9 +269,11 @@ function showBreakdownModal(budget, result) {
             if (!isCoin && mat.isTradeable && mat.missing > 0 && !ask) hasUnpricedShortfall = true;
             totalSpend += lineCost;
             if (ask && result.n > 0) perActionCost += ask * (mat.required / result.n);
+            else if (!ask && mat.isTradeable && mat.required > 0) perActionPartial = true;
 
+            // Zero actions can round a quantity to -0, which would print its sign: hence the `|| 0` below
             const toBuyCell = mat.isTradeable
-                ? `<td style="${tdStyle}; color:${mat.missing > 0 ? '#e8a87c' : '#7ec87e'};">${formatWithSeparator(mat.missing)}</td>`
+                ? `<td style="${tdStyle}; color:${mat.missing > 0 ? '#e8a87c' : '#7ec87e'};">${formatWithSeparator(mat.missing || 0)}</td>`
                 : `<td style="${tdDimStyle}">—</td>`;
 
             const askCell = ask
@@ -283,7 +288,7 @@ function showBreakdownModal(budget, result) {
             return `
             <tr>
                 <td style="${tdLeftStyle}">${mat.itemName}</td>
-                <td style="${tdStyle}">${formatWithSeparator(mat.required)}</td>
+                <td style="${tdStyle}">${formatWithSeparator(mat.required || 0)}</td>
                 <td style="${tdStyle}; color:${mat.have >= mat.required ? '#7ec87e' : '#e0e0e0'};">${formatWithSeparator(mat.have)}</td>
                 ${toBuyCell}
                 ${askCell}
@@ -311,7 +316,7 @@ function showBreakdownModal(budget, result) {
             <tfoot>
                 <tr>
                     <td colspan="5" style="${summaryRowStyle}; text-align:left; color:#aaa;">Per action cost (ask)</td>
-                    <td style="${summaryRowStyle}">${formatKMB(Math.round(perActionCost))}</td>
+                    <td style="${summaryRowStyle}">${perActionPartial ? '≥ ' : ''}${formatKMB(Math.round(perActionCost))}</td>
                 </tr>
                 <tr>
                     <td colspan="5" style="${summaryRowStyle}; text-align:left; color:#aaa;">Total spend</td>
