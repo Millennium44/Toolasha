@@ -339,7 +339,7 @@ export function fullFloors(runs) {
             const shrouds = Number(entry.shrouds);
             const beacons = Number(entry.beacons);
             if (!Number.isFinite(shrouds) || shrouds < 0 || !Number.isFinite(beacons) || beacons < 0) continue;
-            out.push({ floor, shrouds, beacons });
+            out.push({ floor, shrouds, beacons, gaveUp: entry.gaveUp === true });
         }
     }
     return out;
@@ -355,21 +355,25 @@ export const MIN_FLOORS_FOR_DECISION = 3;
  * bound of what the floor needs without them: callers that act on it say how many floors were lit.
  * @param {Array<Object>} runs - Ledger records
  * @param {number} floor - Floor number
+ * @param {number|null} [max] - The skip limit N, when the figure is for the skip rule
  * @returns {{floors: number, shroudAverage: number, beaconAverage: number, lit: number, free: number,
  *   freeAverage: number|null}|null} Null when no full floor is recorded at this number: "no data" is not zero
  */
-export function floorSummary(runs, floor) {
+export function floorSummary(runs, floor, max = null) {
+    // A floor where the first beacon came after a shroud is one where walking was tried and given up: with a
+    // limit in hand it counts as at least one more than the limit, and it stays in the beacon-free sample
+    const need = (row) => (row.gaveUp && Number.isFinite(max) ? Math.max(row.shrouds, max + 1) : row.shrouds);
     const rows = fullFloors(runs).filter((row) => row.floor === floor);
     if (!rows.length) return null;
     const mean = (list, pick) => list.reduce((sum, row) => sum + pick(row), 0) / list.length;
-    const free = rows.filter((row) => row.beacons === 0);
+    const free = rows.filter((row) => row.beacons === 0 || (row.gaveUp && Number.isFinite(max)));
     return {
         floors: rows.length,
-        shroudAverage: mean(rows, (row) => row.shrouds),
+        shroudAverage: mean(rows, need),
         beaconAverage: mean(rows, (row) => row.beacons),
         lit: rows.length - free.length,
         free: free.length,
-        freeAverage: free.length ? mean(free, (row) => row.shrouds) : null,
+        freeAverage: free.length ? mean(free, need) : null,
     };
 }
 

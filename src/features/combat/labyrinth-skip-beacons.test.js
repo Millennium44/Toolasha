@@ -53,4 +53,33 @@ describe('judgeSkip thresholds', () => {
         ];
         expect(judgeSkip(base({ runs })).text).toContain('2 of them lit with beacons so the figure may be low');
     });
+
+    test('a lit average over the limit stops the skip even when the beacon-free floors look cheap', () => {
+        const lit = (n) => ({ shrouds: n, beacons: 2, spent: { shroud: 0, beacon: 0 }, partial: false });
+        const runs = [
+            ...runsAt(3, 0, 0, 0),
+            { key: '1', endedAt: 1, floors: { 3: lit(9) } },
+            { key: '2', endedAt: 2, floors: { 3: lit(9) } },
+        ];
+        expect(judgeSkip(base({ runs })).code).toBe('history-high');
+    });
+
+    test('floors where walking was given up keep the beacon-free average from learning only the easy ones', () => {
+        const gave = { shrouds: 1, beacons: 2, gaveUp: true, spent: { shroud: 0, beacon: 0 }, partial: false };
+        const runs = [
+            ...runsAt(3, 0),
+            { key: '1', endedAt: 1, floors: { 3: gave } },
+            { key: '2', endedAt: 2, floors: { 3: gave } },
+            { key: '3', endedAt: 3, floors: { 3: gave } },
+        ];
+        // with limit 1 each given-up floor counts as 2, so the average is 1.5 and the beacon-free sample has 4 floors
+        expect(judgeSkip(base({ runs, max: 1, held: 1 })).code).toBe('history-high');
+        // with the limit at 2 they count as 3: 2.25 over the limit
+        expect(judgeSkip(base({ runs })).code).toBe('history-high');
+    });
+
+    test('ledger switched on but not recording says to reload, a failed read says it could not be read', () => {
+        expect(judgeSkip(base({ recording: false })).code).toBe('ledger-reload');
+        expect(judgeSkip(base({ runs: null, readFailed: true }))).toMatchObject({ code: 'unreadable', latch: false });
+    });
 });

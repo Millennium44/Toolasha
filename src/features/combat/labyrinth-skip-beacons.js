@@ -8,6 +8,7 @@
  *
  * Rules, in order (the first that applies wins):
  *  1. ledger setting off          -> beacons (not latched): the history cannot exist, say so
+ *  1b. ledger on but not recording in this page -> beacons: reload
  *  2. history not read yet        -> beacons (not latched): treated as "no history", never as 0
  *  3. fewer than MIN_FLOORS_FOR_DECISION whole floors at this floor number -> beacons
  *  4. average rooms shrouded > N  -> beacons
@@ -37,10 +38,13 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
  * @param {{shrouds: number, partial: boolean}|null} args.live - What the ledger has counted on this floor so far
  *   (null when it is not following this run)
  * @param {number|null} args.held - Shrouds held, null when unknown
- * @param {boolean} args.ledgerOn - Whether the run ledger is recording
+ * @param {boolean} args.ledgerOn - Whether the run ledger setting is on
+ * @param {boolean} [args.recording] - Whether the ledger is actually following messages in this page (a setting
+ *   switched on mid-session needs a reload)
+ * @param {boolean} [args.readFailed] - The history read failed (not the same as an empty history)
  * @returns {{mode: 'skip'|'beacons'|'pending', latch: boolean, code: string, text: string}}
  */
-export function judgeSkip({ max, floor, runs, live, held, ledgerOn }) {
+export function judgeSkip({ max, floor, runs, live, held, ledgerOn, recording = true, readFailed = false }) {
     const verdict = (mode, code, text, latch = false) => ({ mode, latch, code, text });
     if (!ledgerOn) {
         return verdict(
@@ -50,10 +54,24 @@ export function judgeSkip({ max, floor, runs, live, held, ledgerOn }) {
                 'leaves unspent" in settings and reload.'
         );
     }
+    if (!recording) {
+        return verdict(
+            'beacons',
+            'ledger-reload',
+            'Not skipping beacons: the run ledger is switched on but not recording yet. Reload the page.'
+        );
+    }
+    if (readFailed) {
+        return verdict(
+            'beacons',
+            'unreadable',
+            'Not skipping beacons: the run history could not be read. Pressing Next tries again.'
+        );
+    }
     if (!Array.isArray(runs)) {
         return verdict('pending', 'pending', 'Not skipping beacons yet: reading the run history for this floor.');
     }
-    const summary = floorSummary(runs, floor);
+    const summary = floorSummary(runs, floor, max);
     const sample = decisionSample(summary);
     if (!sample) {
         const have = summary?.floors ?? 0;
@@ -67,8 +85,11 @@ export function judgeSkip({ max, floor, runs, live, held, ledgerOn }) {
                       'needed. Floors you watch from the first room to the way down count.'
         );
     }
-    const average = sample.average.toFixed(1);
-    if (sample.average > max) {
+    // A floor lit with beacons shows fewer shrouds than it needed, so a lit average over the limit already proves the
+    // need is over it, whatever the beacon-free floors say
+    const shownAverage = Math.max(sample.average, summary.shroudAverage);
+    const average = shownAverage.toFixed(1);
+    if (shownAverage > max) {
         return verdict(
             'beacons',
             'history-high',

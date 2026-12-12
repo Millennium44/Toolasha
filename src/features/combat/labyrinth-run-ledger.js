@@ -61,7 +61,7 @@ import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import { labyrinthRunState } from '../notifications/notification-predicates.js';
 import { foldFloors, closeFloors, mergeFloors } from './labyrinth-run-floors.js';
-import { setLiveFloor, clearLiveFloor } from './labyrinth-live-floor.js';
+import { setLiveFloor, clearLiveFloor, setLedgerRecording } from './labyrinth-live-floor.js';
 
 const STORAGE_KEY = 'labyrinthRunLedger';
 const STORE = 'labyrinth';
@@ -308,6 +308,7 @@ class LabyrinthRunLedger {
 
     initialize() {
         if (this.unregister) return;
+        setLedgerRecording(true);
         const onUpdate = (data, context) => {
             if (!isFromActiveSocket(context)) return;
             try {
@@ -332,6 +333,7 @@ class LabyrinthRunLedger {
         this.stateOwner = null;
         this.recorded.clear();
         clearLiveFloor();
+        setLedgerRecording(false);
     }
 
     /**
@@ -386,7 +388,8 @@ class LabyrinthRunLedger {
             characterId: owner,
             runKey: labyrinthRunStamp(run.key) || run.key,
             floor,
-            shrouds: Number(entry.shrouds) || 0,
+            // Never below what the supply count says was spent: a shroud no room accounted for still went
+            shrouds: Math.max(Number(entry.shrouds) || 0, Number(entry.spent?.shroud) || 0),
             beacons: Number(entry.beacons) || 0,
             partial: entry.partial === true,
         });

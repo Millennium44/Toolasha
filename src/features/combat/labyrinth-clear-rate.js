@@ -112,8 +112,8 @@ import {
 import { createScaleControl } from './labyrinth-grid-scale.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { labyrinthCratesInForce, labyrinthRunStamp } from '../../utils/labyrinth-session.js';
-import { readScoped } from '../../utils/character-key.js';
-import { getLiveFloor } from './labyrinth-live-floor.js';
+import { readScopedChecked } from '../../utils/character-key.js';
+import { getLiveFloor, isLedgerRecording } from './labyrinth-live-floor.js';
 import { judgeSkip, SKIP_BEACONS_MAX_DEFAULT } from './labyrinth-skip-beacons.js';
 
 /**
@@ -359,6 +359,7 @@ class LabyrinthClearRate {
             // Editable from the Settings page too: the gear panel and the Next hover follow
             ...['labyrinthSkipBeacons', 'labyrinthSkipBeaconsMax'].map((key) =>
                 config.onSettingChange(key, () => {
+                    this.resetSkipLatch();
                     this.syncSkipBeaconsControls();
                     this.refreshStepButtons();
                 })
@@ -883,6 +884,7 @@ class LabyrinthClearRate {
             this._stagedBeaconPlan = null;
             // And so are the skip-beacons history and the verdict latched for the floor
             this._skipHistory = null;
+            this._skipHistoryFailed = null;
             this._skipLatch = null;
             this.combatCache.clear();
             this._combatCacheMeta.clear();
@@ -3959,7 +3961,8 @@ class LabyrinthClearRate {
             'reveal as they clear and shrouds only when blocked. It needs three whole floors recorded at that floor ' +
             'number by the run ledger, and goes back to beacons when the floor passes the limit or shrouds run low';
         skipButton.addEventListener('click', () => {
-            config.setSetting('labyrinthSkipBeacons', !this.skipOptionOn());
+            config.setSetting('labyrinthSkipBeacons', config.getSettingValue('labyrinthSkipBeacons', false) !== true);
+            this.resetSkipLatch();
             this.syncSkipBeaconsControls();
             this.refreshStepButtons();
         });
@@ -3974,6 +3977,7 @@ class LabyrinthClearRate {
         skipLimit.addEventListener('change', () => {
             const n = Math.min(10, Math.max(0, Math.floor(Number(skipLimit.value))));
             config.setSettingValue('labyrinthSkipBeaconsMax', Number.isFinite(n) ? n : SKIP_BEACONS_MAX_DEFAULT);
+            this.resetSkipLatch();
             this.syncSkipBeaconsControls();
             this.refreshStepButtons();
         });
@@ -4493,6 +4497,8 @@ class LabyrinthClearRate {
 
     /** One Next press: carry out `describeNextStep()` and, on the beacon stage, re-run Path once the beacons are in */
     async pressNextStep() {
+        // A failed history read is tried again on a press, never in a loop
+        this._skipHistoryFailed = null;
         // Held for the re-path a reveal set off: the stored plan is from before the reveal, so nothing is queued
         if (this.stepHoldActive()) {
             this.refreshStepButtons();
@@ -4641,7 +4647,16 @@ class LabyrinthClearRate {
 
     /** Whether the "skip beacons when a floor usually needs few shrouds" option is on */
     skipOptionOn() {
-        return config.getSettingValue('labyrinthSkipBeacons', false) === true;
+        // Next only exists with the step buttons; without them Path must not change either
+        return (
+            !!config.getSetting('labyrinthPathStepper') &&
+            config.getSettingValue('labyrinthSkipBeacons', false) === true
+        );
+    }
+
+    /** Forget the verdict latched for the floor; the next reading decides again (and relatches if it must) */
+    resetSkipLatch() {
+        this._skipLatch = null;
     }
 
     /** The shroud limit N of the skip-beacons option, whole, 0-10 */
@@ -4670,17 +4685,19 @@ class LabyrinthClearRate {
         const pending = this._skipHistoryLoading;
         if (pending && pending.characterId === characterId && pending.run === run) return;
         this._skipHistoryLoading = { characterId, run };
-        void readScoped('labyrinthRunLedger', 'labyrinth', [])
-            .catch(() => null)
-            .then((runs) => {
+        void readScopedChecked('labyrinthRunLedger', 'labyrinth')
+            .catch(() => ({ ok: false, value: null }))
+            .then((read) => {
+                const runs = read?.ok ? (Array.isArray(read.value) ? read.value : []) : null;
                 if (this._skipHistoryLoading?.characterId === characterId && this._skipHistoryLoading.run === run) {
                     this._skipHistoryLoading = null;
                 }
                 if ((dataManager.getCurrentCharacterId() ?? null) !== characterId) return;
                 const now = labyrinthRunStamp(findLabyrinthPanel()?.props?.characterLabyrinth?.startedAt);
                 if (now !== run) return;
-                // A read that failed is "not loaded", never an empty history
-                this._skipHistory = Array.isArray(runs) ? { characterId, run, runs } : null;
+                // A read that failed is "could not be read", never an empty history; the next press tries once more
+                this._skipHistory = runs ? { characterId, run, runs } : null;
+                this._skipHistoryFailed = runs ? null : { characterId, run };
                 this.refreshStepButtons();
             });
     }
@@ -4704,7 +4721,9 @@ class LabyrinthClearRate {
         }
         const history = this._skipHistory;
         const known = history && history.characterId === characterId && history.run === run;
-        if (!known) this.loadSkipHistory(characterId, run);
+        const failed = this._skipHistoryFailed;
+        const readFailed = !known && !!failed && failed.characterId === characterId && failed.run === run;
+        if (!known && !readFailed) this.loadSkipHistory(characterId, run);
         const live = getLiveFloor();
         const mine = live && live.characterId === characterId && live.runKey === run && live.floor === floor;
         const supplies = this.getSupplyCounts();
@@ -4715,6 +4734,8 @@ class LabyrinthClearRate {
             live: mine ? live : null,
             held: supplies.known && Number.isFinite(supplies.shroud) ? supplies.shroud : null,
             ledgerOn: !!config.getSetting('labyrinthRunLedger'),
+            recording: isLedgerRecording(),
+            readFailed,
         });
         if (verdict.latch) this._skipLatch = { characterId, run, floor, verdict };
         return verdict;
@@ -6114,7 +6135,7 @@ class LabyrinthClearRate {
      *   null when the room has not been judged
      * @returns {{tiles: Array<Object|null>, unjudged: Array<Object>}}
      */
-    buildPathTiles(flat, { threshold, unknownMode, chanceOf, secondsOf = null }) {
+    buildPathTiles(flat, { threshold, unknownMode, chanceOf, secondsOf = null, unjudgedMode = unknownMode }) {
         const tiles = new Array(flat.length).fill(null);
         const unjudged = [];
 
@@ -6156,9 +6177,12 @@ class LabyrinthClearRate {
             const tile = tiles[i];
             if (!tile || tile.cleared || tile.isEntrance || tile.isExit) continue;
             if (!tile.isUnknown && !tile.unjudged) continue;
-            if (unknownMode === 'shroud') {
+            // A revealed room the sims could not judge keeps the player's own choice even when skipping counts
+            // unseen rooms as clearable
+            const mode = tile.isUnknown ? unknownMode : unjudgedMode;
+            if (mode === 'shroud') {
                 tile.needsShroud = true;
-            } else if (unknownMode === 'avoid') {
+            } else if (mode === 'avoid') {
                 tiles[i] = null;
             }
         }
@@ -6220,7 +6244,8 @@ class LabyrinthClearRate {
 
         // Skip beacons costs rooms nobody has seen as clearable, not as shrouds (which would make the route wait on
         // every hidden room); the saved "?" setting and the toolbar choice are left as they are
-        let unknownMode = this.playerUnknownMode();
+        const playerMode = this.playerUnknownMode();
+        let unknownMode = playerMode;
         const skipOverride = unknownMode === 'shroud' && this.skipDecision().mode === 'skip';
         if (skipOverride) unknownMode = 'clearable';
 
@@ -6275,7 +6300,7 @@ class LabyrinthClearRate {
 
             // First pass, against the board as it was when the button went
             // down, only to find the fights worth simulating
-            const scouted = this.buildPathTiles(flat, { threshold, unknownMode, chanceOf });
+            const scouted = this.buildPathTiles(flat, { threshold, unknownMode, chanceOf, unjudgedMode: playerMode });
             const combatToSim = [];
             const queued = new Set();
             for (const { room, roomLevel } of scouted.unjudged) {
@@ -6358,7 +6383,13 @@ class LabyrinthClearRate {
                 seconds.delete(key);
             }
             skillingResults.clear();
-            const { tiles } = this.buildPathTiles(fresh, { threshold, unknownMode, chanceOf, secondsOf });
+            const { tiles } = this.buildPathTiles(fresh, {
+                threshold,
+                unknownMode,
+                chanceOf,
+                secondsOf,
+                unjudgedMode: playerMode,
+            });
             this._pathThreshold = threshold;
             this.syncSkillingTileBadges(fresh, cells, cols, skillingResults);
 

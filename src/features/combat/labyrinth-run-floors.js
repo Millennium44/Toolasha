@@ -15,6 +15,8 @@
  * - `beacons`: beacons placed. The beacon count's fall, or, when the count did not fall (a preserved beacon), an
  *   update that revealed rooms without clearing any.
  * - `spent`: what the supply counts actually fell by on the floor (the existing ledger rule: falls only).
+ * - `gaveUp` (optional, only ever true): the first beacon came after at least one shroud, so walking was tried and
+ *   given up. The skip rule counts such a floor as needing at least N+1 shrouds.
  * - `partial`: the floor was not watched from its first sighting to the descent, so its figures are floors, not
  *   measurements, and no average may read them. Set when the first sighting of the floor already had cleared rooms
  *   (joined mid-floor, a reload), when one update cleared a room that was never seen revealed or cleared two rooms
@@ -76,6 +78,16 @@ function clearedCount(codes) {
     return n;
 }
 
+/** Cells revealed (anything but hidden) */
+function revealedCount(codes) {
+    let n = 0;
+    for (const row of codes) for (const ch of row) if (ch !== '.') n++;
+    return n;
+}
+
+/** A floor opens with the entrance and its two neighbours revealed (wire fixture `entry`) */
+const FRESH_REVEALED = 3;
+
 /** Whether the bottom-right cell (the exit) reads cleared */
 function exitCleared(codes) {
     const last = codes[codes.length - 1];
@@ -130,8 +142,9 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             if (floorNow < grid.floor || !exitCleared(grid.codes)) closed = { ...closed, partial: true };
             next[grid.floor] = closed;
         }
-        // Fresh only when nothing but the entrance is cleared: anything more was done before this sighting
-        next[floorNow] = emptyEntry(clearedCount(codes) > 1);
+        // Fresh only when nothing but the entrance is cleared and no more than its two neighbours are revealed:
+        // anything more (cleared rooms, beacons already placed) was done before this sighting
+        next[floorNow] = emptyEntry(clearedCount(codes) > 1 || revealedCount(codes) > FRESH_REVEALED);
         return { floors: next, grid: { floor: floorNow, codes } };
     }
 
@@ -145,6 +158,7 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     let missed = 0;
     let other = 0;
     let entered = 0;
+    let enteredBefore = 0;
     let revealed = 0;
     for (let y = 0; y < codes.length; y++) {
         for (let x = 0; x < codes[y].length; x++) {
@@ -156,11 +170,14 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             else if (was === 'c') {
                 if (now === 'x') candidates++;
                 else entered++;
-            } else if (was === 'e') entered++;
-            else other++;
+            } else if (was === 'e') {
+                entered++;
+                enteredBefore++;
+            } else other++;
         }
     }
     let { shrouds, beacons, partial } = entry;
+    let shroudRooms = 0;
     if (missed > 0) partial = true;
     if (candidates > 0) {
         if (falls.torch > 0) {
@@ -172,13 +189,27 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             partial = true;
         } else {
             shrouds += candidates;
+            shroudRooms = candidates;
         }
     }
+    // A room entered earlier (a fight left unfinished) that clears with no torch spent and a shroud gone was
+    // shrouded: its entry count never marks it as a shroud, the supply count does
+    if (enteredBefore > 0 && falls.torch === 0 && spend.shroud > 0) {
+        if (enteredBefore > 1 || candidates > 0 || spend.shroud > 1) partial = true;
+        else {
+            shrouds += 1;
+            shroudRooms = 1;
+        }
+    }
+    // A shroud gone that no room accounts for: the floor was not read whole
+    if (spend.shroud > shroudRooms) partial = true;
     const clears = candidates + entered + other + missed;
-    if (spend.beacon > 0) beacons += spend.beacon;
-    else if (revealed > 0 && clears === 0) beacons += 1;
+    const placed = spend.beacon > 0 ? spend.beacon : revealed > 0 && clears === 0 ? 1 : 0;
+    // The first beacon after at least one shroud: walking was tried on this floor and given up
+    const gaveUp = entry.gaveUp === true || (placed > 0 && entry.beacons === 0 && entry.shrouds >= 1);
+    beacons += placed;
     return {
-        floors: { ...held, [floorNow]: { ...entry, shrouds, beacons, partial } },
+        floors: { ...held, [floorNow]: { ...entry, shrouds, beacons, partial, ...(gaveUp ? { gaveUp: true } : {}) } },
         grid: { floor: floorNow, codes },
     };
 }
@@ -215,7 +246,10 @@ export function mergeFloors(stored, memory) {
             if (isMap(entry)) out[floor] = entry;
             continue;
         }
-        out[floor] = held.partial !== true && entry.partial === true ? held : entry;
+        const keep = held.partial !== true && entry.partial === true ? held : entry;
+        // The flag of a copy that saw the beacon come after a shroud survives whichever copy stands
+        const flagged = held.gaveUp === true || entry.gaveUp === true;
+        out[floor] = flagged && keep.gaveUp !== true ? { ...keep, gaveUp: true } : keep;
     }
     return out;
 }

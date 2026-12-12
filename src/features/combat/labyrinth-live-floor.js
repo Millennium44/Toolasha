@@ -6,6 +6,17 @@
  */
 
 let live = null;
+let recording = false;
+
+/** The ledger started or stopped following the labyrinth messages (a setting switched on mid-session does not start it) */
+export function setLedgerRecording(value) {
+    recording = !!value;
+}
+
+/** Whether the ledger is following the labyrinth messages in this page */
+export function isLedgerRecording() {
+    return recording;
+}
 
 /**
  * @param {{characterId: *, runKey: string, floor: number, shrouds: number, beacons: number, partial: boolean}} value

@@ -196,7 +196,7 @@ const { default: labyrinthClearRate } = await import('./labyrinth-clear-rate.js'
 const { default: dataManager } = await import('../../core/data-manager.js');
 const { resetPanelCache } = await import('./labyrinth-path-stepper.js');
 const { default: config } = await import('../../core/config.js');
-const { setLiveFloor, clearLiveFloor } = await import('./labyrinth-live-floor.js');
+const { setLiveFloor, clearLiveFloor, setLedgerRecording } = await import('./labyrinth-live-floor.js');
 
 const SIDE = 4; // floor 1 is a 4 x 4 grid
 const shown = (over = {}) => ({ roomType: '/labyrinth_room_types/combat', ...over });
@@ -313,6 +313,7 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
 
     beforeEach(() => {
         settings.map.clear();
+        setLedgerRecording(true);
         settings.map.set('labyrinthSkipBeacons', true);
         settings.map.set('labyrinthSkipBeaconsMax', 2);
         db.map.clear();
@@ -332,6 +333,7 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
         labyrinthClearRate._shroudStepPlan = null;
         labyrinthClearRate._beaconPlanCells = null;
         clearLiveFloor();
+        setLedgerRecording(false);
         document.getElementById('root')?.remove();
         document.body.innerHTML = '';
     });
@@ -627,5 +629,62 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
         expect(pressed).toEqual([]);
         await labyrinthClearRate.pressNextStep();
         expect(pressed).toEqual(['route']);
+    });
+
+    test('a failed history read says so, is not an empty history, and is tried again on the next press only', async () => {
+        db.map.set(LEDGER_KEY, SKIP_HISTORY());
+        db.unavailable = true;
+        labyrinthClearRate.skipDecision();
+        await vi.waitFor(() => expect(labyrinthClearRate._skipHistoryFailed).toBeTruthy());
+        expect(next().reason).toContain('could not be read');
+        // no loop: describing again does not start another read
+        const tries = vi.spyOn(labyrinthClearRate, 'loadSkipHistory');
+        next();
+        next();
+        expect(tries).not.toHaveBeenCalled();
+        db.unavailable = false;
+        await labyrinthClearRate.pressNextStep();
+        await vi.waitFor(() => expect(labyrinthClearRate._skipHistory?.runs).toHaveLength(5));
+        expect(labyrinthClearRate._skipHistoryFailed).toBeNull();
+    });
+
+    test('the option does nothing while the step buttons are off', async () => {
+        await history(SKIP_HISTORY());
+        config.getSetting.mockImplementation((key) => key !== 'labyrinthPathStepper');
+        expect(labyrinthClearRate.skipDecision()).toEqual({ mode: 'off' });
+    });
+
+    test('changing N, or switching the option off and on, clears the latch unless the floor already used more', async () => {
+        await history(SKIP_HISTORY());
+        live({ shrouds: 3 });
+        expect(labyrinthClearRate.skipDecision()).toMatchObject({ code: 'count', latch: true });
+        // N raised past what the floor used: skipping can resume
+        settings.map.set('labyrinthSkipBeaconsMax', 4);
+        labyrinthClearRate.resetSkipLatch();
+        expect(labyrinthClearRate.skipDecision().mode).toBe('skip');
+        // N lowered below what the floor used: it latches again at once
+        settings.map.set('labyrinthSkipBeaconsMax', 2);
+        labyrinthClearRate.resetSkipLatch();
+        expect(labyrinthClearRate.skipDecision()).toMatchObject({ code: 'count', latch: true });
+    });
+
+    test('a switched-on ledger that is not recording says to reload instead of waiting', async () => {
+        await history(SKIP_HISTORY());
+        setLedgerRecording(false);
+        clearLiveFloor();
+        expect(next().reason).toContain('Reload the page');
+    });
+
+    test('Path under skip keeps the player choice for revealed rooms the sims could not judge', () => {
+        const flat = [null, shown({ monsterHrid: '/monsters/x', recommendedLevel: 30 }), null, null];
+        const { tiles } = labyrinthClearRate.buildPathTiles(flat, {
+            threshold: 0.7,
+            unknownMode: 'clearable',
+            unjudgedMode: 'shroud',
+            chanceOf: () => null,
+        });
+        expect(tiles[1].unjudged).toBe(true);
+        expect(tiles[1].needsShroud).toBe(true);
+        expect(tiles[2].needsShroud).toBe(false);
     });
 });

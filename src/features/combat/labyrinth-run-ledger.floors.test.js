@@ -85,7 +85,8 @@ const gridOf = (rows) =>
             };
         })
     );
-const FLOOR1 = ['xc..', 'cc..', '....', '....'];
+const FLOOR1 = ['xc..', 'c...', '....', '....'];
+const FRESH = FLOOR1;
 const OPEN = ['xccc', 'cccc', 'cccc', 'cccc'];
 /** Clear the rest of an open floor one room per message, each entered (a torch spent) */
 const clearRest = (s, from, stepFn) => {
@@ -124,7 +125,8 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
     });
 
     test('an entered room does not count: entry seen first, a first-try win, or a torch spent in the update', () => {
-        let s = step({ phase: 'unknown', run: null }, {}, OPEN);
+        let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        s = step(s, {}, OPEN);
         s = step(s, {}, ['xecc', 'cccc', 'cccc', 'cccc']);
         s = step(s, { torchCount: 99 }, ['xxcc', 'cccc', 'cccc', 'cccc']);
         // a first try win: entry count still on the cleared cell
@@ -176,13 +178,14 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
 
     test('a clear that reveals rooms is not a beacon', () => {
         let s = step({ phase: 'unknown', run: null }, {});
-        s = step(s, { torchCount: 99 }, ['xe..', 'cc..', '....', '....']);
+        s = step(s, { torchCount: 99 }, ['xe..', 'c...', '....', '....']);
         s = step(s, {}, ['xxcc', 'cc..', '....', '....']);
         expect(floorOf(s, 1).beacons).toBe(0);
     });
 
     test('the descent closes a floor as whole only when its exit was seen cleared', () => {
-        let s = step({ phase: 'unknown', run: null }, {}, OPEN);
+        let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        s = step(s, {}, OPEN);
         s = step(s, {}, ['xxcc', 'cccc', 'cccc', 'cccc']);
         s = clearRest(s, ['xxcc', 'cccc', 'cccc', 'cccc'], step);
         s = step(s, { currentFloor: 2 }, ['x...', '....', '....', '....']);
@@ -194,7 +197,8 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
     });
 
     test('the floor a run ended on is partial in the saved record, earlier whole floors are kept', () => {
-        let s = step({ phase: 'unknown', run: null }, {}, OPEN);
+        let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        s = step(s, {}, OPEN);
         s = step(s, {}, ['xxcc', 'cccc', 'cccc', 'cccc']);
         s = clearRest(s, ['xxcc', 'cccc', 'cccc', 'cccc'], step);
         s = step(s, { currentFloor: 2 }, ['x...', '....', '....', '....']);
@@ -214,15 +218,51 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
     });
 
     test('floors past 8 use a full 8x8 grid like any other', () => {
-        const big = (cleared) => {
-            const rows = Array.from({ length: 8 }, () => 'c'.repeat(8));
-            rows[0] = `x${'c'.repeat(7)}`;
-            for (const [y, x] of cleared) rows[y] = `${rows[y].slice(0, x)}x${rows[y].slice(x + 1)}`;
-            return rows;
-        };
-        let s = step({ phase: 'unknown', run: null }, { currentFloor: 9 }, big([]));
-        s = step(s, { currentFloor: 9 }, big([[0, 1]]));
+        const hidden = '.'.repeat(8);
+        const fresh = ['xc......', 'c.......', ...Array(6).fill(hidden)];
+        const after = ['xxc.....', 'cc......', ...Array(6).fill(hidden)];
+        let s = step({ phase: 'unknown', run: null }, { currentFloor: 9 }, fresh);
+        s = step(s, { currentFloor: 9 }, after);
         expect(floorOf(s, 9)).toMatchObject({ shrouds: 1, partial: false });
+    });
+
+    test('a room entered earlier and then shrouded counts as a shroud, and the live count never reads below the spend', () => {
+        let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        s = step(s, { torchCount: 99 }, ['xe..', 'c...', '....', '....']);
+        s = step(s, { torchCount: 99, shroudCount: 5 }, ['xx..', 'cc..', '....', '....']);
+        expect(floorOf(s, 1)).toMatchObject({ shrouds: 1, partial: false });
+        expect(floorOf(s, 1).spent.shroud).toBe(1);
+    });
+
+    test('a shroud gone that no room accounts for makes the floor partial', () => {
+        let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        s = step(s, { shroudCount: 5 }, ['xc..', 'cc..', '....', '....']);
+        expect(floorOf(s, 1).partial).toBe(true);
+    });
+
+    test('the published live count is never below the shrouds spent', () => {
+        labyrinthRunLedger.cleanup();
+        labyrinthRunLedger.observe(lab({ roomData: gridOf(FRESH) }));
+        labyrinthRunLedger.observe(lab({ shroudCount: 4, roomData: gridOf(['xc..', 'cc..', '....', '....']) }));
+        expect(getLiveFloor().shrouds).toBeGreaterThanOrEqual(2);
+        labyrinthRunLedger.cleanup();
+    });
+
+    test('a floor first seen with beacons already placed is partial, one with only the entrance area is whole', () => {
+        let s = step({ phase: 'unknown', run: null }, {}, ['xc..', 'cc..', '..c.', '....']);
+        expect(floorOf(s, 1).partial).toBe(true);
+        s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        expect(floorOf(s, 1).partial).toBe(false);
+    });
+
+    test('the first beacon after a shroud is flagged, and the flag survives the merge either way', () => {
+        let s = step({ phase: 'unknown', run: null }, {}, FRESH);
+        s = step(s, {}, ['xx..', 'cc..', '....', '....']);
+        s = step(s, {}, ['xx..', 'cc..', '..c.', '....']);
+        expect(floorOf(s, 1)).toMatchObject({ shrouds: 1, beacons: 1, gaveUp: true });
+        let u = step({ phase: 'unknown', run: null }, {}, FRESH);
+        u = step(u, {}, ['xc..', 'cc..', '..c.', '....']);
+        expect(floorOf(u, 1).gaveUp).toBeUndefined();
     });
 
     test('the live floor is published for the Next button, preserved shrouds included', () => {
@@ -268,6 +308,15 @@ describe('what the full floors say', () => {
         expect(decisionSample(floorSummary(free, 4))).toMatchObject({ basis: 'beacon-free', average: 3.25, floors: 4 });
     });
 
+    test('a floor where walking was given up counts as over the limit and stays in the beacon-free sample', () => {
+        const gave = (shrouds) => ({ ...whole(shrouds, 2), gaveUp: true });
+        const runs = [run(4, { 4: gave(1) }), run(3, { 4: gave(0) }), run(2, { 4: whole(1) }), run(1, { 4: whole(0) })];
+        const sum = floorSummary(runs, 4, 2);
+        expect(sum.free).toBe(4);
+        expect(sum.freeAverage).toBe((3 + 3 + 1 + 0) / 4);
+        expect(floorSummary(runs, 4).freeAverage).toBe(0.5);
+    });
+
     test('a twin ending of one run is read once', () => {
         const a = { ...run('2026-12-01T00:00:00.000Z', { 4: whole(2) }), endedAt: 1 };
         const b = { ...run('2026-12-01T00:00:00.000000000Z', { 4: whole(2) }), endedAt: 2 };
@@ -280,6 +329,7 @@ describe('two tabs recording the same run', () => {
     const stored = () => storageMock.storeFor('labyrinth').get(KEY);
     const whole = (shrouds) => ({ shrouds, beacons: 0, spent: { shroud: 0, beacon: 0 }, partial: false });
     const ending = (key, floors) => ({ key, floor: 3, endedAt: Number(key), ...(floors ? { floors } : {}) });
+    const flagged = (shrouds) => ({ ...whole(shrouds), gaveUp: true });
 
     beforeEach(() => {
         storageMock.reset();
@@ -313,6 +363,13 @@ describe('two tabs recording the same run', () => {
         storageMock.storeFor('labyrinth').set(KEY, [ending('1', { 2: { ...whole(9), partial: true } })]);
         await labyrinthRunLedger._append(ending('2'));
         expect(stored()[1].floors[2]).toMatchObject({ shrouds: 2, partial: false });
+    });
+
+    test('the gave-up flag of either copy survives the fold', async () => {
+        await labyrinthRunLedger._append(ending('1', { 2: whole(1) }));
+        storageMock.storeFor('labyrinth').set(KEY, [ending('1', { 2: flagged(1) })]);
+        await labyrinthRunLedger._append(ending('2'));
+        expect(stored()[1].floors[2].gaveUp).toBe(true);
     });
 
     test('older records without floors pass through the fold untouched', async () => {

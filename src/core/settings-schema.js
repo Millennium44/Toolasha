@@ -3455,7 +3455,7 @@ export const settingsGroups = {
                 label: 'Labyrinth: Next skips beacons on floors that usually need few shrouds',
                 type: 'checkbox',
                 default: false,
-                help: 'When the run ledger shows a floor usually takes N shrouds or fewer, Next walks and shrouds only when blocked, saving beacons. It needs the run ledger on and 3 whole floors recorded at that floor. Goes back to beacons past N shrouds.',
+                help: 'When the run ledger shows a floor usually takes N shrouds or fewer, Next walks and shrouds only when blocked, saving beacons. Needs the run ledger on and 3 whole floors recorded at that floor. Goes back to beacons when a floor needs more than N.',
                 requires: 'labyrinthPathStepper',
             },
             labyrinthSkipBeaconsMax: {
@@ -3466,7 +3466,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 10,
                 step: 1,
-                help: 'A floor counts as cheap when it usually needs this many shrouds or fewer. Next also goes back to beacons once a floor has used this many shrouds, or when you hold fewer than are left.',
+                help: 'A floor counts as cheap when it usually needs this many shrouds or fewer. At exactly N Next keeps skipping beacons until the floor needs one more; then, or when you hold fewer shrouds than N leaves, it goes back to beacons.',
                 requires: 'labyrinthSkipBeacons',
             },
             labyrinthGridScaleControl: {
