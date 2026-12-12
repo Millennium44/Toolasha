@@ -166,10 +166,11 @@ describe('timeReadable', () => {
             expect(timeReadable(86399)).toBe('23h 59m 59s');
         });
 
-        test('a countdown already past or without a value reads 0s, not a wrapped clock', () => {
+        test('a countdown already past reads 0s, and a missing one a dash, not a wrapped clock', () => {
             expect(timeReadable(-1)).toBe('0s');
             expect(timeReadable(-3700)).toBe('0s');
-            expect(timeReadable(NaN)).toBe('0s');
+            expect(timeReadable(NaN)).toBe('—');
+            expect(timeReadable(undefined)).toBe('—');
             expect(timeReadable(0)).toBe('0s');
         });
 
