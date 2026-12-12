@@ -18,6 +18,14 @@ export async function readStoredList(key) {
 }
 
 /**
+ * Changes taken from a list whose write has not landed, by the baseline they were taken against: hrid → whether the
+ * list should hold it. A save made while an earlier one is still in flight carries that one's changes too, since
+ * the earlier write may yet fail.
+ * @type {WeakMap<Set<string>, Map<string, {wanted: boolean}>>}
+ */
+const pendingByBaseline = new WeakMap();
+
+/**
  * This tab's additions and removals, as a write that folds them into whatever the list holds by then. Writing the
  * whole copy instead would undo what a second tab changed since this one read it. The caller makes the write
  * itself, so the key it owns stays readable there.
@@ -29,10 +37,13 @@ export async function readStoredList(key) {
  */
 export function takeListChanges(list, baseline) {
     const whole = [...list];
-    const added = whole.filter((hrid) => !baseline.has(hrid));
-    const removed = new Set([...baseline].filter((hrid) => !list.has(hrid)));
-    for (const hrid of added) baseline.add(hrid);
-    for (const hrid of removed) baseline.delete(hrid);
+    const pending = pendingByBaseline.get(baseline) || new Map();
+    pendingByBaseline.set(baseline, pending);
+    for (const hrid of whole) if (!baseline.has(hrid)) pending.set(hrid, { wanted: true });
+    for (const hrid of baseline) if (!list.has(hrid)) pending.set(hrid, { wanted: false });
+    baseline.clear();
+    for (const hrid of whole) baseline.add(hrid);
+    const landing = new Map(pending);
 
     const fold = (stored) => {
         let held = stored;
@@ -45,12 +56,16 @@ export function takeListChanges(list, baseline) {
         }
         // Nothing readable to fold into: this tab's whole list goes out, never its last change alone
         if (!Array.isArray(held)) return whole;
-        return [...new Set([...held, ...added])].filter((hrid) => !removed.has(hrid));
+        const next = new Set(held);
+        for (const [hrid, change] of landing) {
+            if (change.wanted) next.add(hrid);
+            else next.delete(hrid);
+        }
+        return [...next];
     };
     const settle = (landed) => {
-        if (landed !== false) return;
-        for (const hrid of added) baseline.delete(hrid);
-        for (const hrid of removed) baseline.add(hrid);
+        if (landed === false) return;
+        for (const [hrid, change] of landing) if (pending.get(hrid) === change) pending.delete(hrid);
     };
     return { whole, fold, settle };
 }
