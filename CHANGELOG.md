@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim editor handles weapons and typed levels correctly
+
+- Picking a two-hand weapon now takes off the main hand and off hand, and the other way round. Their stats were added together.
+- Typing a combat level updates the party's level gap penalty on XP and drops.
+- Typed skill and ability levels stop at the game's maximum.
+
 ### Guild trial records stay with the right guild
 
 After your guild changed or was renamed with the page open, this week's trial could be filed under the old guild's name, and
