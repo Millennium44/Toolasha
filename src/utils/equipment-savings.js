@@ -434,6 +434,12 @@ const savings = createCuratedRecord({
     empty: () => ({}),
     merge: mergeRecords,
     migrate: 'adopt',
+    // Read once and saved on every edit, so a goal or target another tab saved since would be erased by this
+    // tab's whole copy. A save writes this tab's changes and follows the stored record for the rest. A gear
+    // target, an ability goal and a room goal are each one thing (a goal's level and the cost worked out for
+    // that level only make sense together), so one this tab changed is written whole and never mixed field by
+    // field with the other tab's copy.
+    threeWay: { unit: (path) => path.length === 2 && ['targets', 'abilities', 'houses'].includes(path[0]) },
     label: 'EquipmentSavings',
 });
 
