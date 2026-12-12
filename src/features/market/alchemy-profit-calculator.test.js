@@ -1046,6 +1046,28 @@ describe('official alchemy rules', () => {
         expect(result.enhancementLevel).toBe(0);
     });
 
+    test('calculateAllProfits gives a +N item its transmute row, valued at its own level', () => {
+        mocks.skills = [{ skillHrid: '/skills/alchemy', level: 90 }];
+        mocks.initClientData.itemDetailMap['/items/celestial_alembic'] = {
+            hrid: '/items/celestial_alembic',
+            name: 'Celestial Alembic',
+            sellPrice: 5_000_000,
+            itemLevel: 90,
+            alchemyDetail: {
+                bulkMultiplier: 1,
+                isCoinifiable: true,
+                decomposeItems: [{ itemHrid: '/items/alchemy_essence', count: 180_000 }],
+                transmuteSuccessRate: 0.5,
+                transmuteDropTable: [{ itemHrid: '/items/philosophers_stone', dropRate: 1, minCount: 1, maxCount: 1 }],
+            },
+        };
+
+        const all = alchemyProfitCalculator.calculateAllProfits('/items/celestial_alembic', 5);
+
+        expect(all.transmute).toBeTruthy();
+        expect(all.transmute.enhancementLevel).toBe(5);
+    });
+
     test('does not quote enhanced transmute inputs with a same-HRID return before return level is known', () => {
         mocks.skills = [{ skillHrid: '/skills/alchemy', level: 90 }];
         mocks.initClientData.itemDetailMap['/items/celestial_alembic'] = {

@@ -2685,12 +2685,20 @@ class AlchemyProfitCalculator {
             results.decompose = decomposeProfit;
         }
 
-        // Try transmute (only for base items)
-        if (enhancementLevel === 0) {
-            const transmuteProfit = this.calculateTransmuteProfit(itemHrid, false, null, null, null, 0, null, options);
-            if (transmuteProfit) {
-                results.transmute = transmuteProfit;
-            }
+        // Try transmute. A +N input is valued at its own level, as the Alchemy panel does; one whose drop table
+        // can return the item itself comes back null there (the returned level is not known)
+        const transmuteProfit = this.calculateTransmuteProfit(
+            itemHrid,
+            false,
+            null,
+            null,
+            null,
+            enhancementLevel,
+            null,
+            options
+        );
+        if (transmuteProfit) {
+            results.transmute = transmuteProfit;
         }
 
         const unrefineProfit = this.calculateUnrefineProfit(itemHrid, enhancementLevel, false, null, null, options);
