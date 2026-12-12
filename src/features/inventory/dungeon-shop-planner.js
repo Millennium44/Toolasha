@@ -828,6 +828,7 @@ function numberField(labelText, value, className, onChange, { allowZero = false 
         // A cleared box reads as '' and Number('') is 0, which allowZero fields take as "off"
         const next = input.value.trim() === '' ? NaN : Number(input.value);
         if (Number.isFinite(next) && (next > 0 || (allowZero && next === 0))) onChange(next);
+        else input.value = String(value);
     });
     label.append(document.createTextNode(labelText), input);
     return label;

@@ -441,6 +441,7 @@ describe('the hold threshold', () => {
         const hold = body().querySelector('.toolasha-dungeon-plan-hold');
         hold.value = '';
         hold.dispatchEvent(new Event('change'));
+        expect(hold.value).toBe('80');
         expect(state.settings.dungeonShopPlanner_holdPercent).toBe(80);
         expect(qtyOf('/items/marksman_brooch')).toBe('—');
     });
