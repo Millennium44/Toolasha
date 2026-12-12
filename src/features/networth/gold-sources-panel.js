@@ -1266,6 +1266,9 @@ goldSourcesPanel.show = function show(...args) {
     ensureLoaded();
 };
 goldSourcesPanel.hide = function hide(...args) {
+    // A day picked from the calendar belongs to the opening it was picked in: reopened later, or for another
+    // character after a switch, the panel would otherwise open on that old day instead of now
+    anchorTo = null;
     invalidate();
     rawHide(...args);
 };

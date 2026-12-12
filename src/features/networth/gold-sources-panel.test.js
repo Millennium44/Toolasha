@@ -551,6 +551,27 @@ describe('the panel chrome', () => {
     });
 });
 
+describe('a day picked from the calendar', () => {
+    test('is forgotten when the panel closes, so the next opening is today', async () => {
+        collectGoldSourceInputs.mockResolvedValue({ series: [{ t: D19, total: 1_000 }] });
+        await goldSourcesPanel.openModal();
+        document.querySelector('.mwi-nw-calendar-toggle').click();
+        const cell = document.querySelector('.mwi-nw-calendar-cell');
+        const picked = cell.dataset.day;
+        cell.click();
+        await vi.waitFor(() => expect(document.getElementById(MODAL_ID).textContent).toContain(`— ${picked}`));
+
+        goldSourcesPanel.closeModal();
+        await goldSourcesPanel.openModal();
+
+        const modal = document.getElementById(MODAL_ID);
+        expect(modal.textContent).not.toContain(picked);
+        expect(modal.textContent).not.toContain('Back to today');
+        goldSourcesPanel.closeModal();
+        collectGoldSourceInputs.mockImplementation(async () => ({}));
+    });
+});
+
 describe('buildTotalsTable', () => {
     test('shares are taken against the measured change, so they add up to more than nothing', () => {
         const table = buildTotalsTable(attribution());
