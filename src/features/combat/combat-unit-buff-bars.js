@@ -11,14 +11,21 @@
  *
  * ## The buff maps are authoritative; nothing here is inferred
  *
- * Every `battle_updated` carries each unit's `combatBuffMap`, keyed by unique
- * hrid, with the duration and start time the server is actually running. That
- * is the whole data source. A cast is *not* watched and an effect is *not*
- * assumed to have landed: an inference would put a debuff on a monster that
- * resisted it, and a strip that lies about what is up is worse than no strip.
- * `new_battle` seeds the same way from the combatant list, so a fight that
- * opens with effects already on it draws them at once rather than at the first
- * tick.
+ * A unit's `combatBuffMap`, keyed by unique hrid, carries the duration and
+ * start time the server is actually running. That is the whole data source. A
+ * cast is *not* watched and an effect is *not* assumed to have landed: an
+ * inference would put a debuff on a monster that resisted it, and a strip that
+ * lies about what is up is worse than no strip.
+ *
+ * The map arrives on `new_battle`, which seeds every unit from the combatant
+ * list. `battle_updated` is a delta of health, mana and counters and was
+ * measured on the test server (2026-12-12, 423 player and 89 monster entries)
+ * to carry no `combatBuffMap` at all; `_battleUpdated` still reads one if it
+ * ever does. So in practice a chip is drawn only for an effect already on a
+ * unit when the wave opened, counts down from the server's own start time and
+ * duration, and goes when that runs out. An effect cast or refreshed mid-wave
+ * is not drawn until the next `new_battle` (a new wave), and a monster, which
+ * spawns clean with each wave, rarely has anything to show.
  *
  * The map names its entries by unique hrid and says nothing about which ability
  * produced them or whether they help — `utils/ability-effects.js` is the index
