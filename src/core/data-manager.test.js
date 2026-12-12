@@ -666,6 +666,24 @@ describe('guild shrine levels', () => {
         expect(dataManager.getCharacterGuildBuffLevel('/guild_buffs/force_combat')).toBe(4);
     });
 
+    test('the simulator snapshot drops the shrine buffs of a guild the character has left', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+        resetCharacter(dataManager);
+        await webSocketHandlers.get('init_character_data')(
+            initPayload({ characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 4 } } })
+        );
+        const { default: webSocketHook } = await import('./websocket.js');
+        const saved = () => {
+            webSocketHook.saveCombatSimSnapshot.mockClear();
+            expect(dataManager.saveSimulatorSnapshot()).toBe(true);
+            return webSocketHook.saveCombatSimSnapshot.mock.calls[0][0].characterGuildBuffMap;
+        };
+        expect(saved()).toEqual({ '/guild_buffs/force_combat': { level: 4 } });
+
+        webSocketHandlers.get('*')({ characterGuildBuffMap: {} });
+        expect(saved()).toEqual({});
+    });
+
     test('a hydration read that lands after a later switch does not stamp one character/guild onto another', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         resetCharacter(dataManager);

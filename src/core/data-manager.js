@@ -3285,9 +3285,10 @@ class DataManager {
         if (this.actionTypeDrinkSlotsMap.size > 0) {
             snapshot.actionTypeDrinkSlotsMap = Object.fromEntries(this.actionTypeDrinkSlotsMap);
         }
-        // characterData's shrine map is login's and can be empty until guild traffic arrives; the
-        // simulator page has only this snapshot, so an empty map there drops every shrine buff.
-        if (Object.keys(this.characterGuildBuffMap || {}).length > 0) {
+        // characterData's shrine map is login's; the simulator page has only this snapshot, so a login that
+        // left the map out would drop every shrine buff. An empty live map counts once a message has carried
+        // it: the character left the guild.
+        if (this._guildBuffMapKnown || mapSize(this.characterGuildBuffMap) > 0) {
             snapshot.characterGuildBuffMap = this.characterGuildBuffMap;
         }
         // partyInfo is only what the last login payload carried. A party named by a fight since then
