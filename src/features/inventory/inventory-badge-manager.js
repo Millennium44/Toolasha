@@ -23,6 +23,7 @@ import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
+import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -820,6 +821,8 @@ class InventoryBadgeManager {
             current = itemElem;
             expectDecided = false;
             expectPrice = null;
+            // A tile repriced from scratch loses a partial mark the last pass gave it
+            if (itemElem.dataset.partialValue !== undefined) delete itemElem.dataset.partialValue;
             // Cooperative time-slicing: hand the thread back once a slice runs
             // long so the expensive enhancement-cost path below cannot freeze the
             // page in one contiguous macrotask (see RENDER_TIME_BUDGET_MS). Every
@@ -971,10 +974,16 @@ class InventoryBadgeManager {
                 const marketBid = book.bid > 0 ? book.bid : 0;
 
                 let evNet = 0;
+                let evPartial = false;
                 if (marketAsk === 0 || marketBid === 0) {
-                    const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
-                    if (evData && evData.expectedValue > 0) {
-                        evNet = evData.expectedValue;
+                    // The figure net worth shows: real-priced contents only when one is an estimate, and a partial
+                    // flag on the tile so the totals read "at least"
+                    const chest = describeChestValue(expectedValueCalculator.calculateExpectedValue(itemHrid), () =>
+                        expectedValueCalculator.calculateFirmContainerValue(itemHrid)
+                    );
+                    if (chest && chest.value > 0) {
+                        evNet = chest.value;
+                        evPartial = chest.minimum;
                         const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
                         if (chestKeyHrid) evNet -= getKeyUnitCost(chestKeyHrid) ?? 0;
                     }
@@ -993,6 +1002,12 @@ class InventoryBadgeManager {
                     setTileData(itemElem, 'bidPrice', bid);
                     setTileData(itemElem, 'askValue', ask * itemCount);
                     setTileData(itemElem, 'bidValue', bid * itemCount);
+                    // Only a side the chest's own contents priced is partial; a market price is whole
+                    if (evPartial && (marketAsk === 0 || marketBid === 0)) {
+                        itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                    } else if (itemElem.dataset.partialValue) {
+                        delete itemElem.dataset.partialValue;
+                    }
                     continue;
                 }
             }

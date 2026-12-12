@@ -80,7 +80,9 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         get isInitialized() {
             return mocks.evReady === true;
         },
-        calculateExpectedValue: (hrid) => (mocks.ev?.[hrid] ? { expectedValue: mocks.ev[hrid] } : null),
+        calculateExpectedValue: (hrid) =>
+            mocks.ev?.[hrid] ? { expectedValue: mocks.ev[hrid], estimatedCount: mocks.evEstimated?.[hrid] ?? 0 } : null,
+        calculateFirmContainerValue: (hrid) => mocks.evFirm?.[hrid] ?? null,
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
@@ -722,6 +724,27 @@ describe('high-enhancement equipment follows the net worth value source', () => 
             mocks.ev = { [CHEST]: 5000 };
             const d = await priceChest(CHEST);
             expect([d.askPrice, d.bidPrice, d.askValue]).toEqual(['5000', '5000', '10000']);
+        });
+
+        test('a chest with an estimated content shows the real-priced floor and flags the tile partial', async () => {
+            mocks.ev = { [CHEST]: 5000 };
+            mocks.evEstimated = { [CHEST]: 2 };
+            mocks.evFirm = { [CHEST]: 1500 };
+            try {
+                const d = await priceChest(CHEST);
+                expect([d.askPrice, d.bidPrice, d.askValue]).toEqual(['1500', '1500', '3000']);
+                expect(d.partialValue).toBe('Chest');
+            } finally {
+                mocks.evEstimated = null;
+                mocks.evFirm = null;
+            }
+        });
+
+        test('a chest with every content really priced keeps its figure and gets no partial flag', async () => {
+            mocks.ev = { [CHEST]: 5000 };
+            const d = await priceChest(CHEST);
+            expect(d.askPrice).toBe('5000');
+            expect(d.partialValue).toBeUndefined();
         });
 
         test('a dungeon chest with no market price uses its expected value less the key cost', async () => {

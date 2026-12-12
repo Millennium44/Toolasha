@@ -10,6 +10,9 @@
 /** Leading mark on a total that left something unpriced (the "at least" convention used across Toolasha). */
 export const UNPRICED_MARK = '≥';
 
+/** Tags a name whose value is counted but partial, inside the list `summarizeTileValues` returns. */
+const PARTIAL_TAG = '\u0001';
+
 /** How many unpriced names a hover lists before "and N more". */
 const MAX_LISTED_NAMES = 10;
 
@@ -27,6 +30,9 @@ export function summarizeTileValues(tiles, valueKey) {
         const value = parseFloat(tile.dataset[valueKey]);
         if (value > 0) {
             total += value;
+            // A tile priced on part of what it is (a chest counted on its real-priced contents) is in the total
+            // but the total is a floor: the name rides along with a tag so `unpricedTitle` can say why
+            if (tile.dataset.partialValue) unpriced.add(`${PARTIAL_TAG}${tile.dataset.partialValue}`);
         } else if (tile.dataset.expectPrice) {
             unpriced.add(tile.dataset.expectPrice);
         }
@@ -41,7 +47,15 @@ export function summarizeTileValues(tiles, valueKey) {
  */
 export function unpricedTitle(names) {
     if (!names || names.length === 0) return '';
-    const shown = names.slice(0, MAX_LISTED_NAMES).join(', ');
-    const more = names.length > MAX_LISTED_NAMES ? ` and ${names.length - MAX_LISTED_NAMES} more` : '';
-    return `Not included, no market price: ${shown}${more}`;
+    const list = (group) => {
+        const shown = group.slice(0, MAX_LISTED_NAMES).join(', ');
+        const more = group.length > MAX_LISTED_NAMES ? ` and ${group.length - MAX_LISTED_NAMES} more` : '';
+        return `${shown}${more}`;
+    };
+    const partial = names.filter((name) => name.startsWith(PARTIAL_TAG)).map((name) => name.slice(1));
+    const unpriced = names.filter((name) => !name.startsWith(PARTIAL_TAG));
+    const lines = [];
+    if (unpriced.length > 0) lines.push(`Not included, no market price: ${list(unpriced)}`);
+    if (partial.length > 0) lines.push(`Counted on real-priced contents only: ${list(partial)}`);
+    return lines.join('\n');
 }
