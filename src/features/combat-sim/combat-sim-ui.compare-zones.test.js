@@ -380,7 +380,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterGameMode: () => 'standard',
         getLearnedAbilities: () => mocks.learned || [],
         getInitClientData: () => ({
-            levelExperienceTable: Array.from({ length: 201 }, (_, level) => 1000 * level),
+            levelExperienceTable: mocks.levelExperienceTable || Array.from({ length: 201 }, (_, level) => 1000 * level),
             houseRoomDetailMap: mocks.houseRoomDetailMap || {},
             guildShrineDetailMap: mocks.guildShrineDetailMap,
             // Only the self-enhanced (cape) tests put items here; everything
@@ -1221,6 +1221,24 @@ describe('Compare zones (#547)', () => {
             mocks.characterData = { characterAbilities: [...owned(3, 3010), ...owned(3, 3110, '/abilities/fireball')] };
             await press();
             expect(zonesRun).toHaveLength(6);
+        });
+
+        test('at a high level a book of experience still reuses, a hundredth of the level measures again', async () => {
+            // Level 100 to 101 takes about 1.4M XP in the game, so a starter's 50 XP book is nothing there
+            mocks.levelExperienceTable = Array.from({ length: 201 }, (_, level) => 1_400_000 * level);
+            const at = (gained) => ({ characterAbilities: owned(100, 140_000_000 + gained, '/abilities/entangle') });
+            try {
+                mocks.characterData = at(10);
+                await press();
+                mocks.characterData = at(13_900);
+                await press();
+                expect(zonesRun).toHaveLength(2);
+                mocks.characterData = at(14_100);
+                await press();
+                expect(zonesRun).toHaveLength(4);
+            } finally {
+                mocks.levelExperienceTable = null;
+            }
         });
 
         test('a guild shrine building level or a captured token rate measures every zone again', async () => {

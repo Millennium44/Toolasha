@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Loot log and Dungeon ROI count only real chest prices
 
-A chest holding something priced only from the game's estimate is now valued on its real-priced contents, and every total, profit and gold per hour built from it shows "≥" as a minimum. A chest holding something with no price at all gets the same mark. A guessed dungeon token price is marked "~", and the Combat Sim no longer counts a guessed token or cowbell as a firm chest drop.
+A chest holding something priced only from the game's estimate is now valued on its real-priced contents, and every total, profit and gold per hour built from it shows "≥" as a minimum. So does a chest where some contents have no price at all. A guessed dungeon token price is marked "~", and the Combat Sim no longer counts a guessed token or cowbell as a firm chest drop.
 
 ### Item Finder says when a price is missing or guessed
 
@@ -18,7 +18,7 @@ A chest holding something priced only from the game's estimate is now valued on 
 
 ### Compare zones no longer reuses out-of-date costs
 
-A zone measured earlier is now measured again once you gain about an ability book's worth of experience, a guild shrine building changes level, or the guild shop's token rates change. Smaller experience gains still reuse it.
+A zone measured earlier is now measured again when an ability gains a level or enough experience to change its book cost, a guild shrine building changes level, or the guild shop's token rates change. The experience a few fights give normally still reuses it.
 
 ### Combat Sim marks estimated running costs in more places
 

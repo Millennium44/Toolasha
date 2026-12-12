@@ -222,7 +222,7 @@ describe('pairing a forecast with a finished run', () => {
         await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
 
         expect(await calibration.getRecords()).toHaveLength(1);
-        expect(game.profitCalls).toEqual([{ artisanBonus: 0.1 }]);
+        expect(game.profitCalls).toEqual([{ artisanBonus: 0.1, fullChests: true }]);
     });
 
     test('the run is charged the drinks the forecast charged, so a tea bill is not read as drift', async () => {
@@ -405,6 +405,8 @@ describe('measuring gathering runs the loot log panel never saw (the live-record
         await vi.advanceTimersByTimeAsync(LIVE_FALLBACK_GRACE_MS);
 
         const records = await calibration.getRecords();
+        // Full chest values, as the forecast has
+        expect(game.profitCalls).toEqual([{ fullChests: true }]);
         expect(records).toHaveLength(1);
         // Half an hour of running that paid 500 (the mocked loot-log arithmetic,
         // reused for the recorder's own drops) is 1000/h — same rate math as the

@@ -5134,15 +5134,12 @@ describe('all-zones snapshot', () => {
         expect(loaded.zones[1].difficultyTier).toBe(2);
     });
 
-    test('a zone priced from the market value carries the estimated items, and others carry no field (#1293)', async () => {
+    test('a zone priced from the market value adds no field to the saved snapshot (#1293)', () => {
         const estimated = zoneResult('Fly');
         estimated.revenue = { netPerHour: 100, estimatedConsumables: ['/items/donut'] };
         const snapshot = buildAllZonesSnapshot([estimated, zoneResult('Jungle')], { hours: 4, savedAt: 1700000000000 });
-        expect(snapshot.zones[0].costEstimated).toEqual(['/items/donut']);
-        // Additive: a zone with none writes nothing, which is also how a snapshot from an older build reads
-        expect('costEstimated' in snapshot.zones[1]).toBe(false);
-        expect(await saveAllZonesSnapshot(snapshot)).toBe(true);
-        expect((await loadAllZonesSnapshot()).zones[0].costEstimated).toEqual(['/items/donut']);
+        // Nothing reads it back, so the saved and synced record keeps its shape
+        expect('costEstimated' in snapshot.zones[0]).toBe(false);
     });
 
     test('a zone with no result is left out rather than stored as a zero', () => {

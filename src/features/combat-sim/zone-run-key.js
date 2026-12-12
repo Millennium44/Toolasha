@@ -7,24 +7,32 @@ import dataManager from '../../core/data-manager.js';
 import { isStarterAbility } from '../../utils/ability-cost-calculator.js';
 import { readTokenCreditExchange, hydrateTokenExchangeCaptures } from '../guild/guild-token-value.js';
 
+/** The share of a level's experience that moves the key, where that is more than one book */
+const BOOK_STEP_SHARE = 0.01;
+
 /**
- * One owned ability as a Compare zones reuse-key entry: its level, and its experience counted in whole books.
+ * One owned ability as a Compare zones reuse-key entry: its level, and its experience since that level in steps of
+ * one book or a hundredth of the level, whichever is more.
  *
  * `explainAbilityCandidateCost` (upgrade-advisor.js) prices `ceil((targetXp - xp) / xpPerBook)` books from the
  * experience on the owned ability, and equipped abilities gain a fraction of a book on every fight. Raw experience
  * in the key would make every zone read as changed (the #547 bug); whole books move it only when a book's worth
  * has been gained. The count the cost function uses is a ceiling taken against each row's own target, so a
- * bucket edge is not exactly where a row's book count steps: a row can lag by at most one book (one book price)
- * until the next edge. The level floor stands in for a position below it, as the cost function does.
+ * step's edge is not exactly where a row's book count steps: a row can lag by at most one book, or a hundredth of
+ * a level where that is more. The level floor stands in for a position below it, as the cost function does.
  * @param {Object} entry - A `characterAbilities` entry (`abilityHrid`, `level`, `experience`)
  * @returns {string}
  */
 export function abilityBookKey(entry) {
     const level = Math.floor(Number(entry?.level) || 0);
     const perBook = isStarterAbility(String(entry?.abilityHrid || '')) ? 50 : 500;
-    const floor = Number(dataManager.getInitClientData?.()?.levelExperienceTable?.[level]) || 0;
+    const table = dataManager.getInitClientData?.()?.levelExperienceTable;
+    const floor = Number(table?.[level]) || 0;
+    const span = (Number(table?.[level + 1]) || 0) - floor;
+    // At a high level one book is a tiny part of the cost: a hundredth of the level, when that is more than a book
+    const step = Math.max(perBook, span * BOOK_STEP_SHARE);
     const xp = Math.max(Number(entry?.experience) || 0, floor);
-    return `${entry?.abilityHrid}|${level}|${Math.floor(xp / perBook)}`;
+    return `${entry?.abilityHrid}|${level}|${Math.floor((xp - floor) / step)}`;
 }
 
 /**

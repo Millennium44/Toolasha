@@ -894,6 +894,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 askValue: 250 * 40,
                 bidValue: 250 * 30,
                 minimum: '',
+                guess: '',
             },
             {
                 sessionStart: '2026-08-04T10:00:00.000Z',
@@ -905,6 +906,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 askValue: 900,
                 bidValue: 900,
                 minimum: '',
+                guess: '',
             },
             {
                 sessionStart: '2026-08-04T10:00:00.000Z',
@@ -916,6 +918,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 askValue: 0,
                 bidValue: 0,
                 minimum: '',
+                guess: '',
             },
         ]);
     });
@@ -1421,6 +1424,12 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
         const profit = stats.calculateProfit({ ...entry, drops: { [chest]: 3 } });
         // Net of tax already: 3 x 120, not taxed again
         expect(profit).toMatchObject({ askProfit: 360, bidProfit: 360, minimum: true });
+        // A caller comparing with a forecast gets the full value the forecast used
+        expect(stats.calculateProfit({ ...entry, drops: { [chest]: 3 } }, { fullChests: true })).toMatchObject({
+            askProfit: 1500,
+            bidProfit: 1500,
+            minimum: false,
+        });
     });
 
     test('every content estimated: a flagged 0, never an unflagged 0 and never the chest market price', () => {
@@ -1531,7 +1540,7 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
             actionName: () => 'Forage',
         });
         expect(rows[0]).toMatchObject({ askValue: 100, minimum: 'yes' });
-        expect(LOOT_LOG_CSV_COLUMNS.map((c) => c.key)).toContain('minimum');
+        expect(LOOT_LOG_CSV_COLUMNS.map((c) => c.key)).toEqual(expect.arrayContaining(['minimum', 'guess']));
     });
 
     test('the expected run value for a table holding such a chest is flagged too', () => {

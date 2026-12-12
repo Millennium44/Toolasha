@@ -78,6 +78,7 @@ export const LOOT_LOG_CSV_COLUMNS = [
     { key: 'askValue', label: 'Ask Value' },
     { key: 'bidValue', label: 'Bid Value' },
     { key: 'minimum', label: 'Value Is Minimum' },
+    { key: 'guess', label: 'Value Includes Guessed Token Price' },
 ];
 
 /**
@@ -120,6 +121,7 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
                 bidValue: (info.bidPerItem || 0) * count,
                 // A chest valued on its real-priced contents alone: the two values above are a floor
                 minimum: info.minimum ? 'yes' : '',
+                guess: info.guess ? 'yes' : '',
             });
         }
     }
@@ -890,13 +892,16 @@ class LootLogStats {
      * One rule for every loot log figure that prices a chest — totals, profit, the per-item rows, the
      * expected run value and the drop-luck model — so none measures a pricing gap against another.
      * @param {string} baseHrid - Item HRID without an enhancement suffix
+     * @param {{full?: boolean}} [options] - `full`: the whole expected value, guessed contents included
      * @returns {{value: number, minimum: boolean}|null} Null when the item is not a chest or nothing priced it
      *   (the caller then reads its market price); `value` is net of tax already
      */
-    chestPricing(baseHrid) {
+    chestPricing(baseHrid, { full = false } = {}) {
         if (!expectedValueCalculator.isInitialized) return null;
         if (!dataManager.getItemDetails(baseHrid)?.isOpenable) return null;
         const evData = expectedValueCalculator.calculateExpectedValue(baseHrid);
+        if (full && evData?.expectedValue > 0)
+            return { value: evData.expectedValue, minimum: Boolean(evData.isPartial) };
         return describeChestValue(evData, () => expectedValueCalculator.calculateFirmContainerValue(baseHrid));
     }
 
@@ -961,6 +966,9 @@ class LootLogStats {
      * minus the cost of consumed inputs.
      * @param {Object} logData - Log entry ({actionHrid, actionCount, drops})
      * @param {Object} [options] - Passed to {@link calculateInputCost}
+     * @param {boolean} [options.fullChests=false] - Value chests at their full expected value, guessed contents
+     *   included, instead of the firm figure. For a caller that compares this profit with a forecast, whose
+     *   bonus-drop revenue uses the full value: a firm actual would read as a forecast that runs high
      * @returns {{askProfit: number, bidProfit: number, inputs: Array<Object>, minimum: boolean, guess: boolean}|null}
      *   Null when not computable. `minimum` and `guess` as for {@link calculateTotalValue}: the revenue side is a
      *   floor, so the profit is too
@@ -998,7 +1006,7 @@ class LootLogStats {
             // face value. It is net revenue, so do not tax it a second time. A chest whose contents
             // include a guessed price counts its real-priced contents only and never reaches the
             // market-price path below, which would tax and price the chest as if it were sold.
-            const chest = this.chestPricing(baseHrid);
+            const chest = this.chestPricing(baseHrid, { full: options.fullChests });
             if (chest) {
                 askRevenue += chest.value * count;
                 bidRevenue += chest.value * count;

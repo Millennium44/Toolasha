@@ -223,6 +223,7 @@ export const PIVOT_CSV_COLUMNS = [
     { key: 'goldPerHourAsk', label: 'Gold/hr (ask)' },
     { key: 'goldPerHourBid', label: 'Gold/hr (bid)' },
     { key: 'minimum', label: 'Value Is Minimum' },
+    { key: 'guess', label: 'Value Includes Guessed Token Price' },
 ];
 
 /**
@@ -251,6 +252,7 @@ export function buildPivotCsvRows(views) {
         goldPerHourAsk: Math.round(view.goldPerHourAsk),
         goldPerHourBid: Math.round(view.goldPerHourBid),
         minimum: view.minimum ? 'yes' : '',
+        guess: view.guess ? 'yes' : '',
     }));
 }
 

@@ -427,7 +427,7 @@ class PredictionCalibration {
     _actual(entry, durationSec, artisanBonus = 0, drinkCostPerHour = 0) {
         try {
             if (!this.lootLogMath) this.lootLogMath = new LootLogStats();
-            const profit = this.lootLogMath.calculateProfit(entry, { artisanBonus });
+            const profit = this.lootLogMath.calculateProfit(entry, { artisanBonus, fullChests: true });
             if (!profit || !Number.isFinite(profit.askProfit)) return null;
             const hours = durationSec / 3600;
             if (hours <= 0) return null;
@@ -544,7 +544,11 @@ class PredictionCalibration {
         if (!Number.isFinite(durationSec) || durationSec < MIN_DURATION_SEC) return false;
 
         if (!this.lootLogMath) this.lootLogMath = new LootLogStats();
-        const profit = this.lootLogMath.calculateProfit({ actionHrid, actionCount, drops: totals.gained });
+        // Full chest values on both sides: the forecast's bonus drops count guessed contents too
+        const profit = this.lootLogMath.calculateProfit(
+            { actionHrid, actionCount, drops: totals.gained },
+            { fullChests: true }
+        );
         if (!profit || !Number.isFinite(profit.askProfit)) return false;
         const hours = durationSec / 3600;
         if (hours <= 0) return false;

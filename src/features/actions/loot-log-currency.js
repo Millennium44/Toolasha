@@ -111,8 +111,8 @@ export function resolveCurrencyValue(baseHrid, side = 'ask') {
 
 /**
  * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token are a guess: its best shop item has no
- * listing and no custom price, so the game's value map stands in. Only dungeon tokens can say so; every other
- * currency here is priced from its own order or exchange, or stays unpriced.
+ * listing and no custom price, so the game's value map stands in. Only dungeon tokens are checked: a loose
+ * cowbell whose bag price is itself a stand-in is not reported here.
  * @param {string} baseHrid - Item HRID without an enhancement suffix
  * @param {'ask'|'bid'} [side] - The book side the loot log column quotes, as for {@link resolveCurrencyValue}
  * @returns {boolean} True when the token's value is a value-map stand-in

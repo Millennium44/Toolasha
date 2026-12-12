@@ -2818,11 +2818,6 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
                 // queued-actions panel's "Estimated Value" mode has no other figure to answer
                 // with, and a net one under that label would be a different question's answer.
                 revenuePerHour: Number.isFinite(result.revenue?.revenuePerHour) ? result.revenue.revenuePerHour : null,
-                // Consumables priced from the game's market value, so a reader can mark the profit "~". Written only
-                // when there are some: an older build ignores it, and a row saved before it reads as none
-                ...(result.revenue?.estimatedConsumables?.length
-                    ? { costEstimated: [...result.revenue.estimatedConsumables] }
-                    : {}),
                 xpPerHour: totalXp / simHours,
                 // The one figure that turns a zone into a *duration*: the results
                 // table computes it, shows it and throws it away, so anything
@@ -6357,7 +6352,7 @@ class CombatSimUI {
         if (best.profit) {
             parts.push(
                 `<span style="color:#4caf50;">Best profit</span> <span style="color:#e0e0e0;">${name(best.profit)}</span>` +
-                    ` <span style="color:#888;">${formatKMB(Math.round(best.profit.profitDay))}/day</span>`
+                    ` <span style="color:#888;">${estimatedFigureMark(best.profit._costEstimated)}${formatKMB(Math.round(best.profit.profitDay))}/day</span>`
             );
         }
         if (!parts.length) return '';
@@ -6600,6 +6595,7 @@ class CombatSimUI {
                     // Consumables priced from the game's market value: marked "~" on the cost and profit cells.
                     // Not in the saved snapshot, so a restored table shows no mark
                     _costEstimated: r.revenue?.estimatedConsumables || [],
+                    costEstimated: (r.revenue?.estimatedConsumables || []).join('; '),
                     _sells: (r.revenue?.dropEntries || [])
                         .filter((entry) => entry?.itemHrid && Number(entry.countPerHour) > 0)
                         .map((entry) => ({
@@ -7071,6 +7067,7 @@ class CombatSimUI {
                 { key: 'expenses', label: 'Cost/hr' },
                 { key: 'profit', label: 'Profit/hr' },
                 { key: 'profitDay', label: 'Profit/day' },
+                { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
                 ...(bestiaryOn ? [{ key: 'bestiary', label: 'Bestiary pts/day' }] : []),
             ],
             rows,
