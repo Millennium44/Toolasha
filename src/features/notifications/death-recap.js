@@ -324,6 +324,9 @@ function onNewBattle(data, context) {
         battleSeen = true;
         ownCharacterId = own ? currentId() : null;
         seeded = true;
+        // Another fight whatever its number: a labyrinth room is battle 1, and so is the first zone battle after it
+        battleId = null;
+        fightInLabyrinth = null;
     } catch (error) {
         console.error('[DeathRecap] Reading a new battle failed:', error);
     }

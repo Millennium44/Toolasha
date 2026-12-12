@@ -978,9 +978,10 @@ describe('death recap', () => {
             send('new_battle', battle([['me', 0]]));
             run([500]);
             game.actions = COMBAT;
-            send('new_battle', battle([['me', 0]], 2));
-            run([500], { battleId: 2 });
-            run([0], { battleId: 2 });
+            // Read live: the room was battle 1, and so is the first zone battle after it
+            send('new_battle', battle([['me', 0]]));
+            run([500]);
+            run([0]);
             expect(recap.recapHistory()[0].labyrinth).toBe(false);
             expect(recap.labyrinthDeathQuiet(false)).toBe(false);
         });

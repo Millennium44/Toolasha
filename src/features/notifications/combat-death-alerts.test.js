@@ -431,7 +431,8 @@ describe('combat death alerts', () => {
             tick(1600);
             game.actions = SOLO;
             send(battle(['me', 0]));
-            game.wsHandlers.battle_updated({ battleId: 2, pMap: { 0: { cHP: 0, isActive: false } }, mMap: {} });
+            // Read live: the room was battle 1, and so is the first zone battle after it
+            tick(0);
             expect(game.notified).toHaveLength(1);
         });
 

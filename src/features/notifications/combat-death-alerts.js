@@ -98,6 +98,10 @@ class CombatDeathAlerts {
             } catch (error) {
                 console.error('[CombatDeathAlerts] Reading a battle failed:', error);
             }
+            // The count above was read against the fight that ended; what follows is another one, whatever its
+            // number. A labyrinth room is battle 1, and so is the first zone battle after it
+            this.battleId = null;
+            this.labFight = false;
         };
 
         webSocketHook.on('new_battle', handler);
