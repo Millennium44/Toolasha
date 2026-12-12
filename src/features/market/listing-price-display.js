@@ -113,6 +113,7 @@ class ListingPriceDisplay {
         this.activeSortColumn = null; // currently sorted column key, or null
         this.activeSortDirection = null; // 'asc' | 'desc' | 'sortIndex' (progress only)
         this.sortHeaders = new Map(); // colKey → <th> element
+        this.sortHandlers = new WeakMap(); // <th> element → its click handler, so disable() can take it off
         this.originalRowOrder = []; // original row order for reset
     }
 
@@ -570,7 +571,23 @@ class ListingPriceDisplay {
             th.style.userSelect = 'none';
             th.title = `Click to sort by ${rawText}`;
 
-            th.addEventListener('click', () => this._handleHeaderClick(colKey, tableNode));
+            const onClick = () => this._handleHeaderClick(colKey, tableNode);
+            this.sortHandlers.set(th, onClick);
+            th.addEventListener('click', onClick);
+        }
+    }
+
+    /** Give the game's own headers back: no click-to-sort, pointer or title once the feature is off */
+    unwireHeaderSorting() {
+        for (const th of document.querySelectorAll('th[data-mwi-sortable]')) {
+            const onClick = this.sortHandlers.get(th);
+            if (!onClick) continue;
+            th.removeEventListener('click', onClick);
+            this.sortHandlers.delete(th);
+            delete th.dataset.mwiSortable;
+            th.style.cursor = '';
+            th.style.userSelect = '';
+            th.removeAttribute('title');
         }
     }
 
@@ -1573,6 +1590,7 @@ class ListingPriceDisplay {
 
             this.cleanupRegistry.cleanupAll();
             this.clearDisplays();
+            this.unwireHeaderSorting();
             this.allListings = {};
             this.activeRefreshes = new WeakSet();
             this.isInitialized = false;

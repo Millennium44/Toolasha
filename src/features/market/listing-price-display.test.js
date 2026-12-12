@@ -662,4 +662,36 @@ describe('a column sort and the table being redrawn', () => {
         expect(header(table, 'Total Price').textContent).toBe('Total Price ▼');
         expect(order(table)).toBe('1,3,2');
     });
+
+    test("turning the feature off gives the game's own headers back", () => {
+        const table = build();
+        listingPriceDisplay.updateTable(table);
+        const price = header(table, 'Price');
+        expect(price.style.cursor).toBe('pointer');
+        // A redraw meanwhile must not lose track of the handler
+        table.classList.remove('mwi-listing-prices-set');
+        listingPriceDisplay.updateTable(table);
+
+        listingPriceDisplay.disable();
+        price.click();
+        expect(price.textContent).toBe('Price');
+        expect(order(table)).toBe('1,2,3');
+        expect(price.style.cursor).toBe('');
+        expect(price.hasAttribute('title')).toBe(false);
+
+        // Switched on again, one click is one step of the sort
+        for (const [id, hrid] of [
+            [1, ITEM],
+            [2, '/items/cheese'],
+            [3, '/items/wine'],
+        ]) {
+            listingPriceDisplay.allListings[id] = { id, isSell: true, itemHrid: hrid, enhancementLevel: 0 };
+            Object.assign(listingPriceDisplay.allListings[id], { orderQuantity: 5, filledQuantity: 0 });
+            listingPriceDisplay.allListings[id].price = { 1: 300, 2: 100, 3: 200 }[id];
+        }
+        listingPriceDisplay.updateTable(table);
+        price.click();
+        expect(price.textContent).toBe('Price ▲');
+        expect(order(table)).toBe('2,3,1');
+    });
 });
