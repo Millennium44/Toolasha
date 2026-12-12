@@ -4,6 +4,7 @@
  */
 
 import { formatKMB } from '../../utils/formatters.js';
+import { coinRerollSpent } from './task-reroll-prices.js';
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
@@ -53,15 +54,12 @@ const HISTORY_KEY = 'taskRerollHistory';
 export const HISTORY_CAP = 2000;
 const STORE_NAME = 'rerollSpending';
 
-/** What every coin reroll costs, measured live: it does not double */
-const COIN_REROLL_COST = 10000;
-
 /** How long a task the server has just named is held back from retirement. */
 const RECENT_TASK_GRACE_MS = 5 * 60 * 1000;
 
 /**
  * Cumulative gold spent from a coin reroll count.
- * Measured live 2026-12-10: the coin price stays at 10K on every reroll (only cowbells double).
+ * Formula: 10K, 20K, 40K, 80K, 160K, 320K, then 320K each (the game's own ladder, summed).
  *
  * A module-level function rather than only a method, so anything that needs
  * to price a reroll count — the badge that sums it across the board, a test —
@@ -71,7 +69,7 @@ const RECENT_TASK_GRACE_MS = 5 * 60 * 1000;
  * @returns {number} Total gold spent
  */
 export function calculateGoldSpent(rerollCount) {
-    return COIN_REROLL_COST * (Number(rerollCount) || 0);
+    return coinRerollSpent(rerollCount);
 }
 
 /**

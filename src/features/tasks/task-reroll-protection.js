@@ -16,6 +16,7 @@ import webSocketHook from '../../core/websocket.js';
 import { isCardInConfirmState, armConfirmSettleWatch, onConfirmFlowSettled } from './task-card-state.js';
 import { findRerollOptions } from './task-reroll-options.js';
 import { questForTaskCard } from './task-card-quest.js';
+import { coinRerollPrice } from './task-reroll-prices.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { characterKey, readScopedFrom } from '../../utils/character-key.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -33,9 +34,9 @@ const CAP_BASES = ['taskCapProtection', 'taskCapCoinThreshold', 'taskCapCowbellT
 /** How long a let-through reroll counts as unanswered before the mark is dropped. */
 const IN_FLIGHT_MS = 3000;
 
-/** Coin price stays 10K on every reroll (measured live); cowbell 1 doubling to 32. */
+/** Coin ladder 10K doubling to 320K; cowbell 1 doubling to 32. */
 function ladderCost(kind, count) {
-    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : 10000;
+    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : coinRerollPrice(count);
 }
 
 const DEFAULT_COIN_THRESHOLD = 320000;
@@ -294,7 +295,7 @@ class TaskRerollProtection {
 
     /**
      * Returns true if the task card's reroll cost meets or exceeds the configured threshold.
-     * Coin price: 10K on every reroll (measured live, it does not double)
+     * Coin progression: 10K → 20K → 40K → 80K → 160K → 320K (hard cap)
      * Cowbell progression: 1 → 2 → 4 → 8 → 16 → 32 (hard cap)
      * A category whose limit allows zero rerolls (threshold at the minimum) is
      * trivially "at cap" from the start, so it never triggers the glow on its
@@ -306,7 +307,7 @@ class TaskRerollProtection {
     _cardIsAtCap(taskCard) {
         const quest = this._getQuestFromCard(taskCard);
         if (!quest) return false;
-        const coinCost = 10000;
+        const coinCost = coinRerollPrice(quest.coinRerollCount);
         const cowbellCost = Math.min(Math.pow(2, quest.cowbellRerollCount), 32);
         const coinAtCap = coinCost >= this.coinThreshold;
         const cowbellAtCap = cowbellCost >= this.cowbellThreshold;

@@ -19,6 +19,7 @@ import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import webSocketHook from '../../core/websocket.js';
 import { calculateTaskTokenValue } from './task-profit-calculator.js';
+import { coinRerollPrice } from './task-reroll-prices.js';
 import { readVisibleTaskRatings } from './task-profit-display.js';
 import { isCardInConfirmState, armConfirmSettleWatch, onConfirmFlowSettled } from './task-card-state.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
@@ -30,9 +31,6 @@ import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
 const STORAGE_KEY_PREFIX = 'taskAutoRerollHrids';
 const PROTECTED_KEY_PREFIX = 'taskProtectedHrids';
-
-// Coin reroll price: 10K every time (measured live 2026-12-10; only cowbells double)
-const REROLL_COIN_COST = 10000;
 
 /** Whoever is logged in, or `'default'` before login */
 function currentCharId() {
@@ -58,7 +56,7 @@ function storageKeys(charId) {
  * @returns {number|null} Cost in rating units, or null when inexpressible
  */
 export function nextRerollCostInRatingUnits(coinRerollCount, ratingMode, tokenValue) {
-    const coinCost = REROLL_COIN_COST;
+    const coinCost = coinRerollPrice(coinRerollCount);
     if (ratingMode !== 'tokens') {
         return coinCost;
     }
