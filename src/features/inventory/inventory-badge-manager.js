@@ -771,8 +771,8 @@ class InventoryBadgeManager {
         // is enabled — disabling that feature skips the per-item enhancement
         // simulation that can take 100+ ms for each +20 piece and freeze the
         // tab during init when the inventory has many high-enhancement items.
-        const useHighEnhancementCost =
-            config.getSetting('networth_highEnhancementUseCost') && config.isFeatureEnabled('networth');
+        const networthEnabled = config.isFeatureEnabled('networth');
+        const useHighEnhancementCost = config.getSetting('networth_highEnhancementUseCost') && networthEnabled;
         const minLevel = config.getSetting('networth_highEnhancementMinLevel') || 13;
 
         // Currency items to skip (actual currencies, not category). The dungeon tokens are
@@ -1044,16 +1044,13 @@ class InventoryBadgeManager {
                     bidPrice = marketPrice.bid > 0 ? marketPrice.bid : 0;
                 }
 
-                // For enhanced equipment, fill in missing prices with enhancement cost.
-                // Same gate as the primary high-enhancement branch above: this fallback
-                // runs calculateEnhancementPath per item, which is the actual freeze
-                // source for +20 inventories. Skip it when Net Worth is disabled.
-                if (
-                    useHighEnhancementCost &&
-                    isEquipment &&
-                    enhancementLevel > 0 &&
-                    (askPrice === 0 || bidPrice === 0)
-                ) {
+                // For enhanced equipment, fill in missing prices with enhancement cost, as net worth
+                // does for a +N piece nothing lists (whatever the +N cost-rule setting says), so a
+                // badge and the category totals agree with net worth. The gate is the Net Worth feature
+                // itself: this fallback runs calculateEnhancementPath per item, which is the actual
+                // freeze source for +20 inventories, so it stays off when Net Worth is disabled. The
+                // cost is memoized per pass and shared with net worth's cache, not rebuilt per redraw.
+                if (networthEnabled && isEquipment && enhancementLevel > 0 && (askPrice === 0 || bidPrice === 0)) {
                     const enhancementCost = this.enhancementCostFor(itemHrid, enhancementLevel, pricing);
 
                     // Fill in missing prices
