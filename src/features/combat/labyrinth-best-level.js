@@ -195,9 +195,26 @@ class LabyrinthBestLevel {
     }
 
     /**
+     * The skill levels the tea crate picked in the Labyrinth settings adds (5, 10 or 15 by tier).
+     * @param {string} roomHrid - e.g. "/skills/milking"
+     * @returns {{name: string, levels: number}} 0 levels with no crate picked
+     */
+    _teaCrateBonus(roomHrid) {
+        const crateHrid = dataManager.characterData?.characterSetting?.labyrinthTeaCrateHrid || '';
+        const gameData = dataManager.getInitClientData();
+        const buffs = gameData?.labyrinthCrateDetailMap?.[crateHrid];
+        const typeHrid = `/buff_types/${roomHrid.split('/').pop()}_level`;
+        const levels = Array.isArray(buffs) ? (buffs.find((buff) => buff.typeHrid === typeHrid)?.flatBoost ?? 0) : 0;
+        return {
+            name: gameData?.itemDetailMap?.[crateHrid]?.name || (crateHrid ? 'Tea crate' : 'No tea crate'),
+            levels,
+        };
+    }
+
+    /**
      * Inject a "Best: N" badge into the skip threshold cell.
-     * For skilling rows, also shows "(+offset)" where offset = bestLevel - charLevel - 15
-     * (the 15 accounts for the Expert Tea Crate +15 skilling level bonus on Labyrinth entry).
+     * For skilling rows, also shows "(+offset)": how far the best level is above the character's own
+     * level plus the skill levels the tea crate picked for the run adds.
      * @param {Element} cell - The LabyrinthPanel_skipThreshold div
      * @param {number} bestLevel - Best level to display
      * @param {string|null} roomHrid - Room HRID (e.g. "/skills/milking" or "/monsters/...")
@@ -209,14 +226,14 @@ class LabyrinthBestLevel {
         if (roomHrid && roomHrid.startsWith('/skills/')) {
             const charLevel = this._getCharSkillLevel(roomHrid);
             if (charLevel !== null) {
-                const EXPERT_TEA_CRATE_BONUS = 15;
-                const effectiveLevel = charLevel + EXPERT_TEA_CRATE_BONUS;
+                const crate = this._teaCrateBonus(roomHrid);
+                const effectiveLevel = charLevel + crate.levels;
                 const offset = bestLevel - effectiveLevel;
                 if (offset > 0) {
                     text += ` (+${offset})`;
                     tooltip =
                         `Your level: ${charLevel}\n` +
-                        `Expert Tea Crate: +${EXPERT_TEA_CRATE_BONUS}\n` +
+                        `${crate.name}: +${crate.levels}\n` +
                         `Effective: ${effectiveLevel}\n` +
                         `\n` +
                         `Best: ${bestLevel}\n` +

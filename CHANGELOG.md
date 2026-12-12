@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth best level uses your own tea crate
+
+The gap beside "Best" on skilling rows always assumed an Expert Tea Crate. It now counts the crate you picked: 5, 10 or 15 levels, or none.
+
 ### Clearing a number box no longer saves 0
 
 Emptying a number setting, or a box in the Bulk Sell rules, dungeon shop planner, Guild Trial Sim or Combat Level targets, saved 0 or the lowest value, which could switch a rule off. An empty box is now ignored, and an empty Talisman "Balanced" weight goes back to its default. Type 0 to save 0.
