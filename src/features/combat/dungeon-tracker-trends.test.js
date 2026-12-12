@@ -235,6 +235,15 @@ describe('memoisation', () => {
         expect(changed).not.toBe(first);
         expect(changed.groups[0].trend.runCount).toBe(11);
     });
+
+    test('a tier filled in on a run already listed moves it to its own group', () => {
+        // Chat recorded the run first, with no tier; the live tracker then filled the tier in place
+        const untiered = runs(window10(100000), { tier: null });
+        expect(trendsFor(untiered).groups.map((g) => g.key)).toEqual(['Chimerical Den::T?']);
+
+        const filled = runs(window10(100000), { tier: 2 });
+        expect(trendsFor(filled).groups.map((g) => g.key)).toEqual(['Chimerical Den::T2']);
+    });
 });
 
 describe('the rendered trends block', () => {
