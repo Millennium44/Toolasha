@@ -458,6 +458,9 @@ class ItemFinder {
             notes.push(
                 'Iron Cow: no market prices, so only coin-shop routes are costed; times are shown for the rest.'
             );
+            notes.push(
+                'A catalyst, tea or chest key counts only if you hold it, can craft it or set a custom price; a setup that needs one you cannot get is left out.'
+            );
             // No market: nothing is bought or sold there, so no Buy side and no sales tax apply
             notes.push(
                 this.result.ironCowValuation && this.result.ironCowValuation !== 'market'
