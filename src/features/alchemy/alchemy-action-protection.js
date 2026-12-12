@@ -715,14 +715,18 @@ class AlchemyActionProtection {
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox';
                 checkbox.checked = protectedSet.has(cat.hrid);
+                checkbox.dataset.alchemyType = type;
+                checkbox.dataset.categoryHrid = cat.hrid;
                 checkbox.style.cssText = 'cursor:pointer;';
                 checkbox.addEventListener('change', async () => {
+                    // Looked up at each press: a save that recovers an unread list changes it under an open popup
+                    const current = this.protectedMap.get(type) || new Set();
                     if (checkbox.checked) {
-                        protectedSet.add(cat.hrid);
+                        current.add(cat.hrid);
                     } else {
-                        protectedSet.delete(cat.hrid);
+                        current.delete(cat.hrid);
                     }
-                    this.protectedMap.set(type, protectedSet);
+                    this.protectedMap.set(type, current);
                     await this._saveProtection();
                 });
 
@@ -809,9 +813,18 @@ class AlchemyActionProtection {
             if (this._listUnreadable) {
                 const saved = read.found ? storage.parseJSON(read.value, key, null) : null;
                 for (const [type, categories] of Object.entries(saved || {})) {
-                    this.protectedMap.set(type, new Set([...categories, ...(this.protectedMap.get(type) || [])]));
+                    const current = this.protectedMap.get(type) || new Set();
+                    for (const category of categories) current.add(category);
+                    this.protectedMap.set(type, current);
                 }
                 this._listUnreadable = false;
+                // An open popup was drawn from the empty list: tick what came back
+                for (const box of document.querySelectorAll(
+                    '#mwi-alchemy-protection-popup input[data-category-hrid]'
+                )) {
+                    const { alchemyType, categoryHrid } = box.dataset;
+                    box.checked = this.protectedMap.get(alchemyType)?.has(categoryHrid) ?? false;
+                }
             }
         }
         const obj = {};

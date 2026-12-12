@@ -195,6 +195,45 @@ describe('a protected-category list the database could not read', () => {
         expect([...instance.protectedMap.get('decompose')]).toEqual(['/item_categories/equipment']);
     });
 
+    test('a second checkbox in the same open popup keeps what the first one recovered', async () => {
+        const item = (category) => ({ categoryHrid: category, alchemyDetail: { decomposeItems: [{}] } });
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        const clientData = vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({
+            itemDetailMap: {
+                '/items/cheese_sword': item('/item_categories/equipment'),
+                '/items/milk': item('/item_categories/resource'),
+                '/items/donut': item('/item_categories/food'),
+            },
+            itemCategoryDetailMap: {},
+        });
+        store.tryGetResult = null;
+        await alchemyActionProtection.initialize();
+        await instance.openConfigPopup();
+        const box = (category) =>
+            document.querySelector(
+                `#mwi-alchemy-protection-popup input[data-alchemy-type="decompose"][data-category-hrid="${category}"]`
+            );
+        const tick = async (category) => {
+            box(category).checked = true;
+            box(category).dispatchEvent(new Event('change'));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+
+        store.tryGetResult = { found: true, value: SAVED };
+        await tick('/item_categories/resource');
+        expect(box('/item_categories/equipment').checked).toBe(true);
+        await tick('/item_categories/food');
+
+        expect(store.writes).toHaveLength(2);
+        expect([...store.writes[1].value.decompose].sort()).toEqual([
+            '/item_categories/equipment',
+            '/item_categories/food',
+            '/item_categories/resource',
+        ]);
+        instance._closeConfigPopup();
+        clientData.mockRestore();
+    });
+
     test('a list that is simply absent is still seeded once', async () => {
         store.tryGetResult = { found: false, value: null };
 
