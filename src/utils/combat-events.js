@@ -29,7 +29,8 @@
 /**
  * Health changes between two snapshots of one side.
  *
- * @param {Object} current - This tick's unit map, `{id: {currentHitpoints}}`
+ * @param {Object} current - This tick's unit map as `battle_updated` sends it, `{id: {cHP}}`: a delta, so a unit
+ *   or a health it leaves out is unchanged, not gone
  * @param {Map} previous - Last tick's health by id, **updated in place**
  * @param {string} side - `enemy` or `ally`, carried onto each event
  * @returns {Array<{id: string, side: string, amount: number, kind: string}>}
@@ -37,19 +38,19 @@
  */
 export function healthDeltas(current, previous, side = 'enemy') {
     const events = [];
-    const seen = new Set();
 
     for (const [id, unit] of Object.entries(current || {})) {
-        const health = Number(unit?.currentHitpoints);
+        const health = Number(unit?.cHP ?? NaN);
         if (!Number.isFinite(health)) continue;
 
-        seen.add(id);
         const before = previous.get(id);
         previous.set(id, health);
 
         // First sighting: a unit that has just spawned has not been hit for its
         // whole health bar, which is what comparing against nothing would say
         if (before === undefined) continue;
+        // Back on its feet: a revive is not a heal for the whole bar
+        if (before <= 0 && health > 0) continue;
 
         const change = before - health;
         if (change === 0) continue;
@@ -62,11 +63,6 @@ export function healthDeltas(current, previous, side = 'enemy') {
         });
     }
 
-    // A unit that has gone did not take its remaining health as damage — it died
-    // or the wave ended, and the state cannot tell those apart
-    for (const id of [...previous.keys()]) {
-        if (!seen.has(id)) previous.delete(id);
-    }
     return events;
 }
 

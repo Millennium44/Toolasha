@@ -99,8 +99,8 @@ function tick(battleId = 'b1') {
     health -= 10;
     return {
         battleId,
-        mMap: { 0: { currentHitpoints: health } },
-        pMap: { 0: { currentHitpoints: health } },
+        mMap: { 0: { cHP: health } },
+        pMap: { 0: { cHP: health } },
     };
 }
 
@@ -260,5 +260,20 @@ describe('which unit a number lands on', () => {
 
         expect(stale.childElementCount).toBe(before);
         expect(floatedUnits().sort()).toEqual(['monster-0', 'player-0']);
+    });
+});
+
+describe('two labyrinth rooms in a row, both battle 1', () => {
+    test('a room’s first tick is not compared with the health the last room ended on', () => {
+        const roomTick = (cHP) => ({ battleId: 1, mMap: {}, pMap: { 0: { cHP } } });
+        hooks.newBattle({ battleId: 1, players: [] });
+        hooks.battle(roomTick(900));
+        hooks.battle(roomTick(800));
+        const before = floatedUnits().length;
+        expect(before).toBeGreaterThan(0);
+
+        hooks.newBattle({ battleId: 1, players: [] });
+        hooks.battle(roomTick(300));
+        expect(floatedUnits()).toHaveLength(before);
     });
 });

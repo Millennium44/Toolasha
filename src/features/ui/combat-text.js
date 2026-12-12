@@ -314,7 +314,11 @@ function applySettings() {
         handler = onBattleUpdated;
         // Ability names are only in `new_battle`, and without them every hit
         // would be attributed to nobody in particular
-        newBattleHandler = (data) => noteActions(attribution, data?.players || {});
+        newBattleHandler = (data) => {
+            // Every labyrinth room is battle 1, so the id alone would compare a room's monster with the last one's
+            battleId = null;
+            noteActions(attribution, data?.players || {});
+        };
         webSocketHook.on('battle_updated', handler);
         webSocketHook.on('new_battle', newBattleHandler);
         // The only thing that changes which tiles exist is the battle panel being

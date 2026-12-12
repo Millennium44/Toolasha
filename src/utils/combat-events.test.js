@@ -1,8 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { healthDeltas, createCombatLog } from './combat-events.js';
 
-const units = (health) =>
-    Object.fromEntries(Object.entries(health).map(([id, currentHitpoints]) => [id, { currentHitpoints }]));
+const units = (health) => Object.fromEntries(Object.entries(health).map(([id, cHP]) => [id, { cHP }]));
 
 describe('healthDeltas', () => {
     test('health lost is damage', () => {
@@ -29,13 +28,25 @@ describe('healthDeltas', () => {
         expect(healthDeltas(units({ rat: 1000 }), new Map())).toEqual([]);
     });
 
-    test('a unit that has gone does not take its remaining health as damage', () => {
-        // It died, or the wave ended, and the state cannot tell those apart
+    test('a unit a tick leaves out is unchanged, so its next hit is measured from where it was', () => {
         const previous = new Map();
-        healthDeltas(units({ rat: 1000 }), previous);
+        healthDeltas(units({ a: 1000, b: 500 }), previous);
 
-        expect(healthDeltas(units({}), previous)).toEqual([]);
-        expect(previous.has('rat')).toBe(false);
+        expect(healthDeltas(units({ b: 400 }), previous).map((event) => event.id)).toEqual(['b']);
+        expect(healthDeltas(units({ a: 900 }), previous)).toEqual([
+            { id: 'a', side: 'enemy', amount: 100, kind: 'damage' },
+        ]);
+    });
+
+    test('a death is the last hit, and the revive after it is not a heal', () => {
+        const previous = new Map();
+        healthDeltas(units({ me: 300 }), previous, 'ally');
+
+        expect(healthDeltas(units({ me: 0 }), previous, 'ally')).toEqual([
+            { id: 'me', side: 'ally', amount: 300, kind: 'damage' },
+        ]);
+        expect(healthDeltas(units({ me: 2873 }), previous, 'ally')).toEqual([]);
+        expect(healthDeltas(units({ me: 2800 }), previous, 'ally')[0].amount).toBe(73);
     });
 
     test('a unit that has not changed produces nothing', () => {
@@ -55,6 +66,7 @@ describe('healthDeltas', () => {
     test('unreadable health is skipped rather than counted as zero', () => {
         const previous = new Map();
         expect(healthDeltas({ ghost: {} }, previous)).toEqual([]);
+        expect(healthDeltas({ ghost: { cHP: null } }, previous)).toEqual([]);
         expect(previous.has('ghost')).toBe(false);
     });
 
