@@ -122,6 +122,12 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             this._actionHrid = e.target.value || null;
             this._refreshStale();
         });
+        // Worn gear moves mid-run without the gear key moving (the key names the run's loadout), so a ranking
+        // taken on other gear is marked stale from the item updates the swap arrives in
+        this._itemsHandler = () => {
+            if (this._result?.gearFingerprint) this._refreshStale();
+        };
+        dataManager.on?.('items_updated', this._itemsHandler);
         this.refreshActions();
     }
 
@@ -155,6 +161,12 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
                 : null
             : resolveActionTalismans(type);
         return { context, source, talismans };
+    }
+
+    detach() {
+        if (this._itemsHandler) dataManager.off?.('items_updated', this._itemsHandler);
+        this._itemsHandler = null;
+        super.detach();
     }
 
     /** The host's gear, picked loadout or its rows, changed: a shown ranking may be for other gear */
@@ -204,10 +216,19 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
         const otherAction = !this._running && was && this._actionHrid && was !== this._actionHrid;
         const otherBudget = !this._running && this._budgetStale();
         const result = this._result;
+        const gearType = rankableActions(this.host.getSkill(), null).type;
+        // The key names the gear's source (a loadout, or "the gear you wear now" for a run); the fingerprint is
+        // the items in it, which move when a tool or a tea is swapped mid-run
         const otherGear =
             !this._running &&
             result?.gearKey &&
-            result.gearKey !== this._gearSource(rankableActions(this.host.getSkill(), null).type).key;
+            (result.gearKey !== this._gearSource(gearType).key ||
+                (result.gearFingerprint &&
+                    gearType &&
+                    result.gearFingerprint !==
+                        (({ context, talismans }) => gearFingerprint(context, talismans))(
+                            this._gearContextFor(gearType)
+                        )));
         const stale = otherAction || otherGear || otherBudget;
         note.style.display = stale ? 'block' : 'none';
         note.textContent = otherAction

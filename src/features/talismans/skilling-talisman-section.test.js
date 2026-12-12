@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     selected: null,
     owned: [],
     gatheringCalculator: null,
+    wornBelt: undefined,
+    handlers: {},
 }));
 
 function gameData() {
@@ -47,6 +49,12 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => gameData(),
         getCurrentCharacterId: () => mocks.characterId,
         getCharacterTalismans: () => mocks.owned,
+        on: (event, handler) => {
+            (mocks.handlers[event] ||= []).push(handler);
+        },
+        off: (event, handler) => {
+            mocks.handlers[event] = (mocks.handlers[event] || []).filter((h) => h !== handler);
+        },
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
@@ -61,7 +69,10 @@ vi.mock('../../utils/action-context.js', () => ({
     }),
     resolveActionContext: () => ({
         equipment: new Map([
-            ['/item_locations/belt', { itemHrid: '/items/large_talisman_belt', enhancementLevel: 10 }],
+            [
+                '/item_locations/belt',
+                { itemHrid: '/items/large_talisman_belt', enhancementLevel: mocks.wornBelt ?? 10 },
+            ],
         ]),
         drinks: [],
     }),
@@ -86,6 +97,8 @@ const text = () => container.textContent;
 const run = () => section._onRun();
 
 beforeEach(() => {
+    mocks.wornBelt = undefined;
+    mocks.handlers = {};
     mocks.test = true;
     mocks.skill = 'Milking';
     mocks.selected = null;
@@ -280,6 +293,29 @@ describe('the section ranks on the gear the Optimizer shows', () => {
         expect(q('stale').textContent).toContain('Woodcutting ★ loadout');
         await run();
         expect(q('stale').style.display).toBe('none');
+    });
+
+    test('worn gear changed mid-run, under the same key: the ranking goes stale from the item update', async () => {
+        gear = null;
+        hostWith();
+        await run();
+        expect(q('stale').style.display).toBe('none');
+
+        // The key still names the skill's loadout; only the belt on the character changed
+        mocks.wornBelt = 12;
+        for (const handler of mocks.handlers.items_updated || []) handler({});
+        expect(q('stale').style.display).toBe('block');
+
+        await run();
+        expect(q('stale').style.display).toBe('none');
+    });
+
+    test('detaching lets go of the item listener', () => {
+        gear = null;
+        hostWith();
+        expect(mocks.handlers.items_updated?.length).toBe(1);
+        section.detach();
+        expect(mocks.handlers.items_updated?.length).toBe(0);
     });
 
     test('the loadout is dropped: stale against the skill loadout', async () => {
