@@ -20,6 +20,8 @@ vi.mock('../../core/storage.js', () => ({
         parseJSON: (raw) => raw,
         setJSON: async (key, value, _store, _immediate, options = {}) => {
             if (world.refuse) return false;
+            // An older save's flush answering for this one, whose own fold has not run
+            if (world.queued) return true;
             const next = options.fold ? options.fold(structuredClone(world.disk.get(key)), value) : value;
             world.disk.set(key, structuredClone(next ?? value));
             return true;
@@ -88,6 +90,7 @@ const press = async (category, checked) => {
 beforeEach(() => {
     protection.disable();
     world.refuse = false;
+    world.queued = false;
     world.disk = new Map();
 });
 afterEach(() => {
@@ -145,6 +148,17 @@ describe('a protected category ticked while another tab ticks too', () => {
 
         world.refuse = false;
         await press(FOOD, true);
+        expect([...diskList().decompose].sort()).toEqual([EQUIPMENT, FOOD, RESOURCE]);
+    });
+
+    test('a tick answered for by an older save, then replaced in the queue, goes out with the next one', async () => {
+        await openWith({ coinify: [], decompose: [EQUIPMENT], transmute: [], unrefine: [] });
+
+        world.queued = true;
+        await press(RESOURCE, true);
+        world.queued = false;
+        await press(FOOD, true);
+
         expect([...diskList().decompose].sort()).toEqual([EQUIPMENT, FOOD, RESOURCE]);
     });
 });

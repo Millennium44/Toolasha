@@ -837,7 +837,9 @@ class AlchemyActionProtection {
         // A tick is folded into whatever the list holds by the time the write lands, inside the write's own
         // transaction: this tab's copy was read at start, and another tab (or a sync pull) may have ticked a
         // category since. Writing the whole copy would untick it, and the double-confirm would stop firing for it.
+        let folded = false;
         const fold = (stored) => {
+            folded = true;
             let held = stored;
             if (typeof held === 'string') {
                 try {
@@ -859,7 +861,8 @@ class AlchemyActionProtection {
             return next;
         };
         const landed = await storage.setJSON(key, obj, 'settings', false, { fold });
-        if (landed === false) return;
+        // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
+        if (landed === false || !folded) return;
         for (const [tick, checked] of landing) {
             if (this._unsavedChanges.get(tick) === checked) this._unsavedChanges.delete(tick);
         }

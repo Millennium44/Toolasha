@@ -17,6 +17,8 @@ vi.mock('../../core/storage.js', () => ({
         parseJSON: (value, _key, fallback) => value ?? fallback,
         setJSON: async (key, value, _store, _immediate, options = {}) => {
             if (world.refuse) return false;
+            // An older save's flush answering for this one, whose own fold has not run
+            if (world.queued) return true;
             const next = options.fold ? options.fold(structuredClone(world.disk.get(key)), value) : value;
             world.disk.set(key, structuredClone(next ?? value));
             return true;
@@ -37,6 +39,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(async () => {
     world.refuse = false;
+    world.queued = false;
     world.disk = new Map([[KEY, [HOUSES]]]);
     // The module caches the list it read, so each test starts from a fresh copy of it
     vi.resetModules();
@@ -71,6 +74,17 @@ describe('an exclusion saved while another tab saves too', () => {
         expect(world.disk.get(KEY)).toEqual([HOUSES]);
 
         world.refuse = false;
+        await addExclusion(FOOD.type, FOOD.value);
+        await settle();
+        expect(world.disk.get(KEY)).toEqual([HOUSES, MILK, FOOD]);
+    });
+
+    test('an add answered for by an older save, then replaced in the queue, goes out with the next edit', async () => {
+        world.queued = true;
+        await addExclusion(MILK.type, MILK.value);
+        await settle();
+
+        world.queued = false;
         await addExclusion(FOOD.type, FOOD.value);
         await settle();
         expect(world.disk.get(KEY)).toEqual([HOUSES, MILK, FOOD]);

@@ -70,7 +70,9 @@ function currentState() {
 async function persist(owner) {
     const landing = new Map(owner.unsaved);
     const whole = owner.list;
+    let folded = false;
     const fold = (stored) => {
+        folded = true;
         let held = stored;
         if (typeof held === 'string') {
             try {
@@ -93,7 +95,8 @@ async function persist(owner) {
     };
     try {
         const landed = await storage.setJSON(storageKey(owner.charId), whole, 'settings', false, { fold });
-        if (landed === false) return;
+        // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
+        if (landed === false || !folded) return;
         for (const [id, change] of landing) if (owner.unsaved.get(id) === change) owner.unsaved.delete(id);
     } catch (error) {
         console.error('[NetworthExclusions] Saving exclusions failed:', error);
