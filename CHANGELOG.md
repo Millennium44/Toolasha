@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Skilling Optimizer clears old results when you change skill or level
+
+Results for one skill stayed on screen after switching to another, and results for the old level stayed after typing a new
+one. They now clear until you press Optimize or Simulate again.
+
 ### Amounts you type are read as you mean them
 
 - The Philo calculator's price boxes read "1.5m" as 15 coins and "10k" as 10. They now take K, M and B.
