@@ -103,7 +103,7 @@ Market tax is now rounded down per item, as the game does it, in chest values, a
 
 ### Held chests count only what is really priced
 
-Net worth, inventory badges and the chest tooltip value a chest by its contents with real prices, marked "≥". Contents with only an estimated price are still listed, but left out of the total.
+Net worth, inventory badges and the chest tooltip value a chest by its contents with real prices, marked "≥". Contents with only an estimated price are listed with "~" but left out of the total, and a key never takes a held chest below 0.
 
 ### Build Score prices ability books at the ask
 

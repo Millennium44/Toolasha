@@ -2196,7 +2196,7 @@ class TooltipPrices {
         const floor = evData.floor === true;
         const evPrefix = `${evData.isPartial || floor ? '\u2265 ' : ''}${evData.estimatedCount > 0 && !floor ? '~' : ''}`;
         const unpricedNote = `<span style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.missingCount} drop${evData.missingCount === 1 ? '' : 's'} unpriced)</span>`;
-        const estimatedNote = `<span title="~ marks a price estimated from the game value map, not read off a live listing" style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.estimatedCount} drop${evData.estimatedCount === 1 ? '' : 's'} estimated)</span>`;
+        const estimatedNote = `<span title="~ marks a price estimated from the game value map, not read off a live listing" style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.estimatedCount} drop${evData.estimatedCount === 1 ? '' : 's'} ${floor ? 'marked ~ not counted' : 'estimated'})</span>`;
         let evSuffix = '';
         if (evData.isPartial) evSuffix += ` ${unpricedNote}`;
         if (floor ? evData.estimatedCount > 0 : !evData.isPartial && evData.estimatedCount > 0)
@@ -2258,12 +2258,10 @@ class TooltipPrices {
                     const dropRatePercent = formatPercentage(drop.dropRate, 2);
 
                     // Show full drop breakdown (formatPercentage already appends '%')
-                    // In a floor figure an estimated drop's value is shown but left out of the totals
-                    const leftOut =
-                        floor && (drop.estimated || drop.estimatedCount > 0)
-                            ? ` <span style="color: ${config.COLOR_TEXT_SECONDARY};">(estimated, not in the total)</span>`
-                            : '';
-                    html += `<div>• ${drop.itemName} (${dropRatePercent}): ${drop.avgCount.toFixed(2)} avg → ${floor && leftOut ? '~' : ''}${formatTooltipPrice(drop.expectedValue)}${leftOut}</div>`;
+                    // In a floor figure an estimated drop's value is shown with "~" but left out of the totals: the
+                    // note beside the return says so once, rather than on each of up to thirty rows
+                    const guess = floor && (drop.estimated || drop.estimatedCount > 0) ? '~' : '';
+                    html += `<div>• ${drop.itemName} (${dropRatePercent}): ${drop.avgCount.toFixed(2)} avg → ${guess}${formatTooltipPrice(drop.expectedValue)}</div>`;
                 }
             }
 

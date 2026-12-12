@@ -2829,7 +2829,7 @@ describe('a held chest with estimated contents shows the real-priced floor', () 
         const out = await tooltipOf();
 
         expect(out).toContain('Expected Return: \u2265 400');
-        expect(out).toContain('(2 drops estimated)');
+        expect(out).toContain('(2 drops marked ~ not counted)');
         expect(out).toContain('Total from 1 drops: \u2265 400');
         expect(out).not.toContain('~1.00K');
     });
@@ -2864,9 +2864,10 @@ describe('a held chest with estimated contents shows the real-priced floor', () 
         const out = el.querySelector('.market-ev-injected').textContent;
 
         expect(out).toContain('Real (50.00%): 1.00 avg → 400');
-        expect(out).toContain('Gem (50.00%): 1.00 avg → ~600 (estimated, not in the total)');
-        expect(out).toContain('Box (50.00%): 1.00 avg → ~600 (estimated, not in the total)');
-        expect(out.match(/not in the total/g)).toHaveLength(2);
+        expect(out).toContain('Gem (50.00%): 1.00 avg → ~600');
+        expect(out).toContain('Box (50.00%): 1.00 avg → ~600');
+        expect(out.match(/not counted/g)).toHaveLength(1);
+        expect(out).toContain('(2 drops marked ~ not counted)');
     });
 
     test('a key costed from estimated materials is marked, and so is the net it feeds', () => {
@@ -2899,7 +2900,7 @@ describe('a held chest with estimated contents shows the real-priced floor', () 
         const out = await tooltipOf();
 
         expect(out).toContain('Expected Return: \u2265 0');
-        expect(out).toContain('(1 drop estimated)');
+        expect(out).toContain('(1 drop marked ~ not counted)');
     });
 
     test('a chest whose contents are all really priced is unchanged', async () => {
