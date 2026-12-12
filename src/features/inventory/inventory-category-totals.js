@@ -72,6 +72,7 @@ class InventoryCategoryTotals {
         this.itemsUpdatedHandler = null;
         this.itemsUpdatedDebounceTimer = null;
         this.unwatchBadgeMode = null;
+        this.unwatchSortMode = null;
         this.tabClickHandler = null;
         this.tabSwitchDebounceTimer = null;
     }
@@ -142,6 +143,9 @@ class InventoryCategoryTotals {
         // Inventory Sort's own listener only fires while that feature is on,
         // and with it off the label kept the side it was drawn with.
         this.unwatchBadgeMode = config.onSettingChange(BADGE_MODE_SETTING, () => this.scheduleUpdate());
+
+        // So does the sorted side, and turning Inventory Sort off clears it with no render behind it
+        this.unwatchSortMode = inventorySort.onModeChange(() => this.scheduleUpdate());
     }
 
     /**
@@ -184,6 +188,10 @@ class InventoryCategoryTotals {
             if (this.unwatchBadgeMode) {
                 this.unwatchBadgeMode();
                 this.unwatchBadgeMode = null;
+            }
+            if (this.unwatchSortMode) {
+                this.unwatchSortMode();
+                this.unwatchSortMode = null;
             }
 
             inventoryBadgeManager.unregisterProvider('inventory-category-totals');

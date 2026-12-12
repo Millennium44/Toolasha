@@ -78,7 +78,15 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({ default: dm }));
 vi.mock('./inventory-badge-manager.js', () => ({ default: badgeManagerMock }));
-vi.mock('./inventory-sort.js', () => ({ default: { currentMode: 'none' } }));
+const sortMock = vi.hoisted(() => ({
+    currentMode: 'none',
+    modeListeners: new Set(),
+    onModeChange(fn) {
+        this.modeListeners.add(fn);
+        return () => this.modeListeners.delete(fn);
+    },
+}));
+vi.mock('./inventory-sort.js', () => ({ default: sortMock }));
 vi.mock('../../utils/formatters.js', () => ({ formatKMB: (n) => String(n) }));
 vi.mock('../../utils/dom.js', () => ({ addStyles: vi.fn(), removeStyles: vi.fn() }));
 
@@ -537,5 +545,30 @@ describe('unpriced items mark the total', () => {
         expect(title).toContain('Thing 10');
         expect(title).not.toContain('Thing 11');
         expect(title).toContain('and 3 more');
+    });
+});
+
+describe('the sorted side', () => {
+    test('clearing it re-totals on the unsorted side, and disable() stops listening', async () => {
+        document.body.innerHTML = `
+            <div class="Inventory_items__x"><div class="Inventory_itemGrid__x">
+                <div class="Inventory_label__x">Food</div>
+                <div class="Item_itemContainer__x" data-ask-value="900" data-bid-value="500"></div>
+            </div></div>`;
+        badgeManagerMock.currentInventoryElem = document.querySelector('[class*="Inventory_items"]');
+        sortMock.currentMode = 'bid';
+        inventoryCategoryTotals.initialize();
+        inventoryCategoryTotals.updateAllCategoryTotals();
+        const total = () => document.querySelector('.mwi-category-total')?.textContent;
+        expect(total()).toBe('500');
+
+        // Inventory Sort turned off
+        sortMock.currentMode = 'none';
+        for (const fn of sortMock.modeListeners) fn('none');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(total()).toBe('900');
+
+        inventoryCategoryTotals.disable();
+        expect(sortMock.modeListeners.size).toBe(0);
     });
 });
