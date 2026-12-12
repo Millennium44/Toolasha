@@ -146,20 +146,22 @@ class NetworthExclusionPopup {
             });
         }
 
-        // Individual items — post-exclusion breakdowns only contain included items
-        // Key by itemHrid + enhancementLevel to show each enhancement level separately
+        // Individual items — post-exclusion breakdowns only contain included items.
+        // One row per item with every enhancement level added together: an item exclusion is by item, so it
+        // removes every level at once and the row has to say what that is
         const itemAmounts = new Map();
         for (const item of [...(ca?.inventory?.breakdown ?? []), ...(ca?.equipped?.breakdown ?? [])]) {
             if (!item.itemHrid) continue;
             const enhLevel = item.enhancementLevel || 0;
-            const key = enhLevel > 0 ? `${item.itemHrid}:${enhLevel}` : item.itemHrid;
-            const cur = itemAmounts.get(key) ?? { name: item.name, amount: 0, itemHrid: item.itemHrid };
+            // The breakdown names a +N stack "Name +N"; the row is the item, so it carries the plain name
+            const name = enhLevel > 0 ? String(item.name).replace(new RegExp(` \\+${enhLevel}$`), '') : item.name;
+            const cur = itemAmounts.get(item.itemHrid) ?? { name, amount: 0, itemHrid: item.itemHrid };
             cur.amount += item.value;
-            itemAmounts.set(key, cur);
+            itemAmounts.set(item.itemHrid, cur);
         }
-        for (const [key, { name, amount, itemHrid }] of itemAmounts) {
+        for (const [itemHrid, { name, amount }] of itemAmounts) {
             if (isExcluded('item', itemHrid)) continue;
-            add({ type: 'item', value: itemHrid, name, amount, dedupKey: `item:${key}` });
+            add({ type: 'item', value: itemHrid, name, amount });
         }
 
         // Individual house rooms — breakdown already reflects post-exclusion
@@ -189,11 +191,14 @@ class NetworthExclusionPopup {
             // as a fallback when that level has no book) is what the exclusion
             // really removes from the total.
             const equipment = store.resolveEquipment?.(snapshot) || snapshot.equipment;
-            const amount = equipment.reduce((sum, eq) => {
-                const price = priceAtWornLevel(eq);
-                return sum + (price?.ask ?? 0);
-            }, 0);
-            add({ type: 'loadout', value: snapshot.name, name: `Loadout: ${snapshot.name}`, amount });
+            let amount = 0;
+            let unpriced = 0;
+            for (const eq of equipment) {
+                const ask = priceAtWornLevel(eq)?.ask;
+                if (ask > 0) amount += ask;
+                else unpriced += 1;
+            }
+            add({ type: 'loadout', value: snapshot.name, name: `Loadout: ${snapshot.name}`, amount, unpriced });
         }
 
         // Sort by amount descending
@@ -496,8 +501,8 @@ class NetworthExclusionPopup {
                     const baseName = details?.name || eq.itemHrid.replace('/items/', '');
                     const level = eq.enhancementLevel || 0;
                     const name = level > 0 ? `${baseName} +${level}` : baseName;
-                    const price = priceAtWornLevel(eq);
-                    return { name, value: price?.ask ?? 0 };
+                    const ask = priceAtWornLevel(eq)?.ask;
+                    return ask > 0 ? { name, value: ask } : { name, value: 0, unpriced: true };
                 });
             }
         }
@@ -572,6 +577,13 @@ class NetworthExclusionPopup {
             const amountSpan = document.createElement('span');
             amountSpan.style.cssText = `color: rgba(255,255,255,0.5); white-space: nowrap; font-size: 0.78rem;`;
             amountSpan.textContent = entry.amount > 0 ? networthFormatter(Math.round(entry.amount)) : '';
+            if (entry.unpriced > 0) {
+                // A piece with no price is left out of the sum, so the sum is a floor, never the whole
+                amountSpan.textContent = entry.amount > 0 ? `≥ ${amountSpan.textContent}` : 'unpriced';
+                amountSpan.title = `${entry.unpriced} piece${entry.unpriced === 1 ? ' has' : 's have'} no price and ${
+                    entry.unpriced === 1 ? 'is' : 'are'
+                } not counted`;
+            }
 
             const actionBtn = document.createElement('button');
             actionBtn.style.cssText = `
@@ -628,7 +640,11 @@ class NetworthExclusionPopup {
 
                     const subVal = document.createElement('span');
                     subVal.style.cssText = `white-space: nowrap; color: rgba(255,255,255,0.4);`;
-                    subVal.textContent = sub.value > 0 ? networthFormatter(Math.round(sub.value)) : '';
+                    subVal.textContent = sub.unpriced
+                        ? 'unpriced'
+                        : sub.value > 0
+                          ? networthFormatter(Math.round(sub.value))
+                          : '';
 
                     subRow.appendChild(subName);
                     subRow.appendChild(subVal);

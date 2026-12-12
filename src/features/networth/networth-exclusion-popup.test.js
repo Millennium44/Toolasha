@@ -183,3 +183,77 @@ describe('fits a phone-width screen', () => {
         expect(popup.style.maxWidth).toBe('calc(100vw - 20px)');
     });
 });
+
+describe('one row per item', () => {
+    const stack = (level, value, count = 1) => ({
+        name: level > 0 ? `Sword +${level}` : 'Sword',
+        value,
+        count,
+        itemHrid: '/items/sword',
+        enhancementLevel: level,
+    });
+
+    test('every enhancement level of an item is one row holding their combined value', () => {
+        state.exclusions = [];
+        const data = networthData(0);
+        data.currentAssets.inventory.breakdown = [
+            stack(0, 100, 3),
+            stack(5, 4_000),
+            stack(5, 4_000),
+            stack(10, 90_000),
+        ];
+        data.currentAssets.equipped.breakdown = [stack(7, 20_000)];
+
+        const rows = networthExclusionPopup._buildSearchList(data).filter((e) => e.type === 'item');
+
+        expect(rows).toEqual([{ type: 'item', value: '/items/sword', name: 'Sword', amount: 118_100 }]);
+    });
+});
+
+describe('loadout exclusion amounts with an unpriced piece', () => {
+    const SWORD = '/items/sword';
+    const SHIELD = '/items/shield';
+
+    beforeEach(() => {
+        state.exclusions = [];
+        gear.snapshots = [
+            {
+                name: 'Mixed',
+                equipment: [
+                    { itemLocationHrid: '/item_locations/main_hand', itemHrid: SWORD, enhancementLevel: 0 },
+                    { itemLocationHrid: '/item_locations/off_hand', itemHrid: SHIELD, enhancementLevel: 0 },
+                ],
+            },
+        ];
+        market.prices = { [`${SWORD}:0`]: { ask: 100, bid: null } };
+    });
+
+    test('the amount is a floor and says how many pieces it leaves out', () => {
+        const entry = networthExclusionPopup
+            ._buildSearchList(networthData(0))
+            .find((e) => e.type === 'loadout' && e.value === 'Mixed');
+
+        expect(entry.amount).toBe(100);
+        expect(entry.unpriced).toBe(1);
+
+        networthExclusionPopup.open(networthData(0), () => {});
+        const text = document.body.textContent;
+        expect(text).toContain('≥ 100');
+    });
+
+    test('a loadout with nothing priced reads unpriced, not blank or 0', () => {
+        market.prices = {};
+        networthExclusionPopup.open(networthData(0), () => {});
+
+        expect(document.body.textContent).toContain('unpriced');
+    });
+
+    test('the expanded breakdown marks the unpriced piece', () => {
+        const rows = networthExclusionPopup._getBreakdownItems({ type: 'loadout', value: 'Mixed' });
+
+        expect(rows).toEqual([
+            { name: 'sword', value: 100 },
+            { name: 'shield', value: 0, unpriced: true },
+        ]);
+    });
+});
