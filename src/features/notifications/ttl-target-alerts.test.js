@@ -111,6 +111,41 @@ describe('time-to-level target alerts', () => {
         expect(game.notified).toHaveLength(0);
     });
 
+    test('a target that was already met when it was set is not announced as reached', async () => {
+        // The panel's level box takes any number: a goal typed in at (or under) the current level, or
+        // stepped down to it, is a goal that was never reached while watching
+        await reinit();
+
+        choose({ level: 130, target: 120 });
+        tick();
+        tick();
+
+        expect(game.notified).toHaveLength(0);
+    });
+
+    test('a saved target restored after the startup seed is not announced as reached', async () => {
+        // Initialization ran while the panel's selection was still being read back from storage
+        await reinit();
+        tick();
+        expect(game.notified).toHaveLength(0);
+
+        choose({ level: 125, target: 120 });
+        tick();
+
+        expect(game.notified).toHaveLength(0);
+    });
+
+    test('a target set above the level is announced when the level gets there, though never seeded', async () => {
+        await reinit();
+
+        choose({ level: 118, target: 120 });
+        tick();
+        choose({ level: 120, target: 120 });
+        tick();
+
+        expect(game.notified).toHaveLength(1);
+    });
+
     test('no chosen target — the implicit next level — says nothing', async () => {
         // selection.level null means the panel default, not a set goal
         game.selection = { level: null };
