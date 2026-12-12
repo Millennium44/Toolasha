@@ -238,6 +238,16 @@ describe('calculateKeyCosts', () => {
         expect(result.dailyCost).toBe(25000 * 24);
     });
 
+    test('daily rows add up to the daily total when the rate is not a whole number of keys', () => {
+        // 5 chests in 2.3 h is 52.17 of each key a day: a ceiling on that made the popup's daily rows sum to more
+        // than the Daily Key Costs figure under them
+        const result = calculateKeyCosts({ a: { itemHrid: CHIMERICAL_CHEST, count: 5 } }, 8280);
+
+        const rowsSum = result.breakdown.reduce((sum, row) => sum + row.consumedPerDay * row.pricePerItem, 0);
+        expect(rowsSum).toBeCloseTo(result.dailyCost, 6);
+        expect(result.breakdown.every((row) => !Number.isInteger(row.consumedPerDay))).toBe(true);
+    });
+
     test('passes the craft basis through to the key costing when the setting is craft', () => {
         // Regression: the costing used to be called with only `mode` (the market
         // side), which forces `describeKeyCost`'s own basis resolution to

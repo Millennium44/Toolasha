@@ -304,7 +304,9 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
         const itemCost = keyCost.unitCost * count;
         totalCost += itemCost;
 
-        const consumedPerDay = durationSeconds > 0 ? Math.ceil((count / durationSeconds) * 86400) : 0;
+        // Not rounded up: the popup's daily rows multiply this by the price and sit beside `dailyCost`, which is
+        // exact, so a ceiling here made the rows add up to more than the total shown under them
+        const consumedPerDay = durationSeconds > 0 ? (count / durationSeconds) * 86400 : 0;
 
         breakdown.push({
             itemHrid: keyHrid,
