@@ -420,6 +420,21 @@ describe('buildLedgerTable filtering', () => {
         expect(table.rows.map((row) => row.name)).toEqual(['Alice']);
         expect(table.trialsRun).toBe(2);
     });
+
+    test('the totals row stays the whole window while a name filter narrows the rows', async () => {
+        await refreshLedgerView();
+        const whole = buildLedgerTable({});
+        const table = buildLedgerTable({ filterText: 'alice' });
+
+        // Alice alone is 2 of the 3 seats and 90% of the damage; "Total" under her row must still be everyone
+        expect(table.rows.map((row) => row.name)).toEqual(['Alice']);
+        expect(table.totals.trials).toBe(3);
+        expect(table.totals.damage).toBe(whole.totals.damage);
+        expect(table.totals.damage).toBeGreaterThan(table.rows[0].damage);
+
+        const lines = ledgerTableText(table).split('\n');
+        expect(lines[lines.length - 1]).toContain('Total — 3 trials');
+    });
 });
 
 describe('ledgerTableText', () => {
