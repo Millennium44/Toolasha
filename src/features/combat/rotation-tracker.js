@@ -272,9 +272,12 @@ export function startRotationTracker() {
             // ally's swing leaves this slot out. Returning before the attribution left the monster's baseline
             // behind that hit, so it was paid out to the next tick of ours as our own swing
             if (!player) {
-                // A bleed of ours can still land on such a tick
-                foldRotationEvents(fight, events, map);
-                foldRotationEvents(session, events, map);
+                // A bleed of ours can still land on such a tick, but only a solo fight says it is ours: in a party
+                // the attribution falls back to whoever swung last, and the bleed may be an ally's
+                if (Object.keys(state.party || {}).length === 1) {
+                    foldRotationEvents(fight, events, map);
+                    foldRotationEvents(session, events, map);
+                }
                 return;
             }
 

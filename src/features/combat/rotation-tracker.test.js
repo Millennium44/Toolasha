@@ -301,6 +301,29 @@ describe('a tick that does not name this slot', () => {
         expect(row.hits).toBe(1);
     });
 
+    test('in a party, a bleed on a tick that names nobody is not yours for having swung last', () => {
+        const slot = (atkCounter) => ({ cMP: 100, mMP: 1000, atkCounter, abilityHrid: CHEAP });
+        emit('new_battle', {
+            players: {
+                1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] },
+                2: { name: 'Ally', preparingAbilityHrid: CHEAP },
+                3: { name: 'Other', preparingAbilityHrid: CHEAP },
+            },
+            monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints: 1000 }, currentHitpoints: 1000 } },
+        });
+        emit('battle_updated', { battleId: 'b1', pMap: { 1: slot(5), 2: slot(5), 3: slot(5) }, mMap: {} });
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: slot(6) },
+            mMap: { 0: { cHP: 900, dmgCounter: 1, mHP: 1000 } },
+        });
+        emit('battle_updated', { battleId: 'b1', pMap: {}, mMap: { 0: { cHP: 870, dmgCounter: 1, mHP: 1000 } } });
+
+        const { fight } = rotationAudit();
+        expect(fight.dotDamage).toBe(0);
+        expect(fight.abilities.find((entry) => entry.hrid === CHEAP).damage).toBe(100);
+    });
+
     test('a bleed of yours on it is still counted, as bleed', () => {
         emit('new_battle', {
             players: { 1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] } },
