@@ -23,6 +23,10 @@ A zone measured earlier is now measured again when an ability gains a level or e
 
 A food or drink priced from the game's estimate now shows "~" on the Results totals, the comparison tables, All Zones, the party finder and upgrade cards, and is named in the CSV exports. No figure or ranking changes.
 
+### Token tooltips and Plan spend follow Sell: Patient −1
+
+The dungeon, labyrinth and task token tables, the cowbell line and the dungeon Plan spend window now price what you would sell one tick lower when Sell is on Patient −1, and use your custom prices, so they match the token value on your inventory. The Buy choice does not change what a token is worth.
+
 ### Net worth forecast is after tax
 
 The forecast now projects what you could keep: 4% market tax (18% on a cowbell bag) comes off tradable items only, never coins or untradable items, and sell listings are already net of their fee. Older history is scaled to match so past growth is unchanged, and the section says "after tax" beside its figures.

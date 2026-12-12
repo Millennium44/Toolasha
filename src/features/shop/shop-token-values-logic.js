@@ -164,7 +164,7 @@ export function shopLineValues(currencyHrid, side = badgeSide()) {
             });
         }
     } else {
-        for (const offer of dungeonShopOffers(currencyHrid, side)) {
+        for (const offer of dungeonShopOffers(currencyHrid, priceOf)) {
             lines.push({
                 itemHrid: offer.itemHrid,
                 cost: offer.cost,

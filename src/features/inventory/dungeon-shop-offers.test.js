@@ -37,23 +37,21 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 
-vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    getItemPrices: (hrid) =>
-        ({ '/items/pirate_essence': { ask: 5, bid: 4 }, '/items/kraken_fang': { ask: 9000, bid: 8000 } })[hrid] ?? null,
-}));
+const askOf = (hrid) => ({ '/items/pirate_essence': 5, '/items/kraken_fang': 9000 })[hrid] ?? null;
 
 const { dungeonShopOffers } = await import('./dungeon-shop-offers.js');
 
 describe('dungeonShopOffers', () => {
     test('leaves out a line that also costs another currency, wherever the token sits', () => {
-        const names = dungeonShopOffers('/items/pirate_token').map((offer) => offer.name);
+        const names = dungeonShopOffers('/items/pirate_token', askOf).map((offer) => offer.name);
 
         expect(names).toEqual(['Pirate Essence', 'Kraken Fang']);
     });
 
     test('carries a line that yields several units, valuing a purchase as all of them', () => {
-        const essence = dungeonShopOffers('/items/pirate_token').find((offer) => offer.name === 'Pirate Essence');
+        const essence = dungeonShopOffers('/items/pirate_token', askOf).find(
+            (offer) => offer.name === 'Pirate Essence'
+        );
 
         expect(essence.outputCount).toBe(10);
         expect(essence.askPrice).toBe(5);
@@ -61,17 +59,18 @@ describe('dungeonShopOffers', () => {
     });
 });
 
-describe('dungeonShopOffers price side', () => {
+describe('dungeonShopOffers pricing', () => {
     const fang = (offers) => offers.find((offer) => offer.name === 'Kraken Fang');
 
-    test('defaults to the ask, which is what the spend planner keeps', () => {
-        expect(fang(dungeonShopOffers('/items/pirate_token')).askPrice).toBe(9000);
-        expect(fang(dungeonShopOffers('/items/pirate_token', 'ask')).askPrice).toBe(9000);
-    });
-
-    test('reads the bid when asked', () => {
-        const offer = fang(dungeonShopOffers('/items/pirate_token', 'bid'));
+    test('quotes the pricer it is given', () => {
+        const offer = fang(dungeonShopOffers('/items/pirate_token', () => 8000));
         expect(offer.askPrice).toBe(8000);
         expect(offer.goldPerToken).toBeCloseTo(8000 / 3000);
+    });
+
+    test.each([[null], [0]])('a price of %s leaves the line unpriced', (price) => {
+        const offer = fang(dungeonShopOffers('/items/pirate_token', () => price));
+        expect(offer.askPrice).toBeNull();
+        expect(offer.goldPerToken).toBe(0);
     });
 });

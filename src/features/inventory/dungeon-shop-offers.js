@@ -4,13 +4,12 @@
  *
  * One reading shared by the token tooltip's "Token Shop Value" table and the
  * spend planner, so the two cannot disagree about a cost or a price. Costs come
- * from `shopItemDetailMap` (the entry's first cost is the token); the value is
- * the item's current ask, the same figure the tooltip has always shown. Tax is
- * not applied here — the tooltip prints the gross ask, and the planner nets it.
+ * from `shopItemDetailMap` (the entry's first cost is the token); the value comes
+ * from the pricer the caller passes. Tax is not applied here — the tooltip prints
+ * the gross price, and the planner nets it.
  */
 
 import dataManager from '../../core/data-manager.js';
-import { getItemPrices } from '../../utils/market-data.js';
 
 /** The four dungeon tokens, in the order the dungeons unlock */
 export const DUNGEON_TOKEN_HRIDS = [
@@ -24,13 +23,13 @@ export const DUNGEON_TOKEN_HRIDS = [
  * Every Dungeon-shop item bought with one token.
  *
  * @param {string} tokenHrid - A dungeon token
- * @param {'ask'|'bid'} [side='ask'] - Book side the price is read from. The spend planner keeps the ask;
- *   the token tooltip passes the side the inventory badge uses.
+ * @param {function(string): number|null} priceOf - Price of one unit, from `tokenPriceOf`, so a shop line is priced
+ *   as the inventory badge prices it (custom prices and the patient-sell tick included)
  * @returns {Array<{itemHrid: string, name: string, cost: number, outputCount: number, askPrice: number|null,
  *   goldPerToken: number}>} In shop order. `cost` is tokens per purchase, `outputCount` units per purchase,
- *   `askPrice` per unit — null for an item with no ask (untradeable or an empty book), with `goldPerToken` 0.
+ *   `askPrice` per unit — null for an item the pricer has no price for (untradeable or an empty book), with `goldPerToken` 0.
  */
-export function dungeonShopOffers(tokenHrid, side = 'ask') {
+export function dungeonShopOffers(tokenHrid, priceOf) {
     const gameData = dataManager.getInitClientData();
     if (!gameData?.shopItemDetailMap || !gameData?.itemDetailMap) return [];
 
@@ -49,8 +48,8 @@ export function dungeonShopOffers(tokenHrid, side = 'ask') {
                 const cost = shopItem.costs[0].count;
                 // One purchase can hand over several units; values and volume are per unit
                 const outputCount = shopItem.outputCount > 0 ? shopItem.outputCount : 1;
-                const ask = getItemPrices(shopItem.itemHrid, 0)?.[side === 'bid' ? 'bid' : 'ask'];
-                const askPrice = ask > 0 ? ask : null;
+                const price = priceOf(shopItem.itemHrid);
+                const askPrice = price > 0 ? price : null;
                 return {
                     itemHrid: shopItem.itemHrid,
                     name: gameData.itemDetailMap[shopItem.itemHrid]?.name || 'Unknown Item',

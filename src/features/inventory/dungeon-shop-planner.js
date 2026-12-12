@@ -18,8 +18,8 @@
  *
  * ## Values
  *
- * Unit values are the token tooltip's own (the current ask, from
- * `dungeon-shop-offers.js`) less the market tax `calculatePriceAfterTax`
+ * Unit values are a patient sale's: the current ask, one tick lower when
+ * Sell: Patient −1 is chosen, or the player's custom price, less the market tax `calculatePriceAfterTax`
  * applies, which follows the server's patch gate. They are current sell prices,
  * not a walk down the order book — the panel says so.
  */
@@ -35,6 +35,8 @@ import { createPanel, panelNote } from '../../utils/simple-panel.js';
 import { styleGameButton } from '../../utils/game-look.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
+import { tokenPriceOf, tokenPricingSide } from '../../utils/token-valuation.js';
+import { isPatientTickOn } from '../../utils/patient-tick.js';
 
 import { openShopTab, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { DUNGEON_TOKEN_HRIDS, dungeonShopOffers, ownedTokenCount } from './dungeon-shop-offers.js';
@@ -69,6 +71,25 @@ function wait(ms) {
     return new Promise((resolve) => {
         timerRegistry.scheduleTimeout(resolve, ms);
     });
+}
+
+const PRICING_KEYS = ['profitCalc_pricingMode', 'expectedValue_respectPricingMode'];
+
+/**
+ * Whether the plan sells one tick under the ask: the Sell dropdown is on Patient −1 and shop prices follow it.
+ * @returns {boolean}
+ */
+function sellsOneTickLower() {
+    return tokenPricingSide(...PRICING_KEYS) === 'ask' && isPatientTickOn('sell');
+}
+
+/**
+ * The plan's pricer. The plan is about selling over days, so it reads the ask whatever the Sell dropdown says;
+ * when that dropdown is a patient one, its −1 tick counts, as it does on the token tooltip and the badge.
+ * @returns {function(string): number|null}
+ */
+function planPriceOf() {
+    return sellsOneTickLower() ? tokenPriceOf(...PRICING_KEYS) : tokenPriceOf(...PRICING_KEYS, 'ask');
 }
 
 const REASON_TEXT = {
@@ -276,7 +297,7 @@ class DungeonShopPlanner {
      */
     async measureOnce(tokenHrid) {
         this.syncVolumeSource();
-        const wanted = dungeonShopOffers(tokenHrid).filter(
+        const wanted = dungeonShopOffers(tokenHrid, planPriceOf()).filter(
             (offer) => offer.askPrice > 0 && !this.volumes.has(offer.itemHrid) && !this.measuring.has(offer.itemHrid)
         );
         for (const offer of wanted) this.measuring.add(offer.itemHrid);
@@ -312,7 +333,7 @@ class DungeonShopPlanner {
     plan(tokenHrid) {
         this.syncVolumeSource();
         const options = this.options();
-        const offers = dungeonShopOffers(tokenHrid).map((offer) => ({
+        const offers = dungeonShopOffers(tokenHrid, planPriceOf()).map((offer) => ({
             itemHrid: offer.itemHrid,
             name: offer.name,
             cost: offer.cost,
@@ -428,7 +449,7 @@ class DungeonShopPlanner {
         const taxPercent = Math.round(outputTaxRate() * 1000) / 10;
         body.appendChild(
             panelNote(
-                `Values are current ask prices less ${taxPercent}% market tax — sell prices, not a walk down the ` +
+                `Values are current ask prices${sellsOneTickLower() ? ' one tick lower' : ''}, or your custom prices, less ${taxPercent}% market tax — sell prices, not a walk down the ` +
                     `order book. Caps: ${result.options.sharePercent}% of ${result.options.days} day(s) of traded ` +
                     "volume. Buy opens the item's buy dialog with the quantity filled in; you press Buy there."
             )

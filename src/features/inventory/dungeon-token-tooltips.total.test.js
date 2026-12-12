@@ -63,16 +63,13 @@ vi.mock('../../core/data-manager.js', () => ({
         }),
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    getItemPrices: (hrid) => state.prices[hrid] || null,
-    // The real mapping of a profit pricing mode to a book side, for a sale
-}));
 // The one function the inventory badge uses for a token's side, as the real one decides it
-vi.mock('../../utils/token-valuation.js', () => ({
-    tokenPricingSide: () =>
-        !state.respectMode || ['conservative', 'patientBuy'].includes(state.profitMode) ? 'bid' : 'ask',
-}));
+vi.mock('../../utils/token-valuation.js', () => {
+    const tokenPricingSide = () =>
+        !state.respectMode || ['conservative', 'patientBuy'].includes(state.profitMode) ? 'bid' : 'ask';
+    return { tokenPricingSide, tokenPriceOf: () => (hrid) => state.prices[hrid]?.[tokenPricingSide()] || null };
+});
+vi.mock('../../utils/patient-tick.js', () => ({ isPatientTickOn: () => false }));
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: { calculateExpectedValue: (hrid) => state.ev[hrid] || null },
 }));

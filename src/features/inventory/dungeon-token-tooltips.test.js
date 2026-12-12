@@ -31,11 +31,11 @@ vi.mock('../../core/data-manager.js', () => ({
         }),
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    getItemPrices: (hrid) => (hrid === '/items/bag_of_10_cowbells' ? book.bag : null),
+vi.mock('../../utils/token-valuation.js', () => ({
+    tokenPricingSide: () => book.side,
+    tokenPriceOf: () => (hrid) => (hrid === '/items/bag_of_10_cowbells' ? book.bag?.[book.side] : null),
 }));
-vi.mock('../../utils/token-valuation.js', () => ({ tokenPricingSide: () => book.side }));
+vi.mock('../../utils/patient-tick.js', () => ({ isPatientTickOn: () => false }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { calculateExpectedValue: () => null } }));
 vi.mock('../../utils/dom.js', () => ({
     default: {

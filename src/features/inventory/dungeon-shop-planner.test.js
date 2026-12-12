@@ -68,14 +68,29 @@ vi.mock('../../core/dom-observer.js', () => ({
     },
 }));
 
-vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    getItemPrices: (hrid) =>
+// The real token pricer runs over this book
+vi.mock('../../utils/market-data.js', () => {
+    const getItemPrices = (hrid) =>
         ({
             '/items/pirate_essence': { ask: 100, bid: 90 },
             '/items/marksman_brooch': { ask: 500_000, bid: 450_000 },
             '/items/kraken_fang': { ask: 1_000_000, bid: 950_000 },
-        })[hrid] || null,
+        })[hrid] || null;
+    const getItemPriceInfo = (hrid, { mode } = {}) => {
+        const price = getItemPrices(hrid)?.[mode] ?? null;
+        return { price, source: price ? 'book' : null, estimated: false };
+    };
+    return {
+        onProfitPriceInputsChange: () => {},
+        getItemPrices,
+        getItemPriceInfo,
+        getItemPrice: (hrid, options) => getItemPriceInfo(hrid, options).price,
+        getModeBookSellPrice: () => null,
+    };
+});
+vi.mock('../../utils/patient-tick.js', () => ({
+    isPatientTickOn: (side) => side === 'sell' && state.settings.profitCalc_patientTickSell === true,
+    patientTickPrice: (price) => price * 0.99,
 }));
 
 vi.mock('../../utils/liquidity-cap.js', () => ({
@@ -209,6 +224,26 @@ describe('the plan', () => {
         expect(body().textContent).toContain('0 left over');
         expect(body().textContent).toContain('less 4% market tax');
         expect(body().textContent).not.toContain('could not be drawn');
+    });
+
+    test('Sell: Patient -1 values each item one tick lower; an instant sell choice keeps the plain ask', async () => {
+        const value = () => dungeonShopPlanner.plan('/items/pirate_token').rows.find((r) => r.itemHrid === FANG);
+        const FANG = '/items/kraken_fang';
+        await openPirate();
+        expect(value().goldPerToken).toBeCloseTo((1_000_000 * 0.96) / 3000);
+        expect(body().textContent).not.toContain('one tick lower');
+
+        state.settings.profitCalc_patientTickSell = true;
+        dungeonShopPlanner.panel.render();
+        // The mocked tick takes 1% off a live ask
+        expect(value().goldPerToken).toBeCloseTo((1_000_000 * 0.99 * 0.96) / 3000);
+        expect(body().textContent).toContain('current ask prices one tick lower');
+
+        // The tick switch can stay on while the mode sells instantly: the plan still reads the plain ask
+        state.settings.profitCalc_pricingMode = 'conservative';
+        dungeonShopPlanner.panel.render();
+        expect(value().goldPerToken).toBeCloseTo((1_000_000 * 0.96) / 3000);
+        expect(body().textContent).not.toContain('one tick lower');
     });
 
     test('skip essence leaves essence out and the tokens left over', async () => {

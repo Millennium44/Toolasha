@@ -9,8 +9,8 @@ import dataManager from '../../core/data-manager.js';
 import tooltipObserver from '../../core/tooltip-observer.js';
 import dom from '../../utils/dom.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
-import { getItemPrices } from '../../utils/market-data.js';
-import { tokenPricingSide } from '../../utils/token-valuation.js';
+import { tokenPriceOf, tokenPricingSide } from '../../utils/token-valuation.js';
+import { isPatientTickOn } from '../../utils/patient-tick.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { heldTokensWorth } from '../../utils/token-worth.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
@@ -115,12 +115,20 @@ const SEAL_TOKEN_COST = 30;
  * The side of the book every shop row here reads: the one the inventory badge uses for a token
  * (the profit pricing mode, pinned to the bid when expectedValue_respectPricingMode is off), so a
  * tooltip cannot disagree with the badge. An item the chosen side has no price for is left
- * unpriced rather than read off the other side. The patient tick is not applied: the table
- * shows the book.
+ * unpriced rather than read off the other side.
  * @returns {'ask'|'bid'}
  */
 function getPricingSide() {
     return tokenPricingSide('profitCalc_pricingMode', 'expectedValue_respectPricingMode');
+}
+
+/**
+ * The pricer behind the inventory badge's token value: that side of the book, custom prices, and one tick
+ * lower on a live ask when Sell: Patient −1 is chosen.
+ * @returns {function(string): number|null}
+ */
+function shopPriceOf() {
+    return tokenPriceOf('profitCalc_pricingMode', 'expectedValue_respectPricingMode');
 }
 
 /**
@@ -358,8 +366,7 @@ class DungeonTokenTooltips {
      * of the book as every token line here (an empty side is left unpriced, not read off the other)
      */
     _handleCowbell(tooltipElement, isCollectionTooltip) {
-        const prices = getItemPrices(BAG_OF_COWBELLS, 0);
-        const bagPrice = getPricingSide() === 'bid' ? prices?.bid : prices?.ask;
+        const bagPrice = shopPriceOf()(BAG_OF_COWBELLS);
         if (!(bagPrice > 0)) return;
 
         const cowbellValue = Math.floor(bagPrice / 10);
@@ -409,7 +416,7 @@ class DungeonTokenTooltips {
     _getDungeonShopItems(tokenHrid) {
         const side = getPricingSide();
         return (
-            dungeonShopOffers(tokenHrid, side)
+            dungeonShopOffers(tokenHrid, shopPriceOf())
                 .filter((offer) => offer.askPrice > 0)
                 // The table's Value is what one purchase is worth: every unit it hands over
                 .map((offer) => ({ ...offer, askPrice: offer.askPrice * (offer.outputCount || 1), priceSide: side }))
@@ -427,6 +434,7 @@ class DungeonTokenTooltips {
         if (!gameData?.taskShopItemDetailMap || !gameData?.itemDetailMap) return [];
 
         const side = getPricingSide();
+        const priceOf = shopPriceOf();
         return Object.values(gameData.taskShopItemDetailMap)
             .map((shopItem) => {
                 const itemDetails = gameData.itemDetailMap[shopItem.itemHrid];
@@ -438,8 +446,7 @@ class DungeonTokenTooltips {
                 let isPartial = false;
 
                 // Try market price first (tradeable items like Task Crystal)
-                const prices = getItemPrices(shopItem.itemHrid, 0);
-                const sidePrice = side === 'bid' ? prices?.bid : prices?.ask;
+                const sidePrice = priceOf(shopItem.itemHrid);
                 if (sidePrice > 0) {
                     itemValue = sidePrice;
                     valueSource = side;
@@ -519,6 +526,7 @@ class DungeonTokenTooltips {
         if (!gameData?.labyrinthShopItemDetailMap || !gameData?.itemDetailMap) return [];
 
         const side = getPricingSide();
+        const priceOf = shopPriceOf();
         return Object.values(gameData.labyrinthShopItemDetailMap)
             .map((shopItem) => {
                 const itemDetails = gameData.itemDetailMap[shopItem.itemHrid];
@@ -526,10 +534,8 @@ class DungeonTokenTooltips {
                 const outputCount = shopItem.outputCount || 1;
                 if (tokenCost <= 0) return null;
 
-                const prices = getItemPrices(shopItem.itemHrid, 0);
-                const sidePrice = (side === 'bid' ? prices?.bid : prices?.ask) || null;
-
-                if (!sidePrice || sidePrice <= 0) return null;
+                const sidePrice = priceOf(shopItem.itemHrid);
+                if (!(sidePrice > 0)) return null;
 
                 // Total value = price on the pricing mode's side × output count
                 const totalValue = sidePrice * outputCount;
@@ -626,7 +632,8 @@ class DungeonTokenTooltips {
         // Say what the rows actually bought are priced from: a task row can be an openable's expected value
         const evParts = held.parts.filter((part) => part.valueSource === 'EV');
         const lowerBound = evParts.some((part) => part.isPartial) ? ' (a lower bound, some drops are unpriced)' : '';
-        const marketBasis = `the ${priceSide} price before tax`;
+        const tick = priceSide === 'ask' && isPatientTickOn('sell') ? ' (one tick lower)' : '';
+        const marketBasis = `the ${priceSide} price${tick} before tax`;
         let basis = marketBasis;
         if (evParts.length === held.parts.length) {
             basis = `the expected value of its contents${lowerBound}`;
