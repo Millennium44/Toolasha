@@ -9,11 +9,12 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ data: null, prices: {} }));
+const game = vi.hoisted(() => ({ data: null, prices: {}, inventory: [] }));
 
 vi.mock('../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.data,
+        getInventory: () => game.inventory,
     },
 }));
 vi.mock('../api/marketplace.js', () => ({
@@ -21,12 +22,13 @@ vi.mock('../api/marketplace.js', () => ({
 }));
 
 const abilityCostCalculator = await import('./ability-cost-calculator.js');
-const { explainAbilityLevelUpCost, explainAbilityCost } = abilityCostCalculator;
+const { explainAbilityLevelUpCost, explainAbilityCost, heldBookCount } = abilityCostCalculator;
 
 const FIREBALL = '/abilities/fireball';
 const SMOKE = '/abilities/smoke_burst';
 
 beforeEach(() => {
+    game.inventory = [];
     game.data = {
         // Level → cumulative XP; enough rungs for the cases below
         levelExperienceTable: [0, 0, 500, 1500, 3000, 5000],
@@ -106,6 +108,49 @@ describe('what it comes to', () => {
         game.data = null;
 
         expect(explainAbilityLevelUpCost(FIREBALL, 2, 500, 4).total).toBe(null);
+    });
+});
+
+describe('books already held', () => {
+    const row = (itemHrid, count, extra = {}) => ({
+        itemHrid,
+        count,
+        enhancementLevel: 0,
+        itemLocationHrid: '/item_locations/inventory',
+        ...extra,
+    });
+
+    test('only unlisted bag copies count: not a listed row, not another item', () => {
+        game.inventory = [
+            row('/items/fireball', 3),
+            row('/items/fireball', 4, { itemLocationHrid: '/item_locations/market_listing' }),
+            row('/items/smoke_burst', 9),
+        ];
+
+        expect(heldBookCount(FIREBALL)).toBe(3);
+        expect(heldBookCount('/items/fireball')).toBe(3);
+        expect(heldBookCount('/abilities/none')).toBe(0);
+    });
+
+    test('held books come off the books to buy and the cost, when the caller asks', () => {
+        const detail = explainAbilityLevelUpCost(FIREBALL, 2, 500, 4, { heldBooks: 20 });
+
+        expect(detail).toMatchObject({ books: 30, total: 30_000, held: 20 });
+        // Without the option the cost is what it always was: owning it is still worth the books
+        expect(explainAbilityLevelUpCost(FIREBALL, 2, 500, 4)).toMatchObject({ books: 50, held: 0 });
+    });
+
+    test('more held than needed is zero books and a zero cost, even when nobody lists the book', () => {
+        game.prices = {};
+        const detail = explainAbilityLevelUpCost(FIREBALL, 2, 500, 4, { heldBooks: 80 });
+
+        expect(detail).toMatchObject({ books: 0, total: 0, held: 50 });
+    });
+
+    test('the cost of owning an ability from nothing never reads the bag', () => {
+        game.inventory = [row('/items/fireball', 40)];
+
+        expect(explainAbilityCost(FIREBALL, 4)).toMatchObject({ books: 61, total: 61_000 });
     });
 });
 

@@ -13,6 +13,7 @@ import domObserver from '../../core/dom-observer.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { booksToLevel } from '../../utils/ability-books.js';
+import { heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
@@ -165,11 +166,12 @@ class AbilityBookCalculator {
      * @param {number} currentXp - Current ability XP
      * @param {number} targetLevel - Target ability level
      * @param {number} xpPerBook - XP gained per book
-     * @returns {number|null} Number of books needed, or null when the target level
+     * @param {number} [heldBooks] - Copies of the book already in the bag, taken off what is still to buy
+     * @returns {number|null} Number of books to buy, or null when the target level
      *   is beyond what the game's experience table describes (past the level 200
      *   cap) — distinct from needing zero books, which means "already there"
      */
-    calculateBooksNeeded(currentLevel, currentXp, targetLevel, xpPerBook) {
+    calculateBooksNeeded(currentLevel, currentXp, targetLevel, xpPerBook, heldBooks = 0) {
         // The same arithmetic the Watchlist-era book panel uses, in one place:
         // two copies of "and one more book if the ability is unlearned" is two
         // places for it to go missing
@@ -180,6 +182,7 @@ class AbilityBookCalculator {
             targetLevel,
             perBookExperience: xpPerBook,
             table,
+            heldBooks,
         });
     }
 
@@ -204,10 +207,17 @@ class AbilityBookCalculator {
         const atMaxLevel = currentLevel >= levelCap;
         const targetLevel = currentLevel + 1;
 
+        // Books in the bag are read, not bought: they come off the count and the cost
+        const heldBooks = heldBookCount(itemHrid);
+        const heldLine =
+            heldBooks > 0
+                ? `<br><span style="color: #999;">${numberFormatter(heldBooks)} held, already counted off</span>`
+                : '';
+
         // Calculate initial books needed
         const booksNeeded = atMaxLevel
             ? null
-            : this.calculateBooksNeeded(currentLevel, currentXp, targetLevel, xpPerBook);
+            : this.calculateBooksNeeded(currentLevel, currentXp, targetLevel, xpPerBook, heldBooks);
 
         // Get market prices
         const prices = marketAPI.getPrice(itemHrid, 0);
@@ -291,7 +301,7 @@ class AbilityBookCalculator {
                 >
             </div>
             <div id="tillLevelNumber" style="font-size: 0.95em;">
-                Books needed: <strong>${numberFormatter(booksNeeded)}</strong>
+                Books needed: <strong>${numberFormatter(booksNeeded)}</strong>${heldLine}
                 <br>
                 ${costLine(booksNeeded)}
             </div>
@@ -310,10 +320,10 @@ class AbilityBookCalculator {
             const target = parseInt(input.value);
 
             if (target > currentLevel && target <= levelCap) {
-                const books = this.calculateBooksNeeded(currentLevel, currentXp, target, xpPerBook);
+                const books = this.calculateBooksNeeded(currentLevel, currentXp, target, xpPerBook, heldBooks);
                 currentBooks = books;
                 display.innerHTML = `
-                    Books needed: <strong>${numberFormatter(books)}</strong>
+                    Books needed: <strong>${numberFormatter(books)}</strong>${heldLine}
                     <br>
                     ${costLine(books)}
                 `;

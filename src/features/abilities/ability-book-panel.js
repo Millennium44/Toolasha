@@ -45,6 +45,7 @@ import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.j
 import { createSkillHistory } from '../../utils/skill-history.js';
 import { rateFor as checkpointRateFor, rateWindowLabel } from './ability-checkpoints.js';
 import { abilityPlan, cheapestNextLevel, aimedTotals, bookItemFor } from '../../utils/ability-books.js';
+import { heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { registerCommand } from '../../utils/command-registry.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 
@@ -318,6 +319,8 @@ export function abilityPlans(target = targetFor) {
             bookPrice: price,
             table,
             targetLevel: typeof target === 'function' ? target(ability.abilityHrid) : target,
+            // Books in the bag are read, not bought
+            heldBooks: heldBookCount(ability.abilityHrid),
         });
         if (plan) {
             // A fortnight of daily checkpoints measures the thing this column
@@ -736,7 +739,9 @@ class AbilityBookPanel {
 
         const booksCell = this._cell(books === null ? '—' : formatWithSeparator(books));
         Object.assign(booksCell.style, { color: COLORS.books, fontWeight: 'bold', fontSize: '17px' });
-        booksCell.title = `${plan.name}: ${books === null ? 'no' : formatWithSeparator(books)} books at ${formatWithSeparator(plan.perBookExperience)} experience each.`;
+        booksCell.title =
+            `${plan.name}: ${books === null ? 'no' : formatWithSeparator(books)} books to buy at ${formatWithSeparator(plan.perBookExperience)} experience each.` +
+            (plan.heldBooks > 0 ? ` ${formatWithSeparator(plan.heldBooks)} already in your bag are counted off.` : '');
 
         // No book count means nothing to buy (at the level cap, or aimed past it), which is not a missing price
         const nothingToBuy = books === null;

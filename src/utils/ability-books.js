@@ -41,18 +41,21 @@ export function bookItemFor(abilityHrid) {
  * @param {number} input.targetLevel - Level being aimed at
  * @param {number} input.perBookExperience - Experience one book grants
  * @param {number[]} input.table - The game's cumulative `levelExperienceTable`
- * @returns {number|null} Books needed, or null when it cannot be worked out
+ * @param {number} [input.heldBooks] - Books of this ability already in the bag: each one is a book not to buy
+ * @returns {number|null} Books still to buy, or null when it cannot be worked out
  */
-export function booksToLevel({ level, experience, targetLevel, perBookExperience, table }) {
+export function booksToLevel({ level, experience, targetLevel, perBookExperience, table, heldBooks = 0 }) {
     const goal = table?.[targetLevel];
     if (goal === undefined || !(perBookExperience > 0)) return null;
 
     const owed = goal - (Number(experience) || 0);
+    // Books in the bag are read, not bought: they come off what is still to buy
+    const held = Math.max(0, Math.floor(Number(heldBooks) || 0));
     // Already past it is nothing to buy, not a negative order
-    if (owed <= 0) return level === 0 ? 1 : 0;
+    if (owed <= 0) return Math.max(0, (level === 0 ? 1 : 0) - held);
 
     // The first book teaches the ability rather than levelling it
-    return Math.ceil(owed / perBookExperience) + (level === 0 ? 1 : 0);
+    return Math.max(0, Math.ceil(owed / perBookExperience) + (level === 0 ? 1 : 0) - held);
 }
 
 /**
@@ -79,18 +82,22 @@ export function experienceOwed(table, targetLevel, experience) {
  * @param {number} input.bookPrice - What one book costs
  * @param {number[]} input.table - The game's cumulative experience table
  * @param {number} [input.targetLevel] - A level beyond the next one
+ * @param {number} [input.heldBooks] - Books of this ability in the bag, already counted off the books to buy
  * @returns {Object|null} The plan, or null without a book to buy
  */
-export function abilityPlan({ ability, perBookExperience, bookPrice, table, targetLevel }) {
+export function abilityPlan({ ability, perBookExperience, bookPrice, table, targetLevel, heldBooks = 0 }) {
     if (!ability?.abilityHrid || !(perBookExperience > 0)) return null;
 
     const level = Number(ability.level) || 0;
     const experience = Number(ability.experience) || 0;
     const price = Number(bookPrice) || 0;
 
-    const next = booksToLevel({ level, experience, targetLevel: level + 1, perBookExperience, table });
+    const held = Math.max(0, Math.floor(Number(heldBooks) || 0));
+    const next = booksToLevel({ level, experience, targetLevel: level + 1, perBookExperience, table, heldBooks: held });
     const target = targetLevel && targetLevel > level ? targetLevel : null;
-    const toTarget = target ? booksToLevel({ level, experience, targetLevel: target, perBookExperience, table }) : null;
+    const toTarget = target
+        ? booksToLevel({ level, experience, targetLevel: target, perBookExperience, table, heldBooks: held })
+        : null;
 
     return {
         abilityHrid: ability.abilityHrid,
@@ -99,6 +106,8 @@ export function abilityPlan({ ability, perBookExperience, bookPrice, table, targ
         experience,
         perBookExperience,
         bookPrice: price,
+        // In the bag, and already off the book counts below
+        heldBooks: held,
         // Experience rather than books, because a rate is measured in experience
         // and a time to a level cannot be got from a book count
         experienceToNext: experienceOwed(table, level + 1, experience),
@@ -106,10 +115,11 @@ export function abilityPlan({ ability, perBookExperience, bookPrice, table, targ
         booksToNext: next,
         // Nothing rather than zero when the book has no price: an ability whose
         // book is unpriced is not free to level, it is unknown
-        costToNext: next === null || !price ? null : next * price,
+        // Zero books is free whether or not the book has a price
+        costToNext: next === null ? null : next === 0 ? 0 : !price ? null : next * price,
         targetLevel: target,
         booksToTarget: toTarget,
-        costToTarget: toTarget === null || !price ? null : toTarget * price,
+        costToTarget: toTarget === null ? null : toTarget === 0 ? 0 : !price ? null : toTarget * price,
     };
 }
 

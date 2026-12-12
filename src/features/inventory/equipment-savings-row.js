@@ -77,7 +77,7 @@ import { shopPurchasePriceByMode } from '../../utils/token-valuation.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
-import { explainAbilityLevelUpCost } from '../../utils/ability-cost-calculator.js';
+import { explainAbilityLevelUpCost, heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import {
@@ -943,7 +943,10 @@ export function abilityBookCost(abilityHrid, targetLevel) {
     // The experience on a book already read is a position within its level, not
     // the floor of it — those books count towards the next one
     const floorXp = dataManager.getInitClientData?.()?.levelExperienceTable?.[level] || 0;
-    const total = explainAbilityLevelUpCost(abilityHrid, level, owned?.experience ?? floorXp, targetLevel)?.total;
+    // Books already in the bag are read, not bought
+    const total = explainAbilityLevelUpCost(abilityHrid, level, owned?.experience ?? floorXp, targetLevel, {
+        heldBooks: heldBookCount(abilityHrid),
+    })?.total;
 
     return Number.isFinite(total) ? Math.max(0, total) : null;
 }

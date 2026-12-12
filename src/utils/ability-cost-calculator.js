@@ -32,6 +32,22 @@ export function isStarterAbility(abilityHrid) {
 }
 
 /**
+ * How many copies of an ability's book sit in the bag, unread.
+ *
+ * Only the inventory counts: a listed copy is on the market and an enhanced one is not this book. The same
+ * rule the item tooltip's ability status uses.
+ *
+ * @param {string} abilityHrid - Ability HRID, e.g. `/abilities/fireball`
+ * @returns {number} Books held, 0 when none
+ */
+export function heldBookCount(abilityHrid) {
+    const bookHrid = String(abilityHrid || '').replace('/abilities/', '/items/');
+    return (dataManager.getInventory?.() || [])
+        .filter((item) => item?.itemHrid === bookHrid && item?.itemLocationHrid === '/item_locations/inventory')
+        .reduce((sum, item) => sum + (Number(item.count) || 0), 0);
+}
+
+/**
  * What it costs to own an ability at a level, from nothing.
  *
  * The books to learn it plus the books to level it, at the book's market price —
@@ -65,15 +81,28 @@ export function explainAbilityCost(abilityHrid, targetLevel) {
  * @param {number} currentLevel - Level it is at now (0 = not learned)
  * @param {number} currentXp - XP it has now
  * @param {number} targetLevel - Level being priced
- * @returns {Object} `{ bookHrid, bookName, books, xpPerBook, bookPrice, total, learnBook }`,
- *   with `bookPrice` and `total` null when the book has no market listing
+ * @param {{heldBooks?: number}} [options] - `heldBooks`: copies of this book already in the bag, taken off the
+ *   books to buy. Only a caller pricing what is still to BUY passes it; the cost of owning the ability (net
+ *   worth, build score) does not, since a held book is still worth what it cost
+ * @returns {Object} `{ bookHrid, bookName, books, xpPerBook, bookPrice, total, learnBook, held }`,
+ *   with `bookPrice` and `total` null when the book has no market listing (a `total` of 0 when no book is left
+ *   to buy); `held` is how many held books were counted off
  */
-export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, targetLevel) {
+export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, targetLevel, options = {}) {
     const gameData = dataManager.getInitClientData();
     const bookHrid = String(abilityHrid || '').replace('/abilities/', '/items/');
     const bookName =
         gameData?.itemDetailMap?.[bookHrid]?.name || bookHrid.split('/').pop().replace(/_/g, ' ') || 'ability book';
-    const blank = { bookHrid, bookName, books: 0, xpPerBook: 0, bookPrice: null, total: null, learnBook: false };
+    const blank = {
+        bookHrid,
+        bookName,
+        books: 0,
+        xpPerBook: 0,
+        bookPrice: null,
+        total: null,
+        learnBook: false,
+        held: 0,
+    };
 
     const levelXpTable = gameData?.levelExperienceTable;
     if (!levelXpTable) return blank;
@@ -91,6 +120,9 @@ export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, 
     // A book is spent learning the ability before any of them count as levels
     const learnBook = currentLevel === 0;
     if (learnBook) books += 1;
+    // Books already in the bag are read, not bought
+    const held = Math.min(books, Math.max(0, Math.floor(Number(options?.heldBooks) || 0)));
+    books -= held;
 
     const prices = ironCowBook(bookHrid) ?? marketAPI.getPrice(bookHrid, 0);
     // Match MCS behavior: if only one side of the order book exists, use it for both
@@ -99,8 +131,11 @@ export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, 
     let bid = prices?.bid ?? null;
     if (ask != null && bid == null) bid = ask;
     if (bid != null && ask == null) ask = bid;
-    if (ask == null || bid == null) return { ...blank, books, xpPerBook, learnBook };
+    // Held books that cover it leave nothing to buy, which is free whether or not the market lists the book
+    if (ask == null || bid == null) {
+        return { ...blank, books, xpPerBook, learnBook, held, total: books === 0 && held > 0 ? 0 : null };
+    }
 
     const bookPrice = (ask + bid) / 2;
-    return { bookHrid, bookName, books, xpPerBook, bookPrice, total: books * bookPrice, learnBook };
+    return { bookHrid, bookName, books, xpPerBook, bookPrice, total: books * bookPrice, learnBook, held };
 }

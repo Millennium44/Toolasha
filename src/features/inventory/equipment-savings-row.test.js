@@ -2264,6 +2264,20 @@ describe('ability levels on the savings list', () => {
         expect(abilityBookCost('/abilities/toxic_pollen', 30)).toBe(60_001_000);
     });
 
+    test('books already in the bag are not counted as still to buy', () => {
+        game.bookPrices['/items/toxic_pollen'] = { ask: 1_000, bid: 1_000 };
+        const held = (count, itemLocationHrid = '/item_locations/inventory') => ({
+            itemHrid: '/items/toxic_pollen',
+            count,
+            enhancementLevel: 0,
+            itemLocationHrid,
+        });
+        game.inventory.push(held(1_000), held(500, '/item_locations/market_listing'));
+
+        // 60,001 books to buy, 1,000 held: the listed copies are not in the bag
+        expect(abilityBookCost('/abilities/toxic_pollen', 30)).toBe(59_001_000);
+    });
+
     test('removing one takes it off the list', async () => {
         await watchAbility('/abilities/fierce_aura', 46);
         await unwatchAbility('/abilities/fierce_aura');

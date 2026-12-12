@@ -10,7 +10,14 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ data: {}, prices: {}, character: null, testerOn: false, shopCosts: {} }));
+const game = vi.hoisted(() => ({
+    data: {},
+    prices: {},
+    character: null,
+    testerOn: false,
+    shopCosts: {},
+    inventory: [],
+}));
 
 /** What the panel asked the Tester shop to do, and how often */
 const shop = vi.hoisted(() => ({ opened: 0, filtered: [], armed: [] }));
@@ -51,6 +58,7 @@ vi.mock('../../utils/tester-shop-nav.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.data,
+        getInventory: () => game.inventory,
         get characterData() {
             return game.character;
         },
@@ -90,6 +98,7 @@ vi.mock('./ability-checkpoints.js', () => ({
 
 const { abilityBookPanel, abilityPlans, resetAbilityTargets } = await import('./ability-book-panel.js');
 const { default: dataManager } = await import('../../core/data-manager.js');
+const { cheapestNextLevel } = await import('../../utils/ability-books.js');
 
 /** Each level costs 1,000 more experience than the last */
 const table = [0, 0];
@@ -128,6 +137,7 @@ beforeEach(() => {
         '/items/poke': { ask: 900000, bid: 1 },
         '/items/smack': { ask: 4000, bid: 1 },
     };
+    game.inventory = [];
     market.filled = [];
     market.opened = [];
     longWindow.rate = null;
@@ -194,6 +204,39 @@ describe('the panel renders', () => {
         abilityBookPanel.show();
         abilityBookPanel.show();
         expect(document.querySelectorAll('#toolasha-ability-book-panel')).toHaveLength(1);
+    });
+});
+
+describe('books already in the bag', () => {
+    const bag = (itemHrid, count, itemLocationHrid = '/item_locations/inventory') => ({
+        itemHrid,
+        count,
+        enhancementLevel: 0,
+        itemLocationHrid,
+    });
+
+    test('are counted off the books and the cost, per ability, and said so in the cell', () => {
+        // Poke is 1,000 into level 2: 2 books to level 3, at 900,000 each; Smack 4,000 each
+        game.inventory = [
+            bag('/items/poke', 1),
+            bag('/items/smack', 9),
+            bag('/items/poke', 5, '/item_locations/market_listing'),
+        ];
+        const plans = abilityPlans();
+        const poke = plans.find((plan) => plan.name === 'Poke');
+        const smack = plans.find((plan) => plan.name === 'Smack');
+
+        expect(poke).toMatchObject({ booksToNext: 1, costToNext: 900_000, heldBooks: 1 });
+        // Held more than needed: nothing to buy and free, not a negative order
+        expect(smack).toMatchObject({ booksToNext: 0, costToNext: 0, heldBooks: 9 });
+    });
+
+    test('an ability the bag covers costs nothing, so it is not offered as the cheapest to buy', () => {
+        game.inventory = [bag('/items/smack', 9)];
+        const plans = abilityPlans();
+
+        expect(plans.find((plan) => plan.name === 'Smack').costToNext).toBe(0);
+        expect(cheapestNextLevel(plans)?.name).not.toBe('Smack');
     });
 });
 
