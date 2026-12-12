@@ -642,10 +642,13 @@ export async function simulateCombination({ rows, baseSetup, evaluate, roomLevel
         xpPerRoom: combined.xpPerRoom,
         xpPerRoomDelta: combined.xpPerRoom - baseline.xpPerRoom,
         costs,
-        // Gold per point of clear rate; absent when nothing is priced in gold or
-        // the set does not help, rather than a zero that reads as free
+        // Gold per point of clear rate; absent when nothing is priced in gold, when any checked row is
+        // unpriced (the priced part is not the cost of the gain) or the set does not help, rather than a
+        // zero that reads as free
         goldPerPct:
-            clearRateDelta > GAIN_EPSILON && costs.gold > 0 ? Math.round(costs.gold / (clearRateDelta * 100)) : null,
+            clearRateDelta > GAIN_EPSILON && costs.gold > 0 && !(costs.unpriced > 0)
+                ? Math.round(costs.gold / (clearRateDelta * 100))
+                : null,
         maxRoomLevel,
         floor,
     };

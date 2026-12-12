@@ -455,6 +455,19 @@ describe('simulating checked rows together', () => {
         expect(describeCost(combo.costs)).toContain('unpriced');
     });
 
+    test('gold per 1% is withheld when any checked row is unpriced, not computed on the priced part', async () => {
+        const combo = await simulateCombination({
+            rows: [gearRow('/items/top_a', BODY, 1000, 0.1), gearRow('/items/legs_a', LEGS, null, 0.08)],
+            baseSetup: baseSetup(),
+            evaluate,
+            roomLevel: 50,
+        });
+
+        // 1,000 gold priced, one row not: 1,000 / 18 points would read as the whole cost of the gain
+        expect(combo.costs).toMatchObject({ gold: 1000, unpriced: 1 });
+        expect(combo.goldPerPct).toBeNull();
+    });
+
     test('measures the room level of the combination when asked', async () => {
         const combo = await simulateCombination({
             rows: [gearRow('/items/top_a', BODY, 1, 0.1)],
