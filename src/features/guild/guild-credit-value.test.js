@@ -3806,6 +3806,19 @@ describe('Missing Mats Marketplace click — character switch mid-poll', () => {
         return container;
     }
 
+    test('a cost the game shortens to "240K" is 240,000 credits, not 240', () => {
+        // Read off the game's Shrine of Force modal: " / 240K " for 240,000, " / 24000 " in full
+        const needed = (text) => {
+            const modal = buildShrineModal(text);
+            game.observers['GuildPanel_guildModalContent'](modal);
+            return modal.querySelector('.mwi-shrine-cost tbody tr').children[1].textContent;
+        };
+
+        expect(needed(' / 240K ')).toBe('240,000');
+        expect(needed(' / 24000 ')).toBe('24,000');
+        expect(needed(' / 2750 ')).toBe('2,750');
+    });
+
     test('a character switch mid-poll stops the departed character from getting tabs', async () => {
         const modal = buildShrineModal(156_000); // 15,600 bars short of 0 held
         game.observers['GuildPanel_guildModalContent'](modal);
