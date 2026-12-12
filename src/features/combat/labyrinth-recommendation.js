@@ -31,6 +31,7 @@ import {
     recommendationBasisKey,
 } from './labyrinth-recommend-time.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { labyrinthCratesInForce } from '../../utils/labyrinth-session.js';
 
 export const RECOMMEND_CLASS = 'mwi-labyrinth-recommend';
 export const RECOMMEND_CONTROLS_CLASS = 'mwi-labyrinth-recommend-controls';
@@ -916,9 +917,7 @@ export const recommendationMethods = {
      * @private
      */
     _equippedCrateSummary() {
-        const labyrinth = dataManager.characterData?.characterLabyrinth;
-        const setting = dataManager.characterData?.characterSetting;
-        return [labyrinth?.teaCrateItemHrid || setting?.labyrinthTeaCrateHrid || '']
+        return [labyrinthCratesInForce(dataManager.characterData).tea]
             .map((hrid) => {
                 const match = /\/items\/(\w+?)_(tea|coffee|food)_crate/.exec(hrid || '');
                 return match ? `${match[1].charAt(0).toUpperCase()}${match[1].slice(1)} ${match[2]}` : '';

@@ -44,6 +44,7 @@ import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { labyrinthRunState } from './notification-predicates.js';
 import { runningAction } from '../../utils/combat-actions.js';
+import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /** Master switch; nothing below it is consulted while this is off */
 export const MASTER_SETTING = 'notifications_labyrinthRunFinished';
@@ -78,6 +79,8 @@ class LabyrinthRunAlerts {
         this.doingLab = false;
         /** The deepest floor the current run has reported, for the message */
         this.floor = 0;
+        /** The run `floor` belongs to, from its `startedAt` */
+        this.run = null;
         /**
          * Stops already told, keyed by a counter, so a repeat update cannot
          * repeat one. Never reset: see the module comment — a restarted counter
@@ -116,7 +119,7 @@ class LabyrinthRunAlerts {
     seed() {
         try {
             this.doingLab = currentActivity().isLab;
-            this.noteFloor(dataManager.characterData?.characterLabyrinth);
+            this.noteFloor(dataManager.characterData?.labyrinth);
         } catch (error) {
             console.error('[LabyrinthRunAlerts] Reading the character’s queue failed:', error);
         }
@@ -151,6 +154,10 @@ class LabyrinthRunAlerts {
      */
     noteFloor(labyrinth) {
         if (labyrinthRunState(labyrinth) !== 'active') return;
+        // A run started straight after another keeps the labyrinth running, so no stop resets the floor between them
+        const run = labyrinthRunStamp(labyrinth.startedAt);
+        if (run && this.run && run !== this.run) this.floor = 0;
+        if (run) this.run = run;
         const floor = Math.max(0, Math.floor(Number(labyrinth?.currentFloor) || 0));
         this.floor = Math.max(this.floor, floor);
     }
@@ -207,6 +214,7 @@ class LabyrinthRunAlerts {
         this.unregisterHandlers = [];
         this.doingLab = false;
         this.floor = 0;
+        this.run = null;
     }
 }
 

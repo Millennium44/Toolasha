@@ -36,6 +36,7 @@ import { roomXpPerHour } from './labyrinth-formulas.js';
 import { DISCARD_LEGACY } from './labyrinth-outcomes.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { scriptVersion } from '../../utils/script-version.js';
+import { labyrinthCratesInForce } from '../../utils/labyrinth-session.js';
 import {
     copyReplayInputs,
     replayCandidates,
@@ -392,13 +393,8 @@ export const simCacheMethods = {
      * Get crate HRIDs as an array for the combat sim
      */
     getCrateHrids() {
-        const labyrinth = dataManager.characterData?.characterLabyrinth;
-        const setting = dataManager.characterData?.characterSetting;
-        return [
-            labyrinth?.teaCrateItemHrid || setting?.labyrinthTeaCrateHrid || '',
-            labyrinth?.coffeeCrateItemHrid || setting?.labyrinthCoffeeCrateHrid || '',
-            labyrinth?.foodCrateItemHrid || setting?.labyrinthFoodCrateHrid || '',
-        ].filter(Boolean);
+        const { tea, coffee, food } = labyrinthCratesInForce(dataManager.characterData);
+        return [tea, coffee, food].filter(Boolean);
     },
 
     /**

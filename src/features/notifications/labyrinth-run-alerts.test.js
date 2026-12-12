@@ -121,6 +121,35 @@ describe('the stop', () => {
         expect(game.notified[0].options.title).toBe('Labyrinth stopped');
     });
 
+    test('a page loaded mid-run knows the floor from the login data', async () => {
+        game.actions = [LAB, CHEESE];
+        // The login payload names the run `labyrinth`
+        game.characterData = { labyrinth: { isActive: true, currentFloor: 5, startedAt: '2026-12-12T11:27:01.103Z' } };
+        await labyrinthRunAlerts.initialize();
+
+        game.actions = [CHEESE];
+        game.wsHandlers.actions_updated({});
+
+        expect(game.notified[0].message).toContain('It reached floor 5.');
+    });
+
+    test('a run started straight after another reports its own floor', async () => {
+        game.actions = [LAB, CHEESE];
+        await labyrinthRunAlerts.initialize();
+        const at = (currentFloor, startedAt, isActive = true) =>
+            game.wsHandlers.labyrinth_updated({ labyrinth: { isActive, currentFloor, startedAt } });
+        at(6, '2026-12-12T11:27:01.103Z');
+        // The ending keeps the floor; the labyrinth action never stopped
+        at(6, '2026-12-12T11:27:01.103Z', false);
+        at(1, '2026-12-12T11:27:33.214079122Z');
+        at(2, '2026-12-12T11:27:33.214Z');
+
+        game.actions = [CHEESE];
+        game.wsHandlers.actions_updated({});
+
+        expect(game.notified[0].message).toContain('It reached floor 2.');
+    });
+
     test('leaving it for an empty queue says so', async () => {
         game.actions = [LAB];
         await labyrinthRunAlerts.initialize();

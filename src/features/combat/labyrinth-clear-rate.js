@@ -111,7 +111,7 @@ import {
 } from './labyrinth-room-distribution.js';
 import { createScaleControl } from './labyrinth-grid-scale.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
+import { labyrinthCratesInForce, labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -1199,12 +1199,11 @@ class LabyrinthClearRate {
      * coffee and food crates stay out of the skilling metrics.
      */
     getCrateBuffs() {
-        const labyrinth = dataManager.characterData?.characterLabyrinth;
-        const setting = dataManager.characterData?.characterSetting;
+        const inForce = labyrinthCratesInForce(dataManager.characterData);
         const gameData = dataManager.getInitClientData();
         if (!gameData?.labyrinthCrateDetailMap) return [];
 
-        const crateHrids = [labyrinth?.teaCrateItemHrid || setting?.labyrinthTeaCrateHrid || ''];
+        const crateHrids = [inForce.tea];
 
         const allBuffs = [];
         for (const hrid of crateHrids) {
@@ -1221,15 +1220,11 @@ class LabyrinthClearRate {
      * Get crate buffs for combat rooms (coffee + food only, no tea)
      */
     getCombatCrateBuffs() {
-        const labyrinth = dataManager.characterData?.characterLabyrinth;
-        const setting = dataManager.characterData?.characterSetting;
+        const inForce = labyrinthCratesInForce(dataManager.characterData);
         const gameData = dataManager.getInitClientData();
         if (!gameData?.labyrinthCrateDetailMap) return [];
 
-        const crateHrids = [
-            labyrinth?.coffeeCrateItemHrid || setting?.labyrinthCoffeeCrateHrid || '',
-            labyrinth?.foodCrateItemHrid || setting?.labyrinthFoodCrateHrid || '',
-        ];
+        const crateHrids = [inForce.coffee, inForce.food];
 
         const allBuffs = [];
         for (const hrid of crateHrids) {
@@ -1346,12 +1341,11 @@ class LabyrinthClearRate {
      * Get crate buffs for tea crate only (used for room-assignment effective level)
      */
     getTeaCrateBuffs() {
-        const labyrinth = dataManager.characterData?.characterLabyrinth;
-        const setting = dataManager.characterData?.characterSetting;
+        const inForce = labyrinthCratesInForce(dataManager.characterData);
         const gameData = dataManager.getInitClientData();
         if (!gameData?.labyrinthCrateDetailMap) return [];
 
-        const teaHrid = labyrinth?.teaCrateItemHrid || setting?.labyrinthTeaCrateHrid || '';
+        const teaHrid = inForce.tea;
         if (!teaHrid) return [];
 
         const buffs = gameData.labyrinthCrateDetailMap[teaHrid];
@@ -3108,7 +3102,7 @@ class LabyrinthClearRate {
         // silently demoted the live readout to the health extrapolation.
         if (this.roomData && this._pathData) return;
 
-        let labyrinth = dataManager.characterData?.characterLabyrinth;
+        let labyrinth = dataManager.characterData?.labyrinth;
         let roomData = this.parseRoomData(labyrinth?.roomData);
         if (!roomData) {
             labyrinth = this.getLabyrinthFromReactState();
@@ -5652,7 +5646,7 @@ class LabyrinthClearRate {
      * @returns {Object|null}
      */
     currentLabyrinthState() {
-        return this._labyrinth || dataManager.characterData?.characterLabyrinth || this.getLabyrinthFromReactState();
+        return this._labyrinth || dataManager.characterData?.labyrinth || this.getLabyrinthFromReactState();
     }
 
     /**

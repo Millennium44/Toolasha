@@ -55,7 +55,7 @@ const game = vi.hoisted(() => ({
     /** What `dataManager.characterData.characterInfo` holds */
     characterInfo: null,
     /** The character's equipped labyrinth crates, or null before data loads */
-    characterLabyrinth: null,
+    labyrinth: null,
     /** Fallback crate hrids, mirroring characterData.characterSetting */
     characterSetting: null,
     /** What the Configure editor reports, or null when it has none */
@@ -160,7 +160,7 @@ vi.mock('../../core/data-manager.js', () => ({
             return {
                 characterAbilities: [],
                 characterInfo: game.characterInfo,
-                characterLabyrinth: game.characterLabyrinth,
+                labyrinth: game.labyrinth,
                 characterSetting: game.characterSetting,
             };
         },

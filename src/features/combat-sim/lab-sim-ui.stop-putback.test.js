@@ -81,7 +81,7 @@ vi.mock('../../core/data-manager.js', () => ({
         characterItems: [],
         characterEquipment: new Map(),
         get characterData() {
-            return { characterAbilities: [], characterInfo: null, characterLabyrinth: null, characterSetting: null };
+            return { characterAbilities: [], characterInfo: null, labyrinth: null, characterSetting: null };
         },
         on: () => {},
         off: () => {},

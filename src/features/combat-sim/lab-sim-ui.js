@@ -232,6 +232,7 @@ import { labyrinthClearRate, loadoutSnapshot } from '../../utils/bundle-bridge.j
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { maxLevel, maxEnhancementLevel, maxHouseRoomLevel } from '../../utils/game-maximums.js';
+import { labyrinthCratesInForce } from '../../utils/labyrinth-session.js';
 
 const PANEL_ID = 'mwi-lab-sim-panel';
 
@@ -11500,13 +11501,7 @@ class LabSimUI {
      * @private
      */
     _equippedCrateHrids() {
-        const labyrinth = dataManager.characterData?.characterLabyrinth;
-        const setting = dataManager.characterData?.characterSetting;
-        return {
-            tea: labyrinth?.teaCrateItemHrid || setting?.labyrinthTeaCrateHrid || '',
-            coffee: labyrinth?.coffeeCrateItemHrid || setting?.labyrinthCoffeeCrateHrid || '',
-            food: labyrinth?.foodCrateItemHrid || setting?.labyrinthFoodCrateHrid || '',
-        };
+        return labyrinthCratesInForce(dataManager.characterData);
     }
 
     /**

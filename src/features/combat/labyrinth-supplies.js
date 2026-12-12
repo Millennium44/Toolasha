@@ -223,7 +223,7 @@ const MAX_SCAN_NODES = 4000;
  * notifications feature. Neither the flag nor either of them is not a run.
  *
  * @param {Object|null} labyrinth - A `labyrinth_updated` payload's `labyrinth`,
- *   or `characterData.characterLabyrinth`
+ *   or `characterData.labyrinth`
  * @returns {boolean}
  */
 export function isLabyrinthRunActive(labyrinth) {
@@ -254,7 +254,7 @@ export function isLabyrinthRunActive(labyrinth) {
  * nothing.
  *
  * @param {Object|null} labyrinth - A `labyrinth_updated` payload's `labyrinth`,
- *   or `characterData.characterLabyrinth`
+ *   or `characterData.labyrinth`
  * @param {Object} [hrids] - As returned by resolveSupplyHrids
  * @returns {Object} readSupplyCounts shape, with `source: 'run'`
  */

@@ -933,7 +933,8 @@ describe('the community buffs the server is running reach a labyrinth room', () 
         // coffee crates (0.15 wisdom each) paid 4481.88 = 39 x 50 x 2.2984, where
         // counting both crates predicted 4774.38 = 39 x 50 x 2.4484
         dataManagerMock.characterData = {
-            characterLabyrinth: {
+            labyrinth: {
+                isActive: true,
                 teaCrateItemHrid: '/items/expert_tea_crate',
                 coffeeCrateItemHrid: '/items/expert_coffee_crate',
                 foodCrateItemHrid: '/items/expert_food_crate',
@@ -953,9 +954,53 @@ describe('the community buffs the server is running reach a labyrinth room', () 
         expect(metrics.efficiencyBonus).toBe(0);
     });
 
+    test('every crate reader uses the open run’s crates, and the picked ones once it has ended', () => {
+        const characterData = (isActive) => ({
+            labyrinth: {
+                isActive,
+                teaCrateItemHrid: '/items/expert_tea_crate',
+                coffeeCrateItemHrid: '/items/expert_coffee_crate',
+                foodCrateItemHrid: '/items/expert_food_crate',
+            },
+            characterSetting: {
+                labyrinthTeaCrateHrid: '/items/basic_tea_crate',
+                labyrinthCoffeeCrateHrid: '/items/basic_coffee_crate',
+                labyrinthFoodCrateHrid: '/items/basic_food_crate',
+            },
+        });
+        const crate = (hrid) => [{ typeHrid: `/buff_types/${hrid}`, flatBoost: 1, ratioBoost: 0 }];
+        dataManagerMock.getInitClientData.mockReturnValue({
+            labyrinthCrateDetailMap: Object.fromEntries(
+                ['basic', 'expert'].flatMap((tier) =>
+                    ['tea', 'coffee', 'food'].map((kind) => [`/items/${tier}_${kind}_crate`, crate(`${tier}_${kind}`)])
+                )
+            ),
+        });
+        const read = () => ({
+            skilling: labyrinthClearRate.getCrateBuffs().map((buff) => buff.typeHrid),
+            level: labyrinthClearRate.getTeaCrateBuffs().map((buff) => buff.typeHrid),
+            combat: labyrinthClearRate.getCombatCrateBuffs().map((buff) => buff.typeHrid),
+            sim: labyrinthClearRate.getCrateHrids(),
+            tooltip: labyrinthClearRate._equippedCrateSummary(),
+        });
+        const expected = (tier, label) => ({
+            skilling: [`/buff_types/${tier}_tea`],
+            level: [`/buff_types/${tier}_tea`],
+            combat: [`/buff_types/${tier}_coffee`, `/buff_types/${tier}_food`],
+            sim: [`/items/${tier}_tea_crate`, `/items/${tier}_coffee_crate`, `/items/${tier}_food_crate`],
+            tooltip: `${label} tea`,
+        });
+
+        dataManagerMock.characterData = characterData(true);
+        expect(read()).toEqual(expected('expert', 'Expert'));
+        dataManagerMock.characterData = characterData(false);
+        expect(read()).toEqual(expected('basic', 'Basic'));
+    });
+
     test('the skilling recommendation tooltip names the tea crate only', () => {
         dataManagerMock.characterData = {
-            characterLabyrinth: {
+            labyrinth: {
+                isActive: true,
                 teaCrateItemHrid: '/items/expert_tea_crate',
                 coffeeCrateItemHrid: '/items/expert_coffee_crate',
                 foodCrateItemHrid: '/items/basic_food_crate',
@@ -1299,7 +1344,7 @@ describe('effective combat level', () => {
 
     test('a crate’s per-skill levels are weighted by the formula, not averaged', () => {
         dataManagerMock.characterData = {
-            characterLabyrinth: { coffeeCrateItemHrid: '/items/crate' },
+            labyrinth: { isActive: true, coffeeCrateItemHrid: '/items/crate' },
             combatUnit: { combatDetails: { combatLevel: 100 } },
         };
         dataManagerMock.getInitClientData.mockReturnValue({
@@ -1317,7 +1362,7 @@ describe('effective combat level', () => {
 
     test('a direct combat_level buff still moves it one-for-one', () => {
         dataManagerMock.characterData = {
-            characterLabyrinth: { coffeeCrateItemHrid: '/items/crate' },
+            labyrinth: { isActive: true, coffeeCrateItemHrid: '/items/crate' },
             combatUnit: { combatDetails: { combatLevel: 100 } },
         };
         dataManagerMock.getInitClientData.mockReturnValue({

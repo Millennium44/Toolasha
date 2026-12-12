@@ -111,7 +111,7 @@ export function isQueueExhausted(snapshot, now) {
  * neither the flag nor either of them is not evidence of anything.
  *
  * @param {Object|null} labyrinth - A `labyrinth_updated` payload's `labyrinth`,
- *   or `characterData.characterLabyrinth`
+ *   or `characterData.labyrinth`
  * @returns {'active'|'ended'|'unknown'} What can be said about the run
  */
 export function labyrinthRunState(labyrinth) {

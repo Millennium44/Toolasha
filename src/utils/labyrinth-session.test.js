@@ -9,6 +9,7 @@ import {
     noteLabyrinthUpdate,
     labyrinthSessionKey,
     labyrinthRunStamp,
+    labyrinthCratesInForce,
 } from './labyrinth-session.js';
 import { buildLabyrinthUpdated } from '../__fixtures__/wire/labyrinth.js';
 
@@ -79,5 +80,41 @@ describe('tracking whether a run is active', () => {
 
         noteLabyrinthUpdate(state, { labyrinth: { isActive: true, startedAt: 't2' } });
         expect(labyrinthSessionKey(state, null)).not.toBe(first);
+    });
+});
+
+describe('labyrinthCratesInForce', () => {
+    const setting = {
+        labyrinthTeaCrateHrid: '/items/basic_tea_crate',
+        labyrinthCoffeeCrateHrid: '/items/basic_coffee_crate',
+        labyrinthFoodCrateHrid: '/items/basic_food_crate',
+    };
+    const run = {
+        teaCrateItemHrid: '/items/expert_tea_crate',
+        coffeeCrateItemHrid: '/items/expert_coffee_crate',
+        foodCrateItemHrid: '',
+    };
+
+    test('an open run keeps the crates it was entered with, an empty slot included', () => {
+        expect(labyrinthCratesInForce({ labyrinth: { isActive: true, ...run }, characterSetting: setting })).toEqual({
+            tea: '/items/expert_tea_crate',
+            coffee: '/items/expert_coffee_crate',
+            food: '',
+        });
+    });
+
+    test('an ended run, whose record keeps its crates, gives way to the ones picked for the next', () => {
+        expect(labyrinthCratesInForce({ labyrinth: { isActive: false, ...run }, characterSetting: setting })).toEqual({
+            tea: '/items/basic_tea_crate',
+            coffee: '/items/basic_coffee_crate',
+            food: '/items/basic_food_crate',
+        });
+    });
+
+    test('no run this login, or nothing loaded yet', () => {
+        expect(labyrinthCratesInForce({ labyrinth: null, characterSetting: setting }).tea).toBe(
+            '/items/basic_tea_crate'
+        );
+        expect(labyrinthCratesInForce(null)).toEqual({ tea: '', coffee: '', food: '' });
     });
 });

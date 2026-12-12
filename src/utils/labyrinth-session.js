@@ -74,3 +74,24 @@ export function labyrinthRunStamp(startedAt) {
     const ms = Date.parse(String(startedAt));
     return Number.isFinite(ms) ? String(ms) : String(startedAt);
 }
+
+/**
+ * The crates in force: the open run's own while one is open, else the ones picked for the next run.
+ *
+ * A run keeps the crates it was entered with, whatever the picker says afterwards. Its record stays in
+ * `characterData.labyrinth` once it has ended, crates included, so it is read only while `isActive`.
+ * (The login payload and data-manager name the record `labyrinth`; `characterLabyrinth` is the game's own
+ * React prop and is never on `characterData`.)
+ *
+ * @param {Object|null} characterData - dataManager's `characterData`
+ * @returns {{tea: string, coffee: string, food: string}} Crate hrids, '' for none
+ */
+export function labyrinthCratesInForce(characterData) {
+    const run = characterData?.labyrinth?.isActive === true ? characterData.labyrinth : null;
+    const setting = characterData?.characterSetting;
+    return {
+        tea: run?.teaCrateItemHrid ?? setting?.labyrinthTeaCrateHrid ?? '',
+        coffee: run?.coffeeCrateItemHrid ?? setting?.labyrinthCoffeeCrateHrid ?? '',
+        food: run?.foodCrateItemHrid ?? setting?.labyrinthFoodCrateHrid ?? '',
+    };
+}

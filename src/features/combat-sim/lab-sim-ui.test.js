@@ -75,7 +75,7 @@ const game = vi.hoisted(() => ({
     /** What `dataManager.characterData.characterInfo` holds */
     characterInfo: null,
     /** The character's equipped labyrinth crates, or null before data loads */
-    characterLabyrinth: null,
+    labyrinth: null,
     /** Fallback crate hrids, mirroring characterData.characterSetting */
     characterSetting: null,
     /** What the Configure editor reports, or null when it has none */
@@ -192,7 +192,7 @@ vi.mock('../../core/data-manager.js', () => ({
             return {
                 characterAbilities: [],
                 characterInfo: game.characterInfo,
-                characterLabyrinth: game.characterLabyrinth,
+                labyrinth: game.labyrinth,
                 characterSetting: game.characterSetting,
             };
         },
@@ -2369,17 +2369,18 @@ describe('the upgrade table reads like the combat sim’s', () => {
 
 describe('the skilling crate dropdowns follow the equipped crates', () => {
     beforeEach(() => {
-        game.characterLabyrinth = null;
+        game.labyrinth = null;
         game.characterSetting = null;
     });
     afterEach(() => {
         ui.destroy();
-        game.characterLabyrinth = null;
+        game.labyrinth = null;
         game.characterSetting = null;
     });
 
     test('default to what the character has equipped, not a hardcoded Expert', async () => {
-        game.characterLabyrinth = {
+        game.labyrinth = {
+            isActive: true,
             teaCrateItemHrid: '/items/advanced_tea_crate',
             coffeeCrateItemHrid: '/items/basic_coffee_crate',
             foodCrateItemHrid: '',
@@ -2398,7 +2399,7 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
     });
 
     test('a manual pick opts out, so a later read does not drag it back', async () => {
-        game.characterLabyrinth = { teaCrateItemHrid: '/items/advanced_tea_crate' };
+        game.labyrinth = { isActive: true, teaCrateItemHrid: '/items/advanced_tea_crate' };
         ui.buildPanel();
         await Promise.resolve();
 
@@ -2457,7 +2458,7 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         // destroy() runs on a character switch — the feature is disabled and
         // re-initialised around it. An opt-out that outlives the panel leaves
         // the arriving character's dropdowns on the markup's hardcoded Expert.
-        game.characterLabyrinth = { teaCrateItemHrid: '/items/advanced_tea_crate' };
+        game.labyrinth = { isActive: true, teaCrateItemHrid: '/items/advanced_tea_crate' };
         ui.buildPanel();
         await Promise.resolve();
         const tea = ui.panel.querySelector('#mwi-labsim-skilling-tea');
@@ -2471,7 +2472,7 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         expect(ui._combatCratesUserSet).toBe(false);
 
         // The arriving character's crates, not the departing one's pick
-        game.characterLabyrinth = { teaCrateItemHrid: '/items/basic_tea_crate' };
+        game.labyrinth = { isActive: true, teaCrateItemHrid: '/items/basic_tea_crate' };
         ui.buildPanel();
         await Promise.resolve();
 
@@ -2502,7 +2503,8 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
     });
 
     test('combat crate dropdowns also default to the equipped crates', async () => {
-        game.characterLabyrinth = {
+        game.labyrinth = {
+            isActive: true,
             teaCrateItemHrid: '/items/advanced_tea_crate',
             coffeeCrateItemHrid: '/items/advanced_coffee_crate',
             foodCrateItemHrid: '/items/basic_food_crate',
