@@ -109,6 +109,7 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
 
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price, taxRate = 0.02) => price * (1 - taxRate),
+    calculateValueAfterTax: (price, taxRate = 0.02) => price * (1 - taxRate),
 }));
 
 vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({

@@ -16,7 +16,7 @@ import {
 } from '../../utils/task-shop-value.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { calculateEVBatch, terminateEVWorkerPool } from '../../utils/ev-worker-manager.js';
 import { MARKET_TAX, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
@@ -599,7 +599,7 @@ class ExpectedValueCalculator {
                 canBeSold && resolved.needsTax && !gross
                     ? hasRate
                         ? avgCount * dropRate * price * (1 - ctx.saleTaxRate)
-                        : calculatePriceAfterTax(avgCount * dropRate * price, this.MARKET_TAX)
+                        : calculateValueAfterTax(avgCount * dropRate * price, this.MARKET_TAX)
                     : avgCount * dropRate * price;
             totalExpectedValue += dropValue;
         }
@@ -696,7 +696,7 @@ class ExpectedValueCalculator {
                     ? value
                     : Number.isFinite(context?.saleTaxRate)
                       ? value * (1 - context.saleTaxRate)
-                      : calculatePriceAfterTax(value, this.MARKET_TAX);
+                      : calculateValueAfterTax(value, this.MARKET_TAX);
             // A token whose best shop item is priced only from the value map is a guess, not a quote
             return { value: net, source: 'dungeonToken', needsTax: false, estimated: Boolean(detail.estimated) };
         }
@@ -1068,7 +1068,7 @@ class ExpectedValueCalculator {
             const dropValue =
                 price !== null
                     ? itemCanBeSold && resolved.needsTax
-                        ? calculatePriceAfterTax(avgCount * dropRate * price, this.MARKET_TAX)
+                        ? calculateValueAfterTax(avgCount * dropRate * price, this.MARKET_TAX)
                         : avgCount * dropRate * price
                     : 0;
 

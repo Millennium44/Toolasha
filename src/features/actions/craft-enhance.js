@@ -32,7 +32,12 @@ import { resolveActionContext } from '../../utils/action-context.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
 import { canStartAction } from '../../utils/efficiency.js';
-import { calculateDrinksPerHour, calculatePriceAfterTax, outputTaxRate } from '../../utils/profit-helpers.js';
+import {
+    calculateDrinksPerHour,
+    calculatePriceAfterTax,
+    calculateValueAfterTax,
+    outputTaxRate,
+} from '../../utils/profit-helpers.js';
 import {
     ARTISAN_MATERIAL_MODE,
     artisanInputTotal,
@@ -199,7 +204,7 @@ function tokenRouteDetail(index, itemHrid) {
     const detail = calculateDungeonTokenValueDetail(line.tokenHrid);
     if (!(detail?.value > 0)) return null;
     return {
-        value: calculatePriceAfterTax((detail.value * line.tokenCount) / line.outputCount),
+        value: calculateValueAfterTax((detail.value * line.tokenCount) / line.outputCount),
         estimated: Boolean(detail.estimated),
     };
 }

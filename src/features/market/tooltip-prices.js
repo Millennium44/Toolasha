@@ -37,7 +37,7 @@ import { patientTickPrice } from '../../utils/patient-tick.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { currentPricingSideChoice } from '../../utils/pricing-side-select.js';
 import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
-import { resolveItemPrice, calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { resolveItemPrice, calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import {
     MARKET_TAX,
     COWBELL_BAG_HRID,
@@ -2787,7 +2787,7 @@ class TooltipPrices {
             const shop = getAlchemyOutputShopValue(hrid, { side: 'sell' });
             if (!shop) return null;
             shopSources.set(hrid, shop);
-            return calculatePriceAfterTax(shop.valuePerUnit);
+            return calculateValueAfterTax(shop.valuePerUnit);
         };
         // An unwanted crate with no order book: its contents sold, each after its own tax
         // (coin, dungeon tokens and cowbells through the sell-side resolver's special values)

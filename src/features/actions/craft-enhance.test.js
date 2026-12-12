@@ -122,6 +122,7 @@ vi.mock('../../utils/token-valuation.js', () => ({
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => price * 0.96,
+    calculateValueAfterTax: (price) => price * 0.96,
     calculateDrinksPerHour: (concentration = 0) => 12 * (1 + concentration),
     outputTaxRate: () => 0.04,
 }));

@@ -9,6 +9,7 @@
 import dataManager from '../core/data-manager.js';
 import { expectedValueCalculator } from './bundle-bridge.js';
 import { calculatePriceAfterTax } from './profit-helpers.js';
+import { floorPriceAfterTax } from './profit-constants.js';
 import { getItemPrice } from './market-data.js';
 
 export const TASK_TOKEN_HRID = '/items/task_token';
@@ -35,7 +36,7 @@ function valueOfShopItem(itemHrid, itemDetailMap, calculator, tax = null) {
     let value = 0;
     if (listed > 0) {
         if (tax?.untaxed) value = listed;
-        else if (Number.isFinite(tax?.rate)) value = listed * (1 - tax.rate);
+        else if (Number.isFinite(tax?.rate)) value = floorPriceAfterTax(listed, tax.rate);
         else value = calculatePriceAfterTax(listed);
     }
 

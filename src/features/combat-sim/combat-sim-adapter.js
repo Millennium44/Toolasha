@@ -21,7 +21,7 @@ import { runningCombatAction } from '../../utils/combat-actions.js';
 import { sharedProfileStatus } from '../../utils/shared-profile-status.js';
 import { COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
 import { manualAchievementCombatBuffs, deriveAchievementCombatBuffs } from '../../utils/achievement-combat-buffs.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
@@ -2247,7 +2247,7 @@ export function taxedDropValue(itemHrid, grossValue, saleTaxRate = null) {
     if (!(grossValue > 0) || itemHrid === '/items/coin') return grossValue;
     if (Number.isFinite(saleTaxRate)) {
         if (saleTaxRate === 0) return grossValue;
-        return grossValue * (1 - (itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : saleTaxRate));
+        return floorPriceAfterTax(grossValue, itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : saleTaxRate);
     }
     const taxRate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
     return calculatePriceAfterTax(grossValue, taxRate);

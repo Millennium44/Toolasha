@@ -23,7 +23,7 @@ import {
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import {
     buildAlchemyBackupEnvelope,
@@ -1440,7 +1440,7 @@ class TransmuteHistoryViewer {
             const shopValue =
                 result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(resultItemHrid) : null;
             if (shopValue) {
-                revenue += calculatePriceAfterTax(shopValue.valuePerUnit * (result.count || 0));
+                revenue += calculateValueAfterTax(shopValue.valuePerUnit * (result.count || 0));
                 revenueShopValued = true;
                 continue;
             }
@@ -1448,7 +1448,7 @@ class TransmuteHistoryViewer {
                 revenueUnpriced = true;
                 continue;
             }
-            revenue += calculatePriceAfterTax(result.totalValue || 0);
+            revenue += calculateValueAfterTax(result.totalValue || 0);
         }
 
         const attempts = session.totalAttempts || 0;

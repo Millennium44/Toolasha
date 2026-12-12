@@ -324,6 +324,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 vi.mock('../../utils/profit-helpers.js', () => ({
     resolveItemPrice: (hrid, opts) => (hrid in planState.prices ? { price: planState.prices[hrid][opts.mode] } : 0),
     calculatePriceAfterTax: (price) => price * (1 - taxState.rate),
+    calculateValueAfterTax: (price) => price * (1 - taxState.rate),
 }));
 // The keep list's storage: one character's list, read and written whole
 vi.mock('../../core/storage.js', () => ({

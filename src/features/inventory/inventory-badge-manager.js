@@ -22,7 +22,7 @@ import { getItemPrice } from '../../utils/market-data.js';
 import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { parseItemCount } from '../../utils/number-parser.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -985,9 +985,9 @@ class InventoryBadgeManager {
                     // Tax applies to a market price only (net worth never taxes an EV, and an
                     // Iron Cow character has no market to pay it on)
                     const taxRate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-                    const taxKeep = netOfTax ? 1 - taxRate : 1;
-                    const ask = marketAsk > 0 ? marketAsk * taxKeep : evNet;
-                    const bid = marketBid > 0 ? marketBid * taxKeep : evNet;
+                    const afterTax = (price) => (netOfTax ? floorPriceAfterTax(price, taxRate) : price);
+                    const ask = marketAsk > 0 ? afterTax(marketAsk) : evNet;
+                    const bid = marketBid > 0 ? afterTax(marketBid) : evNet;
 
                     setTileData(itemElem, 'askPrice', ask);
                     setTileData(itemElem, 'bidPrice', bid);

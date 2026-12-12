@@ -16,6 +16,7 @@ import {
     DRINKS_PER_HOUR_BASE,
     MARKET_TAX,
     MIN_ACTION_TIME_SECONDS,
+    floorPriceAfterTax,
 } from './profit-constants.js';
 import { getItemPriceInfo, getPricingMode } from './market-data.js';
 import { getCustomPrice } from '../features/settings/custom-price-overrides.js';
@@ -240,16 +241,34 @@ export function outputTaxRate(taxRate = MARKET_TAX) {
 }
 
 /**
- * Calculate price after marketplace tax
- * @param {number} price - Price before tax
+ * Calculate one unit's price after marketplace tax, floored to whole coins as the game pays it.
+ * A character who pays no tax (Iron Cow) keeps the price as it is. For anything that is not one
+ * unit's listing price (an average, an expected value, a total, a synthetic or craft value, a rate)
+ * use {@link calculateValueAfterTax}, which does not floor.
+ * @param {number} price - One unit's listing price before tax
  * @param {number} [taxRate=MARKET_TAX] - Tax rate (e.g., 0.04 for 4%)
- * @returns {number} Price after tax deduction
+ * @returns {number} Price after tax deduction, in whole coins
  *
  * @example
  * calculatePriceAfterTax(100) // Returns 96 (MARKET_TAX is 4% since the September 2026 market patch)
+ * calculatePriceAfterTax(6) // Returns 5 (5.76 floored)
  */
 export function calculatePriceAfterTax(price, taxRate = MARKET_TAX) {
-    return price * (1 - outputTaxRate(taxRate));
+    const rate = outputTaxRate(taxRate);
+    if (!(rate > 0)) return price;
+    return floorPriceAfterTax(price, rate);
+}
+
+/**
+ * Tax taken off a value that is not one unit's listing price, without flooring: an average or expected
+ * value, a total over several units, a synthetic or craft value, a token's worth. Same character-aware
+ * rate as {@link calculatePriceAfterTax}.
+ * @param {number} value - The value before tax
+ * @param {number} [taxRate=MARKET_TAX] - Tax rate (e.g., 0.04 for 4%)
+ * @returns {number} The value after tax, fractional
+ */
+export function calculateValueAfterTax(value, taxRate = MARKET_TAX) {
+    return value * (1 - outputTaxRate(taxRate));
 }
 
 /**
@@ -536,6 +555,8 @@ export default {
     calculateDrinksPerHour,
     calculateTeaCostsPerHour,
     calculatePriceAfterTax,
+    calculateValueAfterTax,
+    floorPriceAfterTax,
     outputTaxRate,
     createPriceCache,
     resolveItemPrice,

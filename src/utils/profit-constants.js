@@ -31,6 +31,30 @@ export const COWBELL_BAG_HRID = '/items/bag_of_10_cowbells';
 export const COWBELL_BAG_TAX = 0.18;
 
 /**
+ * What the seller keeps of ONE unit listed at `price`, floored to whole coins the way the game pays it
+ * (measured: the seller gets qty * floor(price * 0.96), so a unit at 6 nets 5, not 5.76). The rate is applied
+ * in whole basis points with integer arithmetic, so a product that is exactly a whole number (25 -> 24,
+ * 1,000,000,000 -> 960,000,000) never floors one coin too low from floating-point error. Only a real
+ * single listing price belongs here; an average, an expected value, a total, a synthetic value or a rate
+ * goes through {@link calculateValueAfterTax}.
+ *
+ * @param {number} price - One unit's listing price
+ * @param {number} taxRate - Tax rate (e.g., 0.04), applied as given (no Iron Cow waiver)
+ * @returns {number} Whole coins the seller receives for the unit
+ */
+export function floorPriceAfterTax(price, taxRate = MARKET_TAX) {
+    const keep = 1 - taxRate;
+    if (!(price > 0)) return price * keep;
+    const keepBp = Math.round(keep * 10000);
+    if (Number.isInteger(price) && Math.abs(keepBp - keep * 10000) < 1e-6) {
+        const scaled = price * keepBp;
+        if (Number.isSafeInteger(scaled)) return (scaled - (scaled % 10000)) / 10000;
+    }
+    const exact = price * keep;
+    return Math.floor(exact + exact * 1e-12);
+}
+
+/**
  * Base drink consumption rate per hour (before Drink Concentration)
  */
 export const DRINKS_PER_HOUR_BASE = 12;
@@ -77,6 +101,7 @@ export default {
     MARKET_TAX,
     COWBELL_BAG_HRID,
     COWBELL_BAG_TAX,
+    floorPriceAfterTax,
     DRINKS_PER_HOUR_BASE,
     SECONDS_PER_HOUR,
     MIN_ACTION_TIME_SECONDS,

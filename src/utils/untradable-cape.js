@@ -18,7 +18,7 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import { getItemPrice, getItemPriceInfo } from './market-data.js';
 import { getAlchemyOutputShopValue } from './alchemy-shop-value.js';
-import { calculatePriceAfterTax } from './profit-helpers.js';
+import { calculatePriceAfterTax, calculateValueAfterTax } from './profit-helpers.js';
 
 export const CAPE_BASE_VALUE_SETTING = 'untradableCapeBaseValue';
 export const CAPE_BASE_VALUE_ZERO = 'zero';
@@ -145,7 +145,7 @@ export function getCapeDecomposeValue(itemHrid, { context = 'profit' } = {}) {
         }
         const shop = getAlchemyOutputShopValue(output.itemHrid);
         if (!(shop?.valuePerUnit > 0)) return { value: 0, complete: false };
-        value += calculatePriceAfterTax(shop.valuePerUnit) * count;
+        value += calculateValueAfterTax(shop.valuePerUnit) * count;
     }
     return { value, complete: value > 0 };
 }

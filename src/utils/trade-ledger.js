@@ -16,7 +16,7 @@
  *   ledger recorded. Sells with no recorded cost stay revenue, never profit.
  */
 
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from './profit-constants.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from './profit-constants.js';
 
 /**
  * How many fill records are kept per character, oldest-out.
@@ -51,7 +51,8 @@ const TERMINAL_STATUSES = new Set([
 export function fillCoins(isSell, quantity, price, itemHrid = null) {
     const gross = quantity * price;
     const tax = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-    return isSell ? Math.round(gross * (1 - tax)) : gross;
+    // The game pays qty * floor(price * (1 - tax)): the tax is floored per unit, not on the whole fill
+    return isSell ? quantity * floorPriceAfterTax(price, tax) : gross;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 
 const PHILO_HRID = '/items/philosophers_stone';
 const WIDGET_HRID = '/items/test_widget';
@@ -839,8 +839,8 @@ describe('patient +1 tick', () => {
         expect(calc.philoPrice).toBe(nextPriceDown(5_000_000));
         // The instant column sells at the bid and is not moved; only the patient one is
         expect(row.evPatient - row.evInstant).toBeCloseTo(
-            0.5 * 0.01 * (nextPriceDown(5_000_000) - 4_000_000) * TAX +
-                0.5 * 0.25 * 2 * (nextPriceDown(200) - 100) * TAX,
+            0.5 * 0.01 * (floorPriceAfterTax(nextPriceDown(5_000_000)) - floorPriceAfterTax(4_000_000)) +
+                0.5 * 0.25 * 2 * (floorPriceAfterTax(nextPriceDown(200)) - floorPriceAfterTax(100)),
             6
         );
     });
@@ -901,7 +901,7 @@ describe('patient +1 tick', () => {
 
         calc.pricingMode = 'global';
         calc._bonusRevenueCache.clear();
-        expect(calc.getBonusRevenuePerAction(WIDGET_HRID)).toBeCloseTo(0.1 * nextPriceDown(300) * TAX, 6);
+        expect(calc.getBonusRevenuePerAction(WIDGET_HRID)).toBeCloseTo(0.1 * floorPriceAfterTax(nextPriceDown(300)), 6);
     });
 
     test('an explicitly chosen mode prices at its exact sides', () => {

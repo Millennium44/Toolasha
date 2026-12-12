@@ -25,6 +25,7 @@ import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
     calculateActionsPerHour,
     calculatePriceAfterTax,
+    calculateValueAfterTax,
     outputTaxRate,
     calculateProfitPerAction,
     calculateProfitPerDay,
@@ -337,7 +338,10 @@ class ProfitCalculator {
         const outputPrice = outputPriceMissing ? craftingFallback : rawOutputPrice;
 
         // Apply market tax on sales
-        const priceAfterTax = calculatePriceAfterTax(outputPrice);
+        // A craft-cost fallback is a computed figure, not a listing price: taxed without flooring
+        const priceAfterTax = outputPriceMissing
+            ? calculateValueAfterTax(outputPrice)
+            : calculatePriceAfterTax(outputPrice);
 
         // Material cost per unit made. Gourmet copies come out of the same inputs, so they
         // divide the cost; efficiency does not (each repeat consumes its own inputs).

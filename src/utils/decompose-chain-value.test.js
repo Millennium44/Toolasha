@@ -87,7 +87,10 @@ vi.mock('../features/market/expected-value-calculator.js', () => ({
         },
     },
 }));
-vi.mock('./profit-helpers.js', () => ({ calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate) }));
+vi.mock('./profit-helpers.js', () => ({
+    calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
+    calculateValueAfterTax: (price, rate = 0.04) => price * (1 - rate),
+}));
 vi.mock('./market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => engine.bids[hrid] ?? null,

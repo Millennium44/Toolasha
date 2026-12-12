@@ -117,10 +117,14 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrices: (hrid) => (hrid === '/items/crate' ? { ask: 5000, bid: 4900 } : null),
     getPricingMode: () => 'ask',
 }));
-vi.mock('../../utils/profit-constants.js', () => ({ MARKET_TAX: 0.02 }));
+vi.mock('../../utils/profit-constants.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    MARKET_TAX: 0.02,
+}));
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculateActionsPerHour: (t) => (t > 0 ? 3600 / Math.max(3, t) : 0),
     calculatePriceAfterTax: (price, tax = 0.02) => price * (1 - tax),
+    calculateValueAfterTax: (price, tax = 0.02) => price * (1 - tax),
     outputTaxRate: (tax = 0.02) => tax,
     calculateProfitPerAction: (perHour, perHourActions) => (perHourActions > 0 ? perHour / perHourActions : 0),
     calculateProfitPerDay: (perHour) => perHour * 24,

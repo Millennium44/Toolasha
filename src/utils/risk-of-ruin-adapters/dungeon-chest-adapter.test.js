@@ -266,7 +266,7 @@ describe('drawChestPayout', () => {
             { itemHrid: '/items/widget', dropRate: 0.5, minCount: 1, maxCount: 1 },
         ];
         itemDetails['/items/widget'] = { isTradable: true };
-        dropPrices['/items/widget'] = 1;
+        dropPrices['/items/widget'] = 100;
 
         const rng = createSeededRng(123);
         let triggerCount = 0;
@@ -292,10 +292,10 @@ describe('getMinimumGuaranteedPayout', () => {
         dropPrices['/items/guaranteed_b'] = 20;
         dropPrices['/items/rare_bonus'] = 1;
 
-        // 400*10*(1-MARKET_TAX) + 250*20*(1-MARKET_TAX) = 3840 + 4800 = 8640 - the 5% bonus entry
+        // 400*floor(10*(1-MARKET_TAX)) + 250*floor(20*(1-MARKET_TAX)) = 3600 + 4750 = 8350 - the 5% bonus entry
         // never counts, even though its own minCount*price (2000) looks bigger than either
         // guaranteed entry.
-        expect(getMinimumGuaranteedPayout('/items/test_chest')).toBeCloseTo(8640, 6);
+        expect(getMinimumGuaranteedPayout('/items/test_chest')).toBeCloseTo(8350, 6);
     });
 
     test('is 0 when no drop is guaranteed', () => {
@@ -358,10 +358,10 @@ describe('buildDungeonChestModel', () => {
 
         const model = buildDungeonChestModel('/items/chimerical_chest', { sampleSize: 100, rngSeed: 5 });
 
-        // cost = 3000; guaranteed payout = 400 * 5 * (1-MARKET_TAX) = 1920; max loss = 3000 - 1920 = 1080
+        // cost = 3000; guaranteed payout = 400 * floor(5 * (1-MARKET_TAX)) = 1600; max loss = 3000 - 1600 = 1400
         expect(model.cost).toBe(3000);
-        expect(model.minimumGuaranteedPayout).toBeCloseTo(1920, 6);
-        expect(model.maxSinglePossibleLoss).toBeCloseTo(1080, 6);
+        expect(model.minimumGuaranteedPayout).toBeCloseTo(1600, 6);
+        expect(model.maxSinglePossibleLoss).toBeCloseTo(1400, 6);
     });
 
     test('clamps maxSinglePossibleLoss at 0 when the guaranteed payout alone covers the cost', () => {

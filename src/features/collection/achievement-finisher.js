@@ -46,7 +46,7 @@ import { buildItemHash } from '../../utils/item-hash.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
-import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import {
     cachedItemVolume,
     hasMeasuredVolume,
@@ -734,7 +734,7 @@ class AchievementFinisher {
                     marketQuote: true,
                 });
                 if (!Number.isFinite(info.price) || info.estimated) return null;
-                return info.price * (1 - MARKET_TAX);
+                return floorPriceAfterTax(info.price, MARKET_TAX);
             },
             // Already-measured volume only; the lookup is made after the draw, under the history opt-in
             // With the liquidity cap off, volume plays no part: unknown, whatever an earlier lookup cached
