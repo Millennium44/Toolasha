@@ -24,6 +24,12 @@ describe('signedPercent', () => {
         expect(signedPercent(-12.34).text).toBe('-12.3%');
     });
 
+    test('a value that rounds to zero is +0.0%, never -0.0%', () => {
+        expect(signedPercent(-0.04).text).toBe('+0.0%');
+        expect(signedPercent(0.04).text).toBe('+0.0%');
+        expect(signedPercent(-0.06).text).toBe('-0.1%');
+    });
+
     test('a couple of percent either way is not news', () => {
         // Everything sits slightly off whatever it is compared with; coloring
         // that makes a row into a light that is always on
@@ -113,6 +119,11 @@ describe('shortDuration', () => {
         expect(shortDuration(12 * 60)).toBe('12m');
         expect(shortDuration(3 * 3600 + 20 * 60)).toBe('3h 20m');
         expect(shortDuration(4 * 86400 + 16 * 3600)).toBe('4d 16h');
+    });
+
+    test('seconds that round up to 60 read as a minute, not 60s', () => {
+        expect(shortDuration(59.4)).toBe('59s');
+        expect(shortDuration(59.6)).toBe('1m');
     });
 
     test('drops the small unit once it is noise', () => {
