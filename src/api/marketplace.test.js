@@ -1477,4 +1477,83 @@ describe('MarketAPI persisted retry deferral', () => {
         // The cache was left alone, so it still serves
         expect(store.has('Toolasha_marketAPI_json')).toBe(true);
     });
+
+    describe('when the API serves a copy older than the one held', () => {
+        const DATA_KEY = 'Toolasha_marketAPI_json';
+        const STAMP_KEY = 'Toolasha_marketAPI_timestamp';
+        const book = (ask) => ({ '/items/cheese': { 0: { a: ask, b: 1 } } });
+        const serve = (ask, timestamp) =>
+            fetch.mockResolvedValue({ ok: true, json: async () => ({ marketData: book(ask), timestamp }) });
+        /** A page holding the 900-ask copy of API time 900, its stored cache just expired */
+        const heldAndExpired = async () => {
+            serve(900, 900);
+            const { default: marketAPI } = await import('./marketplace.js');
+            await marketAPI.fetch();
+            expect(store.get(DATA_KEY)).toMatchObject({ timestamp: 900 });
+            vi.advanceTimersByTime(marketAPI.CACHE_DURATION + 1);
+            fetch.mockClear();
+            serve(700, 700);
+            return marketAPI;
+        };
+
+        test('the stored copy is kept, not stamped, and the API is asked once per cycle', async () => {
+            const marketAPI = await heldAndExpired();
+            const stamp = store.get(STAMP_KEY);
+
+            for (let i = 0; i < 3; i++) await marketAPI.fetch();
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(marketAPI.getPrice('/items/cheese').ask).toBe(900);
+            expect(store.get(DATA_KEY)).toMatchObject({ timestamp: 900 });
+            expect(store.get(STAMP_KEY)).toBe(stamp);
+
+            // A refused older copy again, then a newer one: neither cycle is skipped
+            vi.advanceTimersByTime(marketAPI.CACHE_DURATION + 1);
+            await marketAPI.fetch();
+            expect(fetch).toHaveBeenCalledTimes(2);
+            serve(950, 1800);
+            vi.advanceTimersByTime(marketAPI.CACHE_DURATION + 1);
+            await marketAPI.fetch();
+            await marketAPI.fetch();
+            expect(fetch).toHaveBeenCalledTimes(3);
+            expect(marketAPI.getPrice('/items/cheese').ask).toBe(950);
+            expect(store.get(DATA_KEY)).toMatchObject({ timestamp: 1800 });
+        });
+
+        test('the automatic refresh goes on, once per cycle', async () => {
+            const marketAPI = await heldAndExpired();
+            marketAPI.AUTO_REFRESH_JITTER_MS = 0;
+            await marketAPI.fetch();
+            marketAPI.startAutoRefresh();
+            try {
+                fetch.mockClear();
+                await vi.advanceTimersByTimeAsync(3 * marketAPI.CACHE_DURATION + 10);
+                expect(fetch).toHaveBeenCalledTimes(3);
+            } finally {
+                marketAPI.stopAutoRefresh();
+            }
+        });
+
+        test('a newer copy another tab stored is picked up during the wait', async () => {
+            const marketAPI = await heldAndExpired();
+            await marketAPI.fetch();
+            store.set(DATA_KEY, { marketData: book(990), timestamp: 2000 });
+            store.set(STAMP_KEY, Date.now());
+
+            await marketAPI.fetch();
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(marketAPI.getPrice('/items/cheese').ask).toBe(990);
+        });
+
+        test('a reload takes and stores what is served, so a rolled-back server is followed', async () => {
+            const marketAPI = await heldAndExpired();
+            await marketAPI.fetch();
+
+            vi.resetModules();
+            installMocks();
+            const reloaded = (await import('./marketplace.js')).default;
+            await reloaded.fetch();
+            expect(reloaded.getPrice('/items/cheese').ask).toBe(700);
+            expect(store.get(DATA_KEY)).toMatchObject({ timestamp: 700 });
+        });
+    });
 });
