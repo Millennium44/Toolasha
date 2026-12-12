@@ -935,7 +935,13 @@ function abilityName(abilityHrid) {
  */
 export function abilityBookCost(abilityHrid, targetLevel) {
     if (!abilityHrid || !(targetLevel > 0)) return null;
+    // Once per costing pass: the goal list, the totals and the alerts all ask for the same goal
+    return oncePerPass(`abilityBookCost:${abilityHrid}:${targetLevel}`, () =>
+        abilityBookCostUncached(abilityHrid, targetLevel)
+    );
+}
 
+function abilityBookCostUncached(abilityHrid, targetLevel) {
     const owned = learnedAbilityLevels().get(abilityHrid) || null;
     const level = owned?.level || 0;
     if (level >= targetLevel) return 0;
@@ -1062,7 +1068,13 @@ function houseRoomName(houseRoomHrid) {
  */
 export function houseUpgradeCost(houseRoomHrid, targetLevel) {
     if (!houseRoomHrid || !(targetLevel > 0)) return null;
+    // Once per costing pass, as the ability goals' cost is
+    return oncePerPass(`houseUpgradeCost:${houseRoomHrid}:${targetLevel}`, () =>
+        houseUpgradeCostUncached(houseRoomHrid, targetLevel)
+    );
+}
 
+function houseUpgradeCostUncached(houseRoomHrid, targetLevel) {
     const currentLevel = houseRoomLevels().get(houseRoomHrid) || 0;
     if (currentLevel >= targetLevel) return 0;
 
