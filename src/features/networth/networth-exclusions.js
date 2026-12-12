@@ -54,9 +54,60 @@ function storageKey(charId) {
 function currentState() {
     const charId = currentCharId();
     if (!state || state.charId !== charId) {
-        state = { charId, list: null, loading: null, failed: false };
+        state = { charId, list: null, loading: null, failed: false, unsaved: new Map() };
     }
     return state;
+}
+
+/**
+ * Save this tab's additions and removals, folded into whatever the list holds by the time the write runs, inside
+ * the write's own transaction. The list was read once, so writing the whole copy would undo an exclusion another
+ * tab (or a sync pull) saved since. A change stays in `owner.unsaved` until a write lands, so a refused write
+ * goes out with the next.
+ * @param {Object} owner - State returned by currentState()
+ * @returns {Promise<void>}
+ */
+async function persist(owner) {
+    const landing = new Map(owner.unsaved);
+    const whole = owner.list;
+    const fold = (stored) => {
+        let held = stored;
+        if (typeof held === 'string') {
+            try {
+                held = JSON.parse(held);
+            } catch {
+                held = null;
+            }
+        }
+        // Nothing readable to fold into: this tab's whole list goes out, never its last change alone
+        if (!Array.isArray(held)) return whole;
+        const next = held.filter(
+            (row) => !landing.has(rowId(row.type, row.value)) || landing.get(rowId(row.type, row.value)).added
+        );
+        for (const [id, change] of landing) {
+            if (change.added && !next.some((row) => rowId(row.type, row.value) === id)) {
+                next.push({ type: change.type, value: change.value });
+            }
+        }
+        return next;
+    };
+    try {
+        const landed = await storage.setJSON(storageKey(owner.charId), whole, 'settings', false, { fold });
+        if (landed === false) return;
+        for (const [id, change] of landing) if (owner.unsaved.get(id) === change) owner.unsaved.delete(id);
+    } catch (error) {
+        console.error('[NetworthExclusions] Saving exclusions failed:', error);
+    }
+}
+
+/**
+ * One exclusion's identity in the unsaved changes.
+ * @param {string} type
+ * @param {string} value
+ * @returns {string}
+ */
+function rowId(type, value) {
+    return `${type}\u0000${value}`;
 }
 
 /**
@@ -150,8 +201,9 @@ export async function addExclusion(type, value) {
     if (!list) return;
     if (!list.some((e) => e.type === type && e.value === value)) {
         list.push({ type, value });
+        owner.unsaved.set(rowId(type, value), { type, value, added: true });
         // Fire-and-forget: persist in background so the UI updates instantly
-        storage.setJSON(storageKey(owner.charId), list, 'settings');
+        persist(owner);
     }
 }
 
@@ -172,8 +224,9 @@ export async function removeExclusion(type, value) {
     const idx = list.findIndex((e) => e.type === type && e.value === value);
     if (idx !== -1) {
         list.splice(idx, 1);
+        owner.unsaved.set(rowId(type, value), { type, value, added: false });
         // Fire-and-forget: persist in background so the UI updates instantly
-        storage.setJSON(storageKey(owner.charId), list, 'settings');
+        persist(owner);
     }
 }
 
@@ -183,6 +236,6 @@ export async function removeExclusion(type, value) {
  */
 export async function clearExclusions() {
     const owner = currentState();
-    state = { charId: owner.charId, list: [], loading: null, failed: false };
+    state = { charId: owner.charId, list: [], loading: null, failed: false, unsaved: new Map() };
     storage.setJSON(storageKey(owner.charId), state.list, 'settings');
 }
