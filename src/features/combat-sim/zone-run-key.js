@@ -40,7 +40,25 @@ export function abilityBookKey(entry) {
  * @returns {string[]}
  */
 export function abilityBookKeys() {
-    return (dataManager.characterData?.characterAbilities || []).map((entry) => abilityBookKey(entry)).sort();
+    const read = (dataManager.characterData?.characterAbilities || []).map((entry) => abilityBookKey(entry));
+    return [...read, ...heldBookKeys()].sort();
+}
+
+/**
+ * The ability books in the bag, one entry per book with its count. An ability row's cost takes the held books off
+ * what it buys (`heldBookCount`), so buying or reading a book moves every row of that ability, whether or not the
+ * ability is learned. Listed copies are not held, as in `heldBookCount`.
+ * @returns {string[]}
+ */
+export function heldBookKeys() {
+    const details = dataManager.getInitClientData?.()?.itemDetailMap || {};
+    const held = new Map();
+    for (const item of dataManager.getInventory?.() || []) {
+        if (item?.itemLocationHrid !== '/item_locations/inventory' || !details[item.itemHrid]?.abilityBookDetail)
+            continue;
+        held.set(item.itemHrid, (held.get(item.itemHrid) || 0) + (Number(item.count) || 0));
+    }
+    return [...held.entries()].filter(([, count]) => count > 0).map(([hrid, count]) => `held|${hrid}|${count}`);
 }
 
 /**
