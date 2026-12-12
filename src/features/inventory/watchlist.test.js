@@ -680,6 +680,24 @@ describe('the Track button in the item menu', () => {
         expect(trackButton(openMenu('Cheese')).textContent).toBe('Untrack');
     });
 
+    test('a +5 row tracked elsewhere does not make the +0 menu say Untrack over nothing', () => {
+        settings.watchlist_menuButton = true;
+        watchlist.initialize();
+        watchItem('/items/cheese', 'Cheese +5', 5);
+
+        const button = trackButton(openMenu('Cheese'));
+        expect(button.textContent).toBe('Track');
+
+        button.click();
+        expect(isWatched('/items/cheese', 0)).toBe(true);
+        expect(isWatched('/items/cheese', 5)).toBe(true);
+        expect(button.textContent).toBe('Untrack');
+
+        button.click();
+        expect(isWatched('/items/cheese', 0)).toBe(false);
+        expect(isWatched('/items/cheese', 5)).toBe(true);
+    });
+
     test('it borrows the game\u2019s own button styling', () => {
         settings.watchlist_menuButton = true;
         watchlist.initialize();

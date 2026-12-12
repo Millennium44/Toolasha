@@ -1175,8 +1175,10 @@ function injectTrackButton(actionMenu) {
     if (sibling) button.className = sibling.className;
     button.classList.add(MENU_BUTTON_CLASS);
 
+    // The +0 row: the menu names an item, not one of its enhancements, and Track adds that row. Asked of any
+    // level, a +5 row tracked from elsewhere made this say Untrack and then remove nothing, for ever
     const label = () => {
-        button.textContent = isWatched(hrid) ? 'Untrack' : 'Track';
+        button.textContent = isWatched(hrid, 0) ? 'Untrack' : 'Track';
     };
     label();
 
@@ -1184,7 +1186,7 @@ function injectTrackButton(actionMenu) {
         event.preventDefault();
         event.stopPropagation();
 
-        if (isWatched(hrid)) unwatchItem(hrid);
+        if (isWatched(hrid, 0)) unwatchItem(hrid);
         else watchItem(hrid, itemName);
 
         label();
