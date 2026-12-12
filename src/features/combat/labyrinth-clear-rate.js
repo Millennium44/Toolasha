@@ -111,6 +111,7 @@ import {
 } from './labyrinth-room-distribution.js';
 import { createScaleControl } from './labyrinth-grid-scale.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
+import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -1058,6 +1059,13 @@ class LabyrinthClearRate {
         this.recordOutcomes(data.labyrinth);
         const previousFloor = this.currentFloor;
         this.currentFloor = Math.max(0, Math.floor(Number(data.labyrinth?.currentFloor) || 0));
+        // A new run starts on floor 1, and the ending message of a run keeps the floor it ended on, so a run that
+        // ended on floor 1 is followed by one that looks like the same floor. The run's start time tells them
+        // apart; what belongs to the floor (plans, results, overlays) belongs to the run as well.
+        const runStamp = labyrinthRunStamp(data.labyrinth?.startedAt);
+        const newRun = Boolean(runStamp && this._runStamp && runStamp !== this._runStamp);
+        if (runStamp) this._runStamp = runStamp;
+        const floorChanged = previousFloor !== this.currentFloor || newRun;
         const roomData = data.labyrinth?.roomData;
         if (roomData) {
             this.roomData = roomData;
@@ -1074,8 +1082,8 @@ class LabyrinthClearRate {
                 // returns: a room queued or unqueued by hand on the map shows up there a moment later
                 this.refreshStepButtonsSoon();
                 // Not on a floor change: the overlays are about to be wiped with the old floor
-                if (previousFloor === this.currentFloor) this.refreshRevealedPathOverlays();
-                if (previousFloor !== this.currentFloor) {
+                if (!floorChanged) this.refreshRevealedPathOverlays();
+                if (floorChanged) {
                     this.clearPathOverlays();
                     this.clearBeaconOverlays();
                     this._exitBeaconsTried = null;
@@ -1127,7 +1135,7 @@ class LabyrinthClearRate {
                 this.injectTileControls();
                 // A toolbar already in place is no longer re-stacked on every message, which re-measured the board
                 // lift as a side effect: a new floor changes the board, so measure it once here
-                if (previousFloor !== this.currentFloor) this._syncBoardLift?.();
+                if (floorChanged) this._syncBoardLift?.();
                 this.pruneClearedTileBadges();
                 this.refreshAttemptBadges();
                 // Re-run after React repaints the cleared tile (the WS message
@@ -1140,7 +1148,7 @@ class LabyrinthClearRate {
 
                 // Auto-calc newly revealed tiles when enabled (off by default)
                 this.scheduleAutoTileCalc();
-                if (before && previousFloor === this.currentFloor) {
+                if (before && !floorChanged) {
                     const after = this.revealSnapshot(roomData, data.labyrinth);
                     if (isBeaconReveal(before, after)) {
                         this.scheduleAutoPath('beacon');

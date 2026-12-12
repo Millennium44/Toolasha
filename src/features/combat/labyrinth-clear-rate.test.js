@@ -2092,6 +2092,7 @@ describe('planning against the supplies actually held', () => {
             labyrinthClearRate.cancelAutoPath();
             labyrinthClearRate.clearStepHold();
             labyrinthClearRate._labyrinth = null;
+            labyrinthClearRate._runStamp = null;
             labyrinthClearRate._supplySig = null;
             labyrinthClearRate._planSupplyMark = null;
             configMock.getSetting.mockImplementation(() => true);
@@ -2220,6 +2221,38 @@ describe('planning against the supplies actually held', () => {
             labyrinthClearRate.onLabyrinthUpdated(next(1));
 
             expect(repathPending()).toBe(false);
+        });
+
+        test('a new run on the same floor number starts without the last run’s route', async () => {
+            await drawWith(3, 5);
+            const withRun = (startedAt, rooms) => ({
+                labyrinth: { ...message(3, 5, rooms).labyrinth, startedAt },
+            });
+            labyrinthClearRate.onLabyrinthUpdated(withRun('2026-12-01T10:00:00.006Z'));
+            // Re-drawn under the run's own stamp, as a Path press in that run would
+            await labyrinthClearRate.runPathCalculation();
+            expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
+            expect(labyrinthClearRate.describeNextStep().code).not.toBe('no-plan');
+
+            // The ending keeps the floor it ended on (fixture `exit`), then the next run opens on that floor again
+            labyrinthClearRate.onLabyrinthUpdated({
+                labyrinth: { isActive: false, currentFloor: 5, roomData: [], startedAt: '2026-12-01T10:00:00.006Z' },
+            });
+            labyrinthClearRate.onLabyrinthUpdated(withRun('2026-12-01T11:30:00.00649767Z', floorRooms()));
+
+            expect(labyrinthClearRate._shroudStepPlan).toBeNull();
+            expect(labyrinthClearRate.describeNextStep().code).toBe('no-plan');
+        });
+
+        test('a later message of the same run, at the other timestamp precision, keeps the route', async () => {
+            await drawWith(3, 5);
+            const withRun = (startedAt) => ({ labyrinth: { ...message(3, 5).labyrinth, startedAt } });
+            labyrinthClearRate.onLabyrinthUpdated(withRun('2026-12-01T10:00:00.00649767Z'));
+            await labyrinthClearRate.runPathCalculation();
+
+            labyrinthClearRate.onLabyrinthUpdated(withRun('2026-12-01T10:00:00.006Z'));
+
+            expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
         });
 
         test('a run ending mid-floor does not re-path, whatever the bag then reads', async () => {
