@@ -1586,6 +1586,27 @@ describe('what the walk spent', () => {
         expect(chipTitle()).toContain('spent 10.0K🪙');
         expect(walk.summary).toContain('spent 10.0K🪙');
     });
+
+    test('a walk put away with the x mid-way keeps its own spend, not the previous walk summary', async () => {
+        // An earlier walk finished and left its account behind
+        walk.summary = '9 kept, 0 rerolled, 0 trashed';
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: quest(MILKING) }]);
+
+        await walk.start();
+        walk.advance();
+        list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
+        const questFiber = document.getElementById('root')._reactRootContainer.current.child;
+        questFiber.memoizedProps.characterQuest = quest(MILKING, 1, 0);
+        vi.advanceTimersByTime(3000);
+        expect(walk.tally.goldSpent).toBe(10000);
+        expect(walk.state).toBe('ready');
+
+        document.querySelector('.mwi-task-reroll-walk-stop').click();
+        walk.toggleWidget();
+
+        expect(chipText()).toContain('spent 10.0K🪙');
+        expect(chipText()).not.toContain('9 kept');
+    });
 });
 
 describe('the floating walk widget', () => {

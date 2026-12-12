@@ -1769,6 +1769,16 @@ class TaskRerollWalk {
 
     /** Stop, leaving the board exactly as it is, and put the widget away. */
     stop() {
+        // A walk put away mid-way keeps its own account, the way a finished or
+        // aborted one does. Without it the idle label read the *previous* walk's
+        // summary as "last:", and what this one had spent was shown nowhere.
+        const inProgress = this.state === 'ready' || this.state === 'waiting';
+        const t = this.tally || {};
+        const didSomething = ['claimed', 'gifts', 'kept', 'rerolled', 'trashed'].some((key) => t[key] > 0);
+        if (inProgress && !this.loadingStart && didSomething) {
+            this.summary = this._summaryText();
+            this.priorSummary = '';
+        }
         // Bumped so a start still awaiting its thresholds cannot come back and
         // re-arm the walk this call just cancelled
         this.startGeneration += 1;
