@@ -755,6 +755,7 @@ describe('Copy for chat bar', () => {
             scope: 'me',
             changes: [],
             conditions: {
+                combined: { deltaScore: 2, se: 0.5, seeds: 8 },
                 changes: [
                     {
                         key: 'k',
