@@ -476,6 +476,42 @@ describe('costing a target', () => {
         expect(watchedTargets()[0].cost).toBe(100_000_000 - 86_400_000);
     });
 
+    test('a goal for a piece you now hold at the level wanted is reached, not still costed', () => {
+        game.inventory.push({
+            itemHrid: '/items/holy_sword',
+            enhancementLevel: 0,
+            count: 1,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        watchTarget('/items/holy_sword');
+        const [target] = watchedTargets();
+
+        expect(target.done).toBe(true);
+        expect(target.cost).toBe(0);
+        expect(target.affordable).toBe(true);
+        expect(everything().cost).toBe(0);
+    });
+
+    test('a copy below the level wanted, or one listed on the market, is not reached', () => {
+        game.inventory.push(
+            {
+                itemHrid: '/items/holy_sword',
+                enhancementLevel: 3,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            },
+            {
+                itemHrid: '/items/holy_sword',
+                enhancementLevel: 9,
+                count: 1,
+                itemLocationHrid: '/item_locations/market_listing',
+            }
+        );
+        watchTarget('/items/holy_sword', 5);
+
+        expect(watchedTargets()[0].done).toBe(false);
+    });
+
     test('an empty slot has nothing to trade in', () => {
         watchTarget('/items/rough_boots');
         expect(watchedTargets()[0].cost).toBe(5_000_000);

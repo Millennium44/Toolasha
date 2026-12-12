@@ -84,6 +84,8 @@ export function savingsGoalReadings() {
     const readings = [];
 
     for (const target of watchedTargets()) {
+        // Already in hand at the level wanted: nothing was saved for, so nothing is announced
+        if (target.done) continue;
         const level = target.enhancementLevel || 0;
         readings.push({
             // The list's own key: one item at two levels is two goals (`targetKey`), and sharing a key made each

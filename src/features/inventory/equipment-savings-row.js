@@ -2677,8 +2677,8 @@ function costEveryTarget() {
         const itemHrid = target.itemHrid || key;
         const enhancementLevel = target.enhancementLevel || 0;
         const {
-            cost,
-            realCost,
+            cost: routeCost,
+            realCost: routeRealCost,
             route,
             mirrorBuild,
             routes,
@@ -2705,6 +2705,13 @@ function costEveryTarget() {
 
         const worn = wornRivalOf(itemHrid);
         const wornBid = wornTradeIn(worn);
+
+        // Got it, bought, crafted or enhanced to at least the level wanted: nothing is left to save for,
+        // whatever the route would cost now (a listed copy is not held; a worn one is)
+        const heldLevel = highestOwnedLevel(itemHrid);
+        const done = heldLevel !== null && heldLevel >= enhancementLevel;
+        const cost = done ? 0 : routeCost;
+        const realCost = done ? 0 : routeRealCost;
 
         // An advisor's figure is only a reference: it was frozen when Watch was pressed, and it
         // ignored the route chip. Every card is costed here, live, along its route
@@ -2734,6 +2741,8 @@ function costEveryTarget() {
             upgradeBaseLevel: upgradeBaseLevel || 0,
             upgradeBaseAcquisition,
             wornConsumed: Boolean(wornConsumed),
+            // The item is already in hand at this level or better
+            done,
             noSell: targetNoSell(itemHrid, enhancementLevel),
             ownNoSell: target.noSell !== undefined,
             worn: worn
@@ -2788,7 +2797,11 @@ function costEverything() {
     const houses = watchedHouseGoals();
     // A level already reached is not part of what is left to save for, and
     // totalling it would keep the plan expensive after it got cheaper
-    const outstanding = [...targets, ...abilities.filter((goal) => !goal.done), ...houses.filter((goal) => !goal.done)];
+    const outstanding = [
+        ...targets.filter((target) => !target.done),
+        ...abilities.filter((goal) => !goal.done),
+        ...houses.filter((goal) => !goal.done),
+    ];
 
     const { cost, unpriced } = totalSavings(outstanding);
     const progress = savingsProgress(outstanding.length ? cost : null, spendable());
@@ -3104,8 +3117,8 @@ function headline(target) {
     });
 
     const cost = document.createElement('span');
-    cost.textContent = target.cost === null ? 'no price' : formatKMB(target.cost);
-    cost.style.color = target.cost === null ? ROW_COLORS.bad : ROW_COLORS.neutral;
+    cost.textContent = target.done ? 'Reached' : target.cost === null ? 'no price' : formatKMB(target.cost);
+    cost.style.color = target.done ? ROW_COLORS.good : target.cost === null ? ROW_COLORS.bad : ROW_COLORS.neutral;
     // Which run the headline is quoting, because the two figures differ by a
     // lot and a number with no path attached is the wrong one half the time
     cost.title =
@@ -3116,7 +3129,13 @@ function headline(target) {
               : '';
 
     const eta = document.createElement('span');
-    eta.textContent = target.affordable ? 'Affordable' : target.seconds === null ? '--' : shortDuration(target.seconds);
+    eta.textContent = target.done
+        ? 'Reached'
+        : target.affordable
+          ? 'Affordable'
+          : target.seconds === null
+            ? '--'
+            : shortDuration(target.seconds);
     Object.assign(eta.style, {
         color: target.affordable ? ROW_COLORS.good : 'rgba(232, 236, 245, 0.6)',
         marginLeft: 'auto',
@@ -4038,6 +4057,7 @@ function percentLine(target) {
  * @returns {string}
  */
 function statusText(target) {
+    if (target.done) return 'Reached';
     if (target.cost === null) return 'unpriced';
     if (target.affordable) return 'Affordable';
 
@@ -5092,7 +5112,7 @@ export const equipmentSavingsPanel = createPanel({
         const building = plan.houses.filter((goal) => !goal.done).length;
         all.appendChild(
             panelNote(
-                `${formatKMB(plan.cost)} for ${plan.targets.length} pieces` +
+                `${formatKMB(plan.cost)} for ${plan.targets.filter((target) => !target.done).length} pieces` +
                     (pending ? `, ${pending} ability level${pending === 1 ? '' : 's'}` : '') +
                     (building ? `, ${building} house level${building === 1 ? '' : 's'}` : '') +
                     (plan.unpriced ? ` (+${plan.unpriced} unpriced)` : '')
