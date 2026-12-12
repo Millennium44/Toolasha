@@ -172,6 +172,18 @@ describe('calculateKeyCosts', () => {
         expect(chestKeyRow.totalCost).toBe(10000);
     });
 
+    test('a key costed from estimated materials flags the whole key cost, a firm one does not', () => {
+        const firm = calculateKeyCosts({ a: { itemHrid: CHIMERICAL_CHEST, count: 2 } }, 3600);
+        expect(firm.estimated).toBe(false);
+
+        keys.costs[CHEST_KEY] = { ...cost(CHEST_KEY, { craftCost: 5000, craftSeconds: 60 }), estimated: true };
+        const guessed = calculateKeyCosts({ a: { itemHrid: CHIMERICAL_CHEST, count: 2 } }, 3600);
+        expect(guessed.estimated).toBe(true);
+        // Still charged in full, with only the chest key's row carrying the flag
+        expect(guessed.ask).toBe(50000);
+        expect(guessed.breakdown.map((row) => row.keyCost.estimated === true)).toEqual([false, true]);
+    });
+
     test('keeps the alternative and the craft time in the breakdown', () => {
         const result = calculateKeyCosts({ a: { itemHrid: CHIMERICAL_CHEST, count: 1 } }, 3600);
 

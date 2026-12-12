@@ -545,6 +545,7 @@ registerRow({
                 stats.isCurrentPlayer ? 1 : 0,
                 Math.round(bankedTotal(stats)),
                 Math.round(stats.dailyProfit.value),
+                stats.keyCosts?.estimated ? 'k' : '',
             ].join('~')
         );
         const luckNotes = [
@@ -579,7 +580,8 @@ registerRow({
                     },
                     { text: '🪙' },
                     {
-                        text: formatLargeNumber(Math.round(banked)),
+                        // A key costed from value-map materials makes the net an estimate
+                        text: `${stats.keyCosts?.estimated ? '~' : ''}${formatLargeNumber(Math.round(banked))}`,
                         color: banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad,
                     },
                     {

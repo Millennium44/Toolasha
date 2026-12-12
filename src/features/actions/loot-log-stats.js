@@ -82,6 +82,40 @@ export const LOOT_LOG_CSV_COLUMNS = [
 ];
 
 /**
+ * A profit pair as text, with each side marked on its own: a side whose cost leaves out an unpriced input reads
+ * "~", the other keeps whatever minimum or guess mark the figure carries.
+ * @param {number} ask - Ask-side figure
+ * @param {number} bid - Bid-side figure
+ * @param {{minimum?: boolean, guess?: boolean, unpricedAsk?: boolean, unpricedBid?: boolean}} profit - From `calculateProfit`
+ * @returns {{text: string, title: string}} `ask/bid` with marks, and the tooltip
+ */
+function profitPair(ask, bid, profit) {
+    const askMark = valueMark({ minimum: profit.minimum, guess: profit.guess, unpricedInput: profit.unpricedAsk });
+    const bidMark = valueMark({ minimum: profit.minimum, guess: profit.guess, unpricedInput: profit.unpricedBid });
+    const askText = formatLargeNumber(ask, 1);
+    const bidText = formatLargeNumber(bid, 1);
+    if (askMark.prefix === bidMark.prefix) {
+        return { text: `${askMark.prefix}${askText}/${bidText}`, title: askMark.title };
+    }
+    return {
+        text: `${askMark.prefix}${askText}/${bidMark.prefix}${bidText}`,
+        title: [askMark.title, bidMark.title]
+            .filter(Boolean)
+            .filter((t, i, a) => a.indexOf(t) === i)
+            .join(' '),
+    };
+}
+
+/**
+ * The enhancement level a drop key carries (`/items/foo::12` is +12), 0 for a plain one.
+ * @param {string} hrid - A drops key
+ * @returns {number}
+ */
+function enhancementLevelOf(hrid) {
+    return Number(String(hrid).match(/::(\d+)$/)?.[1]) || 0;
+}
+
+/**
  * Loot log entries as CSV rows, one per item per session.
  *
  * Pure: the pricing and naming come in as functions, so the arithmetic can be
@@ -109,7 +143,8 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
 
         for (const [hrid, count] of Object.entries(entry.drops)) {
             const baseHrid = hrid.replace(/::\d+$/, '');
-            const info = itemInfo(baseHrid);
+            // The full key, so a +N drop is priced at its own level
+            const info = itemInfo(hrid);
             rows.push({
                 sessionStart,
                 action,
@@ -160,8 +195,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
     let minimum = false;
     let guess = false;
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
-        const baseHrid = hrid.replace(/::\d+$/, '');
-        const info = itemInfo(baseHrid);
+        const info = itemInfo(hrid);
         const askItemTotal = (info.askPerItem || 0) * count;
         const bidItemTotal = (info.bidPerItem || 0) * count;
         askTotal += askItemTotal;
@@ -177,10 +211,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
     const totalMark = valueMark({ minimum, guess }).prefix;
     lines.push(`Total: ${totalMark}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)} (ask/bid)`);
     if (profit) {
-        const profitMark = valueMark({ minimum: profit.minimum, guess: profit.guess }).prefix;
-        lines.push(
-            `Profit: ${profitMark}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`
-        );
+        lines.push(`Profit: ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
     }
 
     return lines.join('\n');
@@ -217,7 +248,7 @@ export function buildLootLogChatLine(
     let guess = false;
     const drops = [];
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
-        const info = itemInfo(hrid.replace(/::\d+$/, ''));
+        const info = itemInfo(hrid);
         const ask = (info.askPerItem || 0) * count;
         askTotal += ask;
         bidTotal += (info.bidPerItem || 0) * count;
@@ -250,10 +281,7 @@ export function buildLootLogChatLine(
             `total ${valueMark({ minimum, guess }).prefix}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`
         );
         if (profit) {
-            const profitMark = valueMark({ minimum: profit.minimum, guess: profit.guess }).prefix;
-            parts.push(
-                `profit ${profitMark}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`
-            );
+            parts.push(`profit ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
         }
         const luck = luckPart();
         if (luck) parts.push(luck);
@@ -873,12 +901,17 @@ class LootLogStats {
                 continue;
             }
 
-            // Get market prices
-            const prices = getItemPrices(baseHrid, 0);
+            // Get market prices, at the level the drop came with: a +N piece is not worth its +0 price
+            const level = enhancementLevelOf(hrid);
+            const prices = getItemPrices(baseHrid, level);
+            const ask = prices?.ask || 0;
+            const bid = prices?.bid || 0;
+            // Nothing prices it: an enhanced drop counts as nothing and a chest nothing in which is priced
+            // counts as nothing, so the total is a floor rather than a whole figure with a 0 in it
+            if ((level > 0 || dataManager.getItemDetails(baseHrid)?.isOpenable) && !(ask > 0) && !(bid > 0)) {
+                minimum = true;
+            }
             if (!prices) continue;
-
-            const ask = prices.ask || 0;
-            const bid = prices.bid || 0;
 
             askTotal += ask * count;
             bidTotal += bid * count;
@@ -942,6 +975,9 @@ class LootLogStats {
 
         let askCost = 0;
         let bidCost = 0;
+        // Per side: a profit read on the ask is not wrong because the bid is missing, and the reverse
+        let unpricedAsk = false;
+        let unpricedBid = false;
         const inputs = [];
         for (const { hrid, count } of consumed) {
             let askPerItem = 1;
@@ -951,6 +987,9 @@ class LootLogStats {
                 const prices = getItemPrices(hrid, 0);
                 askPerItem = prices?.ask || 0;
                 bidPerItem = prices?.bid || 0;
+                // A side nothing quotes counts as no cost at all: the profit is overstated, so say so
+                if (!(askPerItem > 0)) unpricedAsk = true;
+                if (!(bidPerItem > 0)) unpricedBid = true;
                 name = dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
             }
             askCost += askPerItem * count;
@@ -958,7 +997,7 @@ class LootLogStats {
             inputs.push({ hrid, name, count, askTotal: askPerItem * count, bidTotal: bidPerItem * count });
         }
 
-        return { askCost, bidCost, inputs };
+        return { askCost, bidCost, inputs, unpricedAsk, unpricedBid };
     }
 
     /**
@@ -1013,9 +1052,10 @@ class LootLogStats {
                 if (chest.minimum) minimum = true;
                 continue;
             }
-            const { askTotal, bidTotal } = this.calculateTotalValue({ [hrid]: count });
-            askRevenue += askTotal * taxKeep;
-            bidRevenue += bidTotal * taxKeep;
+            const priced = this.calculateTotalValue({ [hrid]: count });
+            askRevenue += priced.askTotal * taxKeep;
+            bidRevenue += priced.bidTotal * taxKeep;
+            if (priced.minimum) minimum = true;
         }
 
         return {
@@ -1024,6 +1064,8 @@ class LootLogStats {
             inputs: inputCost.inputs,
             minimum,
             guess,
+            unpricedAsk: inputCost.unpricedAsk,
+            unpricedBid: inputCost.unpricedBid,
         };
     }
 
@@ -1297,8 +1339,8 @@ class LootLogStats {
         if (profit) {
             const profitLine = document.createElement('div');
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(profit.askProfit, profit.bidProfit)};`;
-            const profitMark = valueMark({ minimum: profit.minimum, guess: profit.guess });
-            profitLine.textContent = `Profit: ${profitMark.prefix}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`;
+            const profitMark = profitPair(profit.askProfit, profit.bidProfit, profit);
+            profitLine.textContent = `Profit: ${profitMark.text}`;
             if (profitMark.title) profitLine.title = profitMark.title;
             wrapper.appendChild(profitLine);
         }
@@ -1707,7 +1749,7 @@ class LootLogStats {
         const items = [];
         for (const [hrid, count] of Object.entries(drops)) {
             const baseHrid = hrid.replace(/::\d+$/, '');
-            const { name, askPerItem, bidPerItem, minimum, guess } = this.resolveItemPricing(baseHrid);
+            const { name, askPerItem, bidPerItem, minimum, guess } = this.resolveItemPricing(hrid);
 
             items.push({
                 hrid: baseHrid,
@@ -1851,12 +1893,14 @@ class LootLogStats {
      * always used, pulled out so the CSV export prices a drop identically to
      * the row on screen.
      *
-     * @param {string} baseHrid - Item HRID with any enhancement level stripped
+     * @param {string} hrid - Item HRID, with its `::level` suffix for an enhanced drop (priced at that level)
      * @returns {{name: string, askPerItem: number, bidPerItem: number, minimum: boolean, guess: boolean}}
      *   `minimum`: a chest valued on its real-priced contents alone; `guess`: a dungeon token priced from the
      *   game's value map
      */
-    resolveItemPricing(baseHrid) {
+    resolveItemPricing(hrid) {
+        const baseHrid = hrid.replace(/::\d+$/, '');
+        const level = enhancementLevelOf(hrid);
         if (baseHrid === '/items/coin') {
             return { name: 'Coins', askPerItem: 1, bidPerItem: 1, minimum: false, guess: false };
         }
@@ -1894,11 +1938,13 @@ class LootLogStats {
 
         // Fall back to market prices
         if (!resolved && askPerItem === 0 && bidPerItem === 0) {
-            const prices = getItemPrices(baseHrid, 0);
+            const prices = getItemPrices(baseHrid, level);
             if (prices) {
                 askPerItem = prices.ask || 0;
                 bidPerItem = prices.bid || 0;
             }
+            // An enhanced drop, or a chest, that nothing prices is not worth an exact 0
+            if ((level > 0 || itemDetails?.isOpenable) && !(askPerItem > 0) && !(bidPerItem > 0)) minimum = true;
         }
 
         return { name, askPerItem, bidPerItem, minimum, guess };
@@ -2019,10 +2065,8 @@ class LootLogStats {
             dayProfitSpan.className = 'mwi-loot-log-day-profit';
             const dayProfitAsk = (profit.askProfit * 86400) / duration;
             const dayProfitBid = (profit.bidProfit * 86400) / duration;
-            const dayProfitMark = valueMark({ minimum: profit.minimum, guess: profit.guess });
-            dayProfitSpan.textContent =
-                `Daily Profit: ${dayProfitMark.prefix}${formatLargeNumber(dayProfitAsk, 1)}/${formatLargeNumber(dayProfitBid, 1)}` +
-                rateSuffix;
+            const dayProfitMark = profitPair(dayProfitAsk, dayProfitBid, profit);
+            dayProfitSpan.textContent = `Daily Profit: ${dayProfitMark.text}` + rateSuffix;
             const dayProfitTitle = [dayProfitMark.title, rateTitle].filter(Boolean).join(' ');
             if (dayProfitTitle) dayProfitSpan.title = dayProfitTitle;
             dayProfitSpan.style.float = 'right';

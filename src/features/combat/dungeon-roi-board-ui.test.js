@@ -20,8 +20,11 @@ const state = vi.hoisted(() => ({
     missingRewardTable: null,
     /** estimated-content counts per chest, and the firm (real-priced) value the calculator returns */
     chestCounts: {},
+    cachedOverride: {},
+    ownPrice: {},
     firmValue: 0,
     tokenEstimated: false,
+    keysEstimated: false,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -107,11 +110,18 @@ vi.mock('../../api/marketplace.js', () => ({
 
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
-        getCachedValue: (hrid) => (hrid.includes('refinement') ? 50_000 : hrid.endsWith('_chest') ? 20_000 : null),
+        getCachedValue: (hrid) =>
+            hrid in state.cachedOverride
+                ? state.cachedOverride[hrid]
+                : hrid.includes('refinement')
+                  ? 50_000
+                  : hrid.endsWith('_chest')
+                    ? 20_000
+                    : null,
         calculateSingleContainer: () => null,
         getContainerCounts: (hrid) => state.chestCounts[hrid] || { missingCount: 0, estimatedCount: 0 },
         calculateFirmContainerValue: () => state.firmValue,
-        resolveSellSideValue: () => null,
+        resolveSellSideValue: (hrid) => state.ownPrice?.[hrid] ?? null,
     },
 }));
 
@@ -157,7 +167,16 @@ vi.mock('../../utils/all-zones-snapshot.js', () => ({
 
 vi.mock('../../utils/key-cost.js', () => ({
     describeKeyCosts: (hrids) =>
-        new Map(hrids.map((hrid) => [hrid, { itemHrid: hrid, unitCost: hrid.endsWith('_entry_key') ? 3_000 : 1_000 }])),
+        new Map(
+            hrids.map((hrid) => [
+                hrid,
+                {
+                    itemHrid: hrid,
+                    unitCost: hrid.endsWith('_entry_key') ? 3_000 : 1_000,
+                    estimated: state.keysEstimated,
+                },
+            ])
+        ),
 }));
 
 vi.mock('../../utils/token-valuation.js', () => ({
@@ -217,8 +236,11 @@ beforeEach(() => {
     state.unpricedItems = [];
     state.missingRewardTable = null;
     state.chestCounts = {};
+    state.cachedOverride = {};
+    state.ownPrice = {};
     state.firmValue = 0;
     state.tokenEstimated = false;
+    state.keysEstimated = false;
 });
 
 afterEach(() => {
@@ -643,6 +665,24 @@ describe('a chest or token priced from a guess is marked, never shown as a whole
         expect(cells[6]).toBe('≥ 101.0K');
     });
 
+    test('a chest with nothing priced in it and no price of its own is a flagged 0, not a plain 0', async () => {
+        state.cachedOverride['/items/chimerical_chest'] = 0;
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 4, estimatedCount: 0 };
+        const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        // 5 chests at a flagged 0, plus the refinement chest's own 1K
+        expect(cells[6]).toBe('≥ 1.0K');
+        expect(den0.children[6].title).toContain('A minimum');
+    });
+
+    test('a chest with nothing priced in it but a market price of its own keeps that price, unflagged', async () => {
+        state.cachedOverride['/items/chimerical_chest'] = 0;
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 4, estimatedCount: 0 };
+        state.ownPrice['/items/chimerical_chest'] = { value: 7_000, needsTax: false };
+        const { cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        // 5 chests at their own 7K plus the refinement chest's 1K
+        expect(cells[6]).toBe('36.0K');
+    });
+
     test('a guessed dungeon token is marked and still counted', async () => {
         state.tokenEstimated = true;
         const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
@@ -653,9 +693,21 @@ describe('a chest or token priced from a guess is marked, never shown as a whole
         expect(cells[9]).toMatch(/^~/);
     });
 
+    test('a dungeon key costed from estimated materials marks its cost, the net and the gold per hour', async () => {
+        state.keysEstimated = true;
+        const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        expect(cells[4]).toMatch(/^~/);
+        expect(den0.children[4].title).toContain('value map');
+        expect(den0.children[4].title).toContain('(estimated)');
+        expect(cells[8]).toMatch(/^~/);
+        expect(cells[9]).toMatch(/^~/);
+        // The token and chest columns do not rest on the keys
+        for (const index of [5, 6]) expect(cells[index]).not.toMatch(/^[≥~]/);
+    });
+
     test('a firm chest and a listed token carry no mark, and sorting still works with marked rows', async () => {
         const { cells, container } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
-        for (const index of [5, 6, 8, 9]) expect(cells[index]).not.toMatch(/^[≥~]/);
+        for (const index of [4, 5, 6, 8, 9]) expect(cells[index]).not.toMatch(/^[≥~]/);
 
         state.chestCounts['/items/pirate_chest'] = { missingCount: 0, estimatedCount: 1 };
         state.firmValue = 1_000;

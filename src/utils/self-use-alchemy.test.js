@@ -541,11 +541,11 @@ describe('transmute a held item, self-use', () => {
     const revive = () =>
         result({ itemHrid: '/items/revive', actionsPerHour: 1, successRate: 1, coin: 0, bulk: 1, bonus: [] });
 
-    test('a Revive at 1,090 sells for 1,046.4; keeping a 1,100 Guardian Aura is worth more', () => {
+    test('a Revive at 1,090 sells for 1,046 (1,046.4 floored to whole coins); keeping a 1,100 Guardian Aura is worth more', () => {
         const held = selfUseTransmuteHeld(revive(), ITEMS['/items/revive'], { sellPrice: 1090, priceOf });
-        expect(held.inputValue).toBeCloseTo(1046.4, 6);
+        expect(held.inputValue).toBeCloseTo(1046, 6);
         expect(held.outputValuePerHour).toBeCloseTo(1100, 6);
-        expect(held.netPerAction).toBeCloseTo(1100 - 1046.4, 6);
+        expect(held.netPerAction).toBeCloseTo(1100 - 1046, 6);
         expect(held.netPerAction).toBeGreaterThan(0);
     });
 

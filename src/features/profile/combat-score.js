@@ -517,7 +517,7 @@ class CombatScore {
                 " title="Close">×</span>
             </div>
             <div style="cursor: pointer; font-weight: bold; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-score-toggle">
-                + Combat Score: ${numberFormatter(scoreData.total.toFixed(1))}${equipmentHiddenText}
+                + Combat Score: ${scoreData.incomplete ? '≥ ' : ''}${numberFormatter(scoreData.total.toFixed(1))}${equipmentHiddenText}
             </div>
             <div id="mwi-score-details" style="display: none; margin-left: 10px; color: ${config.COLOR_TEXT_PRIMARY};">
                 <div style="cursor: pointer; margin-bottom: 4px;" id="mwi-house-toggle">
@@ -544,7 +544,7 @@ class CombatScore {
             </div>
 
             <div style="cursor: pointer; font-weight: bold; margin-top: 12px; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-skiller-score-toggle">
-                + Skiller Score: ${numberFormatter(scoreData.skillerTotal.toFixed(1))}
+                + Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}
             </div>
             <div id="mwi-skiller-score-details" style="display: none; margin-left: 10px; color: ${config.COLOR_TEXT_PRIMARY};">
                 <div style="cursor: pointer; margin-bottom: 4px;" id="mwi-skiller-equipment-toggle">
@@ -827,7 +827,7 @@ class CombatScore {
                 details.style.display = isCollapsed ? 'block' : 'none';
                 toggleBtn.textContent =
                     (isCollapsed ? '- ' : '+ ') +
-                    `Combat Score: ${numberFormatter(scoreData.total.toFixed(1))}${equipmentHiddenText}`;
+                    `Combat Score: ${scoreData.incomplete ? '≥ ' : ''}${numberFormatter(scoreData.total.toFixed(1))}${equipmentHiddenText}`;
             });
         }
 
@@ -876,7 +876,7 @@ class CombatScore {
                 skillerScoreDetails.style.display = isCollapsed ? 'block' : 'none';
                 skillerScoreToggle.textContent =
                     (isCollapsed ? '- ' : '+ ') +
-                    `Skiller Score: ${numberFormatter(scoreData.skillerTotal.toFixed(1))}`;
+                    `Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}`;
             });
         }
 

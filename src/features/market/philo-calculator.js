@@ -19,6 +19,7 @@ import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import {
     calculateActionsPerHour,
     calculatePriceAfterTax,
+    calculateValueAfterTax,
     calculateTeaCostsPerHour,
     resolveItemPrice,
 } from '../../utils/profit-helpers.js';
@@ -965,9 +966,9 @@ class PhiloCalculator {
                 const quote = book?.[sellType];
                 if (quote > 0 && drop.dropRate > 0) {
                     // Re-quoted raw off the book, so the tax comes off here, once
-                    revenue = calculatePriceAfterTax(
-                        drop.dropRate * this.patientQuote(quote, 'sell', sellType, book, drop.itemHrid)
-                    );
+                    revenue =
+                        drop.dropRate *
+                        calculatePriceAfterTax(this.patientQuote(quote, 'sell', sellType, book, drop.itemHrid));
                 }
                 total += revenue;
             }
@@ -1294,7 +1295,7 @@ class PhiloCalculator {
                         // so the row reads as a floor, never as an unflagged 0
                         const shopValue = getAlchemyOutputShopValue(drop.itemHrid);
                         if (shopValue) {
-                            dropValue = calculatePriceAfterTax(shopValue.valuePerUnit);
+                            dropValue = calculateValueAfterTax(shopValue.valuePerUnit);
                         } else {
                             unpricedBySide[sellType].add(drop.itemHrid);
                             continue;

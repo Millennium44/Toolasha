@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrouds and beacons per floor
+
+The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
+
+### Skip beacons on easy floors
+
+New labyrinth option, off to start. When a floor usually needs 2 shrouds or fewer, Next walks and shrouds only when blocked instead of placing beacons. It goes back to beacons if the floor passes your limit or your shrouds run low. It needs 3 whole floors recorded at that floor number.
+
 ### Books and materials you hold come off the bill
 
 - Ability book counts and costs leave out books already in your bag, in the book panel, the Item Dictionary calculator, savings goals and the simulators.
@@ -91,13 +99,35 @@ Every enhancement level of an item is added into one row, since excluding it rem
 - The offline summary's per-day figures divide by the hours that earned, not the whole time away.
 - "Worth it" says "≤" when a page reload left some enhancing attempts uncosted.
 
-### Shrouds and beacons per floor
+### Sale values match what the game pays
 
-The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
+Market tax is now rounded down per item, as the game does it, in chest values, alchemy history, inventory badges and profit figures. It only shows on cheap items: one listed at 10 coins nets 9, not 9.6.
 
-### Skip beacons on easy floors
+### Missing prices are marked instead of counted as 0
 
-New labyrinth option, off to start. When a floor usually needs 2 shrouds or fewer, Next walks and shrouds only when blocked instead of placing beacons. It goes back to beacons if the floor passes your limit or your shrouds run low. It needs 3 whole floors recorded at that floor number.
+- Loot log, dungeon ROI board and Build Score read "≥" when an item in them has no price, and "~" when a cost was left out of a profit.
+- Gold sources marks each row short of a price and names the items.
+- The trigger tuner and dungeon key costs read "~" when they rest on an estimated price.
+
+### Held chests count only what is really priced
+
+Net worth, inventory badges and the chest tooltip value a chest by its contents with real prices, marked "≥". Contents with only an estimated price are listed with "~" but left out of the total, and a key never takes a held chest below 0.
+
+### Build Score prices ability books at the ask
+
+Books now cost what you would pay to buy them, like gear and houses. An enhanced token cape also counts the cost of enhancing it.
+
+### Enhanced pieces with no listing show a value in the inventory
+
+Badges and totals now use the enhancing cost for them, the same figure as net worth, when Net Worth is on.
+
+### House missing-materials total matches the upgrade cost
+
+Both now read the same prices, so the missing part never costs more than the whole upgrade.
+
+### Item Finder names the missing buy order
+
+When you buy at the bid, a route with no price now says "no live buy order (bid)" instead of "no live sell order".
 
 ### Saved choices survive a second tab
 

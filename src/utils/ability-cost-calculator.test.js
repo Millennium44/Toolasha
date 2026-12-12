@@ -86,6 +86,15 @@ describe('what it comes to', () => {
         expect(detail.total).toBe(50_000);
     });
 
+    test('side: ask prices the book at the ask alone, as the build score does for gear and houses', () => {
+        const mid = explainAbilityLevelUpCost(FIREBALL, 2, 500, 4);
+        const ask = explainAbilityLevelUpCost(FIREBALL, 2, 500, 4, { side: 'ask' });
+        expect(mid.bookPrice).toBe(1000);
+        expect(ask.bookPrice).toBe(1200);
+        expect(ask.total).toBe(ask.books * 1200);
+        expect(explainAbilityCost(FIREBALL, 4, { side: 'ask' }).bookPrice).toBe(1200);
+    });
+
     test('one side of an empty order book stands in for the other', () => {
         game.prices['/items/fireball'] = { ask: 1500, bid: null };
 

@@ -2062,7 +2062,23 @@ describe('a cowbell is worth a bag less the bag tax', () => {
     });
 
     test('a market character pays the 18% bag tax', () => {
-        expect(treasureTracker._cowbellValue()).toBeCloseTo(0.082, 10);
+        prices['/items/bag_of_10_cowbells'] = 1000;
+        try {
+            expect(treasureTracker._cowbellValue()).toBeCloseTo(82, 10);
+        } finally {
+            delete prices['/items/bag_of_10_cowbells'];
+        }
+    });
+
+    test('the bag tax is floored per bag, as the game pays it (a 1-coin bag nets nothing)', () => {
+        expect(treasureTracker._cowbellValue()).toBe(0);
+        prices['/items/bag_of_10_cowbells'] = 1001;
+        try {
+            // 1001 * 0.82 = 820.82, paid as 820
+            expect(treasureTracker._cowbellValue()).toBeCloseTo(82, 10);
+        } finally {
+            delete prices['/items/bag_of_10_cowbells'];
+        }
     });
 
     test('an Iron Cow character, with no market to pay it on, does not', () => {

@@ -661,7 +661,8 @@ describe('findItemRoutes', () => {
         const cow = byLabel(rows, 'gather', 'Cow');
         // 200 drinks / 100 actions / 0.1 cheese = 20; credit 1 milk × 10 after tax per action / 0.1
         expect(cow.perItem.gross).toBeCloseTo(20);
-        expect(cow.perItem.credit).toBeCloseTo(100 * TAX);
+        // A milk sells at 10, and the game pays floor(10 * 0.96) = 9 a unit, not 9.6
+        expect(cow.perItem.credit).toBeCloseTo(10 * Math.floor(10 * TAX));
         expect(cow.secondsPerItem).toBeCloseTo(360);
         expect(byLabel(rows, 'gather', 'Dragon').locked).toMatch(/needs level 90/);
         expect(byLabel(rows, 'alchemy', 'Transmute Gem').perItem.net).toBeGreaterThan(0);
@@ -676,6 +677,17 @@ describe('findItemRoutes', () => {
         const { rows } = await findItemRoutes('/items/cheese');
         expect(byLabel(rows, 'buy').incomplete).toBe('no live sell order');
         expect(byLabel(rows, 'buy').perItem).toBeNull();
+    });
+
+    test('a bid Buy side with no bid says no live buy order, not no live sell order', async () => {
+        game.pricingBuy = 'bid';
+        game.estimated.add('/items/cheese');
+        try {
+            const { rows } = await findItemRoutes('/items/cheese');
+            expect(byLabel(rows, 'buy').incomplete).toBe('no live buy order (bid)');
+        } finally {
+            game.pricingBuy = 'ask';
+        }
     });
 
     test('a Buy side on the bid waits for a seller: time unknown', async () => {
@@ -734,7 +746,7 @@ describe('findItemRoutes', () => {
         cow = byLabel((await findItemRoutes('/items/cheese')).rows, 'gather', 'Cow');
         expect(cow.incomplete).toMatch(/no live sell order for Tea/);
         expect(cow.perItem).toBeNull();
-        expect(cow.estimate).toBeCloseTo(20 - 100 * TAX);
+        expect(cow.estimate).toBeCloseTo(20 - 10 * Math.floor(10 * TAX));
     });
 
     test('an output priced only by an estimate is credited 0 and the row says so (gather, alchemy, chest)', async () => {
@@ -848,7 +860,7 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
             let row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
             // (250 + 20 × 100 / 100) / 0.5 cheese; credit 1 milk × 10 × TAX / 0.5
             expect(row.perItem.gross).toBeCloseTo(540);
-            expect(row.perItem.credit).toBeCloseTo(20 * TAX);
+            expect(row.perItem.credit).toBeCloseTo(2 * Math.floor(10 * TAX));
             expect(row.noMarketCredit).toBeUndefined();
 
             game.ironCow = true;
@@ -915,7 +927,7 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
             try {
                 let row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Decompose Old Sword');
                 // Standard: 1 milk per sword at 10 after tax comes off the 130 spend, over 2 cheese
-                expect(row.perItem.credit).toBeCloseTo((10 * TAX) / 2);
+                expect(row.perItem.credit).toBeCloseTo(Math.floor(10 * TAX) / 2);
                 game.ironCow = true;
                 row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Decompose Old Sword');
                 expect(row.perItem.credit).toBe(0);
@@ -1174,7 +1186,7 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
             await withShop(SHOP_GEM, async () => {
                 game.custom = { '/items/milk:sell': 3 };
                 const row = await gemRow();
-                expect(row.perItem.credit).toBeCloseTo(20 * TAX);
+                expect(row.perItem.credit).toBeCloseTo(2 * Math.floor(10 * TAX));
                 expect(row.noMarketCredit).toBeUndefined();
             });
         });

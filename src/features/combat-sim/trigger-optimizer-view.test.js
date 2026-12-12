@@ -113,6 +113,50 @@ describe('renderTriggerResultsHtml', () => {
         expect(html).not.toContain('mwi-csim-trigger-apply');
     });
 
+    test('a profit change that counted an estimated price is marked, one on quoted prices is not', () => {
+        const render = (extra) =>
+            renderTriggerResultsHtml(
+                {
+                    scope: 'me',
+                    changes: [change()],
+                    unchanged: [],
+                    combined: { deltaScore: 2, se: 0.5, deltaXp: 10, deltaProfit: 50, deltaDeaths: 0, seeds: 8 },
+                    reliable: true,
+                    profitLeftOut: false,
+                    simCount: 4,
+                    ...extra,
+                },
+                { ...gameData, itemDetailMap: { '/items/donut': { name: 'Donut' } } }
+            );
+        const guessed = render({ estimated: ['/items/donut'] });
+        // Every profit delta (the row and the all-together line) carries the mark and names the item
+        expect(guessed.match(/Δprofit\/h <span data-profit-estimated[^>]*>~<\/span>/g)).toHaveLength(2);
+        expect(guessed).toContain('Estimated: Donut priced from');
+        expect(render({})).not.toContain('data-profit-estimated');
+        expect(render({ estimated: [] })).not.toContain('~');
+        // A profit that could not be valued shows no figure, so there is nothing to mark
+        const unvalued = render({ estimated: ['/items/donut'], profitLeftOut: true, unpriced: ['/items/x'] });
+        expect(unvalued).toContain('Δprofit/h ? (not valued)');
+        expect(unvalued).not.toContain('data-profit-estimated');
+    });
+
+    test('a verify of a profit gain on an estimated price carries the mark on its figure', () => {
+        const chip = (extra) =>
+            verifyChipHtml({
+                verdict: 'confirmed',
+                mean: 1200,
+                se: 100,
+                seeds: 8,
+                unit: 'gold/hr',
+                ...extra,
+            });
+        expect(chip({ estimated: ['/items/donut'] })).toContain('confirmed ~+1.2K');
+        expect(chip({ estimated: ['/items/donut'] })).toContain('Donut priced from the game');
+        expect(chip({})).not.toContain('~');
+        // Only a gold figure is a price; an XP gain is not marked
+        expect(chip({ estimated: ['/items/donut'], unit: '%' })).not.toContain('~');
+    });
+
     test('a food left untuned for want of a price is named', () => {
         const html = renderTriggerResultsHtml(
             {

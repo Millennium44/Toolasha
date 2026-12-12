@@ -10,7 +10,7 @@ import dataManager from '../../core/data-manager.js';
 import { filterAlchemyHistorySessions, sortAlchemyHistorySessions } from './alchemy-history-filters.js';
 import { decomposeHistoryTracker } from './decompose-history-tracker.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { formatKMB, formatDateTime } from '../../utils/formatters.js';
 import { formatInputCostLine } from '../../utils/refined-item-cost.js';
 import { priceInputNow, priceCatalystNow, currentPricingMode } from './alchemy-session-cost.js';
@@ -41,6 +41,7 @@ import {
     poolEquivalentGroups,
     renderTotalsSection,
     totalsRowStyle,
+    taxedHistoryTotal,
 } from './history-totals-table.js';
 import { renderCatalystColumnHeader, renderCatalystCountCell } from './alchemy-catalyst-columns.js';
 import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-expected-successes.js';
@@ -446,7 +447,7 @@ class DecomposeHistoryViewer {
             const shopValue =
                 result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(resultItemHrid) : null;
             if (shopValue) {
-                revenue += calculatePriceAfterTax(shopValue.valuePerUnit * (result.count || 0));
+                revenue += calculateValueAfterTax(shopValue.valuePerUnit * (result.count || 0));
                 revenueShopValued = true;
                 continue;
             }
@@ -454,7 +455,7 @@ class DecomposeHistoryViewer {
                 revenueUnpriced = true;
                 continue;
             }
-            revenue += calculatePriceAfterTax(result.totalValue || 0);
+            revenue += taxedHistoryTotal(result.totalValue || 0, result.count || 0);
         }
 
         const netConsumed = attempts * bulkMultiplier;

@@ -238,11 +238,39 @@ export function conditionResultsHtml(conditions, gameData) {
     return body;
 }
 
-function deltaCells(c, profitKnown = true) {
+function deltaCells(c, profitKnown = true, estimatedMark = '') {
     // A profit figure with an unpriced item or a failed valuation in it is not shown as if it were one
     const profit = profitKnown ? fmtRate(c.deltaProfit) : '? (not valued)';
     const xp = esc(fmtRate(c.deltaXp));
-    return `ΔEXP/h ${xp} · Δprofit/h ${esc(profit)} · Δdeaths/h ${esc(fmtDeaths(c.deltaDeaths))}`;
+    // A profit that counted a price only the game's value map supplied is a guess: marked, never plain
+    const mark = profitKnown ? estimatedMark : '';
+    return `ΔEXP/h ${xp} · Δprofit/h ${mark}${esc(profit)} · Δdeaths/h ${esc(fmtDeaths(c.deltaDeaths))}`;
+}
+
+/**
+ * The names of items priced only from the game's value map, for a tooltip.
+ * @param {Array<string>} hrids - Item hrids
+ * @param {Object} [gameData] - Game data payload (display names)
+ * @returns {string}
+ */
+function estimatedNames(hrids, gameData) {
+    return [...new Set((hrids || []).map((hrid) => gameData?.itemDetailMap?.[hrid]?.name || humanizeHrid(hrid)))].join(
+        ', '
+    );
+}
+
+/**
+ * The "~" in front of a profit change that counted a consumable or key priced only from the game's value map.
+ * @param {Object} result - From `runTriggerOptimization`
+ * @param {Object} [gameData] - Game data payload (display names)
+ * @returns {string} HTML, '' when profit counted only quoted prices
+ */
+function estimatedProfitMark(result, gameData) {
+    if (!result?.estimated?.length) return '';
+    const title =
+        `Estimated: ${estimatedNames(result.estimated, gameData)} priced from the game's market value ` +
+        '(no order book), not a market quote.';
+    return `<span data-profit-estimated style="color:#e8a87c;" title="${esc(title)}">~</span>`;
 }
 
 /**
@@ -394,15 +422,20 @@ function verifyFigureParts(entry) {
     // Deaths are measured as a change (candidate minus baseline) where fewer is better: said in words, so a
     // reduction does not read as a loss behind its minus sign
     const deathsWord = entry?.unit === 'deaths/hr' && Number.isFinite(entry?.mean) && entry.mean !== 0;
+    // A profit gain that counted a price only the value map supplied is a guess
+    const guess = entry?.unit === 'gold/hr' && entry?.estimated?.length ? '~' : '';
     const figure = Number.isFinite(entry?.mean)
         ? deathsWord
             ? `${formatVerifyFigure(entry.mean, entry.unit, { signed: false })}${entry.mean < 0 ? ' fewer' : ' more'}`
             : entry?.unit === 'deaths/hr'
               ? formatVerifyFigure(entry.mean, entry.unit)
-              : `${formatVerifyFigure(entry.mean, entry.unit)} ${verifyRangeText(entry)}`
+              : `${guess}${formatVerifyFigure(entry.mean, entry.unit)} ${verifyRangeText(entry)}`
         : '';
     const counts = entry?.deaths ? ` Deaths: ${entry.deaths.baseline} before, ${entry.deaths.candidate} after.` : '';
-    const tip = `Re-measured on fresh seeds${figure ? `: ${figure}` : ''}${entry?.seeds ? ` over ${entry.seeds} seeds` : ''}${counts ? `.${counts}` : ''}`;
+    const estimatedTip = guess
+        ? ` ~: ${estimatedNames(entry.estimated)} priced from the game's market value, not a market quote.`
+        : '';
+    const tip = `Re-measured on fresh seeds${figure ? `: ${figure}` : ''}${entry?.seeds ? ` over ${entry.seeds} seeds` : ''}${counts ? `.${counts}` : ''}${estimatedTip}`;
     return { figure, tip };
 }
 
@@ -493,7 +526,7 @@ export function triggerVerifyHtml(result, { canVerify = false, cached = false, r
             inner += verifyChipHtml({ ...row, unit: out.unit, stopped: Boolean(out.stopped) && row.seeds < out.seeds });
             if (row.verdict !== 'error') {
                 inner += ` ${muted(
-                    `${formatVerifyFigure(row.mean, out.unit)} ${verifyRangeText({ se: row.se, seeds: row.seeds, unit: out.unit })} ` +
+                    `${out.unit === 'gold/hr' && row.estimated?.length ? '~' : ''}${formatVerifyFigure(row.mean, out.unit)} ${verifyRangeText({ se: row.se, seeds: row.seeds, unit: out.unit })} ` +
                         `over ${row.seeds} fresh seeds${basis ? ` · ${basis}` : ''}`
                 )}`;
                 if (row.meetsMinGain === false) inner += ` ${muted('below your minimum gain')}`;
@@ -637,6 +670,7 @@ export function renderTriggerResultsHtml(
     const allUnused = unused.length > 0 && (result.unchanged || []).length === 0 && changes.length === 0;
 
     const profitKnown = !result.profitLeftOut;
+    const guessMark = estimatedProfitMark(result, gameData);
     const profitReason = profitKnown ? '' : profitUnvaluedReason(result, gameData);
     let body = '';
     if (!profitKnown && result.objective === 'profit') {
@@ -670,7 +704,7 @@ export function renderTriggerResultsHtml(
                 `<span style="color:#e0e0e0;">${esc(c.itemName)}</span> — ${esc(row)} ` +
                 `<span style="color:#888;">(was ${esc(c.from)})</span><br>` +
                 `<span style="color:#4caf50;">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se, c.seeds))}</span>` +
-                ` <span style="color:#888;">· ${deltaCells(c, profitKnown)}</span></div>`;
+                ` <span style="color:#888;">· ${deltaCells(c, profitKnown, guessMark)}</span></div>`;
         }
     }
 
@@ -681,7 +715,7 @@ export function renderTriggerResultsHtml(
             `<div style="font-size:12px; margin-top:8px; padding-top:6px; border-top:1px solid ${GAME_COLORS.border};">` +
             `<b>All changes together</b> (fresh seeds, ${c.seeds} runs): ` +
             `<span style="color:${good ? '#4caf50' : '#ff9800'};">Δscore ${esc(fmtScore(c.deltaScore))} ± ${esc(fmtSe(c.se, c.seeds))}</span>` +
-            ` <span style="color:#888;">· ${deltaCells(c, profitKnown)}</span></div>`;
+            ` <span style="color:#888;">· ${deltaCells(c, profitKnown, guessMark)}</span></div>`;
     } else if (changes.length > 0) {
         body +=
             '<div style="font-size:11px; color:#ff9800; margin-top:8px;">Stopped before the all-together check ' +

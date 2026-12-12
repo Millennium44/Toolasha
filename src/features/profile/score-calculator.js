@@ -204,6 +204,15 @@ export async function calculateCombatScore(profileData) {
             // is short by whatever they are worth, and a caller that wants to
             // say so needs the count rather than having to re-walk the breakdown
             equipmentUnpriced: combatEquipmentResult.unpricedItems,
+            // Pieces priced from a recipe with an input nothing prices: counted at what is known, so a floor
+            equipmentPartial: combatEquipmentResult.partialItems,
+            // The combat total is short by something nothing could price: a piece, a recipe input, an ability
+            // book or a guild credit. A display says "at least" rather than present it as the whole figure.
+            incomplete:
+                combatEquipmentResult.unpricedItems > 0 ||
+                combatEquipmentResult.partialItems > 0 ||
+                abilityResult.unpriced > 0 ||
+                guildShrineResult.combat.unpricedCredits > 0,
             breakdown: {
                 houses: houseResult.breakdown,
                 abilities: abilityResult.breakdown,
@@ -215,6 +224,11 @@ export async function calculateCombatScore(profileData) {
             skillerTotal: skillerTotalScore,
             skillerEquipment: skillerEquipmentResult.score,
             skillerEquipmentUnpriced: skillerEquipmentResult.unpricedItems,
+            skillerEquipmentPartial: skillerEquipmentResult.partialItems,
+            skillerIncomplete:
+                skillerEquipmentResult.unpricedItems > 0 ||
+                skillerEquipmentResult.partialItems > 0 ||
+                guildShrineResult.skilling.unpricedCredits > 0,
             skillerGuildShrine: guildShrineResult.skilling.score,
             skillerGuildShrineTokens: guildShrineResult.skilling.tokens,
             skillerGuildShrineUnpricedCredits: guildShrineResult.skilling.unpricedCredits,
@@ -240,10 +254,14 @@ export async function calculateCombatScore(profileData) {
             equipmentHidden: false,
             hasEquipmentData: false,
             equipmentUnpriced: 0,
+            equipmentPartial: 0,
+            incomplete: false,
             breakdown: { houses: [], abilities: [], equipment: [], guildShrines: [], guildShrinesCombat: [] },
             skillerTotal: 0,
             skillerEquipment: 0,
             skillerEquipmentUnpriced: 0,
+            skillerEquipmentPartial: 0,
+            skillerIncomplete: false,
             skillerGuildShrine: 0,
             skillerGuildShrineTokens: 0,
             skillerGuildShrineUnpricedCredits: 0,
@@ -283,19 +301,24 @@ function actionsProducing(gameData, itemHrid) {
 }
 
 /**
- * Get market price for an item with crafting cost fallback
+ * Get market price for an item with crafting cost fallback, and whether that price is a floor.
+ *
+ * `partial` is true when the price came from a recipe in which some input (or the upgrade item) could
+ * not be priced at all, so the figure is short by whatever that input is worth. A price is never
+ * quietly built over a free input: the caller marks the score incomplete.
+ *
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
- * @returns {number} Price per item (always uses ask price, falls back to crafting cost)
+ * @returns {{price: number, partial: boolean}} Price per item (always the ask, falling back to crafting cost)
  */
-function getMarketPriceWithFallback(itemHrid, enhancementLevel = 0) {
+function marketPriceDetail(itemHrid, enhancementLevel = 0) {
     const gameData = dataManager.getInitClientData();
 
     // Try ask price first
     const askPrice = getItemPrice(itemHrid, { enhancementLevel, mode: 'ask', side: 'buy' });
 
     if (askPrice && askPrice > 0) {
-        return askPrice;
+        return { price: askPrice, partial: false };
     }
 
     // For base items (enhancement 0), try crafting cost fallback
@@ -305,12 +328,14 @@ function getMarketPriceWithFallback(itemHrid, enhancementLevel = 0) {
         for (const { action, output } of actionsProducing(gameData, itemHrid)) {
             // Found the crafting action, calculate material costs
             let inputCost = 0;
+            let partial = false;
 
             // Add input items
             if (action.inputItems && action.inputItems.length > 0) {
                 for (const input of action.inputItems) {
-                    const inputPrice = getMarketPriceWithFallback(input.itemHrid, 0);
-                    inputCost += inputPrice * input.count;
+                    const inputPrice = marketPriceDetail(input.itemHrid, 0);
+                    if (!(inputPrice.price > 0) || inputPrice.partial) partial = true;
+                    inputCost += inputPrice.price * input.count;
                 }
             }
 
@@ -320,8 +345,9 @@ function getMarketPriceWithFallback(itemHrid, enhancementLevel = 0) {
             // Add upgrade item cost (not affected by Artisan Tea)
             let upgradeCost = 0;
             if (action.upgradeItemHrid) {
-                const upgradePrice = getMarketPriceWithFallback(action.upgradeItemHrid, 0);
-                upgradeCost = upgradePrice;
+                const upgradePrice = marketPriceDetail(action.upgradeItemHrid, 0);
+                if (!(upgradePrice.price > 0) || upgradePrice.partial) partial = true;
+                upgradeCost = upgradePrice.price;
             }
 
             const totalCost = inputCost + upgradeCost;
@@ -330,18 +356,28 @@ function getMarketPriceWithFallback(itemHrid, enhancementLevel = 0) {
             const perItemCost = totalCost / (output.count || 1);
 
             if (perItemCost > 0) {
-                return perItemCost;
+                return { price: perItemCost, partial };
             }
         }
 
         // Try shop cost as final fallback (for shop-only items)
         const shopCost = getShopCoinCost(itemHrid);
         if (shopCost > 0) {
-            return shopCost;
+            return { price: shopCost, partial: false };
         }
     }
 
-    return 0;
+    return { price: 0, partial: false };
+}
+
+/**
+ * Get market price for an item with crafting cost fallback
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {number} Price per item (always uses ask price, falls back to crafting cost)
+ */
+function getMarketPriceWithFallback(itemHrid, enhancementLevel = 0) {
+    return marketPriceDetail(itemHrid, enhancementLevel).price;
 }
 
 /**
@@ -381,6 +417,7 @@ function calculateAbilityScore(profileData) {
     const equippedAbilities = profileData.profile?.equippedAbilities || [];
 
     let totalCost = 0;
+    let unpricedAbilities = 0;
     const breakdown = [];
 
     for (const ability of equippedAbilities) {
@@ -388,11 +425,14 @@ function calculateAbilityScore(profileData) {
 
         // A book nobody is selling has no price, and the old calculator called
         // that zero — which put an unpriceable ability at the *bottom* of a
-        // score it should not have been contributing to silently at all
-        const priced = explainAbilityCost(ability.abilityHrid, ability.level);
+        // score it should not have been contributing to silently at all.
+        // Books are bought, so they cost the ask like the gear and houses in this score
+        // (net worth keeps its own bid/ask midpoint).
+        const priced = explainAbilityCost(ability.abilityHrid, ability.level, { side: 'ask' });
         const cost = priced?.total ?? null;
         const unpriced = cost === null;
         if (!unpriced) totalCost += cost;
+        else unpricedAbilities += 1;
 
         // Format ability name for display
         const abilityName = ability.abilityHrid
@@ -424,7 +464,7 @@ function calculateAbilityScore(profileData) {
     // 'no price' — and an unpriced row belongs at the bottom, not at NaN
     breakdown.sort((a, b) => b.cost - a.cost);
 
-    return { score, breakdown };
+    return { score, breakdown, unpriced: unpricedAbilities };
 }
 
 /**
@@ -613,11 +653,11 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
 
     // If equipment is hidden AND no data available, return 0
     if (hideEquipment && !hasEquipmentData) {
-        return { score: 0, breakdown: [], hasEquipmentData: false, unpricedItems: 0 };
+        return { score: 0, breakdown: [], hasEquipmentData: false, unpricedItems: 0, partialItems: 0 };
     }
 
     const gameData = dataManager.getInitClientData();
-    if (!gameData) return { score: 0, breakdown: [], hasEquipmentData: false, unpricedItems: 0 };
+    if (!gameData) return { score: 0, breakdown: [], hasEquipmentData: false, unpricedItems: 0, partialItems: 0 };
 
     const useHighEnhancementCost = context
         ? context.useHighEnhancementCost
@@ -661,67 +701,25 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
 
         // Check if this item needs enhancement calculation via worker
         const tokenValue = calculateTokenBasedItemValue(itemHrid);
-        if (tokenValue === 0) {
-            // Not a token item, might need enhancement calculation
-            if (enhancementLevel >= 1 && useHighEnhancementCost && enhancementLevel >= minLevel) {
-                // High enhancement mode - calculate cost for all sub-levels (needed for mirror optimization)
-                const subLevelTasks = [];
-                for (let subLevel = 1; subLevel <= enhancementLevel; subLevel++) {
-                    const strategies = [0];
-                    for (let pf = 2; pf <= subLevel; pf++) strategies.push(pf);
-                    const levelStartIndex = workerTasks.length;
-                    for (const protectFrom of strategies) {
-                        workerTasks.push({
-                            enhancingLevel: enhancementParams.enhancingLevel,
-                            toolBonus: enhancementParams.toolBonus || 0,
-                            speedBonus: enhancementParams.speedBonus || 0,
-                            itemLevel,
-                            targetLevel: subLevel,
-                            protectFrom,
-                            blessedTea: enhancementParams.teas.blessed,
-                            guzzlingBonus: enhancementParams.guzzlingBonus,
-                            // The live double-jump chance from item data; omitting it made the
-                            // worker fall back to the stock 1% while every main-thread sweep
-                            // (tooltip, savings card) runs on the real figure
-                            blessedTeaBonus: enhancementParams.blessedTeaBonus,
-                            // The viewer's own Conservation: the bench is the viewer's, and the protections priced are never a Mirror
-                            conservation: enhancementParams.conservation,
-                        });
-                    }
-                    subLevelTasks.push({ workerStartIndex: levelStartIndex, strategies });
-                }
-                itemsToProcess[itemsToProcess.length - 1].needsEnhancementCalc = true;
-                itemsToProcess[itemsToProcess.length - 1].subLevelTasks = subLevelTasks;
-            } else if (enhancementLevel > 1) {
-                // Check market price first
-                const marketPrice = getMarketPriceWithFallback(itemHrid, enhancementLevel);
-                if (!marketPrice || marketPrice === 0) {
-                    // No market data - calculate cost for all sub-levels (needed for mirror optimization)
-                    const subLevelTasks = [];
-                    for (let subLevel = 1; subLevel <= enhancementLevel; subLevel++) {
-                        const strategies = [0];
-                        for (let pf = 2; pf <= subLevel; pf++) strategies.push(pf);
-                        const levelStartIndex = workerTasks.length;
-                        for (const protectFrom of strategies) {
-                            workerTasks.push({
-                                enhancingLevel: enhancementParams.enhancingLevel,
-                                toolBonus: enhancementParams.toolBonus || 0,
-                                speedBonus: enhancementParams.speedBonus || 0,
-                                itemLevel,
-                                targetLevel: subLevel,
-                                protectFrom,
-                                blessedTea: enhancementParams.teas.blessed,
-                                guzzlingBonus: enhancementParams.guzzlingBonus,
-                                // Same live double-jump chance as the main-thread sweeps
-                                blessedTeaBonus: enhancementParams.blessedTeaBonus,
-                                conservation: enhancementParams.conservation,
-                            });
-                        }
-                        subLevelTasks.push({ workerStartIndex: levelStartIndex, strategies });
-                    }
-                    itemsToProcess[itemsToProcess.length - 1].needsEnhancementCalc = true;
-                    itemsToProcess[itemsToProcess.length - 1].subLevelTasks = subLevelTasks;
-                }
+        const last = itemsToProcess[itemsToProcess.length - 1];
+        if (tokenValue > 0) {
+            // An untradeable token cape is worth its token price at +0 and the enhancing on top of it
+            // at +N, as net worth costs it: the token price is the base of the run
+            if (enhancementLevel >= 1) {
+                last.needsEnhancementCalc = true;
+                last.subLevelTasks = queueEnhancementTasks(workerTasks, enhancementParams, itemLevel, enhancementLevel);
+            }
+        } else if (enhancementLevel >= 1 && useHighEnhancementCost && enhancementLevel >= minLevel) {
+            // High enhancement mode - calculate cost for all sub-levels (needed for mirror optimization)
+            last.needsEnhancementCalc = true;
+            last.subLevelTasks = queueEnhancementTasks(workerTasks, enhancementParams, itemLevel, enhancementLevel);
+        } else if (enhancementLevel > 1) {
+            // Check market price first
+            const marketPrice = getMarketPriceWithFallback(itemHrid, enhancementLevel);
+            if (!marketPrice || marketPrice === 0) {
+                // No market data - calculate cost for all sub-levels (needed for mirror optimization)
+                last.needsEnhancementCalc = true;
+                last.subLevelTasks = queueEnhancementTasks(workerTasks, enhancementParams, itemLevel, enhancementLevel);
             }
         }
     }
@@ -739,6 +737,7 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
     // Phase 3: Calculate costs using worker results
     let totalValue = 0;
     let unpricedItems = 0;
+    let partialItems = 0;
     const breakdown = [];
     // Hand the browser a frame between items once a slice has run long, so a heavily enhanced
     // loadout never holds the main thread for one long task. Each item is priced whole inside one
@@ -752,10 +751,12 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
             sliceStart = performance.now();
         }
         let itemCost = 0;
+        // The figure is a floor: part of a recipe it was built from had no price
+        let itemPartial = false;
 
-        // Check token value first
+        // A token cape's token price; at +0 that is the whole value, above it the base of the enhancing run
         const tokenValue = calculateTokenBasedItemValue(item.itemHrid);
-        if (tokenValue > 0) {
+        if (tokenValue > 0 && !(item.needsEnhancementCalc && item.subLevelTasks.length > 0)) {
             itemCost = tokenValue;
         } else if (item.needsEnhancementCalc && item.subLevelTasks.length > 0) {
             // Build targetCosts[0..N], matching tooltip's calculateEnhancementPath. Inputs are priced by the
@@ -766,7 +767,7 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
             // them depends on the strategy or the level, and a +20 piece has 210 strategies. Each price
             // walks the resolver (and the shop map), so re-pricing per strategy froze the page for
             // seconds on a heavily enhanced profile.
-            const inputs = priceEnhancementInputs(item.itemHrid, item.itemDetails);
+            const inputs = priceEnhancementInputs(item.itemHrid, item.itemDetails, tokenValue > 0 ? tokenValue : null);
             const basePrice = inputs.basePrice;
             const targetCosts = [basePrice ?? 0]; // level 0 = base item
             const enhancementUnpriced = !(basePrice > 0) || isMaterialBillUnpriced(inputs.materials);
@@ -783,6 +784,8 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
                 // No strategy could be costed: either the worker had nothing, or every one needed an
                 // input nobody prices. The base item is the floor the tooltip falls back to
                 targetCosts.push(minCost ?? basePrice);
+                // The piece's own level fell back to the base item: the enhancing it stands in for is left out
+                if (subLevel === item.enhancementLevel && minCost === null) itemPartial = true;
             }
             if (!enhancementUnpriced) {
                 // Apply Philosopher's Mirror optimization — literally the tooltip's pass, so the two
@@ -807,16 +810,16 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
             itemCost = enhancementUnpriced ? 0 : targetCosts[item.enhancementLevel];
         } else {
             // Use market price (already checked or not needed)
-            const marketPrice = getMarketPriceWithFallback(item.itemHrid, item.enhancementLevel);
-            if (marketPrice > 0) {
-                itemCost = marketPrice;
-            } else if (item.enhancementLevel > 1) {
-                // Fallback to base price
-                itemCost = getMarketPriceWithFallback(item.itemHrid, 0);
-            } else {
-                // Enhancement level 0 or 1
-                itemCost = getMarketPriceWithFallback(item.itemHrid, 0);
+            let detail = marketPriceDetail(item.itemHrid, item.enhancementLevel);
+            let standsInForLevel = false;
+            // No market price at this level: the base item stands in. For a +N piece that is a floor, since the
+            // enhancing it stands in for is left out
+            if (!(detail.price > 0)) {
+                detail = marketPriceDetail(item.itemHrid, 0);
+                standsInForLevel = item.enhancementLevel > 0;
             }
+            itemCost = detail.price;
+            itemPartial = detail.partial || (standsInForLevel && detail.price > 0);
         }
 
         // Nothing priced it: no ask, no craftable recipe, no shop line, no token
@@ -827,7 +830,10 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
         // piece is worth. The same refusal the ability score already makes.
         const unpriced = !(itemCost > 0);
         if (unpriced) unpricedItems += 1;
-        else totalValue += itemCost;
+        else {
+            totalValue += itemCost;
+            if (itemPartial) partialItems += 1;
+        }
 
         // Format item name for display
         const itemName = item.itemDetails.name || item.itemHrid.replace('/items/', '');
@@ -843,6 +849,8 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
                 value: formattedValue,
                 cost: unpriced ? 0 : itemCost,
                 unpriced,
+                // Built from a recipe with an input nothing prices: counted at what is known, so a floor
+                partial: !unpriced && itemPartial,
                 itemHrid: item.itemHrid,
                 slot: item.slot,
                 enhancementLevel: item.enhancementLevel,
@@ -858,7 +866,45 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
     // unpriced row belongs at the bottom rather than at NaN
     breakdown.sort((a, b) => b.cost - a.cost);
 
-    return { score, breakdown, hasEquipmentData, unpricedItems };
+    return { score, breakdown, hasEquipmentData, unpricedItems, partialItems };
+}
+
+/**
+ * Queue the enhancement simulations one piece needs: every strategy at every sub-level up to its own
+ * (the mirror optimization compares them all).
+ * @param {Array<Object>} workerTasks - The batch being built (appended to)
+ * @param {Object} enhancementParams - The pricing context's enhancing setup
+ * @param {number} itemLevel - The item's level
+ * @param {number} enhancementLevel - Its enhancement level
+ * @returns {Array<{workerStartIndex: number, strategies: number[]}>} Where each sub-level's results land
+ */
+function queueEnhancementTasks(workerTasks, enhancementParams, itemLevel, enhancementLevel) {
+    const subLevelTasks = [];
+    for (let subLevel = 1; subLevel <= enhancementLevel; subLevel++) {
+        const strategies = [0];
+        for (let pf = 2; pf <= subLevel; pf++) strategies.push(pf);
+        const levelStartIndex = workerTasks.length;
+        for (const protectFrom of strategies) {
+            workerTasks.push({
+                enhancingLevel: enhancementParams.enhancingLevel,
+                toolBonus: enhancementParams.toolBonus || 0,
+                speedBonus: enhancementParams.speedBonus || 0,
+                itemLevel,
+                targetLevel: subLevel,
+                protectFrom,
+                blessedTea: enhancementParams.teas.blessed,
+                guzzlingBonus: enhancementParams.guzzlingBonus,
+                // The live double-jump chance from item data; omitting it made the
+                // worker fall back to the stock 1% while every main-thread sweep
+                // (tooltip, savings card) runs on the real figure
+                blessedTeaBonus: enhancementParams.blessedTeaBonus,
+                // The viewer's own Conservation: the bench is the viewer's, and the protections priced are never a Mirror
+                conservation: enhancementParams.conservation,
+            });
+        }
+        subLevelTasks.push({ workerStartIndex: levelStartIndex, strategies });
+    }
+    return subLevelTasks;
 }
 
 /** A bill with a missing or partial (craft-priced with an unpriced input) material is not a complete price */
@@ -876,11 +922,13 @@ function isMaterialBillUnpriced(materials) {
  * strategies never spend protection never prices it.
  * @param {string} itemHrid - Item HRID
  * @param {Object} itemDetails - Its item details
+ * @param {number|null} [baseOverride] - The base's price when the market has none (an untradeable token cape's
+ *   token price)
  * @returns {{itemHrid: string, itemDetails: Object, basePrice: number|null, materials: Object|null,
  *   protection: function(): Object}}
  */
-function priceEnhancementInputs(itemHrid, itemDetails) {
-    const basePrice = priceBase(itemHrid, ASK).price;
+function priceEnhancementInputs(itemHrid, itemDetails, baseOverride = null) {
+    const basePrice = baseOverride ?? priceBase(itemHrid, ASK).price;
     const materials = basePrice > 0 ? perAttemptMaterialCost(itemDetails, ASK) : null;
     let protection = null;
     return {

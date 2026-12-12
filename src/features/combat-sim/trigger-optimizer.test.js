@@ -97,6 +97,7 @@ describe('sampleFromResult', () => {
             revenue: 0,
             cost: 0,
             unpriced: [],
+            estimated: [],
             profitFailed: false,
             deaths: 2,
             dps: 100,

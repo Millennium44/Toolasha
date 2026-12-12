@@ -16,7 +16,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX, MARKET_TAX } from '../../utils/profit-constants.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { calculateLabyrinthTokenValueDetail, sealTokenCost } from '../../utils/token-valuation.js';
 import { SCROLL_BUFF_MINUTES, priceScrollByTokens } from '../../utils/token-worth.js';
@@ -33,11 +33,11 @@ export function scrollTokenRate() {
     if (!(detail?.value > 0)) return null;
     const name = dataManager.getInitClientData()?.itemDetailMap?.[detail.itemHrid]?.name;
     // The sim's Profit/hr is net of the sale tax (`taxedDropValue` in the adapter), so the token's
-    // worth is what its best item sells for after tax too; calculatePriceAfterTax keeps the Iron Cow
+    // worth is what its best item sells for after tax too; calculateValueAfterTax keeps the Iron Cow
     // exemption. The shop's rewards are market-valued, so none of them is an already-net EV figure.
     const taxRate = detail.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
     return {
-        value: calculatePriceAfterTax(detail.value, taxRate),
+        value: calculateValueAfterTax(detail.value, taxRate),
         itemHrid: detail.itemHrid,
         itemName: name || detail.itemHrid.split('/').pop().replace(/_/g, ' '),
     };

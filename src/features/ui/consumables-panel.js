@@ -1829,7 +1829,9 @@ class ConsumablesPanel {
 
         const buy = plan.buyTotal === null ? `buy unpriced (no ${basis})` : `buy ${gold(plan.buyTotal)}`;
         const craft =
-            plan.craftTotal === null ? 'craft unpriced (a material has no price)' : `craft ${gold(plan.craftTotal)}`;
+            plan.craftTotal === null
+                ? 'craft unpriced (a material has no price)'
+                : `craft ${plan.craftEstimated ? '~' : ''}${gold(plan.craftTotal)}`;
         const time = plan.craftSeconds ? `, about ${shortDuration(plan.craftSeconds)} at the bench` : '';
         const saved = plan.saves > 0 ? `, saving ${gold(plan.saves)}` : '';
 
@@ -1855,9 +1857,12 @@ class ConsumablesPanel {
             verdict = `cheaper to ${plan.cheaper}`;
         }
 
+        const estimatedNote = plan.craftEstimated
+            ? " (~: a material is priced from the game's value map, not a live listing)"
+            : '';
         return this._readinessNote(
             `${formatWithSeparator(plan.shortfall)} short: ${craft} vs ${buy}, both at ${basis} — ` +
-                `${verdict}${saved}${time}.`,
+                `${verdict}${saved}${time}${estimatedNote}.`,
             plan.saves > 0 ? COLORS.dataAccent : COLORS.textDim
         );
     }

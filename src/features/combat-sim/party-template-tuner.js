@@ -197,14 +197,15 @@ export async function solveOffset({
 }
 
 /**
- * Whether a score counted something at zero for want of a price: a worn piece, or an ability book (an unpriced
- * ability row does not raise `equipmentUnpriced`).
+ * Whether a score counted something at zero for want of a price: a worn piece, a piece priced from a recipe
+ * with an input nothing prices, or an ability book (an unpriced ability row does not raise `equipmentUnpriced`).
  * @param {Object|null} score - A `calculateCombatScore` result
  * @returns {boolean}
  */
 export function hasUnpriced(score) {
     return (
         Number(score?.equipmentUnpriced) > 0 ||
+        Number(score?.equipmentPartial) > 0 ||
         (Array.isArray(score?.breakdown?.abilities) && score.breakdown.abilities.some((row) => row?.unpriced))
     );
 }

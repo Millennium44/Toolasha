@@ -862,6 +862,9 @@ describe('buildLootLogRows, the CSV export', () => {
         itemInfo: (hrid) => {
             if (hrid === '/items/coin') return { name: 'Coins', askPerItem: 1, bidPerItem: 1 };
             if (hrid === '/items/log') return { name: 'Log', askPerItem: 40, bidPerItem: 30 };
+            // A +3 drop arrives under its own key, so the resolver can price it at that level
+            if (hrid === '/items/rare_thing::3')
+                return { name: 'rare_thing', askPerItem: 0, bidPerItem: 0, minimum: true };
             return { name: hrid.split('/').pop(), askPerItem: 0, bidPerItem: 0 };
         },
         actionName: (hrid) => (hrid === '/actions/woodcutting/tree' ? 'Tree' : 'Unknown'),
@@ -878,7 +881,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 startTime: '2026-08-04T10:00:00Z',
                 actionHrid: '/actions/woodcutting/tree',
                 actionCount: 100,
-                // An enhancement-levelled drop prices as its base item
+                // An enhancement-levelled drop is priced at its own level (and flagged when nothing prices it there)
                 drops: { '/items/log': 250, '/items/coin': 900, '/items/rare_thing::3': 1 },
             },
         ];
@@ -917,7 +920,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 quantity: 1,
                 askValue: 0,
                 bidValue: 0,
-                minimum: '',
+                minimum: 'yes',
                 guess: '',
             },
         ]);
@@ -1554,5 +1557,91 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
             askExpected: 140,
             minimum: true,
         });
+    });
+});
+
+describe('LootLogStats marks a figure built over a missing price', () => {
+    let stats;
+    const chestHrid = '/items/small_treasure_chest';
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        expectedValueCalculator.isInitialized = true;
+        expectedValueCalculator.calculateExpectedValue.mockReturnValue(null);
+        dataManager.getItemDetails.mockImplementation((hrid) => ({ name: 'Item', isOpenable: hrid === chestHrid }));
+        dataManager.getActionDetails.mockReturnValue({ inputItems: [{ itemHrid: '/items/milk', count: 2 }] });
+        stats = new LootLogStats();
+    });
+
+    test('a +N drop is priced at its own level, not at +0', () => {
+        getItemPrices.mockImplementation((hrid, level) =>
+            level === 12 ? { ask: 5000, bid: 4000 } : { ask: 100, bid: 80 }
+        );
+        const total = stats.calculateTotalValue({ '/items/sword::12': 2 });
+        expect(total).toMatchObject({ askTotal: 10000, bidTotal: 8000, minimum: false });
+        expect(getItemPrices).toHaveBeenCalledWith('/items/sword', 12);
+        expect(stats.resolveItemPricing('/items/sword::12')).toMatchObject({ askPerItem: 5000, bidPerItem: 4000 });
+    });
+
+    test('a +N drop with no price at its level counts as nothing and marks the total a minimum', () => {
+        getItemPrices.mockImplementation((hrid, level) => (level === 0 ? { ask: 100, bid: 80 } : null));
+        expect(stats.calculateTotalValue({ '/items/sword::12': 1, '/items/milk': 1 })).toMatchObject({
+            askTotal: 100,
+            minimum: true,
+        });
+        expect(stats.resolveItemPricing('/items/sword::12')).toMatchObject({ askPerItem: 0, minimum: true });
+        expect(
+            stats.calculateProfit({ actionHrid: '/actions/x', actionCount: 1, drops: { '/items/sword::12': 1 } })
+        ).toMatchObject({ minimum: true });
+    });
+
+    test('a chest with nothing priced in it and no price of its own is a minimum, not an exact 0', () => {
+        getItemPrices.mockReturnValue(null);
+        expect(stats.calculateTotalValue({ [chestHrid]: 3 })).toMatchObject({ askTotal: 0, minimum: true });
+        expect(stats.resolveItemPricing(chestHrid)).toMatchObject({ askPerItem: 0, minimum: true });
+    });
+
+    test('an ordinary unpriced item stays a plain zero, as before', () => {
+        getItemPrices.mockReturnValue(null);
+        expect(stats.calculateTotalValue({ '/items/milk': 3 })).toMatchObject({ askTotal: 0, minimum: false });
+    });
+
+    test('an input with no ask flags the ask side only, and no bid flags the bid side only', () => {
+        getItemPrices.mockImplementation(() => ({ ask: 0, bid: 8 }));
+        let cost = stats.calculateInputCost('/actions/x', 5);
+        expect(cost).toMatchObject({ unpricedAsk: true, unpricedBid: false });
+        getItemPrices.mockImplementation(() => ({ ask: 10, bid: 0 }));
+        cost = stats.calculateInputCost('/actions/x', 5);
+        expect(cost).toMatchObject({ unpricedAsk: false, unpricedBid: true });
+        const profit = stats.calculateProfit({
+            actionHrid: '/actions/x',
+            actionCount: 5,
+            drops: { '/items/coin': 10 },
+        });
+        expect(profit).toMatchObject({ unpricedAsk: false, unpricedBid: true });
+    });
+
+    test('a profit row marks only the side whose cost left an input out', () => {
+        getItemPrices.mockImplementation(() => ({ ask: 10, bid: 0 }));
+        const profit = stats.calculateProfit({
+            actionHrid: '/actions/x',
+            actionCount: 5,
+            drops: { '/items/coin': 100 },
+        });
+        const text = buildLootLogSummaryText(
+            { actionHrid: '/actions/x', actionCount: 5, drops: { '/items/coin': 100 } },
+            { itemInfo: (hrid) => stats.resolveItemPricing(hrid), actionName: () => 'X', profit }
+        );
+        expect(text).toMatch(/Profit: [^~\n]+\/~/);
+    });
+
+    test('fully priced inputs leave the profit unflagged', () => {
+        getItemPrices.mockReturnValue({ ask: 10, bid: 8 });
+        const profit = stats.calculateProfit({
+            actionHrid: '/actions/x',
+            actionCount: 5,
+            drops: { '/items/coin': 10 },
+        });
+        expect(profit).toMatchObject({ unpricedAsk: false, unpricedBid: false });
     });
 });

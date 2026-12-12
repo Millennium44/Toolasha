@@ -2166,7 +2166,10 @@ describe('the personal-use sell-tax switch (profitCalc_excludeSellTax)', () => {
             const count = essenceOf(on).count;
             expect(count).toBeGreaterThan(0);
             expect(essenceOf(on).revenuePerAttempt / on.successRate).toBeCloseTo(40 * count, 8);
-            expect(essenceOf(off).revenuePerAttempt / off.successRate).toBeCloseTo(40 * count * (1 - TAX), 8);
+            expect(essenceOf(off).revenuePerAttempt / off.successRate).toBeCloseTo(
+                count * Math.floor(40 * (1 - TAX)),
+                8
+            );
         });
 
         test('switch on, default call (market sort, Best Items, the planner): still the sale value', () => {
@@ -2214,7 +2217,7 @@ describe('the personal-use sell-tax switch (profitCalc_excludeSellTax)', () => {
         const on = run();
         expect(on.excludeSellTax).toBe(true);
         expect(on.incomePerAttempt).toBeCloseTo(100 + 3 * 20, 8);
-        expect(off.incomePerAttempt).toBeCloseTo((100 + 3 * 20) * (1 - TAX), 8);
+        expect(off.incomePerAttempt).toBeCloseTo(Math.floor(100 * (1 - TAX)) + 3 * Math.floor(20 * (1 - TAX)), 8);
     });
 
     test('coinify: coins are never taxed; only the bonus drops change under the switch', () => {

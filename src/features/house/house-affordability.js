@@ -21,7 +21,7 @@ import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
-import { calculateHouseBuildCost } from '../../utils/house-cost-calculator.js';
+import { calculateHouseBuildCost, materialUnitPrice } from '../../utils/house-cost-calculator.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { rows, blank, itemIcon, skillIcon, linkToMarketplace, ROW_COLORS } from '../../utils/overlay-format.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
@@ -709,7 +709,9 @@ class HousesPanel {
             amount.style.color = missing ? '#f87171' : COLORS.accent;
             amount.style.whiteSpace = 'nowrap';
 
-            const price = missing && material.itemHrid !== '/items/coin' ? priceOfMaterial(material.itemHrid) : 0;
+            // The headline upgrade cost's own chain (the Buy side, then ask, bid, vendor price), so the
+            // shortfall can never read cheaper or dearer than the cost it is a part of
+            const price = missing && material.itemHrid !== '/items/coin' ? materialUnitPrice(material.itemHrid) : 0;
             if (price > 0) shortfall += price * missing;
             else if (missing && material.itemHrid === '/items/coin') coinsMissing += missing;
             else if (missing) unpricedMissing++;

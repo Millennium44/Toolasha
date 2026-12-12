@@ -275,6 +275,15 @@ export function liveBuy(hrid) {
 }
 
 /**
+ * What an item with no usable order is missing, in the Buy side's own terms: a player buying at the bid is
+ * waiting for a seller to fill a buy order, so the thing absent is a bid, not a sell order.
+ * @returns {string} 'no live sell order' (Buy side on the ask or a custom price) or 'no live buy order (bid)'
+ */
+function noLiveOrder() {
+    return getPricingMode('profit', 'buy') === 'bid' ? 'no live buy order (bid)' : 'no live sell order';
+}
+
+/**
  * The quote a page of rows shares: each bought input's book and weekly volume read once. None for an
  * Iron Cow, which never buys.
  * @returns {Function|null}
@@ -458,7 +467,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
             kind: 'buy',
             label: 'Market',
             detail: live ? (waits ? 'buy order (bid)' : 'buy now (ask)') : null,
-            incomplete: live ? null : 'no live sell order',
+            incomplete: live ? null : noLiveOrder(),
             perItem: live ? { gross: live.price, credit: 0, net: live.price } : null,
             secondsPerItem: waits ? null : 0,
             purchase: live ? { hrid: itemHrid, ask: live.price, perItem: 1, waits } : null,
@@ -566,7 +575,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 : drinksUnpriced
                   ? 'a drink has no price'
                   : drinksEstimated.length > 0
-                    ? `no live sell order for ${drinksEstimated.map(nameOf).join(', ')}`
+                    ? `${noLiveOrder()} for ${drinksEstimated.map(nameOf).join(', ')}`
                     : null;
             rows.push({
                 ...base,
@@ -606,7 +615,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
             if (!bought) {
                 rows.push({
                     ...base,
-                    incomplete: ironCow ? IRON_COW_UNPRICED : `${nameOf(sourceHrid)} has no live sell order`,
+                    incomplete: ironCow ? IRON_COW_UNPRICED : `${nameOf(sourceHrid)} has ${noLiveOrder()}`,
                     perItem: null,
                     secondsPerItem: null,
                 });
@@ -840,7 +849,7 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false, unquot
     if (estimated.length > 0) {
         return {
             ...base,
-            incomplete: `no live sell order for ${estimated.map((entry) => nameOf(entry.itemHrid)).join(', ')}`,
+            incomplete: `${noLiveOrder()} for ${estimated.map((entry) => nameOf(entry.itemHrid)).join(', ')}`,
             estimate: gross - credit,
             perItem: null,
             secondsPerItem,

@@ -209,6 +209,11 @@ function livePricing(keyCosts) {
                     },
                     () => expectedValueCalculator.calculateFirmContainerValue?.(itemHrid)
                 );
+            } else if ((expectedValueCalculator.getContainerCounts?.(itemHrid)?.missingCount || 0) > 0) {
+                // Nothing in it is priced: with no price of its own either, it is a flagged 0 (a minimum),
+                // not an exact 0
+                const own = expectedValueCalculator.resolveSellSideValue(itemHrid);
+                if (!(own?.value > 0)) chest = { value: 0, minimum: true };
             }
         }
         chests.set(itemHrid, chest);
@@ -237,6 +242,8 @@ function livePricing(keyCosts) {
             const cost = keyCosts.get(keyHrid);
             return Number.isFinite(cost?.unitCost) ? cost.unitCost : null;
         },
+        // A key costed from crafting materials priced from the game's value map is a guess
+        keyEstimated: (keyHrid) => Boolean(keyCosts.get(keyHrid)?.estimated),
         entryKeyFor: entryKeyOf,
         consumablePrice: consumableBuyPrice,
     };
@@ -757,19 +764,24 @@ class DungeonRoiBoardUI {
         cell(row.wavesPerMinute ? row.wavesPerMinute.toFixed(1) : '—', {
             mark: row.clearSource === 'sim' && row.wavesPerMinute ? 'sim' : null,
         });
-        cell(gold(row.keyCostPerRun), {
+        const keyMark = valueMark({ keyGuess: row.keyCostEstimated });
+        cell(markedGold(row.keyCostPerRun, keyMark), {
             color: '#ff6b6b',
             title:
                 row.rewardsKnown === false
                     ? 'Unknown: the dungeon reward table is unavailable'
-                    : row.keyEntries
-                          .map((entry) => {
-                              const name =
-                                  dataManager.getItemDetails?.(entry.itemHrid)?.name || entry.itemHrid.split('/').pop();
-                              const unit = Number.isFinite(entry.unitCost) ? gold(entry.unitCost) : 'unpriced';
-                              return `${entry.count % 1 === 0 ? entry.count : entry.count.toFixed(2)}× ${name} @ ${unit}`;
-                          })
-                          .join('\n'),
+                    : joinNotes(
+                          row.keyEntries
+                              .map((entry) => {
+                                  const name =
+                                      dataManager.getItemDetails?.(entry.itemHrid)?.name ||
+                                      entry.itemHrid.split('/').pop();
+                                  const unit = Number.isFinite(entry.unitCost) ? gold(entry.unitCost) : 'unpriced';
+                                  return `${entry.count % 1 === 0 ? entry.count : entry.count.toFixed(2)}× ${name} @ ${unit}${entry.estimated ? ' (estimated)' : ''}`;
+                              })
+                              .join('\n'),
+                          keyMark.title
+                      ),
         });
         const tokenMark = valueMark({ guess: row.tokenGuess });
         cell(markedGold(row.tokenValuePerRun, tokenMark), {
@@ -816,7 +828,11 @@ class DungeonRoiBoardUI {
             mark: row.consumableSource === 'sim' ? 'sim' : null,
         });
         // Net, gold/hr and the per-day what-if are built from the revenue, so they carry its mark
-        const revenueMark = valueMark({ minimum: row.revenueMinimum, guess: row.revenueGuess });
+        const revenueMark = valueMark({
+            minimum: row.revenueMinimum,
+            guess: row.revenueGuess,
+            keyGuess: row.keyCostEstimated,
+        });
         cell(markedGold(row.netPerRun, revenueMark), {
             color: row.costComplete === false ? '#666' : row.netPerRun >= 0 ? '#fff' : '#ff6b6b',
             title: row.costComplete === false ? costGapNote(row) : joinNotes(netNote(row), revenueMark.title),

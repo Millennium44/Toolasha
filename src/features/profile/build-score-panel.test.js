@@ -214,6 +214,29 @@ describe('drawing the tree', () => {
     });
 });
 
+describe('a score with something unpriced', () => {
+    test('says at least on the totals it is short of, and on the copy', () => {
+        setScoreSource(() => scored({ incomplete: true, skillerIncomplete: false }));
+        buildScorePanel.show();
+
+        expect(text()).toContain('≥ 300.0');
+        expect(text()).not.toContain('≥ 90.0');
+        const written = [];
+        vi.spyOn(navigator.clipboard, 'writeText').mockImplementation((value) => {
+            written.push(value);
+            return Promise.resolve();
+        });
+        [...buildScorePanel.panel.querySelectorAll('button')].find((el) => el.textContent === '⧉').click();
+        expect(written[0]).toContain('Combat Score: ≥ 300.0');
+        expect(written[0]).toContain('Skiller Score: 90.0');
+    });
+
+    test('a complete score carries no mark', () => {
+        buildScorePanel.show();
+        expect(text()).not.toContain('≥');
+    });
+});
+
 describe('expandable sections', () => {
     test('a section starts folded and its constituents are not on the page', () => {
         buildScorePanel.show();

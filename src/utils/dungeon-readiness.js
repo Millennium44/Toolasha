@@ -145,7 +145,9 @@ export function nextRunStep(current, steps) {
  * @param {Object|null} input.cost - From `describeKeyCost`
  * @returns {{shortfall: number, buyEach: number|null, craftEach: number|null, buyTotal: number|null,
  *   craftTotal: number|null, cheaper: 'buy'|'craft'|null, total: number|null, saves: number|null,
- *   priceBasis: 'ask'|'bid', costBasis: 'market'|'craft', craftSeconds: number|null}|null} Null when
+ *   priceBasis: 'ask'|'bid', costBasis: 'market'|'craft', craftSeconds: number|null,
+ *   craftEstimated: boolean}|null} `craftEstimated`: the craft cost counts a material priced from the game's value
+ *   map. Null when
  *   there is no shortfall to price; a plan with `cheaper: null` when neither route could be priced
  */
 export function keyShortfallCost({ shortfall = 0, cost = null } = {}) {
@@ -171,6 +173,7 @@ export function keyShortfallCost({ shortfall = 0, cost = null } = {}) {
         priceBasis,
         costBasis,
         craftSeconds: null,
+        craftEstimated: craftEach !== null && cost?.estimatedMaterials?.length > 0,
     };
 
     if (buyEach === null && craftEach === null) return plan;

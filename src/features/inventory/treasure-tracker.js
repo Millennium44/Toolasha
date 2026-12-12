@@ -85,7 +85,7 @@ import {
 } from '../../utils/token-valuation.js';
 import { findBestTaskShopValue, TASK_TOKEN_HRID } from '../../utils/task-shop-value.js';
 import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
-import { COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import { COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
@@ -1367,7 +1367,7 @@ class TreasureTracker {
         const bag = getItemPrice(COWBELL_BAG_HRID, { context: 'profit', side: 'sell' });
         if (!(bag > 0)) return null;
         const tax = isIronCowCharacter() ? 0 : COWBELL_BAG_TAX;
-        return (bag * (1 - tax)) / COWBELLS_PER_BAG;
+        return floorPriceAfterTax(bag, tax) / COWBELLS_PER_BAG;
     }
 
     /**
@@ -1383,7 +1383,7 @@ class TreasureTracker {
         const info = getItemPriceInfo(COWBELL_BAG_HRID, { context: 'profit', side: 'sell', marketQuote: true });
         if (!(info?.price > 0) || info.source !== 'book') return null;
         const tax = isIronCowCharacter() ? 0 : COWBELL_BAG_TAX;
-        return (info.price * (1 - tax)) / COWBELLS_PER_BAG;
+        return floorPriceAfterTax(info.price, tax) / COWBELLS_PER_BAG;
     }
 
     /**

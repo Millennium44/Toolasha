@@ -10,7 +10,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 
-const mocks = vi.hoisted(() => ({ prices: {}, respond: null }));
+const mocks = vi.hoisted(() => ({ prices: {}, respond: null, estimated: new Set() }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getItemDetails: (hrid) => ({ name: hrid.split('/').pop() }) },
@@ -43,8 +43,10 @@ vi.mock('../../utils/market-data.js', () => ({
     },
     getItemPriceInfo: (hrid) => {
         const price = mocks.prices[hrid]?.ask;
+        // An item in `mocks.estimated` is priced from the game's value map (an empty order book)
+        const estimated = mocks.estimated.has(hrid);
         return price > 0
-            ? { price, source: 'book', estimated: false }
+            ? { price, source: estimated ? 'value' : 'book', estimated }
             : { price: null, source: null, estimated: false };
     },
     getItemPrices: () => ({}),
@@ -158,6 +160,7 @@ const eatMore = (threshold) => {
 };
 
 beforeEach(() => {
+    mocks.estimated = new Set();
     mocks.prices = {};
 });
 
@@ -276,6 +279,39 @@ describe('the sale tax of a player other than the live character', () => {
             saleTaxRates: { player1: 0 },
         });
         expect(sample.perPlayer.player1.profit).toBeCloseTo(10000, 6);
+    });
+});
+
+describe("a food priced only from the game's value map", () => {
+    const counters = (threshold) => {
+        const gain = Math.max(-500, 100 - threshold) * 0.1;
+        return { kills: 500 + gain / 2, xp: 1000 + gain, dps: 100 + gain / 10, food: threshold < 100 ? 100 : 10 };
+    };
+
+    test('profit is still counted, and the result names the estimated food', async () => {
+        mocks.prices['/items/donut'] = { ask: 100 };
+        mocks.estimated.add('/items/donut');
+        const result = await runTriggerOptimization(scenario({ counters }));
+        expect(result.profitLeftOut).toBe(false);
+        expect(result.unpriced).toEqual([]);
+        expect(result.estimated).toEqual(['/items/donut']);
+    });
+
+    test('sampleFromResult carries the estimated hrids beside the priced profit', () => {
+        mocks.prices['/items/donut'] = { ask: 100 };
+        mocks.estimated.add('/items/donut');
+        const params = scenario({ counters });
+        const simResult = mocks.respond({ ...params, hours: 1 });
+        const sample = sampleFromResult(simResult, params.gameData, ['player1'], 1, {});
+        expect(sample.perPlayer.player1.estimated).toEqual(['/items/donut']);
+        expect(sample.perPlayer.player1.unpriced).toEqual([]);
+    });
+
+    test('a food with a real quote leaves the result unmarked', async () => {
+        mocks.prices['/items/donut'] = { ask: 100 };
+        const result = await runTriggerOptimization(scenario({ counters }));
+        expect(result.profitLeftOut).toBe(false);
+        expect(result.estimated).toEqual([]);
     });
 });
 

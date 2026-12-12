@@ -52,6 +52,7 @@ import {
     calculateDrinksPerHour,
     calculateTeaCostsPerHour,
     calculatePriceAfterTax,
+    calculateValueAfterTax,
     calculateProductionActionTotalsFromBase,
     calculateGatheringActionTotalsFromBase,
     resolveItemPrice,
@@ -268,9 +269,25 @@ describe('calculatePriceAfterTax', () => {
         expect(calculatePriceAfterTax(50)).toBe(50 * (1 - MARKET_TAX));
     });
 
+    test('floors one unit to whole coins, as the game pays it (wheat at 6 nets 5, not 5.76)', () => {
+        expect(calculatePriceAfterTax(6)).toBe(5);
+        expect(calculatePriceAfterTax(2)).toBe(1);
+        expect(calculatePriceAfterTax(1)).toBe(0);
+        expect(calculatePriceAfterTax(123)).toBe(118);
+    });
+
+    test('a product that is exactly a whole number never floors one coin low', () => {
+        expect(calculatePriceAfterTax(25)).toBe(24);
+        expect(calculatePriceAfterTax(1_000_000_000)).toBe(960_000_000);
+        expect(calculatePriceAfterTax(1_000_000_000, 0.18)).toBe(820_000_000);
+        for (let price = 1; price <= 20000; price++) {
+            expect(calculatePriceAfterTax(price)).toBe(Math.floor((price * 96) / 100 + 1e-9));
+        }
+    });
+
     test('uses default MARKET_TAX when taxRate omitted', () => {
         const price = 123;
-        expect(calculatePriceAfterTax(price)).toBe(price * (1 - MARKET_TAX));
+        expect(calculatePriceAfterTax(price)).toBe(Math.floor(price * (1 - MARKET_TAX)));
     });
 
     test('supports custom tax rate overrides', () => {
@@ -284,7 +301,16 @@ describe('calculatePriceAfterTax', () => {
     });
 
     test('handles fractional prices', () => {
-        expect(calculatePriceAfterTax(99.99)).toBeCloseTo(95.9904, 4);
+        expect(calculatePriceAfterTax(99.99)).toBe(95);
+    });
+});
+
+describe('calculateValueAfterTax', () => {
+    test('takes the tax off an average, an expected value or a total without flooring', () => {
+        expect(calculateValueAfterTax(6)).toBeCloseTo(5.76, 10);
+        expect(calculateValueAfterTax(99.99)).toBeCloseTo(95.9904, 4);
+        expect(calculateValueAfterTax(0)).toBe(0);
+        expect(calculateValueAfterTax(200, 0.18)).toBeCloseTo(164, 10);
     });
 });
 

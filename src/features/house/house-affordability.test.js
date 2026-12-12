@@ -41,6 +41,7 @@ vi.mock('../../core/data-manager.js', () => ({
 // Cumulative cost to reach a level: 100 per level for the dojo, 1000 for the gym
 vi.mock('../../utils/house-cost-calculator.js', () => ({
     calculateHouseBuildCost: (hrid, level) => (hrid === '/house_rooms/dojo' ? 100 : 1000) * level,
+    materialUnitPrice: () => 1,
 }));
 vi.mock('../../utils/overlay-rows.js', () => ({
     registerRow: (definition) => {

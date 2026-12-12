@@ -427,6 +427,19 @@ describe('keyShortfallCost', () => {
         });
     });
 
+    test('a craft cost built on estimated materials is flagged, whichever route wins', () => {
+        const guessed = { estimatedMaterials: ['/items/mooswamp_essence'] };
+        expect(keyShortfallCost({ shortfall: 10, cost: cost(guessed) }).craftEstimated).toBe(true);
+        expect(keyShortfallCost({ shortfall: 4, cost: cost({ craftCost: 1500, ...guessed }) })).toMatchObject({
+            cheaper: 'buy',
+            craftEstimated: true,
+        });
+        expect(keyShortfallCost({ shortfall: 10, cost: cost() }).craftEstimated).toBe(false);
+        expect(keyShortfallCost({ shortfall: 10, cost: cost({ craftCost: null, ...guessed }) }).craftEstimated).toBe(
+            false
+        );
+    });
+
     test('buying wins when the recipe costs more', () => {
         const plan = keyShortfallCost({ shortfall: 4, cost: cost({ craftCost: 1500 }) });
         expect(plan).toMatchObject({ cheaper: 'buy', total: 4000, saves: 2000 });

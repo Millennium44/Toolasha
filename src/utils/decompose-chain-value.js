@@ -36,7 +36,7 @@ import dataManager from '../core/data-manager.js';
 import { alchemyProfitCalculator, expectedValueCalculator } from './bundle-bridge.js';
 import { getItemPriceInfo, getModeBookSellPrice, getPricingMode, isPriceEstimated } from './market-data.js';
 import { isPatientTickOn } from './patient-tick.js';
-import { calculatePriceAfterTax } from './profit-helpers.js';
+import { calculatePriceAfterTax, calculateValueAfterTax } from './profit-helpers.js';
 import { getCustomPriceVersion } from '../features/settings/custom-price-overrides.js';
 import {
     DUNGEON_TOKEN_HRIDS,
@@ -279,13 +279,13 @@ export function decomposeChain(itemHrid) {
                 if (DUNGEON_TOKEN_HRIDS.has(hrid)) {
                     // Its worth is the shop reward sold on that side, so the sale pays market tax
                     const tokenValue = calculateDungeonTokenValue(hrid, PRICING_MODE_SETTING, MODE_BOOK_SELL);
-                    return tokenValue === null ? null : calculatePriceAfterTax(tokenValue);
+                    return tokenValue === null ? null : calculateValueAfterTax(tokenValue);
                 }
                 if (hrid === LABYRINTH_TOKEN_HRID) {
                     // Its worth is the best shop reward sold on the mode's sell side; a custom or estimated
                     // reward price is no order, so the token is then unpriced
                     const value = calculateLabyrinthTokenValueDetail(PRICING_MODE_SETTING, MODE_BOOK_SELL)?.value;
-                    return value > 0 ? calculatePriceAfterTax(value) : null;
+                    return value > 0 ? calculateValueAfterTax(value) : null;
                 }
                 const resolved = expectedValueCalculator()?.resolveSellSideValue?.(hrid);
                 if (hrid === COWBELL_HRID) {

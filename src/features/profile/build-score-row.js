@@ -404,7 +404,8 @@ registerRow({
         label.textContent = 'Build score';
 
         const value = document.createElement('span');
-        value.textContent = score.total.toFixed(1);
+        // At least: something worn, learned or bought has no price, so the total is a floor
+        value.textContent = `${score.incomplete ? '≥ ' : ''}${score.total.toFixed(1)}`;
         value.style.color = '#4ade80';
         value.style.whiteSpace = 'nowrap';
 
@@ -421,6 +422,7 @@ registerRow({
             `House ${score.house.toFixed(1)} · Shrines ${(score.guildShrineCombat || 0).toFixed(1)}\n` +
             `Skiller ${score.skillerTotal.toFixed(1)}\n` +
             shrineLine +
+            (score.incomplete ? 'At least this much: something in the build has no price.\n' : '') +
             'The same score as your profile card: the build’s cost in millions of coins.\n' +
             'Double-click for what the score is made of.';
     },

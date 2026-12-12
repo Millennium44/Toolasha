@@ -40,6 +40,7 @@ vi.mock('../../utils/market-data.js', () => ({
 // a suite about arithmetic. The formula is one line and is what is under test.
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => price * (1 - 0.05),
+    calculateValueAfterTax: (price) => price * (1 - 0.05),
 }));
 vi.mock('./alchemy-session-store.js', () => ({
     createAlchemySessionStore: () => ({

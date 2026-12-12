@@ -20,7 +20,9 @@ vi.mock('../../core/config.js', () => ({
         getSettingValue: () => null,
     },
 }));
-vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => null } }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: { getInitClientData: () => null, getItemDetails: () => null },
+}));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('./networth-history-chart.js', () => ({
@@ -31,10 +33,21 @@ vi.mock('./gold-sources-panel.js', () => ({
     default: { toggleModal: () => {}, closeModal: () => {} },
     BUTTON_ID: 'mwi-gold-sources-btn',
 }));
+/** One chest's expected value, its real-priced part and its key cost; a null `ev` means not computed yet */
+const chests = vi.hoisted(() => ({ ev: null, firm: null, key: 0 }));
 vi.mock('../market/expected-value-calculator.js', () => ({
-    default: { isInitialized: false, calculateExpectedValue: () => null },
+    default: {
+        get isInitialized() {
+            return chests.ev !== null;
+        },
+        calculateExpectedValue: () => chests.ev,
+        calculateFirmContainerValue: () => chests.firm,
+    },
 }));
-vi.mock('../../utils/dungeon-keys.js', () => ({ DUNGEON_CHEST_CHEST_KEYS: {} }));
+vi.mock('../../utils/dungeon-keys.js', () => ({
+    DUNGEON_CHEST_CHEST_KEYS: { '/items/pirate_chest': '/items/pirate_chest_key' },
+}));
+vi.mock('../../utils/key-cost.js', () => ({ getKeyCostInfo: () => ({ unitCost: chests.key, estimated: false }) }));
 vi.mock('./networth-exclusion-popup.js', () => ({ default: { open: () => {} } }));
 vi.mock('./networth-exclusions.js', () => ({ removeExclusion: async () => {} }));
 
@@ -512,5 +525,52 @@ describe('token row hover', () => {
         const [title] = titles([row({ kind: 'dungeon', bestItemName: 'Chest' })]);
         expect(title).toContain('into Chest and sold at the best rate');
         expect(title).toContain('gold/token');
+    });
+});
+
+describe('an expanded chest row explains the value its row counts', () => {
+    const text = (ev, firm, key) => {
+        Object.assign(chests, { ev, firm, key });
+        const host = document.createElement('div');
+        host.innerHTML = networthInventoryDisplay.renderOpenableItemRow({
+            itemHrid: '/items/pirate_chest',
+            name: 'Pirate Chest',
+            count: 3,
+            value: 0,
+        });
+        Object.assign(chests, { ev: null, firm: null, key: 0 });
+        return host.textContent.replace(/\s+/g, ' ');
+    };
+    const drop = (itemName, expectedValue, extra = {}) => ({
+        itemName,
+        dropRate: 1,
+        expectedValue,
+        hasPriceData: true,
+        ...extra,
+    });
+
+    test('estimated drops are left out, marked, and the key stops at zero', () => {
+        const ev = {
+            expectedValue: 1000,
+            estimatedCount: 1,
+            isPartial: false,
+            drops: [drop('Gem', 100), drop('Essence', 900, { estimated: true })],
+        };
+        const out = text(ev, 100, 200);
+
+        expect(out).toContain('EV: \u2265 100/chest (drops marked ~ not counted)');
+        expect(out).toContain('Net: \u2265 0/chest');
+        expect(out).toContain('Gem (100.0%): 100');
+        expect(out).toContain('Essence (100.0%): ~900');
+    });
+
+    test('a chest with an unpriced drop reads as a minimum, and a whole one is unmarked', () => {
+        const ev = { expectedValue: 1000, estimatedCount: 0, isPartial: true, drops: [drop('Gem', 1000)] };
+        expect(text(ev, null, 200)).toContain('Net: \u2265 800/chest');
+
+        const whole = text({ ...ev, isPartial: false }, null, 200);
+        expect(whole).toContain('EV: 1.00K/chest');
+        expect(whole).toContain('Net: 800/chest');
+        expect(whole).not.toContain('\u2265');
     });
 });

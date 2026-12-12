@@ -299,7 +299,9 @@ const UNIT_OF = { profit: 'gold/hr', xp: '%', dps: '%', eph: '%', balanced: 'poi
  *   `unit`. `stopped` means Stop cut the run short and rows carry only the seeds that finished (a row with
  *   fewer than two is `not-confirmed`). `refused` is `seeds`, `rows`, `metric` or `context` when nothing ran.
  *   A row whose baseline or candidate valuation counted an unpriced item at zero carries `profitLeftOut: true`
- *   and `unpriced`: on profit it is `not-confirmed` with no figure, on balanced it was judged without profit
+ *   and `unpriced`: on profit it is `not-confirmed` with no figure, on balanced it was judged without profit.
+ *   A row whose profit counted a consumable or key priced only from the game's value map carries `estimated`
+ *   (its hrids): the figure is a guess, not a quote
  */
 export async function verifyCombatCandidates({
     context,
@@ -405,6 +407,7 @@ export async function verifyCombatCandidates({
     const baseMetrics = baselineOutcome.map((o) => o.value);
     // Items the baseline's profit counted at zero: with any, no row's profit gain is a figure
     const baselineUnpriced = new Set(baseMetrics.flatMap((m) => m?.unpriced || []));
+    const baselineEstimated = new Set(baseMetrics.flatMap((m) => m?.estimatedCost || []));
 
     const results = rows.map(async (row, i) => {
         const key = rowKey(row, i);
@@ -485,7 +488,14 @@ export async function verifyCombatCandidates({
             };
         }
         const out = { ...rowFromDiffs(key, finished, true, seeds), description };
-        if (!profitLeftOut) return out;
+        if (!profitLeftOut) {
+            // Counted in full, but a consumable or key priced only from the game's value map makes the profit gain a
+            // guess: the row says which, so the figure is marked
+            const estimated = new Set(baselineEstimated);
+            for (const m of measured) for (const item of m?.cand?.estimatedCost || []) estimated.add(item);
+            if (estimated.size > 0) out.estimated = [...estimated].sort();
+            return out;
+        }
         out.profitLeftOut = true;
         out.unpriced = [...unpriced].sort();
         // A profit gain on a floor proves nothing either way; balanced already judged without its profit term
@@ -927,6 +937,7 @@ async function measureCombatTriggers({
     const objective = result.objective ?? 'balanced';
     const withProfit =
         profitValuation([origSamples], scopeHrids).complete && profitValuation([tunedSamples], scopeHrids).complete;
+    const estimatedProfit = withProfit ? profitValuation([origSamples, tunedSamples], scopeHrids).estimated : [];
     const scoreDiffs = tunedMetrics.map(
         (m, i) =>
             objectiveScore(m, baseScope, objective, { withProfit }) -
@@ -937,6 +948,7 @@ async function measureCombatTriggers({
         extra: {
             objective,
             profitLeftOut: !withProfit,
+            ...(withProfit && estimatedProfit.length > 0 ? { estimated: estimatedProfit } : {}),
             deltaXp: plain(mean(tunedMetrics.map((m) => m.xp)) - baseScope.xp),
             deltaProfit: plain(mean(tunedMetrics.map((m) => m.profit)) - baseScope.profit),
             deltaDeaths: plain(mean(tunedMetrics.map((m) => m.deaths)) - baseScope.deaths),

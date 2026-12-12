@@ -134,7 +134,7 @@ import {
 import { isClearRun, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
 import { openCombatZoneAtTier } from '../../utils/combat-zone-open.js';
 import { getBestiaryTarget, setBestiaryTarget, requestBestiary } from '../../utils/bestiary-target.js';
-import { getKeyUnitCost } from '../../utils/key-cost.js';
+import { getKeyCostInfo, getKeyUnitCost } from '../../utils/key-cost.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { capProfitRateCached, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
 import { badgeHtml, calibrationBadgeFor } from '../../utils/calibration-badge.js';
@@ -10157,6 +10157,8 @@ class CombatSimUI {
         let consumableGoldTotal = 0;
         // Consumables priced from the game's market value: the cost totals and the net profit rest on them
         const consumableEstimated = [];
+        // Dungeon keys costed from materials priced the same way
+        const keyEstimated = [];
         let keyCostPerHr = 0;
         let keyCostTotal = 0;
         let dungeonKeyCosts = [];
@@ -10254,6 +10256,7 @@ class CombatSimUI {
                 for (const key of dungeonKeyCosts) {
                     keyCostPerHr += (key.count / hours) * key.unitCost;
                     keyCostTotal += key.totalCost;
+                    if (key.unitCost > 0 && getKeyCostInfo(key.itemHrid).estimated) keyEstimated.push(key.itemHrid);
                 }
             }
         }
@@ -10371,12 +10374,13 @@ class CombatSimUI {
                 const costDayStr = key.unitCost > 0 ? formatKMB(Math.round(costPerHr * 24)) : '—';
                 const costTotalStr = key.unitCost > 0 ? formatKMB(Math.round(key.totalCost)) : '—';
                 const cColor = key.unitCost > 0 ? costColor : '#444';
+                const keyMark = estimatedFigureMark(keyEstimated.includes(key.itemHrid) ? [key.itemHrid] : []);
 
                 html += `<div class="mwi-csim-loot-row" style="${costRowStyle}">`;
                 html += `<span style="${labelStyle} flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(key.itemHrid, key.name)}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${perHr >= 1 ? exactTitleAttr(perHr) : ''}>${perHrStr}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${exactTitleAttr(perHr * 24)}>${perDayStr}</span>`;
-                html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${key.unitCost > 0 ? exactTitleAttr(costPerHr) : ''}>${costHrStr}</span>`;
+                html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${key.unitCost > 0 ? exactTitleAttr(costPerHr) : ''}>${keyMark}${costHrStr}</span>`;
                 html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${key.unitCost > 0 ? exactTitleAttr(costPerHr * 24) : ''}>${costDayStr}</span>`;
                 html += `<span style="${valueStyle} ${colNum}"${key.count >= 1 ? exactTitleAttr(key.count) : ''}>${totalStr}</span>`;
                 html += `<span style="color:${cColor}; font-weight:600; ${colGold}"${key.unitCost > 0 ? exactTitleAttr(key.totalCost) : ''}>${costTotalStr}</span>`;
@@ -10388,7 +10392,7 @@ class CombatSimUI {
             html += `<span style="color:#aaa; font-weight:700; flex:1;">Total Key Costs</span>`;
             html += `<span style="${colNum}"></span>`;
             html += `<span style="${colNum}"></span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr)}>${formatKMB(Math.round(keyCostPerHr))}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr)}>${estimatedFigureMark(keyEstimated)}${formatKMB(Math.round(keyCostPerHr))}</span>`;
             html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr * 24)}>${formatKMB(Math.round(keyCostPerHr * 24))}</span>`;
             html += `<span style="${colNum}"></span>`;
             html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostTotal)}>${formatKMB(Math.round(keyCostTotal))}</span>`;
@@ -10417,7 +10421,8 @@ class CombatSimUI {
         const netProfitPerDay = netProfitPerHr * 24;
         const profitDaySign = netProfitPerDay >= 0 ? '' : '-';
         // An unpriced drop (a floor, "≥") outranks an estimated running cost ("~"): one mark, never both
-        const profitFloor = unpricedFloorMark(dropUnpriced) || estimatedFigureMark(consumableEstimated);
+        const costEstimated = [...consumableEstimated, ...keyEstimated];
+        const profitFloor = unpricedFloorMark(dropUnpriced) || estimatedFigureMark(costEstimated);
 
         html += `<div style="${sectionStyle}">`;
         html += collapseHeaderHtml({ key: 'results-profit', title: 'Net Profit', style: headingStyle });
@@ -10589,7 +10594,7 @@ class CombatSimUI {
             netProfitPerHr,
             prevProfitPerHr: prevProfit,
             profitMark: profitFloor,
-            costMark: estimatedFigureMark(consumableEstimated),
+            costMark: estimatedFigureMark(costEstimated),
             numberOfPlayers,
         });
         // Function replacement: a literal one would read `$&` and friends in the
@@ -11633,6 +11638,10 @@ class CombatSimUI {
             const keyCosts = calculateDungeonKeyCosts(dropMap, getKeyPriceForKey);
             for (const key of keyCosts) {
                 keyCostPerHrMetric += (key.count / hours) * key.unitCost;
+                // A key costed from value-map materials is an estimated running cost, like an estimated drink
+                if (key.count > 0 && key.unitCost > 0 && getKeyCostInfo(key.itemHrid).estimated) {
+                    estimatedConsumables.push(key.itemHrid);
+                }
             }
         }
 
@@ -20931,6 +20940,7 @@ class CombatSimUI {
                 error: row.error ?? null,
                 profitLeftOut: Boolean(row.profitLeftOut),
                 unpriced: row.unpriced ?? [],
+                ...(row.estimated?.length ? { estimated: row.estimated } : {}),
                 ...(row.tooFew ? { tooFew: true } : {}),
                 ...(row.deaths ? { deaths: row.deaths } : {}),
             };

@@ -148,6 +148,7 @@ vi.mock('./labyrinth-level-finder.js', () => ({
 vi.mock('../../utils/profit-helpers.js', () => ({
     // The 4% market sell tax a resale pays; `saleTax.ironCow` is the character the market never taxes
     calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - (saleTax.ironCow ? 0 : rate)),
+    calculateValueAfterTax: (price, rate = 0.04) => price * (1 - (saleTax.ironCow ? 0 : rate)),
     outputTaxRate: (rate = 0.04) => (saleTax.ironCow ? 0 : rate),
     resolveItemPrice: vi.fn(),
 }));

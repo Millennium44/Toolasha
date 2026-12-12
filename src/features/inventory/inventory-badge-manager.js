@@ -22,7 +22,8 @@ import { getItemPrice } from '../../utils/market-data.js';
 import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { parseItemCount } from '../../utils/number-parser.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
+import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -771,8 +772,8 @@ class InventoryBadgeManager {
         // is enabled — disabling that feature skips the per-item enhancement
         // simulation that can take 100+ ms for each +20 piece and freeze the
         // tab during init when the inventory has many high-enhancement items.
-        const useHighEnhancementCost =
-            config.getSetting('networth_highEnhancementUseCost') && config.isFeatureEnabled('networth');
+        const networthEnabled = config.isFeatureEnabled('networth');
+        const useHighEnhancementCost = config.getSetting('networth_highEnhancementUseCost') && networthEnabled;
         const minLevel = config.getSetting('networth_highEnhancementMinLevel') || 13;
 
         // Currency items to skip (actual currencies, not category). The dungeon tokens are
@@ -820,6 +821,8 @@ class InventoryBadgeManager {
             current = itemElem;
             expectDecided = false;
             expectPrice = null;
+            // A tile repriced from scratch loses a partial mark the last pass gave it
+            if (itemElem.dataset.partialValue !== undefined) delete itemElem.dataset.partialValue;
             // Cooperative time-slicing: hand the thread back once a slice runs
             // long so the expensive enhancement-cost path below cannot freeze the
             // page in one contiguous macrotask (see RENDER_TIME_BUDGET_MS). Every
@@ -971,10 +974,16 @@ class InventoryBadgeManager {
                 const marketBid = book.bid > 0 ? book.bid : 0;
 
                 let evNet = 0;
+                let evPartial = false;
                 if (marketAsk === 0 || marketBid === 0) {
-                    const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
-                    if (evData && evData.expectedValue > 0) {
-                        evNet = evData.expectedValue;
+                    // The figure net worth shows: real-priced contents only when one is an estimate, and a partial
+                    // flag on the tile so the totals read "at least"
+                    const chest = describeChestValue(expectedValueCalculator.calculateExpectedValue(itemHrid), () =>
+                        expectedValueCalculator.calculateFirmContainerValue(itemHrid)
+                    );
+                    if (chest && chest.value > 0) {
+                        evNet = chest.value;
+                        evPartial = chest.minimum;
                         const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
                         if (chestKeyHrid) evNet -= getKeyUnitCost(chestKeyHrid) ?? 0;
                     }
@@ -985,14 +994,20 @@ class InventoryBadgeManager {
                     // Tax applies to a market price only (net worth never taxes an EV, and an
                     // Iron Cow character has no market to pay it on)
                     const taxRate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-                    const taxKeep = netOfTax ? 1 - taxRate : 1;
-                    const ask = marketAsk > 0 ? marketAsk * taxKeep : evNet;
-                    const bid = marketBid > 0 ? marketBid * taxKeep : evNet;
+                    const afterTax = (price) => (netOfTax ? floorPriceAfterTax(price, taxRate) : price);
+                    const ask = marketAsk > 0 ? afterTax(marketAsk) : evNet;
+                    const bid = marketBid > 0 ? afterTax(marketBid) : evNet;
 
                     setTileData(itemElem, 'askPrice', ask);
                     setTileData(itemElem, 'bidPrice', bid);
                     setTileData(itemElem, 'askValue', ask * itemCount);
                     setTileData(itemElem, 'bidValue', bid * itemCount);
+                    // Only a side the chest's own contents priced is partial; a market price is whole
+                    if (evPartial && (marketAsk === 0 || marketBid === 0)) {
+                        itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                    } else if (itemElem.dataset.partialValue) {
+                        delete itemElem.dataset.partialValue;
+                    }
                     continue;
                 }
             }
@@ -1044,16 +1059,13 @@ class InventoryBadgeManager {
                     bidPrice = marketPrice.bid > 0 ? marketPrice.bid : 0;
                 }
 
-                // For enhanced equipment, fill in missing prices with enhancement cost.
-                // Same gate as the primary high-enhancement branch above: this fallback
-                // runs calculateEnhancementPath per item, which is the actual freeze
-                // source for +20 inventories. Skip it when Net Worth is disabled.
-                if (
-                    useHighEnhancementCost &&
-                    isEquipment &&
-                    enhancementLevel > 0 &&
-                    (askPrice === 0 || bidPrice === 0)
-                ) {
+                // For enhanced equipment, fill in missing prices with enhancement cost, as net worth
+                // does for a +N piece nothing lists (whatever the +N cost-rule setting says), so a
+                // badge and the category totals agree with net worth. The gate is the Net Worth feature
+                // itself: this fallback runs calculateEnhancementPath per item, which is the actual
+                // freeze source for +20 inventories, so it stays off when Net Worth is disabled. The
+                // cost is memoized per pass and shared with net worth's cache, not rebuilt per redraw.
+                if (networthEnabled && isEquipment && enhancementLevel > 0 && (askPrice === 0 || bidPrice === 0)) {
                     const enhancementCost = this.enhancementCostFor(itemHrid, enhancementLevel, pricing);
 
                     // Fill in missing prices

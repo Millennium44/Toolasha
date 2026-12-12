@@ -598,6 +598,8 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 // tick tests below can flip `mocks.patientTick` to prove they honour it.
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    // The key-cost resolver reads the global buy side when the key setting follows it
+    getPricingMode: () => 'ask',
     getItemPrices: () => ({}),
     // An item in `mocks.estimated` is priced from the game's market value (an empty book)
     getItemPriceInfo: (hrid) =>

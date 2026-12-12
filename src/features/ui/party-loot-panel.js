@@ -149,6 +149,16 @@ export function configuredLootList(stats) {
 }
 
 /**
+ * The "~" in front of a net that rests on a dungeon key costed from crafting materials priced from the game's value
+ * map (an empty order book), not from listings.
+ * @param {Object} stats - From `calculatePlayerStats`
+ * @returns {string} '~', or '' when the keys are priced from quotes
+ */
+function guessMark(stats) {
+    return stats?.keyCosts?.estimated ? '~' : '';
+}
+
+/**
  * The view on screen right now, as plain text for pasting into chat.
  *
  * The same figures the cards show — banked and daily rate per player, then
@@ -170,7 +180,7 @@ export function buildSummaryText(party, label) {
         const banked = stats.income.value - (stats.consumableCosts?.value || 0) - (stats.keyCosts?.value || 0);
         lines.push(
             '',
-            `${stats.name || '?'}: ${formatWithSeparator(Math.round(banked))} coins ` +
+            `${stats.name || '?'}: ${guessMark(stats)}${formatWithSeparator(Math.round(banked))} coins ` +
                 `(${formatWithSeparator(Math.round(stats.dailyProfit.value))}/day)`
         );
 
@@ -561,8 +571,18 @@ function playerBreakdown(stats, banked) {
     wrap.appendChild(
         breakdownRow('− Consumables', '', '', formatKMB(stats.consumableCosts?.value || 0), ROW_COLORS.bad)
     );
-    wrap.appendChild(breakdownRow('− Keys', '', '', formatKMB(stats.keyCosts?.value || 0), ROW_COLORS.bad));
-    wrap.appendChild(breakdownRow('= Net', '', '', formatKMB(banked), banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad));
+    wrap.appendChild(
+        breakdownRow('− Keys', '', '', `${guessMark(stats)}${formatKMB(stats.keyCosts?.value || 0)}`, ROW_COLORS.bad)
+    );
+    wrap.appendChild(
+        breakdownRow(
+            '= Net',
+            '',
+            '',
+            `${guessMark(stats)}${formatKMB(banked)}`,
+            banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad
+        )
+    );
 
     const rateLine = document.createElement('div');
     Object.assign(rateLine.style, { fontSize: '11px', color: ROW_COLORS.dim, marginTop: '2px' });
@@ -645,7 +665,7 @@ function drawPlayer(body, stats) {
     });
 
     const coin = document.createElement('span');
-    coin.textContent = `${GLYPHS.coin} ${formatKMB(banked)}`;
+    coin.textContent = `${GLYPHS.coin} ${guessMark(stats)}${formatKMB(banked)}`;
     coin.style.color = banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad;
 
     const rate = document.createElement('span');
@@ -908,7 +928,7 @@ export const partyLootPanel = createPanel({
             Object.assign(line.style, { display: 'flex', justifyContent: 'space-between', gap: '8px' });
 
             const banked = document.createElement('span');
-            banked.textContent = `${GLYPHS.coin} ${formatKMB(total)}`;
+            banked.textContent = `${GLYPHS.coin} ${party.some((stats) => stats.keyCosts?.estimated) ? '~' : ''}${formatKMB(total)}`;
             banked.style.color = total >= 0 ? ROW_COLORS.good : ROW_COLORS.bad;
             banked.style.fontWeight = 'bold';
 

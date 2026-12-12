@@ -34,6 +34,11 @@ function listing(overrides = {}) {
 }
 
 describe('fillCoins', () => {
+    test('a sale pays qty * floor(price * keep): 50 wheat at 6 pays 250, not 288', () => {
+        expect(fillCoins(true, 50, 6)).toBe(250);
+        expect(fillCoins(true, 50, 2)).toBe(50);
+    });
+
     test('buys spend the full gross', () => {
         expect(fillCoins(false, 40, 100)).toBe(4000);
     });

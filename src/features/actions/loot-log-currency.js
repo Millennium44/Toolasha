@@ -26,8 +26,8 @@ import {
     DUNGEON_TOKEN_HRIDS,
 } from '../../utils/token-valuation.js';
 import { explainGuildTokenValue, isGuildTokenHrid } from '../guild/guild-token-value.js';
-import { getItemPrice } from '../../utils/market-data.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
+import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 
 const LABYRINTH_TOKEN_HRID = '/items/labyrinth_token';
@@ -98,27 +98,29 @@ export function resolveCurrencyValue(baseHrid, side = 'ask') {
     } else if (baseHrid === LABYRINTH_TOKEN_HRID) {
         // The best shop reward's market quote: a sale of it pays the market tax
         const quote = calculateLabyrinthTokenValueDetail(undefined, undefined, bookSide)?.value;
-        value = quote > 0 ? calculatePriceAfterTax(quote) : null;
+        value = quote > 0 ? calculateValueAfterTax(quote) : null;
     } else {
         // The token is worth its best shop item, and turning that into coins is a market sale that
         // pays the tax (the expected-value chain leaves it untaxed for its own purposes). Iron Cow
-        // characters sell nothing on the market; calculatePriceAfterTax already waives it for them
+        // characters sell nothing on the market; calculateValueAfterTax already waives it for them. A per-token
+        // share of a listing is a fraction, so it is not floored like one
         const quote = calculateDungeonTokenValue(baseHrid, undefined, undefined, bookSide);
-        value = quote > 0 ? calculatePriceAfterTax(quote) : null;
+        value = quote > 0 ? calculateValueAfterTax(quote) : null;
     }
     return value > 0 ? value : null;
 }
 
 /**
- * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token are a guess: its best shop item has no
- * listing and no custom price, so the game's value map stands in. Only dungeon tokens are checked: a loose
- * cowbell whose bag price is itself a stand-in is not reported here.
+ * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token or a loose cowbell are a guess: the best
+ * shop item (or the bag) has no listing and no custom price, so the game's value map stands in.
  * @param {string} baseHrid - Item HRID without an enhancement suffix
  * @param {'ask'|'bid'} [side] - The book side the loot log column quotes, as for {@link resolveCurrencyValue}
  * @returns {boolean} True when the token's value is a value-map stand-in
  */
 export function isCurrencyValueGuessed(baseHrid, side = 'ask') {
-    if (!DUNGEON_TOKEN_HRIDS.has(baseHrid)) return false;
     const bookSide = side === 'bid' ? 'bid' : 'ask';
+    // A cowbell is a tenth of the bag: the same bag price resolveCurrencyValue reads
+    if (baseHrid === COWBELL_HRID) return Boolean(getItemPriceInfo(COWBELL_BAG_HRID, { mode: bookSide })?.estimated);
+    if (!DUNGEON_TOKEN_HRIDS.has(baseHrid)) return false;
     return Boolean(calculateDungeonTokenValueDetail(baseHrid, undefined, undefined, bookSide)?.estimated);
 }

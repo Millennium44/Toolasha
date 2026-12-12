@@ -144,8 +144,9 @@ export function triggerSaleTaxRates(playerDTOs, selfHrid) {
  *   taxed at when they are not the live character (see {@link triggerSaleTaxRates}); a missing hrid is priced
  *   at the live character's tax
  * @returns {{perPlayer: Object, encounters: number, pools: Object}} perPlayer: hrid →
- *   `{ xp, profit, revenue, cost, unpriced, profitFailed, deaths, dps }`, rates per hour (dps per
- *   second); `unpriced` names the drops, consumables and keys nothing priced, `profitFailed` a
+ *   `{ xp, profit, revenue, cost, unpriced, estimated, profitFailed, deaths, dps }`, rates per hour (dps
+ *   per second); `unpriced` names the drops, consumables and keys nothing priced, `estimated` the
+ *   consumables and keys priced only from the game's value map (counted, but a guess), `profitFailed` a
  *   valuation that threw
  */
 export function sampleFromResult(simResult, gameData, hrids, fallbackHours, { priceCache, saleTaxRates } = {}) {
@@ -158,6 +159,7 @@ export function sampleFromResult(simResult, gameData, hrids, fallbackHours, { pr
         let revenue = 0;
         let cost = 0;
         let unpriced = [];
+        let estimated = [];
         // A valuation that threw is unknown, not zero: the search leaves profit out of any comparison it is in
         let profitFailed = false;
         try {
@@ -176,6 +178,7 @@ export function sampleFromResult(simResult, gameData, hrids, fallbackHours, { pr
                 ...(value?.unpricedConsumables || []),
                 ...(value?.unpricedKeys || []),
             ];
+            estimated = [...(value?.estimatedConsumables || [])];
         } catch (error) {
             console.error('[TriggerOptimizer] Profit read failed:', error);
             profitFailed = true;
@@ -186,6 +189,7 @@ export function sampleFromResult(simResult, gameData, hrids, fallbackHours, { pr
             revenue,
             cost,
             unpriced,
+            estimated,
             profitFailed,
             deaths: (simResult.deaths?.[hrid] || 0) / simHours,
             dps: (simResult.totalDamageDealt?.[hrid] || 0) / (simHours * 3600),
@@ -657,11 +661,14 @@ export async function runTriggerOptimization(params, onProgress, options = {}) {
             // A comparison scored without profit is remembered, so the results warn that profit was left out
             // Seeded from the baseline: an unpriced item there already keeps profit out of every comparison
             const conditionUnpriced = new Set(baseValuation.unpriced);
+            // What the profit counts that only the value map priced, from every comparison that scored profit
+            const conditionEstimated = new Set(baseComplete ? baseValuation.estimated : []);
             let conditionProfitLeftOut = !baseComplete;
             let conditionValuationFailed = baseValuation.failed;
             const scoreSets = (sets) => {
                 const valuation = profitValuation(sets, scopeHrids);
                 const withProfit = baseComplete && valuation.complete;
+                if (withProfit) for (const item of valuation.estimated) conditionEstimated.add(item);
                 if (!valuation.complete) {
                     conditionProfitLeftOut = true;
                     for (const item of valuation.unpriced) conditionUnpriced.add(item);
@@ -701,6 +708,10 @@ export async function runTriggerOptimization(params, onProgress, options = {}) {
             // The samples are only for scoring; the result keeps the figures
             const { finalSamples: _samples, ...rest } = search;
             conditions = rest;
+            // Profit counted a price only the value map supplied: the delta rows are marked, as the threshold ones
+            if (conditionEstimated.size > 0) {
+                out.estimated = [...new Set([...(out.estimated || []), ...conditionEstimated])].sort();
+            }
             if (conditionProfitLeftOut && objective !== 'profit') {
                 out.profitLeftOut = true;
                 out.unpriced = [...new Set([...(out.unpriced || []), ...conditionUnpriced])].sort();

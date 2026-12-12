@@ -300,6 +300,7 @@ export function labSampleFromResults(simResults, hrid, trials) {
                 revenue: 0,
                 cost: 0,
                 unpriced: [],
+                estimated: [],
                 profitFailed: false,
                 deaths: deaths / hours,
                 dps: damage / (hours * 3600),

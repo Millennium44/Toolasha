@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     labyrinth: vi.fn(),
     task: vi.fn(),
     getItemPrice: vi.fn(),
+    getItemPriceInfo: vi.fn(),
     guild: vi.fn(),
     ev: { isInitialized: true, initialize: vi.fn() },
 }));
@@ -39,9 +40,12 @@ vi.mock('../guild/guild-token-value.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: mocks.getItemPrice,
+    getItemPriceInfo: mocks.getItemPriceInfo,
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
-    calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
+    // Floored per listed unit, as the real one is; a token's share of a listing is not
+    calculatePriceAfterTax: (price, rate = 0.04) => Math.floor(price * (1 - rate) + 1e-9),
+    calculateValueAfterTax: (value, rate = 0.04) => value * (1 - rate),
 }));
 
 import { resolveCurrencyValue, isNonMarketCurrency, isCurrencyValueGuessed } from './loot-log-currency.js';
@@ -88,6 +92,13 @@ describe('resolveCurrencyValue', () => {
     test('a labyrinth token is its best shop reward after market tax', () => {
         mocks.labyrinth.mockReturnValue({ value: 2_000, itemHrid: '/items/x' });
         expect(resolveCurrencyValue('/items/labyrinth_token')).toBeCloseTo(1_920, 6);
+    });
+
+    test('a token worth a fraction of a listing keeps its fraction: only a listed unit is floored', () => {
+        mocks.dungeon.mockReturnValue(1_500.75);
+        expect(resolveCurrencyValue('/items/pirate_token')).toBeCloseTo(1_440.72, 6);
+        mocks.labyrinth.mockReturnValue({ value: 2_000.5, itemHrid: '/items/x' });
+        expect(resolveCurrencyValue('/items/labyrinth_token')).toBeCloseTo(1_920.48, 6);
     });
 
     test('task tokens use the task shop valuation, starting the EV calculator if nothing else did', () => {
@@ -148,8 +159,20 @@ describe('isCurrencyValueGuessed', () => {
     test('a token with no valuation, and every other currency, is never a guess', () => {
         mocks.dungeonDetail.mockReturnValue(null);
         expect(isCurrencyValueGuessed('/items/chimerical_token')).toBe(false);
+        mocks.getItemPriceInfo.mockReturnValue({ price: 1_000_000, source: 'book', estimated: false });
         expect(isCurrencyValueGuessed('/items/cowbell')).toBe(false);
         expect(isCurrencyValueGuessed('/items/task_token')).toBe(false);
         expect(mocks.dungeonDetail).toHaveBeenCalledTimes(1);
+    });
+
+    test('a loose cowbell is a guess when the bag it is a tenth of is priced from the value map', () => {
+        mocks.getItemPriceInfo.mockImplementation((hrid, { mode }) => ({
+            price: 1_000_000,
+            source: mode === 'bid' ? 'value' : 'book',
+            estimated: mode === 'bid',
+        }));
+        expect(isCurrencyValueGuessed('/items/cowbell', 'bid')).toBe(true);
+        expect(isCurrencyValueGuessed('/items/cowbell', 'ask')).toBe(false);
+        expect(mocks.getItemPriceInfo).toHaveBeenCalledWith('/items/bag_of_10_cowbells', { mode: 'bid' });
     });
 });

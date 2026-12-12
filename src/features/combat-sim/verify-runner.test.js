@@ -15,6 +15,8 @@ const sim = vi.hoisted(() => ({
     seeds: [],
     /** Items nothing priced, by candidate marker (a result carries them the way calculateSimRevenue reports them) */
     unpriced: {},
+    /** Items priced only from the game's value map, by candidate marker (the result's `estimatedCost`) */
+    estimated: {},
     /** The market price the mocked valuation reads; a price cache holds the first value it saw */
     price: 0,
     /** Deaths the player has in a run, by (marker, seed); undefined means none */
@@ -39,6 +41,7 @@ vi.mock('./combat-sim-runner.js', () => ({
             marker,
             hours: params.hours,
             unpriced: sim.unpriced[marker] ?? [],
+            estimated: sim.estimated[marker] ?? [],
             deaths: { p1: count },
         };
     }),
@@ -115,6 +118,7 @@ vi.mock('./upgrade-advisor.js', () => ({
             xpPerHour: 1000 + luck + effect + wobble,
             profitPerHour: result.marker === 'nan' ? NaN : 5000 + luck * 5 + effect * 5 + wobble + price,
             unpriced: result.unpriced ?? [],
+            estimatedCost: result.estimated ?? [],
             revenuePerHour: sim.gross,
             costPerHour: sim.gross,
             dps: 100 + luck / 10 + effect / 10,
@@ -217,6 +221,7 @@ beforeEach(() => {
     sim.onLabRun = null;
     sim.seeds = [];
     sim.unpriced = {};
+    sim.estimated = {};
     sim.price = 0;
     sim.deaths = null;
     vi.clearAllMocks();
@@ -574,6 +579,33 @@ describe('verifyCombatCandidates profit completeness and held prices', () => {
         expect(good.profitLeftOut).toBe(true);
         expect(good.unpriced).toEqual(['Rare Drop']);
         expect(good.mean).toBeNull();
+    });
+
+    test('a profit gain that counted an estimated price is kept and flagged with the items', async () => {
+        sim.estimated = { good: ['/items/donut'], base: ['/items/coffee'] };
+        const out = await verifyCombatCandidates({
+            context: makeContext(),
+            rows: [row('good', 'good'), row('bad', 'bad')],
+            seeds: 4,
+            metric: 'profit',
+        });
+        const [good, bad] = out.rows;
+        expect(good.verdict).toBe('confirmed');
+        expect(Number.isFinite(good.mean)).toBe(true);
+        expect(good.profitLeftOut).toBeUndefined();
+        // The baseline's estimate rests under every row; the candidate's own is added
+        expect(good.estimated).toEqual(['/items/coffee', '/items/donut']);
+        expect(bad.estimated).toEqual(['/items/coffee']);
+    });
+
+    test('a verify with only quoted prices carries no estimate', async () => {
+        const out = await verifyCombatCandidates({
+            context: makeContext(),
+            rows: [row('good', 'good')],
+            seeds: 4,
+            metric: 'profit',
+        });
+        expect(out.rows[0].estimated).toBeUndefined();
     });
 
     test('an unpriced item on the baseline side leaves every row not-confirmed on profit, never worse', async () => {

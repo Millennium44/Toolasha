@@ -4,6 +4,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const game = vi.hoisted(() => ({
     combined: {},
     prices: {},
+    items: {},
     details: {
         '/house_rooms/dojo': {
             name: 'Dojo',
@@ -23,7 +24,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => ({ houseRoomDetailMap: game.details }),
+        getInitClientData: () => ({ houseRoomDetailMap: game.details, itemDetailMap: game.items }),
         getCombinedData: () => game.combined,
         getCurrentCharacterId: () => 'char1',
         getCurrentCharacterGameMode: () => 'standard',
@@ -32,14 +33,21 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
-vi.mock('../../utils/house-cost-calculator.js', () => ({
+// The real price chain the headline cost uses; only the cumulative build cost is stubbed
+vi.mock('../../utils/house-cost-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     calculateHouseBuildCost: (_hrid, level) => 1000 * level,
 }));
 vi.mock('../../utils/overlay-rows.js', () => ({ registerRow: () => {} }));
 vi.mock('../../utils/formatters.js', () => ({ formatLargeNumber: (n) => String(n) }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid) => game.prices[hrid] ?? 0,
+    // A number is the quote on every side; an object quotes only the modes it names
+    getItemPrice: (hrid, options = {}) => {
+        const quote = game.prices[hrid];
+        if (quote && typeof quote === 'object') return quote[options.mode ?? 'buy'] ?? null;
+        return quote ?? 0;
+    },
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
 vi.mock('../../core/storage.js', () => ({
@@ -69,6 +77,7 @@ function detailText(items) {
 
 beforeEach(() => {
     game.prices = { '/items/birch_lumber': 2 };
+    game.items = {};
 });
 afterEach(() => {
     housesPanel.gridEl = housesPanel.detailEl = housesPanel.titleEl = null;
@@ -101,6 +110,16 @@ describe('the Houses panel says what is still missing', () => {
             { itemHrid: '/items/birch_lumber', count: 100 },
         ]);
         expect(text).toContain('Missing materials cost about 400 (+1 unpriced)');
+    });
+
+    test('a missing material priced only on the bid, or only by the vendor, is costed like the headline', () => {
+        // The headline upgrade cost falls back buy side -> ask -> bid -> vendor sell price; the shortfall read ask only
+        game.prices = { '/items/birch_lumber': { bid: 3 } };
+        game.items = { '/items/mystery_goo': { sellPrice: 5 } };
+        const text = detailText([{ itemHrid: '/items/coin', count: 9000 }]);
+        // 300 lumber at the bid 3 + 7 goo at the vendor's 5
+        expect(text).toContain('Missing materials cost about 935');
+        expect(text).not.toContain('unpriced');
     });
 
     test('everything held says so', () => {

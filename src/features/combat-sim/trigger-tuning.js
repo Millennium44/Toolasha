@@ -821,11 +821,13 @@ export function objectiveScore(metrics, base, objective = DEFAULT_OBJECTIVE, { w
  * unpriced food makes eating more of it look free.
  * @param {Array<Array<Object>>} sampleSets - Samples, as `measure` returns them
  * @param {Array<string>} hrids - Whose figures count
- * @returns {{complete: boolean, unpriced: Array<string>, failed: boolean}} `unpriced` names the
- *   items nothing priced; `failed` is a valuation that threw
+ * @returns {{complete: boolean, unpriced: Array<string>, estimated: Array<string>, failed: boolean}}
+ *   `unpriced` names the items nothing priced; `estimated` the consumables and keys priced only from the
+ *   game's value map (counted in full, but a guess); `failed` is a valuation that threw
  */
 export function profitValuation(sampleSets, hrids) {
     const unpriced = new Set();
+    const estimated = new Set();
     let failed = false;
     for (const samples of sampleSets) {
         for (const sample of samples || []) {
@@ -834,10 +836,16 @@ export function profitValuation(sampleSets, hrids) {
                 if (!p) continue;
                 if (p.profitFailed) failed = true;
                 for (const item of p.unpriced || []) unpriced.add(item);
+                for (const item of p.estimated || []) estimated.add(item);
             }
         }
     }
-    return { complete: !failed && unpriced.size === 0, unpriced: [...unpriced].sort(), failed };
+    return {
+        complete: !failed && unpriced.size === 0,
+        unpriced: [...unpriced].sort(),
+        estimated: [...estimated].sort(),
+        failed,
+    };
 }
 
 // ─── Statistics ─────────────────────────────────────────────────────────────
@@ -1252,6 +1260,8 @@ export async function runTriggerSearch({
     // Deciding per comparison, not per sample, keeps both sides of a paired difference on one rule.
     const baseValuation = profitValuation([baselineSamples], scopeHrids);
     const unpricedSeen = new Set(baseValuation.unpriced);
+    // What a profit that counted estimated prices rests on (read only where profit was counted at all)
+    const estimatedSeen = new Set(baseValuation.complete ? baseValuation.estimated : []);
     let valuationFailed = baseValuation.failed;
     let profitLeftOut = !baseValuation.complete;
     const scoreSets = (sets) => {
@@ -1260,6 +1270,7 @@ export async function runTriggerSearch({
         valuationFailed = valuationFailed || v.failed;
         const withProfit = baseValuation.complete && v.complete;
         if (!withProfit) profitLeftOut = true;
+        else for (const item of v.estimated) estimatedSeen.add(item);
         return sets.map((set) =>
             set.map((s) => objectiveScore(scopeMetrics(s, scopeHrids), baseScope, objective, { withProfit }))
         );
@@ -1267,6 +1278,7 @@ export async function runTriggerSearch({
     const profitNotes = () => ({
         profitLeftOut,
         unpriced: [...unpricedSeen].sort(),
+        estimated: [...estimatedSeen].sort(),
         valuationFailed,
     });
 

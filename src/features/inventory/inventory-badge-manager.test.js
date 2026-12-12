@@ -80,7 +80,9 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         get isInitialized() {
             return mocks.evReady === true;
         },
-        calculateExpectedValue: (hrid) => (mocks.ev?.[hrid] ? { expectedValue: mocks.ev[hrid] } : null),
+        calculateExpectedValue: (hrid) =>
+            mocks.ev?.[hrid] ? { expectedValue: mocks.ev[hrid], estimatedCount: mocks.evEstimated?.[hrid] ?? 0 } : null,
+        calculateFirmContainerValue: (hrid) => mocks.evFirm?.[hrid] ?? null,
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
@@ -641,6 +643,27 @@ describe('high-enhancement equipment follows the net worth value source', () => 
         }
     });
 
+    test('an unlisted +N piece below the cost-rule level, or with the cost rule off, is priced at its enhancement cost like net worth', async () => {
+        mocks.settings.networth_highEnhancementUseCost = false;
+        mocks.priceBatch = new Map([[`${HRID}:14`, { ask: 0, bid: 0 }]]);
+        const d = await price();
+        expect([d.askPrice, d.bidPrice, d.askValue, d.bidValue]).toEqual(['5000', '5000', '5000', '5000']);
+    });
+
+    test('a listed +N piece keeps its market price when the cost rule is off', async () => {
+        mocks.settings.networth_highEnhancementUseCost = false;
+        const d = await price();
+        expect([d.askPrice, d.bidPrice]).toEqual(['777', '700']);
+    });
+
+    test('with Net Worth switched off an unlisted +N piece is not simulated at all', async () => {
+        mocks.settings.networth_highEnhancementUseCost = false;
+        mocks.networthEnabled = false;
+        mocks.priceBatch = new Map([[`${HRID}:14`, { ask: 0, bid: 0 }]]);
+        const d = await price();
+        expect([d.askPrice, d.bidPrice]).toEqual(['0', '0']);
+    });
+
     test('order-book mode is unchanged: cost rule even when an official value exists', async () => {
         mocks.officialValues[`${HRID}:14`] = 9000;
         const d = await price();
@@ -701,6 +724,27 @@ describe('high-enhancement equipment follows the net worth value source', () => 
             mocks.ev = { [CHEST]: 5000 };
             const d = await priceChest(CHEST);
             expect([d.askPrice, d.bidPrice, d.askValue]).toEqual(['5000', '5000', '10000']);
+        });
+
+        test('a chest with an estimated content shows the real-priced floor and flags the tile partial', async () => {
+            mocks.ev = { [CHEST]: 5000 };
+            mocks.evEstimated = { [CHEST]: 2 };
+            mocks.evFirm = { [CHEST]: 1500 };
+            try {
+                const d = await priceChest(CHEST);
+                expect([d.askPrice, d.bidPrice, d.askValue]).toEqual(['1500', '1500', '3000']);
+                expect(d.partialValue).toBe('Chest');
+            } finally {
+                mocks.evEstimated = null;
+                mocks.evFirm = null;
+            }
+        });
+
+        test('a chest with every content really priced keeps its figure and gets no partial flag', async () => {
+            mocks.ev = { [CHEST]: 5000 };
+            const d = await priceChest(CHEST);
+            expect(d.askPrice).toBe('5000');
+            expect(d.partialValue).toBeUndefined();
         });
 
         test('a dungeon chest with no market price uses its expected value less the key cost', async () => {

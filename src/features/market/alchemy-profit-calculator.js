@@ -46,6 +46,7 @@ import expectedValueCalculator from './expected-value-calculator.js';
 import {
     calculateActionsPerHour,
     calculatePriceAfterTax,
+    calculateValueAfterTax,
     calculateProfitPerDay,
     calculateTeaCostsPerHour,
 } from '../../utils/profit-helpers.js';
@@ -71,10 +72,13 @@ function sellTaxExcluded(options) {
  * What one sold unit realizes: its price after market tax, or the whole price under the personal-use switch.
  * @param {number} price
  * @param {boolean} excludeSellTax - From {@link sellTaxExcluded}
+ * @param {boolean} [listed=true] - False for a synthetic value (a shop conversion) rather than a listing price,
+ *   which is taxed without flooring
  * @returns {number}
  */
-function afterSellTax(price, excludeSellTax) {
-    return excludeSellTax ? price : calculatePriceAfterTax(price);
+function afterSellTax(price, excludeSellTax, listed = true) {
+    if (excludeSellTax) return price;
+    return listed ? calculatePriceAfterTax(price) : calculateValueAfterTax(price);
 }
 
 /**
@@ -1562,7 +1566,7 @@ class AlchemyProfitCalculator {
                     // token into, so turning it into gold is a market sale — matches the history windows.
                     // Under the personal-use switch the shop reward is kept, like every other output
                     const outputCount = output.count * bulkMultiplier;
-                    const afterTax = afterSellTax(shopValue.valuePerUnit, excludeSellTax);
+                    const afterTax = afterSellTax(shopValue.valuePerUnit, excludeSellTax, false);
                     const dropValue = afterTax * outputCount;
                     outputValue += dropValue;
                     shopValuedOutputs.push({ itemHrid: output.itemHrid, ...shopValue });
