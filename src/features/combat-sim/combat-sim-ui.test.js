@@ -7215,6 +7215,15 @@ describe('upgrade row handoff', () => {
         expect(abilityBookCount({ costDetail: { books: { books: 0 } } })).toBe(1);
     });
 
+    test('a row whose books are all in the bag buys none, rather than one', () => {
+        // books 0 with held 12: the cost is 0 and the count beside it must not say 1
+        expect(abilityBookCount({ costDetail: { books: { books: 0, held: 12, total: 0 } } })).toBe(0);
+        // Still one book when nothing was held and the figure is simply missing
+        expect(abilityBookCount({ costDetail: { books: { books: 0, held: 0 } } })).toBe(1);
+        // A partly held row buys what is left
+        expect(abilityBookCount({ costDetail: { books: { books: 3.2, held: 9 } } })).toBe(4);
+    });
+
     test('a row that never priced still counts its books from the character’s own progress', () => {
         mocks.learned = [{ abilityHrid: '/abilities/berserk', level: 65, experience: 65_000 }];
         try {
