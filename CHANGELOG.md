@@ -73,6 +73,22 @@ A task whose monster spawns in two dungeons now counts for every one of them who
 
 A countdown that had already passed could show "23h 59m 59s".
 
+### Task progress follows every action
+
+Toollennium's count of a task's progress only changed on a page load or a task change, so the Go button's merged amount for two tasks on the same action was too high, and a finished task could still count as running.
+
+### An item you used up is gone at once
+
+When an action used the last of an ingredient, the item stayed in Toollennium's copy of your inventory with a count of 0 until the next page load.
+
+### Monster stat check in low labyrinth rooms
+
+Rooms below level 100 were compared with the monster's unscaled stats, so every row read as a mismatch.
+
+### Death recap names the monster that hit you in a party
+
+After an ally's swing, a hit on you could be listed as "Unknown Enemy".
+
 ### My Listings colors and sorting
 
 - Your own better-priced listing of the same item no longer shows as a red undercut. Once you have opened its order book, a listing left outside the tradable range is colored by who is really ahead.
