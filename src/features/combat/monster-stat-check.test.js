@@ -42,6 +42,21 @@ describe('deriveRoomLevel', () => {
         expect(deriveRoomLevel(105, 100)).toBe(0); // within the ~1.0 floor
     });
 
+    test('in the labyrinth, a room below level 100 is a room level, not an unscaled monster', () => {
+        // A floor-1 room is level 28 or 35: gameDefense = base * 35/100
+        expect(deriveRoomLevel(35, 100, { inLabyrinth: true })).toBe(35);
+        expect(deriveRoomLevel(105, 300, { inLabyrinth: true })).toBe(35);
+        expect(deriveRoomLevel(28, 100, { inLabyrinth: true })).toBe(28);
+        // 100 is scale 1.0 either way, and a room just past it is recovered too
+        expect(deriveRoomLevel(100, 100, { inLabyrinth: true })).toBe(0);
+        expect(deriveRoomLevel(105, 100, { inLabyrinth: true })).toBe(105);
+    });
+
+    test('outside the labyrinth, a low reading is still not read as a room level', () => {
+        expect(deriveRoomLevel(35, 100)).toBe(0);
+        expect(deriveRoomLevel(35, 100, { inLabyrinth: false })).toBe(0);
+    });
+
     test('guards against missing or zero inputs', () => {
         expect(deriveRoomLevel(0, 100)).toBe(0);
         expect(deriveRoomLevel(200, 0)).toBe(0);

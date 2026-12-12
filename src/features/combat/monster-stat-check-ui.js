@@ -244,9 +244,10 @@ function relTime(ts) {
  *
  * @param {Object} gameUnit - The `unit` from a `battle_unit_fetched` payload
  * @param {boolean} applyBuffs - Whether to inject the unit's live effects
+ * @param {boolean} [inLabyrinth] - The unit was met in a labyrinth room, where any scale but 1.0 is a room level
  * @returns {{monster: Monster, roomLevel: number, buffApplied: boolean}|null}
  */
-function buildSimMonster(gameUnit, applyBuffs) {
+function buildSimMonster(gameUnit, applyBuffs, inLabyrinth = false) {
     try {
         const hrid = gameUnit?.hrid;
         if (!hrid) return null;
@@ -259,7 +260,7 @@ function buildSimMonster(gameUnit, applyBuffs) {
         const baseDefense = Number(payload.combatMonsterDetailMap?.[hrid]?.combatDetails?.defenseLevel);
         // Only labyrinth (tier 0) scales by room level; a higher-tier monster's
         // defense carries the tier multipliers and must not be read as one.
-        const roomLevel = tier === 0 ? deriveRoomLevel(gameDefense, baseDefense) : 0;
+        const roomLevel = tier === 0 ? deriveRoomLevel(gameDefense, baseDefense, { inLabyrinth }) : 0;
 
         const monster = new Monster(hrid, tier, roomLevel, true);
         const buffMap = gameUnit?.combatBuffMap;
@@ -489,8 +490,9 @@ class MonsterStatCheckPanel {
         // building one would scale by the wrong law and report the difference
         // as a modelling gap.
         const trialSim = trial ? buildTrialSimDetails(gameUnit, trial.tier) : null;
-        const baseBuilt = trial ? null : buildSimMonster(gameUnit, false);
-        const buffedBuilt = trial ? null : buildSimMonster(gameUnit, true);
+        const inLab = !context && labyrinthClearRate.inLabyrinthFight();
+        const baseBuilt = trial ? null : buildSimMonster(gameUnit, false, inLab);
+        const buffedBuilt = trial ? null : buildSimMonster(gameUnit, true, inLab);
         const baseDetails = trial ? trialSim.details : baseBuilt?.monster?.combatDetails || null;
         const buffedDetails = trial ? trialSim.details : buffedBuilt?.monster?.combatDetails || null;
         const baselineCmp = buildComparison(gameUnit, baseDetails, { simBuffed: false });

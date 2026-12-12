@@ -34,6 +34,8 @@ const world = vi.hoisted(() => ({
     trialTier: 0,
     participants: null,
     baseHp: 0,
+    gamePayload: {},
+    built: [],
 }));
 
 // Real subscribe/unsubscribe bookkeeping, unlike a no-op `vi.fn()`, so a test
@@ -115,12 +117,15 @@ vi.mock('../../utils/panel-geometry.js', async (importOriginal) => ({
 vi.mock('../../utils/csv-export.js', () => ({ downloadFile: () => {} }));
 vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
     seedSimPriceCache: (cache) => cache,
-    buildGameDataPayload: () => ({}),
+    buildGameDataPayload: () => world.gamePayload,
 }));
 vi.mock('../combat-sim/engine/game-data.js', () => ({ setGameData: () => {} }));
 vi.mock('../combat-sim/engine/monster.js', () => ({
     default: class {
         combatDetails = {};
+        constructor(hrid, tier, roomLevel) {
+            world.built.push({ hrid, tier, roomLevel });
+        }
         updateCombatDetails() {}
     },
 }));
@@ -212,6 +217,8 @@ beforeEach(() => {
     world.trialTier = 0;
     world.participants = null;
     world.baseHp = 0;
+    world.gamePayload = {};
+    world.built = [];
     panel.playerCheck = null;
     panel.lastPlayerUnit = null;
     panel.foldMode = 'folded';
@@ -585,6 +592,27 @@ describe('where the clicked unit was met', () => {
 
         expect(panel.last.zone).toBeNull();
         expect(panel.last.trial).toBeNull();
+    });
+
+    test('a low labyrinth room is built at its own level, a zone monster at the same reading is not', () => {
+        // Floor-1 rooms are level 28 or 35: the game's defense is the base scaled by 35/100
+        world.gamePayload = {
+            combatMonsterDetailMap: { '/monsters/vampire': { combatDetails: { defenseLevel: 100 } } },
+        };
+        const lowRoom = () => unit({ combatDetails: { defenseLevel: 35, combatStats: {} } });
+        world.header = 'Labyrinth - Room 35';
+        world.actionHrid = '/actions/labyrinth/explore';
+        panel.showFor(lowRoom());
+        expect(panel.last.roomLevel).toBe(35);
+        expect(world.built.every((m) => m.roomLevel === 35)).toBe(true);
+
+        world.built.length = 0;
+        world.header = '';
+        world.actionHrid = '/actions/combat/twilight_zone';
+        panel.showFor(lowRoom());
+        expect(panel.last.zone).not.toBeNull();
+        expect(panel.last.roomLevel).toBe(0);
+        expect(world.built.every((m) => m.roomLevel === 0)).toBe(true);
     });
 
     test('a tiered unit is never a labyrinth monster, even while the header says Labyrinth', () => {

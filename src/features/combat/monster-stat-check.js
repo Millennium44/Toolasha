@@ -113,15 +113,24 @@ const MATCH_TOLERANCE_PCT = 1;
  * higher-tier monster's defense carries the tier multipliers too, and reversing
  * it as if it were a room level is wrong; the caller guards on tier.
  *
+ * A tier-0 zone monster is indistinguishable from a room near level 100, so
+ * without the labyrinth context only a clearly scaled reading (above the
+ * floor) is trusted. In the labyrinth the context is known, and rooms below
+ * level 100 are real (a floor-1 room is level 28 or 35, scale 0.28 or 0.35):
+ * any reading but an exact 100 is a room level there.
+ *
  * @param {number} gameDefenseLevel - The unit's live `combatDetails.defenseLevel`
  * @param {number} baseDefenseLevel - The monster's unscaled base defense level
+ * @param {Object} [options]
+ * @param {boolean} [options.inLabyrinth=false] - The unit was met in a labyrinth room
  * @returns {number} Derived room level, or 0 when there is no meaningful scaling
  */
-export function deriveRoomLevel(gameDefenseLevel, baseDefenseLevel) {
+export function deriveRoomLevel(gameDefenseLevel, baseDefenseLevel, { inLabyrinth = false } = {}) {
     if (!(baseDefenseLevel > 0) || !(gameDefenseLevel > 0)) return 0;
     const derived = Math.round((100 * gameDefenseLevel) / baseDefenseLevel);
-    // At or near 100 the scale is 1.0 — building at roomLevel 0 gives the same
-    // numbers without asserting a labyrinth context that may not be there.
+    // At 100 the scale is 1.0 — building at roomLevel 0 gives the same numbers
+    // without asserting a labyrinth context that may not be there.
+    if (inLabyrinth) return derived > 0 && derived !== 100 ? derived : 0;
     return derived > LABYRINTH_ROOM_FLOOR ? derived : 0;
 }
 
