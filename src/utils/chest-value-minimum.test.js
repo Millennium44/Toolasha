@@ -38,3 +38,16 @@ describe('valueMark', () => {
         expect(valueMark()).toEqual({ prefix: '', title: '' });
     });
 });
+
+describe('valueMark for a profit over an unpriced input', () => {
+    test('is a tilde, never at-least: the profit is overstated, not a floor', () => {
+        const mark = valueMark({ unpricedInput: true });
+        expect(mark.prefix).toBe('~');
+        expect(mark.title).toContain('no price');
+        expect(valueMark({ unpricedInput: true, minimum: true }).prefix).toBe('~');
+    });
+
+    test('a plain figure carries no mark', () => {
+        expect(valueMark({ unpricedInput: false }).prefix).toBe('');
+    });
+});

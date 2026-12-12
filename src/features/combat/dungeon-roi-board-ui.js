@@ -209,6 +209,11 @@ function livePricing(keyCosts) {
                     },
                     () => expectedValueCalculator.calculateFirmContainerValue?.(itemHrid)
                 );
+            } else if ((expectedValueCalculator.getContainerCounts?.(itemHrid)?.missingCount || 0) > 0) {
+                // Nothing in it is priced: with no price of its own either, it is a flagged 0 (a minimum),
+                // not an exact 0
+                const own = expectedValueCalculator.resolveSellSideValue(itemHrid);
+                if (!(own?.value > 0)) chest = { value: 0, minimum: true };
             }
         }
         chests.set(itemHrid, chest);

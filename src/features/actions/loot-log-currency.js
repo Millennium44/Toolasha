@@ -26,7 +26,7 @@ import {
     DUNGEON_TOKEN_HRIDS,
 } from '../../utils/token-valuation.js';
 import { explainGuildTokenValue, isGuildTokenHrid } from '../guild/guild-token-value.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 
@@ -110,15 +110,16 @@ export function resolveCurrencyValue(baseHrid, side = 'ask') {
 }
 
 /**
- * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token are a guess: its best shop item has no
- * listing and no custom price, so the game's value map stands in. Only dungeon tokens are checked: a loose
- * cowbell whose bag price is itself a stand-in is not reported here.
+ * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token or a loose cowbell are a guess: the best
+ * shop item (or the bag) has no listing and no custom price, so the game's value map stands in.
  * @param {string} baseHrid - Item HRID without an enhancement suffix
  * @param {'ask'|'bid'} [side] - The book side the loot log column quotes, as for {@link resolveCurrencyValue}
  * @returns {boolean} True when the token's value is a value-map stand-in
  */
 export function isCurrencyValueGuessed(baseHrid, side = 'ask') {
-    if (!DUNGEON_TOKEN_HRIDS.has(baseHrid)) return false;
     const bookSide = side === 'bid' ? 'bid' : 'ask';
+    // A cowbell is a tenth of the bag: the same bag price resolveCurrencyValue reads
+    if (baseHrid === COWBELL_HRID) return Boolean(getItemPriceInfo(COWBELL_BAG_HRID, { mode: bookSide })?.estimated);
+    if (!DUNGEON_TOKEN_HRIDS.has(baseHrid)) return false;
     return Boolean(calculateDungeonTokenValueDetail(baseHrid, undefined, undefined, bookSide)?.estimated);
 }

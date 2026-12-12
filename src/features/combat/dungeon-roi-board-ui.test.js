@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
     missingRewardTable: null,
     /** estimated-content counts per chest, and the firm (real-priced) value the calculator returns */
     chestCounts: {},
+    cachedOverride: {},
     firmValue: 0,
     tokenEstimated: false,
 }));
@@ -107,7 +108,14 @@ vi.mock('../../api/marketplace.js', () => ({
 
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
-        getCachedValue: (hrid) => (hrid.includes('refinement') ? 50_000 : hrid.endsWith('_chest') ? 20_000 : null),
+        getCachedValue: (hrid) =>
+            hrid in state.cachedOverride
+                ? state.cachedOverride[hrid]
+                : hrid.includes('refinement')
+                  ? 50_000
+                  : hrid.endsWith('_chest')
+                    ? 20_000
+                    : null,
         calculateSingleContainer: () => null,
         getContainerCounts: (hrid) => state.chestCounts[hrid] || { missingCount: 0, estimatedCount: 0 },
         calculateFirmContainerValue: () => state.firmValue,
@@ -217,6 +225,7 @@ beforeEach(() => {
     state.unpricedItems = [];
     state.missingRewardTable = null;
     state.chestCounts = {};
+    state.cachedOverride = {};
     state.firmValue = 0;
     state.tokenEstimated = false;
 });
@@ -641,6 +650,15 @@ describe('a chest or token priced from a guess is marked, never shown as a whole
         state.chestCounts['/items/chimerical_chest'] = { missingCount: 1, estimatedCount: 0 };
         const { cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
         expect(cells[6]).toBe('≥ 101.0K');
+    });
+
+    test('a chest with nothing priced in it and no price of its own is a flagged 0, not a plain 0', async () => {
+        state.cachedOverride['/items/chimerical_chest'] = 0;
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 4, estimatedCount: 0 };
+        const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        // 5 chests at a flagged 0, plus the refinement chest's own 1K
+        expect(cells[6]).toBe('≥ 1.0K');
+        expect(den0.children[6].title).toContain('A minimum');
     });
 
     test('a guessed dungeon token is marked and still counted', async () => {

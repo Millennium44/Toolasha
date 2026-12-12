@@ -472,7 +472,8 @@ describe('calculateSimRevenue pricing mode and the patient tick', () => {
 
         mocks.patientTick = true;
         const { revenuePerHour: on } = calculateSimRevenue(simResult, gameData, 'player1', HOURS);
-        expect(on).toBeCloseTo(99 * (1 - MARKET_TAX), 9);
+        // The sale is floored per unit, as the game pays it: 99 * 0.96 = 95.04 pays 95
+        expect(on).toBeCloseTo(Math.floor(99 * (1 - MARKET_TAX)), 9);
         expect(on).toBeLessThan(off);
     });
 

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     labyrinth: vi.fn(),
     task: vi.fn(),
     getItemPrice: vi.fn(),
+    getItemPriceInfo: vi.fn(),
     guild: vi.fn(),
     ev: { isInitialized: true, initialize: vi.fn() },
 }));
@@ -39,6 +40,7 @@ vi.mock('../guild/guild-token-value.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: mocks.getItemPrice,
+    getItemPriceInfo: mocks.getItemPriceInfo,
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
@@ -148,8 +150,20 @@ describe('isCurrencyValueGuessed', () => {
     test('a token with no valuation, and every other currency, is never a guess', () => {
         mocks.dungeonDetail.mockReturnValue(null);
         expect(isCurrencyValueGuessed('/items/chimerical_token')).toBe(false);
+        mocks.getItemPriceInfo.mockReturnValue({ price: 1_000_000, source: 'book', estimated: false });
         expect(isCurrencyValueGuessed('/items/cowbell')).toBe(false);
         expect(isCurrencyValueGuessed('/items/task_token')).toBe(false);
         expect(mocks.dungeonDetail).toHaveBeenCalledTimes(1);
+    });
+
+    test('a loose cowbell is a guess when the bag it is a tenth of is priced from the value map', () => {
+        mocks.getItemPriceInfo.mockImplementation((hrid, { mode }) => ({
+            price: 1_000_000,
+            source: mode === 'bid' ? 'value' : 'book',
+            estimated: mode === 'bid',
+        }));
+        expect(isCurrencyValueGuessed('/items/cowbell', 'bid')).toBe(true);
+        expect(isCurrencyValueGuessed('/items/cowbell', 'ask')).toBe(false);
+        expect(mocks.getItemPriceInfo).toHaveBeenCalledWith('/items/bag_of_10_cowbells', { mode: 'bid' });
     });
 });
