@@ -129,6 +129,10 @@ Both now read the same prices, so the missing part never costs more than the who
 
 When you buy at the bid, a route with no price now says "no live buy order (bid)" instead of "no live sell order".
 
+### Saved choices survive a failed save
+
+A choice whose save fails is kept and saved with your next one. This fixes lost alchemy protection ticks after turning the feature off and on, lost net worth exclusions after a character switch, and pinned actions, task lists, overbid hides, class overrides, player colors and scroll selections falling back to an older choice.
+
 ### Saved choices survive a second tab
 
 With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
