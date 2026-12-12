@@ -199,6 +199,10 @@ const collectionRecord = (base) =>
         scoped: false,
         store: 'collections',
         empty: () => ({}),
+        // Read once at start and saved whenever a box is ticked or a star pressed, so a second tab's star or
+        // count would be erased by this tab's whole copy. Each flag, favorite and count stands alone, so a save
+        // writes this tab's changes and follows the stored map for the rest.
+        threeWay: true,
         label: 'CollectionFilters',
     });
 
