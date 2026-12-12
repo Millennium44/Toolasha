@@ -19,6 +19,7 @@ import { formatLargeNumber } from '../../utils/formatters.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { createOwedScopes } from '../../utils/owed-edits.js';
 import { readAlchemyTabType } from './alchemy-tabs.js';
 
 const STORAGE_KEY_PREFIX = 'alchemyProtectedCategories';
@@ -60,7 +61,8 @@ class AlchemyActionProtection {
         this._updatingGold = false;
         this._inventoryTotals = null; // Coin balance and per-item counts, rebuilt on items_updated
         this._listUnreadable = false; // The stored list could not be read, so nothing may be written over it
-        this._unsavedChanges = new Map(); // `type|category` -> checked, for ticks whose save has not landed yet
+        // Ticks whose save has not landed yet, per character's list key: `type|category` -> checked
+        this._owedTicks = createOwedScopes();
     }
 
     async initialize() {
@@ -806,8 +808,8 @@ class AlchemyActionProtection {
      */
     async _saveProtection(owner, change = null) {
         const key = getStorageKey(owner);
-        if (change) this._unsavedChanges.set(`${change.type}|${change.hrid}`, change.checked);
-        const landing = new Map(this._unsavedChanges);
+        const owed = this._owedTicks.for(key);
+        if (change) owed.note(`${change.type}|${change.hrid}`, change.checked);
         if (this._listUnreadable) {
             // The list never loaded: read it again and join it, or write nothing while it still cannot be read
             const who = currentOwner();
@@ -837,35 +839,23 @@ class AlchemyActionProtection {
         // A tick is folded into whatever the list holds by the time the write lands, inside the write's own
         // transaction: this tab's copy was read at start, and another tab (or a sync pull) may have ticked a
         // category since. Writing the whole copy would untick it, and the double-confirm would stop firing for it.
-        let folded = false;
-        const fold = (stored) => {
-            folded = true;
-            let held = stored;
-            if (typeof held === 'string') {
-                try {
-                    held = JSON.parse(held);
-                } catch {
-                    held = null;
+        // Nothing readable to fold into: this tab's whole list goes out, never its last tick alone
+        const save = owed.take({
+            shape: 'object',
+            whole: obj,
+            apply: (held, edits) => {
+                const next = { ...held };
+                for (const [tick, checked] of edits) {
+                    const [type, hrid] = tick.split('|');
+                    const set = new Set(Array.isArray(next[type]) ? next[type] : []);
+                    if (checked) set.add(hrid);
+                    else set.delete(hrid);
+                    next[type] = [...set];
                 }
-            }
-            // Nothing readable to fold into: this tab's whole list goes out, never its last tick alone
-            if (!held || typeof held !== 'object' || Array.isArray(held)) return obj;
-            const next = { ...held };
-            for (const [tick, checked] of landing) {
-                const [type, hrid] = tick.split('|');
-                const set = new Set(Array.isArray(next[type]) ? next[type] : []);
-                if (checked) set.add(hrid);
-                else set.delete(hrid);
-                next[type] = [...set];
-            }
-            return next;
-        };
-        const landed = await storage.setJSON(key, obj, 'settings', false, { fold });
-        // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
-        if (landed === false || !folded) return;
-        for (const [tick, checked] of landing) {
-            if (this._unsavedChanges.get(tick) === checked) this._unsavedChanges.delete(tick);
-        }
+                return next;
+            },
+        });
+        save.settle(await storage.setJSON(key, obj, 'settings', false, { fold: save.fold }));
     }
 
     disable() {
@@ -877,7 +867,8 @@ class AlchemyActionProtection {
 
         this.isInitialized = false;
         this._listUnreadable = false;
-        this._unsavedChanges.clear();
+        // Turning the feature off ends its session: ticks still owed are dropped with the in-memory list
+        this._owedTicks.clear();
         this.protectedMap.clear();
 
         const warning = document.querySelector('.mwi-alchemy-protection-warning');

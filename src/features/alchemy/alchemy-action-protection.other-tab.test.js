@@ -7,7 +7,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const world = vi.hoisted(() => ({ disk: new Map(), refuse: false }));
+const world = vi.hoisted(() => ({ disk: new Map(), refuse: false, gate: null }));
 
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: () => 0 } }));
 // A store that runs a write's fold against the disk in the write's own step, as IndexedDB does
@@ -19,6 +19,10 @@ vi.mock('../../core/storage.js', () => ({
                 : { found: false, value: null },
         parseJSON: (raw) => raw,
         setJSON: async (key, value, _store, _immediate, options = {}) => {
+            if (world.gate) {
+                const verdict = await new Promise((resolve) => world.gate.push(resolve));
+                if (verdict === 'refuse') return false;
+            }
             if (world.refuse) return false;
             // An older save's flush answering for this one, whose own fold has not run
             if (world.queued) return true;
@@ -91,6 +95,7 @@ beforeEach(() => {
     protection.disable();
     world.refuse = false;
     world.queued = false;
+    world.gate = null;
     world.disk = new Map();
 });
 afterEach(() => {
@@ -159,6 +164,32 @@ describe('a protected category ticked while another tab ticks too', () => {
         world.queued = false;
         await press(FOOD, true);
 
+        expect([...diskList().decompose].sort()).toEqual([EQUIPMENT, FOOD, RESOURCE]);
+    });
+
+    test('an older write landing does not clear a newer tick that has the same value', async () => {
+        await openWith({ coinify: [], decompose: [EQUIPMENT], transmute: [], unrefine: [] });
+        world.gate = [];
+        const toggle = (checked) => {
+            box(RESOURCE).checked = checked;
+            box(RESOURCE).dispatchEvent(new Event('change'));
+        };
+        const settleOne = async (verdict) => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            world.gate.shift()(verdict);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        toggle(true);
+        toggle(false);
+        toggle(true);
+        await settleOne('land');
+        await settleOne('land');
+        await settleOne('refuse');
+        expect(diskList().decompose).toEqual([EQUIPMENT]);
+
+        // The last tick was refused, and its value is the one the first write carried: it is still owed
+        world.gate = null;
+        await press(FOOD, true);
         expect([...diskList().decompose].sort()).toEqual([EQUIPMENT, FOOD, RESOURCE]);
     });
 });
