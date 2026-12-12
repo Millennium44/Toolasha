@@ -170,6 +170,9 @@ class ListingPriceDisplay {
         // Handle initial character data
         const initHandler = (data) => {
             if (data.myMarketListings) {
+                // The full list, not an update: the game also sends it on a reconnect, and a listing
+                // collected elsewhere meanwhile would keep the row count from ever matching again
+                this.allListings = {};
                 for (const listing of data.myMarketListings) {
                     this.handleListing(listing);
                 }

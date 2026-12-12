@@ -46,6 +46,8 @@ vi.mock('./estimated-listing-age.js', () => ({ default: ageMock }));
 vi.mock('./listing-markers.js', () => ({ default: { all: () => [] }, markerStateFor: () => ({}) }));
 
 import listingPriceDisplay, { parseQuantityCell } from './listing-price-display.js';
+import dataManager from '../../core/data-manager.js';
+import { buildPlacedListing, buildPartlyFilledBuy } from '../../__fixtures__/wire/market.js';
 import { syncListingScroll } from './market-mobile-layout.js';
 import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
 
@@ -693,5 +695,41 @@ describe('a column sort and the table being redrawn', () => {
         price.click();
         expect(price.textContent).toBe('Price ▲');
         expect(order(table)).toBe('2,3,1');
+    });
+});
+
+describe('a login snapshot sent again on a reconnect', () => {
+    afterEach(() => {
+        listingPriceDisplay.unregisterWebSocket?.();
+        listingPriceDisplay.unregisterWebSocket = null;
+        listingPriceDisplay.allListings = {};
+        delete dataManager.on;
+        delete dataManager.off;
+    });
+
+    test('replaces the held listings, so one collected elsewhere does not linger', () => {
+        const handlers = {};
+        dataManager.on = (event, handler) => {
+            handlers[event] = handler;
+        };
+        dataManager.off = () => {};
+        listingPriceDisplay.setupWebSocketListeners();
+
+        handlers.character_initialized({
+            myMarketListings: [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 }), buildPartlyFilledBuy()],
+        });
+        expect(Object.keys(listingPriceDisplay.allListings)).toHaveLength(3);
+
+        // Listing 2 was collected on another device while this page was disconnected
+        handlers.character_initialized({ myMarketListings: [buildPlacedListing({ id: 1 }), buildPartlyFilledBuy()] });
+        expect(Object.values(listingPriceDisplay.allListings).map((l) => l.id)).not.toContain(2);
+        expect(Object.keys(listingPriceDisplay.allListings)).toHaveLength(2);
+
+        // A message without the field says nothing about the listings
+        handlers.character_initialized({});
+        expect(Object.keys(listingPriceDisplay.allListings)).toHaveLength(2);
+        // and an empty list is a real answer
+        handlers.character_initialized({ myMarketListings: [] });
+        expect(listingPriceDisplay.allListings).toEqual({});
     });
 });
