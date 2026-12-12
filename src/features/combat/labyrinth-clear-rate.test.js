@@ -3801,8 +3801,11 @@ describe('the hover preview does not outlive its anchor', () => {
     test('the room-distribution source reports no floor once the game ends a run with an empty grid', () => {
         labyrinthClearRate.currentFloor = 4;
         labyrinthClearRate.roomData = [[null]];
+        // Its timer would outlive the test, and a later test's Path press would queue behind it
+        const autoCalc = vi.spyOn(labyrinthClearRate, 'scheduleAutoTileCalc').mockImplementation(() => {});
 
         labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { isActive: false, currentFloor: 4, roomData: [] } });
+        autoCalc.mockRestore();
         expect(labyrinthClearRate.roomDistributionFloor()).toBeNull();
 
         labyrinthClearRate._labyrinth = null;
