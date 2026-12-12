@@ -129,6 +129,19 @@ describe('mention tracker — detection', () => {
         expect(mentionTracker.mentionLog.get('/chat_channel_types/general')).toHaveLength(1);
     });
 
+    test("a mention arriving while that channel's popup is open is shown in it", () => {
+        mentionPopup.updateIfOpen.mockClear();
+
+        game.wsHandlers.chat_message_received(chatMessage({ m: '@Millennium44 first', id: 'a' }));
+        game.wsHandlers.chat_message_received(chatMessage({ m: '@Millennium44 second', id: 'b' }));
+
+        expect(mentionPopup.updateIfOpen).toHaveBeenLastCalledWith(
+            '/chat_channel_types/general',
+            [expect.objectContaining({ id: 'a' }), expect.objectContaining({ id: 'b' })],
+            'General'
+        );
+    });
+
     test('a message with no mention is not recorded', () => {
         game.wsHandlers.chat_message_received(chatMessage({ m: 'just chatting' }));
 

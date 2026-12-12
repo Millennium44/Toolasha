@@ -101,6 +101,9 @@ class MentionTracker {
             log.push({ sName: message.sName, m: text, t: message.t, id: message.id });
             this.mentionLog.set(channel, log);
             this.updateBadge(channel);
+            // An open popup for this channel is closing-clears-the-log: it must show the new line too, or closing
+            // it drops a mention nobody saw
+            mentionPopup.updateIfOpen(channel, log, this.getChannelDisplayName(channel));
         }
     }
 
