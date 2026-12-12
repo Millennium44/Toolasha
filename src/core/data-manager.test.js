@@ -639,6 +639,33 @@ describe('guild shrine levels', () => {
         expect(dataManager.isGuildShrineHydrated()).toBe(false);
     });
 
+    test('a login that says the guild has built nothing is not filled from a guild the character left', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+
+        storageMock.data.set('guildShrineLevels_char-1', {
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 4 } },
+            guildBuildingLevelMap: { '/guild_shrines/force': 6, '/guild_buildings/builders_hall': 17 },
+            capturedAt: 1_700_000_000_000,
+        });
+
+        resetCharacter(dataManager);
+        await webSocketHandlers.get('init_character_data')(
+            initPayload({ characterGuildBuffMap: {}, guildBuildingLevelMap: {} })
+        );
+        await dataManager.whenGuildShrineLevelsReady();
+
+        expect(dataManager.guildBuildingLevelMap).toEqual({});
+        expect(dataManager.getCharacterGuildBuffLevel('/guild_buffs/force_combat')).toBe(0);
+        expect(dataManager.isGuildShrineHydrated()).toBe(false);
+
+        // One map left out is still filled on its own
+        resetCharacter(dataManager);
+        await webSocketHandlers.get('init_character_data')(initPayload({ guildBuildingLevelMap: {} }));
+        await dataManager.whenGuildShrineLevelsReady();
+        expect(dataManager.guildBuildingLevelMap).toEqual({});
+        expect(dataManager.getCharacterGuildBuffLevel('/guild_buffs/force_combat')).toBe(4);
+    });
+
     test('a hydration read that lands after a later switch does not stamp one character/guild onto another', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         resetCharacter(dataManager);

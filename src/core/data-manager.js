@@ -318,6 +318,8 @@ class DataManager {
         this.guildShrineCapturedAt = null; // When the shrine levels above were read off the wire
         this.guildShrineHydrated = false; // True while those levels come from storage rather than a live message
         this.guildShrineHydration = null; // In-flight hydration, for callers that want to wait
+        this._guildBuffMapKnown = false; // A message this session carried the map, even an empty one
+        this._guildBuildingMapKnown = false;
         this.guildShrineGuildId = null; // Guild the persisted shrine levels belong to
         this.monsterSortIndexMap = new Map(); // Monster HRID -> combat zone sortIndex
         this.bossMonsterHrids = new Set(); // Monster HRIDs that appear in bossSpawns
@@ -1386,6 +1388,8 @@ class DataManager {
             this.guildShrineCapturedAt = null;
             this.guildShrineHydrated = false;
             this.guildShrineHydration = null;
+            this._guildBuffMapKnown = false;
+            this._guildBuildingMapKnown = false;
             this.guildShrineGuildId = null;
             this.battleData = null;
             this.battlePartyRoster = null;
@@ -1491,11 +1495,14 @@ class DataManager {
             this.guildShrineHydrated = false;
         }
 
-        // Login usually carries no shrine levels at all — they ride on guild
-        // traffic that may never arrive this session. Fill the gap from the
-        // last reading so the upgrade advisor has something to answer with;
-        // a live message later overwrites it. Not awaited, so a slow
+        // A login that leaves a map out says nothing about it, so that gap is
+        // filled from the last reading; a live message later overwrites it.
+        // A login that carries one is the answer even when it is empty (a new
+        // guild that has built nothing sends `{}`): the saved reading may be
+        // from a guild the character has left. Not awaited, so a slow
         // IndexedDB cannot hold up feature initialization.
+        this._guildBuffMapKnown = Boolean(data.characterGuildBuffMap);
+        this._guildBuildingMapKnown = Boolean(data.guildBuildingLevelMap);
         this.guildShrineHydration = this.hydrateGuildShrineLevels();
 
         // Clear switching flag
@@ -2856,12 +2863,14 @@ class DataManager {
         // behind it — for state that had not moved.
         let changed = false;
         if (captured.characterGuildBuffMap !== undefined) {
+            this._guildBuffMapKnown = true;
             if (!shallowEqualMaps(this.characterGuildBuffMap, captured.characterGuildBuffMap)) {
                 this.characterGuildBuffMap = captured.characterGuildBuffMap;
                 changed = true;
             }
         }
         if (captured.guildBuildingLevelMap !== undefined) {
+            this._guildBuildingMapKnown = true;
             if (!shallowEqualMaps(this.guildBuildingLevelMap, captured.guildBuildingLevelMap)) {
                 this.guildBuildingLevelMap = captured.guildBuildingLevelMap;
                 changed = true;
@@ -2897,7 +2906,7 @@ class DataManager {
     /**
      * Fill empty shrine levels from the last persisted reading.
      *
-     * Only the maps that are still empty are filled, and only if a live message
+     * Only the maps no message has carried yet are filled, and only if a live message
      * has not landed while the read was in flight — a stale reading is worth
      * having when there is nothing, and worth nothing when there is something.
      *
@@ -2905,9 +2914,9 @@ class DataManager {
      */
     async hydrateGuildShrineLevels() {
         try {
-            if (mapSize(this.characterGuildBuffMap) > 0 && mapSize(this.guildBuildingLevelMap) > 0) {
-                return false;
-            }
+            const buffsWanted = () => !this._guildBuffMapKnown && mapSize(this.characterGuildBuffMap) === 0;
+            const buildingsWanted = () => !this._guildBuildingMapKnown && mapSize(this.guildBuildingLevelMap) === 0;
+            if (!buffsWanted() && !buildingsWanted()) return false;
 
             // Fixed for a character-switch race: this call is deliberately not
             // awaited by its caller (see the comment at the call site), so a
@@ -2940,11 +2949,11 @@ class DataManager {
             }
 
             let filled = false;
-            if (mapSize(this.characterGuildBuffMap) === 0 && mapSize(record.characterGuildBuffMap) > 0) {
+            if (buffsWanted() && mapSize(record.characterGuildBuffMap) > 0) {
                 this.characterGuildBuffMap = record.characterGuildBuffMap;
                 filled = true;
             }
-            if (mapSize(this.guildBuildingLevelMap) === 0 && mapSize(record.guildBuildingLevelMap) > 0) {
+            if (buildingsWanted() && mapSize(record.guildBuildingLevelMap) > 0) {
                 this.guildBuildingLevelMap = record.guildBuildingLevelMap;
                 filled = true;
             }

@@ -23,6 +23,10 @@ In a party, an ally's hit could be added to your ability's damage and hit count 
 
 Turning either off now stops dragging without a page reload, and an open window goes back to its place.
 
+### A new guild no longer shows your last guild's buildings
+
+After moving to a guild that has built nothing, the Guild Trial Sim and shrine limits kept using the levels saved from your previous guild.
+
 ### Gold sources totals match the measured change
 
 The totals no longer count days outside the first and last net worth readings, such as the first day of a new history, and a line says which days they cover. A day picked from the calendar is forgotten when the panel closes.
