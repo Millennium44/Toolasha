@@ -1744,6 +1744,8 @@ class CombatLevelPanel {
         });
 
         const parse = () => {
+            // A cleared box is '' and Number('') is 0, which the floor of 1 turned into a level 1 target
+            if (input.value.trim() === '') return null;
             const parsed = Math.max(1, Math.round(Number(input.value)));
             return Number.isFinite(parsed) ? parsed : null;
         };
