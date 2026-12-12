@@ -1692,8 +1692,9 @@ class DataManager {
             this._syncActionUnitBoundary();
 
             // A task's progress rides here, not on quests_updated (read live 2026-12-12: {id, currentCount: 1,
-            // goalCount: 236, …} on the action that advanced it, an empty list on one that did not)
-            this._mergeQuests(data.endCharacterQuests);
+            // goalCount: 236, …} on the action that advanced it, an empty list on one that did not).
+            // Not between two characters, while the lists are cleared: a late action's task is the old one's
+            if (this.characterItems) this._mergeQuests(data.endCharacterQuests);
 
             // CRITICAL: Update inventory from action_completed (this is how inventory updates during gathering!)
             if (data.endCharacterItems && Array.isArray(data.endCharacterItems) && this.characterItems) {

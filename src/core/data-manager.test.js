@@ -877,7 +877,12 @@ describe('inventory index', () => {
         complete([quest('misty_forest', 236, '/quest_status/completed')]);
         expect(dataManager.getActiveTaskActionHrids()).toEqual(['/actions/foraging/egg']);
         expect(dataManager.characterQuests).toHaveLength(2);
+
+        // Between two characters both lists are cleared, and a late action is the old character's
+        dataManager.characterItems = null;
         dataManager.characterQuests = [];
+        complete([quest('misty_forest', 1)]);
+        expect(dataManager.characterQuests).toEqual([]);
     });
 
     test('action_completed inventory updates go through the same index', async () => {
