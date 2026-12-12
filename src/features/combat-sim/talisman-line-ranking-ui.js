@@ -815,7 +815,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
     }
 
     async _runBelts(current, metricKey) {
-        const { zoneHrid, difficultyTier, hours } = this.host._readUpgradeInputs();
+        const { zoneHrid, difficultyTier, hours } = this.host._readUpgradeInputs({ commit: true });
         const playerIndex = this.host._upgradePlayerIndex();
         this._etaStart();
         const { playerDTOs, selfHrid } = await this._loadRoster();
@@ -866,7 +866,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
     }
 
     async _runRanking(current, orbs) {
-        const { zoneHrid, difficultyTier, hours } = this.host._readUpgradeInputs();
+        const { zoneHrid, difficultyTier, hours } = this.host._readUpgradeInputs({ commit: true });
         const playerIndex = this.host._upgradePlayerIndex();
         const { metricKey, grade, setMode, capGrade, budget } = this._readControls(solverOrbReference(orbs));
         const inputs = this._currentInputs();

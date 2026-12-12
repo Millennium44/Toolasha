@@ -19,7 +19,6 @@ import * as guildTrialStore from '../features/guild/guild-trials-store.js';
 import * as guildTrialsModule from '../features/guild/guild-trials.js';
 import guildXPDisplay from '../features/guild/guild-xp-display.js';
 import guildCreditValue from '../features/guild/guild-credit-value.js';
-import * as guildTokenExchangeCapture from '../features/guild/guild-token-exchange-capture.js';
 import guildRosterView from '../features/guild/guild-roster-view.js';
 import guildProfileBack from '../features/guild/guild-profile-back.js';
 import guildTrials, { guildTrials as guildTrialsStore } from '../features/guild/guild-trials.js';
@@ -50,9 +49,6 @@ toolashaRoot.Guild = {
     guildXPTrackerInstance,
     guildXPDisplay,
     guildCreditValue,
-    // Shared so guild-token-value (runs live in the sim and ui bundles) reads
-    // the Guild Shop exchange rate captured/hydrated here in the guild bundle
-    guildTokenExchangeCapture,
     guildRosterView,
     guildProfileBack,
     guildTrials,

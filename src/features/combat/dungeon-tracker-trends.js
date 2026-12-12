@@ -57,27 +57,40 @@ export function runDurationMs(run) {
 }
 
 /**
- * The dungeon+tier a run belongs to.
+ * Whether a run was played with others: two or more names in its team. A run with no team on record is
+ * solo, as the history groups by team treat it.
+ * @param {Object} run - A stored run
+ * @returns {boolean}
+ */
+export function isPartyRun(run) {
+    const names = Array.isArray(run?.team) && run.team.length ? run.team : String(run?.teamKey || '').split(',');
+    return names.filter(Boolean).length >= 2;
+}
+
+/**
+ * The dungeon+tier, and solo or party, a run belongs to.
  *
- * Runs recovered from chat carry no tier; they group under their own key
- * rather than being folded into a tier they were never known to be.
+ * A party clears a dungeon faster than one player does, so the two are trended apart. Runs recovered
+ * from chat carry no tier; they group under their own key rather than being folded into a tier they
+ * were never known to be.
  *
  * @param {Object} run - A stored run
  * @returns {string} Group key
  */
 export function trendKey(run) {
     const tier = Number.isInteger(run?.tier) ? `T${run.tier}` : 'T?';
-    return `${run?.dungeonName || 'Unknown'}::${tier}`;
+    return `${run?.dungeonName || 'Unknown'}::${tier}::${isPartyRun(run) ? 'party' : 'solo'}`;
 }
 
 /**
  * A human label for a group key.
  * @param {Object} run - Any run in the group
- * @returns {string} e.g. "Chimerical Den T2", or the dungeon alone without a tier
+ * @returns {string} e.g. "Chimerical Den T2 (solo)", or the dungeon alone without a tier
  */
 export function trendLabel(run) {
     const name = run?.dungeonName || 'Unknown';
-    return Number.isInteger(run?.tier) ? `${name} T${run.tier}` : name;
+    const base = Number.isInteger(run?.tier) ? `${name} T${run.tier}` : name;
+    return `${base} (${isPartyRun(run) ? 'party' : 'solo'})`;
 }
 
 /**

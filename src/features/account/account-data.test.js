@@ -22,6 +22,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, storeName, fallback = null) => {
             if (db.broken) throw new Error(db.broken);
+            if (db.hiddenBroken && key === 'hiddenCharacters') throw new Error('hidden read failed');
             return db.stores[storeName]?.[key] ?? fallback;
         },
         set: async (key, value, storeName) => {
@@ -71,6 +72,7 @@ const DAY = 24 * HOUR;
 beforeEach(() => {
     db.stores = {};
     db.broken = null;
+    db.hiddenBroken = false;
     game.id = 'char-1';
     game.name = 'Main';
     toasts.length = 0;
@@ -644,5 +646,103 @@ describe('a storage read that fails', () => {
 
         db.broken = 'IndexedDB is closed';
         expect(await refreshAccount(0)).toBe(good);
+    });
+});
+
+describe('characters hidden by hand', () => {
+    const now = 1_000_000_000;
+    const seed = () => {
+        db.stores.networthHistory = {
+            networth_a: [{ t: now - 10 * HOUR, total: 100 }],
+            networth_b: [{ t: now - 10 * HOUR, total: 40 }],
+        };
+        db.stores.queueSnapshots = {
+            queueSnapshot_b: { characterId: 'b', characterName: 'Alt', timestamp: now - 10 * HOUR },
+        };
+        db.stores.settings = {
+            briefingSnapshot_b: { characterId: 'b', characterName: 'Alt', at: now - 10 * HOUR, facts: {} },
+            briefingSnapshot_a: { characterId: 'a', characterName: 'Other', at: now - 10 * HOUR, facts: {} },
+        };
+    };
+
+    test('a hidden character leaves the list, the totals, the trend and the briefings', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id).sort()).toEqual(['a', 'char-1']);
+        expect(account.hiddenCount).toBe(1);
+        expect(account.combined.every((point) => point.total === 100)).toBe(true);
+        expect(Object.keys(account.briefings)).toEqual(['a']);
+        // Nothing was deleted
+        expect(db.stores.networthHistory.networth_b).toBeDefined();
+        expect(db.stores.queueSnapshots.queueSnapshot_b).toBeDefined();
+    });
+
+    test('with nobody hidden the figures are the whole account', async () => {
+        seed();
+        const account = await readAccount(now);
+        expect(account.hiddenCount).toBe(0);
+        expect(account.combined[account.combined.length - 1].total).toBe(140);
+    });
+
+    test('a character played since is listed again by itself (its newest reading is later)', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - 5 * HOUR };
+        db.stores.networthHistory.networth_b.push({ t: now - HOUR, total: 45 });
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id)).toContain('b');
+        expect(account.hiddenCount).toBe(0);
+    });
+
+    test('a character played here since with an unchanged queue is listed again (only the look is newer)', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+        db.stores.queueSnapshots.queueSeen_b = { seenAt: now - HOUR / 2 };
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id)).toContain('b');
+        expect(account.hiddenCount).toBe(0);
+    });
+
+    test('a look from before it was hidden does not bring it back', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+        db.stores.queueSnapshots.queueSeen_b = { seenAt: now - 2 * HOUR };
+
+        expect((await readAccount(now)).hiddenCount).toBe(1);
+    });
+
+    test('a row a sync pull wrote, whose readings are old, stays hidden', async () => {
+        seed();
+        // The pull wrote these just now, but every reading in them is from before it was hidden
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id)).not.toContain('b');
+    });
+
+    test('the logged-in character is never hidden', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { 'char-1': now };
+        const account = await readAccount(now);
+        expect(account.characters.map((row) => row.id)).toContain('char-1');
+    });
+
+    test('a failed read of the record shows everyone', async () => {
+        seed();
+        db.stores.settings.hiddenCharacters = { b: now - HOUR };
+        db.hiddenBroken = true;
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id)).toContain('b');
+        expect(account.hiddenCount).toBe(0);
     });
 });

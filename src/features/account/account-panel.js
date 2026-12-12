@@ -19,9 +19,91 @@ import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple
 import { registerRow } from '../../utils/overlay-rows.js';
 import { accountBriefings, nextAttentionText, rankAttention } from './account-briefing.js';
 import { accountReadFailure, cachedAccount, comparableSegment, refreshAccount, windowChange } from './account-data.js';
+import { hideCharacter, showAllCharacters } from '../../utils/hidden-characters.js';
 
 const ACCENT = '#c9a0ff';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The character whose ✕ was pressed and is waiting for its "Yes" (not kept across a close) */
+let confirmingId = null;
+
+/**
+ * Read the account again and redraw: what a hide or a Show changed is in the stored record, and the panel
+ * only ever draws what was read.
+ */
+async function reread() {
+    await refreshAccount(0);
+    accountPanel.render?.();
+}
+
+/**
+ * The small control that hides a character: a press asks, "Yes" hides. Nothing is deleted; the character
+ * is listed again when it is played. The character being played has none. A write that fails changes nothing.
+ * @param {HTMLElement} host - What it is added to
+ * @param {Object} character - From the account
+ */
+function appendHideControl(host, character) {
+    if (character.isCurrent) return;
+    const control = document.createElement('span');
+    Object.assign(control.style, { fontSize: '11px', whiteSpace: 'nowrap', marginLeft: '8px' });
+    const link = (text, color, handler, title = '') => {
+        const node = document.createElement('a');
+        node.textContent = text;
+        node.title = title;
+        Object.assign(node.style, { color, cursor: 'pointer' });
+        node.addEventListener('click', handler);
+        return node;
+    };
+    if (confirmingId === character.id) {
+        control.append(
+            'Hide it? Its history is kept; it returns when played. ',
+            link('Yes', ROW_COLORS.bad, async () => {
+                confirmingId = null;
+                const done = await hideCharacter(character.id);
+                if (done) await reread();
+                else accountPanel.render?.();
+            }),
+            ' / ',
+            link('No', ROW_COLORS.dim, () => {
+                confirmingId = null;
+                accountPanel.render?.();
+            })
+        );
+    } else {
+        control.append(
+            link(
+                '✕',
+                ROW_COLORS.dim,
+                () => {
+                    confirmingId = character.id;
+                    accountPanel.render?.();
+                },
+                'Hide this character from the account (its history is kept)'
+            )
+        );
+    }
+    host.appendChild(control);
+}
+
+/**
+ * "N hidden · Show": the way back for characters hidden by hand.
+ * @param {HTMLElement} body - Where it goes
+ * @param {Object} data - The account
+ */
+function drawHiddenLine(body, data) {
+    if (!(data.hiddenCount > 0)) return;
+    const line = document.createElement('div');
+    Object.assign(line.style, { fontSize: '11px', color: ROW_COLORS.dim, margin: '4px 0' });
+    const show = document.createElement('a');
+    show.textContent = 'Show';
+    show.dataset.accountShowHidden = '1';
+    Object.assign(show.style, { color: ROW_COLORS.accent, cursor: 'pointer' });
+    show.addEventListener('click', async () => {
+        if (await showAllCharacters()) await reread();
+    });
+    line.append(`${data.hiddenCount} hidden · `, show);
+    body.appendChild(line);
+}
 
 /**
  * The account, asking for a fresh read whenever what we have has gone off.
@@ -146,7 +228,9 @@ function drawNetworth(body, data) {
     const card = panelCard(body, 'Combined networth');
     card.appendChild(
         panelLine(
-            `Total (${counted.length} of ${data.characters.length} characters)`,
+            `Total (${counted.length} of ${data.characters.length} characters${
+                data.hiddenCount > 0 ? `, ${data.hiddenCount} hidden` : ''
+            })`,
             coins(total),
             ROW_COLORS.gold,
             'The sum of each character’s last recorded networth. A character with no networth history is not counted.'
@@ -188,14 +272,13 @@ function drawCharacters(body, data) {
     const card = panelCard(body, 'Characters');
 
     for (const character of data.characters) {
-        card.appendChild(
-            panelLine(
-                character.isCurrent ? `${character.name} (here)` : character.name,
-                coins(character.networth),
-                character.isCurrent ? ROW_COLORS.accent : ROW_COLORS.neutral,
-                character.named ? '' : 'This character has not been played since names started being recorded.'
-            )
+        const headline = panelLine(
+            character.isCurrent ? `${character.name} (here)` : character.name,
+            coins(character.networth),
+            character.isCurrent ? ROW_COLORS.accent : ROW_COLORS.neutral,
+            character.named ? '' : 'This character has not been played since names started being recorded.'
         );
+        card.appendChild(headline);
 
         const queue = queueText(character.queue);
         const seen = character.lastSeen ? formatRelativeTime(data.at - character.lastSeen) : 'never';
@@ -205,6 +288,8 @@ function drawCharacters(body, data) {
             { text: `Last seen ${seen}`, color: ROW_COLORS.dim, ellipsis: true },
             { text: queue.text, color: queue.color, push: true },
         ]);
+        // The ✕ sits beside the name; the question it asks is a sentence, so it takes the line below
+        appendHideControl(confirmingId === character.id ? detail : headline.firstElementChild, character);
         card.appendChild(detail);
     }
 }
@@ -353,12 +438,14 @@ export const accountPanel = createPanel({
 
         if (!data.characters.length) {
             body.appendChild(panelNote('No characters found in storage yet.'));
+            drawHiddenLine(body, data);
             return;
         }
 
         drawNetworth(body, data);
         drawNeedsAttention(body, data);
         drawCharacters(body, data);
+        drawHiddenLine(body, data);
         body.appendChild(panelNote(`Read ${formatRelativeTime(Date.now() - data.at)} ago from stored history.`));
         // Stale figures with no sign that the refresh behind them is failing is
         // the one thing worse than no figures
@@ -405,6 +492,7 @@ export function registerAccountRow() {
 
             container.title =
                 `Last known networth across ${counted.length} character(s).` +
+                (data.hiddenCount > 0 ? `\n${data.hiddenCount} hidden` : '') +
                 (idle.length ? `\nIdle: ${idle.map((character) => character.name).join(', ')}` : '') +
                 '\nDouble-click for the whole account.';
         },

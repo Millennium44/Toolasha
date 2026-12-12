@@ -122,6 +122,7 @@ const SAMPLE_ECONOMICS = {
     costPerDay: 60,
     profitPerDay: 240,
     durationSeconds: 28800,
+    earnedSeconds: 28800,
     isPartial: false,
     unvaluedItems: [],
     lines: [],
@@ -690,6 +691,7 @@ const RICH_ECONOMICS = {
     costPerDay: 90,
     profitPerDay: 360,
     durationSeconds: 28800,
+    earnedSeconds: 28800,
     isPartial: true,
     unvaluedItems: [
         { itemHrid: '/items/mystery_box', enhancementLevel: 0, offlineCount: 2 },

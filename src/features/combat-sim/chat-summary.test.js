@@ -177,6 +177,21 @@ describe('topUpgradeTexts', () => {
     });
 });
 
+describe('a stopped threshold search', () => {
+    test('says it was a partial run on every copied change, and a finished search does not', () => {
+        const stopped = triggerChatPlayers(
+            { stopped: true, changes: [change(), change({ itemName: 'Heal' })] },
+            gameData
+        );
+        expect(stopped[0].changes).toEqual([
+            "Quick Aid → Allies': Lowest HP % ≤ 50% (was 350) (partial run)",
+            "Heal → Allies': Lowest HP % ≤ 50% (was 350) (partial run)",
+        ]);
+        const finished = triggerChatPlayers({ stopped: false, changes: [change()] }, gameData);
+        expect(finished[0].changes[0]).not.toContain('partial run');
+    });
+});
+
 describe('stopped runs and ambiguous names', () => {
     test('a stopped run says it is partial; a food-only stop does not', () => {
         const rows = [{ candidate: { description: 'G', type: 'equipment' }, cost: 1, score: 9, deltas: {} }];

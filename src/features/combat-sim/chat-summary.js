@@ -80,9 +80,12 @@ export function triggerChatPlayers(result, gameData, selected = {}) {
     };
     if (!result) return [];
     if (result.reliable !== false) {
+        // A search that was stopped keeps only what it had accepted by then: every item says so, as a stopped
+        // Upgrade run does ("partial run"), since a long list is split over messages and one mark could be lost
+        const partial = result.stopped ? ' (partial run)' : '';
         for (const change of result.changes || []) {
             entry(change.playerHrid || change.playerName, change.playerName).changes.push(
-                thresholdChangeText(change, gameData)
+                thresholdChangeText(change, gameData) + partial
             );
         }
     }

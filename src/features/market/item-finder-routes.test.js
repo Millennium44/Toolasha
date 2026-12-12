@@ -17,6 +17,10 @@ const game = vi.hoisted(() => ({
     ironValues: {},
     /** The player's typed-in prices, keyed `<hrid>:<side>` */
     custom: {},
+    /** The bag, as the game lists it */
+    inventory: [],
+    /** Items some recipe makes, besides the cheese the finder is looking for */
+    craftable: new Set(),
     /** Setups the calculator weighs for an alchemy source: (type, hrid) => results; none: only its pick */
     candidates: null,
     estimated: new Set(),
@@ -147,6 +151,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDetails: (hrid) => GAME_DATA.actionDetailMap[hrid] || null,
         getSkills: () => game.skills,
         getCurrentCharacterId: () => 'c1',
+        getInventory: () => game.inventory,
     },
 }));
 vi.mock('../../utils/action-context.js', () => ({
@@ -189,7 +194,9 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
 vi.mock('./profit-calculator.js', () => ({
     default: {
         findProductionAction: (hrid) =>
-            hrid === '/items/cheese' ? { actionHrid: '/actions/cheesesmithing/cheese' } : null,
+            hrid === '/items/cheese' || game.craftable.has(hrid)
+                ? { actionHrid: '/actions/cheesesmithing/cheese' }
+                : null,
         calculateProfit: async (hrid, options = {}) => {
             game.profitCalls++;
             game.profitOptions = options;
@@ -293,6 +300,8 @@ beforeEach(() => {
     game.valuation = 'market';
     game.ironValues = {};
     game.custom = {};
+    game.inventory = [];
+    game.craftable = new Set();
     game.candidates = null;
     game.estimated = new Set();
     game.noPrice = new Set();
@@ -939,9 +948,27 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
             expect(row.perItem.gross).toBeCloseTo(540);
             expect(row.perItem.net).toBeCloseTo(540);
 
-            // Iron Cow with a chosen valuation that covers the catalyst: that setup is a real choice again
+            // A vendor value alone does not make the catalyst one an Iron Cow can get: still the plain setup
             game.valuation = 'vendor';
             game.ironValues = { '/items/prime': 5, '/items/milk': 8 };
+            row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            expect(row.perItem.gross).toBeCloseTo(540);
+
+            // Held in the bag, with a value: that setup is a real choice again
+            game.inventory = [
+                {
+                    itemHrid: '/items/prime',
+                    count: 3,
+                    enhancementLevel: 0,
+                    itemLocationHrid: '/item_locations/inventory',
+                },
+            ];
+            row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            expect(row.perItem.gross).toBeLessThan(540);
+
+            // Not held, but an Iron Cow can craft it: counts too
+            game.inventory = [];
+            game.craftable = new Set(['/items/prime']);
             row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
             expect(row.perItem.gross).toBeLessThan(540);
         });
@@ -955,10 +982,16 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
             expect(standard.perItem).not.toBeNull();
             game.ironCow = true;
             const row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
-            expect(row.incomplete).toBe('Iron Cow: no market prices');
+            expect(row.incomplete).toBe('Iron Cow: every setup needs a catalyst or tea it cannot buy');
             expect(row.perItem).toBeNull();
             expect(row.secondsPerItem).toBeCloseTo(standard.secondsPerItem);
             expect(row.secondsPerItem).toBeGreaterThan(0);
+            // Valued at vendor, but neither held nor craftable: still left out
+            game.valuation = 'vendor';
+            game.ironValues = { '/items/prime': 5, '/items/milk': 8 };
+            expect(
+                (await findItemRoutes('/items/cheese')).rows.find((r) => r.label === 'Transmute Gem').perItem
+            ).toBeNull();
         });
     });
 
@@ -1011,11 +1044,22 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
 
                 game.ironCow = true;
                 row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
-                expect(row.incomplete).toBe('Iron Cow: no market prices');
+                expect(row.incomplete).toBe('Iron Cow: cannot buy Pirate Chest Key');
                 expect(row.perItem).toBeNull();
 
                 game.valuation = 'vendor';
                 game.ironValues = { '/items/pirate_chest_key': 40, '/items/milk': 2 };
+                // A vendor value for a key it neither holds nor can make does not buy the key
+                row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
+                expect(row.incomplete).toBe('Iron Cow: cannot buy Pirate Chest Key');
+                game.inventory = [
+                    {
+                        itemHrid: '/items/pirate_chest_key',
+                        count: 1,
+                        enhancementLevel: 0,
+                        itemLocationHrid: '/item_locations/inventory',
+                    },
+                ];
                 row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
                 expect(row.perItem.gross).toBeCloseTo((900 + 40) / 1.5);
                 // 10 milk × 2 + 100 coins, over 1.5 cheese
@@ -1105,7 +1149,7 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
                 game.ironCow = true;
                 const open = async () =>
                     byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
-                expect((await open()).incomplete).toBe('Iron Cow: no market prices');
+                expect((await open()).incomplete).toBe('Iron Cow: cannot buy Pirate Chest Key');
                 game.custom = { '/items/pirate_chest_key:buy': 40 };
                 const row = await open();
                 expect(row.perItem.gross).toBeCloseTo((900 + 40) / 1.5);

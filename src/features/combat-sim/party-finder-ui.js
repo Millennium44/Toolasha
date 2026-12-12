@@ -73,6 +73,7 @@ import {
     usableMembers,
 } from './party-saved.js';
 import { tuneTemplate, clearTunerCache } from './party-template-tuner.js';
+import { readHoursBox } from './sim-hours-input.js';
 import { BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
 import { PARTY_TEMPLATES, TEMPLATE_ROLE_GROUPS, templatesForGroup, templateTeammateName } from './party-templates.js';
 import {
@@ -2705,13 +2706,11 @@ export class PartyFinderTab {
     _settings() {
         return {
             maxPartySize: readInt(this._el('max-party'), DUNGEON_MAX_PARTY, 2, DUNGEON_MAX_PARTY),
-            quickHours: readInt(this._el('quick-hours'), DEFAULT_QUICK_HOURS, 1, 100),
-            fullHours: readInt(
-                this._el('full-hours'),
-                config.getSettingValue('combatSim_allZonesDefaultHours', 10),
-                1,
-                10000
-            ),
+            quickHours: readHoursBox(this._el('quick-hours'), { fallback: DEFAULT_QUICK_HOURS, max: 100 }),
+            fullHours: readHoursBox(this._el('full-hours'), {
+                fallback: config.getSettingValue('combatSim_allZonesDefaultHours', 10),
+                max: 10000,
+            }),
             topK: readInt(this._el('top-k'), DEFAULT_TOP_K, 0, 20),
             metric: this._el('metric')?.value || 'xp',
         };

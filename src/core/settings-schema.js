@@ -3841,7 +3841,7 @@ export const settingsGroups = {
                 label: 'Buff bars: Show the buffs and debuffs on every combat unit',
                 type: 'checkbox',
                 default: false,
-                help: "A strip of the game's ability icons under each tile (yours, party members and monsters) counting down what is on them, read from the server buff maps, so a resisted debuff never appears. Drinks and community buffs show an abbreviation. Off by default.",
+                help: "A strip of the game's ability icons under each player tile (yours and party members') counting down what is on them, read from the server buff maps. The game sends these only at the start of each wave, so a buff cast mid-wave appears on the next one. Off by default.",
             },
             combatUnitBuffBars_showAuras: {
                 id: 'combatUnitBuffBars_showAuras',
@@ -5254,7 +5254,7 @@ export const settingsGroups = {
                 type: 'number',
                 default: 1,
                 min: 0,
-                help: 'A last-resort guess for credits per guild token, used only when the game publishes no exchange rate and no Guild Shop dialog has been read. Figures built on it say "assumed rate", the upgrade advisor marks them, and net worth ignores them. Set to 0 to leave tokens unpriced.',
+                help: 'A last-resort guess for credits per guild token, used only when the game publishes no exchange rate. Figures built on it say "assumed rate", the upgrade advisor marks them, and net worth ignores them. Set to 0 to leave tokens unpriced.',
             },
             guildCreditValue: {
                 id: 'guildCreditValue',

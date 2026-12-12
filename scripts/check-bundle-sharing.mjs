@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/combat-run-clock.js',
+        // The combat stats rows (combat) and the combat and loot panels (ui) time a live run through it
+        'One pure function over a snapshot and the shared action queue; no module state to share.',
+    ],
+    [
         'src/utils/chest-value-minimum.js',
         // The loot log (ui) and the dungeon ROI board (combat) mark a chest valued on real prices alone
         'Pure functions over an expected-value result and two string constants; no module state to share.',

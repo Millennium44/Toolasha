@@ -18,7 +18,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { calculateEnhancement, BLESSED_TEA_BASE_CHANCE } from '../enhancement-calculator.js';
+import { calculateEnhancement, protectionKeepChance, BLESSED_TEA_BASE_CHANCE } from '../enhancement-calculator.js';
 import {
     calculatePerAttemptMaterialCost,
     getCheapestProtectionPrice,
@@ -39,12 +39,18 @@ function buildLevelOutcomes({
     skipRatio,
     costPerAttempt,
     protectionCostOnFailure,
+    keepChance = 0,
 }) {
     const isProtected = protectFrom > 0 && i >= protectFrom;
     const failureDestination = isProtected ? i - 1 : 0;
     const failureNet = -(costPerAttempt + (isProtected ? protectionCostOnFailure : 0));
 
-    const outcomes = [{ prob: 1 - successChance, nextLevel: failureDestination, net: failureNet }];
+    // The consumed-protection failure (the plain failure when nothing is protected) always comes first
+    const failureProb = 1 - successChance;
+    const kept = isProtected ? failureProb * keepChance : 0;
+    const outcomes = [{ prob: failureProb - kept, nextLevel: failureDestination, net: failureNet }];
+    // Conservation: the protection item is kept, so that failure costs only the materials. The fall is the same
+    if (kept > 0) outcomes.push({ prob: kept, nextLevel: failureDestination, net: -costPerAttempt });
 
     if (blessedTea) {
         const skipChance = successChance * skipRatio;
@@ -69,7 +75,8 @@ function buildLevelOutcomes({
  * Build the level-by-level risk-of-ruin model for enhancing one item to a target level.
  * @param {string} itemHrid - Item being enhanced.
  * @param {Object} params - Same shape as calculateEnhancement()'s params (enhancingLevel,
- *   toolBonus, itemLevel, targetLevel, startLevel, protectFrom, blessedTea, guzzlingBonus, ...).
+ *   toolBonus, itemLevel, targetLevel, startLevel, protectFrom, blessedTea, guzzlingBonus, ...), where
+ *   `conservation` is the worn talisman's chance as a decimal (0 or missing: none).
  * @returns {{
  *   costPerAttempt: number,
  *   protectionCostOnFailure: number,
@@ -101,25 +108,29 @@ export function buildEnhancementModel(itemHrid, params) {
         blessedTeaBonus = BLESSED_TEA_BASE_CHANCE,
     } = params;
 
-    let calc;
-    try {
-        calc = calculateEnhancement(params);
-    } catch {
-        return null;
-    }
-    if (!calc?.successRates?.length) return null;
-
     const perAttemptMaterial = calculatePerAttemptMaterialCost(itemDetails);
     if (perAttemptMaterial.costPartial) return { error: 'incomplete-prices' };
     const costPerAttempt = perAttemptMaterial.cost;
 
     let protectionCostOnFailure = 0;
+    // Conservation (the talisman's chance, a decimal) keeps the protection item some of the time; never a Mirror
+    let keepChance = 0;
     if (protectFrom > 0 && protectFrom < targetLevel) {
         const protection = getCheapestProtectionPrice(itemHrid);
         // A protection whose own bill has an unpriced input is a lower bound: refused like a partial material
         if (!Number.isFinite(protection?.price) || protection.partial) return { error: 'incomplete-prices' };
         protectionCostOnFailure = protection.price;
+        keepChance = protectionKeepChance(params.conservation, protection.itemHrid);
     }
+
+    // The same keep chance the calculator thins its protection count with, so the expected figures agree
+    let calc;
+    try {
+        calc = calculateEnhancement({ ...params, conservation: keepChance });
+    } catch {
+        return null;
+    }
+    if (!calc?.successRates?.length) return null;
 
     // Same double-jump ratio buildEnhancementMarkov() applies: the item's own blessed-tea
     // flatBoost when the caller read one, otherwise the 1% base, scaled by guzzling.
@@ -135,12 +146,14 @@ export function buildEnhancementModel(itemHrid, params) {
             skipRatio,
             costPerAttempt,
             protectionCostOnFailure,
+            keepChance,
         })
     );
 
     return {
         costPerAttempt,
         protectionCostOnFailure,
+        protectionKeepChance: keepChance,
         maxSinglePossibleLoss: costPerAttempt + protectionCostOnFailure,
         expectedAttempts: calc.attempts,
         expectedProtectionCount: calc.protectionCount,

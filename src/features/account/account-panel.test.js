@@ -11,7 +11,14 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ data: {} }));
-const state = vi.hoisted(() => ({ account: null, liveFacts: null, opened: [] }));
+const state = vi.hoisted(() => ({
+    account: null,
+    full: null,
+    hidden: new Set(),
+    failWrite: false,
+    liveFacts: null,
+    opened: [],
+}));
 
 vi.mock('../../core/config.js', () => ({ default: { Z_FLOATING_PANEL: 1100, getSetting: () => true } }));
 vi.mock('../../core/storage.js', () => ({
@@ -35,9 +42,31 @@ vi.mock('./account-data.js', async () => {
     return {
         ...actual,
         cachedAccount: () => state.account,
-        refreshAccount: () => Promise.resolve(state.account),
+        // What a real read would give after the hidden record changed
+        refreshAccount: () => {
+            if (state.full) {
+                state.account = {
+                    ...state.full,
+                    characters: state.full.characters.filter((c) => !state.hidden.has(c.id)),
+                    hiddenCount: state.hidden.size,
+                };
+            }
+            return Promise.resolve(state.account);
+        },
     };
 });
+vi.mock('../../utils/hidden-characters.js', () => ({
+    hideCharacter: vi.fn(async (id) => {
+        if (state.failWrite) return false;
+        state.hidden.add(String(id));
+        return true;
+    }),
+    showAllCharacters: vi.fn(async () => {
+        if (state.failWrite) return false;
+        state.hidden.clear();
+        return true;
+    }),
+}));
 
 const { accountPanel, registerAccountRow } = await import('./account-panel.js');
 const { registeredRows } = await import('../../utils/overlay-rows.js');
@@ -104,6 +133,9 @@ function attentionRows() {
 beforeEach(() => {
     store.data = {};
     state.account = sampleAccount();
+    state.full = null;
+    state.hidden = new Set();
+    state.failWrite = false;
     state.liveFacts = {};
     state.opened = [];
 });
@@ -389,5 +421,59 @@ describe('the overlay tile', () => {
         row.render(container);
 
         expect(container.textContent).not.toContain('idle');
+    });
+});
+
+describe('hiding a character', () => {
+    const press = async (node) => {
+        node.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const control = (label) => [...accountPanel.panel.querySelectorAll('a')].find((a) => a.textContent === label);
+
+    beforeEach(() => {
+        state.full = sampleAccount();
+        accountPanel.show({ remember: false });
+    });
+
+    test('the logged-in character has no button, the other has one', () => {
+        expect([...accountPanel.panel.querySelectorAll('a')].filter((a) => a.textContent === '✕')).toHaveLength(1);
+    });
+
+    test('takes two presses, and "No" hides nothing', async () => {
+        await press(control('✕'));
+        expect(text()).toContain('Its history is kept');
+        await press(control('No'));
+        expect(state.hidden.size).toBe(0);
+        expect(text()).toContain('Alt');
+    });
+
+    test('Yes hides it from the list and the total, which says how many are hidden', async () => {
+        await press(control('✕'));
+        await press(control('Yes'));
+
+        expect(state.hidden.has('b')).toBe(true);
+        expect(text()).not.toContain('Alt');
+        expect(text()).toContain('Total (1 of 1 characters, 1 hidden)');
+        expect(text()).toContain('1 hidden · Show');
+    });
+
+    test('Show brings everyone back', async () => {
+        state.hidden.add('b');
+        accountPanel.render?.();
+        await press(control('Show'));
+
+        expect(state.hidden.size).toBe(0);
+        expect(text()).toContain('Alt');
+        expect(text()).not.toContain('hidden ·');
+    });
+
+    test('a failed write changes nothing on screen', async () => {
+        state.failWrite = true;
+        await press(control('✕'));
+        await press(control('Yes'));
+
+        expect(text()).toContain('Alt');
+        expect(text()).not.toContain('hidden');
     });
 });

@@ -28,6 +28,7 @@ import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { abilitySlotUnlocks, moveAbilitySlot } from './ability-order.js';
+import { simLevelWarnings } from './sim-level-warnings.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { COMBAT_SCROLL_LABELS, COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
 import {
@@ -3253,6 +3254,7 @@ export class SimEditor {
         }
 
         if (!this.skillingMode) {
+            html += `<div data-level-warnings>${this._levelWarningsHtml(dto, gameData)}</div>`;
             html += this._renderEquipmentSection(dto, gameData);
             html += this._renderAbilitiesSection(dto, gameData);
             html += this._renderConsumablesSection(dto, gameData);
@@ -3493,6 +3495,31 @@ export class SimEditor {
                 this._redrawTalismans(box, dto);
             }
         });
+    }
+
+    /**
+     * The lines for gear above the character's level and an ability in an Intelligence-locked slot. The sim still
+     * runs both; the lines only say what the game would not allow.
+     * @private
+     */
+    _levelWarningsHtml(dto, gameData) {
+        const warnings = simLevelWarnings(dto, gameData);
+        return [warnings.gear, warnings.abilities]
+            .filter(Boolean)
+            .map(
+                (line) =>
+                    `<div data-level-warning style="color:#e8c66c; font-size:11px; margin:0 0 8px;">${escapeHtml(line)}</div>`
+            )
+            .join('');
+    }
+
+    /**
+     * Redraw the level lines in place after a skill level moved (the editor is not redrawn for it).
+     * @private
+     */
+    _refreshLevelWarnings(dto) {
+        const box = this._editorEl?.querySelector('[data-level-warnings]');
+        if (box) box.innerHTML = this._levelWarningsHtml(dto, buildGameDataPayload());
     }
 
     /** @private */
@@ -5223,6 +5250,8 @@ export class SimEditor {
                     // Intelligence opens and shuts ability slots, which the move buttons depend on
                     this._refreshAbilityMoveButtons(dto);
                 }
+                // After the level is marked known, or a slot it locks would still read as open
+                this._refreshLevelWarnings(dto);
             });
         });
 

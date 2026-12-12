@@ -20,25 +20,15 @@
  *
  * ## Where the exchange rate comes from
  *
- * Three sources, in order, and each one that answers stops the search. The
+ * Two sources, in order, and each one that answers stops the search. The
  * setting's explicit zero is checked first as an opt-out, so it can suppress
- * even a client or dialog reading.
+ * even a client reading.
  *
- * **The client's own data**, if it publishes the exchange anywhere. Four shapes
- * are probed, because which one the game uses — if it uses any — has not been
- * verified against a live client: the token item carrying `guildCreditConversions`
- * of its own, exactly as every tradeable item that converts into credits does; a
- * shop map selling a credit for a token cost; a credit item naming what it costs
- * in tokens; and a guild-shaped map of `{creditItemHrid, guildTokenCount,
- * creditCount}` rules. All four are matched by shape rather than by hrid, so a
- * renamed map or a new credit color costs nothing. `source: 'client'` says so.
- *
- * **The Guild Shop dialog**, read off the screen by
- * `guild-token-exchange-capture.js` when the player opens it. This is where the
- * rate demonstrably is — the dialog says "1 → 10" for green credits — and a
- * reading taken from it is a fact about this game, so `source: 'captured'` is
- * not marked assumed. It is second only because client data, if it ever
- * materialises, needs no dialog to be opened first.
+ * **The client's own data**: the guild token item carries `guildCreditConversions`
+ * (credit, item count, credit count) exactly as every tradeable item that converts
+ * into credits does, and that is where the Guild Shop's rates are published. Four shapes
+ * are still probed, so a renamed map or a new credit color costs nothing; all are matched by shape
+ * rather than by hrid. `source: 'client'` says so.
  *
  * **The `guildTokenCreditRate` setting**, a credits-per-token number the player
  * types in. Its default is an assumption, not a reading, so a valuation built on
@@ -65,39 +55,6 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import {
-    capturedTokenExchanges as bundledCapturedTokenExchanges,
-    hydrateCapturedTokenExchanges as bundledHydrateCapturedTokenExchanges,
-} from './guild-token-exchange-capture.js';
-import { guildTokenExchangeCapture } from '../../utils/bundle-bridge.js';
-
-/**
- * The captured Guild Shop exchanges from the live combat-bundle copy, falling
- * back to this bundle's own copy in the dev-standalone build.
- * @returns {Array} Captured exchange readings
- */
-function capturedTokenExchanges() {
-    return guildTokenExchangeCapture()?.capturedTokenExchanges?.() ?? bundledCapturedTokenExchanges();
-}
-
-/**
- * Load the stored Guild Shop readings into the capture module this valuation reads.
- *
- * The capture table is read from storage once, and only the Guild Credit Value
- * feature used to ask for it, so a valuation run with that setting off never saw
- * a stored reading. Anything that values tokens on its own (the upgrade advisor)
- * awaits this first. It goes through the bridge for the same reason the reads do:
- * the live copy is the shared library's, not this bundle's own.
- *
- * @returns {Promise<void>} Resolves when the stored readings are in memory (never rejects)
- */
-export async function hydrateTokenExchangeCaptures() {
-    try {
-        await (guildTokenExchangeCapture()?.hydrateCapturedTokenExchanges ?? bundledHydrateCapturedTokenExchanges)();
-    } catch (error) {
-        console.error('[GuildTokenValue] Could not load the stored exchange readings:', error);
-    }
-}
 import { buildGoldPerCredit } from '../../utils/guild-credit-pricing.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 
@@ -134,10 +91,9 @@ export const DEFAULT_TOKEN_CREDIT_RATE = 1;
  * so the table survives an hrid being spelled differently, and so a color the
  * game adds later is left unpriced instead of quietly inheriting a neighbor's rate.
  *
- * These are constants, not readings, and they are exact: nothing derived from one
- * carries the approximation mark a captured reading does. A capture still beats
- * them for its own color, because the game can rebalance and an observation of
- * today's shop is worth more than yesterday's constant. The one place both the
+ * These are constants, not readings, and they are exact. The client's own
+ * `guildCreditConversions` beat them for their color, because the game can
+ * rebalance and the published rate is worth more than yesterday's constant. The one place both the
  * shrine planner (`guild-credit-value.js`) and the upgrade advisor read them from.
  */
 export const DEFAULT_TOKEN_RATES = {
@@ -157,7 +113,7 @@ const CREDIT_COLOR = /(?:^|[/_])([a-z]+)_guild_credit(?:$|[/_])/;
 /**
  * The standard exchange for one credit color, from {@link DEFAULT_TOKEN_RATES}.
  *
- * Shaped exactly like a captured reading so a caller cannot tell the two apart
+ * Shaped exactly like a client reading so a caller cannot tell the two apart
  * except by `source`, which is the one thing the captions care about.
  *
  * @param {string} creditItemHrid - Credit hrid
@@ -341,50 +297,35 @@ export function exchangesFromClientData(clientData) {
 }
 
 /**
- * The token→credit exchange rate: from the client when it publishes one, from
- * the Guild Shop dialog when it has been opened, and from the player's setting
- * when neither has anything to say.
+ * The token→credit exchange rate: from the client when it publishes one, and from the player's setting
+ * when it does not.
  *
  * @param {Object} [options] - Overrides, for tests
  * @param {Object} [options.clientData] - Init client data; read from the data manager when omitted
- * @param {Array<Object>} [options.capturedExchanges] - Readings taken off the Guild Shop dialog
  * @param {Function} [options.getSetting] - Settings reader
  * @param {boolean} [options.defaultRates=false] - Fall back to the game's per-color table
- *   ({@link DEFAULT_TOKEN_RATES}) before the setting, filling every color a capture does not name. Only for
- *   a caller that prices a purchase (the upgrade advisor); net worth and the loot log leave it off and keep
- *   refusing anything the game or the dialog did not say
+ *   ({@link DEFAULT_TOKEN_RATES}) before the setting. Only for a caller that prices a purchase (the upgrade
+ *   advisor); net worth and the loot log leave it off and keep refusing anything the game did not say
  * @returns {{exchanges: Array<Object>, source: string}} Exchanges and where they came from
- *   (`'client'`, `'captured'`, `'default'`, `'setting'`, or `'unknown'` when nothing is priceable)
+ *   (`'client'`, `'default'`, `'setting'`, or `'unknown'` when nothing is priceable)
  */
-export function readTokenCreditExchange({ clientData, capturedExchanges, getSetting, defaultRates = false } = {}) {
+export function readTokenCreditExchange({ clientData, getSetting, defaultRates = false } = {}) {
     const read = getSetting || ((key, fallback) => config.getSettingValue?.(key, fallback) ?? fallback);
     const rate = Number(read(TOKEN_CREDIT_RATE_SETTING, DEFAULT_TOKEN_CREDIT_RATE));
-    // Zero is the explicit off switch, even when a live or captured rate exists.
+    // Zero is the explicit off switch, even when the client publishes a rate.
     if (rate === 0) return { exchanges: [], source: 'unknown' };
 
     const data = clientData || dataManager.getInitClientData?.() || {};
     const fromClient = exchangesFromClientData(data);
     if (fromClient.length > 0) return { exchanges: fromClient, source: 'client' };
 
-    const fromDialog = (capturedExchanges || capturedTokenExchanges()).filter(
-        (exchange) => isGuildCreditHrid(exchange?.creditItemHrid) && Number(exchange?.creditsPerToken) > 0
-    );
-    const captured = fromDialog.map((exchange) => ({ ...exchange, via: 'captured' }));
-
     if (defaultRates) {
-        // The game's own per-color table fills every color the shop has not been
-        // opened for; a capture shadows only its own color. Returning the captures
-        // alone would value a token on the one color the dialog happened to show
-        const seen = new Set(captured.map((exchange) => exchange.creditItemHrid));
+        // The game's own per-color table fills every color the client data does not name
         const fromTable = Object.keys(data.itemDetailMap || {})
-            .filter((hrid) => isGuildCreditHrid(hrid) && !seen.has(hrid))
+            .filter((hrid) => isGuildCreditHrid(hrid))
             .map((hrid) => defaultTokenRate(hrid))
             .filter(Boolean);
-        if (captured.length + fromTable.length > 0) {
-            return { exchanges: [...captured, ...fromTable], source: captured.length > 0 ? 'captured' : 'default' };
-        }
-    } else if (captured.length > 0) {
-        return { exchanges: captured, source: 'captured' };
+        if (fromTable.length > 0) return { exchanges: fromTable, source: 'default' };
     }
 
     // Invalid or negative settings are not rates either.
@@ -456,7 +397,6 @@ export function tokenExchangeOptions(pricingMode = 'ask', { goldPerCredit, conte
  * @param {string} [pricingMode='ask'] - Pricing side for the credit half ('ask', 'bid' or 'average')
  * @param {Object} [options] - Overrides, for tests
  * @param {Object} [options.clientData] - Init client data
- * @param {Array<Object>} [options.capturedExchanges] - Readings taken off the Guild Shop dialog
  * @param {Object} [options.goldPerCredit] - Prebuilt credit→gold map, to avoid rebuilding it per call
  * @param {Function} [options.getSetting] - Settings reader
  * @returns {{gold: number|null, creditsPerToken: number|null, creditItemHrid: string|null,
@@ -551,11 +491,9 @@ export function describeGuildTokenGold(tokenCount, pricingMode = 'ask', options 
             (valuation.assumed
                 ? 'The rate is the guildTokenCreditRate setting, not a figure the game published — ' +
                   'check the Guild Shop and correct it there.'
-                : valuation.source === 'captured'
-                  ? 'The rate was read off the Guild Shop exchange dialog itself.'
-                  : valuation.source === 'default'
-                    ? "The rate is the guild shop's standard per-color exchange, not yet read off the game."
-                    : "The rate is the game's own guild shop exchange."),
+                : valuation.source === 'default'
+                  ? "The rate is the guild shop's standard per-color exchange, not read off the game."
+                  : "The rate is the game's own guild shop exchange."),
         valuation,
     };
 }
@@ -569,8 +507,6 @@ function describeSource(source) {
     switch (source) {
         case 'client':
             return "the game's own client data";
-        case 'captured':
-            return 'the Guild Shop dialog, read off the screen';
         case 'default':
             return "the Guild Shop's standard per-color rates";
         case 'setting':
@@ -603,7 +539,7 @@ function creditName(creditItemHrid, itemDetailMap) {
  * @param {string} [pricingMode='ask'] - Pricing side for the credit half
  * @param {Object} [options] - Overrides, as {@link tokenExchangeOptions} takes them
  * @returns {{source: string, sourceText: string, pricingMode: string, rows: Array<Object>,
- *   best: Object|null, goldPerToken: number|null, captured: Array<Object>}} The report
+ *   best: Object|null, goldPerToken: number|null}} The report
  */
 export function collectTokenExchangeDebug(pricingMode = 'ask', options = {}) {
     const { options: found, best, source, pricingMode: mode } = tokenExchangeOptions(pricingMode, options);
@@ -622,7 +558,6 @@ export function collectTokenExchangeDebug(pricingMode = 'ask', options = {}) {
         rows,
         best: best ? { ...best, name: creditName(best.creditItemHrid, itemDetailMap) } : null,
         goldPerToken: best?.gold ?? null,
-        captured: options.capturedExchanges || capturedTokenExchanges(),
     };
 }
 
@@ -638,7 +573,7 @@ export function formatTokenExchangeReport(report) {
 
     if (!report?.rows?.length) {
         lines.push('No exchange rates are known, so guild tokens are shown as a bare count.');
-        lines.push('Open a Guild Shop exchange dialog with a Guild Token selected, or set guildTokenCreditRate.');
+        lines.push('The game published no exchange rate for guild tokens here: set guildTokenCreditRate.');
         return lines.join('\n');
     }
 

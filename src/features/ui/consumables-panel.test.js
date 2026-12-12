@@ -1565,6 +1565,44 @@ describe('the labyrinth buy all', () => {
         expect(shopping.calls[0].items.every((i) => typeof i.name === 'string' && i.name)).toBe(true);
     });
 
+    describe('the crates a restock is sized for', () => {
+        const crates = () =>
+            consumablesPanel
+                ._labNeedsPerRun()
+                .filter((need) => need.itemHrid.endsWith('_crate'))
+                .map((need) => [need.itemHrid, need.perRun]);
+
+        test("are the ones picked now, not the last run's", () => {
+            game.characterData.labyrinth = {
+                isActive: false,
+                teaCrateItemHrid: '/items/basic_tea_crate',
+                foodCrateItemHrid: '/items/basic_food_crate',
+            };
+            game.characterData.characterSetting = {
+                labyrinthTeaCrateHrid: '/items/expert_tea_crate',
+                labyrinthCoffeeCrateHrid: '/items/expert_coffee_crate',
+            };
+            expect(crates()).toEqual([
+                ['/items/expert_tea_crate', 1],
+                ['/items/expert_coffee_crate', 1],
+            ]);
+        });
+
+        test('are none when nothing is picked, whatever the last run carried', () => {
+            game.characterData.labyrinth = { isActive: false, teaCrateItemHrid: '/items/basic_tea_crate' };
+            game.characterData.characterSetting = { labyrinthTeaCrateHrid: '', labyrinthCoffeeCrateHrid: '' };
+            expect(crates()).toEqual([]);
+            game.characterData.characterSetting = undefined;
+            expect(crates()).toEqual([]);
+        });
+
+        test("ignore the crates of a run that is still open: they are not the next run's", () => {
+            game.characterData.labyrinth = { isActive: true, teaCrateItemHrid: '/items/basic_tea_crate' };
+            game.characterData.characterSetting = { labyrinthTeaCrateHrid: '/items/expert_tea_crate' };
+            expect(crates()).toEqual([['/items/expert_tea_crate', 1]]);
+        });
+    });
+
     test('a narrow panel stacks the lab rows in two lines with the name and Lasts, not a seven-column grid', async () => {
         consumablesPanel.show();
         await settled();

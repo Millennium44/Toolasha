@@ -38,9 +38,9 @@
  *
  * ## What the next reroll costs
  *
- * The game's cowbell reroll price doubles each time it is used, per task:
- * 1 → 2 → 4 → 8 → 16 → 32, capped at the last step. The coin price stays at 10K
- * on every reroll (measured live 2026-12-10). That formula is what prices a card
+ * The game doubles a task's reroll price each time it is used, per currency and
+ * per task: 10K → 20K → 40K → 80K → 160K → 320K coins, and 1 → 2 → 4 → 8 → 16 →
+ * 32 cowbells, each capped at the last step (task-reroll-prices.js). That prices a card
  * whose chooser is shut. When the chooser is open its own Pay buttons are the
  * source of truth instead — they are what the click will actually spend, and a
  * build that changes the progression changes them first.
@@ -98,6 +98,7 @@ import taskRerollProtection from './task-reroll-protection.js';
 import { getCowbellValue } from './task-profit-calculator.js';
 import { GAME_COLORS, stopButtonHover, styleGameButton } from '../../utils/game-look.js';
 import { findRerollOptions } from './task-reroll-options.js';
+import { coinRerollPrice } from './task-reroll-prices.js';
 
 const CHIP_ID = 'mwi-task-reroll-walk-chip';
 const BUTTON_CLASS = 'mwi-task-reroll-walk-btn';
@@ -148,8 +149,6 @@ const SERVER_SETTLE_MS = 2500;
 /** One frame: an early re-plan waits this long so a burst of board mutations makes one re-plan */
 const FRAME_MS = 16;
 
-/** The coin reroll price, flat at 10K (measured live) */
-const COIN_REROLL_COST = 10000;
 /** The same ladder in cowbells, which starts at one */
 const COWBELL_REROLL_CAP = 32;
 
@@ -197,7 +196,7 @@ function cowbellLabel(cowbells) {
 /**
  * What the task's next reroll costs in each currency, by the game's own ladder.
  *
- * Cowbells double and cap; coins stay flat. Paying coins five times does
+ * Each currency doubles independently and caps: paying coins five times does
  * not make the first cowbell reroll any dearer.
  *
  * @param {Object|null} quest - The card's characterQuest
@@ -207,7 +206,7 @@ export function nextRerollCosts(quest) {
     if (!quest) return null;
     const cowbellCount = Number(quest.cowbellRerollCount) || 0;
     return {
-        coin: COIN_REROLL_COST,
+        coin: coinRerollPrice(quest.coinRerollCount),
         cowbell: Math.min(Math.pow(2, cowbellCount), COWBELL_REROLL_CAP),
     };
 }
@@ -636,8 +635,17 @@ class TaskRerollWalk {
             // One transaction for all six records, not three scoped reads of
             // up to two apiece. `prefetched` lets `initialize` fold them into
             // the batch it was opening anyway.
-            const caps = prefetched ?? (await storage.getMany(capKeys(), 'settings'));
+            // Without a prefetched batch this is a start: the protected list comes with it, so a task
+            // protected since the page loaded is still protected if the shield is not up to say so
+            const protectedKey = prefetched ? null : protectedStorageKey();
+            const caps = prefetched ?? (await storage.getMany(capKeys().concat(protectedKey), 'settings'));
             if (!current()) return;
+            // Nothing stored is "unknown", not "nothing protected": only a list that was read replaces the copy,
+            // and never while the shield is up, whose set is the live one
+            if (protectedKey && caps.get(protectedKey) != null && !this._hasLiveCapBlock()) {
+                const stored = storage.parseJSON(caps.get(protectedKey), protectedKey, null);
+                if (Array.isArray(stored)) this.protectedHrids = new Set(stored);
+            }
             const capProtectionEnabled = Boolean(await readScopedFrom('taskCapProtection', caps, 'settings', false));
             if (!current()) return;
             const coinThreshold =
@@ -706,17 +714,24 @@ class TaskRerollWalk {
      * The protected-task list as it stands *now*.
      *
      * The shield popup writes its own module's set the instant a row is
-     * clicked, before the storage round-trip resolves; the walk's copy is read
-     * from storage once at start-up and stays as the fallback for a session
-     * where reroll protection is switched off (whose popup cannot edit the
-     * list anyway).
+     * clicked, before the storage round-trip resolves. The walk keeps its own
+     * copy as the fallback for when reroll protection is switched off, and that
+     * copy must not be the one read at page load: a task protected since, with
+     * the shield then switched off, would be rerolled. So the copy follows the
+     * live set whenever it is read, and a start re-reads storage (see
+     * `_loadThresholds`) when the shield is not up to be read.
      *
      * @returns {Set<string>}
      * @private
      */
     _liveProtectedHrids() {
         const instance = taskRerollProtection?.protection;
-        return instance?.isInitialized ? instance.protectedHrids : this.protectedHrids;
+        if (!instance?.isInitialized) return this.protectedHrids;
+        const live = instance.protectedHrids;
+        if (live.size !== this.protectedHrids.size || [...live].some((hrid) => !this.protectedHrids.has(hrid))) {
+            this.protectedHrids = new Set(live);
+        }
+        return live;
     }
 
     /**

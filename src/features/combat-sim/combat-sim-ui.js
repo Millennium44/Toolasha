@@ -73,7 +73,7 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
-import { abilityBookKeys, guildZoneInputs, loadZoneRunInputs } from './zone-run-key.js';
+import { abilityBookKeys, guildZoneInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '../../utils/panel-geometry.js';
@@ -284,6 +284,7 @@ import {
     saveTriggerResult,
     triggerRunSignature,
 } from './trigger-result-cache.js';
+import { readHoursBox, resolveHours } from './sim-hours-input.js';
 import storage from '../../core/storage.js';
 import { upgradeRequirementHtml } from '../../utils/item-requirements.js';
 import { ladderScoreRows } from '../../utils/zone-score.js';
@@ -5348,8 +5349,22 @@ class CombatSimUI {
             ['#mwi-csim-upgrade-hours', '#mwi-csim-hours'],
         ]) {
             this.panel.querySelector(id)?.addEventListener('change', (e) => {
+                // The box is rewritten to the hours that will run, and the twin shows the same
+                const hours = readHoursBox(e.target, {
+                    fallback: config.getSettingValue('combatSim_defaultHours', 100),
+                    max: 10000,
+                });
                 const twin = this.panel.querySelector(twinId);
-                if (twin) twin.value = e.target.value;
+                if (twin) twin.value = String(hours);
+            });
+        }
+        // The other two boxes have no twin; they too show what will run as soon as they are edited
+        for (const [id, key, base] of [
+            ['#mwi-csim-allzones-hours', 'combatSim_allZonesDefaultHours', 10],
+            ['#mwi-csim-seek-hours', 'combatSim_seekDefaultHours', 10],
+        ]) {
+            this.panel.querySelector(id)?.addEventListener('change', (e) => {
+                readHoursBox(e.target, { fallback: config.getSettingValue(key, base), max: 10000 });
             });
         }
         this.panel.querySelector('#mwi-csim-upgrade-run').addEventListener('click', () => this._onUpgradeAnalyze());
@@ -8266,10 +8281,10 @@ class CombatSimUI {
         }
 
         const hoursEl = this.panel?.querySelector('#mwi-csim-seek-hours');
-        const hours = Math.min(
-            10000,
-            Math.max(1, parseInt(hoursEl?.value) || config.getSettingValue('combatSim_seekDefaultHours', 10))
-        );
+        const hours = readHoursBox(hoursEl, {
+            fallback: config.getSettingValue('combatSim_seekDefaultHours', 10),
+            max: 10000,
+        });
 
         this._runStarting = true;
         const startToken = ++this._runStartToken;
@@ -8775,14 +8790,11 @@ class CombatSimUI {
 
         const zoneHrid = this.panel.querySelector('#mwi-csim-zone')?.value;
         const difficultyTier = parseInt(this.panel.querySelector('#mwi-csim-tier')?.value) || 0;
-        const hours = Math.min(
-            10000,
-            Math.max(
-                1,
-                parseInt(this.panel.querySelector('#mwi-csim-hours')?.value) ||
-                    config.getSettingValue('combatSim_defaultHours', 100)
-            )
-        );
+        const hours = readHoursBox(this.panel.querySelector('#mwi-csim-hours'), {
+            fallback: config.getSettingValue('combatSim_defaultHours', 100),
+            max: 10000,
+        });
+        this._syncHoursTwins('#mwi-csim-hours');
 
         if (!zoneHrid) {
             this._setStatus('No zone selected.');
@@ -9142,14 +9154,10 @@ class CombatSimUI {
         // built from is this mode's, whatever the checkbox says by then
         const soloVsParty = this._allZonesMode === SOLO_VS_PARTY_MODE;
 
-        const hours = Math.min(
-            10000,
-            Math.max(
-                1,
-                parseInt(this.panel.querySelector('#mwi-csim-allzones-hours')?.value) ||
-                    config.getSettingValue('combatSim_allZonesDefaultHours', 10)
-            )
-        );
+        const hours = readHoursBox(this.panel.querySelector('#mwi-csim-allzones-hours'), {
+            fallback: config.getSettingValue('combatSim_allZonesDefaultHours', 10),
+            max: 10000,
+        });
 
         const gameData = buildGameDataPayload();
         if (!gameData) {
@@ -13431,8 +13439,13 @@ class CombatSimUI {
                 values[field] = kind === 'checkbox' ? Boolean(el.checked) : String(el.value);
             }
             const record = { v: 1, values };
-            const hours = parseInt(this.panel.querySelector('#mwi-csim-upgrade-hours')?.value);
-            if (Number.isFinite(hours) && hours >= 1 && hours <= 10000) record.hours = hours;
+            const hoursText = String(this.panel.querySelector('#mwi-csim-upgrade-hours')?.value ?? '').trim();
+            if (hoursText !== '') {
+                record.hours = resolveHours(hoursText, {
+                    fallback: config.getSettingValue('combatSim_defaultHours', 100),
+                    max: 10000,
+                });
+            }
             const player = this._upgradePlayerPick;
             if (player) record.player = { name: player.name, nth: player.nth };
             await writeScoped(UPGRADE_INPUTS_KEY, record, 'settings');
@@ -14557,15 +14570,6 @@ class CombatSimUI {
     }
 
     /**
-     * Load the stored inputs the Compare zones reuse key reads from memory, then draw the line under it again.
-     * @private
-     */
-    async _loadZoneInputs() {
-        await loadZoneRunInputs();
-        this._refreshZonesNote();
-    }
-
-    /**
      * The line under Compare zones: how many simulations the run will start, zone by zone, and which zones it
      * can take from an earlier run unchanged.
      * @private
@@ -14580,11 +14584,6 @@ class CombatSimUI {
         }
         el.style.display = 'block';
         if (this._isBusy()) return;
-        if (!this._zoneInputsLoaded) {
-            // The keys below read the stored Guild Shop readings from memory: draw this line again once loaded
-            this._zoneInputsLoaded = true;
-            this._loadZoneInputs();
-        }
         const scenarios = this._zoneScenarios();
         const roster = this._allPlayersRoster();
         const modes = this._getUpgradeModes();
@@ -14810,9 +14809,6 @@ class CombatSimUI {
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
-            // The reuse keys read the stored Guild Shop readings from memory; load them first so the key built
-            // here is the one the estimate line builds
-            await loadZoneRunInputs();
         } catch (error) {
             release();
             console.error('[CombatSimUI] Failed to load players for upgrade analysis:', error);
@@ -15263,23 +15259,32 @@ class CombatSimUI {
     }
 
     /**
+     * The Configure and Upgrade Hours boxes are one setting: after a read rewrote one, the other shows the same.
+     * @param {string} sourceId - Selector of the box that was just read
+     * @private
+     */
+    _syncHoursTwins(sourceId) {
+        const twinId = sourceId === '#mwi-csim-hours' ? '#mwi-csim-upgrade-hours' : '#mwi-csim-hours';
+        const source = this.panel?.querySelector(sourceId);
+        const twin = this.panel?.querySelector(twinId);
+        if (source && twin) twin.value = source.value;
+    }
+
+    /**
      * The Upgrade tab's inputs that do not depend on the player: the zone and tier, hours, the checked sets and
      * the level boxes, as an Analyze reads them.
      * @returns {Object} `{ zoneHrid, difficultyTier, hours, upgradeModes, abilityLevelType, abilityTargetLevel,
      *   abilitySteps, combatLevelType, combatLevelBoost, combatLevelSteps, charmTier, charmEnhancement }`
      * @private
      */
-    _readUpgradeInputs() {
+    _readUpgradeInputs({ commit = false } = {}) {
         const zoneHrid = this.panel.querySelector('#mwi-csim-zone')?.value;
         const difficultyTier = parseInt(this.panel.querySelector('#mwi-csim-tier')?.value) || 0;
-        const hours = Math.min(
-            10000,
-            Math.max(
-                1,
-                parseInt(this.panel.querySelector('#mwi-csim-upgrade-hours')?.value) ||
-                    config.getSettingValue('combatSim_defaultHours', 100)
-            )
-        );
+        // Estimates read the box as it stands; only a run (commit) rewrites it, so typing is never overwritten
+        const hoursBox = this.panel.querySelector('#mwi-csim-upgrade-hours');
+        const hoursLimits = { fallback: config.getSettingValue('combatSim_defaultHours', 100), max: 10000 };
+        const hours = commit ? readHoursBox(hoursBox, hoursLimits) : resolveHours(hoursBox?.value, hoursLimits);
+        if (commit) this._syncHoursTwins('#mwi-csim-upgrade-hours');
         // Trigger tuning is its own run (the Tune triggers section); Analyze never runs it
         const upgradeModes = this._getUpgradeModes();
         const abilityLevelType = this.panel.querySelector('#mwi-csim-upgrade-level-type')?.value || 'increment';
@@ -15457,7 +15462,7 @@ class CombatSimUI {
             combatLevelSteps,
             charmTier,
             charmEnhancement,
-        } = this._readUpgradeInputs();
+        } = this._readUpgradeInputs({ commit: true });
 
         if (!upgradeModes.length) {
             this._setStatus('Check at least one upgrade type to include.');

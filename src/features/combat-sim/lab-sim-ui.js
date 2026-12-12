@@ -142,6 +142,7 @@ import {
 } from './lab-token-buffs.js';
 import { scopeEquipmentToSkill } from './skilling-gear-candidates.js';
 import { collapseHeaderHtml, enhanceCollapsibles } from './collapsible-sections.js';
+import { readHoursBox, readWholeNumberBox } from './sim-hours-input.js';
 import {
     MAX_QUEUED_SWAPS,
     extractAbilityOrderSection,
@@ -2198,6 +2199,7 @@ class LabSimUI {
             this._onTriggerScopeChanged();
         });
         this.panel.querySelector('#mwi-labsim-level').addEventListener('change', () => {
+            this._readRoomLevelBox();
             this._refreshLevelSourceReadout();
             this._onTriggerScopeChanged();
         });
@@ -2231,8 +2233,7 @@ class LabSimUI {
         // every other labyrinth sim, so the twin box on the Upgrade tab is kept
         // in step the way the precision inputs already are.
         this.panel.querySelector('#mwi-labsim-maxhours').addEventListener('change', (e) => {
-            const n = Math.max(1, parseInt(e.target.value) || DEFAULT_LAB_SIM_MAX_HOURS);
-            e.target.value = String(n);
+            const n = readHoursBox(e.target, { fallback: DEFAULT_LAB_SIM_MAX_HOURS });
             config.setSettingValue('labyrinthSimMaxHours', n);
             const twin = this.panel.querySelector('#mwi-labsim-upgrade-maxhours');
             if (twin) twin.value = String(n);
@@ -2261,8 +2262,7 @@ class LabSimUI {
             if (twin) twin.value = String(n);
         });
         this.panel.querySelector('#mwi-labsim-upgrade-maxhours').addEventListener('change', (e) => {
-            const n = Math.max(1, parseInt(e.target.value) || DEFAULT_LAB_SIM_MAX_HOURS);
-            e.target.value = String(n);
+            const n = readHoursBox(e.target, { fallback: DEFAULT_LAB_SIM_MAX_HOURS });
             config.setSettingValue('labyrinthSimMaxHours', n);
             const twin = this.panel.querySelector('#mwi-labsim-maxhours');
             if (twin) twin.value = String(n);
@@ -2553,6 +2553,31 @@ class LabSimUI {
         select.value = String(index);
         // Pin what we landed on so the next rebuild keeps it.
         this._upgradePlayerName = playerInfo[index]?.name || null;
+    }
+
+    /**
+     * The Single Sim room level: 1 to 1300, and the box is rewritten to the level that will run
+     * (a blank or unreadable box runs 100, as it always has).
+     * @returns {number}
+     * @private
+     */
+    _readRoomLevelBox() {
+        return readWholeNumberBox(this.panel?.querySelector('#mwi-labsim-level'), { fallback: 100, min: 1, max: 1300 });
+    }
+
+    /**
+     * The Max hours box ("#id"), rewritten to the hours that will run; the twin box on the other tab shows the same.
+     * @param {string} selector - '#mwi-labsim-maxhours' or '#mwi-labsim-upgrade-maxhours'
+     * @returns {number}
+     * @private
+     */
+    _readLabMaxHours(selector) {
+        const hours = readHoursBox(this.panel?.querySelector(selector), { fallback: DEFAULT_LAB_SIM_MAX_HOURS });
+        const twinSelector =
+            selector === '#mwi-labsim-maxhours' ? '#mwi-labsim-upgrade-maxhours' : '#mwi-labsim-maxhours';
+        const twin = this.panel?.querySelector(twinSelector);
+        if (twin) twin.value = String(hours);
+        return hours;
     }
 
     /**
@@ -3975,7 +4000,7 @@ class LabSimUI {
         const ownerId = dataManager.getCurrentCharacterId();
 
         const monsterHrid = this.panel.querySelector('#mwi-labsim-monster')?.value;
-        const roomLevel = parseInt(this.panel.querySelector('#mwi-labsim-level')?.value) || 100;
+        const roomLevel = this._readRoomLevelBox();
 
         // Single Sim run caps. "Uncapped" ignores both numbers (they stay in the
         // fields) and runs to the precision target; otherwise the Max fights and
@@ -3983,10 +4008,7 @@ class LabSimUI {
         // high enough that only precision can end the run — a finite sentinel
         // keeps the engine's stop rule and the progress/ETA math well-defined.
         const uncapped = this.panel.querySelector('#mwi-labsim-uncapped')?.checked;
-        const maxHoursCap = Math.max(
-            1,
-            parseInt(this.panel.querySelector('#mwi-labsim-maxhours')?.value) || DEFAULT_LAB_SIM_MAX_HOURS
-        );
+        const maxHoursCap = this._readLabMaxHours('#mwi-labsim-maxhours');
         const maxTrials = uncapped ? Number.MAX_SAFE_INTEGER : LAB_SIM_MAX_FIGHTS;
         const hours = uncapped ? 1e6 : maxHoursCap;
 
@@ -4654,10 +4676,7 @@ class LabSimUI {
         let roomLevel;
         if (forRun && gameData) {
             const uncapped = this.panel?.querySelector('#mwi-labsim-upgrade-uncapped')?.checked;
-            const maxHours = Math.max(
-                1,
-                parseInt(this.panel?.querySelector('#mwi-labsim-upgrade-maxhours')?.value) || DEFAULT_LAB_SIM_MAX_HOURS
-            );
+            const maxHours = this._readLabMaxHours('#mwi-labsim-upgrade-maxhours');
             roomLevel = await this._resolveUpgradeRoomLevel({
                 monsterHrid,
                 gameData,
@@ -5525,10 +5544,7 @@ class LabSimUI {
 
             // Stopping rules as the generated run reads them
             const uncapped = this.panel.querySelector('#mwi-labsim-upgrade-uncapped')?.checked;
-            const maxHours = Math.max(
-                1,
-                parseInt(this.panel.querySelector('#mwi-labsim-upgrade-maxhours')?.value) || DEFAULT_LAB_SIM_MAX_HOURS
-            );
+            const maxHours = this._readLabMaxHours('#mwi-labsim-upgrade-maxhours');
             const hours = uncapped ? 1e6 : maxHours;
             const precision = {
                 targetHalfWidth:
@@ -5847,10 +5863,7 @@ class LabSimUI {
         // fields) and lets each comparison's baseline run to the precision
         // target; the finite sentinels keep progress/ETA math well-defined.
         const upgradeUncapped = this.panel.querySelector('#mwi-labsim-upgrade-uncapped')?.checked;
-        const upgradeMaxHours = Math.max(
-            1,
-            parseInt(this.panel.querySelector('#mwi-labsim-upgrade-maxhours')?.value) || DEFAULT_LAB_SIM_MAX_HOURS
-        );
+        const upgradeMaxHours = this._readLabMaxHours('#mwi-labsim-upgrade-maxhours');
         const upgradeMaxFights = LAB_SIM_MAX_FIGHTS;
         const hours = upgradeUncapped ? 1e6 : upgradeMaxHours;
         // Bounds the baseline sim each comparison is paired against: it stops at

@@ -271,9 +271,7 @@ class OfflineProgressEconomics {
             ...economics,
             experience,
             experiencePerHour:
-                experience > 0 && economics.durationSeconds > 0
-                    ? (experience * 3600) / economics.durationSeconds
-                    : null,
+                experience > 0 && economics.earnedSeconds > 0 ? (experience * 3600) / economics.earnedSeconds : null,
         };
     }
 

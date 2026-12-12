@@ -19,7 +19,7 @@ const guild = vi.hoisted(() => ({
 }));
 
 /** What the token valuation the advisor asks for comes back as, and what it was asked with */
-const token = vi.hoisted(() => ({ valuation: null, hydrated: 0, askedWith: [] }));
+const token = vi.hoisted(() => ({ valuation: null, askedWith: [] }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -71,9 +71,6 @@ vi.mock('../guild/guild-token-value.js', () => ({
         token.askedWith.push(options);
         return token.valuation;
     }),
-    hydrateTokenExchangeCaptures: vi.fn(async () => {
-        token.hydrated += 1;
-    }),
     describeGuildTokenGold: vi.fn((tokens, _mode, options = {}) => {
         const rate = options.valuation?.gold;
         if (!(tokens > 0) || !(rate > 0)) return null;
@@ -93,10 +90,6 @@ const {
     explainUpgradeCost,
     calculateUpgradeCost,
     planWithinBudget,
-    runUpgradeAnalysis,
-    runLabyrinthUpgradeAnalysis,
-    runLabyrinthAllFightsAnalysis,
-    runSkillingUpgradeAnalysis,
 } = await import('./upgrade-advisor.js');
 
 const FORCE_HRID = '/guild_buffs/force_combat';
@@ -153,7 +146,6 @@ beforeEach(() => {
     guild.shrineLevels = {};
     guild.character = { characterAbilities: [], guild: { id: 899 }, guildCharacterMap: {} };
     token.valuation = rate(10);
-    token.hydrated = 0;
     token.askedWith = [];
 });
 
@@ -391,19 +383,7 @@ describe("another player's guild is not the local guild", () => {
     });
 });
 
-describe('the analyses load the stored exchange readings first', () => {
-    test.each([
-        ['runUpgradeAnalysis', runUpgradeAnalysis],
-        ['runLabyrinthUpgradeAnalysis', runLabyrinthUpgradeAnalysis],
-        ['runLabyrinthAllFightsAnalysis', runLabyrinthAllFightsAnalysis],
-        ['runSkillingUpgradeAnalysis', runSkillingUpgradeAnalysis],
-    ])('%s awaits the hydration before anything is priced', async (_name, run) => {
-        // buildGameDataPayload is mocked to nothing, so each run ends at "No game data" right after the await
-        await expect(run({}, () => {}, {})).rejects.toThrow();
-
-        expect(token.hydrated).toBe(1);
-    });
-
+describe('the skilling run', () => {
     test('the skilling run forwards the Upgrade tab cap and the same-guild rule to the generator', () => {
         const source = readFileSync(new URL('./upgrade-advisor.js', import.meta.url), 'utf8');
         const call = source.slice(source.indexOf('generateGuildShrineCandidates(editorDTO, {'));

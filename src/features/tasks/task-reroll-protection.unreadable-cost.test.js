@@ -22,11 +22,9 @@ beforeEach(() => {
 });
 
 test('a price the button does not state is read off the quest ladder', () => {
-    // Coins stay at 10K however many are spent (measured live): under an 80K cap, never at cap
-    expect(protection._isRerollAtCap({ kind: 'coin', cost: null }, { coinRerollCount: 9 })).toBe(false);
-    protection.coinThreshold = 10000;
-    expect(protection._isRerollAtCap({ kind: 'coin', cost: null }, { coinRerollCount: 0 })).toBe(true);
-    protection.coinThreshold = 80000;
+    // 3 coin rerolls spent: the next is 80K, at an 80K cap
+    expect(protection._isRerollAtCap({ kind: 'coin', cost: null }, { coinRerollCount: 3 })).toBe(true);
+    expect(protection._isRerollAtCap({ kind: 'coin', cost: null }, { coinRerollCount: 2 })).toBe(false);
     expect(protection._isRerollAtCap({ kind: 'cowbell', cost: null }, { cowbellRerollCount: 3 })).toBe(true);
     expect(protection._isRerollAtCap({ kind: 'cowbell', cost: null }, { cowbellRerollCount: 2 })).toBe(false);
 });

@@ -41,6 +41,7 @@ import {
     resolveLoadoutTalismans,
     talismanBonusesOf,
 } from '../../utils/talisman-bonuses.js';
+import { gearAbovePlannedLevel, gearRemovedNote } from './skilling-gear-level.js';
 import { SkillingTalismanSection, skillingTalismansAvailable } from '../talismans/skilling-talisman-section.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 
@@ -114,6 +115,8 @@ class SkillingSimulatorUI {
         this.equipment = new Map(); // locationHrid → { itemHrid, enhancementLevel }
         this.teas = [null, null, null];
         this.selectedActionHrids = null; // null = all available
+        // The line saying which worn pieces were taken off for the planned level ('' when none were)
+        this._gearNote = '';
 
         // UI element refs (updated in place without rebuilding panel)
         this._slotBtns = new Map(); // locationHrid → { nameBtn, enhInput, clearBtn }
@@ -504,6 +507,7 @@ class SkillingSimulatorUI {
                           .getAllSnapshots()
                           .find((s) => s.name === name) || null
                     : null;
+                this._refreshOptimizerStale();
             });
             compareRow.appendChild(compareLabel);
             compareRow.appendChild(compareSelect);
@@ -538,6 +542,8 @@ class SkillingSimulatorUI {
                             this.alchemyItemOverride
                         );
                         this.lastOptimizerResult = result;
+                        this._optimizerRunInputs = this._optimizerInputs();
+                        this._refreshOptimizerStale();
 
                         // Build loadout item map for comparison
                         const loadoutItemMap = new Map();
@@ -607,9 +613,15 @@ class SkillingSimulatorUI {
                 );
             });
 
+            const staleNote = document.createElement('div');
+            staleNote.style.cssText = 'display: none; margin-top: 8px; font-size: 11px; color: #eab308;';
+            this._optimizerStaleNote = staleNote;
+
             panel.appendChild(optimizeBtn);
+            panel.appendChild(staleNote);
             panel.appendChild(resultsArea);
             this._resultsArea = resultsArea;
+            this._refreshOptimizerStale();
 
             if (this.lastOptimizerResult)
                 this._renderOptimizerResults(resultsArea, this.lastOptimizerResult, null, null);
@@ -713,6 +725,7 @@ class SkillingSimulatorUI {
                       enhancementLevel: Number.parseInt(levelInput.value, 10) || 0,
                   }
                 : null;
+            this._refreshOptimizerStale();
         };
         itemSelect.addEventListener('change', apply);
         typeSelect.addEventListener('change', apply);
@@ -811,12 +824,19 @@ class SkillingSimulatorUI {
         actionsRow.appendChild(actionBtn);
         wrap.appendChild(actionsRow);
 
+        const gearNote = document.createElement('div');
+        gearNote.style.cssText = 'color: rgba(255,255,255,0.5); font-size: 11px;';
+        this._gearNoteEl = gearNote;
+        this._renderGearNote();
+        wrap.appendChild(gearNote);
+
         // Wire up skill/level changes
         const resetActions = () => {
             this.selectedActionHrids = null;
             actionBtn.textContent = getActionLabel();
             this._closePicker();
             this._talismanSection?.refreshActions();
+            this._refreshOptimizerStale();
         };
 
         skillSelect.addEventListener('change', () => {
@@ -824,6 +844,7 @@ class SkillingSimulatorUI {
             this.currentLevel = getPlayerSkillLevel(this.currentSkill);
             this.teas = [null, null, null];
             this.selectedActionHrids = null;
+            this._takeOffGearAbovePlannedLevel();
             // The last Optimize was for the other skill: drawn under this one it reads as this skill's answer
             this.lastOptimizerResult = null;
             this._rebuildPanel();
@@ -834,6 +855,7 @@ class SkillingSimulatorUI {
             levelInput.value = String(level);
             const changed = level !== this.currentLevel;
             this.currentLevel = level;
+            this._takeOffGearAbovePlannedLevel();
             resetActions();
             if (!changed) return;
             // Both modes drew their figures at the old level and nothing marks them stale: clear them. Only
@@ -864,6 +886,63 @@ class SkillingSimulatorUI {
         } else {
             this.simLoadoutName = null;
         }
+    }
+
+    /**
+     * What an Optimize run depends on besides the skill and level (a change of those clears the result): the actions
+     * picked, the loadout compared and the Alchemy item. Kept as plain values so two readings compare.
+     * @returns {{actions: string|null, loadout: string|null, alchemy: string|null}}
+     */
+    _optimizerInputs() {
+        const override = this.alchemyItemOverride;
+        return {
+            actions: this.selectedActionHrids ? [...this.selectedActionHrids].sort().join('|') : null,
+            loadout: this.optimizerLoadout?.name ?? null,
+            alchemy: override ? `${override.itemHrid}|${override.actionType}|${override.enhancementLevel || 0}` : null,
+        };
+    }
+
+    /**
+     * Marks the drawn Optimize result out of date when the actions, the compared loadout or the Alchemy item are not
+     * the ones it was run with. It clears itself when the same inputs come back or after a new run.
+     */
+    _refreshOptimizerStale() {
+        const note = this._optimizerStaleNote;
+        if (!note) return;
+        const ran = this._optimizerRunInputs;
+        const now = this._optimizerInputs();
+        const differs = [];
+        if (ran && this.lastOptimizerResult) {
+            if (ran.actions !== now.actions) differs.push('other actions');
+            if (ran.loadout !== now.loadout) differs.push('another loadout');
+            if (ran.alchemy !== now.alchemy) differs.push('another Alchemy item');
+        }
+        note.textContent = differs.length ? `These figures are for ${differs.join(' and ')}. Optimize again.` : '';
+        note.style.display = differs.length ? 'block' : 'none';
+    }
+
+    /** Shows the gear note, if any. The Optimizer has no Equipment rows for it to be about */
+    _renderGearNote() {
+        if (!this._gearNoteEl) return;
+        const note = this.currentMode === 'simulator' ? this._gearNote : '';
+        this._gearNoteEl.textContent = note;
+        this._gearNoteEl.style.display = note ? 'block' : 'none';
+    }
+
+    /**
+     * Takes off worn pieces that need more than the planned level, and says which in one line. A piece the planned
+     * character could not wear would otherwise keep counting toward the figures.
+     */
+    _takeOffGearAbovePlannedLevel() {
+        const removed = gearAbovePlannedLevel(this.equipment, this.currentSkill, this.currentLevel);
+        for (const piece of removed) {
+            this.equipment.delete(piece.locationHrid);
+            const refs = this._slotBtns.get(piece.locationHrid);
+            if (refs) this._updateSlotUI(piece.locationHrid, refs, null, 0);
+        }
+        this._gearNote = gearRemovedNote(removed, this.currentLevel);
+        this._renderGearNote();
+        if (removed.length) this._notifyTalismans();
     }
 
     /** The Talismans section's stale check: the shown gear changed (loadout, a row, a tea) */
@@ -959,6 +1038,7 @@ class SkillingSimulatorUI {
         ];
 
         // Update slot UI
+        this._takeOffGearAbovePlannedLevel();
         for (const [locationHrid, refs] of this._slotBtns) {
             const eq = this.equipment.get(locationHrid);
             this._updateSlotUI(locationHrid, refs, eq?.itemHrid || null, eq?.enhancementLevel ?? 0);
@@ -1391,6 +1471,7 @@ class SkillingSimulatorUI {
             }
             anchorBtn.textContent = getBtnLabel();
             this._talismanSection?.refreshActions();
+            this._refreshOptimizerStale();
         });
         allRow.style.cssText += ' font-weight: 600; border-bottom: 1px solid rgba(255,255,255,0.1);';
         popup.appendChild(allRow);
@@ -1440,6 +1521,7 @@ class SkillingSimulatorUI {
                 }
                 anchorBtn.textContent = getBtnLabel();
                 this._talismanSection?.refreshActions();
+                this._refreshOptimizerStale();
             });
             itemRows.push({ cb, hrid: action.hrid, row, name: action.name });
             popup.appendChild(row);

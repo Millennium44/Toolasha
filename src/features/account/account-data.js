@@ -28,6 +28,7 @@ import { normalizeLegacySnapshot } from '../queue-monitor/queue-snapshot-legacy.
 import { showToast } from '../../utils/toast.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
 import { idsFromRecordKeys, recordKeysFor } from '../../utils/chunked-history.js';
+import { readHiddenCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 
 /** Where each recorder puts its per-character keys */
 export const NETWORTH_STORE = 'networthHistory';
@@ -37,6 +38,8 @@ export const SETTINGS_STORE = 'settings';
 
 const NETWORTH_PREFIX = 'networth_';
 const QUEUE_PREFIX = 'queueSnapshot_';
+/** This device's last look at a character's queue (`queue-snapshot.js`), in the same store; no sync carries it */
+const QUEUE_SEEN_PREFIX = 'queueSeen_';
 const LOOT_PREFIX = 'lootLog_';
 const TRADE_PREFIX = 'tradeHistory_';
 
@@ -413,7 +416,8 @@ export async function rememberCurrentCharacter() {
  * Read every character's residue out of storage.
  *
  * @param {number} [now] - Clock, injectable for tests
- * @returns {Promise<Object>} `{at, currentId, characters, combined, trend, changes, briefings}`
+ * @returns {Promise<Object>} `{at, currentId, characters, combined, trend, changes, briefings, hiddenCount}`; hidden
+ *   characters are in none of them
  */
 export async function readAccount(now = Date.now()) {
     // The game sends the character id as a number; every key in storage carries it as text. Left as it
@@ -448,13 +452,33 @@ export async function readAccount(now = Date.now()) {
 
     const namesById = (await storage.get(NAMES_KEY, SETTINGS_STORE, {})) || {};
 
-    const seriesById = {};
+    const allSeries = {};
     for (const id of ids) {
-        seriesById[id] = await readSeries(networthKeys, id);
+        allSeries[id] = await readSeries(networthKeys, id);
     }
 
+    // Hidden by hand, and not played since. Told by the character's own newest reading (a networth point
+    // `t`, the queue snapshot's `timestamp`, or this device's last look at an unchanged queue), never by when a row was written here. The logged-in
+    // character is never hidden. A failed read answers nobody, so everyone shows
+    const hiddenAt = await readHiddenCharacters();
+    const hiddenIds = [];
+    const shownIds = [];
+    for (const id of ids) {
+        const series = allSeries[id] || [];
+        const activityAt = Math.max(
+            series.length ? series[series.length - 1].t || 0 : 0,
+            snapshotsById[id]?.timestamp || 0,
+            Number(queueValues[`${QUEUE_SEEN_PREFIX}${id}`]?.seenAt) || 0
+        );
+        if (id !== currentId && isHiddenNow(hiddenAt, id, activityAt)) hiddenIds.push(id);
+        else shownIds.push(id);
+    }
+    const hiddenSet = new Set(hiddenIds);
+    const seriesById = {};
+    for (const id of shownIds) seriesById[id] = allSeries[id];
+
     const characters = summarizeCharacters({
-        ids: [...ids],
+        ids: shownIds,
         seriesById,
         snapshotsById,
         namesById,
@@ -477,7 +501,18 @@ export async function readAccount(now = Date.now()) {
         // Read off the key list already in hand rather than with a scan of its
         // own — a snapshot lives in the settings store beside everything else
         // keyed per character
-        briefings: await readSnapshotsFromKeys(settingsKeys),
+        briefings: await readSnapshotsFromKeys(
+            settingsKeys.filter(
+                (key) =>
+                    !(
+                        typeof key === 'string' &&
+                        key.startsWith(BRIEFING_PREFIX) &&
+                        hiddenSet.has(key.slice(BRIEFING_PREFIX.length))
+                    )
+            )
+        ),
+        // How many were left out of the list and every figure above, for the panels to say so
+        hiddenCount: hiddenIds.length,
     };
 }
 

@@ -31,12 +31,13 @@ vi.mock('../../core/data-manager.js', () => ({
 
 let protectionPrice = 5000;
 let protectionPartial = false;
+let protectionHrid = '/items/mirror_of_protection';
 let materialPricing = { cost: 1000, hasCost: true, costPartial: false };
 vi.mock('../../features/enhancement/tooltip-enhancement.js', () => ({
     calculatePerAttemptMaterialCost: () => materialPricing,
     getCheapestProtectionPrice: () => ({
         price: protectionPrice,
-        itemHrid: '/items/mirror_of_protection',
+        itemHrid: protectionHrid,
         partial: protectionPartial,
     }),
 }));
@@ -109,6 +110,54 @@ describe('buildEnhancementModel', () => {
 
         expect(model.protectionCostOnFailure).toBe(5000);
         expect(model.maxSinglePossibleLoss).toBe(6000);
+    });
+
+    describe('a worn Conservation talisman', () => {
+        const protectedAt2 = (conservation) =>
+            buildEnhancementModel('/items/widget', { ...NEUTRAL_PARAMS, targetLevel: 3, protectFrom: 2, conservation });
+
+        test('splits a protected failure into spent and kept protection, the fall being the same', () => {
+            protectionPrice = 5000;
+            const plain = protectedAt2(0);
+            const kept = protectedAt2(0.1);
+            const [plainFailure] = plain.perLevelOutcomeDistributions[2];
+            const [spent, saved] = kept.perLevelOutcomeDistributions[2];
+            expect(spent.prob).toBeCloseTo(plainFailure.prob * 0.9, 12);
+            expect(spent).toMatchObject({ nextLevel: 1, net: -6000 });
+            expect(saved.prob).toBeCloseTo(plainFailure.prob * 0.1, 12);
+            expect(saved).toMatchObject({ nextLevel: 1, net: -1000 });
+            const total = kept.perLevelOutcomeDistributions[2].reduce((sum, o) => sum + o.prob, 0);
+            expect(total).toBeCloseTo(1, 12);
+            expect(kept.protectionKeepChance).toBe(0.1);
+            // An unprotected level has nothing to keep, and the worst single loss is still a spent protection
+            expect(kept.perLevelOutcomeDistributions[1]).toHaveLength(2);
+            expect(kept.maxSinglePossibleLoss).toBe(6000);
+        });
+
+        test('thins the expected protection count the way the calculator does', () => {
+            const plain = protectedAt2(0);
+            const kept = protectedAt2(0.25);
+            expect(kept.expectedProtectionCount).toBeCloseTo(plain.expectedProtectionCount * 0.75, 9);
+            expect(kept.expectedTotalCost).toBeLessThan(plain.expectedTotalCost);
+        });
+
+        test("never applies to a Philosopher's Mirror, and does nothing with no protection set", () => {
+            protectionHrid = '/items/philosophers_mirror';
+            try {
+                const mirror = protectedAt2(0.5);
+                expect(mirror.perLevelOutcomeDistributions[2]).toHaveLength(2);
+                expect(mirror.protectionKeepChance).toBe(0);
+            } finally {
+                protectionHrid = '/items/mirror_of_protection';
+            }
+            const none = buildEnhancementModel('/items/widget', {
+                ...NEUTRAL_PARAMS,
+                targetLevel: 3,
+                protectFrom: 0,
+                conservation: 0.5,
+            });
+            expect(none.perLevelOutcomeDistributions.every((outcomes) => outcomes.length === 2)).toBe(true);
+        });
     });
 
     test('refuses a partial material price for a real refined item instead of treating missing inputs as free', () => {

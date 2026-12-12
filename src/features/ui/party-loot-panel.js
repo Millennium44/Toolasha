@@ -45,6 +45,7 @@ import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { DUNGEON_CHEST_ENTRY_KEYS, DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
+import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { calculatePlayerStats } from '../combat-stats/combat-stats-calculator.js';
 import {
     loadSessionsWithStatus,
@@ -298,7 +299,7 @@ function partyRuns() {
     // since it ended instead of using the duration it was archived with
     let duration = data.durationSeconds || null;
     if (viewing === 'live' && data.combatStartTime) {
-        const elapsed = Date.now() / 1000 - new Date(data.combatStartTime).getTime() / 1000;
+        const elapsed = liveRunSeconds(data);
         if (elapsed > 0) duration = elapsed;
     }
 

@@ -56,6 +56,9 @@ const COIN_HRID = '/items/coin';
 
 /** Why an Iron Cow's market-priced route shows no cost: it never buys or sells on the market */
 export const IRON_COW_UNPRICED = 'Iron Cow: no market prices';
+
+/** Why an Iron Cow's alchemy route shows no cost: each setup needs a catalyst or tea it has no way to get */
+export const IRON_COW_NO_SETUP = 'Iron Cow: every setup needs a catalyst or tea it cannot buy';
 const INVENTORY_LOCATION = '/item_locations/inventory';
 
 /** Route kinds, in the order the filter chips show them */
@@ -396,6 +399,15 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
     const offMarketPrice = (hrid, side = 'sell') =>
         ironCow ? (getCustomPrice(hrid, 0, side) ?? getIronCowValue(hrid)?.price ?? null) : null;
     // Whether any of these outputs is credited at such a price (the target is kept, coins are not a choice)
+    // An Iron Cow cannot buy an input: it counts one it holds or can craft at its vendor/coinify value, and any
+    // one at a price the player typed in. An input valued only at vendor, with none held and no recipe, is out of reach
+    const inputPrice = (hrid) => {
+        const custom = getCustomPrice(hrid, 0, 'buy');
+        if (custom !== null && custom !== undefined) return custom;
+        return heldCount(hrid) > 0 || profitCalculator.findProductionAction?.(hrid)
+            ? offMarketPrice(hrid, 'buy')
+            : null;
+    };
     const hasChosenCredit = (hrids) =>
         [...hrids].some((hrid) => hrid !== itemHrid && hrid !== COIN_HRID && offMarketPrice(hrid, 'sell') !== null);
     const tradable = target.isTradable === true;
@@ -609,7 +621,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                     inputBuyOverride: (hrid) => (hrid === sourceHrid ? bought.price : null),
                     // An Iron Cow cannot buy a catalyst or tea: a setup that needs one only the market prices
                     // is not a route it can take
-                    setupAllowed: ironCow ? setupIsOffMarket((hrid) => offMarketPrice(hrid, 'buy')) : undefined,
+                    setupAllowed: ironCow ? setupIsOffMarket(inputPrice) : undefined,
                 };
                 const setups = (options) =>
                     verb === 'transmute'
@@ -630,7 +642,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                     if (timed) {
                         rows.push({
                             ...base,
-                            incomplete: IRON_COW_UNPRICED,
+                            incomplete: IRON_COW_NO_SETUP,
                             perItem: null,
                             secondsPerItem: timed.figures.seconds,
                         });
@@ -673,7 +685,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 nameOf,
                 ironCow,
                 unquoted,
-                offMarketPrice: (hrid) => offMarketPrice(hrid, 'buy'),
+                offMarketPrice: inputPrice,
                 hasChosenCredit,
                 valuation,
                 keyOf: (hrid) => itemDetailMap[hrid]?.openKeyItemHrid ?? null,
@@ -708,6 +720,22 @@ function decomposeSetups(sourceHrid, outputs, opts) {
     return candidates
         .map((result) => (result ? decomposeRoute(sourceHrid, result, outputs, opts) : null))
         .filter(Boolean);
+}
+
+/**
+ * How many of an item the player holds in the bag, unenhanced.
+ * @param {string} hrid
+ * @returns {number} 0 also when the inventory has not loaded
+ */
+function heldCount(hrid) {
+    return (dataManager.getInventory?.() || [])
+        .filter(
+            (item) =>
+                item.itemHrid === hrid &&
+                !(item.enhancementLevel > 0) &&
+                (!item.itemLocationHrid || item.itemLocationHrid === '/item_locations/inventory')
+        )
+        .reduce((sum, item) => sum + (item.count || 0), 0);
 }
 
 /**
@@ -876,7 +904,7 @@ export function containerRow(
     if (keyHrid && !(key > 0)) {
         return {
             ...base,
-            incomplete: ironCow ? IRON_COW_UNPRICED : `no price for ${nameOf(keyHrid)}`,
+            incomplete: ironCow ? `Iron Cow: cannot buy ${nameOf(keyHrid)}` : `no price for ${nameOf(keyHrid)}`,
             perItem: null,
         };
     }

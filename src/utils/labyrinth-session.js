@@ -88,10 +88,25 @@ export function labyrinthRunStamp(startedAt) {
  */
 export function labyrinthCratesInForce(characterData) {
     const run = characterData?.labyrinth?.isActive === true ? characterData.labyrinth : null;
+    const picked = labyrinthPickedCrates(characterData);
+    return {
+        tea: run?.teaCrateItemHrid ?? picked.tea,
+        coffee: run?.coffeeCrateItemHrid ?? picked.coffee,
+        food: run?.foodCrateItemHrid ?? picked.food,
+    };
+}
+
+/**
+ * The crates picked now, which the next run will be entered with: the character's own setting, never an open or
+ * finished run's record (a run keeps the crates it was entered with, and its record outlives it).
+ * @param {Object|null} characterData - dataManager's `characterData`
+ * @returns {{tea: string, coffee: string, food: string}} Crate hrids, '' for none picked
+ */
+export function labyrinthPickedCrates(characterData) {
     const setting = characterData?.characterSetting;
     return {
-        tea: run?.teaCrateItemHrid ?? setting?.labyrinthTeaCrateHrid ?? '',
-        coffee: run?.coffeeCrateItemHrid ?? setting?.labyrinthCoffeeCrateHrid ?? '',
-        food: run?.foodCrateItemHrid ?? setting?.labyrinthFoodCrateHrid ?? '',
+        tea: setting?.labyrinthTeaCrateHrid ?? '',
+        coffee: setting?.labyrinthCoffeeCrateHrid ?? '',
+        food: setting?.labyrinthFoodCrateHrid ?? '',
     };
 }

@@ -31,7 +31,6 @@ import { ironCowBook, isIronCowCharacter } from '../../utils/ironcow-valuation.j
 import { officialValueOverride } from '../../utils/official-value-override.js';
 import { reconcileBook } from '../../utils/market-values.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
-import { GUILD_TOKEN_EXCHANGE_EVENT } from '../guild/guild-token-exchange-capture.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import {
     calculateDungeonTokenValue,
@@ -244,15 +243,6 @@ class InventoryBadgeManager {
                 if (typeof offLoaded === 'function') offLoaded();
             });
         }
-        // A newly captured guild token exchange rate re-prices held guild tokens; nothing else moves
-        if (typeof window !== 'undefined') {
-            const onTokenExchange = () => {
-                this._repriceEpoch += 1;
-            };
-            window.addEventListener(GUILD_TOKEN_EXCHANGE_EVENT, onTokenExchange);
-            this.unregisterHandlers.push(() => window.removeEventListener(GUILD_TOKEN_EXCHANGE_EVENT, onTokenExchange));
-        }
-
         // The value source decides how +13 and above equipment is priced, and the game's value map
         // (hourly, on its own message) feeds it in official-value mode and fills empty or stale books in
         // order-book mode. Either change must reprice every tile rather than wait for the next inventory

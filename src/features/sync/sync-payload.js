@@ -190,6 +190,8 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
     // A Scroll Planner run in progress, per character. Another device's run is not one this device
     // is stepping through, and a pulled one would put the progress bar up and open an item menu here
     'scrollPlanner_run_',
+    // Which characters this device's Queue Monitor and Account panel hide: a choice about this screen
+    'hiddenCharacters',
     'panelGeometry',
     'modalPositions3',
     'panelSizeMemory',

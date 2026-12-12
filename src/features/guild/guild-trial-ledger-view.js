@@ -313,6 +313,9 @@ export function buildLedgerTable({
         trialsRun: folded.trialsRun,
         trialsKnown: folded.trialsKnown,
         cycles: folded.cycles,
+        // Summed over every member in the window, never the rows the filter left: a "Total" of 100% under a
+        // single filtered member's 32% would state that member as the whole guild
+        totals: ledgerTotalsRow(folded.rows, folded.trialsRun),
         coverage: observedCoverage(cycles, { window: windowCycles, now, first: firstRecord, unreadWeeks }),
     };
 }
@@ -489,7 +492,7 @@ export function ledgerTableText(table) {
         `Guild trial ledger — ${trialsRun} trial${trialsRun === 1 ? '' : 's'} in window` +
         (unknown ? ` (${unknown} cycle${unknown === 1 ? '' : 's'} could not be read; figures incomplete)` : '');
     const lines = rows.map(ledgerRowLine);
-    const totals = ledgerTotalsRow(rows, trialsRun);
+    const totals = table?.totals !== undefined ? table.totals : ledgerTotalsRow(rows, trialsRun);
 
     return [header, ...lines, ...(totals ? [ledgerRowLine(totals)] : [])].join('\n');
 }
@@ -651,7 +654,7 @@ function drawTable(card, table) {
         element.appendChild(line);
     }
 
-    const totals = ledgerTotalsRow(table.rows, table.trialsRun);
+    const totals = table.totals !== undefined ? table.totals : ledgerTotalsRow(table.rows, table.trialsRun);
     if (totals) {
         const line = document.createElement('tr');
         for (const column of LEDGER_COLUMNS) {
@@ -668,7 +671,7 @@ function drawTable(card, table) {
             line.appendChild(cell);
         }
         line.title =
-            `Sum of every row shown, over the same window.\n` +
+            `Sum of every member in the window, whatever the name filter shows.\n` +
             `${formatKMB(totals.damage)} damage · ${formatKMB(totals.healing)} healing · ` +
             `${formatKMB(totals.damageTaken)} taken · ${totals.deaths} death${totals.deaths === 1 ? '' : 's'}.`;
         element.appendChild(line);

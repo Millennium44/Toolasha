@@ -1441,6 +1441,44 @@ describe('the panel', () => {
         expect(upgrade.value).toBe('12');
     });
 
+    test('a Hours box is rewritten to the hours that will run, in both boxes', () => {
+        const configure = ui.panel.querySelector('#mwi-csim-hours');
+        const upgrade = ui.panel.querySelector('#mwi-csim-upgrade-hours');
+
+        for (const [typed, shown] of [
+            ['1e3', '1000'],
+            ['0', '1'],
+            ['99999', '10000'],
+        ]) {
+            configure.value = typed;
+            configure.dispatchEvent(new Event('change', { bubbles: true }));
+            expect(configure.value).toBe(shown);
+            expect(upgrade.value).toBe(shown);
+        }
+        // The All Zones and Seek boxes are rewritten the same way
+        for (const id of ['#mwi-csim-allzones-hours', '#mwi-csim-seek-hours']) {
+            const el = ui.panel.querySelector(id);
+            el.value = '0';
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            expect(el.value).toBe('1');
+        }
+    });
+
+    test('an upgrade run with 0 or 1e3 in the box runs that, not the default or one hour', async () => {
+        selectZone();
+        const ran = [];
+        mocks.onRun = (params) => {
+            ran.push(params.hours);
+        };
+        const upgrade = ui.panel.querySelector('#mwi-csim-upgrade-hours');
+        for (const typed of ['0', '1e3']) {
+            upgrade.value = typed;
+            await ui._onUpgradeAnalyze();
+        }
+        expect(ran).toEqual([1, 1000]);
+        expect(upgrade.value).toBe('1000');
+    });
+
     test('an upgrade run names the player it measured, even if Configure replaces them mid-run', async () => {
         selectZone();
         let names = ['Alice'];

@@ -172,8 +172,38 @@ describe('alchemy item sort', () => {
             null,
             null,
             null,
-            10
+            10,
+            null,
+            { honorExcludeSellTax: true }
         );
+    });
+
+    test('every tab asks for the profit that follows "Exclude sell tax", like the panel beside the picker', () => {
+        const opts = { honorExcludeSellTax: true };
+        const coinifyTile = buildTile('/items/a', 2).querySelector('.Item_itemContainer_x');
+        for (const action of ['coinify', 'decompose', 'unrefine'])
+            alchemyItemSort.computePriceData(action, coinifyTile);
+        expect(calculatorMock.calculateCoinifyProfit).toHaveBeenCalledWith(
+            '/items/a',
+            2,
+            false,
+            null,
+            null,
+            null,
+            null,
+            opts
+        );
+        expect(calculatorMock.calculateDecomposeProfit).toHaveBeenCalledWith(
+            '/items/a',
+            2,
+            false,
+            null,
+            null,
+            null,
+            null,
+            opts
+        );
+        expect(calculatorMock.calculateUnrefineProfit).toHaveBeenCalledWith('/items/a', 2, false, null, null, opts);
     });
 
     test('the toggle renders in the picker, defaulting to Game', () => {

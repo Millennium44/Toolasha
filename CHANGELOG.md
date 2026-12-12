@@ -26,6 +26,71 @@ Queue Time Left and the Queue Monitor now count like the action bar, instead of 
 
 The skill you are running is figured on the gear you wear now, even after a change mid-run. A queued alchemy row's profit and XP use the loadout it was queued with.
 
+### The reroll walk always skips protected tasks
+
+A task you protected after the page loaded could still be rerolled if reroll protection was switched off. The walk now skips every protected task, whatever that setting says.
+
+### Merged crafting walks check the task board first
+
+If a task finished, changed or appeared since you opened the list, "Start merged walk" shows the updated merges instead of walking the old plan.
+
+### Simulator boxes show what will run
+
+- Hours boxes are corrected to the hours that will run. An empty box uses the default, 0 becomes 1, and "1e3" is 1,000.
+- The Lab Sim room level is held to 1 to 1,300.
+
+### Simulators say when a setup would not be allowed
+
+- The sim editor warns about gear above the character's level and abilities in a locked slot. It still runs them.
+- The Skilling Simulator takes off gear the planned level cannot wear and names the pieces.
+
+### Old or partial results are marked
+
+- Optimizer results say when the actions, loadout or alchemy item have changed since the run.
+- Threshold changes copied from a stopped search say they came from a partial run.
+
+### Risk of Ruin counts a Conservation talisman
+
+Enhancing with a Conservation talisman on now counts the protections it keeps, so the cost no longer reads too high.
+
+### Alchemy item sort follows "Exclude sell tax"
+
+The item picker's Profit/hr sort and labels now leave out the tax when that setting is on, like the panel beside it.
+
+### Labyrinth restock uses your current crates
+
+The Consumables panel sizes the next runs from the crates you have picked now, not the ones your last run used.
+
+### Hide a character you no longer play
+
+Queue Monitor and the Account panel have a small ✕ to hide a character. Its history is kept, it returns when you play it, and "Show" brings every hidden one back.
+
+### Live combat rates stay put when you stop fighting
+
+Per-hour combat figures now hold at your last fight instead of falling for as long as the tab stays open.
+
+### Item Finder skips setups an Iron Cow cannot get
+
+A route that needs a catalyst, tea or chest key now counts only if you hold it, can craft it or set a custom price for it.
+
+### Clearer guild figures
+
+- The Trial Ledger's total row stays the whole guild when you filter by name.
+- "Gone quiet" no longer flags guildmates just because nothing was recorded for them that day.
+
+### Net worth exclusions show one row per item
+
+Every enhancement level of an item is added into one row, since excluding it removes them all. Loadout totals say when a piece has no price.
+
+### Smaller display corrections
+
+- Dungeon trends show solo and party runs separately.
+- The item tooltip shows Transmute for enhanced items too.
+- Buff bars no longer look for monster debuffs, which the game does not send.
+- Typing your own @Name is not counted as a mention.
+- The offline summary's per-day figures divide by the hours that earned, not the whole time away.
+- "Worth it" says "≤" when a page reload left some enhancing attempts uncosted.
+
 ### Saved choices survive a second tab
 
 With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
@@ -383,9 +448,9 @@ The ± beside a trigger tuner's gain was one standard error, next to bars that s
 
 The small tag beside a setting that only takes effect at startup now reads "applies after refresh" instead of "reload", so it is clear what to do.
 
-### Task reroll prices match the game
+### Free task rerolls are found in any language
 
-Coin rerolls cost 10K every time (they do not double), so the "Rerolls spent" badge, the cap shield and the reroll walk no longer overstate coin spend. Only cowbells double, 1 up to 32. The free reroll is now recognized by its shape (no number, no icon), so it works in other languages.
+The free reroll is now recognized by its shape (no number, no icon), so it works when the game is not in English.
 
 ### Combat Sim chests no longer count guessed contents
 

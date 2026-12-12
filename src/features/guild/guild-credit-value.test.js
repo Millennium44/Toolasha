@@ -24,7 +24,6 @@ const game = vi.hoisted(() => ({
     buildingLevels: {},
     buffLevels: {},
     inventory: [],
-    captures: [],
     rates: {},
     storage: {},
     writes: 0,
@@ -58,9 +57,35 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback) },
 }));
+/**
+ * The client data with the Guild Shop's rates published the way the game does: on the guild token item's
+ * `guildCreditConversions`. `game.rates` is what the shop says, one entry per credit color; a color missing
+ * from it is one the game does not publish.
+ */
+function withPublishedRates(clientData) {
+    const rates = Object.values(game.rates || {});
+    if (!clientData || rates.length === 0) return clientData;
+    return {
+        ...clientData,
+        itemDetailMap: {
+            ...clientData.itemDetailMap,
+            '/items/guild_token': {
+                name: 'Guild Token',
+                guildCreditConversions: rates.map((rate) => {
+                    const itemCount = rate.tokensPerExchange ?? 1;
+                    return {
+                        creditItemHrid: rate.creditItemHrid,
+                        itemCount,
+                        creditCount: rate.creditsPerExchange ?? rate.creditsPerToken * itemCount,
+                    };
+                }),
+            },
+        },
+    };
+}
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => game.clientData,
+        getInitClientData: () => withPublishedRates(game.clientData),
         getInventory: () => game.inventory,
         getGuildBuildingLevel: (hrid) => game.buildingLevels[hrid] ?? 0,
         getCharacterGuildBuffLevel: (hrid) => game.buffLevels[hrid] ?? 0,
@@ -199,18 +224,6 @@ vi.mock('../../utils/shopping-list.js', () => ({
     openShoppingList: (items, options) => shopping.calls.push({ items, options }),
     clearShoppingList: () => {},
 }));
-// The Guild Shop's token→credit rates, mocked the way the other guild tests mock
-// a sibling module: `game.rates` is what the shop has been seen saying, one entry
-// per credit color, and a color missing from it is one the player has never
-// opened the exchange for.
-vi.mock('./guild-token-exchange-capture.js', () => ({
-    GUILD_TOKEN_EXCHANGE_EVENT: 'toolasha:guild-token-exchange-changed',
-    captureTokenExchangeFromModal: (...args) => game.captures.push(args),
-    hydrateCapturedTokenExchanges: async () => ({ ...game.rates }),
-    capturedTokenExchanges: () => Object.values(game.rates),
-    capturedTokenExchange: (creditItemHrid) => game.rates[creditItemHrid] ?? null,
-}));
-
 const creditValueModule = await import('./guild-credit-value.js');
 const guildCreditValue = creditValueModule.default;
 const {
@@ -228,7 +241,6 @@ const {
     tokensPerCredit,
     chooseCreditPath,
     goldPerTokenFor,
-    mergedTokenExchanges,
     tokenConversionPlan,
     applySpendMode,
     SPEND_MODES,
@@ -1207,79 +1219,6 @@ describe('guild credit value — shrine upgrade planner building cap', () => {
     });
 });
 
-describe('reading the token exchange off the dialog', () => {
-    beforeEach(() => {
-        game.settings = { guildCreditValue: true, guildCreditExchangeAdvisor: false, guildShrineUpgradePlanner: false };
-        game.observers = {};
-        game.captures = [];
-        game.prices = {};
-        game.clientData = {
-            itemDetailMap: {
-                '/items/guild_credit_1': { name: 'Trade Credit', guildCreditConversions: [] },
-                '/items/guild_token': { name: 'Guild Token' },
-            },
-        };
-        guildCreditValue.cleanup();
-        guildCreditValue.initialize();
-    });
-
-    test('an open exchange dialog is handed to the capture, credit and selection named', () => {
-        const modal = buildExchangeModal('Trade Credit');
-        const selector = document.createElement('div');
-        selector.className = 'ItemSelector_itemContainer_x';
-        selector.innerHTML = '<svg aria-label="Guild Token"></svg>';
-        modal.appendChild(selector);
-
-        game.observers['GuildPanel_exchangeModalContent'](modal);
-
-        expect(game.captures).toHaveLength(1);
-        expect(game.captures[0][1]).toEqual({
-            creditItemHrid: '/items/guild_credit_1',
-            creditName: 'Trade Credit',
-            selectedItemHrid: null,
-            selectedItemName: 'Guild Token',
-            tokenHrid: '/items/guild_token',
-            tokenName: 'Guild Token',
-        });
-    });
-
-    test('a selection carrying its icon sprite hands the capture the hrid, whatever the label says', () => {
-        const modal = buildExchangeModal('Trade Credit');
-        const selector = document.createElement('div');
-        selector.className = 'ItemSelector_itemContainer_x';
-        // A French client: translated label, same sprite
-        selector.innerHTML =
-            '<svg aria-label="Jeton de guilde"><use href="/static/media/items_sprite.abc.svg#guild_token"></use></svg>';
-        modal.appendChild(selector);
-
-        game.observers['GuildPanel_exchangeModalContent'](modal);
-
-        expect(game.captures).toHaveLength(1);
-        expect(game.captures[0][1]).toMatchObject({
-            selectedItemHrid: '/items/guild_token',
-            selectedItemName: 'Jeton de guilde',
-        });
-    });
-
-    test('a dialog whose header names no credit is not offered to the capture', () => {
-        const modal = buildExchangeModal('Some Other Modal');
-
-        game.observers['GuildPanel_exchangeModalContent'](modal);
-
-        expect(game.captures).toEqual([]);
-    });
-
-    test('the capture runs even with the credit table switched off', () => {
-        game.settings.guildCreditValue = false;
-        const modal = buildExchangeModal('Trade Credit');
-
-        game.observers['GuildPanel_exchangeModalContent'](modal);
-
-        expect(game.captures).toHaveLength(1);
-        expect(modal.querySelector('.mwi-guild-credit-value')).toBeNull();
-    });
-});
-
 describe('shrine upgrade planner — saved plan and next-buy suggestions', () => {
     const FORCE = '/guild_buffs/force_combat';
     const TEMPO = '/guild_buffs/tempo_skilling';
@@ -2245,17 +2184,16 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             expect(forceRow(modal).querySelector('.mwi-shrine-next-buy-tok').textContent).toBe('400 tok');
         });
 
-        test('a converted figure is never presented as exact', () => {
-            seeRate(1, 10, { via: 'tiles', capturedAt: 0 });
+        test('a rate the game publishes is exact: no hedge on the converted figure', () => {
+            seeRate(1, 10);
             game.inventory = [
                 { itemHrid: '/items/guild_token', itemLocationHrid: '/item_locations/inventory', count: 5000 },
             ];
             const modal = openModal();
             const note = forceRow(modal).querySelector('.mwi-shrine-next-buy-convert');
 
-            expect(note.title).toContain('Approximate');
-            expect(note.title).toContain('item tiles');
-            expect(note.title).toContain('capture time unknown');
+            expect(note.title).not.toContain('Approximate');
+            expect(note.title).toContain('the guild shop trades');
         });
 
         describe('the still-needed box', () => {
@@ -2272,8 +2210,8 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
                 setTarget(modal, FORCE, 3);
 
                 const note = convertNote(modal, '/items/guild_credit_1');
-                expect(note.textContent).toBe('or convert ≈5 tokens');
-                expect(note.title).toContain('Approximate');
+                expect(note.textContent).toBe('or convert 5 tokens');
+                expect(note.title).not.toContain('Approximate');
             });
 
             test('no annotation when the spare tokens do not cover it', () => {
@@ -2354,9 +2292,9 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
                 capturedAt: Date.UTC(2026, 0, 1),
             };
 
-            // The shop was seen rebalancing gold credits; an observation beats a constant
+            // The game publishes a rebalanced gold credit; what it says beats a constant
             expect(tokenRateFor('/items/gold_guild_credit')).toMatchObject({
-                source: 'captured',
+                source: 'client',
                 tokensPerExchange: 1,
                 creditsPerExchange: 1,
             });
@@ -2365,31 +2303,6 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
                 source: 'default',
                 creditsPerExchange: 10,
             });
-        });
-
-        test('the merged exchange list is captures first, defaults for every gap', () => {
-            game.rates['/items/green_guild_credit'] = {
-                creditItemHrid: '/items/green_guild_credit',
-                creditsPerToken: 4,
-                tokensPerExchange: 1,
-                creditsPerExchange: 4,
-                via: 'arrow',
-            };
-            const itemDetailMap = {
-                '/items/green_guild_credit': { name: 'Green Guild Credit' },
-                '/items/gold_guild_credit': { name: 'Gold Guild Credit' },
-                '/items/guild_credit_1': { name: 'Trade Credit' },
-                '/items/iron_bar': { name: 'Iron Bar' },
-            };
-
-            const merged = mergedTokenExchanges(itemDetailMap);
-            const byHrid = Object.fromEntries(merged.map((e) => [e.creditItemHrid, e]));
-
-            expect(byHrid['/items/green_guild_credit']).toMatchObject({ source: 'captured', creditsPerToken: 4 });
-            expect(byHrid['/items/gold_guild_credit']).toMatchObject({ source: 'default', tokensPerExchange: 60 });
-            // A credit no color names and no capture covers is simply absent
-            expect(byHrid['/items/guild_credit_1']).toBeUndefined();
-            expect(merged).toHaveLength(2);
         });
     });
 
@@ -2664,7 +2577,7 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
                 expect(note.title).not.toContain('Approximate');
             });
 
-            test('a captured rate keeps the ≈ and its provenance', () => {
+            test('a published rate is exact and says it is the shop’s own', () => {
                 game.rates[BLUE] = {
                     creditItemHrid: BLUE,
                     creditsPerToken: 10,
@@ -2677,10 +2590,9 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
                 setTarget(modal, TEMPO, 1);
                 const note = convertNote(modal, BLUE);
 
-                expect(note.textContent).toBe('or convert ≈2 tokens');
-                expect(note.title).toContain('Approximate');
-                expect(note.title).toContain('item tiles');
-                expect(note.title).toContain('capture time unknown');
+                expect(note.textContent).toBe('or convert 2 tokens');
+                expect(note.title).not.toContain('Approximate');
+                expect(note.title).toContain('the guild shop trades');
             });
         });
     });

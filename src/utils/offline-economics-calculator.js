@@ -64,7 +64,7 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
  * @param {number|null} [params.offlineHourCap] - The character's server-resolved offline-progress
  *   hour cap (characterInfo.offlineHourCap), or null/undefined when not known
  * @returns {Object} { revenue, cost, profit, revenuePerDay, costPerDay, profitPerDay,
- *   durationSeconds, isPartial, unvaluedItems, lines, awayHours, offlineHourCap, overrunHours,
+ *   durationSeconds, earnedSeconds, isPartial, unvaluedItems, lines, awayHours, offlineHourCap, overrunHours,
  *   overrunValue }
  */
 export function calculateOfflineEconomics({ offlineItems, currentTimestamp, lastOfflineTime, offlineHourCap }) {
@@ -114,13 +114,16 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
     // rather than an infinity — the totals still stand on their own.
     const durationMs = new Date(currentTimestamp).getTime() - new Date(lastOfflineTime).getTime();
     const durationSeconds = durationMs > 0 ? durationMs / 1000 : 0;
-    const perDay = (value) => (durationSeconds > 0 ? (value * SECONDS_PER_DAY) / durationSeconds : null);
 
     // The game only ever rewards up to offlineHourCap hours; anything past that earned nothing.
     // A missing/zero cap or an unreadable window (durationSeconds falls back to 0 above) leaves
     // this whole picture unknown rather than guessed at.
     const awayHours = durationSeconds / 3600;
     const hasKnownCap = typeof offlineHourCap === 'number' && offlineHourCap > 0;
+    // The haul was earned over the hours that counted, so a per-day figure divides by those and not by
+    // the whole clock time: 30 hours away with a 24 hour cap earned its haul in 24 hours
+    const earnedSeconds = hasKnownCap ? Math.min(durationSeconds, offlineHourCap * 3600) : durationSeconds;
+    const perDay = (value) => (earnedSeconds > 0 ? (value * SECONDS_PER_DAY) / earnedSeconds : null);
     const overrunHours = hasKnownCap && awayHours > offlineHourCap ? awayHours - offlineHourCap : 0;
     // Same rate this very haul's own profitPerDay is built from — profit earned over the hours
     // that actually counted — just anchored to the capped hours instead of the full clock time,
@@ -136,6 +139,7 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
         costPerDay: perDay(cost),
         profitPerDay: perDay(profit),
         durationSeconds,
+        earnedSeconds,
         isPartial,
         unvaluedItems,
         lines,

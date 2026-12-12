@@ -420,15 +420,6 @@ export function labyrinthClearRate() {
 }
 
 /**
- * The guild-token-exchange capture module (Guild Shop rate), whose `captured`
- * map is filled and hydrated only in the guild bundle.
- * @returns {Object|null} The module namespace, or null when guild is absent
- */
-export function guildTokenExchangeCapture() {
-    return toolashaRoot()?.Guild?.guildTokenExchangeCapture || null;
-}
-
-/**
  * The guild-trials singleton (guildName + record), fed by the websocket only in
  * the guild bundle.
  * @returns {Object|null} The store, or null when the guild bundle is absent
