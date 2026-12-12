@@ -22,6 +22,16 @@ the saved record for your current guild could be overwritten. New trial data now
 Results for one skill stayed on screen after switching to another, and results for the old level stayed after typing a new
 one. They now clear until you press Optimize or Simulate again.
 
+### Labyrinth clear chances use the crates of the run you are in
+
+- Clear chances, skip recommendations and the Lab Sim used the crates picked for your next run, even in a run you entered with
+  different ones.
+- The "labyrinth stopped" notice shows the right floor after a reload or when one run follows another.
+
+### Damage tables keep other fights out of an open labyrinth run
+
+Leaving a run open to fight a regular zone added that zone's damage to the run's table. The zone now gets its own.
+
 ### Alchemy Best Items filters start empty after a character switch
 
 The table kept hiding rows by the last character's price range and search while every box looked blank.
