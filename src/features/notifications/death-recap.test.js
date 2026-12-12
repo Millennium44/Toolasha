@@ -320,6 +320,47 @@ describe('death recap', () => {
         expect(r.samples.map((s) => s.hp)).toEqual([700, 650, 900]);
     });
 
+    test('party: a tick that leaves our seat out still moves the monsters baseline, so the next hit names its attacker', () => {
+        send('new_battle', {
+            battleId: 1,
+            players: [
+                { character: { id: 'me', name: 'me' }, deathCount: 0, currentHitpoints: 1000 },
+                { character: { id: 'friend', name: 'friend' }, deathCount: 0, currentHitpoints: 1000 },
+            ],
+            monsters: [
+                { name: 'Golem', combatMonsterHrid: '/monsters/golem', currentHitpoints: 5000 },
+                { name: 'Imp', combatMonsterHrid: '/monsters/imp', currentHitpoints: 900 },
+            ],
+        });
+        vi.advanceTimersByTime(700);
+        // The Golem swings at the friend; the delta names the friend and the Golem, never us
+        send('battle_updated', {
+            battleId: 1,
+            pMap: { 1: { cHP: 950, mHP: 1600, dmgCounter: 1, isActive: true } },
+            mMap: { 0: { atkCounter: 1, cMP: 0, dmgCounter: 0 } },
+        });
+        vi.advanceTimersByTime(700);
+        // The Imp hits us. The Golem is in the tick only because we struck it: its counters are as they were
+        send('battle_updated', {
+            battleId: 1,
+            pMap: { 0: { cHP: 900, mHP: 1600, dmgCounter: 1, isActive: true } },
+            mMap: {
+                0: { atkCounter: 1, cMP: 0, dmgCounter: 1 },
+                1: { atkCounter: 1, cMP: 0, dmgCounter: 0 },
+            },
+        });
+        vi.advanceTimersByTime(700);
+        send('battle_updated', {
+            battleId: 1,
+            pMap: { 0: { cHP: 0, mHP: 1600, dmgCounter: 2, isActive: false } },
+            mMap: { 1: { atkCounter: 2, cMP: 0, dmgCounter: 0 } },
+        });
+
+        const [r] = recap.recapHistory();
+        const hit = r.samples.flatMap((s) => s.hits).find((h) => h.amount === 100);
+        expect(hit.src).toBe('Imp');
+    });
+
     test('no entry for the local character records nothing', () => {
         send('new_battle', battle([['stranger', 0]]));
         run([0]);

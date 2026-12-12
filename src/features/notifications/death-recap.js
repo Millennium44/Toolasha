@@ -378,7 +378,13 @@ function onBattleUpdated(data, context) {
             return;
         }
         const player = data?.pMap?.[ownIndex];
-        if (!player) return;
+        if (!player) {
+            // `pMap` and `mMap` are deltas: a tick of an ally's swing leaves our seat out but still moves the
+            // monsters' counters. Returning before the diff left their baseline behind that swing, so the next
+            // tick that did hit us read the ally's attacker as a candidate too and named nobody
+            attributeIncoming(data, takenState);
+            return;
+        }
 
         // Decided before the death is frozen: the run may end the moment you die, and a fight that was a labyrinth
         // one stays one for the rest of its battle
