@@ -32,6 +32,26 @@ After looking at another player's breakdown, your own tile and the Build Score c
 
 A run whose tier is filled in a moment later now moves to that tier's trend at once.
 
+### Clearing a buy rule no longer turns it off
+
+Emptying a field in the Consumables buy settings saved 0, which switches that rule off. It now puts the old value back; type 0 to turn a rule off.
+
+### Saved combat graph after a page reload
+
+Reloading in the middle of a run no longer draws all the earlier damage as one tall spike in the saved graph.
+
+### Collected items open their own popup
+
+In Collections, a tile you have just collected opens the game's popup again instead of the "uncollected" one. Turning the feature off takes effect without a reload.
+
+### Task filters count a monster in every dungeon
+
+A task whose monster spawns in two dungeons now counts for both dungeon filters.
+
+### Timers that run out read 0s
+
+A countdown that had already passed could show "23h 59m 59s".
+
 ### My Listings colors and sorting
 
 - Your own better-priced listing of the same item no longer shows as a red undercut. Once you have opened its order book, a listing left outside the tradable range is colored by who is really ahead.
