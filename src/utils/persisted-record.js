@@ -272,20 +272,26 @@ function snapshotOf(value) {
  * @param {*} held - What this tab holds
  * @param {Object} [options]
  * @param {(element: *) => *} [options.idOf] - Identity of an array element; null/undefined means none
+ * @param {(path: string[]) => boolean} [options.unit] - Whether the object at `path` (the keys from the root)
+ *   is one thing whose fields only make sense together (a goal's level and the cost worked out for it): a unit
+ *   this tab changed is written whole, one it left alone follows what is stored, and its fields are never
+ *   mixed from two tabs
  * @param {boolean} [options.keepUnidentified=true] - Whether a stored element with no identity is kept
  *   (unless the held side has an equal one). A list whose load gives every element an identity of its
  *   own, so that the held copy of a stored element is no longer equal to it, sets this false: the held
  *   copy stands for it, and keeping both would add one more on every save
+ * @param {string[]} [path] - Where `held` sits in the record, for `options.unit`; callers leave it out
  * @returns {*} The merged value; undefined means the value should not exist
  */
-export function mergeThreeWay(base, stored, held, options = {}) {
+export function mergeThreeWay(base, stored, held, options = {}, path = []) {
     if (valuesEqual(held, base)) return stored;
     if (valuesEqual(stored, base) || valuesEqual(stored, held)) return held;
     if (isPlainObject(held) && isPlainObject(stored)) {
+        if (typeof options.unit === 'function' && options.unit(path)) return held;
         const from = isPlainObject(base) ? base : {};
         const out = {};
         for (const key of new Set([...Object.keys(from), ...Object.keys(stored), ...Object.keys(held)])) {
-            const merged = mergeThreeWay(from[key], stored[key], held[key], options);
+            const merged = mergeThreeWay(from[key], stored[key], held[key], options, [...path, key]);
             if (merged !== undefined) out[key] = merged;
         }
         return out;
@@ -995,8 +1001,10 @@ export function createPersistedRecord({
  *   to {@link mergeMaps} and is only consulted before the first readable load
  *   unless `keepMerging` is set
  * @param {boolean} [options.keepMerging=false] - Merge on every save, not only before the first load
- * @param {boolean|{idOf?: (element: *) => *, keepUnidentified?: boolean}} [options.threeWay=false] - Fold saves against
- *   the copy they were made from; `idOf` names an array element's identity (see {@link mergeThreeWay})
+ * @param {boolean|{idOf?: (element: *) => *, keepUnidentified?: boolean, unit?: (path: string[]) => boolean,
+ *   groups?: string[][]}} [options.threeWay=false] - Fold saves against the copy they were made from; `idOf`
+ *   names an array element's identity and `unit` an object whose fields stay together (see
+ *   {@link mergeThreeWay}); `groups` lists top-level keys that travel with their first one
  * @returns {Object} The record handle
  */
 export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, threeWay = false, ...options }) {
@@ -1069,6 +1077,32 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
     const mergeOptions = typeof threeWay === 'object' ? threeWay : {};
     const keyNow = () => (scoped ? characterKey(base) : base);
 
+    /**
+     * Keys of the top-level object that travel together (`groups: [['mode', 'derivedSwitch']]`): the group
+     * comes from the held value when this tab changed its first key, and from what is stored otherwise, so a
+     * derived field is never paired with a lead another tab chose.
+     * @param {*} from - What the held value started from
+     * @param {*} stored - What is stored now
+     * @param {*} held - What this tab holds
+     * @param {*} merged - The key-by-key merge
+     * @returns {*} `merged`, with each group settled
+     */
+    const withGroups = (from, stored, held, merged) => {
+        if (!Array.isArray(mergeOptions.groups) || !isPlainObject(merged) || !isPlainObject(held)) return merged;
+        if (!isPlainObject(stored)) return merged;
+        const out = { ...merged };
+        for (const group of mergeOptions.groups) {
+            const lead = group[0];
+            const source = isPlainObject(from) && valuesEqual(held[lead], from[lead]) ? stored : held;
+            if (!isPlainObject(from) && !(lead in held)) continue;
+            for (const key of group) {
+                if (source[key] === undefined) delete out[key];
+                else out[key] = source[key];
+            }
+        }
+        return out;
+    };
+
     let trustMemory = false;
     /**
      * The newest readable load's `{key, base, landed, untrusted}`: what it read, which ask last moved that on,
@@ -1097,9 +1131,13 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
     const foldAsk = (ask, stored) => {
         const beneath = ask.under ? foldAsk(ask.under, stored) : stored;
         if (beneath === undefined) return ask.value;
-        return ask.line && !ask.line.untrusted
-            ? mergeThreeWay(ask.line.base, beneath, ask.value, mergeOptions)
-            : merge(beneath, ask.value);
+        if (!ask.line || ask.line.untrusted) return merge(beneath, ask.value);
+        return withGroups(
+            ask.line.base,
+            beneath,
+            ask.value,
+            mergeThreeWay(ask.line.base, beneath, ask.value, mergeOptions)
+        );
     };
 
     /**
