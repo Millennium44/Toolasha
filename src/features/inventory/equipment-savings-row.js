@@ -969,8 +969,9 @@ function watchedAbilityGoalsBody() {
         const currentLevel = levels.get(goal.abilityHrid)?.level || 0;
         const done = abilityGoalReached(goal, currentLevel);
         // A goal already reached costs nothing more, whatever it was costed at
-        // when it went on the list
-        const cost = done ? 0 : (goal.cost ?? null);
+        // when it went on the list. Otherwise today's price: the stored figure is the quote from
+        // when it was added (or a typed one) and only stands in when the market cannot say now
+        const cost = done ? 0 : (abilityBookCost(goal.abilityHrid, goal.targetLevel) ?? goal.cost ?? null);
         const progress = savingsProgress(cost, coins);
 
         return {
@@ -1111,8 +1112,9 @@ function watchedHouseGoalsBody() {
         const currentLevel = levels.get(goal.houseRoomHrid) || 0;
         const done = houseGoalReached(goal, currentLevel);
         // A room already built costs nothing more, whatever it was costed at
-        // when it went on the list
-        const cost = done ? 0 : (goal.cost ?? null);
+        // when it went on the list. Otherwise today's price, with the stored figure (the quote from
+        // when it was added, or a typed one) only standing in when the market cannot say now
+        const cost = done ? 0 : (houseUpgradeCost(goal.houseRoomHrid, goal.targetLevel) ?? goal.cost ?? null);
         const progress = savingsProgress(cost, coins);
 
         return {

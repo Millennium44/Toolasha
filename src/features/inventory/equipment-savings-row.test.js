@@ -2293,6 +2293,14 @@ describe('ability levels on the savings list', () => {
         expect(goals[0].cost).toBe(200_000_000);
     });
 
+    test("an ability goal follows today's book price, not the cost from when it was added", async () => {
+        await watchAbility('/abilities/fierce_aura', 46);
+        const before = watchedAbilityGoals()[0].cost;
+
+        game.bookPrices['/items/fierce_aura'] = { ask: 24_000, bid: 16_000 };
+        expect(watchedAbilityGoals()[0].cost).toBe(before * 2);
+    });
+
     test('a level already reached is done rather than lingering at full price', async () => {
         await watchAbility('/abilities/fierce_aura', 30);
 
@@ -2374,6 +2382,27 @@ describe('house levels on the savings list', () => {
         expect(goal.name).toBe('Mystical Study Lv5');
         expect(goal.currentLevel).toBe(3);
         expect(goal.targetLevel).toBe(5);
+    });
+
+    test("a house goal follows today's prices, not the cost from when it was added", async () => {
+        await watchHouse('/house_rooms/mystical_study', 5);
+        expect(watchedHouseGoals()[0].cost).toBe(80_000_000);
+
+        // Logs double: 50 logs across the two levels cost 50M more
+        const key = Object.keys(game.prices).find((hrid) => hrid.includes('lumber'));
+        game.prices[key] = { ask: 2_000_000, bid: 2_000_000 };
+        expect(watchedHouseGoals()[0].cost).toBe(130_000_000);
+    });
+
+    test('a typed cost stands only while the market cannot say', async () => {
+        const key = Object.keys(game.prices).find((hrid) => hrid.includes('lumber'));
+        const saved = game.prices[key];
+        delete game.prices[key];
+        await watchHouse('/house_rooms/mystical_study', 5, 70_000_000);
+        expect(watchedHouseGoals()[0].cost).toBe(70_000_000);
+
+        game.prices[key] = saved;
+        expect(watchedHouseGoals()[0].cost).toBe(80_000_000);
     });
 
     test('coins in the build list count at face value rather than being priced', () => {
