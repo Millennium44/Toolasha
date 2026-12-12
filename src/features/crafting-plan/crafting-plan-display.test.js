@@ -163,6 +163,8 @@ const ledger = vi.hoisted(() => ({
     enabled: false,
     held: 0,
     claimedElsewhere: 0,
+    // Units the doubled effectiveInventoryRows takes off the rows (other owners' claims)
+    rowsClaimed: 0,
     rowsCalls: [],
     reserveCalls: [],
     reserveGate: null,
@@ -187,7 +189,14 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     effectiveInventory: (hrid, level, { held } = {}) => Math.max(0, held - ledger.claimedElsewhere),
     effectiveInventoryRows: (rows, options) => {
         ledger.rowsCalls.push(options);
-        return rows;
+        if (!(ledger.rowsClaimed > 0)) return rows;
+        // Other owners' claims come off the first rows that can pay them, as the real ledger does
+        let left = ledger.rowsClaimed;
+        return rows.map((row) => {
+            const taken = Math.min(left, row.count || 0);
+            left -= taken;
+            return { ...row, count: (row.count || 0) - taken };
+        });
     },
     reserve: async (ownerId, lines, options) => {
         if (ledger.simulateGating && !ledger.enabled) return false;
@@ -504,6 +513,76 @@ describe('the crafting plan and the reservation ledger', () => {
         const section = buildPlanUI('/actions/crafting/wooden_bow');
         const headings = [...section.querySelectorAll('div')].map((d) => d.textContent);
         expect(headings).toContain('Shopping List (count unreadable — showing 1 wooden_bow)');
+    });
+});
+
+describe('the shopping list and its total credit the stock held, as the other readers do', () => {
+    const bag = (count) => ({
+        itemHrid: '/items/wood',
+        count,
+        enhancementLevel: 0,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+
+    beforeEach(() => {
+        state.settings = {};
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+        state.useActualMissing = true;
+        state.openMaterialsList.mockClear();
+        ledger.enabled = false;
+        ledger.held = 0;
+        ledger.claimedElsewhere = 0;
+        ledger.rowsClaimed = 0;
+    });
+
+    afterEach(() => {
+        ledger.rowsClaimed = 0;
+        ledger.enabled = false;
+    });
+
+    test('forty held of a hundred: the list is sixty, its total is sixty, and Buy Missing agrees', async () => {
+        state.inventory = [bag(40)];
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+
+        expect(section.textContent).toContain('Wood x60');
+        expect(section.textContent).not.toContain('Wood x100');
+        expect(section.textContent).toContain('Total still to buy300');
+        findBuyButton(section).click();
+        await Promise.resolve();
+        await Promise.resolve();
+        // The marketplace path gets the required total and nets the bag itself: 60 still short
+        const { collectMissingMaterials } = await vi.importActual('./crafting-plan-calculator.js');
+        expect(collectMissingMaterials(state.plan, state.inventory).map((m) => m.missing)).toEqual([60]);
+        expect(state.openMaterialsList.mock.calls[0][0]).toEqual([{ itemHrid: '/items/wood', count: 100 }]);
+    });
+
+    test('with the reservation ledger on, stock another plan claimed is not credited', () => {
+        ledger.enabled = true;
+        state.inventory = [bag(40)];
+        ledger.held = 40;
+        ledger.rowsClaimed = 30;
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+
+        // 40 held, 30 claimed elsewhere: only 10 are this plan's to use
+        expect(section.textContent).toContain('Wood x90');
+        expect(section.textContent).toContain('Total still to buy450');
+    });
+
+    test('a bag that covers every material says so instead of dropping the list', () => {
+        state.inventory = [bag(500)];
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+
+        expect(section.textContent).toContain('Shopping List');
+        expect(section.textContent).toContain('Nothing to buy');
+        expect(findBuyButton(section)).toBeUndefined();
+    });
+
+    test('an empty bag lists the whole plan', () => {
+        state.inventory = [];
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+
+        expect(section.textContent).toContain('Wood x100');
+        expect(section.textContent).toContain('Total still to buy500');
     });
 });
 
