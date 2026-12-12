@@ -101,6 +101,12 @@ const GAME_ORDER_ATTR = 'mwiGameOrder';
 /** The modes a tab can be in; anything else read back from storage is treated as Game */
 const MODES = ['game', 'profit', 'xp'];
 
+/**
+ * The picker's Profit/hr follows the personal-use switch ("Exclude sell tax"), like the alchemy panel and the queue
+ * beside it, so the sort ranks by the figure the labels show. Best Items keeps its own rule (it does not ask).
+ */
+const TAX_OPTIONS = Object.freeze({ honorExcludeSellTax: true });
+
 /** How long a reorder pass may run before yielding back to the browser and resuming */
 const YIELD_BUDGET_MS = 8;
 
@@ -205,6 +211,11 @@ class AlchemyItemSort {
         this.unregister = domObserver.onClass('AlchemyItemSort', 'ItemSelector_menu', () => this.apply());
         this.pricesHandler = () => this.priceCache.clear();
         dataManager.on('market_item_values_updated', this.pricesHandler);
+        // The switch flipped with the menu open: its cached profits are the other side's, and the tiles re-rank
+        this.unsubscribeTax = config.onSettingChange?.('profitCalc_excludeSellTax', () => {
+            this.priceCache.clear();
+            this.apply();
+        });
         this.apply();
     }
 
@@ -227,6 +238,8 @@ class AlchemyItemSort {
                 dataManager.off('market_item_values_updated', this.pricesHandler);
                 this.pricesHandler = null;
             }
+            this.unsubscribeTax?.();
+            this.unsubscribeTax = null;
             this.styleEl?.remove();
             this.styleEl = null;
             document.querySelectorAll(`.${TOGGLE_CLASS}`).forEach((el) => el.remove());
@@ -580,7 +593,9 @@ class AlchemyItemSort {
                         null,
                         null,
                         null,
-                        tileEnhancementLevel(tile)
+                        tileEnhancementLevel(tile),
+                        null,
+                        TAX_OPTIONS
                     ) || null;
                 if (profitData) return profitData;
                 return {
@@ -590,7 +605,13 @@ class AlchemyItemSort {
             }
             const method = CALCULATOR_METHOD[action];
             if (!method) return null;
-            return alchemyProfitCalculator[method](itemHrid, tileEnhancementLevel(tile)) || null;
+            // Unrefine takes its options in the sixth place, the others in the eighth
+            const level = tileEnhancementLevel(tile);
+            const answer =
+                action === 'unrefine'
+                    ? alchemyProfitCalculator[method](itemHrid, level, false, null, null, TAX_OPTIONS)
+                    : alchemyProfitCalculator[method](itemHrid, level, false, null, null, null, null, TAX_OPTIONS);
+            return answer || null;
         } catch (error) {
             console.error(`[AlchemyItemSort] Pricing ${itemHrid} for ${action} failed:`, error);
             return null;
