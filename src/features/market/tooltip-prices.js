@@ -51,6 +51,7 @@ import { describeAssumedCape } from '../../utils/untradable-cape.js';
 import { parseItemCount, parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
+import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import { getActionHridFromName, getActionHridFromFiber } from '../../utils/game-lookups.js';
 import { findProducingAction } from '../../utils/production-index.js';
@@ -1049,7 +1050,16 @@ class TooltipPrices {
 
         // Check if this is an openable container first (they have no market price)
         if (itemDetails.isOpenable && config.getSetting('itemTooltip_expectedValue')) {
-            const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
+            const rawEv = expectedValueCalculator.calculateExpectedValue(itemHrid);
+            // A chest with a content priced only from the game's value map shows the real-priced contents alone,
+            // the figure net worth and the inventory badge show, marked as a floor
+            const chest = rawEv
+                ? describeChestValue(rawEv, () => expectedValueCalculator.calculateFirmContainerValue(itemHrid))
+                : null;
+            const evData =
+                chest?.minimum && rawEv.estimatedCount > 0
+                    ? { ...rawEv, expectedValue: chest.value, floor: true }
+                    : rawEv;
             if (evData) {
                 // Compute chest key deduction for dungeon chests
                 let keyPrice = 0;
@@ -2171,12 +2181,18 @@ class TooltipPrices {
         // Expected value. Drops nobody can price contributed nothing to the total, so it is a
         // lower bound rather than an estimate — the display says which of the two it is.
         // A figure resting on value-map prices is marked ~, like the price rows (the number is unchanged)
-        const evPrefix = `${evData.isPartial ? '\u2265 ' : ''}${evData.estimatedCount > 0 ? '~' : ''}`;
-        const evSuffix = evData.isPartial
-            ? ` <span style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.missingCount} drop${evData.missingCount === 1 ? '' : 's'} unpriced)</span>`
-            : evData.estimatedCount > 0
-              ? ` <span title="~ marks a price estimated from the game value map, not read off a live listing" style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.estimatedCount} drop${evData.estimatedCount === 1 ? '' : 's'} estimated)</span>`
-              : '';
+        // `floor`: the real-priced contents alone (the estimated ones are left out), so the figure is a lower bound
+        // and carries no "~"; the estimated-drop note stays to say what is left out
+        const floor = evData.floor === true;
+        const evPrefix = `${evData.isPartial || floor ? '\u2265 ' : ''}${evData.estimatedCount > 0 && !floor ? '~' : ''}`;
+        const unpricedNote = `<span style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.missingCount} drop${evData.missingCount === 1 ? '' : 's'} unpriced)</span>`;
+        const estimatedNote = `<span title="~ marks a price estimated from the game value map, not read off a live listing" style="color: ${config.COLOR_TEXT_SECONDARY}; font-weight: normal;">(${evData.estimatedCount} drop${evData.estimatedCount === 1 ? '' : 's'} estimated)</span>`;
+        let evSuffix = '';
+        if (evData.isPartial) evSuffix += ` ${unpricedNote}`;
+        if (floor ? evData.estimatedCount > 0 : !evData.isPartial && evData.estimatedCount > 0)
+            evSuffix += ` ${estimatedNote}`;
+        // A floor of nothing has no net to show: the key would only take it below zero
+        const netShown = !(floor && evData.expectedValue <= 0);
         html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Expected Return: ${evPrefix}${formatTooltipPrice(evData.expectedValue)}${evSuffix}</div>`;
         const keyLabel = keyName ? `Key Cost (${keyName})` : 'Key Cost';
         if (keyPrice === null) {
@@ -2184,7 +2200,9 @@ class TooltipPrices {
             html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};">- ${keyLabel}: no price, net value not shown</div>`;
         } else if (keyPrice > 0) {
             html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};">- ${keyLabel}: ${formatTooltipPrice(keyPrice)}</div>`;
-            html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Net Value: ${evPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
+            if (netShown) {
+                html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Net Value: ${evPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
+            }
         }
 
         html += '</div>'; // Close summary section
@@ -2220,7 +2238,12 @@ class TooltipPrices {
                     const dropRatePercent = formatPercentage(drop.dropRate, 2);
 
                     // Show full drop breakdown (formatPercentage already appends '%')
-                    html += `<div>• ${drop.itemName} (${dropRatePercent}): ${drop.avgCount.toFixed(2)} avg → ${formatTooltipPrice(drop.expectedValue)}</div>`;
+                    // In a floor figure an estimated drop's value is shown but left out of the totals
+                    const leftOut =
+                        floor && (drop.estimated || drop.estimatedCount > 0)
+                            ? ` <span style="color: ${config.COLOR_TEXT_SECONDARY};">(estimated, not in the total)</span>`
+                            : '';
+                    html += `<div>• ${drop.itemName} (${dropRatePercent}): ${drop.avgCount.toFixed(2)} avg → ${floor && leftOut ? '~' : ''}${formatTooltipPrice(drop.expectedValue)}${leftOut}</div>`;
                 }
             }
 
@@ -2229,7 +2252,7 @@ class TooltipPrices {
             // Show total
             html += '<div style="border-top: 1px solid rgba(255,255,255,0.2); margin: 4px 0;"></div>';
             html += `<div style="font-size: 0.9em; margin-left: 8px; font-weight: bold;">Total from ${evData.drops.length} drops: ${evPrefix}${formatTooltipPrice(evData.expectedValue)}</div>`;
-            if (keyPrice > 0) {
+            if (keyPrice > 0 && netShown) {
                 html += `<div style="font-size: 0.9em; margin-left: 8px; font-weight: bold;">Net after key: ${evPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
             }
         }

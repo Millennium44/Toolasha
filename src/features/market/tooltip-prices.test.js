@@ -47,6 +47,7 @@ const priceState = vi.hoisted(() => ({ unpriced: new Set(), shop: {}, shopSides:
 /** The sales tax the after-tax figures take (0 keeps the older arithmetic readable) */
 const taxState = vi.hoisted(() => ({ rate: 0 }));
 /** The character's self-use keep list */
+const evState = vi.hoisted(() => ({ estimated: 0, firm: null }));
 const keepState = vi.hoisted(() => ({ kept: new Set() }));
 
 vi.mock('../../core/config.js', () => ({
@@ -248,9 +249,11 @@ vi.mock('./expected-value-calculator.js', () => ({
                       expectedValue: 1000,
                       isPartial: false,
                       missingCount: 0,
+                      estimatedCount: evState.estimated,
                       drops: [{ itemName: 'Coin', dropRate: 1, avgCount: 1, expectedValue: 1000, hasPriceData: true }],
                   }
                 : null,
+        calculateFirmContainerValue: () => evState.firm,
         resolveBuySideValue: (hrid) =>
             hrid === '/items/small_artisans_crate' || hrid === '/items/missing_material' ? null : { value: 10 },
     },
@@ -2806,6 +2809,96 @@ describe('the expected value tooltip row follows its setting', () => {
         await tooltipPrices.handleTooltip(el);
 
         expect(el.querySelector('.market-ev-injected')).toBeNull();
+    });
+});
+
+describe('a held chest with estimated contents shows the real-priced floor', () => {
+    const tooltipOf = async () => {
+        const el = itemTooltip('Small Treasure Chest');
+        await tooltipPrices.handleTooltip(el);
+        return el.querySelector('.market-ev-injected').textContent;
+    };
+    afterEach(() => {
+        evState.estimated = 0;
+        evState.firm = null;
+    });
+
+    test('the expected return is the real-priced contents, marked at least, with the estimated note kept', async () => {
+        evState.estimated = 2;
+        evState.firm = 400;
+        const out = await tooltipOf();
+
+        expect(out).toContain('Expected Return: \u2265 400');
+        expect(out).toContain('(2 drops estimated)');
+        expect(out).toContain('Total from 1 drops: \u2265 400');
+        expect(out).not.toContain('~1.00K');
+    });
+
+    test('an estimated drop row is marked as left out of the floor total', () => {
+        const el = itemTooltip('Small Treasure Chest');
+        const row = (extra) => ({
+            itemName: 'Gem',
+            dropRate: 0.5,
+            avgCount: 1,
+            expectedValue: 600,
+            hasPriceData: true,
+            ...extra,
+        });
+        tooltipPrices.injectExpectedValueDisplay(
+            el,
+            {
+                expectedValue: 400,
+                isPartial: false,
+                missingCount: 0,
+                estimatedCount: 2,
+                floor: true,
+                drops: [
+                    row({ itemName: 'Real', expectedValue: 400 }),
+                    row({ estimated: true }),
+                    row({ itemName: 'Box', estimatedCount: 1 }),
+                ],
+            },
+            false,
+            0
+        );
+        const out = el.querySelector('.market-ev-injected').textContent;
+
+        expect(out).toContain('Real (50.00%): 1.00 avg → 400');
+        expect(out).toContain('Gem (50.00%): 1.00 avg → ~600 (estimated, not in the total)');
+        expect(out).toContain('Box (50.00%): 1.00 avg → ~600 (estimated, not in the total)');
+        expect(out.match(/not in the total/g)).toHaveLength(2);
+    });
+
+    test('a chest whose every content is estimated reads at least 0', async () => {
+        evState.estimated = 1;
+        evState.firm = null;
+        const out = await tooltipOf();
+
+        expect(out).toContain('Expected Return: \u2265 0');
+        expect(out).toContain('(1 drop estimated)');
+    });
+
+    test('a chest whose contents are all really priced is unchanged', async () => {
+        const out = await tooltipOf();
+
+        expect(out).toContain('Expected Return: 1.00K');
+        expect(out).not.toContain('\u2265');
+        expect(out).not.toContain('estimated');
+    });
+
+    test('a floor of nothing shows the key cost but no net below zero', () => {
+        const el = itemTooltip('Chimerical Chest');
+        tooltipPrices.injectExpectedValueDisplay(
+            el,
+            { expectedValue: 0, isPartial: false, missingCount: 0, estimatedCount: 2, floor: true, drops: [] },
+            false,
+            300,
+            'Chimerical Chest Key'
+        );
+        const out = el.querySelector('.market-ev-injected').textContent;
+
+        expect(out).toContain('Key Cost (Chimerical Chest Key): 300');
+        expect(out).not.toContain('Net Value');
     });
 });
 
