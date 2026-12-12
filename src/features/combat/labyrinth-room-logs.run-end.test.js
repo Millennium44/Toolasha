@@ -3,9 +3,10 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => false, getSettingValue: (_k, d) => d, Z_FLOATING_PANEL: 1100 },
+    default: { getSetting: () => game.logging, getSettingValue: (_k, d) => d, Z_FLOATING_PANEL: 1100 },
 }));
 const skills = vi.hoisted(() => ({ list: null }));
+const game = vi.hoisted(() => ({ actions: [], handlers: {}, logging: false }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (_k, _s, fallback = null) => fallback,
@@ -20,6 +21,8 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getSkills: () => skills.list,
+        getCurrentActions: () => game.actions,
+        getActionDetails: (hrid) => ({ type: hrid.replace('/actions/', '/action_types/').replace(/\/[^/]+$/, '') }),
         getCurrentCharacterId: () => 'char1',
         getCurrentCharacterGameMode: () => 'standard',
     },
@@ -28,7 +31,12 @@ vi.mock('../../utils/adoption-consent.js', () => ({
     getAdoptionTargetId: async () => 'char1',
     requestAdoptionConsent: () => Promise.resolve(null),
 }));
-vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
+vi.mock('../../core/websocket.js', () => ({
+    default: {
+        on: (type, handler) => (game.handlers[type] ??= new Set()).add(handler),
+        off: (type, handler) => game.handlers[type]?.delete(handler),
+    },
+}));
 
 const { labyrinthRoomLogs } = await import('./labyrinth-room-logs.js');
 
@@ -98,5 +106,51 @@ describe('a run that ends closes the room it was in', () => {
         expect(logged).toBeDefined();
         expect(logged.xp).toBe(0);
         expect(labyrinthRoomLogs.labContext).toBeNull();
+    });
+});
+
+describe('a room left uncleared while the run stays open', () => {
+    const send = (type, data = {}) => [...(game.handlers[type] || [])].forEach((handler) => handler(data));
+    const EXPLORE = { actionHrid: '/actions/labyrinth/explore', ordinal: 1 };
+    const FORAGE = { actionHrid: '/actions/foraging/egg', ordinal: 2 };
+
+    beforeEach(async () => {
+        game.logging = true;
+        game.handlers = {};
+        game.actions = [EXPLORE, FORAGE];
+        skills.list = skillList(1_000_000);
+        labyrinthRoomLogs.disable();
+        labyrinthRoomLogs.persist = async () => true;
+        labyrinthRoomLogs.renderIfOpen = () => {};
+        await labyrinthRoomLogs.initialize();
+        labyrinthRoomLogs.sessions = [];
+        send('labyrinth_updated', { labyrinth: running });
+        send('labyrinth_room_progress', progress);
+        expect(labyrinthRoomLogs.activeSession).not.toBeNull();
+    });
+    afterEach(() => {
+        labyrinthRoomLogs.disable();
+        game.logging = false;
+    });
+
+    test('closes when another action takes over, so that action’s experience is not the room’s', () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        game.actions = [FORAGE];
+        send('actions_updated');
+        vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+        skills.list = skillList(1_250_000);
+        send('action_completed');
+        vi.useRealTimers();
+
+        expect(labyrinthRoomLogs.activeSession).toBeNull();
+        expect(labyrinthRoomLogs.sessions[0]).toMatchObject({ xp: 0, incomplete: true });
+    });
+
+    test('stays open when the queue changes behind it', () => {
+        game.actions = [FORAGE, EXPLORE];
+        send('actions_updated');
+
+        expect(labyrinthRoomLogs.activeSession).not.toBeNull();
+        expect(labyrinthRoomLogs.sessions).toEqual([]);
     });
 });

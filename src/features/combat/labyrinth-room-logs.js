@@ -545,6 +545,11 @@ class LabyrinthRoomLogs {
             webSocketHook.on(type, absorb);
             this.xpHandlers.push([type, absorb]);
         }
+        const leaveRoom = (_data, context) => {
+            if (isFromActiveSocket(context)) this.onActionsUpdated();
+        };
+        webSocketHook.on('actions_updated', leaveRoom);
+        this.xpHandlers.push(['actions_updated', leaveRoom]);
 
         this.unregisterTab = domObserver.onClass('LabyrinthRoomLogsTab', 'LabyrinthPanel_tabsComponentContainer', () =>
             this.ensureTabButton()
@@ -721,6 +726,17 @@ class LabyrinthRoomLogs {
             this.resolveFight('room_switch');
             this.finalizeActiveSession('room_switch');
         }
+    }
+
+    /**
+     * Close the open room once the character is doing something else. Stopping before a room is cleared leaves the
+     * run active with that room still on its path, so no `labyrinth_updated` says the room was left, and a whole
+     * night in another zone would be credited to it.
+     */
+    onActionsUpdated() {
+        if (!this.activeSession || isLabyrinthFightActive()) return;
+        this.resolveFight('left_labyrinth');
+        this.finalizeActiveSession('left_labyrinth');
     }
 
     /**

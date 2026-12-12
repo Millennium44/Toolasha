@@ -38,9 +38,9 @@ Leaving a run open to fight a regular zone added that zone's damage to the run's
 Protecting a task in one tab was undone when another tab changed the list, so the task could be rerolled after a reload.
 The protected and auto-reroll lists now keep changes made in both tabs.
 
-### Labyrinth room logs stop when the run ends
+### Labyrinth room logs stop when you leave the room
 
-Leaving a run mid-room kept its log open, so experience from whatever you did next was added to that room.
+Leaving a room before it was cleared kept its log open, so experience from whatever you did next was added to that room.
 
 ### Alchemy Best Items filters start empty after a character switch
 
