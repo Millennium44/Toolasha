@@ -119,4 +119,14 @@ describe('gear above the planned level', () => {
         expect(ui._gearNote).toBe('');
         expect(ui.equipment.has('/item_locations/main_hand')).toBe(false);
     });
+
+    test('the Optimizer, which has no Equipment rows, does not show the line', () => {
+        setLevel(60);
+        ui.currentMode = 'optimizer';
+        ui.panel = ui._buildPanel();
+        expect(ui.panel.textContent).not.toContain('Took off gear');
+        ui.currentMode = 'simulator';
+        ui.panel = ui._buildPanel();
+        expect(ui.panel.textContent).toContain('Took off gear');
+    });
 });

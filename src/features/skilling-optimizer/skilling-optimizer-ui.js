@@ -921,11 +921,12 @@ class SkillingSimulatorUI {
         note.style.display = differs.length ? 'block' : 'none';
     }
 
-    /** Shows the gear note, if any */
+    /** Shows the gear note, if any. The Optimizer has no Equipment rows for it to be about */
     _renderGearNote() {
         if (!this._gearNoteEl) return;
-        this._gearNoteEl.textContent = this._gearNote;
-        this._gearNoteEl.style.display = this._gearNote ? 'block' : 'none';
+        const note = this.currentMode === 'simulator' ? this._gearNote : '';
+        this._gearNoteEl.textContent = note;
+        this._gearNoteEl.style.display = note ? 'block' : 'none';
     }
 
     /**
