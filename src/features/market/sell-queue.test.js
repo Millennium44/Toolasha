@@ -288,6 +288,22 @@ describe('the marketplace cleanup watchdog', () => {
         expect(tabsState.unregisters[0]).toHaveBeenCalled();
     });
 
+    test('a queue that sold out and is started again does not leave the first watch running', () => {
+        queueCheese();
+        const first = tabsState.unregisters.length - 1;
+        // Everything sells: the sold-out sweep empties the queue without a teardown
+        dataManagerMock.inventory = [];
+        socketState.handler({ type: 'items_updated' });
+        dataManagerMock.inventory = [
+            { itemHrid: '/items/cheese', itemLocationHrid: '/item_locations/inventory', count: 3 },
+        ];
+        queueCheese();
+
+        expect(tabsState.unregisters).toHaveLength(first + 2);
+        expect(tabsState.unregisters[first]).toHaveBeenCalledTimes(1);
+        expect(tabsState.unregisters[first + 1]).not.toHaveBeenCalled();
+    });
+
     test('disabling the feature leaves no watch behind', () => {
         queueCheese();
         sellQueue.cleanup();
@@ -367,6 +383,36 @@ describe('what the queue holds back from every other plan', () => {
 
         tabsState.cleanups.at(-1)();
         expect(ledger.released).toContain('sellQueue');
+    });
+
+    test('a marketplace that never opens gives back what a second item claimed meanwhile', async () => {
+        vi.useFakeTimers();
+        const nav = document.createElement('div');
+        try {
+            dataManagerMock.inventory = [
+                { itemHrid: '/items/cheese', itemLocationHrid: '/item_locations/inventory', count: 12 },
+                { itemHrid: '/items/wine', itemLocationHrid: '/item_locations/inventory', count: 6 },
+            ];
+            tabsState.container = null;
+            nav.className = 'NavigationBar_nav__3uuUl';
+            nav.innerHTML = '<svg aria-label="navigationBar.marketplace"></svg>';
+            document.body.appendChild(nav);
+
+            observerState.handler(popper('<a href="/items/cheese">Cheese</a>'));
+            shiftRightClickInventory();
+            observerState.handler(popper('<a href="/items/wine">Wine</a>'));
+            shiftRightClickInventory();
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(ledger.reserved.at(-1).lines).toHaveLength(2);
+            expect(ledger.released).toHaveLength(0);
+
+            // The wait for the marketplace tabs runs out
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(ledger.released).toContain('sellQueue');
+        } finally {
+            nav.remove();
+            vi.useRealTimers();
+        }
     });
 
     /*

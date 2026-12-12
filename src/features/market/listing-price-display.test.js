@@ -46,6 +46,8 @@ vi.mock('./estimated-listing-age.js', () => ({ default: ageMock }));
 vi.mock('./listing-markers.js', () => ({ default: { all: () => [] }, markerStateFor: () => ({}) }));
 
 import listingPriceDisplay, { parseQuantityCell } from './listing-price-display.js';
+import dataManager from '../../core/data-manager.js';
+import { buildPlacedListing, buildPartlyFilledBuy } from '../../__fixtures__/wire/market.js';
 import { syncListingScroll } from './market-mobile-layout.js';
 import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
 
@@ -495,5 +497,262 @@ describe('My Listings scrolls sideways on phones', () => {
         syncListingScroll(table);
         expect(host.hasAttribute('data-mwi-listing-scroll')).toBe(false);
         expect(document.getElementById('mwi-market-mobile-layout')).toBeNull();
+    });
+});
+
+describe('the Top Order Price cell without an opened book', () => {
+    const RED = '#FF0000';
+    const GREEN = '#00FF00';
+    const own = (id, price, overrides = {}) => ({
+        id,
+        isSell: true,
+        itemHrid: ITEM,
+        enhancementLevel: 3,
+        price,
+        orderQuantity: 5,
+        filledQuantity: 2,
+        ...overrides,
+    });
+    /**
+     * Draw the cell the way addPriceDisplays does, with getPrice and the batch agreeing on one quote.
+     * @param {Object} listing - The row's listing
+     * @param {{ask: number|null, bid: number|null}} quote - The market's figure for the item
+     * @returns {HTMLElement} The value span
+     */
+    const draw = (listing, quote) => {
+        marketMock.getPrice.mockReturnValue(quote);
+        marketMock.getPriceTimestamp.mockReturnValue(2000);
+        return listingPriceDisplay
+            .createTopOrderPriceCell(
+                ITEM,
+                3,
+                listing.isSell,
+                listing.price,
+                new Map([[`${ITEM}:3`, quote]]),
+                new Set(Object.values(listingPriceDisplay.allListings).map((l) => l.id))
+            )
+            .querySelector('span');
+    };
+
+    afterEach(() => {
+        listingPriceDisplay.allListings = {};
+        bandMax.value = Infinity;
+    });
+
+    test('your own cheaper sell is not drawn as a red undercut on your dearer one', () => {
+        const listings = { 1: own(1, 900_000), 2: own(2, 920_000), 3: own(3, 940_000) };
+        listingPriceDisplay.allListings = listings;
+        for (const id of [2, 3]) {
+            const cell = draw(listings[id], { ask: 900_000, bid: null });
+            expect(cell.style.color).not.toBe(RED);
+            expect(cell.textContent).not.toContain('900');
+        }
+        // The cheapest of them still reads the market's figure, in green
+        const cheapest = draw(listings[1], { ask: 900_000, bid: null });
+        expect(cheapest.style.color).toBe(GREEN);
+        expect(cheapest.textContent).toContain('900');
+        // and a real rival is still red on every row
+        for (const id of [1, 2, 3]) expect(draw(listings[id], { ask: 890_000, bid: null }).style.color).toBe(RED);
+    });
+
+    test('nor is your own higher buy order on your lower one', () => {
+        const listings = { 1: own(1, 100, { isSell: false }), 2: own(2, 90, { isSell: false }) };
+        listingPriceDisplay.allListings = listings;
+        expect(draw(listings[2], { ask: null, bid: 100 }).style.color).not.toBe(RED);
+        expect(draw(listings[2], { ask: null, bid: 105 }).style.color).toBe(RED);
+    });
+});
+
+describe('the Top Order Price cell when the tradable range has moved away from the book', () => {
+    afterEach(() => {
+        bandMax.value = Infinity;
+    });
+
+    test('a dearer rival is not red for being banded below your price, and a cheaper one still is', () => {
+        bandMax.value = 555;
+        const draw = (isSell, ownPrice, rivalPrice) => {
+            const side = isSell ? 'asks' : 'bids';
+            ageMock.orderBooksCache[ITEM] = {
+                lastUpdated: 3000,
+                data: {
+                    orderBooks: {
+                        0: {
+                            [side]: [
+                                { listingId: 1, price: ownPrice },
+                                { listingId: 2, price: rivalPrice },
+                            ],
+                        },
+                    },
+                },
+            };
+            const cell = listingPriceDisplay.createTopOrderPriceCell(
+                ITEM,
+                0,
+                isSell,
+                ownPrice,
+                new Map(),
+                new Set([1])
+            );
+            return cell.querySelector('span');
+        };
+        marketMock.getPrice.mockReturnValue(null);
+
+        expect(draw(true, 570, 580).style.color).toBe('#00FF00');
+        // The figure itself stays banded
+        expect(draw(true, 570, 580).textContent).toContain('555');
+        expect(draw(true, 570, 560).style.color).toBe('#FF0000');
+        // A buy above the range, outbid by a higher one: banded, 555 would read as behind you
+        expect(draw(false, 570, 580).style.color).toBe('#FF0000');
+    });
+});
+
+describe('a column sort and the table being redrawn', () => {
+    /** The game's table: two sells of different items, three native cells plus the price */
+    const build = () => {
+        const row = (id, item, price) =>
+            `<tr data-id="${id}"><td>Active</td><td>Sell</td><td><svg><use href="/s.svg#${item}"></use></svg>0 / 5</td><td>${price}</td><td></td></tr>`;
+        const host = document.createElement('div');
+        host.innerHTML =
+            '<table class="MarketplacePanel_myListingsTable__x"><thead><tr><th>Status</th><th>Type</th><th>Progress</th><th>Price</th><th>Collect</th></tr></thead>' +
+            `<tbody>${row(1, 'bag', 300)}${row(2, 'cheese', 100)}${row(3, 'wine', 200)}</tbody></table>`;
+        document.body.append(host);
+        return host.querySelector('table');
+    };
+    const header = (table, text) =>
+        [...table.querySelectorAll('thead th')].find((th) => th.textContent.replace(/\s*[▲▼#]$/, '') === text);
+    const order = (table) => [...table.querySelectorAll('tbody tr')].map((row) => row.dataset.id).join();
+
+    beforeEach(() => {
+        for (const key of Object.keys(settings)) delete settings[key];
+        marketMock.getPrice.mockReturnValue(null);
+        marketMock.getPriceTimestamp.mockReturnValue(null);
+        const listing = (id, itemHrid, price) => ({
+            id,
+            isSell: true,
+            itemHrid,
+            enhancementLevel: 0,
+            price,
+            orderQuantity: 5,
+            filledQuantity: 0,
+        });
+        listingPriceDisplay.allListings = {
+            1: listing(1, ITEM, 300),
+            2: listing(2, '/items/cheese', 100),
+            3: listing(3, '/items/wine', 200),
+        };
+    });
+
+    afterEach(() => {
+        listingPriceDisplay.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('a price update keeps the arrow on a Toolasha column, and the next click carries on from it', () => {
+        const table = build();
+        listingPriceDisplay.updateTable(table);
+        header(table, 'Total Price').click();
+        expect(header(table, 'Total Price').textContent).toBe('Total Price ▲');
+        expect(order(table)).toBe('2,3,1');
+
+        // What the market price listener does
+        table.classList.remove('mwi-listing-prices-set');
+        listingPriceDisplay.updateTable(table);
+        expect(header(table, 'Total Price').textContent).toBe('Total Price ▲');
+        expect(order(table)).toBe('2,3,1');
+
+        header(table, 'Total Price').click();
+        expect(header(table, 'Total Price').textContent).toBe('Total Price ▼');
+        expect(order(table)).toBe('1,3,2');
+    });
+
+    test("turning the feature off gives the game's own headers back", () => {
+        const table = build();
+        listingPriceDisplay.updateTable(table);
+        const price = header(table, 'Price');
+        expect(price.style.cursor).toBe('pointer');
+        // A redraw meanwhile must not lose track of the handler
+        table.classList.remove('mwi-listing-prices-set');
+        listingPriceDisplay.updateTable(table);
+
+        listingPriceDisplay.disable();
+        price.click();
+        expect(price.textContent).toBe('Price');
+        expect(order(table)).toBe('1,2,3');
+        expect(price.style.cursor).toBe('');
+        expect(price.hasAttribute('title')).toBe(false);
+
+        // Switched on again, one click is one step of the sort
+        for (const [id, hrid] of [
+            [1, ITEM],
+            [2, '/items/cheese'],
+            [3, '/items/wine'],
+        ]) {
+            listingPriceDisplay.allListings[id] = { id, isSell: true, itemHrid: hrid, enhancementLevel: 0 };
+            Object.assign(listingPriceDisplay.allListings[id], { orderQuantity: 5, filledQuantity: 0 });
+            listingPriceDisplay.allListings[id].price = { 1: 300, 2: 100, 3: 200 }[id];
+        }
+        listingPriceDisplay.updateTable(table);
+        price.click();
+        expect(price.textContent).toBe('Price ▲');
+        expect(order(table)).toBe('2,3,1');
+    });
+});
+
+describe('a login snapshot sent again on a reconnect', () => {
+    const handlers = {};
+    let current;
+    const held = () => Object.values(listingPriceDisplay.allListings).map((listing) => listing.id);
+    /** The login message, with the data manager holding the same list unless told otherwise */
+    const login = (myMarketListings, merged = myMarketListings, id = 900001) => {
+        if (merged) current = merged;
+        handlers.character_initialized({ character: { id }, myMarketListings });
+    };
+
+    beforeEach(() => {
+        current = [];
+        dataManager.on = (event, handler) => {
+            handlers[event] = handler;
+        };
+        dataManager.off = () => {};
+        dataManager.getCurrentCharacterId = () => 900001;
+        dataManager.getMarketListings = () => [...current];
+        listingPriceDisplay.setupWebSocketListeners();
+    });
+
+    afterEach(() => {
+        listingPriceDisplay.unregisterWebSocket?.();
+        listingPriceDisplay.unregisterWebSocket = null;
+        listingPriceDisplay.allListings = {};
+        for (const key of ['on', 'off', 'getCurrentCharacterId', 'getMarketListings']) delete dataManager[key];
+    });
+
+    test('replaces the held listings, so one collected elsewhere does not linger', () => {
+        login([buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 }), buildPartlyFilledBuy()]);
+        expect(held()).toHaveLength(3);
+
+        // Listing 2 was collected on another device while this page was disconnected
+        login([buildPlacedListing({ id: 1 }), buildPartlyFilledBuy()]);
+        expect(held()).not.toContain(2);
+        expect(held()).toHaveLength(2);
+
+        // A message without the field says nothing about the listings
+        login(undefined);
+        expect(held()).toHaveLength(2);
+        // and an empty list is a real answer
+        login([]);
+        expect(held()).toEqual([]);
+    });
+
+    test('a listing update merged while the login was processed is not undone', () => {
+        // The message as sent holds 1 and 2; before the event arrived 2 was canceled and 3 placed
+        const asSent = [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 })];
+        login(asSent, [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 3, enhancementLevel: 5 })]);
+        expect(held()).toEqual([1, 3]);
+    });
+
+    test('a login of a character no longer current changes nothing', () => {
+        login([buildPlacedListing({ id: 1 })]);
+        login([buildPlacedListing({ id: 8 })], null, 900777);
+        expect(held()).toEqual([1]);
     });
 });

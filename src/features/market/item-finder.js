@@ -148,6 +148,7 @@ class ItemFinder {
         // rebuilds (once per burst); a closed one rebuilds when it is next drawn
         this.onPricesChanged = () => this.pricesChanged();
         this.priceUnsubscribers = PRICE_SETTING_KEYS.map((key) => config.onSettingChange?.(key, this.onPricesChanged));
+        // A custom price edit reaches here too: it calls marketAPI.scheduleNotify (custom-price-overrides.js)
         marketAPI.on?.(this.onPricesChanged);
     }
 
@@ -457,14 +458,22 @@ class ItemFinder {
             notes.push(
                 'Iron Cow: no market prices, so only coin-shop routes are costed; times are shown for the rest.'
             );
-        } else if (!this.result.tradable) notes.push('Not tradable: no market route.');
-        const age = getPriceAgeString();
-        const priced = this.pricedAt
-            ? new Date(this.pricedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            : null;
-        notes.push(
-            `Priced ${priced ? `at ${priced}` : ''}${age ? ` (${age})` : ''}: Buy side per your pricing mode; other outputs credited after tax.`
-        );
+            // No market: nothing is bought or sold there, so no Buy side and no sales tax apply
+            notes.push(
+                this.result.ironCowValuation && this.result.ironCowValuation !== 'market'
+                    ? 'Other outputs are credited at a custom price if you set one, else your Iron Cow valuation (vendor or coinify), untaxed.'
+                    : 'Other outputs carry no credit unless you set a custom price for them: an Iron Cow cannot sell on the market.'
+            );
+        } else {
+            if (!this.result.tradable) notes.push('Not tradable: no market route.');
+            const age = getPriceAgeString();
+            const priced = this.pricedAt
+                ? new Date(this.pricedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : null;
+            notes.push(
+                `Priced ${priced ? `at ${priced}` : ''}${age ? ` (${age})` : ''}: Buy side per your pricing mode; other outputs credited after tax.`
+            );
+        }
         for (const note of notes) root.appendChild(el('div', note, { color: MUTED, fontSize: '11px' }));
 
         const quote = createFinderQuote();
@@ -527,7 +536,13 @@ class ItemFinder {
         if (row.perItem && row.perItem.credit > 0 && !row.incomplete && !row.locked) {
             detail.push(`spend ${formatKMB(row.perItem.gross)}, credit ${formatKMB(row.perItem.credit)}/ea`);
         }
-        if (row.partialCredit) detail.push('some outputs unpriced: credit partial');
+        if (row.partialCredit) {
+            detail.push(
+                row.noMarketCredit
+                    ? 'other outputs carry no credit (no market)'
+                    : 'some outputs unpriced: credit partial'
+            );
+        }
         if (row.unquotedCredit && row.perItem && !row.incomplete) {
             detail.push('credit leaves out an unquoted item: net is an upper bound');
         }

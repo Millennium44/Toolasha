@@ -284,6 +284,75 @@ describe('Item Finder panel', () => {
         expect(text()).toContain('Not tradable');
     });
 
+    test('an Iron Cow with no valuation sees no credit and no market pricing note', async () => {
+        state.result = {
+            ...state.result,
+            ironCow: true,
+            ironCowValuation: 'market',
+            rows: [
+                {
+                    kind: 'alchemy',
+                    label: 'Decompose Cheese Brush',
+                    sourceHrid: '/items/cheese_brush',
+                    detail: '0.14 per Cheese Brush (shop)',
+                    partialCredit: true,
+                    noMarketCredit: true,
+                    perItem: { gross: 702, credit: 0, net: 702 },
+                    secondsPerItem: 5,
+                },
+            ],
+        };
+        itemFinder.pick(CHEESE);
+        await flush();
+        expect(text()).toContain('Other outputs carry no credit');
+        expect(text()).toContain('other outputs carry no credit (no market)');
+        expect(text()).not.toContain('credited after tax');
+        expect(text()).not.toContain('Buy side per your pricing mode');
+        expect(text()).not.toContain('credit partial');
+        expect(text()).not.toContain('credit 0');
+    });
+
+    test('an Iron Cow with a valuation sees credits at that valuation, untaxed', async () => {
+        state.result = {
+            ...state.result,
+            ironCow: true,
+            ironCowValuation: 'best',
+            rows: [
+                {
+                    kind: 'alchemy',
+                    label: 'Transmute Gem',
+                    partialCredit: true,
+                    perItem: { gross: 540, credit: 16, net: 524 },
+                    secondsPerItem: 5,
+                },
+            ],
+        };
+        itemFinder.pick(CHEESE);
+        await flush();
+        expect(text()).toContain('else your Iron Cow valuation');
+        expect(text()).not.toContain('credited after tax');
+        expect(text()).toContain('credit 16');
+        expect(text()).toContain('some outputs unpriced: credit partial');
+    });
+
+    test('the Iron Cow notes name the custom price, so a credit through one is not denied', async () => {
+        state.result = { ...state.result, ironCow: true, ironCowValuation: 'market', rows: [] };
+        itemFinder.pick(CHEESE);
+        await flush();
+        expect(text()).toContain('unless you set a custom price');
+        state.result = { ...state.result, ironCowValuation: 'vendor' };
+        itemFinder.build();
+        await flush();
+        expect(text()).toContain('credited at a custom price if you set one');
+    });
+
+    test('a Standard character still sees the Buy side and after-tax credit note', async () => {
+        itemFinder.pick(CHEESE);
+        await flush();
+        expect(text()).toContain('Buy side per your pricing mode; other outputs credited after tax.');
+        expect(text()).not.toContain('Iron Cow');
+    });
+
     test('game data not loaded yet', () => {
         state.gameData = null;
         state.panel.render();

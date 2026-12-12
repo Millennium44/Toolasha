@@ -448,6 +448,7 @@ const {
     wholeActionsBatch,
     formatNet,
     undominatedRecipes,
+    transmuteSetups,
 } = await import('./collection-optimizer.js');
 const { bestOptions, collectionCounts, evaluateOption, indexRoutes, planTarget } =
     await import('./collection-optimizer-plan.js');
@@ -950,6 +951,23 @@ describe('transmute routes', () => {
         expect(transmutes.map((r) => r.setup.catalystHrid)).toEqual(['/items/catalyst_of_transmutation']);
         const decomposes = sources.filter((s) => s.route === 'decompose' && s.sourceHrid === '/items/umbral_hood');
         expect(decomposes.map((r) => r.setup.catalystHrid)).toEqual([null]);
+    });
+
+    test('transmuteSetups leaves out the setups a caller says it cannot take; without that, every setup stays', () => {
+        game.transmuteSetups = [
+            {},
+            { successRate: 0.75, catalystCostPerHour: 9000, winningCatalystHrid: '/items/prime_catalyst' },
+        ];
+        const table = [{ itemHrid: '/items/garnet', dropRate: 1, minCount: 1, maxCount: 1 }];
+        const opts = { buy: 1000, sell: () => [] };
+        const hrids = (routes) => routes.map((route) => route.setup.catalystHrid);
+        expect(hrids(transmuteSetups('/items/amber', table, opts))).toEqual([
+            '/items/catalyst_of_transmutation',
+            '/items/prime_catalyst',
+        ]);
+        const noPrime = { ...opts, setupAllowed: (result) => result.winningCatalystHrid !== '/items/prime_catalyst' };
+        expect(hrids(transmuteSetups('/items/amber', table, noPrime))).toEqual(['/items/catalyst_of_transmutation']);
+        expect(transmuteSetups('/items/amber', table, { ...opts, setupAllowed: () => false })).toEqual([]);
     });
 
     test('a catalyst with a live ask but no live bid is a setup for an ask buyer, not for a bid buyer', async () => {

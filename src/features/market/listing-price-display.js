@@ -113,6 +113,7 @@ class ListingPriceDisplay {
         this.activeSortColumn = null; // currently sorted column key, or null
         this.activeSortDirection = null; // 'asc' | 'desc' | 'sortIndex' (progress only)
         this.sortHeaders = new Map(); // colKey → <th> element
+        this.sortHandlers = new WeakMap(); // <th> element → its click handler, so disable() can take it off
         this.originalRowOrder = []; // original row order for reset
     }
 
@@ -168,10 +169,15 @@ class ListingPriceDisplay {
     setupWebSocketListeners() {
         // Handle initial character data
         const initHandler = (data) => {
+            const characterId = data.character?.id;
+            if (characterId && String(characterId) !== String(dataManager.getCurrentCharacterId())) return;
             if (data.myMarketListings) {
-                for (const listing of data.myMarketListings) {
-                    this.handleListing(listing);
-                }
+                // The full list, not an update: the game also sends it on a reconnect, and a listing
+                // collected elsewhere meanwhile would keep the row count from ever matching again.
+                // Read from the data manager, not the message: a listing update that arrived while the
+                // login was still being processed is merged there and missing here
+                this.allListings = {};
+                this.loadInitialListings();
             }
         };
 
@@ -446,6 +452,9 @@ class ListingPriceDisplay {
         // Add table headers
         this.addTableHeaders(tableNode);
         this.wireHeaderSorting(tableNode);
+        // The injected headers were just rebuilt without the arrow. The sort itself still stands, and the
+        // arrow is what tells the drag order and collectable-first features to leave the rows alone
+        if (this.activeSortColumn) this._updateHeaderIndicator(this.activeSortColumn, this.activeSortDirection);
 
         // Add data to rows
         this.addDataToRows(tbody);
@@ -567,7 +576,23 @@ class ListingPriceDisplay {
             th.style.userSelect = 'none';
             th.title = `Click to sort by ${rawText}`;
 
-            th.addEventListener('click', () => this._handleHeaderClick(colKey, tableNode));
+            const onClick = () => this._handleHeaderClick(colKey, tableNode);
+            this.sortHandlers.set(th, onClick);
+            th.addEventListener('click', onClick);
+        }
+    }
+
+    /** Give the game's own headers back: no click-to-sort, pointer or title once the feature is off */
+    unwireHeaderSorting() {
+        for (const th of document.querySelectorAll('th[data-mwi-sortable]')) {
+            const onClick = this.sortHandlers.get(th);
+            if (!onClick) continue;
+            th.removeEventListener('click', onClick);
+            this.sortHandlers.delete(th);
+            delete th.dataset.mwiSortable;
+            th.style.cursor = '';
+            th.style.userSelect = '';
+            th.removeAttribute('title');
         }
     }
 
@@ -1097,10 +1122,6 @@ class ListingPriceDisplay {
     }
 
     /**
-     * Get the top competing order price for a listing (shared by cell display and sort)
-     * @returns {number|null} Price or null if unavailable
-     */
-    /**
      * The market snapshot's competing price when it shows you have been beaten and
      * is newer than the opened-book cache — the undercut a stale book hides.
      *
@@ -1168,9 +1189,25 @@ class ListingPriceDisplay {
         );
     }
 
+    /**
+     * Get the top competing order price for a listing (shared by cell display and sort)
+     * @returns {number|null} Price or null if unavailable
+     */
     _getTopOrderPrice(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, ownPrice = null) {
+        return (
+            this._getTopOrder(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, ownPrice)?.price ?? null
+        );
+    }
+
+    /**
+     * The top competing order for a listing, and whether it stands ahead of the listing's own price.
+     * @returns {{price: number, beaten: boolean}|null} Null when no competing price is known
+     */
+    _getTopOrder(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, ownPrice = null) {
+        const aheadOfYou = (price) => typeof ownPrice === 'number' && (isSell ? price < ownPrice : price > ownPrice);
         const cacheEntry = estimatedListingAge.orderBooksCache[itemHrid];
         let bookPrice = null;
+        let bookBeaten = false;
         // The opened book was read and nobody but you is resting on this side
         let bookHasNoCompetitor = false;
         const bookUpdated = cacheEntry?.lastUpdated ?? null;
@@ -1185,24 +1222,35 @@ class ListingPriceDisplay {
                     // tradable range has since moved away from, and no order
                     // could reach it today. The other two sources come through
                     // marketAPI.getPrice, which already clamps.
-                    if (topCompeting) bookPrice = clampToBand(topCompeting.price, itemHrid, enhancementLevel);
-                    else bookHasNoCompetitor = true;
+                    if (topCompeting) {
+                        bookPrice = clampToBand(topCompeting.price, itemHrid, enhancementLevel);
+                        // Who is ahead is the raw prices' business: with your sell at 570, a rival's at 580
+                        // and a range topping out at 555, the banded 555 would read as an undercut
+                        bookBeaten = aheadOfYou(topCompeting.price);
+                    } else {
+                        bookHasNoCompetitor = true;
+                    }
                 }
             }
         }
 
         // A fresh undercut in the snapshot beats a staler book's reading
         const beat = this._freshMarketBeat(itemHrid, enhancementLevel, isSell, ownPrice, bookUpdated);
-        if (beat) return beat.price;
-        if (bookPrice !== null) return bookPrice;
+        if (beat) return { price: beat.price, beaten: true };
+        if (bookPrice !== null) return { price: bookPrice, beaten: bookBeaten };
         // The snapshot cannot tell your order from a rival's, so with the book saying
         // you are alone on this side it would only echo your own price back — and
         // contradict the age cell beside it, which reads "None" for the same book
         if (bookHasNoCompetitor) return null;
 
         const key = `${itemHrid}:${enhancementLevel}`;
-        const marketPrice = priceCache.get(key);
-        return marketPrice ? (isSell ? marketPrice.ask : marketPrice.bid) : null;
+        const quote = priceCache.get(key);
+        const price = quote ? (isSell ? quote.ask : quote.bid) : null;
+        if (typeof price !== 'number') return null;
+        const beaten = aheadOfYou(price);
+        // A better price that is another listing of yours says nothing about a rival (see _freshMarketBeat)
+        if (beaten && this._isOwnRestingPrice(itemHrid, enhancementLevel, isSell, price)) return null;
+        return { price, beaten };
     }
 
     /**
@@ -1247,31 +1295,18 @@ class ListingPriceDisplay {
      * @returns {HTMLElement} Table cell element
      */
     createTopOrderPriceCell(itemHrid, enhancementLevel, isSell, price, priceCache, ownListingIds = new Set()) {
-        const topOrderPrice = this._getTopOrderPrice(
-            itemHrid,
-            enhancementLevel,
-            isSell,
-            priceCache,
-            ownListingIds,
-            price
-        );
+        const topOrder = this._getTopOrder(itemHrid, enhancementLevel, isSell, priceCache, ownListingIds, price);
         const lastUpdated = estimatedListingAge.orderBooksCache[itemHrid]?.lastUpdated ?? null;
 
-        if (topOrderPrice === null || topOrderPrice === -1) {
+        if (!topOrder) {
             return createStyledCell(coinFormatter(null), '#004FFF');
         }
 
-        const color = isSell
-            ? topOrderPrice < price
-                ? '#FF0000'
-                : '#00FF00'
-            : topOrderPrice > price
-              ? '#FF0000'
-              : '#00FF00';
+        const color = topOrder.beaten ? '#FF0000' : '#00FF00';
         const title = lastUpdated ? estimatedListingAge.getStalenessTooltip(lastUpdated) : undefined;
 
         return createStyledCell(
-            formatKMB(topOrderPrice, config.getSettingValue('market_listingPricePrecision', 1)),
+            formatKMB(topOrder.price, config.getSettingValue('market_listingPricePrecision', 1)),
             color,
             { title }
         );
@@ -1560,6 +1595,7 @@ class ListingPriceDisplay {
 
             this.cleanupRegistry.cleanupAll();
             this.clearDisplays();
+            this.unwireHeaderSorting();
             this.allListings = {};
             this.activeRefreshes = new WeakSet();
             this.isInitialized = false;

@@ -75,6 +75,9 @@ class MarketAPI {
         this.MAX_DEFER_MS = 60 * 60 * 1000;
         // Bumped by every fetch that actually landed fresh data, so a caller can tell it from a fallback
         this._freshFetches = 0;
+        // When the API may next be asked after it served a copy older than the one held. This page's memory
+        // only: the stored cache is left to expire, so a reload asks again and takes whatever is served
+        this._olderCopyHoldUntil = 0;
 
         // Current market data
         this.marketData = null;
@@ -252,6 +255,7 @@ class MarketAPI {
         this.lastFetchTimestamp = null;
         this.pricePatchs = {};
         this._cacheExpiresAt = null;
+        this._olderCopyHoldUntil = 0;
         this._recordChange({ full: true });
         // Whatever the new source then yields (or fails to), consumers must drop the old economy's figures
         this.notifyListeners();
@@ -343,6 +347,17 @@ class MarketAPI {
             }
         }
 
+        // The API last served a copy older than the one held, so nothing was stored and the cache above reads
+        // as expired. Without this every unforced call would ask again; one cycle later they may
+        const hold = this._olderCopyHoldUntil - Date.now();
+        if (!forceFetch && this.marketData && hold > 0 && hold <= this.CACHE_DURATION) {
+            this._cacheExpiresAt = this._olderCopyHoldUntil;
+            this._alignAutoRefresh();
+            await this.loadPatches();
+            this.notifyListeners({ full: false });
+            return this.marketData;
+        }
+
         this._cacheExpiresAt = null;
 
         if (!connectionState.isConnected()) {
@@ -380,8 +395,16 @@ class MarketAPI {
             const response = await this.fetchFromAPI();
 
             if (response) {
-                // Cache the fresh data
-                const cacheWritten = this.cacheData(response);
+                // Cache the fresh data, unless it is an older copy than the one held: stored, it would be
+                // served to a reload or another tab as current for a whole cycle
+                const refused = this._isOlderThanHeld(response.timestamp);
+                const cacheWritten = refused ? null : this.cacheData(response);
+                this._olderCopyHoldUntil = refused ? Date.now() + this.CACHE_DURATION : 0;
+                if (refused) {
+                    console.warn('[MarketAPI] The API served an older copy than the one held; keeping the newer one');
+                    this._cacheExpiresAt = this._olderCopyHoldUntil;
+                    this._alignAutoRefresh();
+                }
                 // A fetch can land the very snapshot already held (the feed has not moved on yet)
                 const replaced = this._installSnapshot(response.marketData, response.timestamp);
                 // Load patches from storage (they may still be fresher than new API data)
@@ -393,7 +416,8 @@ class MarketAPI {
                 // Settled before returning, so a tab waiting on the refresh lock reads this copy
                 await cacheWritten;
                 await this.clearDeferral(requestStartedAt);
-                this._freshFetches += 1;
+                // A thrown-away older copy is not an update; the same copy served again still is one
+                if (!refused) this._freshFetches += 1;
                 return this.marketData;
             }
         } catch (error) {
@@ -907,7 +931,17 @@ class MarketAPI {
     }
 
     /**
-     * Put a snapshot in place, unless it is the one already held.
+     * Whether a snapshot is older than the one this page holds.
+     * @param {number} timestampSec - Its API timestamp, in seconds
+     * @returns {boolean}
+     * @private
+     */
+    _isOlderThanHeld(timestampSec) {
+        return this.marketData !== null && this.lastFetchTimestamp > timestampSec * 1000;
+    }
+
+    /**
+     * Put a snapshot in place, unless it is the one already held or an older one.
      * @param {Object} data - The snapshot's per-item price map
      * @param {number} timestampSec - Its API timestamp, in seconds
      * @returns {boolean} Whether the held snapshot was replaced
@@ -917,6 +951,9 @@ class MarketAPI {
         const at = timestampSec * 1000;
         // One API timestamp is one snapshot: re-reading it from the cache changes no price
         if (this.marketData && data && this.lastFetchTimestamp === at) return false;
+        // An older copy (a lagging CDN edge, or the stored cache after a failed write) must not take
+        // newer prices back. Only what this page holds is guarded; a reload starts from what is served.
+        if (this._isOlderThanHeld(timestampSec)) return false;
         this.marketData = data;
         this.lastFetchTimestamp = at;
         this._recordChange({ full: true });
