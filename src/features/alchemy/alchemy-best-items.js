@@ -2018,6 +2018,13 @@ class AlchemyBestItems {
         levelMax.style.cssText = filterInputStyle;
         levelMax.setAttribute('data-mwi-level-max', 'true');
         this.filterLevelMax = null;
+        // The inputs above start empty, so the fields that read them must too: a character switch or a
+        // re-enable rebuilds the modal on this same object, and a leftover range would hide rows with blank boxes
+        this.searchQuery = '';
+        this.filterProfitMin = null;
+        this.filterProfitMax = null;
+        this.filterPriceMin = null;
+        this.filterPriceMax = null;
         if (config.getSetting('alchemyBestItems_prefillLevelFilter')) {
             const playerLevel = getPlayerAlchemyLevel();
             levelMax.value = String(playerLevel);

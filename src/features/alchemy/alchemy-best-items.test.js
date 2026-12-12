@@ -2087,6 +2087,22 @@ describe('the Max level filter and level preview', () => {
         detect.mockRestore();
     });
 
+    test('a rebuilt modal (character switch) does not keep the old range or search behind blank boxes', () => {
+        open();
+        const profitMin = bestItems.modal.querySelectorAll('input[placeholder="Min"]')[0];
+        type(profitMin, '250');
+        const search = bestItems.modal.querySelector('[data-mwi-best-search]');
+        search.value = 'zzz';
+        search.dispatchEvent(new Event('input'));
+        expect(names()).toEqual([]);
+        // The feature is torn down on a switch and starts again: the modal is built anew
+        bestItems.disable();
+        bestItems.modal = null;
+        open();
+        expect(bestItems.modal.querySelector('[data-mwi-best-search]').value).toBe('');
+        expect(names()).toEqual(['high', 'low', 'mid']);
+    });
+
     test('a typed max level drops higher-level items, and clearing it brings them back', () => {
         open();
         type(levelInput(), '40');
