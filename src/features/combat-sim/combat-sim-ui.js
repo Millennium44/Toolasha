@@ -73,6 +73,7 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
+import { abilityBookKeys, guildZoneInputs, loadZoneRunInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '../../utils/panel-geometry.js';
@@ -973,6 +974,8 @@ const ZONE_RUN_PART_NAMES = {
     items: 'held equipment',
     skills: 'levels',
     books: 'ability books',
+    guildBuildings: 'guild shrine levels',
+    guildExchange: 'guild shop token rates',
     settings: 'settings',
     enhance: 'enhancing bench',
 };
@@ -14472,6 +14475,15 @@ class CombatSimUI {
     }
 
     /**
+     * Load the stored inputs the Compare zones reuse key reads from memory, then draw the line under it again.
+     * @private
+     */
+    async _loadZoneInputs() {
+        await loadZoneRunInputs();
+        this._refreshZonesNote();
+    }
+
+    /**
      * The line under Compare zones: how many simulations the run will start, zone by zone, and which zones it
      * can take from an earlier run unchanged.
      * @private
@@ -14486,6 +14498,11 @@ class CombatSimUI {
         }
         el.style.display = 'block';
         if (this._isBusy()) return;
+        if (!this._zoneInputsLoaded) {
+            // The keys below read the stored Guild Shop readings from memory: draw this line again once loaded
+            this._zoneInputsLoaded = true;
+            this._loadZoneInputs();
+        }
         const scenarios = this._zoneScenarios();
         const roster = this._allPlayersRoster();
         const modes = this._getUpgradeModes();
@@ -14561,6 +14578,7 @@ class CombatSimUI {
         const { playerDTOs, ...rest } = params;
         const self = params.selfHrid != null && playerDTOs?.[params.playerIndex]?.hrid === params.selfHrid;
         const isEquipment = (hrid) => Boolean(dataManager.getItemDetails?.(hrid)?.equipmentDetail);
+        const guild = guildZoneInputs();
         return {
             owner: dataManager.getCurrentCharacterId?.() ?? null,
             builds: (playerDTOs || []).map((dto) => buildDtoSignature(dto)),
@@ -14579,11 +14597,13 @@ class CombatSimUI {
                           )
                           .sort(),
                       skills: (dataManager.getSkills?.() || []).map((sk) => `${sk.skillHrid}|${sk.level}`).sort(),
-                      books: (dataManager.characterData?.characterAbilities || [])
-                          .map((a) => `${a.abilityHrid}|${a.level}`)
-                          .sort(),
+                      // Level and experience in whole books: see abilityBookKey
+                      books: abilityBookKeys(),
                   }
                 : {}),
+            // Guild inputs of a shrine row that no build carries, for any player in the local guild
+            guildBuildings: guild.buildings,
+            guildExchange: guild.exchange,
             settings: Object.fromEntries(zoneRunSettings()),
             // The enhancing bench the advisor prices an enhancement at (enhancementParamsFor('advisor')): detected,
             // Pro rates or the manual bench, whichever applies to the item
@@ -14708,6 +14728,9 @@ class CombatSimUI {
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
+            // The reuse keys read the stored Guild Shop readings from memory; load them first so the key built
+            // here is the one the estimate line builds
+            await loadZoneRunInputs();
         } catch (error) {
             release();
             console.error('[CombatSimUI] Failed to load players for upgrade analysis:', error);

@@ -369,6 +369,12 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getItemDetails: (hrid) => mocks.itemDetailsByHrid?.[hrid] ?? null,
         getSkills: () => [],
+        get characterData() {
+            return mocks.characterData ?? null;
+        },
+        get guildBuildingLevelMap() {
+            return mocks.guildBuildingLevels ?? {};
+        },
         getCurrentCharacterId: () => mocks.characterId,
         getCurrentCharacterName: () => mocks.characterName ?? 'Me',
         getCurrentCharacterGameMode: () => 'standard',
@@ -634,7 +640,13 @@ vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getProductionCost: () => 0,
 }));
+vi.mock('../guild/guild-token-value.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    readTokenCreditExchange: () => ({ exchanges: mocks.tokenExchanges || [], source: 'captured' }),
+    hydrateTokenExchangeCaptures: async () => {},
+}));
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
+    isStarterAbility: (hrid) => /fireball|poke/.test(hrid),
     // 1,000 XP a level, 500 XP a book — enough arithmetic for a book count
     explainAbilityLevelUpCost: (abilityHrid, level, xp, targetLevel) => ({
         books: (1000 * targetLevel - xp) / 500,
@@ -1168,6 +1180,66 @@ describe('Compare zones (#547)', () => {
         await press();
         expect(status()).toContain('Measured again: Alpha T0 (its prices moved while it ran).');
         delete marketAPI.lastFetchTimestamp;
+    });
+
+    describe('inputs the advisor reads outside the build (#1305)', () => {
+        const owned = (level, experience, hrid = '/abilities/fierce_aura') => [
+            { abilityHrid: hrid, level, experience },
+        ];
+        const reusedBoth = () => status().includes('Reused from an earlier run: Alpha T0, Beta T0');
+        afterEach(() => {
+            mocks.characterData = null;
+            mocks.guildBuildingLevels = null;
+            mocks.tokenExchanges = null;
+        });
+
+        test('experience gained inside one book still reuses the zone, a whole book measures it again', async () => {
+            mocks.characterData = { characterAbilities: owned(3, 3010) };
+            await press();
+            // Equipped abilities gain a fraction of a book on every fight: 3,010 to 3,240 is inside one 500 XP book
+            mocks.characterData = { characterAbilities: owned(3, 3240) };
+            await press();
+            expect(zonesRun).toEqual(['/zones/a|0', '/zones/b|0']);
+            expect(reusedBoth()).toBe(true);
+            // 3,240 to 3,510 crosses a book boundary: fewer books are needed
+            mocks.characterData = { characterAbilities: owned(3, 3510) };
+            await press();
+            expect(zonesRun).toHaveLength(4);
+            expect(status()).toContain('Alpha T0 (ability books changed)');
+        });
+
+        test('a starter ability counts in 50 XP books, a level-up measures again', async () => {
+            mocks.characterData = { characterAbilities: [...owned(3, 3010), ...owned(2, 2060, '/abilities/fireball')] };
+            await press();
+            mocks.characterData = { characterAbilities: [...owned(3, 3010), ...owned(2, 2090, '/abilities/fireball')] };
+            await press();
+            expect(zonesRun).toHaveLength(2);
+            mocks.characterData = { characterAbilities: [...owned(3, 3010), ...owned(2, 2110, '/abilities/fireball')] };
+            await press();
+            expect(zonesRun).toHaveLength(4);
+            // A level-up with the same book count of experience is still a different ability level
+            mocks.characterData = { characterAbilities: [...owned(3, 3010), ...owned(3, 3110, '/abilities/fireball')] };
+            await press();
+            expect(zonesRun).toHaveLength(6);
+        });
+
+        test('a guild shrine building level or a captured token rate measures every zone again', async () => {
+            await press();
+            mocks.guildBuildingLevels = { '/guild_buildings/combat_shrine': 4 };
+            await press();
+            expect(zonesRun).toHaveLength(4);
+            expect(status()).toContain('guild shrine levels changed');
+            mocks.tokenExchanges = [
+                { creditItemHrid: '/items/green_guild_credit', creditsPerToken: 10, via: 'captured' },
+            ];
+            await press();
+            expect(zonesRun).toHaveLength(6);
+            expect(status()).toContain('guild shop token rates changed');
+            // Unchanged readings reuse
+            await press();
+            expect(zonesRun).toHaveLength(6);
+            expect(reusedBoth()).toBe(true);
+        });
     });
 
     test('a changed enhancing bench measures every zone again (#1299 review)', async () => {
