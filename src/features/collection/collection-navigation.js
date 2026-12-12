@@ -176,6 +176,8 @@ class CollectionNavigation {
         targetTile.style.cursor = 'pointer';
 
         targetTile.addEventListener('click', (event) => {
+            // disable() does not remove this listener, so a tile already wired must do nothing once switched off
+            if (!this.isInitialized) return;
             event.stopPropagation();
 
             const itemHrid = this.extractHridFromTile(targetTile);
