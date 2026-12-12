@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
     // The pricing options every input was priced with, to prove a side is named
     pricingOptions: [],
     askPrices: {},
+    // hrids priced at +0 only: any enhanced level of them has no listing
+    baseOnly: new Set(),
     books: {},
     mirrorCalls: [],
     basePrices: {},
@@ -40,7 +42,8 @@ vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () 
 vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: () => mocks.enhancingParams }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid) => mocks.askPrices[hrid] ?? 0,
+    getItemPrice: (hrid, options) =>
+        options?.enhancementLevel > 0 && mocks.baseOnly.has(hrid) ? 0 : (mocks.askPrices[hrid] ?? 0),
     getItemPrices: (hrid) => mocks.books[hrid] ?? null,
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: (key) => mocks.settings[key] ?? null } }));
@@ -119,6 +122,7 @@ beforeEach(() => {
     mocks.workerResults = null;
     mocks.pricingOptions = [];
     mocks.askPrices = {};
+    mocks.baseOnly = new Set();
     mocks.books = {};
     mocks.mirrorCalls = [];
     mocks.basePrices = {};
@@ -484,6 +488,34 @@ describe('a refined piece is mirrored with plain copies', () => {
         expect(copyCosts[3]).toBeCloseTo(targetCosts[3] - 900 + 40, 6);
     });
 
+    test('a +14 piece no strategy could cost stands at its base price and is flagged a floor', async () => {
+        mocks.settings = { networth_highEnhancementUseCost: true, networth_highEnhancementMinLevel: 13 };
+        mocks.workerResults = null;
+        mocks.basePrices = { '/items/big_axe': 40_000_000 };
+        mocks.clientData.itemDetailMap['/items/big_axe'] = { itemLevel: 60, equipmentDetail: {} };
+
+        const score = await calculateCombatScore(wearRefined('/items/big_axe'));
+
+        expect(score.breakdown.equipment[0]).toMatchObject({ cost: 40_000_000, partial: true });
+        expect(score.equipmentPartial).toBe(1);
+        expect(score.incomplete).toBe(true);
+    });
+
+    test('a +14 piece the worker costed is whole', async () => {
+        mocks.settings = { networth_highEnhancementUseCost: true, networth_highEnhancementMinLevel: 13 };
+        mocks.workerResults = { attempts: 10, protectionCount: 0 };
+        mocks.basePrices = { '/items/big_axe': 40_000_000 };
+        mocks.clientData.itemDetailMap['/items/big_axe'] = {
+            itemLevel: 60,
+            equipmentDetail: {},
+            enhancementCosts: [],
+        };
+
+        const score = await calculateCombatScore(wearRefined('/items/big_axe'));
+
+        expect(score.breakdown.equipment[0].partial).toBe(false);
+    });
+
     test('a plain piece, or a refined one with no unrefined twin, sends no lineage', async () => {
         mocks.settings = { networth_highEnhancementUseCost: true, networth_highEnhancementMinLevel: 13 };
         mocks.workerResults = { attempts: 10, protectionCount: 0 };
@@ -597,6 +629,30 @@ describe('build score pricing rules', () => {
         expect(score.equipmentPartial).toBe(0);
         expect(score.incomplete).toBe(false);
         expect(score.breakdown.equipment[0].partial).toBe(false);
+    });
+
+    test('a +1 piece with no price at its level falls back to the +0 price and is flagged a floor', async () => {
+        mocks.clientData.itemDetailMap['/items/blade'] = { name: 'Blade', equipmentDetail: {} };
+        mocks.clientData.itemDetailMap['/items/shield'] = { name: 'Shield', equipmentDetail: {} };
+        mocks.askPrices['/items/blade'] = 2_000_000;
+        mocks.askPrices['/items/shield'] = 3_000_000;
+        mocks.baseOnly.add('/items/blade');
+        const score = await calculateCombatScore({
+            profile: {
+                equippedAbilities: [],
+                wearableItemMap: {
+                    '/item_locations/main_hand': { itemHrid: '/items/blade', enhancementLevel: 1 },
+                    '/item_locations/off_hand': { itemHrid: '/items/shield', enhancementLevel: 1 },
+                },
+            },
+        });
+        const blade = score.breakdown.equipment.find((entry) => entry.itemHrid === '/items/blade');
+        const shield = score.breakdown.equipment.find((entry) => entry.itemHrid === '/items/shield');
+        expect(blade).toMatchObject({ cost: 2_000_000, partial: true });
+        // A piece listed at its own level is whole
+        expect(shield).toMatchObject({ cost: 3_000_000, partial: false });
+        expect(score.equipmentPartial).toBe(1);
+        expect(score.incomplete).toBe(true);
     });
 
     test('ability books are priced at the ask, not the bid/ask midpoint', async () => {

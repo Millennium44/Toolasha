@@ -784,6 +784,8 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
                 // No strategy could be costed: either the worker had nothing, or every one needed an
                 // input nobody prices. The base item is the floor the tooltip falls back to
                 targetCosts.push(minCost ?? basePrice);
+                // The piece's own level fell back to the base item: the enhancing it stands in for is left out
+                if (subLevel === item.enhancementLevel && minCost === null) itemPartial = true;
             }
             if (!enhancementUnpriced) {
                 // Apply Philosopher's Mirror optimization — literally the tooltip's pass, so the two
@@ -809,10 +811,15 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
         } else {
             // Use market price (already checked or not needed)
             let detail = marketPriceDetail(item.itemHrid, item.enhancementLevel);
-            // No market price at this level: the base item stands in (a floor for a +N piece)
-            if (!(detail.price > 0)) detail = marketPriceDetail(item.itemHrid, 0);
+            let standsInForLevel = false;
+            // No market price at this level: the base item stands in. For a +N piece that is a floor, since the
+            // enhancing it stands in for is left out
+            if (!(detail.price > 0)) {
+                detail = marketPriceDetail(item.itemHrid, 0);
+                standsInForLevel = item.enhancementLevel > 0;
+            }
             itemCost = detail.price;
-            itemPartial = detail.partial;
+            itemPartial = detail.partial || (standsInForLevel && detail.price > 0);
         }
 
         // Nothing priced it: no ask, no craftable recipe, no shop line, no token
