@@ -6,6 +6,36 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Gold sources totals match the measured change
+
+When your net worth history starts partway through the window, the totals no longer count income from before the first reading, and a line says which days they cover. A day picked from the calendar is forgotten when the panel closes.
+
+### Two-handed weapon goals count the weapon you would sell
+
+Saving for a two-handed weapon now takes off what your one-handed weapon would sell for, and the other way around. Before, such a goal looked more expensive than it was.
+
+### Budget calculator shows the cost of one action
+
+"Per action cost" read 0 when the budget was too small for a single action.
+
+### Buff Board keeps up with combat drinks
+
+A drink that starts or ends during a fight now stays correct on the board, instead of going back to what was active when the fight began.
+
+### Build Score opens on your own build
+
+After looking at another player's breakdown, your own tile and the Build Score command no longer open on their build.
+
+### Fewer repeated or false alerts
+
+- Watching one item at two enhancement levels no longer repeats the affordable alert on every update.
+- Setting a Time to Level target at or below your current level no longer announces it as reached.
+- An old "trials have begun" message no longer alerts again after a character switch.
+
+### Dungeon trends use the right tier
+
+A run whose tier is filled in a moment later now moves to that tier's trend at once.
+
 ### Loot log and Dungeon ROI count only real chest prices
 
 A chest holding something priced only from the game's estimate is now valued on its real-priced contents, and every total, profit and gold per hour built from it shows "≥" as a minimum. So does a chest where some contents have no price at all. A guessed dungeon token price is marked "~", and the Combat Sim no longer counts a guessed token or cowbell as a firm chest drop.
