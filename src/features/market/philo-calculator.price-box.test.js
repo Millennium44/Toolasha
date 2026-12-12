@@ -37,7 +37,8 @@ vi.mock('../../utils/adoption-consent.js', () => ({
     getAdoptionTargetId: async () => 'char1',
     requestAdoptionConsent: () => Promise.resolve(null),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     settingsUI: () => ({ onSettingsPanelAppear: () => {} }),
     guildMemberSkills: () => null,
     marketUndercutAlerts: () => null,
