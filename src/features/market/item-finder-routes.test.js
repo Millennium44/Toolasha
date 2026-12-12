@@ -12,6 +12,11 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     ironCow: false,
+    /** An Iron Cow's own valuation, and what each item is worth under it (the vendor value it chose) */
+    valuation: 'market',
+    ironValues: {},
+    /** Setups the calculator weighs for an alchemy source: (type, hrid) => results; none: only its pick */
+    candidates: null,
     estimated: new Set(),
     noPrice: new Set(),
     pricingBuy: 'ask',
@@ -147,7 +152,14 @@ vi.mock('../../utils/action-context.js', () => ({
     resolveLoadoutContext: () => ({ equipment: new Map(), drinks: [] }),
 }));
 vi.mock('../../utils/yield-to-browser.js', () => ({ yieldToBrowser: async () => {} }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => game.ironCow }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => game.ironCow,
+    getIronCowValuationMode: () => (game.ironCow ? game.valuation : 'market'),
+    getIronCowValue: (hrid) => {
+        if (!game.ironCow || game.valuation === 'market') return null;
+        return game.ironValues[hrid] > 0 ? { price: game.ironValues[hrid], source: 'vendor' } : null;
+    },
+}));
 vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -217,7 +229,7 @@ vi.mock('../actions/gathering-profit.js', () => ({
 }));
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
-        calculateCandidateResults: () => [],
+        calculateCandidateResults: (type, hrid) => game.candidates?.(type, hrid) ?? [],
         calculateTransmuteProfit: (hrid, _live, _tea, _catalyst, _context, _level, override = null) =>
             unpricedSource(hrid, override)
                 ? null
@@ -272,6 +284,9 @@ const TAX = 1 - MARKET_TAX;
 
 beforeEach(() => {
     game.ironCow = false;
+    game.valuation = 'market';
+    game.ironValues = {};
+    game.candidates = null;
     game.estimated = new Set();
     game.noPrice = new Set();
     game.pricingBuy = 'ask';
@@ -767,5 +782,249 @@ describe('findItemRoutes', () => {
 
     test('a cancelled build returns null', async () => {
         expect(await findItemRoutes('/items/cheese', { cancelled: () => true })).toBeNull();
+    });
+});
+
+describe('an Iron Cow never takes a market price into a coin-shop route', () => {
+    const SHOP_GEM = {
+        '/shop_items/gem': { itemHrid: '/items/gem', costs: [{ itemHrid: '/items/coin', count: 250 }] },
+    };
+    const SHOP_SWORD = {
+        '/shop_items/old_sword': { itemHrid: '/items/old_sword', costs: [{ itemHrid: '/items/coin', count: 80 }] },
+    };
+    const SHOP_CHEST = {
+        '/shop_items/pirate_chest': {
+            itemHrid: '/items/pirate_chest',
+            costs: [{ itemHrid: '/items/coin', count: 900 }],
+        },
+    };
+
+    /** Run with extra coin-shop offers (a new map, as a patch brings: the shop index is kept per map) */
+    async function withShop(offers, run) {
+        const shops = GAME_DATA.shopItemDetailMap;
+        GAME_DATA.shopItemDetailMap = { ...shops, ...offers };
+        try {
+            return await run();
+        } finally {
+            GAME_DATA.shopItemDetailMap = shops;
+        }
+    }
+
+    /** One transmute result as the calculator weighs it, with a catalyst and tea if given */
+    const setup = ({ success = 0.5, catalyst = null, tea = null, catalystPerHour = 0 } = {}) => ({
+        actionsPerHour: 100,
+        successRate: success,
+        requirementCosts: [
+            { itemHrid: '/items/gem', count: 1 },
+            { itemHrid: '/items/coin', costPerAction: 20 },
+        ],
+        catalystCostPerHour: catalystPerHour,
+        totalTeaCostPerHour: tea ? 500 : 0,
+        winningCatalystHrid: catalyst,
+        winningTeaUsed: Boolean(tea),
+        consumableCosts: tea ? [{ itemHrid: tea }] : [],
+        dropRevenues: [],
+    });
+
+    test('a coin-shop source with unsold outputs: no credit, and the row says so', async () => {
+        await withShop(SHOP_GEM, async () => {
+            // Standard: milk (bid 10) is credited after tax; the same inputs, so the same figures as ever
+            let row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            // (250 + 20 × 100 / 100) / 0.5 cheese; credit 1 milk × 10 × TAX / 0.5
+            expect(row.perItem.gross).toBeCloseTo(540);
+            expect(row.perItem.credit).toBeCloseTo(20 * TAX);
+            expect(row.noMarketCredit).toBeUndefined();
+
+            game.ironCow = true;
+            const result = await findItemRoutes('/items/cheese');
+            row = byLabel(result.rows, 'alchemy', 'Transmute Gem');
+            expect(row.detail).toMatch(/\(shop\)/);
+            // The coin shop price and the action's own coins stay; the milk it cannot sell is not credited
+            expect(row.perItem.gross).toBeCloseTo(540);
+            expect(row.perItem.credit).toBe(0);
+            expect(row.perItem.net).toBeCloseTo(540);
+            expect(row.partialCredit).toBe(true);
+            expect(row.noMarketCredit).toBe(true);
+            expect(row.unquotedCredit).toBe(false);
+            expect(result.ironCowValuation).toBe('market');
+        });
+    });
+
+    test('a valuation the player chose is real coins: the vendor value credits the output, untaxed', async () => {
+        await withShop(SHOP_GEM, async () => {
+            game.ironCow = true;
+            game.valuation = 'vendor';
+            game.ironValues = { '/items/milk': 8 };
+            const result = await findItemRoutes('/items/cheese');
+            const row = byLabel(result.rows, 'alchemy', 'Transmute Gem');
+            // 1 milk × 8 per attempt / 0.5 cheese; no tax: there is no market
+            expect(row.perItem.credit).toBeCloseTo(16);
+            expect(row.perItem.net).toBeCloseTo(540 - 16);
+            expect(row.partialCredit).toBe(false);
+            expect(row.noMarketCredit).toBeUndefined();
+            expect(result.ironCowValuation).toBe('vendor');
+        });
+    });
+
+    test('a decompose source: the shop price stands, no output but the target to credit', async () => {
+        await withShop(SHOP_SWORD, async () => {
+            game.ironCow = true;
+            const row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Decompose Old Sword');
+            // (80 + 50 × 100 / 100) / 2 cheese
+            expect(row.perItem.net).toBeCloseTo(65);
+            expect(row.perItem.credit).toBe(0);
+            expect(row.partialCredit).toBe(false);
+        });
+    });
+
+    test('a decompose source: a bonus drop it cannot sell is not credited, and the row says so', async () => {
+        await withShop(SHOP_SWORD, async () => {
+            const original = game.candidates;
+            game.candidates = (type) =>
+                type === 'decompose'
+                    ? [
+                          {
+                              actionsPerHour: 100,
+                              successRate: 0.5,
+                              requirementCosts: [
+                                  { itemHrid: '/items/old_sword', count: 1 },
+                                  { itemHrid: '/items/coin', costPerAction: 50 },
+                              ],
+                              catalystCostPerHour: 0,
+                              totalTeaCostPerHour: 0,
+                              dropRevenues: [{ itemHrid: '/items/milk', isEssence: true, dropsPerHour: 100 }],
+                          },
+                      ]
+                    : [];
+            try {
+                let row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Decompose Old Sword');
+                // Standard: 1 milk per sword at 10 after tax comes off the 130 spend, over 2 cheese
+                expect(row.perItem.credit).toBeCloseTo((10 * TAX) / 2);
+                game.ironCow = true;
+                row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Decompose Old Sword');
+                expect(row.perItem.credit).toBe(0);
+                expect(row.perItem.net).toBeCloseTo(65);
+                expect(row.noMarketCredit).toBe(true);
+            } finally {
+                game.candidates = original;
+            }
+        });
+    });
+
+    test('a catalyst or tea only the market prices is not offered; a plain setup is, and a valued one is', async () => {
+        await withShop(SHOP_GEM, async () => {
+            game.candidates = (type) =>
+                type === 'transmute'
+                    ? [
+                          setup(),
+                          setup({ success: 0.8, catalyst: '/items/prime', catalystPerHour: 100 }),
+                          setup({ success: 0.9, tea: '/items/tea' }),
+                      ]
+                    : [];
+            // Standard: the catalyst setup wins on net (more cheese per gem), as before
+            let row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            const standardNet = row.perItem.net;
+            expect(standardNet).toBeLessThan(540);
+
+            // Iron Cow, no off-market value for either: only the plain setup, the market catalyst never enters
+            game.ironCow = true;
+            row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            expect(row.perItem.gross).toBeCloseTo(540);
+            expect(row.perItem.net).toBeCloseTo(540);
+
+            // Iron Cow with a chosen valuation that covers the catalyst: that setup is a real choice again
+            game.valuation = 'vendor';
+            game.ironValues = { '/items/prime': 5, '/items/milk': 8 };
+            row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            expect(row.perItem.gross).toBeLessThan(540);
+        });
+    });
+
+    test('every setup needs a market-only input: incomplete, with the time it would take', async () => {
+        await withShop(SHOP_GEM, async () => {
+            game.candidates = (type) =>
+                type === 'transmute' ? [setup({ success: 0.8, catalyst: '/items/prime', catalystPerHour: 100 })] : [];
+            const standard = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            expect(standard.perItem).not.toBeNull();
+            game.ironCow = true;
+            const row = byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+            expect(row.incomplete).toBe('Iron Cow: no market prices');
+            expect(row.perItem).toBeNull();
+            expect(row.secondsPerItem).toBeCloseTo(standard.secondsPerItem);
+            expect(row.secondsPerItem).toBeGreaterThan(0);
+        });
+    });
+
+    test('a source with no coin-shop offer is incomplete for an Iron Cow, with no time', async () => {
+        game.ironCow = true;
+        const { rows } = await findItemRoutes('/items/cheese');
+        for (const label of ['Transmute Gem', 'Decompose Old Sword']) {
+            const row = byLabel(rows, 'alchemy', label);
+            expect(row.incomplete).toBe('Iron Cow: no market prices');
+            expect(row.perItem).toBeNull();
+        }
+        expect(byLabel(rows, 'container', 'Open Pirate Chest').incomplete).toBe('Iron Cow: no market prices');
+    });
+
+    test('a coin-shop chest with no key: coins credited, other contents not', async () => {
+        ITEMS['/items/plain_chest'] = { name: 'Plain Chest' };
+        GAME_DATA.openableLootDropMap['/items/plain_chest'] = GAME_DATA.openableLootDropMap['/items/pirate_chest'];
+        try {
+            await withShop(
+                {
+                    '/shop_items/plain_chest': {
+                        itemHrid: '/items/plain_chest',
+                        costs: [{ itemHrid: '/items/coin', count: 900 }],
+                    },
+                },
+                async () => {
+                    game.ironCow = true;
+                    const row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Plain Chest');
+                    // 900 / 1.5 cheese; 100 coins / 1.5 credited, the milk not
+                    expect(row.perItem.gross).toBeCloseTo(600);
+                    expect(row.perItem.credit).toBeCloseTo(100 / 1.5);
+                    expect(row.partialCredit).toBe(true);
+                    expect(row.noMarketCredit).toBe(true);
+                }
+            );
+        } finally {
+            delete ITEMS['/items/plain_chest'];
+            delete GAME_DATA.openableLootDropMap['/items/plain_chest'];
+        }
+    });
+
+    test('a coin-shop chest with a key: the key counts only at a value the player chose', async () => {
+        const chest = ITEMS['/items/pirate_chest'];
+        chest.openKeyItemHrid = '/items/pirate_chest_key';
+        try {
+            await withShop(SHOP_CHEST, async () => {
+                // Standard: the market's key price (500) goes in, as ever
+                let row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
+                expect(row.perItem.gross).toBeCloseTo((900 + 500) / 1.5);
+
+                game.ironCow = true;
+                row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
+                expect(row.incomplete).toBe('Iron Cow: no market prices');
+                expect(row.perItem).toBeNull();
+
+                game.valuation = 'vendor';
+                game.ironValues = { '/items/pirate_chest_key': 40, '/items/milk': 2 };
+                row = byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
+                expect(row.perItem.gross).toBeCloseTo((900 + 40) / 1.5);
+                // 10 milk × 2 + 100 coins, over 1.5 cheese
+                expect(row.perItem.credit).toBeCloseTo(120 / 1.5);
+                expect(row.partialCredit).toBe(false);
+                expect(row.noMarketCredit).toBeUndefined();
+            });
+        } finally {
+            delete chest.openKeyItemHrid;
+        }
+    });
+
+    test('a chest that is not the coin shop stays unpriced for an Iron Cow', async () => {
+        game.ironCow = true;
+        expect(
+            byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Mystery Crate').incomplete
+        ).toBe('Iron Cow: no market prices');
     });
 });

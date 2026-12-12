@@ -39,7 +39,7 @@ import {
     craftBonus,
 } from '../collection/collection-optimizer.js';
 import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { isIronCowCharacter, getIronCowValue, getIronCowValuationMode } from '../../utils/ironcow-valuation.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
@@ -378,15 +378,20 @@ export function shopOffers(shopMap, itemHrid) {
  * @param {string} itemHrid
  * @param {Object} [opts]
  * @param {() => boolean} [opts.cancelled]
- * @returns {Promise<{rows: Array<Object>, combat: Array<Object>, ironCow: boolean, tradable: boolean}|null>}
+ * @returns {Promise<{rows: Array<Object>, combat: Array<Object>, ironCow: boolean, tradable: boolean,
+ *   ironCowValuation: 'market'|'vendor'|'best'}|null>} `ironCowValuation` is 'market' for a character that is not Iron Cow
  */
 export async function findItemRoutes(itemHrid, { cancelled = () => false } = {}) {
     const gameData = dataManager.getInitClientData?.();
     const itemDetailMap = gameData?.itemDetailMap || {};
     const target = itemDetailMap[itemHrid];
-    if (!target) return { rows: [], combat: [], ironCow: false, tradable: false };
+    if (!target) return { rows: [], combat: [], ironCow: false, tradable: false, ironCowValuation: 'market' };
     const nameOf = (hrid) => itemDetailMap[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
     const ironCow = isIronCowCharacter();
+    // What an Iron Cow's items are worth to it: 'market' means nothing it could actually be paid
+    const valuation = ironCow ? getIronCowValuationMode() : 'market';
+    // A price an Iron Cow can stand behind (the vendor or coinify value it chose); a market price is not one
+    const offMarketPrice = (hrid) => (ironCow ? (getIronCowValue(hrid)?.price ?? null) : null);
     const tradable = target.isTradable === true;
     const rows = [];
 
@@ -414,8 +419,13 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
     const containerDrops = (hrid) => gameData.openableLootDropMap?.[hrid] ?? null;
     const isContainer = (hrid) => Array.isArray(containerDrops(hrid)) && containerDrops(hrid).length > 0;
     const sales = new Map();
-    const saleOf = (hrid) => (hrid === COIN_HRID ? 1 : realizedSalePrice(hrid, isContainer));
-    const unquoted = (hrid) => isUnquotedSale(hrid, isContainer);
+    // An Iron Cow sells nothing on the market: an output is credited at its vendor/coinify value when the
+    // player chose one (no tax: no market), else not at all, and a crate nobody values is opened for its contents
+    const saleOf = (hrid) => {
+        if (hrid === COIN_HRID) return 1;
+        return ironCow ? offMarketPrice(hrid) : realizedSalePrice(hrid, isContainer);
+    };
+    const unquoted = (hrid) => !ironCow && isUnquotedSale(hrid, isContainer);
     const sell = (hrid) => {
         if (!sales.has(hrid)) sales.set(hrid, saleParts(hrid, { saleOf, containerDrops }));
         return sales.get(hrid);
@@ -591,17 +601,36 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                     buy: bought.price,
                     sell,
                     inputBuyOverride: (hrid) => (hrid === sourceHrid ? bought.price : null),
+                    // An Iron Cow cannot buy a catalyst or tea: a setup that needs one only the market prices
+                    // is not a route it can take
+                    setupAllowed: ironCow ? setupIsOffMarket(offMarketPrice) : undefined,
                 };
-                const routes =
+                const setups = (options) =>
                     verb === 'transmute'
-                        ? transmuteSetups(sourceHrid, alchemy.transmuteDropTable, opts)
-                        : decomposeSetups(sourceHrid, alchemy.decomposeItems, opts);
-                let best = null;
-                for (const route of routes) {
-                    const figures = perTarget(route, itemHrid);
-                    if (figures && (best === null || figures.net < best.figures.net)) best = { route, figures };
+                        ? transmuteSetups(sourceHrid, alchemy.transmuteDropTable, options)
+                        : decomposeSetups(sourceHrid, alchemy.decomposeItems, options);
+                const cheapest = (routes) => {
+                    let found = null;
+                    for (const route of routes) {
+                        const figures = perTarget(route, itemHrid);
+                        if (figures && (found === null || figures.net < found.figures.net)) found = { route, figures };
+                    }
+                    return found;
+                };
+                const best = cheapest(setups(opts));
+                if (!best) {
+                    // Every setup needs a market-only input: no cost to show, but the time is still the player's
+                    const timed = ironCow ? cheapest(setups({ ...opts, setupAllowed: undefined })) : null;
+                    if (timed) {
+                        rows.push({
+                            ...base,
+                            incomplete: IRON_COW_UNPRICED,
+                            perItem: null,
+                            secondsPerItem: timed.figures.seconds,
+                        });
+                    }
+                    continue;
                 }
-                if (!best) continue;
                 const { route, figures } = best;
                 // A source bought on the bid waits for sellers like the Market row does: time unknown
                 const waits = bought.from === 'market' && bought.waits;
@@ -637,13 +666,18 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 nameOf,
                 ironCow,
                 unquoted,
+                offMarketPrice,
                 keyOf: (hrid) => itemDetailMap[hrid]?.openKeyItemHrid ?? null,
             })
         );
     }
 
+    // An Iron Cow with no off-market valuation credits no other output at all; with one, only the outputs
+    // that have a value are credited
+    if (ironCow) for (const row of rows) if (row.partialCredit) row.noMarketCredit = valuation === 'market';
+
     const combat = combatZonesFor(itemHrid, gameData);
-    return { rows, combat, ironCow, tradable };
+    return { rows, combat, ironCow, tradable, ironCowValuation: valuation };
 }
 
 /**
@@ -656,14 +690,29 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
  */
 function decomposeSetups(sourceHrid, outputs, opts) {
     const override = opts?.inputBuyOverride ?? null;
+    const allowed = opts?.setupAllowed ?? (() => true);
     const listed = alchemyProfitCalculator.calculateCandidateResults?.('decompose', sourceHrid, override) ?? [];
-    const candidates =
+    const candidates = (
         listed.length > 0
             ? listed.filter(setupIsBuyable)
-            : [alchemyProfitCalculator.calculateDecomposeProfit(sourceHrid, 0, false, null, null, null, override)];
+            : [alchemyProfitCalculator.calculateDecomposeProfit(sourceHrid, 0, false, null, null, null, override)]
+    ).filter((result) => !result || allowed(result));
     return candidates
         .map((result) => (result ? decomposeRoute(sourceHrid, result, outputs, opts) : null))
         .filter(Boolean);
+}
+
+/**
+ * Whether an alchemy setup needs nothing an Iron Cow can only price at the market: its catalyst and every
+ * tea it drinks have a value the player chose (vendor or coinify). A setup with neither always passes.
+ * @param {(hrid: string) => number|null} offMarketPrice
+ * @returns {(result: Object|null) => boolean}
+ */
+export function setupIsOffMarket(offMarketPrice) {
+    return (result) =>
+        [result?.winningCatalystHrid, ...(result?.consumableCosts ?? []).map((cost) => cost?.itemHrid)]
+            .filter(Boolean)
+            .every((hrid) => offMarketPrice(hrid) !== null);
 }
 
 /**
@@ -785,7 +834,7 @@ export function containerRow(
     drops,
     itemHrid,
     perOpen,
-    { sourcePrice, sell, nameOf, ironCow, unquoted = () => false, keyOf = () => null }
+    { sourcePrice, sell, nameOf, ironCow, unquoted = () => false, keyOf = () => null, offMarketPrice = () => null }
 ) {
     // The chest's own `openKeyItemHrid` (every dungeon chest carries one), the shared table as a fallback
     const keyHrid = keyOf(containerHrid) ?? DUNGEON_CHEST_CHEST_KEYS[containerHrid] ?? null;
@@ -804,8 +853,15 @@ export function containerRow(
             perItem: null,
         };
     }
-    const key = keyHrid ? getKeyUnitCost(keyHrid) : 0;
-    if (keyHrid && !(key > 0)) return { ...base, incomplete: `no price for ${nameOf(keyHrid)}`, perItem: null };
+    // An Iron Cow cannot buy a key: it counts only at a value the player chose, never the market's
+    const key = keyHrid ? (ironCow ? offMarketPrice(keyHrid) : getKeyUnitCost(keyHrid)) : 0;
+    if (keyHrid && !(key > 0)) {
+        return {
+            ...base,
+            incomplete: ironCow ? IRON_COW_UNPRICED : `no price for ${nameOf(keyHrid)}`,
+            perItem: null,
+        };
+    }
     let credit = 0;
     let partialCredit = false;
     for (const drop of drops) {

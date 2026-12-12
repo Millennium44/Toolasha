@@ -347,7 +347,8 @@ export function setupIsBuyable(result) {
  * same as another (no tea to drink, say) is offered once.
  * @param {string} sourceHrid - S
  * @param {Array<Object>} table - S's `alchemyDetail.transmuteDropTable`
- * @param {Object} opts - {@link transmuteRoute}'s
+ * @param {Object} opts - {@link transmuteRoute}'s, and optionally `setupAllowed(result) => boolean` to leave
+ *   out setups the caller cannot take
  * @returns {Array<Object>} Source routes, each carrying its `setup`
  */
 export function transmuteSetups(sourceHrid, table, opts) {
@@ -360,10 +361,12 @@ export function transmuteSetups(sourceHrid, table, opts) {
         listed.length > 0
             ? listed.filter(setupIsBuyable)
             : [alchemyProfitCalculator.calculateTransmuteProfit(sourceHrid, false, null, null, null, 0, override)];
+    // A caller that can only use some setups (an Iron Cow cannot buy a catalyst) says which
+    const allowed = opts?.setupAllowed ?? (() => true);
     const routes = [];
     const seen = new Set();
     for (const result of candidates) {
-        const route = result ? transmuteRoute(sourceHrid, result, table, opts) : null;
+        const route = result && allowed(result) ? transmuteRoute(sourceHrid, result, table, opts) : null;
         if (!route) continue;
         const key = `${route.cost}|${route.seconds}|${[...route.yields].join(';')}`;
         if (seen.has(key)) continue;
