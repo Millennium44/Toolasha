@@ -449,6 +449,12 @@ marketAPI.on(() => {
     priceFeed++;
 });
 
+// The game's own value map prices a charm whose book is empty on a side, and it arrives on its own message
+// (at login after the book, then about hourly), which the market listener above never hears
+dataManager.on('market_item_values_updated', () => {
+    priceFeed++;
+});
+
 /**
  * What the Next Charm tile would compare, without comparing it.
  *
