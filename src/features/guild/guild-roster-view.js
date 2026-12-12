@@ -112,6 +112,32 @@ export function ratePerHour(series, windowMs, now = Date.now()) {
 }
 
 /**
+ * XP per hour over the last day, for the gone-quiet flag.
+ *
+ * With two samples in the day this is the plain rate. With one, the member was watched today but only
+ * once, so the rate runs from the newest sample before the window to that one: a member seen at the same
+ * XP two days ago and an hour ago has earned nothing, and that is measured, not guessed. With no sample
+ * in the day at all nobody was watching, and the answer is null (unknown), never 0.
+ *
+ * @param {Array<{t: number, xp: number}>} series - Samples, oldest first
+ * @param {number} windowMs - How far back to look
+ * @param {number} [now] - Clock
+ * @returns {number|null} XP/hr, or null when the window was not watched
+ */
+export function recentRatePerHour(series, windowMs, now = Date.now()) {
+    const direct = ratePerHour(series, windowMs, now);
+    if (direct !== null || !Array.isArray(series)) return direct;
+    const cutoff = now - windowMs;
+    const inWindow = series.filter((sample) => sample && sample.t >= cutoff);
+    if (inWindow.length !== 1) return null;
+    const before = series.filter((sample) => sample && sample.t < cutoff);
+    const base = before[before.length - 1];
+    const last = inWindow[0];
+    if (!base || !(last.t > base.t)) return null;
+    return (Math.max(0, last.xp - base.xp) / (last.t - base.t)) * HOUR;
+}
+
+/**
  * Has this member stopped?
  * @param {number|null} dayRate - Their XP/hr over the last day
  * @param {number|null} weekRate - Their XP/hr over the last week
@@ -119,9 +145,10 @@ export function ratePerHour(series, windowMs, now = Date.now()) {
  */
 export function isGoneQuiet(dayRate, weekRate) {
     if (!Number.isFinite(weekRate) || weekRate < QUIET_MIN_WEEK_RATE) return false;
-    // No day measurement at all is the loudest version of this signal
-    const day = Number.isFinite(dayRate) ? dayRate : 0;
-    return day < weekRate * QUIET_RATIO;
+    // No day measurement means nobody was watching that day, which is not the same as the member earning
+    // nothing: an unknown day is never a collapse. A watched, idle member has samples and a rate of 0.
+    if (!Number.isFinite(dayRate)) return false;
+    return dayRate < weekRate * QUIET_RATIO;
 }
 
 /**
@@ -181,7 +208,7 @@ export function buildRoster({ series, meta = {}, now = Date.now() }) {
         const samples = series[characterID] || [];
         const week = seriesDelta(samples, WINDOW_7D, now);
         const month = seriesDelta(samples, WINDOW_30D, now);
-        const dayRate = ratePerHour(samples, DAY, now);
+        const dayRate = recentRatePerHour(samples, DAY, now);
         const weekRate = ratePerHour(samples, WINDOW_7D, now);
 
         return {

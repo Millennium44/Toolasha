@@ -119,6 +119,7 @@ const {
     seriesDelta,
     ratePerHour,
     isGoneQuiet,
+    recentRatePerHour,
     contributionShares,
     projectGuildXP,
     buildRoster,
@@ -393,7 +394,13 @@ describe('ratePerHour', () => {
 describe('isGoneQuiet', () => {
     test('flags a rate that has collapsed against the member’s own week', () => {
         expect(isGoneQuiet(10, 1000)).toBe(true);
-        expect(isGoneQuiet(null, 1000)).toBe(true);
+        // Watched and idle: samples all day, none of them moved
+        expect(isGoneQuiet(0, 1000)).toBe(true);
+    });
+
+    test('a day nobody was watching is unknown, not zero XP', () => {
+        expect(isGoneQuiet(null, 1000)).toBe(false);
+        expect(isGoneQuiet(undefined, 1000)).toBe(false);
     });
 
     test('leaves a steady member alone, however slow', () => {
@@ -448,6 +455,47 @@ describe('projectGuildXP', () => {
 });
 
 describe('buildRoster', () => {
+    test('a member nobody watched for a day is not flagged quiet', () => {
+        const roster = buildRoster({
+            now,
+            meta: { a: { name: 'Alice' } },
+            // Earned all week, then the tracker saw nothing of them for over a day
+            series: {
+                a: series([
+                    [160, 0],
+                    [60, 6000],
+                    [30, 6600],
+                ]),
+            },
+        });
+
+        expect(roster[0].dayRate).toBeNull();
+        expect(roster[0].quiet).toBe(false);
+    });
+
+    test('a member seen once today at the XP they had days ago is measured as idle', () => {
+        expect(
+            recentRatePerHour(
+                series([
+                    [48, 9000],
+                    [1, 9000],
+                ]),
+                24 * 3600 * 1000,
+                now
+            )
+        ).toBe(0);
+        expect(
+            recentRatePerHour(
+                series([
+                    [160, 0],
+                    [30, 10],
+                ]),
+                24 * 3600 * 1000,
+                now
+            )
+        ).toBeNull();
+    });
+
     test('ranks by this week’s share and flags who has stopped', () => {
         const roster = buildRoster({
             now,
