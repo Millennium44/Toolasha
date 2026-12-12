@@ -84,9 +84,12 @@ export function savingsGoalReadings() {
     const readings = [];
 
     for (const target of watchedTargets()) {
+        const level = target.enhancementLevel || 0;
         readings.push({
-            key: `item:${target.itemHrid}`,
-            signature: `+${target.enhancementLevel || 0}`,
+            // The list's own key: one item at two levels is two goals (`targetKey`), and sharing a key made each
+            // look like a retarget of the other, re-arming and re-announcing on every check
+            key: `item:${target.itemHrid}${level > 0 ? `::${level}` : ''}`,
+            signature: `+${level}`,
             name: target.name,
             cost: target.cost,
             affordable: target.affordable === true,

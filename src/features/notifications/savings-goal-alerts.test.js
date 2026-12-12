@@ -149,6 +149,29 @@ describe('crossing', () => {
         expect(game.notified).toHaveLength(3);
     });
 
+    test('one item watched at two levels is two goals: an inventory update announces each once', async () => {
+        // The list keys an item at +0 and the same item at +5 apart (two purchases at two prices)
+        game.targets = [
+            gearTarget({ affordable: true, enhancementLevel: 0 }),
+            gearTarget({ affordable: false, enhancementLevel: 5, cost: 9_000_000 }),
+        ];
+        await savingsGoalAlerts.initialize();
+
+        game.dmHandlers.items_updated();
+        expect(game.notified).toHaveLength(1);
+
+        // Every later coin change re-reads both goals; the +0 one was already told
+        game.dmHandlers.items_updated();
+        game.dmHandlers.items_updated();
+        expect(game.notified).toHaveLength(1);
+
+        game.targets[1] = gearTarget({ affordable: true, enhancementLevel: 5, cost: 9_000_000 });
+        game.dmHandlers.items_updated();
+        expect(game.notified).toHaveLength(2);
+        game.dmHandlers.items_updated();
+        expect(game.notified).toHaveLength(2);
+    });
+
     test('a goal already affordable on the first look is worth one message', () => {
         game.targets = [gearTarget({ affordable: true })];
         savingsGoalAlerts.check();
