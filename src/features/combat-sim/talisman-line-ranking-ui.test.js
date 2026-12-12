@@ -164,6 +164,7 @@ vi.mock('../../utils/bundle-bridge.js', () => ({
 }));
 
 const { talismanBonusesOf } = await import('../../utils/talisman-bonuses.js');
+const { OrbCostSolver } = await import('../../utils/talisman-orb-costs.js');
 const {
     TalismanLineRankingSection,
     talismanRankingAvailable,
@@ -434,6 +435,24 @@ describe('set modes and orbs', () => {
             /No talisman target fits a budget of 3k coins \(≈0\.01 orbs\); the cheapest one measured needs ~[\d.]+/
         );
         expect(text()).not.toContain('Recommended set (');
+    });
+
+    test('Budget too small for any target: a cost that is only an upper bound is said so after a real run', async () => {
+        // Every fresh-cost quote comes back as the solver's upper bound (a clamped grade or Mutation left out)
+        const realFresh = OrbCostSolver.prototype.freshCost;
+        const spy = vi.spyOn(OrbCostSolver.prototype, 'freshCost').mockImplementation(async function (...args) {
+            const cost = await realFresh.apply(this, args);
+            return cost ? { ...cost, upperBound: true } : cost;
+        });
+        try {
+            pick('set-mode', 'budget');
+            q('budget').value = '3000';
+            await run();
+            expect(text()).toMatch(/the cheapest one measured needs ~at most [\d.]+/);
+            expect(text()).toMatch(/\d+ targets over the budget were costed only as an upper bound/);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     test('Budget in coins: shorthand converts at the item value, a bad value blocks the run, a change marks it stale', async () => {

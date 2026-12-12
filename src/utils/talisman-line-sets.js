@@ -1282,6 +1282,8 @@ export async function runSkillingLineRanking(params, deps, options = {}) {
         set,
         setReason: budgetPlan?.reason ?? null,
         cheapest: budgetPlan?.cheapest ?? null,
+        cheapestIsUpperBound: Boolean(budgetPlan?.cheapestIsUpperBound),
+        overUpperBound: budgetPlan?.overUpperBound ?? 0,
         // Exact: the set's own evaluation
         combined: set ? { value: setValue - bareValue } : null,
         current: worn ? { value: read(worn) - bareValue } : null,
