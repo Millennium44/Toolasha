@@ -11,6 +11,7 @@ import { calculateActionStats } from '../../utils/action-calculator.js';
 import { alchemyLevelRequirement } from '../../utils/alchemy-level.js';
 import { compareActionQueueOrder, runningAction } from '../../utils/combat-actions.js';
 import { resolveLoadoutContext } from '../../utils/action-context.js';
+import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeLegacySnapshot } from './queue-snapshot-legacy.js';
 
@@ -220,6 +221,15 @@ class QueueSnapshot {
         // work ahead of the first endless action matters — nothing behind that one runs.
         let hasUnknownAction = false;
 
+        // The action bar's own walk, so a counted row stops at the materials held, as the Queue Time Left
+        // tile does. The inventory is the departing character's own while the switch is awaited (the
+        // teardown runs after the awaited character_switching listeners), the same data the queue and
+        // gear above are read from. An empty inventory means "not loaded" rather than "holds nothing":
+        // the plain count arithmetic stands, never a total cut to nothing
+        const inventory = dataManager.getInventory?.() || [];
+        const engine = inventory.length ? actionTimeDisplay() : null;
+        const ledger = engine ? engine.buildInventoryLookup(inventory) : null;
+
         // Execution order is the game's queue order (party actions first,
         // then ordinal); the array is insertion order
         const ordered = [...actions].sort(compareActionQueueOrder);
@@ -285,6 +295,18 @@ class QueueSnapshot {
                     // Time = remaining / effectiveRate * actionTime
                     const effectiveRate = 1 + stats.totalEfficiency / 100;
                     estimatedSeconds = Math.ceil(remainingCount / effectiveRate) * stats.actionTime;
+                    if (ledger) {
+                        const timing = engine.calculateSingleQueueActionTime(action, actionDetails, ledger, {
+                            limitCountedByMaterials: true,
+                        });
+                        // Spent before the next row is costed, as the bar does
+                        engine.deductQueueActionMaterials(ledger, actionDetails, action, timing);
+                        // An engine answer with nothing in it (no count, no limit, no time) is not a time
+                        const answered = timing.count || timing.limitType || timing.totalTime || remainingCount === 0;
+                        if (answered && Number.isFinite(timing.actionTimeSeconds)) {
+                            estimatedSeconds = timing.actionTimeSeconds;
+                        }
+                    }
                     // The monitor displays this as time until the unbounded
                     // action starts. Later rows stay in the details, but cannot
                     // delay a boundary that comes before them in execution order.
