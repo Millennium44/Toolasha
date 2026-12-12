@@ -15,11 +15,18 @@
  *
  * ## When a checkpoint is written
  *
- * Opportunistically: on init and on `skills_updated`, write today's checkpoint
- * for any skill that has not got one. There is no timer. A day the game is
- * never opened records nothing, which is a gap the surfaces name rather than
- * paper over; a day it is opened records the reading at the first moment it
- * was, which is the earliest and therefore widest anchor the day can offer.
+ * Opportunistically: on init, on `skills_updated`, and on the first
+ * `action_completed` of a new local day, write today's checkpoint for any skill
+ * that has not got one. There is no timer. A day the game is never opened
+ * records nothing, which is a gap the surfaces name rather than paper over; a
+ * day it is opened records the reading at the first moment it was, which is the
+ * earliest and therefore widest anchor the day can offer.
+ *
+ * The `action_completed` trigger is what covers a tab left open across
+ * midnight: skilling experience arrives only on that message (it emits no
+ * `skills_updated`), so without it a game left running for days wrote no
+ * checkpoint until the next reload, and the month's gain was measured from
+ * whatever day that reload happened on.
  *
  * The character id is captured before the awaits and re-checked after them.
  * `skills_updated` can land while a switch is in flight, and a reading filed
@@ -124,6 +131,8 @@ class SkillCheckpoints {
     constructor() {
         this.isActive = false;
         this._handlers = null;
+        /** The local day an `action_completed` last tried a capture for, so the rest of that day cost one compare */
+        this._dayTried = null;
     }
 
     /** @returns {string|null} Whose record, or null before login */
@@ -187,11 +196,23 @@ class SkillCheckpoints {
             skillsUpdated: () => {
                 this._capture();
             },
-            characterSwitching: () => checkpoints.forget(),
+            // The first completed action of a new local day: skilling experience arrives on this message
+            // alone, so a tab left open across midnight has no other event to take the day's reading on
+            actionCompleted: () => {
+                const day = localDayKey(Date.now());
+                if (day === this._dayTried) return;
+                this._dayTried = day;
+                this._capture();
+            },
+            characterSwitching: () => {
+                this._dayTried = null;
+                checkpoints.forget();
+            },
         };
 
         dataManager.on('character_initialized', this._handlers.characterInitialized);
         dataManager.on('skills_updated', this._handlers.skillsUpdated);
+        dataManager.on('action_completed', this._handlers.actionCompleted);
         dataManager.on('character_switching', this._handlers.characterSwitching);
 
         this.isActive = true;
@@ -206,9 +227,11 @@ class SkillCheckpoints {
         if (this._handlers) {
             dataManager.off('character_initialized', this._handlers.characterInitialized);
             dataManager.off('skills_updated', this._handlers.skillsUpdated);
+            dataManager.off('action_completed', this._handlers.actionCompleted);
             dataManager.off('character_switching', this._handlers.characterSwitching);
             this._handlers = null;
         }
+        this._dayTried = null;
         this.isActive = false;
     }
 }

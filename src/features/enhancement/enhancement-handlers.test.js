@@ -858,6 +858,34 @@ describe('a Philosopher’s Mirror attempt', () => {
         // The +7 copy at its own market price
         expect(state.costs).toEqual([['mat', '/items/enchanted_cloak_refined', 1, 8000]]);
     });
+
+    // Measured on the test server 2026-12-12
+    test.each([
+        ['below protect-from: an ordinary attempt', 3, 5, false],
+        ['at protect-from', 3, 3, true],
+        ['above protect-from', 8, 5, true],
+        ['a +1 item with protect-from off', 1, 0, true],
+        ['a +1 item under protect-from 2', 1, 2, false],
+    ])('%s', async (_label, from, protectFrom, spendsMirror) => {
+        const mirrorRow = (level, currentCount) => ({
+            id: 'a1',
+            actionHrid: '/actions/enhancing/enhance',
+            isDone: false,
+            ordinal: 1,
+            currentCount,
+            primaryItemHash: `30404::/item_locations/inventory::/items/enchanted_cloak_refined::${level}`,
+            secondaryItemHash: '30404::/item_locations/inventory::/items/philosophers_mirror::0',
+            enhancingMaxLevel: 10,
+            enhancingProtectionMinLevel: protectFrom,
+        });
+        state.prices['/items/philosophers_mirror:0'] = { ask: 120_000, bid: 110_000 };
+        state.actions = [mirrorRow(from, 0)];
+        await state.handlers.actions_updated({ endCharacterActions: [mirrorRow(from, 0)] });
+        await state.handlers.action_completed({ endCharacterAction: mirrorRow(from + 1, 1) });
+
+        expect(state.calls.some(([kind]) => kind === 'mirror')).toBe(spendsMirror);
+        expect(state.costs.some(([kind]) => kind === 'coin')).toBe(!spendsMirror);
+    });
 });
 
 describe('a session whose run ended while no page was connected', () => {
@@ -1002,8 +1030,17 @@ describe('a mirror attempt with no known start', () => {
         expect(state.costs).toEqual([['mat', '/items/enchanted_cloak_refined', 1, 8000]]);
     });
 
-    test('at +3 a Blessed ordinary attempt from +1 fits too, so it is charged as ordinary', async () => {
-        await state.handlers.action_completed({ endCharacterAction: row(3, 40) });
+    test.each([2, 3])('at +%i with protect-from off every possible start spends the mirror', async (level) => {
+        state.prices['/items/philosophers_mirror:0'] = { ask: 120_000, bid: 110_000 };
+        await state.handlers.action_completed({ endCharacterAction: row(level, 40) });
+
+        expect(state.calls).toContainEqual(['mirror', 120000]);
+    });
+
+    test('a Blessed ordinary attempt from below protect-from fits too, so it is charged as ordinary', async () => {
+        await state.handlers.action_completed({
+            endCharacterAction: { ...row(9, 40), enhancingProtectionMinLevel: 8 },
+        });
 
         expect(state.calls.map(([kind]) => kind)).not.toContain('prot');
         expect(state.costs).toEqual([

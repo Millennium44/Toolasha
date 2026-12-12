@@ -134,6 +134,21 @@ describe('planTotals', () => {
     test('nothing is zero rather than nothing', () => {
         expect(planTotals([])).toEqual({ books: 0, cost: 0, unpriced: 0 });
     });
+
+    test('an ability with nothing to buy is not an unpriced one', () => {
+        const maxed = abilityPlan({
+            ability: { abilityHrid: '/abilities/poke', level: 200, experience: table[200] },
+            perBookExperience: 500,
+            bookPrice: 300,
+            table,
+            targetLevel: 250,
+        });
+        // The cap has no next level and no table row to aim at: no books, no cost
+        expect(maxed.booksToNext).toBeNull();
+        expect(maxed.costToNext).toBeNull();
+        expect(planTotals([maxed, ...plans])).toEqual({ books: 3, cost: 600, unpriced: 1 });
+        expect(aimedTotals([maxed]).unpriced).toBe(0);
+    });
 });
 
 describe('experienceOwed', () => {

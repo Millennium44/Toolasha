@@ -47,6 +47,7 @@
 import dataManager from '../../core/data-manager.js';
 import {
     createDailyCheckpoints,
+    localDayKey,
     checkpointRate as rateOverCheckpoints,
     historyStart,
     seriesOf,
@@ -163,6 +164,8 @@ class AbilityCheckpoints {
     constructor() {
         this.isActive = false;
         this._handlers = null;
+        /** The local day an `action_completed` last tried a capture for, so the rest of that day cost one compare */
+        this._dayTried = null;
     }
 
     /** @returns {string|null} Whose record, or null before login */
@@ -233,12 +236,25 @@ class AbilityCheckpoints {
             abilitiesUpdated: () => {
                 this._capture();
             },
-            characterSwitching: () => checkpoints.forget(),
+            // The first completed action of a new local day. Ability experience ticks on this message
+            // (it emits neither `skills_updated` nor `abilities_updated`), so a tab left open across
+            // midnight has no other event to take the day's reading on
+            actionCompleted: () => {
+                const day = localDayKey(Date.now());
+                if (day === this._dayTried) return;
+                this._dayTried = day;
+                this._capture();
+            },
+            characterSwitching: () => {
+                this._dayTried = null;
+                checkpoints.forget();
+            },
         };
 
         dataManager.on('character_initialized', this._handlers.characterInitialized);
         dataManager.on('skills_updated', this._handlers.skillsUpdated);
         dataManager.on('abilities_updated', this._handlers.abilitiesUpdated);
+        dataManager.on('action_completed', this._handlers.actionCompleted);
         dataManager.on('character_switching', this._handlers.characterSwitching);
 
         this.isActive = true;
@@ -252,9 +268,11 @@ class AbilityCheckpoints {
             dataManager.off('character_initialized', this._handlers.characterInitialized);
             dataManager.off('skills_updated', this._handlers.skillsUpdated);
             dataManager.off('abilities_updated', this._handlers.abilitiesUpdated);
+            dataManager.off('action_completed', this._handlers.actionCompleted);
             dataManager.off('character_switching', this._handlers.characterSwitching);
             this._handlers = null;
         }
+        this._dayTried = null;
         this.isActive = false;
     }
 }

@@ -163,6 +163,14 @@ describe('mergeSessions', () => {
         expect(merged.expectedAttempts).toBe(16);
     });
 
+    test('flags the expected figures as partial when a session that made attempts has no forecast', () => {
+        const unforecast = make({ predictions: null });
+        expect(mergeSessions([make(), make()]).expectedComplete).toBe(true);
+        expect(mergeSessions([make(), unforecast]).expectedComplete).toBe(false);
+        // A session with no attempts has nothing for a forecast to cover
+        expect(mergeSessions([make(), make({ predictions: null, totalAttempts: 0 })]).expectedComplete).toBe(true);
+    });
+
     test('folds per-level tallies together and re-derives the rate', () => {
         const merged = mergeSessions([make(), make()]);
         expect(merged.attemptsPerLevel[0]).toEqual({ success: 8, fail: 2, blessed: 2, successRate: 0.8 });

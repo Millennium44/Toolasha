@@ -20,6 +20,15 @@ The character you were logged in as could appear twice, with the second copy abl
 
 The gap beside "Best" on skilling rows always assumed an Expert Tea Crate. It now counts the crate you picked: 5, 10 or 15 levels, or none.
 
+### Enhancement Tracker charges the mirror only when it is used
+
+The game uses a Philosopher's Mirror from your protect-from level up. Below that the tracker charged a mirror and a copy for an ordinary attempt, and at +1 it charged materials when the mirror was used.
+
+### Combined enhancing sessions and calibration
+
+- Combining a session that has no forecast with one that does no longer shows an inflated attempt factor.
+- Runs that missed attempts during a page reload, or used a Philosopher's Mirror, no longer count toward the enhancing calibration. They made your luck look better than it was.
+
 ### Clearing a number box no longer saves 0
 
 Emptying a number setting, or a box in the Bulk Sell rules, dungeon shop planner, Guild Trial Sim or Combat Level targets, saved 0 or the lowest value, which could switch a rule off. An empty box is now ignored, and an empty Talisman "Balanced" weight goes back to its default. Type 0 to save 0.
@@ -36,6 +45,24 @@ In a party, an ally's hit could be added to your ability's damage and hit count 
 ### Tab Reorder and draggable windows switch off at once
 
 Turning either off now stops dragging without a page reload, and an open window goes back to its place.
+
+### Monthly XP counts days the game stayed open
+
+A tab left open past midnight saved no daily reading until the next page load, so "This month" on a skill and the recent rate in Ability Books could start days late.
+
+### Ability Books at the level cap
+
+A maxed ability, or a target past the cap, showed "no price" and counted as unpriced in the total. It now shows a dash, since there is nothing to buy.
+
+### Leaving or changing guilds clears the old guild
+
+- After moving to a guild that has built nothing, the Guild Trial Sim and shrine limits kept using the levels saved from your previous guild.
+- Leaving a guild kept its name, level and members in the guild tools until a page reload.
+- A simulator opened after leaving a guild still imported the shrine buffs from before.
+
+### Labyrinth restock list names your last run's supplies
+
+The Consumables panel kept the torch, shroud, beacon and crate tiers from when the page loaded, even after a run with different ones.
 
 ### Gold sources totals match the measured change
 

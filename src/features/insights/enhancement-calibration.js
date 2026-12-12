@@ -34,7 +34,12 @@ import { createPersistedRecord, mergeById } from '../../utils/persisted-record.j
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
 import dataManager from '../../core/data-manager.js';
-import { SessionState, getCurrentLegCounters } from '../enhancement/enhancement-session.js';
+import {
+    SessionState,
+    getCurrentLegCounters,
+    getGapAttempts,
+    getMirrorUsage,
+} from '../enhancement/enhancement-session.js';
 import { attemptTailProbability } from '../enhancement/attempt-percentile.js';
 
 /** Shares the calibration pairs' store; the key below is this recorder's own */
@@ -241,6 +246,13 @@ class EnhancementCalibration {
         // else's bench; the run itself was played on this character's. Measuring one against
         // the other would convict (or acquit) the chain for the player's edit.
         if (prediction?.benchEdited) return false;
+        // Attempts made while no page was connected are in neither the count nor the costs: the run took
+        // more attempts than were counted, by an amount nobody knows, so a percentile read off the count
+        // would flatter the chain (the unlucky runs are the ones that outlast a reload)
+        if (getGapAttempts(session) > 0) return false;
+        // A Philosopher's Mirror attempt always succeeds and the forecast knows nothing of it, so a run
+        // that used one would always read as lucky
+        if (getMirrorUsage(session).count > 0) return false;
         const observed = getCurrentLegCounters(session).attempts;
         if (!(observed > 0)) return false;
 

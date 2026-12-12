@@ -158,7 +158,8 @@ export function aimedTotals(plans) {
  * @param {string} [field] - `costToNext` or `costToTarget`
  * @returns {{books: number, cost: number, unpriced: number}} `unpriced` is how
  *   many abilities the total could not include, which is the difference between
- *   a total and a lower bound presented as one
+ *   a total and a lower bound presented as one. An ability with nothing to buy
+ *   (at the level cap, or aimed past it) is neither priced nor unpriced
  */
 export function planTotals(plans, field = 'costToNext') {
     const booksField = field === 'costToTarget' ? 'booksToTarget' : 'booksToNext';
@@ -169,6 +170,9 @@ export function planTotals(plans, field = 'costToNext') {
     for (const plan of plans || []) {
         if (!plan) continue;
         books += plan[booksField] || 0;
+        // No book count means nothing to buy: an ability at the cap, or aimed past it. That is not a missing
+        // price, and counting it as one reports a total as a lower bound when it is complete
+        if (plan[booksField] === null) continue;
         if (plan[field] === null) unpriced++;
         else cost += plan[field];
     }

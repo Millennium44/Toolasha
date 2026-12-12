@@ -11,7 +11,7 @@
  */
 
 import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest';
-import { createSession, SessionState } from './enhancement-session.js';
+import { createSession, SessionState, mergeSessions } from './enhancement-session.js';
 
 const game = vi.hoisted(() => ({ sessions: {}, merges: [], plan: null }));
 
@@ -431,6 +431,27 @@ describe('a merged session', () => {
         );
         // (3 x 40 + 1 x 20) / 4 = 35, not the live leg's 20
         expect(cells.find((row) => row[0] === '0')[4]).toBe('35.0%');
+    });
+
+    test('the combined view shows no attempt factor when a picked run has no forecast', () => {
+        const forecast = { expectedAttempts: 100, expectedProtections: 0 };
+        const run = (id, predictions) => ({
+            ...createSession('/items/holy_spatula', 'Holy Spatula', 0, 5, 0),
+            id,
+            state: SessionState.COMPLETED,
+            totalAttempts: 100,
+            predictions,
+        });
+        const box = document.createElement('div');
+        box.innerHTML = enhancementUI.generateMergedSummaryHTML(
+            mergeSessions([run('a', forecast), run('b', forecast)])
+        );
+        expect(box.textContent.replace(/\s+/g, ' ')).toContain('Attempt Factor: 1.00x');
+
+        // 200 attempts against the 100 one run forecast would read 2.00x: half of them have no forecast
+        box.innerHTML = enhancementUI.generateMergedSummaryHTML(mergeSessions([run('a', forecast), run('b', null)]));
+        expect(box.textContent).not.toContain('Attempt Factor');
+        expect(box.textContent).not.toContain('Expected Attempts');
     });
 
     test('a leg with no prediction leaves nothing honest to sum', () => {

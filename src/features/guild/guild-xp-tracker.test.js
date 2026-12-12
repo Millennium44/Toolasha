@@ -67,6 +67,7 @@ import {
     calcNextMemberSlotETA,
 } from './guild-xp-tracker.js';
 import { mergeForKey } from '../../utils/sync-merge-registry.js';
+import { buildGuildLeftUpdated, buildGuildLeftCharacters } from '../../__fixtures__/wire/guild.js';
 
 const MIN = 60 * 1000;
 
@@ -427,6 +428,42 @@ describe('the XP history cannot be wiped by a failed read or a stale copy', () =
         expect(stored('guildXP_SuperMoo').SuperMoo.map((s) => s.xp)).toEqual([5, 6]);
         // The guild they left keeps its own, for if they go back
         expect(stored('guildXP_Testmaxxing')).toBeUndefined();
+    });
+
+    test('leaving the guild drops the guild and its roster, and joining another reads that one\u2019s record', async () => {
+        // The game sends `guild: null` and empty maps on a leave (wire/guild.js); a null guild used to be
+        // ignored, so the panel kept naming the guild left and listing its members
+        const names = [];
+        guildXPTracker.onOwnGuildChange((name) => names.push(name));
+        guildXPTracker.ownGuildName = 'Testmaxxing';
+        guildXPTracker.ownGuildID = 'g1';
+        guildXPTracker.guildSnapshotID = 'g1';
+        guildXPTracker.guildXPHistory = { Testmaxxing: [{ t: 1, xp: 100 }] };
+        guildXPTracker.memberMeta = { 101: { name: 'Alice' } };
+        guildXPTracker.rawSharableMap = { 101: { name: 'Alice' } };
+
+        await guildXPTracker._onGuildUpdated(buildGuildLeftUpdated());
+        await guildXPTracker._onMembersUpdated(buildGuildLeftCharacters());
+
+        expect(guildXPTracker.getOwnGuildName()).toBeNull();
+        expect(guildXPTracker.getOwnGuildSnapshotID()).toBeNull();
+        expect(guildXPTracker.getOwnGuildID()).toBeNull();
+        expect(guildXPTracker.memberMeta).toEqual({});
+        expect(guildXPTracker.rawSharableMap).toEqual({});
+        expect(names).toEqual([null]);
+
+        storageMock.store.set('guildXP_SuperMoo', { SuperMoo: [{ t: 1, xp: 5 }] });
+        await guildXPTracker._onGuildUpdated({ guild: { name: 'SuperMoo', experience: 6 } });
+        await guildXPTracker._saveChains.get('guildXP_SuperMoo');
+        expect(guildXPTracker.getOwnGuildName()).toBe('SuperMoo');
+        expect(Object.keys(guildXPTracker.guildXPHistory)).toEqual(['SuperMoo']);
+        expect(stored('guildXP_SuperMoo').SuperMoo.map((s) => s.xp)).toEqual([5, 6]);
+
+        storageMock.store.set('memberXP_g2', { 202: [{ t: 1, xp: 7 }] });
+        await guildXPTracker._onMembersUpdated({ guildCharacterMap: { 202: { guildID: 'g2', guildExperience: 8 } } });
+        await guildXPTracker._saveChains.get('memberXP_g2');
+        expect(guildXPTracker.getOwnGuildID()).toBe('g2');
+        expect(Object.keys(guildXPTracker.memberXPHistory)).toEqual(['202']);
     });
 
     test('resetMemberData is an intentional clear and writes as-is', async () => {

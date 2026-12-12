@@ -1443,6 +1443,9 @@ export function mergeSessions(sessions) {
         gapAttempts: 0,
         expectedAttempts: 0,
         expectedProtections: 0,
+        // False once a session that made attempts has no forecast: the sums above then cover only
+        // part of the attempts, and a factor against them would read the rest as overrun
+        expectedComplete: true,
     };
     const seenItems = new Set();
     const protection = {};
@@ -1506,6 +1509,8 @@ export function mergeSessions(sessions) {
         if (expected) {
             agg.expectedAttempts += expected.expectedAttempts || 0;
             agg.expectedProtections += expected.expectedProtections || 0;
+        } else if ((session.totalAttempts || 0) > 0) {
+            agg.expectedComplete = false;
         }
     }
 

@@ -273,6 +273,29 @@ describe('the shared target', () => {
         expect(text()).toContain('1 unpriced');
     });
 
+    test('an ability at the level cap has nothing to buy, which is not a missing price', () => {
+        // Smack is priced and maxed; Rare Move is the one genuinely unpriced book
+        game.character.characterAbilities[1] = { abilityHrid: '/abilities/smack', level: 200, experience: table[200] };
+        game.character.combatUnit.combatAbilities[1].level = 200;
+        abilityBookPanel.show();
+
+        expect(text()).toContain('1 unpriced');
+        expect(text()).not.toContain('2 unpriced');
+        expect(tooltips()).toContain('Smack is at the level cap');
+    });
+
+    test('a target aimed past the cap is not counted as an unpriced book either', () => {
+        abilityBookPanel.show();
+
+        const input = sharedInput();
+        input.value = '250';
+        input.dispatchEvent(new Event('change'));
+
+        // Poke and Smack are aimed past anything the table describes: nothing to buy, nothing unpriced.
+        // Rare Move has no book price, but its plan has no book count either, so it is not counted
+        expect(text()).not.toContain('unpriced');
+    });
+
     test('clearing it goes back to the next level', () => {
         abilityBookPanel.show();
         const input = sharedInput();

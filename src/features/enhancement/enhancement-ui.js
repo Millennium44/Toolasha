@@ -1640,7 +1640,7 @@ class EnhancementUI {
             </div>`;
 
         // A rough attempt factor if every chosen run carried a prediction
-        if (merged.expectedAttempts > 0) {
+        if (merged.expectedAttempts > 0 && merged.expectedComplete !== false) {
             const factor = merged.totalAttempts / merged.expectedAttempts;
             html += `
             <div style="margin-top: 4px; display: flex; justify-content: space-between; font-size: 12px; color: ${STYLE.colors.textSecondary};">
