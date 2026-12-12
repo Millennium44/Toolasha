@@ -24,7 +24,7 @@ one. They now clear until you press Optimize or Simulate again.
 
 ### Labyrinth clear chances use the crates of the run you are in
 
-- Clear chances, skip recommendations and the Lab Sim used the crates picked for your next run, even in a run you entered with
+- Clear chances, skip recommendations, the Best level badge and the Lab Sim used the crates picked for your next run, even in a run you entered with
   different ones.
 - The "labyrinth stopped" notice shows the right floor after a reload or when one run follows another.
 - The Lab Sim's Labyrinth Buffs list shows your torch, shroud, beacon and path caps and entry cooldown instead of 0/12.
@@ -32,6 +32,15 @@ one. They now clear until you press Optimize or Simulate again.
 ### Damage tables keep other fights out of an open labyrinth run
 
 Leaving a run open to fight a regular zone added that zone's damage to the run's table. The zone now gets its own.
+
+### Combat text shows damage you take and heals
+
+Floating and scrolling combat text only ever showed the hits you dealt. Damage taken and heals now appear too.
+
+### DPS and death alerts are right after a labyrinth run
+
+- The DPS tile starts over when you go from the labyrinth to a zone. It kept the run's damage and time in the zone's figure.
+- A death in the first zone battle after a labyrinth room is announced again. It was treated as a labyrinth death.
 
 ### Protected tasks survive a second tab
 
