@@ -45,6 +45,7 @@ const game = vi.hoisted(() => ({
     actions: [],
     gameMode: 'ironcow',
     characterData: {},
+    drinkSlots: [],
 }));
 
 const market = vi.hoisted(() => ({
@@ -74,7 +75,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentActions: () => game.actions,
         getCurrentCharacterGameMode: () => game.gameMode,
         getHouseRoomLevel: () => 0,
-        getActionDrinkSlots: () => [],
+        getActionDrinkSlots: () => game.drinkSlots,
         getAchievementBuffFlatBoost: () => 0,
         getPersonalBuffFlatBoost: () => 0,
         getOfflineHourCap: () => game.characterData?.characterInfo?.offlineHourCap ?? null,
@@ -86,7 +87,7 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid) => market.prices[hrid] ?? 0,
+    getItemPrice: (hrid) => (hrid in market.prices ? market.prices[hrid] : 0),
     getItemPriceInfo: (hrid, options = {}) => ({
         price: (options.mode === 'ask' ? market.asks?.[hrid] : undefined) ?? market.prices[hrid] ?? null,
         source: market.sources?.[hrid] ?? (market.prices[hrid] ? 'book' : null),
@@ -216,6 +217,7 @@ beforeEach(() => {
     game.actions = [{}, {}, {}];
     game.gameMode = 'ironcow';
     game.characterData = {};
+    game.drinkSlots = [];
 
     market.prices = { [COWBELL]: 1_000_000, [COWBELL_BAG]: 9_500_000 };
     market.pricingMode = 'ask';
@@ -350,6 +352,74 @@ describe('the no-market-sell constraint', () => {
         expect(loop.decomposeRate).toBeCloseTo(0.6 * 1.05, 10);
         expect(loop.coinifyRate).toBeCloseTo(0.7 * 1.05, 10);
         expect(loop.goldPerHour).toBeGreaterThan(277_500);
+    });
+});
+
+describe('one setup, whatever the market prices are', () => {
+    const SPEED_TEA = '/items/ultra_alchemy_tea';
+    const CATALYTIC_TEA = '/items/catalytic_tea';
+    const EFFICIENCY_TEA = '/items/efficiency_tea';
+    const CATALYST = '/items/catalyst_of_decomposition';
+    const PRIME = '/items/prime_catalyst';
+
+    /** Teas as the game ships them: a speed buff, a success buff, and a tea the calculator reads nothing from */
+    function withTeas() {
+        const detail = (name, buffs) => ({ name, consumableDetail: { buffs } });
+        game.initClientData = gameData({
+            [SPEED_TEA]: detail('Ultra Alchemy Tea', [{ typeHrid: '/buff_types/action_speed', flatBoost: 0.25 }]),
+            [CATALYTIC_TEA]: detail('Catalytic Tea', [{ typeHrid: '/buff_types/alchemy_success', ratioBoost: 0.05 }]),
+            [EFFICIENCY_TEA]: detail('Efficiency Tea', [{ typeHrid: '/buff_types/efficiency', flatBoost: 0.1 }]),
+        });
+        // actionTypeDrinkSlotsMap shape: three teas and an empty slot
+        game.drinkSlots = [{ itemHrid: SPEED_TEA }, { itemHrid: CATALYTIC_TEA }, { itemHrid: EFFICIENCY_TEA }, null];
+        game.inventory.push(...[SPEED_TEA, CATALYTIC_TEA, EFFICIENCY_TEA].map((itemHrid) => ({ itemHrid, count: 50 })));
+        buffs.alchemyTeaBonus = 0.05;
+    }
+
+    /** The figures that describe the speed, success and fees of the loop */
+    const setup = (loop) => ({
+        decomposeActionsPerHour: loop.decomposeActionsPerHour,
+        coinifyActionsPerHour: loop.coinifyActionsPerHour,
+        decomposeRate: loop.decomposeRate,
+        coinifyRate: loop.coinifyRate,
+        goldPerHour: loop.goldPerHour,
+    });
+
+    test('slotted teas speed the loop the same when they are cheap, dear or unpriced', async () => {
+        withTeas();
+        // Essence worth enough on the market that decomposing pays, so the market search keeps the teas
+        market.prices = { ...market.prices, [ESSENCE]: 1e6, [SPEED_TEA]: 1, [CATALYTIC_TEA]: 1, [EFFICIENCY_TEA]: 1 };
+        const cheap = setup(await calculateStarfruitLoop());
+
+        // Dear enough that the market search drops the teas altogether
+        market.prices = { ...market.prices, [SPEED_TEA]: 1e12, [CATALYTIC_TEA]: 1e12, [EFFICIENCY_TEA]: 1e12 };
+        const dear = setup(await calculateStarfruitLoop());
+
+        // One slotted tea with no price at all
+        market.prices = { ...market.prices, [SPEED_TEA]: null };
+        const unpriced = setup(await calculateStarfruitLoop());
+
+        // 20s with the +25% speed tea slotted is 16s: 225 actions an hour, not 180
+        expect(cheap.decomposeActionsPerHour).toBeCloseTo(225, 6);
+        expect(dear).toEqual(cheap);
+        expect(unpriced).toEqual(cheap);
+    });
+
+    test('a catalyst the market would pick does not reach the speed, success or gold', async () => {
+        withTeas();
+        const none = setup(await calculateStarfruitLoop());
+        market.prices = { ...market.prices, [CATALYST]: 1, [PRIME]: 1 };
+        const priced = setup(await calculateStarfruitLoop());
+
+        expect(priced).toEqual(none);
+        expect(none.decomposeRate).toBeCloseTo(0.6 * 1.05, 10);
+    });
+
+    test('no slotted tea gives the plain rates whatever the prices', async () => {
+        const plain = setup(await calculateStarfruitLoop());
+        market.prices = { ...market.prices, [SPEED_TEA]: 1, [CATALYST]: 1, [PRIME]: 1 };
+        expect(setup(await calculateStarfruitLoop())).toEqual(plain);
+        expect(plain.decomposeActionsPerHour).toBeCloseTo(180, 6);
     });
 });
 

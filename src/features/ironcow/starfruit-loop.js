@@ -41,6 +41,11 @@
  * `calculateSuccessRateBreakdown` with no catalyst and the character's live tea
  * bonus — teas being self-brewed, and so free. Catalysts found as drops only
  * make the real thing better than this figure.
+ *
+ * The speed comes from the same setup. Both calculators are asked for the forced
+ * no-catalyst combination (`catalystChoice: 'none'`), which keeps the slotted teas
+ * and never searches by market profit, so a tea's or a catalyst's price cannot
+ * switch the teas off and change the loop's rate.
  */
 
 import config from '../../core/config.js';
@@ -72,6 +77,8 @@ export const LOOP_QUEUE_SLOTS = 3;
 export const ASSUMED_OFFLINE_HOURS = 16;
 
 const COIN = '/items/coin';
+/** `catalystChoice` for the calculators: the forced no-catalyst, live-tea setup */
+const NO_CATALYST = 'none';
 const COWBELL_BAG = '/items/bag_of_10_cowbells';
 const COWBELLS_PER_BAG = 10;
 const HOURS_PER_WEEK = 168;
@@ -180,8 +187,25 @@ export async function calculateStarfruitLoop() {
         if (!items) return null;
 
         const foraging = await calculateGatheringProfit(items.forageActionHrid, { keepSellTax: true });
-        const decompose = alchemyProfitCalculator.calculateDecomposeProfit(items.starfruitHrid);
-        const coinify = alchemyProfitCalculator.calculateCoinifyProfit(items.essenceHrid);
+        // One setup whatever the market says: no catalyst, and the teas the character has slotted. The
+        // default search picks tea or no tea, and a catalyst, by market-priced profit, which would change
+        // the loop's speed with the price of a tea or a catalyst an iron cow never buys.
+        const decompose = alchemyProfitCalculator.calculateDecomposeProfit(
+            items.starfruitHrid,
+            0,
+            false,
+            null,
+            null,
+            NO_CATALYST
+        );
+        const coinify = alchemyProfitCalculator.calculateCoinifyProfit(
+            items.essenceHrid,
+            0,
+            false,
+            null,
+            null,
+            NO_CATALYST
+        );
 
         const missing = [];
         if (!foraging) missing.push(`foraging ${items.starfruitName}`);
