@@ -41,6 +41,13 @@ vi.mock('./combat-drop-luck.js', () => ({
         get lastResult() {
             return game.luck;
         },
+        resultFor: (zone) => {
+            const result = game.luck;
+            if (!result || !zone?.actionHrid) return null;
+            if (result.actionHrid !== zone.actionHrid) return null;
+            if ((result.difficultyTier || 0) !== (zone.difficultyTier || 0)) return null;
+            return result;
+        },
         dungeonChestLuck: () => game.chests || null,
     },
     formatOrdinal: (percentile) => `${Math.round(percentile * 100)}th`,
@@ -73,7 +80,15 @@ const { partyLuck } = await import('./party-luck.js');
 beforeEach(() => {
     game.chests = null;
     game.context = { actionHrid: '/actions/zone', difficultyTier: 2, battles: 100 };
-    game.luck = { percentile: 0.15, income: 4_000_000, expected: 3_000_000, battles: 100, hasBonuses: true };
+    game.luck = {
+        percentile: 0.15,
+        income: 4_000_000,
+        expected: 3_000_000,
+        battles: 100,
+        hasBonuses: true,
+        actionHrid: '/actions/zone',
+        difficultyTier: 2,
+    };
     game.monsters = {
         '/monsters/grunt': { dropTable: [{ itemHrid: '/items/a', dropRate: 0.1, minCount: 1, maxCount: 1 }] },
     };
@@ -221,6 +236,22 @@ describe('the copy button', () => {
         expect(written[0]).toContain('Geared');
         expect(written[0]).toContain('Bare');
         expect(written[0]).toContain('TOTAL');
+    });
+
+    test('leaves out a verdict measured for the zone fought before the switch', () => {
+        const written = [];
+        vi.spyOn(navigator.clipboard, 'writeText').mockImplementation((value) => {
+            written.push(value);
+            return Promise.resolve();
+        });
+        game.context = { actionHrid: '/actions/zone', difficultyTier: 3, battles: 4 };
+
+        partyLuckPanel.show();
+        button().click();
+
+        expect(text()).not.toContain('Verdict');
+        expect(written[0]).not.toContain('15th percentile');
+        expect(written[0]).toContain('Geared');
     });
 
     test('is absent when nothing has been measured yet', () => {

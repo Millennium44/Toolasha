@@ -118,7 +118,9 @@ function drawSessionStats(body, party) {
  * @param {HTMLElement} body - Where it goes
  */
 function drawVerdict(body) {
-    const result = combatDropLuck.lastResult;
+    // The zone being fought, not whatever was last measured: after a zone or tier switch `lastResult`
+    // still names the old one until the new zone's first analysis lands
+    const result = combatDropLuck.resultFor(combatDropLuck.context);
     if (!result) return;
 
     // `describeLuck` returns `{text, tone}`; the object itself reaching a line
@@ -390,7 +392,7 @@ export function buildPartyLuckSummaryText(party, chest) {
     if (!party?.players?.length) return '';
 
     const lines = ['Party Luck'];
-    const result = combatDropLuck.lastResult;
+    const result = combatDropLuck.resultFor(combatDropLuck.context);
     if (result) {
         const verdict = describeLuck(result.percentile);
         const difference = (result.income || 0) - (result.expected || 0);
