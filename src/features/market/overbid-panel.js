@@ -475,6 +475,13 @@ class OverbidPanel {
         this.hidden = new Set();
         /** Whose hidden set is in memory; null until it has been loaded */
         this.hiddenOwner = null;
+        /**
+         * Hides and unhides not yet known to have landed, per character: key → `{hidden}`, oldest change first.
+         * A save folds these into whatever is stored by the time it writes, so another tab's hides survive, and a
+         * change stays until a write whose fold ran has landed, so a refused write goes out with the next one.
+         * @type {Map<string, Map<string, {hidden: boolean}>>}
+         */
+        this.hiddenUnsaved = new Map();
         /** Keys set or cleared by the player since the last storage read began; a prune never judges them */
         this.touchedKeys = new Set();
         /** Draw the hidden rows too. In memory only */
@@ -639,11 +646,48 @@ class OverbidPanel {
     }
 
     /**
-     * Write the hidden keys for the character they belong to.
+     * Note one hide or unhide as not yet saved, newest last.
+     * @param {string} key - See {@link hiddenKey}
+     * @param {boolean} hidden - True when the key was hidden, false when brought back
      */
-    saveHidden() {
+    noteHiddenChange(key, hidden) {
+        const owner = this.hiddenOwner ?? currentOwner();
+        if (!this.hiddenUnsaved.has(owner)) this.hiddenUnsaved.set(owner, new Map());
+        const pending = this.hiddenUnsaved.get(owner);
+        pending.delete(key);
+        pending.set(key, { hidden });
+    }
+
+    /**
+     * Write the hidden keys for the character they belong to: this tab's hides and unhides folded into the keys
+     * stored by the time the write runs, inside the write's own transaction. The set was read once, so writing
+     * the whole copy would undo a hide another tab (or a sync pull) saved since, and one written after a read
+     * that failed (an empty set) would erase every stored hide.
+     * @returns {Promise<void>}
+     */
+    async saveHidden() {
         if (this.hiddenOwner === null) return;
-        storage.set(hiddenStorageKey(this.hiddenOwner), [...this.hidden], HIDDEN_STORE, true);
+        const owner = this.hiddenOwner;
+        const whole = [...this.hidden];
+        const pending = this.hiddenUnsaved.get(owner) ?? new Map();
+        const landing = new Map(pending);
+        let folded = false;
+        const fold = (stored) => {
+            folded = true;
+            // Nothing readable to fold into: this tab's whole set goes out, never its last change alone
+            if (!Array.isArray(stored)) return whole;
+            const next = stored.filter((key) => typeof key === 'string' && !landing.has(key));
+            for (const [key, change] of landing) if (change.hidden) next.push(key);
+            return next.slice(-MAX_HIDDEN);
+        };
+        try {
+            const landed = await storage.set(hiddenStorageKey(owner), whole, HIDDEN_STORE, true, { fold });
+            // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
+            if (landed === false || !folded) return;
+            for (const [key, change] of landing) if (pending.get(key) === change) pending.delete(key);
+        } catch (error) {
+            console.error('[OverbidPanel] Saving hidden items failed:', error);
+        }
     }
 
     /**
@@ -675,6 +719,7 @@ class OverbidPanel {
         for (const key of loaded) {
             if (this.hidden.has(key) && !live.has(key) && !liveAfter.has(key)) {
                 this.hidden.delete(key);
+                this.noteHiddenChange(key, false);
                 changed = true;
             }
         }
@@ -693,9 +738,15 @@ class OverbidPanel {
         if (hide) {
             this.hidden.delete(key);
             this.hidden.add(key);
-            while (this.hidden.size > MAX_HIDDEN) this.hidden.delete(this.hidden.values().next().value);
+            this.noteHiddenChange(key, true);
+            while (this.hidden.size > MAX_HIDDEN) {
+                const evicted = this.hidden.values().next().value;
+                this.hidden.delete(evicted);
+                this.noteHiddenChange(evicted, false);
+            }
         } else {
             this.hidden.delete(key);
+            this.noteHiddenChange(key, false);
         }
         this.saveHidden();
         this.update();
