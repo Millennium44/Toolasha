@@ -18,10 +18,69 @@ import { row, blank, ROW_COLORS, shortDuration } from '../../utils/overlay-forma
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { accountBriefings, nextAttentionText, rankAttention } from './account-briefing.js';
-import { accountReadFailure, cachedAccount, comparableSegment, refreshAccount, windowChange } from './account-data.js';
+import {
+    accountReadFailure,
+    cachedAccount,
+    comparableSegment,
+    refreshAccount,
+    removeAccountCharacter,
+    windowChange,
+} from './account-data.js';
 
 const ACCENT = '#c9a0ff';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The character whose remove button was pressed and is waiting for its "Yes" (never kept across a close) */
+let confirmingId = null;
+
+/**
+ * The small control that takes a character off the account: a press asks, "Yes" deletes. Manual only; the
+ * character being played has none.
+ * @param {HTMLElement} detail - The character's second line
+ * @param {Object} character - From the account
+ */
+function appendRemoveControl(detail, character) {
+    if (character.isCurrent) return;
+    const control = document.createElement('span');
+    Object.assign(control.style, { fontSize: '11px', whiteSpace: 'nowrap', marginLeft: '8px' });
+    const link = (text, color, handler, title = '') => {
+        const node = document.createElement('a');
+        node.textContent = text;
+        node.title = title;
+        Object.assign(node.style, { color, cursor: 'pointer' });
+        node.addEventListener('click', handler);
+        return node;
+    };
+    if (confirmingId === character.id) {
+        control.append(
+            'Remove its saved history? ',
+            link('Yes', ROW_COLORS.bad, async () => {
+                confirmingId = null;
+                await removeAccountCharacter(character.id);
+                accountPanel.render?.();
+            }),
+            ' / ',
+            link('No', ROW_COLORS.dim, () => {
+                confirmingId = null;
+                accountPanel.render?.();
+            })
+        );
+        control.title = 'Deletes this character’s networth history, queue snapshot, loot log and trade history here.';
+    } else {
+        control.append(
+            link(
+                '✕',
+                ROW_COLORS.dim,
+                () => {
+                    confirmingId = character.id;
+                    accountPanel.render?.();
+                },
+                'Remove this character from the account list'
+            )
+        );
+    }
+    detail.appendChild(control);
+}
 
 /**
  * The account, asking for a fresh read whenever what we have has gone off.
@@ -205,6 +264,7 @@ function drawCharacters(body, data) {
             { text: `Last seen ${seen}`, color: ROW_COLORS.dim, ellipsis: true },
             { text: queue.text, color: queue.color, push: true },
         ]);
+        appendRemoveControl(detail, character);
         card.appendChild(detail);
     }
 }

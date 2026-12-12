@@ -30,6 +30,7 @@ class QueueMonitorUI {
         this.isDragging = false;
         this.dragOffset = { x: 0, y: 0 };
         this._expandedChars = new Set();
+        this._confirmRemoveId = null;
         this._initialized = false;
     }
 
@@ -440,6 +441,14 @@ class QueueMonitorUI {
             html += `<span style="font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._escapeHtml(snap.characterName)}</span>`;
             html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;">${timeDisplay}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:10px;">${isExpanded ? '▾' : '▸'}</span>`;
+            // Removing a character is manual only, in two presses; the live character is never listed here
+            if (String(this._confirmRemoveId) === String(snap.characterId)) {
+                html += `<span data-qm-confirm="${snap.characterId}" style="font-size:10px; white-space:nowrap;">`;
+                html += `Remove? <a data-qm-remove-yes="${snap.characterId}" style="color:#e74c3c; cursor:pointer;">Yes</a> / `;
+                html += `<a data-qm-remove-no="${snap.characterId}" style="color:#aaa; cursor:pointer;">No</a></span>`;
+            } else {
+                html += `<span data-qm-remove="${snap.characterId}" title="Remove this character from the list" style="color:#666; font-size:11px; cursor:pointer; padding:0 2px;">✕</span>`;
+            }
             html += `</div>`;
             html += `<div class="toolasha-qm-age" style="color:${isStale ? '#f39c12' : '#666'}; font-size:10px; margin-left:14px; margin-top:2px;">Updated ${ageLabel}${isStale ? ' · stale' : ''}</div>`;
 
@@ -486,6 +495,32 @@ class QueueMonitorUI {
         }
 
         this.bodyEl.innerHTML = html;
+
+        // Remove: a press asks, a second one on "Yes" deletes. Neither toggles the row
+        const onTarget = (selector, handler) => {
+            for (const node of this.bodyEl.querySelectorAll(selector)) {
+                node.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    handler(node);
+                });
+            }
+        };
+        onTarget('[data-qm-remove]', (node) => {
+            this._confirmRemoveId = node.dataset.qmRemove;
+            this._updateDisplay();
+        });
+        onTarget('[data-qm-remove-no]', () => {
+            this._confirmRemoveId = null;
+            this._updateDisplay();
+        });
+        onTarget('[data-qm-remove-yes]', (node) => {
+            const characterId = node.dataset.qmRemoveYes;
+            this._confirmRemoveId = null;
+            queueSnapshot
+                .deleteSnapshot(characterId)
+                .catch((error) => console.error('[QueueMonitorUI] Removing a character failed:', error))
+                .finally(() => this._updateDisplay());
+        });
 
         // Attach click handlers for expand/collapse
         const charRows = this.bodyEl.querySelectorAll('[data-char-id]');

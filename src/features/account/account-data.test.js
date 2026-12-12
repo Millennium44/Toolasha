@@ -30,6 +30,11 @@ vi.mock('../../core/storage.js', () => ({
             db.stores[storeName][key] = value;
             return true;
         },
+        delete: async (key, storeName) => {
+            if (db.broken) throw new Error(db.broken);
+            delete db.stores[storeName]?.[key];
+            return true;
+        },
         getAllKeys: async (storeName) => {
             if (db.broken) throw new Error(db.broken);
             return Object.keys(db.stores[storeName] || {});
@@ -62,6 +67,7 @@ const {
     accountReadFailure,
     resetAccountReadFailure,
     rememberCurrentCharacter,
+    removeAccountCharacter,
     STALE_SNAPSHOT_MS,
 } = await import('./account-data.js');
 
@@ -644,5 +650,51 @@ describe('a storage read that fails', () => {
 
         db.broken = 'IndexedDB is closed';
         expect(await refreshAccount(0)).toBe(good);
+    });
+});
+
+describe('removing a character from the account', () => {
+    const now = 1_000_000_000;
+
+    function seed() {
+        db.stores.networthHistory = {
+            networth_a: [{ t: now - HOUR, total: 100 }],
+            networthSeries_a_1: [{ t: now - HOUR, total: 100 }],
+            networthDetail_a_5: {},
+            networth_b: [{ t: now - HOUR, total: 7 }],
+        };
+        db.stores.queueSnapshots = {
+            queueSnapshot_a: { characterId: 'a', characterName: 'Alt', timestamp: now },
+            queueSeen_a: { seenAt: now },
+            queueSnapshot_b: { characterId: 'b', characterName: 'Other', timestamp: now },
+        };
+        db.stores.lootLogHistory = { lootLog_a: [], lootLogRec_a_9: [], lootLogRec_b_9: [] };
+        db.stores.settings = {
+            tradeHistory_a: {},
+            briefingSnapshot_a: {},
+            tradeHistory_b: {},
+            accountCharacterNames: { a: 'Alt', b: 'Other', 'char-1': 'Main' },
+        };
+    }
+
+    test('deletes every key that listed it, and only that character', async () => {
+        seed();
+        expect(await removeAccountCharacter('a')).toBe(true);
+
+        const account = await readAccount(now);
+        expect(account.characters.map((row) => row.id).sort()).toEqual(['b', 'char-1']);
+        expect(Object.keys(db.stores.networthHistory)).toEqual(['networth_b']);
+        expect(Object.keys(db.stores.lootLogHistory)).toEqual(['lootLogRec_b_9']);
+        expect(db.stores.settings.accountCharacterNames).toEqual({ b: 'Other', 'char-1': 'Main' });
+    });
+
+    test('refuses the character being played, whatever its id type', async () => {
+        seed();
+        db.stores.networthHistory['networth_char-1'] = [{ t: now, total: 1 }];
+        expect(await removeAccountCharacter('char-1')).toBe(false);
+        game.id = 123;
+        db.stores.networthHistory.networth_123 = [{ t: now, total: 1 }];
+        expect(await removeAccountCharacter(123)).toBe(false);
+        expect(db.stores.networthHistory.networth_123).toBeDefined();
     });
 });

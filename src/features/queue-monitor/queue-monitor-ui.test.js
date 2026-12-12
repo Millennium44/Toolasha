@@ -62,6 +62,11 @@ vi.mock('./queue-snapshot.js', () => ({
     default: {
         getOtherCharacterSnapshots: () => game.snapshots,
         getSeenAt: (id) => game.seen?.[id] || 0,
+        deleteSnapshot: async (id) => {
+            game.deleted = [...(game.deleted || []), id];
+            game.snapshots = game.snapshots.filter((snap) => String(snap.characterId) !== String(id));
+            return true;
+        },
         refresh: async () => {
             game.refreshes = (game.refreshes || 0) + 1;
         },
@@ -405,5 +410,45 @@ describe('a drag torn down mid-gesture', () => {
             document.dispatchEvent(new window.PointerEvent('pointermove', { clientX: 50, clientY: 50 }))
         ).not.toThrow();
         expect(document.querySelector('#toolasha-queue-monitor')).toBeNull();
+    });
+});
+
+describe('removing a character from the list', () => {
+    const snapshot = (id, name) => ({
+        characterId: id,
+        characterName: name,
+        timestamp: Date.now() - 60 * 60 * 1000,
+        totalQueueSeconds: 0,
+        hasInfiniteAction: false,
+        actions: [],
+    });
+
+    test('takes two presses, and "No" removes nothing', async () => {
+        game.deleted = [];
+        game.snapshots = [snapshot(7, 'Alt Cow'), snapshot(8, 'Other Cow')];
+        await queueMonitorUI.initialize();
+
+        document.querySelector('[data-qm-remove="7"]').click();
+        expect(document.body.textContent).toContain('Remove?');
+        expect(game.deleted).toEqual([]);
+
+        document.querySelector('[data-qm-remove-no="7"]').click();
+        expect(document.body.textContent).not.toContain('Remove?');
+        expect(game.deleted).toEqual([]);
+
+        document.querySelector('[data-qm-remove="7"]').click();
+        document.querySelector('[data-qm-remove-yes="7"]').click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(game.deleted).toEqual(['7']);
+        // Only that character leaves the list
+        expect(document.body.textContent).not.toContain('Alt Cow');
+        expect(document.body.textContent).toContain('Other Cow');
+    });
+
+    test('pressing the button does not expand the row', async () => {
+        game.snapshots = [{ ...snapshot(7, 'Alt Cow'), actions: [{ actionName: 'Milking', estimatedSeconds: 60 }] }];
+        await queueMonitorUI.initialize();
+        document.querySelector('[data-qm-remove="7"]').click();
+        expect(document.body.textContent).not.toContain('Milking');
     });
 });

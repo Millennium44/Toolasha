@@ -11,7 +11,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ data: {} }));
-const state = vi.hoisted(() => ({ account: null, liveFacts: null, opened: [] }));
+const state = vi.hoisted(() => ({ account: null, liveFacts: null, opened: [], removed: [] }));
 
 vi.mock('../../core/config.js', () => ({ default: { Z_FLOATING_PANEL: 1100, getSetting: () => true } }));
 vi.mock('../../core/storage.js', () => ({
@@ -36,6 +36,10 @@ vi.mock('./account-data.js', async () => {
         ...actual,
         cachedAccount: () => state.account,
         refreshAccount: () => Promise.resolve(state.account),
+        removeAccountCharacter: async (id) => {
+            state.removed.push(id);
+            return true;
+        },
     };
 });
 
@@ -106,6 +110,7 @@ beforeEach(() => {
     state.account = sampleAccount();
     state.liveFacts = {};
     state.opened = [];
+    state.removed = [];
 });
 
 afterEach(() => {
@@ -389,5 +394,33 @@ describe('the overlay tile', () => {
         row.render(container);
 
         expect(container.textContent).not.toContain('idle');
+    });
+});
+
+describe('removing a character', () => {
+    const buttons = () => [...accountPanel.panel.querySelectorAll('a')].map((node) => node.textContent);
+
+    test('the character being played has no button, the others do', () => {
+        accountPanel.show({ remember: false });
+        expect(buttons()).toEqual(['✕']);
+    });
+
+    test('it takes a second press, and "No" removes nothing', async () => {
+        accountPanel.show({ remember: false });
+        const press = (label) =>
+            [...accountPanel.panel.querySelectorAll('a')].find((n) => n.textContent === label).click();
+
+        press('✕');
+        expect(text()).toContain('Remove its saved history?');
+        expect(state.removed).toEqual([]);
+
+        press('No');
+        expect(text()).not.toContain('Remove its saved history?');
+        expect(state.removed).toEqual([]);
+
+        press('✕');
+        press('Yes');
+        await Promise.resolve();
+        expect(state.removed).toEqual(['b']);
     });
 });

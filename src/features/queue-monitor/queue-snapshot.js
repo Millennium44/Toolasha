@@ -568,13 +568,22 @@ class QueueSnapshot {
     }
 
     /**
-     * Delete a snapshot
-     * @param {string} characterId
+     * Delete a snapshot, and this device's note of when it last saw that queue. Never the live character's
+     * own: its tab would write it back within a beat, and it is not "another character".
+     * @param {string|number} characterId
+     * @returns {Promise<boolean>} False when refused
      */
     async deleteSnapshot(characterId) {
-        this.snapshots.delete(characterId);
-        this.persisted.delete(characterId);
-        await storage.delete(`queueSnapshot_${characterId}`, STORE_NAME);
+        const id = String(characterId ?? '');
+        if (!id || id === String(dataManager.getCurrentCharacterId() ?? '')) return false;
+        // The maps are keyed as the game sent the id (a number), the row as text
+        for (const map of [this.snapshots, this.persisted]) {
+            for (const key of [...map.keys()]) if (String(key) === id) map.delete(key);
+        }
+        this.seen.delete(id);
+        await storage.delete(`queueSnapshot_${id}`, STORE_NAME);
+        await storage.delete(`${SEEN_PREFIX}${id}`, STORE_NAME);
+        return true;
     }
 }
 
