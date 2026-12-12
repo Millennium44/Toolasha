@@ -91,6 +91,14 @@ Every enhancement level of an item is added into one row, since excluding it rem
 - The offline summary's per-day figures divide by the hours that earned, not the whole time away.
 - "Worth it" says "≤" when a page reload left some enhancing attempts uncosted.
 
+### Shrouds and beacons per floor
+
+The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
+
+### Skip beacons on easy floors
+
+New labyrinth option, off to start. When a floor usually needs 2 shrouds or fewer, Next walks and shrouds only when blocked instead of placing beacons. It goes back to beacons if the floor passes your limit or your shrouds run low. It needs 3 whole floors recorded at that floor number.
+
 ### Saved choices survive a second tab
 
 With two tabs or devices open, saving one of these lists could undo what the other had just saved. Each save now adds only your change:
