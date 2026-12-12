@@ -1741,6 +1741,36 @@ describe('the Configure fight is analysed at a level that was chosen', () => {
         expect(storage.written['labSimUpgradeLevelSource_me']).toBe('skip');
     });
 
+    test('the Single Sim room level is held to 1-1300 and the box shows the level that runs', async () => {
+        const level = ui.panel.querySelector('#mwi-labsim-level');
+        for (const [typed, shown] of [
+            ['5000', '1300'],
+            ['0', '1'],
+            ['', '100'],
+        ]) {
+            level.value = typed;
+            level.dispatchEvent(new Event('change', { bubbles: true }));
+            expect(level.value).toBe(shown);
+        }
+        level.value = '99999';
+        await ui._onSimulate();
+        expect(level.value).toBe('1300');
+        expect(sim.calls.at(-1)?.roomLevel).toBe(1300);
+    });
+
+    test('the Max hours boxes are rewritten to the hours that run, and the twin follows', () => {
+        const single = ui.panel.querySelector('#mwi-labsim-maxhours');
+        const upgrade = ui.panel.querySelector('#mwi-labsim-upgrade-maxhours');
+        single.value = '1e3';
+        single.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(single.value).toBe('1000');
+        expect(upgrade.value).toBe('1000');
+        upgrade.value = '0';
+        upgrade.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(upgrade.value).toBe('1');
+        expect(single.value).toBe('1');
+    });
+
     test('the Level box allows any room level the finder can hand it, down to 1', () => {
         // The labyrinth level finder's window can resolve below 20, and the
         // Configure source writes into this box programmatically — bypassing
