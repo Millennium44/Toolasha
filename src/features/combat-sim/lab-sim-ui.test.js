@@ -2987,7 +2987,7 @@ describe('the labyrinth tokens a simulation runs under can be chosen', () => {
         geometry.wasOpen = false;
         sim.calls = [];
         storage.written = {};
-        game.characterInfo = { labyrinthCombatDamageLevel: 3, labyrinthTorchLevel: 2 };
+        game.characterInfo = { labyrinthCombatDamageLevel: 3, labyrinthTorchCap: 400, labyrinthCooldownHours: 72 };
         game.monsters = [{ hrid: '/monsters/mimic', name: 'Mimic' }];
         game.players = [{ hrid: 'p1', equipment: {}, abilities: [], houseRooms: {} }];
 
@@ -3000,6 +3000,17 @@ describe('the labyrinth tokens a simulation runs under can be chosen', () => {
         ui.destroy();
         game.characterInfo = null;
         game.players = [];
+    });
+
+    test('upgrades the game sends no level for show what they come to, not 0 of 12', () => {
+        openSection();
+        const text = ui.panel.querySelector('#mwi-labsim-buffs-body').textContent.replace(/\s+/g, ' ');
+
+        expect(text).toContain('Entry every 72h');
+        expect(text).toContain('Torch cap 400');
+        // Not in this payload: unknown, never a zero
+        expect(text).toContain('Shroud cap —');
+        expect(text).not.toContain('Torch 0/12');
     });
 
     test('with nothing chosen, the sim runs on what the character owns', async () => {
@@ -3035,7 +3046,7 @@ describe('the labyrinth tokens a simulation runs under can be chosen', () => {
         expect(ui.panel.querySelector('[data-lab-token-buff="labyrinthCastSpeedLevel"]')).not.toBeNull();
         // The skilling and utility tokens move numbers no fight simulation has,
         // so they stay a readout rather than becoming an inert box
-        expect(ui.panel.querySelector('[data-lab-token-buff="labyrinthTorchLevel"]')).toBeNull();
+        expect(ui.panel.querySelector('[data-lab-token-buff="labyrinthExperienceLevel"]')).toBeNull();
         expect(ui.panel.querySelector('#mwi-labsim-buffs-body').textContent).toContain('Torch');
     });
 

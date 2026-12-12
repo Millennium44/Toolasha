@@ -3742,6 +3742,14 @@ class LabSimUI {
             html += `<div style="color:${GAME_COLORS.textDim}; font-weight:600; font-size:10px; text-transform:uppercase; margin-top:4px; margin-bottom:2px;">${group.label}</div>`;
             html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:1px 16px;">';
             for (const buff of group.buffs) {
+                if (buff.infoField) {
+                    const value = info[buff.infoField];
+                    html += `<div style="display:flex; justify-content:space-between; align-items:center; padding:1px 0;">
+                        <span style="color:#aaa;">${buff.name}</span>
+                        <span style="color:#e0e0e0;">${Number.isFinite(value) ? `${value}${buff.unit || ''}` : '—'}</span>
+                    </div>`;
+                    continue;
+                }
                 const liveLevel = live[buff.key];
                 const isMaxed = liveLevel >= MAX_LAB_TOKEN_LEVEL;
                 if (!buff.uniqueKey) {

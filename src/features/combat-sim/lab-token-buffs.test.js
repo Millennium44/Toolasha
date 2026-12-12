@@ -34,7 +34,7 @@ describe('what the live run is carrying', () => {
 
         expect(levels.labyrinthCombatDamageLevel).toBe(5);
         expect(levels.labyrinthAttackSpeedLevel).toBe(0);
-        expect(levels.labyrinthAutomationLevel).toBe(0);
+        expect(levels.labyrinthExperienceLevel).toBe(0);
     });
 
     test('no character data at all reads as no tokens rather than as NaN', () => {
@@ -65,9 +65,9 @@ describe('the levels typed over them', () => {
     });
 
     test('and anything out of range is clamped rather than refused', () => {
-        expect(sanitizeTokenLevels({ labyrinthCastSpeedLevel: 99, labyrinthTorchLevel: -3 })).toEqual({
+        expect(sanitizeTokenLevels({ labyrinthCastSpeedLevel: 99, labyrinthExperienceLevel: -3 })).toEqual({
             labyrinthCastSpeedLevel: MAX_LAB_TOKEN_LEVEL,
-            labyrinthTorchLevel: 0,
+            labyrinthExperienceLevel: 0,
         });
     });
 
@@ -120,7 +120,7 @@ describe('the buff array a simulation is handed', () => {
         expect(buildLabyrinthCombatBuffs(everything)).toHaveLength(LAB_TOKEN_COMBAT_DEFS.length);
         expect(LAB_TOKEN_COMBAT_DEFS).toHaveLength(4);
         expect(isCombatTokenBuff('labyrinthCastSpeedLevel')).toBe(true);
-        expect(isCombatTokenBuff('labyrinthTorchLevel')).toBe(false);
+        expect(isCombatTokenBuff('labyrinthExperienceLevel')).toBe(false);
     });
 });
 

@@ -529,7 +529,7 @@ describe('guildBuffs and labyrinth blocks for the Shykai simulator', () => {
                 labyrinthCriticalRateLevel: 3,
                 labyrinthExperienceLevel: 5,
                 labyrinthSkillActionSpeedLevel: 6,
-                labyrinthTorchLevel: 4,
+                labyrinthTorchCap: 200,
             },
         };
 

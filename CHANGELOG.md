@@ -27,6 +27,7 @@ one. They now clear until you press Optimize or Simulate again.
 - Clear chances, skip recommendations and the Lab Sim used the crates picked for your next run, even in a run you entered with
   different ones.
 - The "labyrinth stopped" notice shows the right floor after a reload or when one run follows another.
+- The Lab Sim's Labyrinth Buffs list shows your torch, shroud, beacon and path caps and entry cooldown instead of 0/12.
 
 ### Damage tables keep other fights out of an open labyrinth run
 

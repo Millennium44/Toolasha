@@ -32,7 +32,8 @@ export const MAX_LAB_TOKEN_LEVEL = UPGRADE_MAX_LEVEL;
  * The section's own grouping, kept exactly as the readout had it.
  *
  * A `buff` entry carrying `uniqueKey`/`typeHrid`/`valueKey` is one the combat
- * engine reads — those, and only those, are editable and reach a simulation.
+ * engine reads — those, and only those, are editable and reach a simulation. One
+ * carrying `infoField` instead of `key` is a plain characterInfo figure, shown as sent.
  */
 export const LAB_TOKEN_BUFF_GROUPS = [
     {
@@ -81,17 +82,19 @@ export const LAB_TOKEN_BUFF_GROUPS = [
         label: 'Other',
         buffs: [
             { key: 'labyrinthExperienceLevel', name: 'Experience' },
-            { key: 'labyrinthCooldownLevel', name: 'Cooldown' },
-            { key: 'labyrinthTorchLevel', name: 'Torch' },
-            { key: 'labyrinthShroudLevel', name: 'Shroud' },
-            { key: 'labyrinthBeaconLevel', name: 'Beacon' },
-            { key: 'labyrinthAutomationLevel', name: 'Automation' },
+            // The game sends no level for these, only what the upgrades come to
+            { infoField: 'labyrinthCooldownHours', name: 'Entry every', unit: 'h' },
+            { infoField: 'labyrinthTorchCap', name: 'Torch cap' },
+            { infoField: 'labyrinthShroudCap', name: 'Shroud cap' },
+            { infoField: 'labyrinthBeaconCap', name: 'Beacon cap' },
+            { infoField: 'labyrinthPathCap', name: 'Path cap' },
+            { infoField: 'labyrinthFullAutoLevel', name: 'Full auto level' },
         ],
     },
 ];
 
-/** Every token, flattened, in the order the section draws them. */
-export const LAB_TOKEN_BUFF_DEFS = LAB_TOKEN_BUFF_GROUPS.flatMap((group) => group.buffs);
+/** Every token whose level the game sends, flattened, in the order the section draws them. */
+export const LAB_TOKEN_BUFF_DEFS = LAB_TOKEN_BUFF_GROUPS.flatMap((group) => group.buffs).filter((buff) => buff.key);
 
 /** The tokens a combat simulation actually reads. */
 export const LAB_TOKEN_COMBAT_DEFS = LAB_TOKEN_BUFF_DEFS.filter((def) => Boolean(def.uniqueKey));
