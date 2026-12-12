@@ -26,6 +26,16 @@ A task's "vs best alternative" could compare against an action above your level,
 - Typing an amount like "10k" in an action's count box showed a total profit of 0. The game reads it as 10 actions, and the total now does too.
 - A chest that can drop itself, such as Purple's Gift, counted each unpriced drop twice in its tooltip.
 
+### Action bar and queue figures use the right gear
+
+- Changing gear, a loadout or teas mid-action now updates the action bar at once. It could keep showing the loadout you started with, while the game uses what you wear.
+- Queued rows show the XP of the loadout they are queued under, as their time already did.
+- The Queue Time Left tile, the arrival briefing and the Queue Monitor now time each queued row on its own loadout, like the action bar.
+
+### Items per hour counts every drop
+
+In areas that drop several items, the action bar counted only the first one. Farmland read 1,681 items an hour where it brings about 7,900.
+
 ### Account panel lists your current character once
 
 The character you were logged in as could appear twice, with the second copy able to show as an idle alt.

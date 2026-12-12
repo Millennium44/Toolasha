@@ -2,6 +2,8 @@
  * Tests for Experience Calculator
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { calculateActionStats } from './action-calculator.js';
+import { calculateExperienceMultiplier } from './experience-parser.js';
 
 const state = vi.hoisted(() => ({
     actionDetails: null,
@@ -347,6 +349,37 @@ describe('calculateExpPerHour', () => {
         const result = calculateExpPerHour('/actions/foraging/carrot');
         expect(result.actionsPerHour).toBe(1200); // 600 base * 2
         expect(result.expPerHour).toBe(12000); // 1200 * 10
+    });
+
+    test('a given context reaches both the action stats and the experience multiplier', () => {
+        state.actionDetails = {
+            type: '/action_types/foraging',
+            experienceGain: { value: 10, skillHrid: '/skills/foraging' },
+        };
+        state.actionStats = { actionTime: 6, totalEfficiency: 0 };
+        const context = {
+            equipment: new Map([['/item_locations/charm', { itemHrid: '/items/loadout_charm' }]]),
+            drinks: [],
+        };
+
+        calculateExpPerHour('/actions/foraging/carrot', context);
+
+        expect(calculateActionStats.mock.calls.at(-1)[1].actionContext).toBe(context);
+        expect(calculateActionStats.mock.calls.at(-1)[1].equipment).toBe(context.equipment);
+        expect(calculateExperienceMultiplier.mock.calls.at(-1)[2]).toBe(context);
+    });
+
+    test('without a context the per-skill pick is used, as before', () => {
+        state.actionDetails = {
+            type: '/action_types/foraging',
+            experienceGain: { value: 10, skillHrid: '/skills/foraging' },
+        };
+        state.actionStats = { actionTime: 6, totalEfficiency: 0 };
+
+        calculateExpPerHour('/actions/foraging/carrot');
+
+        expect(calculateActionStats.mock.calls.at(-1)[1].equipment).toBe(state.equipment);
+        expect(calculateExperienceMultiplier.mock.calls.at(-1)[2]).toBeNull();
     });
 });
 

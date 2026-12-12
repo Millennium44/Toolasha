@@ -9,7 +9,8 @@ import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { alchemyLevelRequirement } from '../../utils/alchemy-level.js';
-import { compareActionQueueOrder } from '../../utils/combat-actions.js';
+import { compareActionQueueOrder, runningAction } from '../../utils/combat-actions.js';
+import { resolveLoadoutContext } from '../../utils/action-context.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeLegacySnapshot } from './queue-snapshot-legacy.js';
 
@@ -222,6 +223,7 @@ class QueueSnapshot {
         // Execution order is the game's queue order (party actions first,
         // then ordinal); the array is insertion order
         const ordered = [...actions].sort(compareActionQueueOrder);
+        const current = runningAction(actions);
         for (const action of ordered) {
             if (action.isDone) continue;
 
@@ -256,14 +258,24 @@ class QueueSnapshot {
                 // which have no fixed duration, so it is left untimed rather than charged at
                 // the action-time floor per battle.
                 const isFight = actionDetails.type === '/action_types/combat' || action.actionHrid.includes('/combat/');
+                // The row runs on the gear and drinks of the loadout it was queued under, as the action
+                // bar's own queue total times it; a row with no loadout id keeps worn gear and the
+                // per-skill drinks
+                const rowContext =
+                    !isFight && typeof action.characterLoadoutID === 'number'
+                        ? resolveLoadoutContext(actionDetails.type, action.characterLoadoutID, {
+                              running: action === current,
+                          })
+                        : null;
                 const stats = isFight
                     ? null
                     : calculateActionStats(actionDetails, {
                           skills,
-                          equipment,
+                          equipment: rowContext?.equipment ?? equipment,
                           itemDetailMap,
                           actionHrid: action.actionHrid,
                           includeCommunityBuff: true,
+                          actionContext: rowContext,
                           levelRequirementOverride: alchemyLevelRequirement(actionDetails, action, itemDetailMap),
                       });
 

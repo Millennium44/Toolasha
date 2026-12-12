@@ -23,6 +23,7 @@ const game = vi.hoisted(() => ({
     elapsedSecondsInCurrentUnit: () => 0,
     unknownHrids: [],
     calls: [],
+    loadoutAsks: [],
 }));
 
 vi.mock('../../utils/overlay-rows.js', () => ({
@@ -56,6 +57,13 @@ vi.mock('../../utils/action-calculator.js', () => ({
     calculateActionStats: (details, options) => {
         game.calls.push({ details, options });
         return game.stats;
+    },
+}));
+
+vi.mock('../../utils/action-context.js', () => ({
+    resolveLoadoutContext: (type, id, options) => {
+        game.loadoutAsks.push({ type, id, options });
+        return { equipment: new Map([['loadout', id]]), drinks: [{ itemHrid: `/items/tea_${id}` }] };
     },
 }));
 
@@ -107,6 +115,7 @@ describe('the queue time tile', () => {
         game.elapsedSecondsInCurrentUnit = () => 0;
         game.unknownHrids = [];
         game.calls = [];
+        game.loadoutAsks = [];
     });
 
     test('registers, off by default', () => {
@@ -323,5 +332,20 @@ describe('the queue time tile', () => {
         queueTimeLeft();
 
         expect(game.calls.map((c) => c.options.levelRequirementOverride)).toEqual([10, 100, undefined]);
+    });
+    test('a row is timed on the loadout it was queued under, as the action bar times it', () => {
+        game.actions = [
+            { ...counted(10, 0, 0), characterLoadoutID: 7 },
+            { ...counted(10, 0, 1), characterLoadoutID: 0 },
+            counted(10, 0, 2),
+        ];
+
+        queueTimeLeft();
+
+        expect(game.loadoutAsks.map((a) => a.id)).toEqual([7, 0]);
+        expect(game.calls[0].options.equipment.get('loadout')).toBe(7);
+        expect(game.calls[0].options.actionContext.drinks).toEqual([{ itemHrid: '/items/tea_7' }]);
+        // A row with no loadout id keeps worn gear and the per-skill drinks
+        expect(game.calls[2].options.actionContext).toBeNull();
     });
 });

@@ -19,6 +19,8 @@ import { resolveActionContext } from './action-context.js';
 /**
  * Calculate experience per hour for an action
  * @param {string} actionHrid - The action HRID (e.g., "/actions/cheesesmithing/cheese")
+ * @param {{equipment?: Map, drinks?: Array}|null} [actionContext] - The gear and drinks to score (a queued row's
+ *   own loadout); the per-skill pick when omitted
  * @returns {Object|null} Experience data or null if not applicable
  *   {
  *     expPerHour: number,           // Total XP per hour (with all bonuses)
@@ -30,7 +32,7 @@ import { resolveActionContext } from './action-context.js';
  *     totalEfficiency: number       // Total efficiency percentage
  *   }
  */
-export function calculateExpPerHour(actionHrid) {
+export function calculateExpPerHour(actionHrid, actionContext = null) {
     const actionDetails = dataManager.getActionDetails(actionHrid);
 
     // Validate action has experience gain
@@ -40,7 +42,7 @@ export function calculateExpPerHour(actionHrid) {
 
     // Get character data
     const skills = dataManager.getSkills();
-    const { equipment } = resolveActionContext(actionDetails.type);
+    const equipment = actionContext?.equipment ?? resolveActionContext(actionDetails.type).equipment;
     const gameData = dataManager.getInitClientData();
 
     if (!gameData || !skills || !equipment) {
@@ -54,6 +56,7 @@ export function calculateExpPerHour(actionHrid) {
         itemDetailMap: gameData.itemDetailMap,
         includeCommunityBuff: true,
         includeBreakdown: false,
+        actionContext,
     });
 
     if (!stats) {
@@ -74,7 +77,7 @@ export function calculateExpPerHour(actionHrid) {
 
     // Calculate experience multiplier (Wisdom + Charm Experience)
     const skillHrid = actionDetails.experienceGain.skillHrid;
-    const xpData = calculateExperienceMultiplier(skillHrid, actionDetails.type);
+    const xpData = calculateExperienceMultiplier(skillHrid, actionDetails.type, actionContext);
 
     // Calculate exp per hour with all bonuses
     const baseExp = actionDetails.experienceGain.value;

@@ -195,15 +195,18 @@ esolveActionContext. A saved loadout with no equipment (or no drinks) inherits t
  *
  * @param {string} actionTypeHrid - e.g. "/action_types/cooking"
  * @param {number|null|undefined} characterLoadoutID - The queued action's loadout id
- * @param {{running?: boolean}} [options] - `running`: the action is the one running now, so an unknown saved id reads
- *   the worn gear, as {@link resolveRunningContext} does
+ * @param {{running?: boolean}} [options] - `running`: the action is the one running now, so it reads the gear and
+ *   drinks worn and slotted now whatever its id, as {@link resolveRunningContext} does
  * @returns {{equipment: Map, drinks: Array}}
  */
 export function resolveLoadoutContext(actionTypeHrid, characterLoadoutID, { running = false } = {}) {
     if (typeof characterLoadoutID !== 'number' || !Number.isFinite(characterLoadoutID)) {
         return skillDefaultContext(actionTypeHrid);
     }
-    if (characterLoadoutID <= 0) {
+    // The server runs the RUNNING action on the gear and drinks worn now, whatever loadout it was started
+    // under (measured live: it kept the saved loadout's id after the player changed gear mid-run, and its
+    // tick time, efficiency and XP matched the worn gear, not the loadout)
+    if (characterLoadoutID <= 0 || running) {
         return {
             equipment: dataManager.getEquipment(),
             drinks: activeDrinksOf(dataManager.getActionDrinkSlots(actionTypeHrid)),
@@ -211,9 +214,8 @@ export function resolveLoadoutContext(actionTypeHrid, characterLoadoutID, { runn
     }
     const store = loadouts();
     const snapshot = store.getSnapshotById?.(characterLoadoutID) ?? null;
-    // A RUNNING action's saved id with no loadout behind it (deleted since, loadouts off, not loaded) is gear the
-    // game already put on: what is worn. The per-skill pick would be a different loadout's gear
-    if (!snapshot) return running ? resolveLoadoutContext(actionTypeHrid, 0) : skillDefaultContext(actionTypeHrid);
+    // A saved id this build has no loadout for (deleted, loadouts off, not loaded) falls back to the per-skill pick
+    if (!snapshot) return skillDefaultContext(actionTypeHrid);
 
     const worn = snapshot.equipment?.length
         ? (store.equipmentMapOf?.(snapshot) ??

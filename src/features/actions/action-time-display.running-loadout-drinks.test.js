@@ -12,7 +12,15 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 const GATHERING_TEA = '/items/gathering_tea';
 const GOURMET_TEA = '/items/gourmet_tea';
 
-const game = vi.hoisted(() => ({ action: null, details: null, wornDrinks: [], loadoutDrinks: [], calls: [] }));
+const game = vi.hoisted(() => ({
+    action: null,
+    details: null,
+    wornDrinks: [],
+    loadoutDrinks: [],
+    calls: [],
+    loadoutAsks: [],
+    handlers: {},
+}));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -28,7 +36,12 @@ vi.mock('../../core/data-manager.js', () => ({
         getIsCharacterSwitching: () => false,
         getAchievementBuffFlatBoost: () => 0,
         getPersonalBuffFlatBoost: () => 0,
-        on: () => () => {},
+        on: (event, handler) => {
+            game.handlers[event] = handler;
+        },
+        off: (event, handler) => {
+            if (game.handlers[event] === handler) delete game.handlers[event];
+        },
     },
 }));
 
@@ -48,7 +61,10 @@ vi.mock('../../utils/action-calculator.js', () => ({
 }));
 vi.mock('../../utils/action-context.js', () => ({
     resolveActionContext: () => ({ equipment: new Map(), drinks: game.wornDrinks }),
-    resolveLoadoutContext: () => ({ equipment: new Map(), drinks: game.loadoutDrinks }),
+    resolveLoadoutContext: (type, id, options) => {
+        game.loadoutAsks.push({ id, running: Boolean(options?.running) });
+        return { equipment: new Map(), drinks: game.loadoutDrinks };
+    },
 }));
 vi.mock('../../utils/tea-parser.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -102,6 +118,8 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         actionTimeDisplay.updateActionBarProfit = () => {};
         actionTimeDisplay.updateRunSoFar = () => {};
         game.calls = [];
+        game.loadoutAsks = [];
+        game.handlers = {};
         game.action = {
             id: 7,
             actionHrid: FORAGE.hrid,
@@ -146,5 +164,43 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         game.loadoutDrinks = [{ itemHrid: GATHERING_TEA }];
         actionTimeDisplay.updateDisplay();
         expect(game.calls.at(-1)?.drinks).toEqual(game.loadoutDrinks);
+    });
+    test('the running action asks for the context as the running one: it runs on the gear worn now', () => {
+        game.details = FORAGE;
+        game.action.characterLoadoutID = 30284;
+        actionTimeDisplay.updateDisplay();
+        expect(game.loadoutAsks).toContainEqual({ id: 30284, running: true });
+    });
+
+    test('items/hr adds up every drop of a zone action, not just the first', () => {
+        // Farmland-like: four drops at 0.3, averages 3.5, 3.5, 7.5 and 2 -> 0.3 * 16.5 = 4.95 items per action
+        game.details = {
+            ...FORAGE,
+            dropTable: [
+                { itemHrid: '/items/a', dropRate: 0.3, minCount: 1, maxCount: 6 },
+                { itemHrid: '/items/b', dropRate: 0.3, minCount: 1, maxCount: 6 },
+                { itemHrid: '/items/c', dropRate: 0.3, minCount: 5, maxCount: 10 },
+                { itemHrid: '/items/d', dropRate: 0.3, minCount: 1, maxCount: 3 },
+            ],
+        };
+        game.wornDrinks = [];
+        game.loadoutDrinks = [];
+        actionTimeDisplay.updateDisplay();
+        // 3.6s -> 1000 actions/hr
+        expect(stats()).toContain('1000 actions/hr (4950 items/hr)');
+    });
+
+    test('a buff change mid-run repaints the bar (an endless action never changes its header text)', () => {
+        game.details = FORAGE;
+        game.loadoutDrinks = [];
+        actionTimeDisplay.enableBar();
+        expect(typeof game.handlers.buffs_updated).toBe('function');
+        actionTimeDisplay.updateDisplay();
+        expect(stats()).toContain('(1000 items/hr)');
+
+        game.loadoutDrinks = [{ itemHrid: GATHERING_TEA }];
+        game.handlers.buffs_updated();
+        expect(stats()).toContain('(2000 items/hr)');
+        actionTimeDisplay.disableBar();
     });
 });

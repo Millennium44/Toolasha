@@ -786,6 +786,7 @@ class ActionTimeDisplay {
         this.queueMenuObserver = null; // Observer for queue menu mutations
         this.unregisterActionNameObserver = null;
         this.characterInitHandler = null; // Handler for character switch
+        this.buffsUpdatedHandler = null; // Repaints the bar when worn gear or drinks change mid-run
         this.activeProfitCalculationId = null; // Track active profit calculation to prevent race conditions
         this.activeBarProfitId = null;
         this.waitForPanelTimeout = null;
@@ -1552,7 +1553,9 @@ class ActionTimeDisplay {
             if (dataManager.getActionDetails(actionHrid)?.type === '/action_types/alchemy') {
                 return this.alchemyRowXp(actionObj, count);
             }
-            const expData = calculateExpPerHour(actionHrid);
+            // The row's own gear, charm and teas, as its time is worked out with (none for a row with no loadout id)
+            const details = dataManager.getActionDetails(actionHrid);
+            const expData = calculateExpPerHour(actionHrid, this.queuedActionContext(details, actionObj));
             if (!expData || !Number.isFinite(expData.modifiedXP)) return { perHour: null, total: null };
             const perHour = Number.isFinite(expData.expPerHour) ? expData.expPerHour : null;
             const actionsCount = Number.isFinite(count) ? count : 0;
@@ -2059,6 +2062,22 @@ class ActionTimeDisplay {
                 if (this.actionsUpdatedHandler) {
                     dataManager.off('actions_updated', this.actionsUpdatedHandler);
                     this.actionsUpdatedHandler = null;
+                }
+            });
+        }
+
+        // The running action runs on the gear and drinks worn now, so a re-equip, loadout swap or tea change
+        // mid-run moves the bar's time, efficiency and XP; an endless action's header text never changes to
+        // prompt a repaint, so the buff messages do
+        if (!this.buffsUpdatedHandler) {
+            this.buffsUpdatedHandler = () => {
+                this.updateDisplay();
+            };
+            dataManager.on('buffs_updated', this.buffsUpdatedHandler);
+            registry.registerCleanup(() => {
+                if (this.buffsUpdatedHandler) {
+                    dataManager.off('buffs_updated', this.buffsUpdatedHandler);
+                    this.buffsUpdatedHandler = null;
                 }
             });
         }
@@ -3041,9 +3060,9 @@ class ActionTimeDisplay {
 
         this.applyActionBarWidth(actionNameElement, false);
 
-        // Get character data. The running action's gear and drinks come from the loadout it was
-        // queued under, as every queue row's do; an action with no loadout id keeps worn gear and
-        // the per-skill drinks. One context feeds speed, efficiency, the tea and Gourmet bonuses.
+        // Get character data. The running action runs on the gear and drinks worn now (whatever loadout
+        // it started under), unlike a queued row, which gets its own loadout's; an action with no loadout
+        // id keeps worn gear and the per-skill drinks. One context feeds speed, efficiency, the tea and Gourmet bonuses.
         const runningContext = this.queuedActionContext(actionDetails, action);
         const equipment = runningContext?.equipment ?? dataManager.getEquipment();
         const runningDrinks = runningContext?.drinks ?? resolveActionContext(actionDetails.type).drinks;
@@ -3112,8 +3131,12 @@ class ActionTimeDisplay {
             GATHERING_TYPES.includes(actionDetails.type)
         ) {
             // Gathering action - use dropTable with gathering quantity bonus
-            const mainDrop = actionDetails.dropTable[0];
-            const baseAvgAmount = (mainDrop.minCount + mainDrop.maxCount) / 2;
+            // Every entry of the table: a zone action drops several items at partial rates, and the
+            // gathering profit calculator counts all of them (items per base action before bonuses)
+            const baseItemsPerAction = actionDetails.dropTable.reduce(
+                (sum, drop) => sum + (drop.dropRate ?? 1) * ((drop.minCount + drop.maxCount) / 2),
+                0
+            );
 
             // Calculate gathering quantity bonus (same as gathering-profit.js)
             const drinkConcentration = getDrinkConcentration(equipment, itemDetailMap);
@@ -3142,10 +3165,10 @@ class ActionTimeDisplay {
             // Apply gathering bonus to average amount
             // Talisman Abundance triples the gathered amount with its chance: (1 + 2 x chance) in expectation
             const abundance = talismanStat(equipment, SKILLING_SPECIAL_STATS.abundance);
-            const avgAmountPerAction = baseAvgAmount * (1 + totalGathering) * (1 + 2 * abundance);
+            const itemsPerAction = baseItemsPerAction * (1 + totalGathering) * (1 + 2 * abundance);
 
-            // Items per hour = actions × drop rate × avg amount × efficiency
-            itemsPerHour = baseActionsPerHour * mainDrop.dropRate * avgAmountPerAction * avgActionsPerBaseAction;
+            // Items per hour = actions × (Σ drop rate × avg amount) × efficiency
+            itemsPerHour = baseActionsPerHour * itemsPerAction * avgActionsPerBaseAction;
         } else if (actionDetails.outputItems && actionDetails.outputItems.length > 0) {
             // Production action - use outputItems
             const outputAmount = actionDetails.outputItems[0].count || 1;
@@ -4016,10 +4039,11 @@ class ActionTimeDisplay {
     }
 
     /**
-     * The gear a queued enhancing row is predicted with. A row queued under a saved loadout is
-     * timed and rolled on that loadout's detected stats; a row queued on "No Loadout" (id 0) is
-     * the gear worn now, so the live buff maps stay its time base. A row with no loadout id
-     * keeps the per-skill default it always had.
+     * The gear a queued enhancing row is predicted with. A queued row under a saved loadout is
+     * timed and rolled on that loadout's detected stats; a row queued on "No Loadout" (id 0), and
+     * the row running now (the server runs it on the gear worn now, whatever loadout it started
+     * under), keep the live buff maps as their time base. A row with no loadout id keeps the
+     * per-skill default it always had.
      * @param {Object|null} actionObj - The queued action
      * @returns {{actionContext?: Object, timeFromContext?: boolean}} Options for
      *   `calculateEnhancementPredictions`
@@ -4028,11 +4052,9 @@ class ActionTimeDisplay {
         const id = actionObj?.characterLoadoutID;
         if (typeof id !== 'number' || !Number.isFinite(id)) return {};
         const running = this.isRunningAction(actionObj);
-        // A running run whose saved loadout is gone is on the worn gear, so the live buff maps time it
-        const gone = running && id > 0 && !(loadoutSnapshot() || bundledLoadoutSnapshot).getSnapshotById?.(id);
         return {
             actionContext: resolveLoadoutContext('/action_types/enhancing', id, { running }),
-            timeFromContext: id > 0 && !gone,
+            timeFromContext: id > 0 && !running,
         };
     }
 

@@ -34,6 +34,7 @@ import { calculateActionStats } from '../../utils/action-calculator.js';
 import { alchemyLevelRequirement } from '../../utils/alchemy-level.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 import { compareActionQueueOrder, runningAction } from '../../utils/combat-actions.js';
+import { resolveLoadoutContext } from '../../utils/action-context.js';
 
 /**
  * Whether a queued action is a fight, whose count is battles rather than timed actions.
@@ -101,12 +102,19 @@ export function queueTimeLeft() {
             continue;
         }
 
+        // The row runs on the gear and drinks of the loadout it was queued under, as the action bar's
+        // own queue total times it; a row with no loadout id keeps worn gear and the per-skill drinks
+        const rowContext =
+            typeof action.characterLoadoutID === 'number'
+                ? resolveLoadoutContext(details.type, action.characterLoadoutID, { running: action === current })
+                : null;
         const stats = calculateActionStats(details, {
             skills,
-            equipment,
+            equipment: rowContext?.equipment ?? equipment,
             itemDetailMap,
             actionHrid: action.actionHrid,
             includeCommunityBuff: true,
+            actionContext: rowContext,
             levelRequirementOverride: alchemyLevelRequirement(details, action, itemDetailMap),
         });
         if (!stats) {

@@ -26,6 +26,7 @@ const game = vi.hoisted(() => ({
     characterId: 'char1',
     /** What `calculateExpPerHour` answers for a skilling action, or null for one it cannot */
     expData: { expPerHour: 36_000, modifiedXP: 100 },
+    expContexts: [],
     inventory: [],
     itemDetailMap: {},
     /** What the alchemy calculator answers for a queued alchemy row, or null for none */
@@ -62,7 +63,10 @@ vi.mock('../../utils/action-calculator.js', () => ({
 // The repo's one answer to "what does this action teach" — mocked so the test is about the panel,
 // not about wisdom parsing, which experience-calculator's own tests cover
 vi.mock('../../utils/experience-calculator.js', () => ({
-    calculateExpPerHour: (hrid) => (hrid === '/actions/milking/cow' ? game.expData : null),
+    calculateExpPerHour: (hrid, context) => {
+        game.expContexts.push(context);
+        return hrid === '/actions/milking/cow' ? game.expData : null;
+    },
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -279,6 +283,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         game.transmuteMetrics = null;
         game.transmuteMetricCalls = [];
         game.xpMultiplier = 1;
+        game.expContexts = [];
         await actionTimeDisplay.refreshCombatSnapshot();
     });
 
@@ -327,6 +332,18 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         // 250 completions at 100 XP each, at 36,000 XP an hour
         expect(xpLines(menu)).toEqual(['XP: 25.00K (36.00K/hr)']);
         expect(totalText()).toContain('Total XP: 25.00K');
+    });
+
+    test('a skilling row is scored with the gear and teas of the loadout it was queued under', async () => {
+        // Its time is worked out on that context; its XP (wisdom, charm, efficiency) must be too
+        game.currentActions = [{ ...countedAction(1, MILK, 250), characterLoadoutID: 0 }, countedAction(2, MILK, 10)];
+        const menu = queueMenu(['Milk Cow', 'Milk Cow']);
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        // The first row carries a loadout id, so it asks with its own context; the second has none
+        expect(game.expContexts.some((context) => context?.equipment !== undefined)).toBe(true);
+        expect(game.expContexts.some((context) => context === null || context === undefined)).toBe(true);
     });
 
     test('a mixed queue totals both kinds of row together', async () => {
