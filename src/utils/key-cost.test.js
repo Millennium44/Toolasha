@@ -39,6 +39,8 @@ const customPrices = vi.hoisted(() => ({ buy: {} }));
 const market = vi.hoisted(() => ({
     /** itemHrid → {ask, bid}, or absent for "nobody is selling" */
     book: {},
+    /** Materials whose price is only a value-map estimate (the real resolver's `source: 'value'`) */
+    estimated: new Set(),
 }));
 
 const buffs = vi.hoisted(() => ({ actionStats: { actionTime: 60, totalEfficiency: 0 } }));
@@ -72,35 +74,46 @@ vi.mock('../api/marketplace.js', () => ({
     default: { getPrice: (hrid) => market.book[hrid] ?? null },
 }));
 
-vi.mock('./market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    // The real rule, kept to the two modes these tests use: hybrid buys at the
-    // ask, patientBuy at the bid.
-    getPricingMode: (context, side) =>
-        context === 'profit' && side === 'buy' && settings.pricingMode === 'patientBuy' ? 'bid' : 'ask',
-    // Prices a key's recipe materials (a key's own market price goes through
-    // `marketAPI.getPrice` directly — see `buyPriceFor`)
-    getItemPrice: (hrid, options = {}) => {
-        // The real resolver's first step: a player's custom price for this side
-        const custom = options.side === 'buy' ? customPrices.buy[hrid] : undefined;
-        if (custom != null) return custom;
-        const entry = market.book[hrid];
-        if (!entry) return null;
+vi.mock('./market-data.js', () => {
+    const api = {
+        onProfitPriceInputsChange: () => {},
+        // The real rule, kept to the two modes these tests use: hybrid buys at the
+        // ask, patientBuy at the bid.
+        getPricingMode: (context, side) =>
+            context === 'profit' && side === 'buy' && settings.pricingMode === 'patientBuy' ? 'bid' : 'ask',
+        // Prices a key's recipe materials (a key's own market price goes through
+        // `marketAPI.getPrice` directly — see `buyPriceFor`)
+        getItemPrice: (hrid, options = {}) => {
+            // The real resolver's first step: a player's custom price for this side
+            const custom = options.side === 'buy' ? customPrices.buy[hrid] : undefined;
+            if (custom != null) return custom;
+            const entry = market.book[hrid];
+            if (!entry) return null;
 
-        const resolvedMode =
-            options.mode || (settings.pricingMode === 'patientBuy' && options.side === 'buy' ? 'bid' : 'ask');
-        const basis = entry[resolvedMode] != null ? resolvedMode : 'ask';
-        const price = entry[basis];
-        if (price == null) return null;
-        if (options.mode || options.context !== 'profit') return price;
+            const resolvedMode =
+                options.mode || (settings.pricingMode === 'patientBuy' && options.side === 'buy' ? 'bid' : 'ask');
+            const basis = entry[resolvedMode] != null ? resolvedMode : 'ask';
+            const price = entry[basis];
+            if (price == null) return null;
+            if (options.mode || options.context !== 'profit') return price;
 
-        return patientTickPrice(price, options.side || 'sell', basis, {
-            ask: entry.ask,
-            bid: entry.bid,
-            itemHrid: hrid,
-        });
-    },
-}));
+            return patientTickPrice(price, options.side || 'sell', basis, {
+                ask: entry.ask,
+                bid: entry.bid,
+                itemHrid: hrid,
+            });
+        },
+    };
+    api.getItemPriceInfo = (hrid, options = {}) => {
+        const price = api.getItemPrice(hrid, options);
+        return {
+            price,
+            source: price === null ? null : 'book',
+            estimated: price !== null && market.estimated.has(hrid),
+        };
+    };
+    return api;
+});
 
 vi.mock('./game-lookups.js', () => ({ getShopCoinOnlyCost: () => 0, getShopCoinCost: () => 0 }));
 
@@ -125,6 +138,7 @@ const {
     formatKeyCostNote,
     getKeyPricingMode,
     getKeyUnitCost,
+    getKeyUnitCostInfo,
     invalidateKeyCostCache,
     resolveKeyPricing,
 } = await import('./key-cost.js');
@@ -155,6 +169,7 @@ beforeEach(() => {
     player.id = 'char-1';
     player.artisan = 0;
     invalidateKeyCostCache();
+    market.estimated = new Set();
     buffs.actionStats = { actionTime: 60, totalEfficiency: 0 };
 
     game.itemDetails = {
@@ -720,5 +735,55 @@ describe('getKeyUnitCost', () => {
 
         market.book[SINISTER_KEY] = { ask: 700, bid: 500 };
         expect(getKeyUnitCost(SINISTER_KEY)).toBe(700);
+    });
+});
+
+describe('getKeyUnitCostInfo', () => {
+    test('a market key is reported as market, never estimated, with the same number as getKeyUnitCost', () => {
+        market.estimated.add(ESSENCE);
+        expect(getKeyUnitCostInfo(CHEST_KEY)).toEqual({ unitCost: 8000, basis: 'market', estimated: false });
+        expect(getKeyUnitCost(CHEST_KEY)).toBe(8000);
+    });
+
+    test('a key nobody sells is priced at craft cost, and says so', () => {
+        delete market.book[CHEST_KEY];
+        expect(getKeyUnitCostInfo(CHEST_KEY)).toEqual({ unitCost: 5000, basis: 'craft', estimated: false });
+        expect(getKeyUnitCost(CHEST_KEY)).toBe(5000);
+    });
+
+    test('a craft cost resting on a value-map material price is estimated, on either path to it', () => {
+        market.estimated.add(ESSENCE);
+        settings.keyPricingMode = 'craft';
+        expect(getKeyUnitCostInfo(CHEST_KEY)).toEqual({ unitCost: 5000, basis: 'craft', estimated: true });
+        // The cache hands the flag back with the figure
+        expect(getKeyUnitCostInfo(CHEST_KEY)).toEqual({ unitCost: 5000, basis: 'craft', estimated: true });
+        expect(getKeyUnitCost(CHEST_KEY)).toBe(5000);
+
+        settings.keyPricingMode = 'ask';
+        invalidateKeyCostCache();
+        delete market.book[CHEST_KEY];
+        expect(getKeyUnitCostInfo(CHEST_KEY)).toEqual({ unitCost: 5000, basis: 'craft', estimated: true });
+    });
+
+    test('the craft basis falling back to the market reports market, not craft', () => {
+        settings.keyPricingMode = 'craft';
+        // ENTRY_KEY has no recipe: the craft setting can only buy it
+        expect(getKeyUnitCostInfo(ENTRY_KEY)).toEqual({ unitCost: 20000, basis: 'market', estimated: false });
+    });
+
+    test('is null for a key nothing can price, an empty hrid, and is not cached while null', () => {
+        expect(getKeyUnitCostInfo(SINISTER_KEY)).toBeNull();
+        expect(getKeyUnitCostInfo(null)).toBeNull();
+        settings.keyPricingMode = 'craft';
+        expect(getKeyUnitCostInfo(SINISTER_KEY)).toBeNull();
+        market.book[SINISTER_KEY] = { ask: 700, bid: 500 };
+        expect(getKeyUnitCostInfo(SINISTER_KEY)).toEqual({ unitCost: 700, basis: 'market', estimated: false });
+    });
+
+    test('describeKeyCost carries craftEstimated: false with no craft cost, true on an estimated one', () => {
+        expect(describeKeyCost(ENTRY_KEY).craftEstimated).toBe(false);
+        expect(describeKeyCost(CHEST_KEY).craftEstimated).toBe(false);
+        market.estimated.add(ESSENCE);
+        expect(describeKeyCost(CHEST_KEY).craftEstimated).toBe(true);
     });
 });

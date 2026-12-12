@@ -529,6 +529,13 @@ class ItemFinder {
             detail.push(`spend ${formatKMB(row.perItem.gross)}, credit ${formatKMB(row.perItem.credit)}/ea`);
         }
         if (row.partialCredit) detail.push('some outputs unpriced: credit partial');
+        if (row.keyAtCraftCost && row.perItem && !row.incomplete) {
+            detail.push(
+                row.keyEstimated
+                    ? 'key priced at craft cost, estimated: a material has no live order'
+                    : 'key priced at craft cost'
+            );
+        }
         if (row.unquotedCredit && row.perItem && !row.incomplete) {
             detail.push('credit leaves out an unquoted item: net is an upper bound');
         }
