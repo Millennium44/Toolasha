@@ -60,6 +60,7 @@ class AlchemyActionProtection {
         this._updatingGold = false;
         this._inventoryTotals = null; // Coin balance and per-item counts, rebuilt on items_updated
         this._listUnreadable = false; // The stored list could not be read, so nothing may be written over it
+        this._unsavedChanges = new Map(); // `type|category` -> checked, for ticks whose save has not landed yet
     }
 
     async initialize() {
@@ -727,7 +728,7 @@ class AlchemyActionProtection {
                         current.delete(cat.hrid);
                     }
                     this.protectedMap.set(type, current);
-                    await this._saveProtection();
+                    await this._saveProtection(undefined, { type, hrid: cat.hrid, checked: checkbox.checked });
                 });
 
                 const label = document.createElement('span');
@@ -803,8 +804,10 @@ class AlchemyActionProtection {
      *   whoever is logged in, which is right for every call made from a click
      * @returns {Promise<void>}
      */
-    async _saveProtection(owner) {
+    async _saveProtection(owner, change = null) {
         const key = getStorageKey(owner);
+        if (change) this._unsavedChanges.set(`${change.type}|${change.hrid}`, change.checked);
+        const landing = new Map(this._unsavedChanges);
         if (this._listUnreadable) {
             // The list never loaded: read it again and join it, or write nothing while it still cannot be read
             const who = currentOwner();
@@ -831,7 +834,35 @@ class AlchemyActionProtection {
         for (const [type, set] of this.protectedMap) {
             obj[type] = [...set];
         }
-        await storage.setJSON(key, obj, 'settings');
+        // A tick is folded into whatever the list holds by the time the write lands, inside the write's own
+        // transaction: this tab's copy was read at start, and another tab (or a sync pull) may have ticked a
+        // category since. Writing the whole copy would untick it, and the double-confirm would stop firing for it.
+        const fold = (stored) => {
+            let held = stored;
+            if (typeof held === 'string') {
+                try {
+                    held = JSON.parse(held);
+                } catch {
+                    held = null;
+                }
+            }
+            // Nothing readable to fold into: this tab's whole list goes out, never its last tick alone
+            if (!held || typeof held !== 'object' || Array.isArray(held)) return obj;
+            const next = { ...held };
+            for (const [tick, checked] of landing) {
+                const [type, hrid] = tick.split('|');
+                const set = new Set(Array.isArray(next[type]) ? next[type] : []);
+                if (checked) set.add(hrid);
+                else set.delete(hrid);
+                next[type] = [...set];
+            }
+            return next;
+        };
+        const landed = await storage.setJSON(key, obj, 'settings', false, { fold });
+        if (landed === false) return;
+        for (const [tick, checked] of landing) {
+            if (this._unsavedChanges.get(tick) === checked) this._unsavedChanges.delete(tick);
+        }
     }
 
     disable() {
@@ -843,6 +874,7 @@ class AlchemyActionProtection {
 
         this.isInitialized = false;
         this._listUnreadable = false;
+        this._unsavedChanges.clear();
         this.protectedMap.clear();
 
         const warning = document.querySelector('.mwi-alchemy-protection-warning');

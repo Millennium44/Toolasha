@@ -1,0 +1,150 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * The protected categories are read once and ticked later. A category another tab (or a sync pull) ticked in
+ * between must still be protected after this tab's tick: it is what stands between a click and a decomposed item.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const world = vi.hoisted(() => ({ disk: new Map(), refuse: false }));
+
+vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: () => 0 } }));
+// A store that runs a write's fold against the disk in the write's own step, as IndexedDB does
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        tryGet: async (key) =>
+            world.disk.has(key)
+                ? { found: true, value: structuredClone(world.disk.get(key)) }
+                : { found: false, value: null },
+        parseJSON: (raw) => raw,
+        setJSON: async (key, value, _store, _immediate, options = {}) => {
+            if (world.refuse) return false;
+            const next = options.fold ? options.fold(structuredClone(world.disk.get(key)), value) : value;
+            world.disk.set(key, structuredClone(next ?? value));
+            return true;
+        },
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: () => () => {},
+        onReady: (_name, callback) => {
+            callback();
+            return () => {};
+        },
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => 'character',
+        getItemDetails: () => null,
+        getInventory: () => [],
+        getCurrentActions: () => [],
+        getInitClientData: () => ({
+            itemDetailMap: {
+                '/items/cheese_sword': {
+                    categoryHrid: '/item_categories/equipment',
+                    alchemyDetail: { decomposeItems: [{}] },
+                },
+                '/items/milk': { categoryHrid: '/item_categories/resource', alchemyDetail: { decomposeItems: [{}] } },
+                '/items/donut': { categoryHrid: '/item_categories/food', alchemyDetail: { decomposeItems: [{}] } },
+            },
+            itemCategoryDetailMap: {},
+        }),
+        on: () => {},
+        off: () => {},
+    },
+}));
+vi.mock('../actions/action-panel-sort.js', () => ({
+    default: { isPinned: () => false, togglePin: async () => {} },
+}));
+vi.mock('../../utils/character-key.js', () => ({
+    characterKey: (base) => `${base}_char1`,
+    readScoped: async () => ({}),
+    writeScoped: async () => {},
+}));
+
+const { alchemyActionProtection: protection } = await import('./alchemy-action-protection.js');
+
+const KEY_PREFIX = 'alchemyProtectedCategories_';
+const EQUIPMENT = '/item_categories/equipment';
+const RESOURCE = '/item_categories/resource';
+const FOOD = '/item_categories/food';
+const diskList = () => {
+    const key = [...world.disk.keys()].find((k) => k.startsWith(KEY_PREFIX));
+    return world.disk.get(key);
+};
+const box = (category) =>
+    document.querySelector(
+        `#mwi-alchemy-protection-popup input[data-alchemy-type="decompose"][data-category-hrid="${category}"]`
+    );
+const press = async (category, checked) => {
+    box(category).checked = checked;
+    box(category).dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+beforeEach(() => {
+    protection.disable();
+    world.refuse = false;
+    world.disk = new Map();
+});
+afterEach(() => {
+    protection.disable();
+    document.body.innerHTML = '';
+});
+
+async function openWith(stored) {
+    // The key is `<prefix>_<owner>`; the owner is whatever `currentOwner()` answers, so seed after one read
+    await protection.initialize();
+    const key = [...world.disk.keys()].find((k) => k.startsWith(KEY_PREFIX));
+    world.disk.set(key, stored);
+    protection.disable();
+    await protection.initialize();
+    await protection.openConfigPopup();
+}
+
+describe('a protected category ticked while another tab ticks too', () => {
+    test("a category the other tab ticked after this tab read the list stays ticked after this tab's tick", async () => {
+        await openWith({ coinify: [], decompose: [EQUIPMENT], transmute: [], unrefine: [] });
+        // The other tab ticks Food for Transmute between this tab's read and this tab's tick
+        world.disk.set([...world.disk.keys()][0], {
+            coinify: [],
+            decompose: [EQUIPMENT],
+            transmute: ['/item_categories/drink'],
+            unrefine: [],
+        });
+
+        await press(RESOURCE, true);
+
+        expect(diskList().transmute).toEqual(['/item_categories/drink']);
+        expect([...diskList().decompose].sort()).toEqual([EQUIPMENT, RESOURCE]);
+    });
+
+    test("this tab's untick removes only its own category from the stored list", async () => {
+        await openWith({ coinify: [], decompose: [EQUIPMENT], transmute: [], unrefine: [] });
+        world.disk.set([...world.disk.keys()][0], {
+            coinify: [],
+            decompose: [EQUIPMENT, FOOD],
+            transmute: [],
+            unrefine: [],
+        });
+
+        await press(EQUIPMENT, false);
+
+        expect(diskList().decompose).toEqual([FOOD]);
+    });
+
+    test('a tick whose write is refused goes out with the next one, and shrinks nothing', async () => {
+        await openWith({ coinify: [], decompose: [EQUIPMENT], transmute: [], unrefine: [] });
+
+        world.refuse = true;
+        await press(RESOURCE, true);
+        expect(diskList().decompose).toEqual([EQUIPMENT]);
+
+        world.refuse = false;
+        await press(FOOD, true);
+        expect([...diskList().decompose].sort()).toEqual([EQUIPMENT, FOOD, RESOURCE]);
+    });
+});
