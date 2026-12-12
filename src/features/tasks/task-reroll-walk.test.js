@@ -579,6 +579,57 @@ describe('planning a walk down the board', () => {
         expect(clicks).toEqual([]);
     });
 
+    test('a task protected since the page loaded is left alone when the shield is not up', async () => {
+        // The walk's copy was read at load (empty); the player protected Brewing afterwards, then the shield
+        // was switched off. Only storage knows, and a start asks it.
+        stored.values.taskProtectedHrids_7 = [KEEPER];
+        board([{ name: 'Brewing - Coffee', buttons: AT_REST, quest: quest(KEEPER) }]);
+
+        await walk.start();
+
+        expect(chipText()).toBe('↻ Walk again');
+        expect(chipTitle()).toContain('1 kept, 0 rerolled, 0 trashed');
+        expect(clicks).toEqual([]);
+    });
+
+    test('a task protected while the shield was up stays protected after the shield goes down mid-walk', async () => {
+        const instance = taskRerollProtection.protection;
+        instance.isInitialized = true;
+        instance.protectedHrids = new Set([KEEPER]);
+        board([
+            { name: 'Brewing - Coffee', buttons: AT_REST, quest: quest(KEEPER) },
+            { name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) },
+        ]);
+
+        await walk.start();
+        expect(walk._liveProtectedHrids().has(KEEPER)).toBe(true);
+
+        // The shield is switched off; its set is gone with it, the walk's copy followed it
+        instance.isInitialized = false;
+        instance.protectedHrids = new Set();
+        expect(walk._liveProtectedHrids().has(KEEPER)).toBe(true);
+    });
+
+    test('a start with nothing stored keeps the protected copy it has', async () => {
+        walk.protectedHrids = new Set([KEEPER]);
+        board([{ name: 'Brewing - Coffee', buttons: AT_REST, quest: quest(KEEPER) }]);
+
+        await walk.start();
+
+        expect(walk.protectedHrids.has(KEEPER)).toBe(true);
+        expect(clicks).toEqual([]);
+    });
+
+    test('a task taken off the stored list is rerolled again', async () => {
+        walk.protectedHrids = new Set([KEEPER]);
+        stored.values.taskProtectedHrids_7 = [];
+        board([{ name: 'Brewing - Coffee', buttons: AT_REST, quest: quest(KEEPER) }]);
+
+        await walk.start();
+
+        expect(chipText()).toContain('Reroll #1');
+    });
+
     test('a threshold edited in the shield popup is in force for the very first plan', async () => {
         // The walk reads the thresholds at start-up and again when a walk
         // starts, to catch an edit made in the shield popup since. Planning
