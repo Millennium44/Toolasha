@@ -17,6 +17,7 @@ import {
 } from '../../utils/profit-helpers.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { findBestTaskShopValue } from '../../utils/task-shop-value.js';
+import { canStartAction } from '../../utils/efficiency.js';
 import { COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 
 export { findBestTaskShopValue };
@@ -221,11 +222,26 @@ export function getCowbellValue() {
 }
 
 /**
+ * Whether the character's own level lets them start an action. An action whose requirement is unknown
+ * (no details, no skills yet) counts as startable: the check only removes what is provably out of reach.
+ * @param {string} actionHrid - Action HRID
+ * @returns {boolean}
+ */
+function isActionStartable(actionHrid) {
+    const requirement = dataManager.getActionDetails?.(actionHrid)?.levelRequirement;
+    if (!requirement?.skillHrid || !requirement.level) return true;
+    const skill = (dataManager.getSkills?.() || []).find((entry) => entry.skillHrid === requirement.skillHrid);
+    if (!skill) return true;
+    return canStartAction({ requiredLevel: requirement.level, skillLevel: skill.level });
+}
+
+/**
  * Best profit/hr the player could be earning instead of running this task.
  *
  * Reads the profit/hr the action panels have already computed and cached, so
  * this costs nothing extra and only reports a figure once the player has
- * actually seen alternatives. Returns null when there is nothing to compare to.
+ * actually seen alternatives. Returns null when there is nothing to compare to. An action the
+ * character's level cannot start is not an alternative, though its tile still carries a figure.
  *
  * @param {string} [excludeActionHrid] - The task's own action, excluded
  * @returns {number|null} Best alternative profit per hour, or null
@@ -241,6 +257,7 @@ export function getBestAlternativeProfitPerHour(excludeActionHrid) {
         if (actionHrid === excludeActionHrid) continue;
         const perHour = stats?.profitPerHour;
         if (!Number.isFinite(perHour)) continue;
+        if (!isActionStartable(actionHrid)) continue;
         if (best === null || perHour > best) {
             best = perHour;
         }
