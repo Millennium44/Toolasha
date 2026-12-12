@@ -690,10 +690,14 @@ class LabyrinthRoomLogs {
 
     onLabyrinthUpdated(data) {
         const labyrinth = data?.labyrinth;
-        if (!labyrinth) {
+        // A run that ended says so with isActive false but keeps its floor, its startedAt and its path, so the
+        // run/room comparison below sees no change and the room would stay open, crediting every skill's
+        // experience from then on to a room nobody is in. It ends like a missing labyrinth does.
+        if (!labyrinth || labyrinth.isActive === false) {
             this.resolveFight('left_labyrinth');
             this.finalizeActiveSession('left_labyrinth');
             this.labContext = null;
+            if (labyrinth) this.roomData = null;
             return;
         }
 
