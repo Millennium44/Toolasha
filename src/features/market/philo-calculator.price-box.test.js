@@ -1,0 +1,85 @@
+/** @vitest-environment happy-dom
+ *
+ * The Philo price box and the catalyst price boxes read what a player types the way every other amount box does:
+ * "1.5m" is 1,500,000 and "10k" is 10,000, not 15 and 10.
+ */
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../api/marketplace.js', () => ({
+    default: { getPrice: () => null, fetch: vi.fn(), on: () => () => {}, off: () => {}, getDataAge: () => 0 },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => 'char1',
+        getCurrentCharacterGameMode: () => 'standard',
+        getInitClientData: () => ({ itemDetailMap: {}, actionDetailMap: {} }),
+        getItemDetails: () => null,
+        getSkills: () => [],
+        getEquipment: () => new Map(),
+        getActionDrinkSlots: () => [],
+        getInventory: () => [],
+    },
+}));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => true,
+        isFeatureEnabled: () => false,
+        getSettingValue: (key, fallback) => fallback,
+        COLOR_PROFIT: '#0f0',
+        COLOR_LOSS: '#f00',
+        COLOR_WARNING: '#fa0',
+    },
+}));
+vi.mock('../../core/storage.js', () => ({
+    default: { get: vi.fn(async (key, store, fallback) => fallback), set: vi.fn(async () => {}) },
+}));
+vi.mock('../../utils/adoption-consent.js', () => ({
+    getAdoptionTargetId: async () => 'char1',
+    requestAdoptionConsent: () => Promise.resolve(null),
+}));
+vi.mock('../../utils/bundle-bridge.js', () => ({
+    settingsUI: () => ({ onSettingsPanelAppear: () => {} }),
+    guildMemberSkills: () => null,
+    marketUndercutAlerts: () => null,
+}));
+
+const { default: philoCalculator } = await import('./philo-calculator.js');
+
+/** Type into the first price box of the controls bar and fire its change event. */
+function typePhiloPrice(text) {
+    const controls = philoCalculator.createControls();
+    document.body.appendChild(controls);
+    const input = controls.querySelector('.philo-calc-price-input');
+    input.value = text;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return input;
+}
+
+describe('Philo price box', () => {
+    beforeEach(() => {
+        philoCalculator.recalculate = vi.fn();
+        philoCalculator.philoPrice = 0;
+    });
+
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test.each([
+        ['1.5m', 1500000],
+        ['10k', 10000],
+        ['1,234,567', 1234567],
+        ['2.5b', 2500000000],
+    ])('typing %j sets the price to %i', (typed, price) => {
+        typePhiloPrice(typed);
+        expect(philoCalculator.philoPrice).toBe(price);
+        expect(philoCalculator.recalculate).toHaveBeenCalled();
+    });
+
+    test('an empty or unreadable box keeps the price in use', () => {
+        philoCalculator.philoPrice = 777;
+        typePhiloPrice('');
+        typePhiloPrice('abc');
+        expect(philoCalculator.philoPrice).toBe(777);
+    });
+});
