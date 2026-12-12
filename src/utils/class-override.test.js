@@ -13,6 +13,13 @@ vi.mock('../core/storage.js', () => ({
             store.sets.push({ key, storeName });
             store.data[key] = value;
         },
+        update: async (key, mutate, storeName) => {
+            const next = mutate(store.data[key], key in store.data);
+            if (next === undefined) return { written: false, value: store.data[key] };
+            store.sets.push({ key, storeName });
+            store.data[key] = next;
+            return { written: true, value: next };
+        },
     },
 }));
 
