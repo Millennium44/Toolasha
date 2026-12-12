@@ -808,3 +808,67 @@ describe('formatAttributionAsText', () => {
         expect(formatAttributionAsText(null)).toContain('Where the gold came from');
     });
 });
+
+describe('rows short of an unpriced item', () => {
+    const short = {
+        unpricedSourceItems: {
+            combat: ['/items/ghost_relic', '/items/sword+7'],
+            dungeonKeys: ['/items/pirate_entry_key'],
+        },
+    };
+    const rowAmount = (table, key) => table.querySelector(`.mwi-gold-sources-row-${key} td:nth-child(2)`).textContent;
+
+    test('an income row reads at least, a cost row reads an estimate, and a whole row is plain', () => {
+        const table = buildTotalsTable(attribution(short));
+        expect(rowAmount(table, 'combat')).toBe('≥ +5.00M');
+        expect(rowAmount(table, 'dungeonKeys')).toMatch(/^~ /);
+        expect(rowAmount(table, 'gathering')).toBe('+1.00M');
+        expect(rowAmount(table, 'consumables')).toBe('-300.00K');
+        // A figure built from the rows is no bound either way, so the residual reads as an estimate
+        expect(rowAmount(table, 'residual')).toMatch(/^~ /);
+    });
+
+    test('names the items in the row tooltip, with a plain name and the enhancement level', () => {
+        const table = buildTotalsTable(attribution(short));
+        const title = table.querySelector('.mwi-gold-sources-row-combat').title;
+        expect(title).toContain('Ghost Relic, Sword +7');
+        expect(title).toContain('at least');
+    });
+
+    test('a window with nothing unpriced carries no mark anywhere', () => {
+        const table = buildTotalsTable(attribution());
+        expect(table.textContent).not.toMatch(/[≥~]/);
+        const body = buildPanelBody(attribution({ unpricedSourceItems: { combat: [], dungeonKeys: [] } }));
+        expect(body.querySelector('.mwi-gold-sources-unpriced-sources')).toBeNull();
+        expect(body.textContent).not.toMatch(/[≥~]/);
+        // A record from before the field existed reads as none too
+        expect(buildTotalsTable(attribution({ unpricedSourceItems: undefined })).textContent).not.toMatch(/[≥~]/);
+    });
+
+    test('the summary line marks what the recordings account for, and a warning names each row', () => {
+        const body = buildPanelBody(attribution(short));
+        expect(body.querySelector('.mwi-gold-sources-summary').textContent).toContain('account for ~ ');
+        const warning = body.querySelector('.mwi-gold-sources-unpriced-sources').textContent;
+        expect(warning).toContain('Combat drops: 2 items had no price and counted as nothing (Ghost Relic, Sword +7)');
+        expect(warning).toContain('Dungeon keys: 1 item had no price and counted as free (Pirate Entry Key)');
+    });
+
+    test('the day bars title a short row’s segment the same way', () => {
+        const bars = buildBars(attribution(short));
+        const combat = bars.querySelector('.mwi-gold-sources-seg-combat');
+        expect(combat.title).toContain('≥ +5.00M');
+        const gathering = bars.querySelector('.mwi-gold-sources-seg-gathering');
+        expect(gathering.title).not.toContain('≥');
+    });
+
+    test('the copied text carries the same marks and names the items', () => {
+        const text = formatAttributionAsText(attribution(short));
+        expect(text).toContain('Combat drops: ≥ +5.00M');
+        expect(text).toContain('Gathering: +1.00M');
+        expect(text).toMatch(/Dungeon keys: ~ /);
+        expect(text).toMatch(/Unexplained residual: ~ \+13.62M/);
+        expect(text).toContain('Not fully priced');
+        expect(text).toContain('Ghost Relic, Sword +7');
+        expect(formatAttributionAsText(attribution())).not.toContain('Not fully priced');
+    });
+});

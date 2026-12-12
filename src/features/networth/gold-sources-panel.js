@@ -40,6 +40,7 @@ import {
     attributeGoldSources,
     SOURCE_KEYS,
     SOURCE_META,
+    PRICED_SOURCE_KINDS,
     CATEGORY_KEYS,
     dayEnd,
     windowStart,
@@ -77,6 +78,63 @@ const SOURCE_COLORS = {
     residual: '#4b5563',
     settingChange: '#b45309',
 };
+
+/**
+ * An item's name from its hrid (a `+N` enhancement level kept), for the notes that name what had no price.
+ * @param {string} key - `/items/foo_bar` or `/items/foo_bar+3`
+ * @returns {string} `Foo Bar` or `Foo Bar +3`
+ */
+function itemLabel(key) {
+    const [hrid, level] = String(key).split('+');
+    const name = (hrid.split('/').pop() || hrid).replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+    return level ? `${name} +${level}` : name;
+}
+
+/**
+ * The mark a priced row carries when some item in it had no price and was counted at nothing: "≥" on an income row
+ * (at least that much), "~" on a cost row (that cost is understated, so a net built on it is too good).
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @param {string} key - A source key
+ * @returns {string} '≥', '~' or ''
+ */
+export function sourceShortMark(attribution, key) {
+    const kind = PRICED_SOURCE_KINDS[key];
+    if (!kind || !(attribution?.unpricedSourceItems?.[key]?.length > 0)) return '';
+    return kind === 'income' ? '≥ ' : '~ ';
+}
+
+/**
+ * The mark on a figure built from several rows (the explained total, the residual): "~" when any row is short,
+ * because a short income and a short cost pull it in opposite directions and neither is a bound.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {string} '~ ' or ''
+ */
+export function netShortMark(attribution) {
+    return Object.keys(PRICED_SOURCE_KINDS).some((key) => attribution?.unpricedSourceItems?.[key]?.length > 0)
+        ? '~ '
+        : '';
+}
+
+/**
+ * What each short row left out, as lines for the panel's warning and the copied text.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {Array<string>} One line per row with unpriced items, in table order
+ */
+export function unpricedSourceLines(attribution) {
+    const lines = [];
+    for (const key of SOURCE_KEYS) {
+        const items = attribution?.unpricedSourceItems?.[key] || [];
+        if (!PRICED_SOURCE_KINDS[key] || items.length === 0) continue;
+        const names = items.map(itemLabel).join(', ');
+        const label = SOURCE_META[key].label;
+        lines.push(
+            PRICED_SOURCE_KINDS[key] === 'income'
+                ? `${label}: ${plural(items.length, 'item')} had no price and counted as nothing (${names}), so this row is at least that much`
+                : `${label}: ${plural(items.length, 'item')} had no price and counted as free (${names}), so this cost is understated`
+        );
+    }
+    return lines;
+}
 
 const RESIDUAL_NOTE =
     'Everything the recordings cannot account for: market movement repricing what you already own, ' +
@@ -244,7 +302,9 @@ export function formatAttributionAsText(attribution) {
     for (const key of SOURCE_KEYS) {
         const meta = SOURCE_META[key];
         const value = totals[key] || 0;
-        lines.push(`  ${meta.label}: ${value > 0 ? '+' : ''}${networthFormatter(Math.round(value))}`);
+        lines.push(
+            `  ${meta.label}: ${sourceShortMark(attribution, key)}${value > 0 ? '+' : ''}${networthFormatter(Math.round(value))}`
+        );
     }
     const settingStep = attribution?.totals?.settingChange ?? 0;
     if (settingStep !== 0) {
@@ -253,9 +313,17 @@ export function formatAttributionAsText(attribution) {
     const residual = attribution?.totals?.residual;
     lines.push(
         `  Unexplained residual: ${
-            Number.isFinite(residual) ? (residual > 0 ? '+' : '') + networthFormatter(Math.round(residual)) : '—'
+            Number.isFinite(residual)
+                ? netShortMark(attribution) + (residual > 0 ? '+' : '') + networthFormatter(Math.round(residual))
+                : '—'
         }`
     );
+    const unpricedLines = unpricedSourceLines(attribution);
+    if (unpricedLines.length > 0) {
+        lines.push('');
+        lines.push('Not fully priced (≥ at least, ~ understated cost):');
+        for (const line of unpricedLines) lines.push(`  ${line}`);
+    }
     lines.push('');
 
     const delta = attribution?.totals?.delta;
@@ -392,16 +460,17 @@ export function sourceTooltip(key, coverage, combatBasis = null) {
 /**
  * A signed gold figure, colored.
  * @param {number|null} value - Coins
+ * @param {string} [mark] - A "≥ " or "~ " in front, for a figure short of an unpriced item
  * @returns {HTMLElement} A span
  */
-function goldCell(value) {
+function goldCell(value, mark = '') {
     const span = document.createElement('span');
     if (!Number.isFinite(value)) {
         span.textContent = '—';
         span.style.color = '#6b7280';
         return span;
     }
-    span.textContent = (value > 0 ? '+' : '') + networthFormatter(Math.round(value));
+    span.textContent = mark + (value > 0 ? '+' : '') + networthFormatter(Math.round(value));
     span.style.color = value > 0 ? '#22c55e' : value < 0 ? '#f87171' : '#9ca3af';
     return span;
 }
@@ -474,9 +543,15 @@ export function buildBars(attribution) {
                 `background: ${SOURCE_COLORS[key] || '#6b7280'}`,
                 value < 0 ? 'opacity: 0.55' : 'opacity: 0.9',
             ].join('; ');
-            segment.title = `${meta ? meta.label : 'Unexplained'} on ${row.day}: ${
-                value > 0 ? '+' : ''
-            }${networthFormatter(Math.round(value))}`;
+            const short = sourceShortMark(attribution, key);
+            segment.title =
+                `${meta ? meta.label : 'Unexplained'} on ${row.day}: ${short}${value > 0 ? '+' : ''}` +
+                `${networthFormatter(Math.round(value))}` +
+                (short
+                    ? `\n${short.trim()} Some items in this row had no price and counted as ${
+                          PRICED_SOURCE_KINDS[key] === 'income' ? 'nothing' : 'free'
+                      }.`
+                    : '');
             track.appendChild(segment);
         }
 
@@ -547,7 +622,7 @@ export function buildTotalsTable(attribution) {
         return `${((Math.abs(value) / scale) * 100).toFixed(0)}%`;
     };
 
-    const addRow = (key, label, value, tooltip, basis, emphasis = false) => {
+    const addRow = (key, label, value, tooltip, basis, emphasis = false, mark = '') => {
         const tr = document.createElement('tr');
         tr.className = `mwi-gold-sources-row mwi-gold-sources-row-${key}`;
         tr.title = tooltip;
@@ -563,7 +638,7 @@ export function buildTotalsTable(attribution) {
 
         const amount = document.createElement('td');
         amount.style.cssText = 'padding: 3px 6px; text-align: right; font-variant-numeric: tabular-nums;';
-        amount.appendChild(goldCell(value));
+        amount.appendChild(goldCell(value, mark));
         tr.appendChild(amount);
 
         const shareCell = document.createElement('td');
@@ -584,7 +659,19 @@ export function buildTotalsTable(attribution) {
         const meta = SOURCE_META[key];
         const basis =
             (key === 'combat' ? combatBasisLabel(combatBasis) : null) || (meta.measured ? 'Measured' : 'Estimated');
-        addRow(key, meta.label, totals[key] || 0, sourceTooltip(key, attribution?.coverage, combatBasis), basis);
+        const mark = sourceShortMark(attribution, key);
+        addRow(
+            key,
+            meta.label,
+            totals[key] || 0,
+            sourceTooltip(key, attribution?.coverage, combatBasis) +
+                (mark
+                    ? `\n${mark.trim()} ${unpricedSourceLines({ unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] } })[0]}.`
+                    : ''),
+            basis,
+            false,
+            mark
+        );
     }
 
     // Present only when a net worth setting was changed inside the window: its step is not income and not
@@ -600,7 +687,17 @@ export function buildTotalsTable(attribution) {
         );
     }
 
-    addRow('residual', 'Unexplained residual', residual, RESIDUAL_NOTE, 'Not attributed', true);
+    const netMark = netShortMark(attribution);
+    addRow(
+        'residual',
+        'Unexplained residual',
+        residual,
+        RESIDUAL_NOTE +
+            (netMark ? ' Some priced rows are short of an unpriced item, so this residual is not exact either.' : ''),
+        'Not attributed',
+        true,
+        netMark
+    );
 
     // The sub-line under the residual: not a split of the residual, but the
     // same window's change read off the snapshots by asset category, which is
@@ -669,7 +766,7 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
         const pct = delta === 0 ? null : Math.round((Math.abs(explained) / Math.abs(delta)) * 100);
         summary.textContent =
             `Net worth changed by ${networthFormatter(Math.round(delta))}; ` +
-            `the recordings account for ${networthFormatter(Math.round(explained))}` +
+            `the recordings account for ${netShortMark(attribution)}${networthFormatter(Math.round(explained))}` +
             (pct === null ? '.' : ` (${pct}%).`);
     } else {
         summary.textContent =
@@ -827,6 +924,17 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
             pieces.push(`${plural(unpricedChestKeys, 'chest key')} spent opening chests could not be priced`);
         }
         warning.textContent = `${pieces.join(', and ')} — the chest row is short by that much, and it sits in the residual.`;
+        body.appendChild(warning);
+    }
+
+    // The priced rows' own version of the same warning: an item with no price is counted at nothing, so an income
+    // row is at least its figure and a cost row is understated
+    const unpricedLines = unpricedSourceLines(attribution);
+    if (unpricedLines.length > 0) {
+        const warning = document.createElement('div');
+        warning.className = 'mwi-gold-sources-unpriced-sources';
+        warning.style.cssText = 'font-size: 10px; color: #fbbf24; margin-top: 6px;';
+        warning.textContent = `${unpricedLines.join('. ')}. The difference sits in the residual.`;
         body.appendChild(warning);
     }
 

@@ -114,6 +114,20 @@ export const DEFAULT_SESSION_CAP = 50;
 /** Gathering action types, whose loot log entries are gathered output */
 export const GATHERING_ACTION_TYPES = ['/action_types/foraging', '/action_types/woodcutting', '/action_types/milking'];
 
+/**
+ * The rows whose figure counts items at their price, and so go short (or, for a cost, too low) when an item has none:
+ * the income rows read "≥" and the cost rows "~". Chests, alchemy, enhancement, production and the marketplace carry
+ * their own counters, which this does not repeat.
+ */
+export const PRICED_SOURCE_KINDS = {
+    combat: 'income',
+    gathering: 'income',
+    tasks: 'income',
+    consumables: 'cost',
+    dungeonKeys: 'cost',
+    skillingDrinks: 'cost',
+};
+
 /** The attributed sources, in the order the panel stacks and lists them */
 export const SOURCE_KEYS = [
     'combat',
@@ -1683,6 +1697,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   unpricedEnhancementSessions: number,
  *   partlyPricedEnhancementSessions: number,
  *   unpricedProductionActions: number,
+ *   unpricedSourceItems: Object<string, Array<string>>,
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
  *     sessionCap: number, capReached: boolean, liveSince: number|null, lastLootLog: number|null,
@@ -1755,6 +1770,29 @@ export function attributeGoldSources(input) {
         tallies.get(day)[key] += value;
     };
 
+    // Items a priced row counted at nothing because nothing could price them, per row. A set of distinct items
+    // (a drop key's level folded in), not a count of calls: one unpriced drop seen in forty runs is one item. Read
+    // at draw time from the recordings that touch the window, so nothing is stored and a day recorded before
+    // this existed reads as it always did.
+    //
+    // The recordings are read whole rather than through the reconcile that picks between them, so an item that
+    // only the discarded one of two recordings of a stretch carried is named too: the mild side (a "≥" a little
+    // over-cautious), never a short figure drawn as complete.
+    const unpricedSourceItems = Object.fromEntries(Object.keys(PRICED_SOURCE_KINDS).map((key) => [key, new Set()]));
+    const noteUnpriced = (source, itemHrid, enhancementLevel, count) => {
+        if (!itemHrid || itemHrid === COIN_HRID || !(num(count) > 0)) return;
+        const level = num(enhancementLevel);
+        if (Number.isFinite(dropPrice(itemHrid, level))) return;
+        unpricedSourceItems[source].add(level > 0 ? `${itemHrid}+${level}` : itemHrid);
+    };
+    const noteDrops = (source, drops) => {
+        for (const [key, count] of Object.entries(drops || {})) {
+            const { itemHrid, enhancementLevel } = splitDropKey(key);
+            noteUnpriced(source, itemHrid, enhancementLevel, count);
+        }
+    };
+    const spanInWindow = (from, to) => daySharesOfSpan(from, to).some(({ day }) => inWindow.has(day));
+
     // When the character was offline, from the Welcome Back summaries the
     // combat recorder kept. The offline row counts those periods' gains whole,
     // so the combat recordings leave them to it
@@ -1783,6 +1821,7 @@ export function attributeGoldSources(input) {
         if (type === '/action_types/combat') {
             if (lastCombatLootLog === null || t > lastCombatLootLog) lastCombatLootLog = t;
             const end = Date.parse(entry.endTime);
+            if (spanInWindow(t, Number.isFinite(end) && end > t ? end : t)) noteDrops('combat', entry.drops);
             combatEntries.push({
                 start: t,
                 end: Number.isFinite(end) && end > t ? end : t,
@@ -1795,6 +1834,7 @@ export function attributeGoldSources(input) {
         // over the span the action ran: a week-long foraging queue booked to
         // the day it began sat outside every window that asked about it
         const end = Date.parse(entry.endTime);
+        if (spanInWindow(t, Number.isFinite(end) && end > t ? end : t)) noteDrops('gathering', entry.drops);
         gatheringEntries.push({
             actionHrid: entry.actionHrid,
             start: t,
@@ -1831,6 +1871,10 @@ export function attributeGoldSources(input) {
         const t = num(entry?.completedAt);
         if (!t) continue;
         add(localDayId(t), 'tasks', taskCompletionValue(entry, dropPrice));
+        if (inWindow.has(localDayId(t))) {
+            noteUnpriced('tasks', '/items/task_token', 0, entry.tokens);
+            for (const item of entry.items || []) noteUnpriced('tasks', item?.itemHrid, 0, item?.count);
+        }
     }
 
     // Task rerolls: what the board cost to reshuffle, the other half of what it
@@ -1942,6 +1986,11 @@ export function attributeGoldSources(input) {
         if (!daySharesOfSpan(t, spanEnd).some(({ day }) => inWindow.has(day))) continue;
         sessionsInWindow += 1;
         if (combatSessionLootValue(session, price).items === 0) emptyLootSessions += 1;
+        const own = ownCombatPlayer(session);
+        for (const drop of Object.values(own?.loot || {})) {
+            noteUnpriced('combat', drop?.itemHrid, drop?.enhancementLevel, drop?.count);
+        }
+        for (const used of own?.consumables || []) noteUnpriced('consumables', used?.itemHrid, 0, used?.consumed);
     }
 
     // Dungeon entry keys spent and drinks used up skilling, at the value net
@@ -1950,9 +1999,27 @@ export function attributeGoldSources(input) {
         if (!row?.d) continue;
         for (const [itemHrid, count] of Object.entries(row.keys || {})) {
             add(row.d, 'dungeonKeys', -num(count) * num(dropPrice(itemHrid, 0)));
+            if (inWindow.has(row.d)) noteUnpriced('dungeonKeys', itemHrid, 0, count);
         }
         for (const [itemHrid, count] of Object.entries(row.drinks || {})) {
             add(row.d, 'skillingDrinks', -num(count) * num(dropPrice(itemHrid, 0)));
+            if (inWindow.has(row.d)) noteUnpriced('skillingDrinks', itemHrid, 0, count);
+        }
+        // The live gathering and combat-consumable stretches, which the reconcile above priced
+        if (!inWindow.has(row.d)) continue;
+        for (const held of Object.values(row.gathering || {})) {
+            for (const stretch of held?.stretches || []) noteDrops('gathering', stretch?.gained);
+        }
+        for (const stretch of row.combatConsumables?.stretches || []) noteDrops('consumables', stretch?.used);
+    }
+    // The live combat feed: the running loot total read at the start and end of each watched stretch
+    for (const row of combatLootDays || []) {
+        if (!row?.d || !inWindow.has(row.d)) continue;
+        for (const held of Object.values(row.runs || {})) {
+            for (const stretch of held?.stretches || []) {
+                noteDrops('combat', stretch?.first?.loot);
+                noteDrops('combat', stretch?.last?.loot);
+            }
         }
     }
 
@@ -2155,6 +2222,11 @@ export function attributeGoldSources(input) {
         unpricedChests,
         unpricedChestKeys,
         unpricedMarketFills,
+        // Per priced row (see PRICED_SOURCE_KINDS), the distinct items in the window that had no price and were
+        // counted at nothing: `{combat: ['/items/x', '/items/y+3'], ...}`, a key absent or [] when none
+        unpricedSourceItems: Object.fromEntries(
+            Object.entries(unpricedSourceItems).map(([key, items]) => [key, [...items].sort()])
+        ),
         // What actually fed the combat row, so the panel can say so rather than
         // calling a fallback and a gap alike "Measured"
         combatBasis: {

@@ -2384,3 +2384,168 @@ describe('chest key charge through the attribution', () => {
         expect(result.totals.sources.chests).toBe(4000 - 2 * 450 - 2 * 150);
     });
 });
+
+describe('items a priced row counted at nothing are named, per row', () => {
+    const HOUR = 3600_000;
+    const MIDNIGHT = dayStart('2026-08-20');
+    const base = {
+        from: D19,
+        to: D20 + HOUR,
+        price,
+        actionType: (hrid) => (hrid === '/actions/combat/cow' ? '/action_types/combat' : '/action_types/milking'),
+    };
+    const GHOST = '/items/ghost_relic';
+    const HERB = '/items/mystery_herb';
+    const KEY = '/items/pirate_entry_key';
+    const archived = (t, loot, consumables = []) => ({
+        combatStartTime: new Date(t).toISOString(),
+        durationSeconds: 3600,
+        players: [
+            {
+                isCurrentPlayer: true,
+                loot: Object.fromEntries(
+                    Object.entries(loot).map(([hrid, count], index) => [String(index), { itemHrid: hrid, count }])
+                ),
+                consumables,
+            },
+        ],
+    });
+
+    test('a window with every item priced names nothing, and a day with no recordings is unaffected', () => {
+        const result = attributeGoldSources({
+            ...base,
+            combatSessions: [archived(MIDNIGHT + HOUR, { '/items/cheese': 4, '/items/coin': 50 })],
+            itemFlowDays: [{ d: '2026-08-20', keys: {}, drinks: { '/items/coffee': 2 } }],
+        });
+        expect(result.unpricedSourceItems).toEqual({
+            combat: [],
+            gathering: [],
+            tasks: [],
+            consumables: [],
+            dungeonKeys: [],
+            skillingDrinks: [],
+        });
+        expect(attributeGoldSources(base).unpricedSourceItems.combat).toEqual([]);
+    });
+
+    test('an unpriced combat drop beside priced ones and coin is named once however many runs dropped it', () => {
+        const result = attributeGoldSources({
+            ...base,
+            combatSessions: [
+                archived(MIDNIGHT + HOUR, { '/items/cheese': 4, [GHOST]: 2, '/items/coin': 50 }),
+                archived(MIDNIGHT + 3 * HOUR, { [GHOST]: 1, '/items/milk': 1 }),
+            ],
+            lootEntries: [
+                {
+                    startTime: new Date(MIDNIGHT + 5 * HOUR).toISOString(),
+                    actionHrid: '/actions/combat/cow',
+                    drops: { [GHOST]: 9, '/items/coin': 7 },
+                },
+            ],
+        });
+        expect(result.unpricedSourceItems.combat).toEqual([GHOST]);
+        // The priced ones still count in full
+        expect(result.totals.sources.combat).toBeGreaterThan(0);
+    });
+
+    test('a +N drop priced only at +0 is its own unpriced item', () => {
+        const result = attributeGoldSources({
+            ...base,
+            lootEntries: [
+                {
+                    startTime: new Date(MIDNIGHT + HOUR).toISOString(),
+                    actionHrid: '/actions/combat/cow',
+                    drops: { '/items/sword::5': 1, '/items/sword::7': 1 },
+                },
+            ],
+        });
+        expect(result.unpricedSourceItems.combat).toEqual(['/items/sword+7']);
+    });
+
+    test('a run outside the window names nothing', () => {
+        const result = attributeGoldSources({
+            ...base,
+            combatSessions: [archived(D18 - 10 * DAY, { [GHOST]: 2 })],
+            lootEntries: [
+                {
+                    startTime: new Date(D18 - 10 * DAY).toISOString(),
+                    actionHrid: '/actions/combat/cow',
+                    drops: { [HERB]: 2 },
+                },
+            ],
+            itemFlowDays: [{ d: '2026-08-01', keys: { [KEY]: 2 } }],
+        });
+        expect(result.unpricedSourceItems.combat).toEqual([]);
+        expect(result.unpricedSourceItems.dungeonKeys).toEqual([]);
+    });
+
+    test('the live combat feed, gathering, drinks, keys and combat consumables each name their own', () => {
+        const result = attributeGoldSources({
+            ...base,
+            price: (hrid) => (hrid === '/items/cheese' ? 100 : null),
+            combatLootDays: [
+                {
+                    d: '2026-08-20',
+                    runs: {
+                        [new Date(MIDNIGHT + HOUR).toISOString()]: {
+                            stretches: [
+                                {
+                                    first: { t: MIDNIGHT + HOUR, loot: { '/items/cheese': 1 } },
+                                    last: { t: MIDNIGHT + 2 * HOUR, loot: { '/items/cheese': 5, [GHOST]: 1 } },
+                                },
+                            ],
+                        },
+                    },
+                },
+            ],
+            itemFlowDays: [
+                {
+                    d: '2026-08-20',
+                    keys: { [KEY]: 1 },
+                    drinks: { '/items/foraging_tea': 3 },
+                    gathering: {
+                        7: {
+                            a: '/actions/milking/cow',
+                            stretches: [{ from: MIDNIGHT, to: MIDNIGHT + HOUR, gained: { [HERB]: 4 } }],
+                        },
+                    },
+                    combatConsumables: {
+                        stretches: [{ from: MIDNIGHT, to: MIDNIGHT + HOUR, used: { '/items/donut': 2 } }],
+                    },
+                },
+            ],
+            taskCompletions: [
+                {
+                    completedAt: MIDNIGHT + 2 * HOUR,
+                    coins: 100,
+                    tokens: 3,
+                    items: [{ itemHrid: '/items/task_crate', count: 1 }],
+                },
+            ],
+        });
+        const named = result.unpricedSourceItems;
+        expect(named.combat).toEqual([GHOST]);
+        expect(named.gathering).toEqual([HERB]);
+        expect(named.dungeonKeys).toEqual([KEY]);
+        expect(named.skillingDrinks).toEqual(['/items/foraging_tea']);
+        expect(named.consumables).toEqual(['/items/donut']);
+        expect(named.tasks).toEqual(['/items/task_crate', '/items/task_token']);
+    });
+
+    test('an item net worth can still carry is priced, not named', () => {
+        const result = attributeGoldSources({
+            ...base,
+            holdingPrice: (hrid) => (hrid === GHOST ? 300 : null),
+            combatSessions: [archived(MIDNIGHT + HOUR, { [GHOST]: 2 })],
+        });
+        expect(result.unpricedSourceItems.combat).toEqual([]);
+    });
+
+    test('an archived run names its unpriced consumable', () => {
+        const result = attributeGoldSources({
+            ...base,
+            combatSessions: [archived(MIDNIGHT + HOUR, { '/items/cheese': 1 }, [{ itemHrid: HERB, consumed: 3 }])],
+        });
+        expect(result.unpricedSourceItems.consumables).toEqual([HERB]);
+    });
+});
