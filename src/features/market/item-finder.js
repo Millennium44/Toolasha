@@ -45,7 +45,19 @@ const MAX_SUGGESTIONS = 12;
 /** A burst of price updates (a market refresh, a dropdown change) rebuilds once */
 const PRICE_REBUILD_DELAY_MS = 1000;
 /** The settings a route's figures move with: the Buy/Sell dropdowns, patient ticks and key pricing */
-const PRICE_SETTING_KEYS = ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS, 'profitCalc_keyPricingMode'];
+/**
+ * Settings that change a priced row. The craft ones are read by profit-calculator.js (the upgrade input is bought or
+ * crafted, and "direct recipe only" flattens it); the Iron Cow valuation is read for every price through
+ * market-data.js. `profitCalc_excludeSellTax` is left out on purpose: the finder asks for the taxed figure.
+ */
+const PRICE_SETTING_KEYS = [
+    'profitCalc_pricingMode',
+    ...PATIENT_TICK_SETTING_KEYS,
+    'profitCalc_keyPricingMode',
+    'profitCalc_ironCowValuation',
+    'profitCalc_craftUpgradeItems',
+    'itemTooltip_detailedProfitFlat',
+];
 
 const INK = '#e8ecf5';
 const MUTED = 'rgba(232, 236, 245, 0.55)';

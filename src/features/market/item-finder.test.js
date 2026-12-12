@@ -295,6 +295,27 @@ describe('Item Finder panel', () => {
         }
     });
 
+    test.each(['profitCalc_ironCowValuation', 'profitCalc_craftUpgradeItems', 'itemTooltip_detailedProfitFlat'])(
+        'a change to %s rebuilds the routes, and disable drops its listener',
+        async (key) => {
+            vi.useFakeTimers();
+            try {
+                itemFinder.pick(CHEESE);
+                await vi.advanceTimersByTimeAsync(0);
+                expect(state.builds).toBe(1);
+                state.settingHandlers[key]();
+                await vi.advanceTimersByTimeAsync(1500);
+                expect(state.builds).toBe(2);
+                itemFinder.disable();
+                expect(state.settingHandlers[key]).toBeUndefined();
+                itemFinder.initialize();
+                expect(state.settingHandlers[key]).toBeTypeOf('function');
+            } finally {
+                vi.useRealTimers();
+            }
+        }
+    );
+
     test('a price change while closed rebuilds on the next open', async () => {
         itemFinder.pick(CHEESE);
         await flush();
