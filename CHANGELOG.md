@@ -6,6 +6,23 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Clearing a number box no longer saves 0
+
+Emptying a number setting, or a box in the Bulk Sell rules, dungeon shop planner, Guild Trial Sim or Combat Level targets, saved 0 or the lowest value, which could switch a rule off. An empty box is now ignored, and an empty Talisman "Balanced" weight goes back to its default. Type 0 to save 0.
+
+### Rotation tab counts only your own hits
+
+In a party, an ally's hit could be added to your ability's damage and hit count in the DPS panel's Rotation tab.
+
+### Figures no longer wait for the next inventory change
+
+- Net worth updates as soon as chest values are ready after a page load.
+- Chest values and the Next Charm, Watchlist and Houses tiles follow the game's item values when they arrive.
+
+### Tab Reorder and draggable windows switch off at once
+
+Turning either off now stops dragging without a page reload, and an open window goes back to its place.
+
 ### My Listings colors and sorting
 
 - Your own better-priced listing of the same item no longer shows as a red undercut. Once you have opened its order book, a listing left outside the tradable range is colored by who is really ahead.
