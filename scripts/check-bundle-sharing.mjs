@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/owed-edits.js',
+        // Every feature that saves a record another tab may write (tasks, actions, alchemy, market, combat, sim)
+        'Factories and pure functions only; each feature makes its own ledger, so no module state to share.',
+    ],
+    [
         'src/utils/combat-run-clock.js',
         // The combat stats rows (combat) and the combat and loot panels (ui) time a live run through it
         'One pure function over a snapshot and the shared action queue; no module state to share.',

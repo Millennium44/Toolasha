@@ -1,0 +1,159 @@
+/**
+ * Edits a tab has made that no write is known to have landed yet, and the fold that puts them into whatever is
+ * stored by the time a write runs.
+ *
+ * For a record several tabs write that a tab reads once and then edits: writing the whole copy would undo an edit
+ * another tab (or a sync pull) saved since, and one written after a read that failed would replace every stored
+ * entry with a small list. An edit is kept here until a write whose fold ran has landed it, so a write the store
+ * refused goes out again with the next save.
+ *
+ * Pure and stateless apart from the ledgers it hands out. The caller makes the `storage.set` / `storage.update`
+ * call itself, with its own literal key, so `sync-ownership-coverage.test.js` can read the key from the source.
+ *
+ * ```js
+ * const owed = createOwedEdits();
+ * owed.note(hrid, wanted);
+ * const save = owed.take({ shape: 'array', whole: list, apply: (held, edits) => foldWantedList(held, edits) });
+ * save.settle(await storage.setJSON(KEY, list, 'settings', false, { fold: save.fold }));
+ * ```
+ */
+
+/**
+ * @typedef {Object} OwedSave
+ * @property {(stored: *) => *} fold - Hand to `storage.set(..., { fold })`, or call from a `storage.update` mutate
+ * @property {(landed: *) => boolean} settle - Call with the write's answer; true when the edits were landed
+ */
+
+/**
+ * A stored value as the shape the caller folds into, or null when it is not that shape. A JSON string (the form
+ * some records are stored in) is parsed first.
+ * @param {*} stored - What the store holds
+ * @param {'array'|'object'} shape - The shape wanted; an object is a plain map, never an array
+ * @returns {Array|Object|null} The value, or null when missing, malformed or another shape
+ */
+export function readStoredShape(stored, shape) {
+    let held = stored;
+    if (typeof held === 'string') {
+        try {
+            held = JSON.parse(held);
+        } catch {
+            return null;
+        }
+    }
+    if (shape === 'array') return Array.isArray(held) ? held : null;
+    return held && typeof held === 'object' && !Array.isArray(held) ? held : null;
+}
+
+/**
+ * Fold wanted/unwanted changes into a stored list of strings: each id is added when wanted and dropped otherwise.
+ * @param {Array<string>} held - The stored list
+ * @param {Map<string, boolean>} edits - id → whether the list should hold it
+ * @returns {Array<string>} The folded list, stored order first, then additions oldest first
+ */
+export function foldWantedList(held, edits) {
+    const next = new Set(held);
+    for (const [id, wanted] of edits) {
+        if (wanted) next.add(id);
+        else next.delete(id);
+    }
+    return [...next];
+}
+
+/**
+ * A ledger of one record's owed edits.
+ * @returns {{
+ *   note: (id: string, change: *) => void,
+ *   get: (id: string) => *,
+ *   has: (id: string) => boolean,
+ *   size: number,
+ *   entries: () => Array<[string, *]>,
+ *   clear: () => void,
+ *   take: (options: {shape: 'array'|'object', whole: *, apply: (held: Array|Object, edits: Map<string, *>) => *}) => OwedSave
+ * }}
+ */
+export function createOwedEdits() {
+    /** id → `{change}`; the wrapper is what a landing write is compared against, so a newer edit to the same id survives */
+    const owed = new Map();
+    return {
+        /**
+         * Note an edit, replacing any older one to the same id. Newest last.
+         * @param {string} id - What was edited (a key, a row, a loadout)
+         * @param {*} change - What this tab wants there; any value, a boolean or null included
+         */
+        note(id, change) {
+            owed.delete(id);
+            owed.set(id, { change });
+        },
+        /** @param {string} id @returns {*} The owed change, undefined when none */
+        get(id) {
+            return owed.get(id)?.change;
+        },
+        /** @param {string} id @returns {boolean} Whether an edit to the id is owed */
+        has(id) {
+            return owed.has(id);
+        },
+        get size() {
+            return owed.size;
+        },
+        /** @returns {Array<[string, *]>} Owed edits, oldest first, for re-applying to a list read again */
+        entries() {
+            return [...owed].map(([id, entry]) => [id, entry.change]);
+        },
+        /** Forget every owed edit: a scope that was left, or a record that was reset */
+        clear() {
+            owed.clear();
+        },
+        /**
+         * Take the owed edits as one write. A write made while an earlier one is still in flight carries that one's
+         * edits too, since the earlier write may yet fail.
+         * @param {Object} options
+         * @param {'array'|'object'} options.shape - What the stored value must be to fold into
+         * @param {*} options.whole - What goes out when the stored value cannot be folded into (missing, malformed,
+         *   another shape): this tab's whole copy, never its last edit alone. Read when the fold runs if a function
+         * @param {(held: Array|Object, edits: Map<string, *>) => *} options.apply - The folded value from the stored
+         *   one and the owed edits (id → change, oldest first); must not mutate `held`
+         * @returns {OwedSave}
+         */
+        take({ shape, whole, apply }) {
+            const landing = new Map(owed);
+            const edits = new Map([...landing].map(([id, entry]) => [id, entry.change]));
+            let folded = false;
+            return {
+                fold(stored) {
+                    folded = true;
+                    const held = readStoredShape(stored, shape);
+                    if (!held) return typeof whole === 'function' ? whole() : whole;
+                    return apply(held, edits);
+                },
+                settle(landed) {
+                    // A flush of an older queued save can answer for this one while it still waits: only a fold that
+                    // ran has landed. `false` is a refused `set`, `null` a failed `update`
+                    if (landed === false || landed === null || !folded) return false;
+                    for (const [id, entry] of landing) if (owed.get(id) === entry) owed.delete(id);
+                    return true;
+                },
+            };
+        },
+    };
+}
+
+/**
+ * Ledgers by scope (a character, a storage key), made on first use. A scope that is left keeps its owed edits, so a
+ * write refused just before a switch is still owed when the scope returns.
+ * @returns {{for: (scope: string) => ReturnType<typeof createOwedEdits>, drop: (scope: string) => void, clear: () => void}}
+ */
+export function createOwedScopes() {
+    const scopes = new Map();
+    return {
+        for(scope) {
+            if (!scopes.has(scope)) scopes.set(scope, createOwedEdits());
+            return scopes.get(scope);
+        },
+        drop(scope) {
+            scopes.delete(scope);
+        },
+        clear() {
+            scopes.clear();
+        },
+    };
+}
