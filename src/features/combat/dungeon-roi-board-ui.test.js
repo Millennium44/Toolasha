@@ -18,6 +18,10 @@ const state = vi.hoisted(() => ({
     settings: {},
     characterGameMode: 'standard',
     missingRewardTable: null,
+    /** estimated-content counts per chest, and the firm (real-priced) value the calculator returns */
+    chestCounts: {},
+    firmValue: 0,
+    tokenEstimated: false,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -105,6 +109,8 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
         getCachedValue: (hrid) => (hrid.includes('refinement') ? 50_000 : hrid.endsWith('_chest') ? 20_000 : null),
         calculateSingleContainer: () => null,
+        getContainerCounts: (hrid) => state.chestCounts[hrid] || { missingCount: 0, estimatedCount: 0 },
+        calculateFirmContainerValue: () => state.firmValue,
         resolveSellSideValue: () => null,
     },
 }));
@@ -162,7 +168,12 @@ vi.mock('../../utils/token-valuation.js', () => ({
         '/items/pirate_token',
     ]),
     calculateDungeonTokenValue: () => 100,
-    calculateDungeonTokenValueDetail: () => ({ value: 100, itemHrid: null, via: 'shop' }),
+    calculateDungeonTokenValueDetail: () => ({
+        value: 100,
+        itemHrid: null,
+        via: 'shop',
+        estimated: state.tokenEstimated,
+    }),
     calculateLabyrinthTokenValueDetail: () => null,
 }));
 
@@ -205,6 +216,9 @@ beforeEach(() => {
     state.characterGameMode = 'standard';
     state.unpricedItems = [];
     state.missingRewardTable = null;
+    state.chestCounts = {};
+    state.firmValue = 0;
+    state.tokenEstimated = false;
 });
 
 afterEach(() => {
@@ -586,5 +600,71 @@ describe('drawing', () => {
             tr.firstChild.textContent.includes('Pirate')
         );
         expect(cove.children[6].title).toContain('6.00 chests');
+    });
+});
+
+describe('a chest or token priced from a guess is marked, never shown as a whole figure', () => {
+    const cellsOf = async (runs) => {
+        state.runs = runs;
+        // Food measured, so the row has a net per run and per hour to mark
+        state.sessions = [sessionWithConsumable(6)];
+        const board = new DungeonRoiBoardUI({ filterCharacter: 'mine' });
+        const container = panel();
+        await board.render(container);
+        const den0 = container.querySelector('.mwi-dt-roi-row');
+        return { container, den0, cells: [...den0.children].map((td) => td.textContent) };
+    };
+
+    test('a chest with estimated contents is valued on its real-priced contents, flagged, with a tooltip', async () => {
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 0, estimatedCount: 2 };
+        state.firmValue = 5_000;
+        const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        // Chest column: 5 chests at the firm 5K plus the refinement chest's 1K, not the full 20K each
+        expect(cells[6]).toBe('≥ 26.0K');
+        expect(den0.children[6].title).toContain('A minimum');
+        // Net per run and gold per hour are built from it, so they carry the mark
+        expect(cells[8]).toMatch(/^≥ /);
+        expect(cells[9]).toMatch(/^≥ /);
+        // The token column is untouched by a chest minimum
+        expect(cells[5]).not.toMatch(/^[≥~]/);
+    });
+
+    test('a chest whose contents are all estimated is a flagged 0, not a plain 0 or its market price', async () => {
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 0, estimatedCount: 3 };
+        state.firmValue = 0;
+        const { cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        // 5 chests worth a flagged 0, plus the refinement chest's own 1K
+        expect(cells[6]).toBe('≥ 1.0K');
+    });
+
+    test('a chest with only unpriced contents is flagged but keeps its figure', async () => {
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 1, estimatedCount: 0 };
+        const { cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        expect(cells[6]).toBe('≥ 101.0K');
+    });
+
+    test('a guessed dungeon token is marked and still counted', async () => {
+        state.tokenEstimated = true;
+        const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        expect(cells[5]).toBe('~20.0K');
+        expect(den0.children[5].title).toContain('value map');
+        // Net per run / gold per hr include it, and say so
+        expect(cells[8]).toMatch(/^~/);
+        expect(cells[9]).toMatch(/^~/);
+    });
+
+    test('a firm chest and a listed token carry no mark, and sorting still works with marked rows', async () => {
+        const { cells, container } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        for (const index of [5, 6, 8, 9]) expect(cells[index]).not.toMatch(/^[≥~]/);
+
+        state.chestCounts['/items/pirate_chest'] = { missingCount: 0, estimatedCount: 1 };
+        state.firmValue = 1_000;
+        const board = new DungeonRoiBoardUI({ filterCharacter: 'mine' });
+        const second = panel();
+        await board.render(second);
+        board.sortBy('netPerHour');
+        board.sortBy('netPerHour');
+        expect(second.querySelectorAll('.mwi-dt-roi-row').length).toBe(3);
+        expect(container.textContent).not.toContain('could not be drawn');
     });
 });

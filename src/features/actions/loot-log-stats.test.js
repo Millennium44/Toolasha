@@ -14,7 +14,7 @@ import {
     LOOT_LOG_CSV_COLUMNS,
 } from './loot-log-stats.js';
 import lootLogHistory from './loot-log-history.js';
-import { resolveCurrencyValue } from './loot-log-currency.js';
+import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currency.js';
 import { showToast } from '../../utils/toast.js';
 import { utf8Length } from '../../utils/chat-fill.js';
 
@@ -65,10 +65,14 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
         isInitialized: false,
         calculateExpectedValue: vi.fn(),
+        calculateFirmContainerValue: vi.fn(),
     },
 }));
 
-vi.mock('./loot-log-currency.js', () => ({ resolveCurrencyValue: vi.fn(() => null) }));
+vi.mock('./loot-log-currency.js', () => ({
+    resolveCurrencyValue: vi.fn(() => null),
+    isCurrencyValueGuessed: vi.fn(() => false),
+}));
 
 vi.mock('./loot-log-history.js', () => ({
     default: {
@@ -611,7 +615,12 @@ describe('LootLogStats.calculateProfit container valuation', () => {
 
         expect(profit.askProfit).toBeCloseTo(150 + 200 * (1 - MARKET_TAX), 10);
         expect(profit.bidProfit).toBeCloseTo(150 + 160 * (1 - MARKET_TAX), 10);
-        expect(stats.calculateTotalValue(drops)).toEqual({ askTotal: 350, bidTotal: 310 });
+        expect(stats.calculateTotalValue(drops)).toEqual({
+            askTotal: 350,
+            bidTotal: 310,
+            minimum: false,
+            guess: false,
+        });
     });
 
     test('a chest with mixed coin and taxed-item EV uses that net value once', () => {
@@ -678,7 +687,11 @@ describe('LootLogStats non-market currency valuation', () => {
             askPerItem: 1_500,
             bidPerItem: 1_200,
         });
-        expect(stats.priceExpectedDrop('/items/labyrinth_token', 3)).toEqual({ ask: 6_000, bid: 4_800 });
+        expect(stats.priceExpectedDrop('/items/labyrinth_token', 3)).toEqual({
+            ask: 6_000,
+            bid: 4_800,
+            minimum: false,
+        });
     });
 });
 
@@ -880,6 +893,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 quantity: 250,
                 askValue: 250 * 40,
                 bidValue: 250 * 30,
+                minimum: '',
             },
             {
                 sessionStart: '2026-08-04T10:00:00.000Z',
@@ -890,6 +904,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 quantity: 900,
                 askValue: 900,
                 bidValue: 900,
+                minimum: '',
             },
             {
                 sessionStart: '2026-08-04T10:00:00.000Z',
@@ -900,6 +915,7 @@ describe('buildLootLogRows, the CSV export', () => {
                 quantity: 1,
                 askValue: 0,
                 bidValue: 0,
+                minimum: '',
             },
         ]);
     });
@@ -1370,5 +1386,164 @@ describe('the enhancing summary shows the profit per hour of the run', () => {
     test('an ongoing entry takes its rate from the current endTime on each refresh', () => {
         expect(render({ drops: WIN, endTime: HOURS(1) })).toContain('(over 1h 00m 00s)');
         expect(render({ drops: WIN, endTime: HOURS(4) })).toContain('(over 4h 00m 00s)');
+    });
+});
+
+describe('a chest holding a guessed price is a flagged minimum in every loot log figure', () => {
+    const chest = '/items/guessed_chest';
+    const entry = { actionHrid: '/actions/foraging/asteroid_belt', actionCount: 1, startTime: null, endTime: null };
+    let stats;
+
+    const chestEv = (overrides) => expectedValueCalculator.calculateExpectedValue.mockReturnValue(overrides);
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        expectedValueCalculator.isInitialized = true;
+        dataManager.getActionDetails.mockReturnValue({ inputItems: null });
+        dataManager.getItemDetails.mockImplementation((hrid) => ({ name: 'Chest', isOpenable: hrid === chest }));
+        // A market price for the chest itself: reaching it would be the bug
+        getItemPrices.mockReturnValue({ ask: 9_999, bid: 9_000 });
+        resolveCurrencyValue.mockReturnValue(null);
+        isCurrencyValueGuessed.mockReturnValue(false);
+        stats = new LootLogStats();
+    });
+
+    test('estimated contents: the chest counts its real-priced contents, times a stack of three, and flags it', () => {
+        chestEv({ expectedValue: 500, estimatedCount: 2, isPartial: false });
+        expectedValueCalculator.calculateFirmContainerValue.mockReturnValue(120);
+
+        expect(stats.calculateTotalValue({ [chest]: 3, '/items/coin': 10 })).toEqual({
+            askTotal: 370,
+            bidTotal: 370,
+            minimum: true,
+            guess: false,
+        });
+        const profit = stats.calculateProfit({ ...entry, drops: { [chest]: 3 } });
+        // Net of tax already: 3 x 120, not taxed again
+        expect(profit).toMatchObject({ askProfit: 360, bidProfit: 360, minimum: true });
+    });
+
+    test('every content estimated: a flagged 0, never an unflagged 0 and never the chest market price', () => {
+        chestEv({ expectedValue: 800, estimatedCount: 3, isPartial: false });
+        expectedValueCalculator.calculateFirmContainerValue.mockReturnValue(0);
+
+        expect(stats.calculateTotalValue({ [chest]: 2 })).toMatchObject({ askTotal: 0, bidTotal: 0, minimum: true });
+        expect(stats.calculateProfit({ ...entry, drops: { [chest]: 2 } })).toMatchObject({
+            askProfit: 0,
+            bidProfit: 0,
+            minimum: true,
+        });
+        expect(stats.resolveItemPricing(chest)).toMatchObject({ askPerItem: 0, bidPerItem: 0, minimum: true });
+        expect(stats.priceExpectedDrop(chest, 2)).toEqual({ ask: 0, bid: 0, minimum: true });
+        expect(stats.getModelPrice(chest)).toBe(0);
+    });
+
+    test('a firm value of null (no drop table) is still a flagged 0', () => {
+        chestEv({ expectedValue: 800, estimatedCount: 1, isPartial: false });
+        expectedValueCalculator.calculateFirmContainerValue.mockReturnValue(null);
+        expect(stats.chestPricing(chest)).toEqual({ value: 0, minimum: true });
+    });
+
+    test('a chest with no estimate keeps its full expected value and is not flagged', () => {
+        chestEv({ expectedValue: 500, estimatedCount: 0, isPartial: false });
+        expect(stats.calculateTotalValue({ [chest]: 2 })).toMatchObject({ askTotal: 1000, minimum: false });
+        expect(expectedValueCalculator.calculateFirmContainerValue).not.toHaveBeenCalled();
+    });
+
+    test('a chest with an unpriced content keeps its figure but is flagged a minimum', () => {
+        chestEv({ expectedValue: 500, estimatedCount: 0, isPartial: true });
+        expect(stats.calculateTotalValue({ [chest]: 1 })).toMatchObject({ askTotal: 500, minimum: true });
+    });
+
+    test('a chest nothing priced at all still reads its own market price', () => {
+        chestEv({ expectedValue: 0, estimatedCount: 0, isPartial: true });
+        expect(stats.calculateTotalValue({ [chest]: 1 })).toMatchObject({ askTotal: 9_999, bidTotal: 9_000 });
+    });
+
+    test('a guessed dungeon token is counted and marked, not left out', () => {
+        resolveCurrencyValue.mockReturnValue(1_000);
+        isCurrencyValueGuessed.mockReturnValue(true);
+        expect(stats.calculateTotalValue({ '/items/chimerical_token': 5 })).toEqual({
+            askTotal: 5_000,
+            bidTotal: 5_000,
+            minimum: false,
+            guess: true,
+        });
+        expect(stats.calculateProfit({ ...entry, drops: { '/items/chimerical_token': 5 } })).toMatchObject({
+            askProfit: 5_000,
+            guess: true,
+        });
+        expect(stats.resolveItemPricing('/items/chimerical_token')).toMatchObject({ guess: true, minimum: false });
+    });
+
+    test('the total, profit, daily figures and item row all carry the mark, with a tooltip', () => {
+        chestEv({ expectedValue: 800, estimatedCount: 3, isPartial: false });
+        expectedValueCalculator.calculateFirmContainerValue.mockReturnValue(0);
+        const log = {
+            ...entry,
+            startTime: '2026-08-04T10:00:00.000Z',
+            endTime: '2026-08-04T12:00:00.000Z',
+            drops: { [chest]: 1 },
+        };
+
+        const parent = document.createElement('div');
+        stats.injectTotalValue(parent, log);
+        const header = parent.querySelector('.mwi-loot-log-value span');
+        expect(header.textContent).toBe('▶ Total Value: ≥ 0/0');
+        expect(header.title).toContain('A minimum');
+        expect(parent.textContent).toContain('Profit: ≥ 0/0');
+
+        const third = document.createElement('div');
+        stats.injectTimeAndDailyOutput(third, log);
+        expect(third.querySelector('.mwi-loot-log-day-value').textContent).toContain('Daily Output: ≥ 0/0');
+        expect(third.querySelector('.mwi-loot-log-day-profit').textContent).toContain('Daily Profit: ≥ 0/0');
+
+        const details = stats.buildItemBreakdown(log.drops);
+        expect(details.textContent).toContain('≥ 0/0');
+    });
+
+    test('an unflagged all-zero entry still reads as no data', () => {
+        dataManager.getItemDetails.mockReturnValue({ name: 'Rock' });
+        getItemPrices.mockReturnValue(null);
+        const parent = document.createElement('div');
+        stats.injectTotalValue(parent, { ...entry, drops: { '/items/rock': 1 } });
+        expect(parent.textContent).toContain('Total Value: —');
+    });
+
+    test('the copy text, chat line and CSV rows say so', () => {
+        chestEv({ expectedValue: 800, estimatedCount: 3, isPartial: false });
+        expectedValueCalculator.calculateFirmContainerValue.mockReturnValue(50);
+        const itemInfo = (hrid) => stats.resolveItemPricing(hrid);
+        const log = { ...entry, drops: { [chest]: 2 } };
+        const profit = stats.calculateProfit(log);
+
+        const text = buildLootLogSummaryText(log, { itemInfo, actionName: () => 'Forage', profit });
+        expect(text).toContain('— ≥ 100/100');
+        expect(text).toContain('Total: ≥ 100/100');
+        expect(text).toContain('Profit: ≥ 100/100');
+
+        const line = buildLootLogChatLine(log, { itemInfo, actionName: () => 'Forage', profit });
+        expect(line).toContain('total ≥ 100/100');
+        expect(line).toContain('profit ≥ 100/100');
+
+        const rows = buildLootLogRows([{ ...log, startTime: '2026-08-04T10:00:00.000Z' }], {
+            itemInfo,
+            actionName: () => 'Forage',
+        });
+        expect(rows[0]).toMatchObject({ askValue: 100, minimum: 'yes' });
+        expect(LOOT_LOG_CSV_COLUMNS.map((c) => c.key)).toContain('minimum');
+    });
+
+    test('the expected run value for a table holding such a chest is flagged too', () => {
+        dataManager.getActionDetails.mockReturnValue({
+            type: '/action_types/foraging',
+            dropTable: [{ itemHrid: chest, dropRate: 1, minCount: 1, maxCount: 1 }],
+        });
+        chestEv({ expectedValue: 800, estimatedCount: 1, isPartial: false });
+        expectedValueCalculator.calculateFirmContainerValue.mockReturnValue(70);
+        expect(stats.calculateExpectedRunValue('/actions/foraging/x', 2)).toMatchObject({
+            askExpected: 140,
+            minimum: true,
+        });
     });
 });

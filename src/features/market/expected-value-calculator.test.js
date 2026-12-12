@@ -1766,3 +1766,15 @@ describe('an estimated dungeon token or cowbell is a guess, not a firm drop', ()
         expect(expectedValueCalculator.calculateFirmContainerValue(OUTER)).toBeCloseTo(1000 * (1 - MARKET_TAX), 6);
     });
 });
+
+describe('getContainerCounts', () => {
+    test('returns the unpriced and estimated counts recorded with the cached value, 0 for an unknown chest', () => {
+        mocks.estimatedPrices.add(GEM_HRID);
+        expectedValueCalculator.calculateContainerValue(CHEST_HRID);
+        expect(expectedValueCalculator.getContainerCounts(CHEST_HRID)).toEqual({ missingCount: 0, estimatedCount: 1 });
+        expect(expectedValueCalculator.getContainerCounts('/items/never_costed')).toEqual({
+            missingCount: 0,
+            estimatedCount: 0,
+        });
+    });
+});

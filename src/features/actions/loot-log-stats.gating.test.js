@@ -50,7 +50,10 @@ vi.mock('../../utils/enhancement-input-pricing.js', () => ({ priceMaterial: () =
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: { isInitialized: false, calculateExpectedValue: vi.fn() },
 }));
-vi.mock('./loot-log-currency.js', () => ({ resolveCurrencyValue: vi.fn(() => null) }));
+vi.mock('./loot-log-currency.js', () => ({
+    resolveCurrencyValue: vi.fn(() => null),
+    isCurrencyValueGuessed: vi.fn(() => false),
+}));
 
 vi.mock('./loot-log-history.js', () => ({
     default: {

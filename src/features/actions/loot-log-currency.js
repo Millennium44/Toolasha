@@ -21,6 +21,7 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { calculateTaskTokenValue, valueTaskRewards } from '../tasks/task-profit-calculator.js';
 import {
     calculateDungeonTokenValue,
+    calculateDungeonTokenValueDetail,
     calculateLabyrinthTokenValueDetail,
     DUNGEON_TOKEN_HRIDS,
 } from '../../utils/token-valuation.js';
@@ -106,4 +107,18 @@ export function resolveCurrencyValue(baseHrid, side = 'ask') {
         value = quote > 0 ? calculatePriceAfterTax(quote) : null;
     }
     return value > 0 ? value : null;
+}
+
+/**
+ * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token are a guess: its best shop item has no
+ * listing and no custom price, so the game's value map stands in. Only dungeon tokens can say so; every other
+ * currency here is priced from its own order or exchange, or stays unpriced.
+ * @param {string} baseHrid - Item HRID without an enhancement suffix
+ * @param {'ask'|'bid'} [side] - The book side the loot log column quotes, as for {@link resolveCurrencyValue}
+ * @returns {boolean} True when the token's value is a value-map stand-in
+ */
+export function isCurrencyValueGuessed(baseHrid, side = 'ask') {
+    if (!DUNGEON_TOKEN_HRIDS.has(baseHrid)) return false;
+    const bookSide = side === 'bid' ? 'bid' : 'ask';
+    return Boolean(calculateDungeonTokenValueDetail(baseHrid, undefined, undefined, bookSide)?.estimated);
 }

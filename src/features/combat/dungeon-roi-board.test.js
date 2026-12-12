@@ -103,6 +103,26 @@ describe('pricing a completion', () => {
         expect(rewards.tokenHrid).toBe('/items/chimerical_token');
     });
 
+    test('a chest minimum and a guessed token are carried up to the row, and a flagged zero stays a value', () => {
+        const flagged = {
+            ...pricing,
+            valueOf: (hrid) => (hrid.includes('refinement') ? 50_000 : hrid.endsWith('_chest') ? 0 : null),
+            isMinimum: (hrid) => hrid.endsWith('_chest'),
+            isGuess: (hrid) => hrid.endsWith('_token'),
+        };
+        const rewards = priceRewards(rewardsPerRun(DEN, 0, 1, 0), flagged);
+        expect(rewards.chestMinimum).toBe(true);
+        expect(rewards.tokenGuess).toBe(true);
+        expect(rewards.otherMinimum).toBe(false);
+        // The all-estimated chest contributes a flagged 0, and its figure is the refinement chest's alone
+        expect(rewards.chestEvPerRun).toBeCloseTo(0.02 * 50_000);
+        expect(rewards.items.find((item) => item.kind === 'chest' && item.minimum)).toMatchObject({ value: 0 });
+        expect(priceRewards(rewardsPerRun(DEN, 0, 1, 0), pricing)).toMatchObject({
+            chestMinimum: false,
+            tokenGuess: false,
+        });
+    });
+
     test('keys: one entry key per reward chest, one chest key per chest of either kind', () => {
         // Solo: the completion pays five shares of the chest and costs five
         // keys, not one. Refinement chests take a chest key and no entry key.

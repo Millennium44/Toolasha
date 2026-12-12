@@ -976,6 +976,20 @@ class ExpectedValueCalculator {
     }
 
     /**
+     * The unpriced and estimated drop counts recorded with a container's cached value, for a reader that took the
+     * cached figure and needs to know how firm it is. Both are 0 for a container not costed yet; they are written
+     * together with the cached value, so a cached figure always has the counts it was computed with.
+     * @param {string} itemHrid - Container item HRID
+     * @returns {{missingCount: number, estimatedCount: number}}
+     */
+    getContainerCounts(itemHrid) {
+        return {
+            missingCount: this.containerMissingCounts.get(itemHrid) || 0,
+            estimatedCount: this.containerEstimatedCounts.get(itemHrid) || 0,
+        };
+    }
+
+    /**
      * Get detailed drop breakdown for display
      * @param {string} containerHrid - Container HRID
      * @returns {Array} Array of drop objects

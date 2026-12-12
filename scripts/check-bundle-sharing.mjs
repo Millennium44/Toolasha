@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/chest-value-minimum.js',
+        // The loot log (ui) and the dungeon ROI board (combat) mark a chest valued on real prices alone
+        'Pure functions over an expected-value result and two string constants; no module state to share.',
+    ],
+    [
         'src/utils/skilling-success.js',
         // The labyrinth rooms (combat), the guild trial model (guild, run in workers too) and the skilling sim read it
         'Pure functions over the hostname and a stat table; no module state to share.',

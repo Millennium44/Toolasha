@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     dungeon: vi.fn(),
+    dungeonDetail: vi.fn(),
     labyrinth: vi.fn(),
     task: vi.fn(),
     getItemPrice: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('../../utils/token-valuation.js', () => ({
         '/items/pirate_token',
     ]),
     calculateDungeonTokenValue: mocks.dungeon,
+    calculateDungeonTokenValueDetail: mocks.dungeonDetail,
     calculateLabyrinthTokenValueDetail: mocks.labyrinth,
 }));
 vi.mock('../tasks/task-profit-calculator.js', () => ({
@@ -42,7 +44,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
 }));
 
-import { resolveCurrencyValue, isNonMarketCurrency } from './loot-log-currency.js';
+import { resolveCurrencyValue, isNonMarketCurrency, isCurrencyValueGuessed } from './loot-log-currency.js';
 
 describe('resolveCurrencyValue', () => {
     beforeEach(() => {
@@ -130,5 +132,24 @@ describe('resolveCurrencyValue for guild tokens', () => {
         expect(resolveCurrencyValue('/items/guild_token', 'ask')).toBeNull();
         mocks.guild.mockReturnValue({ gold: null, assumed: false });
         expect(resolveCurrencyValue('/items/guild_token', 'ask')).toBeNull();
+    });
+});
+
+describe('isCurrencyValueGuessed', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    test('a dungeon token whose best shop item is priced from the value map is a guess, on the side asked', () => {
+        mocks.dungeonDetail.mockImplementation((hrid, a, b, side) => ({ value: 10, estimated: side === 'bid' }));
+        expect(isCurrencyValueGuessed('/items/chimerical_token', 'bid')).toBe(true);
+        expect(isCurrencyValueGuessed('/items/chimerical_token', 'ask')).toBe(false);
+        expect(mocks.dungeonDetail).toHaveBeenCalledWith('/items/chimerical_token', undefined, undefined, 'bid');
+    });
+
+    test('a token with no valuation, and every other currency, is never a guess', () => {
+        mocks.dungeonDetail.mockReturnValue(null);
+        expect(isCurrencyValueGuessed('/items/chimerical_token')).toBe(false);
+        expect(isCurrencyValueGuessed('/items/cowbell')).toBe(false);
+        expect(isCurrencyValueGuessed('/items/task_token')).toBe(false);
+        expect(mocks.dungeonDetail).toHaveBeenCalledTimes(1);
     });
 });

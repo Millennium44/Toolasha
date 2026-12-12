@@ -22,6 +22,9 @@ const world = vi.hoisted(() => ({
     splitLabyrinth: false,
     settingListeners: {},
     askPerDrop: 2,
+    // What the loot log says about the value it priced: a chest valued on real-priced contents, a guessed token
+    minimum: false,
+    guess: false,
 }));
 
 /** How many times the panel summed the history, so the memo can be pinned */
@@ -123,7 +126,12 @@ vi.mock('./loot-log-stats.js', () => ({
         // Two coins per item at ask, one at bid, so a row's Value is predictable
         calculateTotalValue = (drops) => {
             const count = Object.values(drops || {}).reduce((sum, n) => sum + n, 0);
-            return { askTotal: count * world.askPerDrop, bidTotal: count };
+            return {
+                askTotal: count * world.askPerDrop,
+                bidTotal: count,
+                minimum: world.minimum,
+                guess: world.guess,
+            };
         };
         getActionName = (hrid) => hrid.split('/').pop().replace(/_/g, ' ');
         getActionCategory = (hrid) => hrid.split('/')[2] || null;
@@ -201,6 +209,8 @@ beforeEach(() => {
     world.splitLabyrinth = false;
     world.settingListeners = {};
     world.askPerDrop = 2;
+    world.minimum = false;
+    world.guess = false;
     analytics.aggregateCalls = 0;
     socket.handlers = {};
     observers.registered = [];
@@ -747,5 +757,50 @@ describe('splitting Labyrinth runs', () => {
             }),
         ]);
         expect(rows.map((row) => row.runStart)).toEqual(['2026-09-01T00:00:00Z', '']);
+    });
+});
+
+describe('a flagged value is marked on the row, the footer and the export', () => {
+    test('a minimum puts the mark and tooltip on the value and gold/hr cells and the grand total', async () => {
+        world.minimum = true;
+        world.history = [entry({ drops: { '/items/milk': 100 } })];
+        await open();
+
+        expect(text()).toContain('≥ 200 / 100');
+        expect(text()).toContain('Total value (ask/bid): ≥ 200 / 100');
+        const marked = bodyRows()[0].querySelectorAll('td[title]');
+        expect(marked.length).toBe(2);
+        expect(marked[0].title).toContain('A minimum');
+        expect(text()).not.toContain('could not be drawn');
+    });
+
+    test('a flagged zero reads as a minimum of nothing, not as no data', async () => {
+        world.minimum = true;
+        world.askPerDrop = 0;
+        world.history = [entry({ drops: { '/items/milk': 0 } })];
+        await open();
+        // bid is the item count (0), so both sides are 0
+        expect(text()).toContain('≥ 0 / 0');
+    });
+
+    test('a guessed token alone is marked with a tilde', async () => {
+        world.guess = true;
+        world.history = [entry()];
+        await open();
+        expect(text()).toContain('~200 / 100');
+    });
+
+    test('an unflagged row carries no mark and the CSV says so', async () => {
+        world.history = [entry()];
+        await open();
+        expect(text()).not.toMatch(/[≥~]\s?\d/);
+        const [row] = buildPivotCsvRows([buildRowView(entry({ actionCount: 10, entryCount: 1, totalTimeMs: HOUR }))]);
+        expect(row.minimum).toBe('');
+    });
+
+    test('the CSV flags a minimum row', () => {
+        world.minimum = true;
+        const [row] = buildPivotCsvRows([buildRowView(entry({ actionCount: 10, entryCount: 1, totalTimeMs: HOUR }))]);
+        expect(row.minimum).toBe('yes');
     });
 });

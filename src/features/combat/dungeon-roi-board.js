@@ -255,9 +255,15 @@ export function simReading(snapshot, dungeonHrid, tier) {
  * @param {Function} pricing.valueOf - `(itemHrid) => number|null`, net sell value of a reward
  * @param {Function} pricing.tokenValue - `(itemHrid) => number|null`, shop valuation of a token
  * @param {Function} pricing.isToken - `(itemHrid) => boolean`
+ * @param {Function} [pricing.isMinimum] - `(itemHrid) => boolean`, the reward's value counts only the real-priced
+ *   contents of a chest, so it is a floor
+ * @param {Function} [pricing.isGuess] - `(itemHrid) => boolean`, a token's value rests on a price the game's value
+ *   map supplied rather than a listing
  * @returns {{tokensPerRun: number, tokenHrid: string|null, tokenValuePerRun: number, chestsPerRun: number,
- *   refinementChestsPerRun: number, chestEvPerRun: number, otherValuePerRun: number,
- *   items: Array<{itemHrid: string, count: number, unitValue: number|null, value: number, kind: string}>}}
+ *   refinementChestsPerRun: number, chestEvPerRun: number, otherValuePerRun: number, tokenGuess: boolean,
+ *   chestMinimum: boolean, otherMinimum: boolean,
+ *   items: Array<{itemHrid: string, count: number, unitValue: number|null, value: number, kind: string,
+ *   minimum: boolean, guess: boolean}>}}
  */
 export function priceRewards(rewards, pricing) {
     const out = {
@@ -268,6 +274,9 @@ export function priceRewards(rewards, pricing) {
         refinementChestsPerRun: 0,
         chestEvPerRun: 0,
         otherValuePerRun: 0,
+        tokenGuess: false,
+        chestMinimum: false,
+        otherMinimum: false,
         items: [],
     };
 
@@ -290,12 +299,22 @@ export function priceRewards(rewards, pricing) {
             unitValue = pricing.valueOf?.(itemHrid) ?? null;
         }
 
+        // A zero that is a minimum (every content guessed) is a value of nothing real, not an unpriced reward
         const value = Number.isFinite(unitValue) && unitValue > 0 ? unitValue * count : 0;
-        if (kind === 'token') out.tokenValuePerRun += value;
-        else if (kind === 'chest') out.chestEvPerRun += value;
-        else out.otherValuePerRun += value;
+        const guess = kind === 'token' && Boolean(pricing.isGuess?.(itemHrid));
+        const minimum = kind !== 'token' && Boolean(pricing.isMinimum?.(itemHrid));
+        if (kind === 'token') {
+            out.tokenValuePerRun += value;
+            if (guess) out.tokenGuess = true;
+        } else if (kind === 'chest') {
+            out.chestEvPerRun += value;
+            if (minimum) out.chestMinimum = true;
+        } else {
+            out.otherValuePerRun += value;
+            if (minimum) out.otherMinimum = true;
+        }
 
-        out.items.push({ itemHrid, count, unitValue, value, kind });
+        out.items.push({ itemHrid, count, unitValue, value, kind, minimum, guess });
     }
 
     return out;
@@ -564,6 +583,12 @@ export function buildDungeonRoiRows(input) {
                 refinementChestsPerRun: rewards.refinementChestsPerRun,
                 chestEvPerRun: rewardsKnown ? rewards.chestEvPerRun : null,
                 otherValuePerRun: rewardsKnown ? rewards.otherValuePerRun : null,
+                // What the revenue (and the net and gold/hr built from it) rests on: a chest counted on its
+                // real-priced contents alone makes them a floor; a guessed token price is counted in them
+                tokenGuess: rewardsKnown && rewards.tokenGuess,
+                chestMinimum: rewardsKnown && rewards.chestMinimum,
+                revenueMinimum: rewardsKnown && (rewards.chestMinimum || rewards.otherMinimum),
+                revenueGuess: rewardsKnown && rewards.tokenGuess,
                 rewardItems: rewards.items,
                 revenuePerRun,
                 consumableCostPerHour,

@@ -36,7 +36,8 @@ import {
 } from '../../utils/gathering-drop-model.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import lootLogHistory from './loot-log-history.js';
-import { resolveCurrencyValue } from './loot-log-currency.js';
+import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currency.js';
+import { describeChestValue, valueMark } from '../../utils/chest-value-minimum.js';
 import { lootEntryIdentity } from './loot-log-analytics.js';
 import {
     reconstructEnhancingRun,
@@ -76,6 +77,7 @@ export const LOOT_LOG_CSV_COLUMNS = [
     { key: 'quantity', label: 'Quantity' },
     { key: 'askValue', label: 'Ask Value' },
     { key: 'bidValue', label: 'Bid Value' },
+    { key: 'minimum', label: 'Value Is Minimum' },
 ];
 
 /**
@@ -116,6 +118,8 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
                 quantity: count,
                 askValue: (info.askPerItem || 0) * count,
                 bidValue: (info.bidPerItem || 0) * count,
+                // A chest valued on its real-priced contents alone: the two values above are a floor
+                minimum: info.minimum ? 'yes' : '',
             });
         }
     }
@@ -151,6 +155,8 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
 
     let askTotal = 0;
     let bidTotal = 0;
+    let minimum = false;
+    let guess = false;
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
         const baseHrid = hrid.replace(/::\d+$/, '');
         const info = itemInfo(baseHrid);
@@ -158,14 +164,21 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
         const bidItemTotal = (info.bidPerItem || 0) * count;
         askTotal += askItemTotal;
         bidTotal += bidItemTotal;
+        minimum = minimum || Boolean(info.minimum);
+        guess = guess || Boolean(info.guess);
+        const itemMark = valueMark({ minimum: info.minimum, guess: info.guess }).prefix;
         lines.push(
-            `  ${info.name} ×${numberFormatter(count)} — ${formatLargeNumber(askItemTotal, 1)}/${formatLargeNumber(bidItemTotal, 1)}`
+            `  ${info.name} ×${numberFormatter(count)} — ${itemMark}${formatLargeNumber(askItemTotal, 1)}/${formatLargeNumber(bidItemTotal, 1)}`
         );
     }
 
-    lines.push(`Total: ${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)} (ask/bid)`);
+    const totalMark = valueMark({ minimum, guess }).prefix;
+    lines.push(`Total: ${totalMark}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)} (ask/bid)`);
     if (profit) {
-        lines.push(`Profit: ${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`);
+        const profitMark = valueMark({ minimum: profit.minimum, guess: profit.guess }).prefix;
+        lines.push(
+            `Profit: ${profitMark}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`
+        );
     }
 
     return lines.join('\n');
@@ -198,12 +211,16 @@ export function buildLootLogChatLine(
 
     let askTotal = 0;
     let bidTotal = 0;
+    let minimum = false;
+    let guess = false;
     const drops = [];
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
         const info = itemInfo(hrid.replace(/::\d+$/, ''));
         const ask = (info.askPerItem || 0) * count;
         askTotal += ask;
         bidTotal += (info.bidPerItem || 0) * count;
+        minimum = minimum || Boolean(info.minimum);
+        guess = guess || Boolean(info.guess);
         drops.push({ name: info.name, count, ask });
     }
     drops.sort((a, b) => b.ask - a.ask || b.count - a.count);
@@ -227,9 +244,15 @@ export function buildLootLogChatLine(
             const dropsPart = more > 0 ? (namedText ? `${namedText} +${more} more` : `+${more} more`) : namedText;
             if (dropsPart) parts.push(dropsPart);
         }
-        parts.push(`total ${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`);
-        if (profit)
-            parts.push(`profit ${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`);
+        parts.push(
+            `total ${valueMark({ minimum, guess }).prefix}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`
+        );
+        if (profit) {
+            const profitMark = valueMark({ minimum: profit.minimum, guess: profit.guess }).prefix;
+            parts.push(
+                `profit ${profitMark}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`
+            );
+        }
         const luck = luckPart();
         if (luck) parts.push(luck);
         return parts.join(' | ');
@@ -804,13 +827,17 @@ class LootLogStats {
     /**
      * Calculate total value of drops
      * @param {Object} drops - Drops object { [itemHrid]: count, ... }
-     * @returns {Object} { askTotal, bidTotal }
+     * @returns {{askTotal: number, bidTotal: number, minimum: boolean, guess: boolean}} `minimum`: a chest was
+     *   valued on its real-priced contents alone, so the totals are a floor; `guess`: a dungeon token priced
+     *   from the game's value map is counted at that price
      */
     calculateTotalValue(drops) {
         let askTotal = 0;
         let bidTotal = 0;
+        let minimum = false;
+        let guess = false;
 
-        if (!drops) return { askTotal, bidTotal };
+        if (!drops) return { askTotal, bidTotal, minimum, guess };
 
         for (const [hrid, count] of Object.entries(drops)) {
             // Strip enhancement level from HRID
@@ -829,18 +856,19 @@ class LootLogStats {
             if (askCurrency !== null || bidCurrency !== null) {
                 askTotal += (askCurrency ?? bidCurrency) * count;
                 bidTotal += (bidCurrency ?? askCurrency) * count;
+                if (isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid')) guess = true;
                 continue;
             }
 
-            // Check for openable containers (caches, chests) — use expected value
-            const itemDetails = dataManager.getItemDetails(baseHrid);
-            if (itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
-                const evData = expectedValueCalculator.calculateExpectedValue(baseHrid);
-                if (evData && evData.expectedValue > 0) {
-                    askTotal += evData.expectedValue * count;
-                    bidTotal += evData.expectedValue * count;
-                    continue;
-                }
+            // Openable containers (caches, chests) are worth their expected value. A chest holding a guessed
+            // price counts its real-priced contents only and flags the total a minimum; it never falls through
+            // to the chest's own market price, and its figure is already net of tax
+            const chest = this.chestPricing(baseHrid);
+            if (chest) {
+                askTotal += chest.value * count;
+                bidTotal += chest.value * count;
+                if (chest.minimum) minimum = true;
+                continue;
             }
 
             // Get market prices
@@ -854,7 +882,22 @@ class LootLogStats {
             bidTotal += bid * count;
         }
 
-        return { askTotal, bidTotal };
+        return { askTotal, bidTotal, minimum, guess };
+    }
+
+    /**
+     * What an openable item is worth as a drop, by its contents, and whether that is a minimum.
+     * One rule for every loot log figure that prices a chest — totals, profit, the per-item rows, the
+     * expected run value and the drop-luck model — so none measures a pricing gap against another.
+     * @param {string} baseHrid - Item HRID without an enhancement suffix
+     * @returns {{value: number, minimum: boolean}|null} Null when the item is not a chest or nothing priced it
+     *   (the caller then reads its market price); `value` is net of tax already
+     */
+    chestPricing(baseHrid) {
+        if (!expectedValueCalculator.isInitialized) return null;
+        if (!dataManager.getItemDetails(baseHrid)?.isOpenable) return null;
+        const evData = expectedValueCalculator.calculateExpectedValue(baseHrid);
+        return describeChestValue(evData, () => expectedValueCalculator.calculateFirmContainerValue(baseHrid));
     }
 
     /**
@@ -918,7 +961,9 @@ class LootLogStats {
      * minus the cost of consumed inputs.
      * @param {Object} logData - Log entry ({actionHrid, actionCount, drops})
      * @param {Object} [options] - Passed to {@link calculateInputCost}
-     * @returns {Object|null} { askProfit, bidProfit, inputs } or null when not computable
+     * @returns {{askProfit: number, bidProfit: number, inputs: Array<Object>, minimum: boolean, guess: boolean}|null}
+     *   Null when not computable. `minimum` and `guess` as for {@link calculateTotalValue}: the revenue side is a
+     *   floor, so the profit is too
      */
     calculateProfit(logData, options = {}) {
         if (!logData?.drops) return null;
@@ -930,6 +975,8 @@ class LootLogStats {
         // character never pays this tax at all — it has no market access to pay it on)
         let askRevenue = 0;
         let bidRevenue = 0;
+        let minimum = false;
+        let guess = false;
         const taxKeep = 1 - (isIronCowCharacter() ? 0 : MARKET_TAX);
         for (const [hrid, count] of Object.entries(logData.drops)) {
             const baseHrid = hrid.replace(/::\d+$/, '');
@@ -944,18 +991,19 @@ class LootLogStats {
             if (askCurrency !== null || bidCurrency !== null) {
                 askRevenue += (askCurrency ?? bidCurrency) * count;
                 bidRevenue += (bidCurrency ?? askCurrency) * count;
+                if (isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid')) guess = true;
                 continue;
             }
             // Container EV already taxes its market contents and keeps coins at
-            // face value. It is net revenue, so do not tax it a second time.
-            const itemDetails = dataManager.getItemDetails(baseHrid);
-            if (itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
-                const evData = expectedValueCalculator.calculateExpectedValue(baseHrid);
-                if (evData?.expectedValue > 0) {
-                    askRevenue += evData.expectedValue * count;
-                    bidRevenue += evData.expectedValue * count;
-                    continue;
-                }
+            // face value. It is net revenue, so do not tax it a second time. A chest whose contents
+            // include a guessed price counts its real-priced contents only and never reaches the
+            // market-price path below, which would tax and price the chest as if it were sold.
+            const chest = this.chestPricing(baseHrid);
+            if (chest) {
+                askRevenue += chest.value * count;
+                bidRevenue += chest.value * count;
+                if (chest.minimum) minimum = true;
+                continue;
             }
             const { askTotal, bidTotal } = this.calculateTotalValue({ [hrid]: count });
             askRevenue += askTotal * taxKeep;
@@ -966,6 +1014,8 @@ class LootLogStats {
             askProfit: askRevenue - inputCost.askCost,
             bidProfit: bidRevenue - inputCost.bidCost,
             inputs: inputCost.inputs,
+            minimum,
+            guess,
         };
     }
 
@@ -982,7 +1032,8 @@ class LootLogStats {
      * the monster, not the action, and production has none.
      * @param {string} actionHrid - Action HRID
      * @param {number} actionCount - Number of completed actions
-     * @returns {Object|null} { askExpected, bidExpected } or null when unavailable
+     * @returns {{askExpected: number, bidExpected: number, minimum: boolean}|null} Null when unavailable; `minimum`
+     *   when a chest in the table was valued on its real-priced contents alone
      */
     calculateExpectedRunValue(actionHrid, actionCount) {
         if (!actionHrid || !actionCount) return null;
@@ -1003,6 +1054,7 @@ class LootLogStats {
         let askExpected = 0;
         let bidExpected = 0;
         let hasAnyPrice = false;
+        let minimum = false;
         const addPriced = (itemHrid, count) => {
             if (!(count > 0)) return;
             if (itemHrid === '/items/coin') {
@@ -1015,6 +1067,7 @@ class LootLogStats {
             if (priced) {
                 askExpected += priced.ask;
                 bidExpected += priced.bid;
+                if (priced.minimum) minimum = true;
                 hasAnyPrice = true;
             }
         };
@@ -1054,7 +1107,7 @@ class LootLogStats {
 
         if (!hasAnyPrice) return null;
 
-        return { askExpected, bidExpected };
+        return { askExpected, bidExpected, minimum };
     }
 
     /**
@@ -1064,26 +1117,25 @@ class LootLogStats {
      * no lookup needed).
      * @param {string} itemHrid
      * @param {number} count
-     * @returns {{ask: number, bid: number}|null} Null when nothing prices it
+     * @returns {{ask: number, bid: number, minimum: boolean}|null} Null when nothing prices it
      */
     priceExpectedDrop(itemHrid, count) {
         const askCurrency = resolveCurrencyValue(itemHrid, 'ask');
         const bidCurrency = resolveCurrencyValue(itemHrid, 'bid');
         if (askCurrency !== null || bidCurrency !== null) {
-            return { ask: (askCurrency ?? bidCurrency) * count, bid: (bidCurrency ?? askCurrency) * count };
+            return {
+                ask: (askCurrency ?? bidCurrency) * count,
+                bid: (bidCurrency ?? askCurrency) * count,
+                minimum: false,
+            };
         }
 
-        const itemDetails = dataManager.getItemDetails(itemHrid);
-        if (itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
-            const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
-            if (evData && evData.expectedValue > 0) {
-                return { ask: evData.expectedValue * count, bid: evData.expectedValue * count };
-            }
-        }
+        const chest = this.chestPricing(itemHrid);
+        if (chest) return { ask: chest.value * count, bid: chest.value * count, minimum: chest.minimum };
 
         const prices = getItemPrices(itemHrid, 0);
         if (!prices) return null;
-        return { ask: (prices.ask || 0) * count, bid: (prices.bid || 0) * count };
+        return { ask: (prices.ask || 0) * count, bid: (prices.bid || 0) * count, minimum: false };
     }
 
     /**
@@ -1179,7 +1231,8 @@ class LootLogStats {
         if (!logData || !logData.drops) return;
 
         // Calculate total value
-        const { askTotal, bidTotal } = this.calculateTotalValue(logData.drops);
+        const { askTotal, bidTotal, minimum, guess } = this.calculateTotalValue(logData.drops);
+        const totalMark = valueMark({ minimum, guess });
 
         // Create wrapper div
         const wrapper = document.createElement('div');
@@ -1190,14 +1243,16 @@ class LootLogStats {
         const header = document.createElement('span');
         header.style.cssText = `color: ${config.COLOR_GOLD}; font-weight: bold;`;
 
-        if (askTotal === 0 && bidTotal === 0) {
+        // A flagged zero is a minimum of nothing real, which is not the same as no data
+        if (askTotal === 0 && bidTotal === 0 && !minimum) {
             header.textContent = 'Total Value: —';
             wrapper.appendChild(header);
             secondDiv.appendChild(wrapper);
             return;
         }
 
-        header.textContent = `▶ Total Value: ${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`;
+        header.textContent = `▶ Total Value: ${totalMark.prefix}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`;
+        if (totalMark.title) header.title = totalMark.title;
         header.style.cursor = 'pointer';
         wrapper.appendChild(header);
 
@@ -1234,7 +1289,9 @@ class LootLogStats {
         if (profit) {
             const profitLine = document.createElement('div');
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(profit.askProfit, profit.bidProfit)};`;
-            profitLine.textContent = `Profit: ${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`;
+            const profitMark = valueMark({ minimum: profit.minimum, guess: profit.guess });
+            profitLine.textContent = `Profit: ${profitMark.prefix}${formatLargeNumber(profit.askProfit, 1)}/${formatLargeNumber(profit.bidProfit, 1)}`;
+            if (profitMark.title) profitLine.title = profitMark.title;
             wrapper.appendChild(profitLine);
         }
 
@@ -1248,7 +1305,7 @@ class LootLogStats {
 
             const expectedLine = document.createElement('div');
             expectedLine.style.cssText = 'text-align: right; font-size: 0.9em; color: #aaa;';
-            expectedLine.textContent = `Expected: ${formatLargeNumber(expected.askExpected, 1)}/${formatLargeNumber(expected.bidExpected, 1)} (`;
+            expectedLine.textContent = `Expected: ${valueMark({ minimum: expected.minimum }).prefix}${formatLargeNumber(expected.askExpected, 1)}/${formatLargeNumber(expected.bidExpected, 1)} (`;
 
             const ratioSpan = document.createElement('span');
             ratioSpan.style.cssText = `color: ${ratio.color}; font-weight: bold;`;
@@ -1300,11 +1357,8 @@ class LootLogStats {
         const currencyValue = resolveCurrencyValue(itemHrid, 'ask');
         if (currencyValue !== null) return currencyValue;
 
-        const itemDetails = dataManager.getItemDetails(itemHrid);
-        if (itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
-            const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
-            if (evData && evData.expectedValue > 0) return evData.expectedValue;
-        }
+        const chest = this.chestPricing(itemHrid);
+        if (chest) return chest.value;
 
         const ask = getItemPrices(itemHrid, 0)?.ask;
         return ask > 0 ? ask : null;
@@ -1645,7 +1699,7 @@ class LootLogStats {
         const items = [];
         for (const [hrid, count] of Object.entries(drops)) {
             const baseHrid = hrid.replace(/::\d+$/, '');
-            const { name, askPerItem, bidPerItem } = this.resolveItemPricing(baseHrid);
+            const { name, askPerItem, bidPerItem, minimum, guess } = this.resolveItemPricing(baseHrid);
 
             items.push({
                 hrid: baseHrid,
@@ -1655,6 +1709,8 @@ class LootLogStats {
                 bidPerItem,
                 askTotal: askPerItem * count,
                 bidTotal: bidPerItem * count,
+                minimum,
+                guess,
             });
         }
 
@@ -1705,8 +1761,10 @@ class LootLogStats {
             const totalSpan = document.createElement('span');
             totalSpan.style.cssText = `color: ${config.COLOR_GOLD}; flex-shrink: 0; text-align: right;`;
 
-            if (item.askTotal > 0 || item.bidTotal > 0) {
-                totalSpan.textContent = `${formatLargeNumber(item.askTotal, 1)}/${formatLargeNumber(item.bidTotal, 1)}`;
+            if (item.askTotal > 0 || item.bidTotal > 0 || item.minimum) {
+                const itemMark = valueMark({ minimum: item.minimum, guess: item.guess });
+                totalSpan.textContent = `${itemMark.prefix}${formatLargeNumber(item.askTotal, 1)}/${formatLargeNumber(item.bidTotal, 1)}`;
+                if (itemMark.title) totalSpan.title = itemMark.title;
             } else {
                 totalSpan.textContent = '—';
             }
@@ -1786,36 +1844,48 @@ class LootLogStats {
      * the row on screen.
      *
      * @param {string} baseHrid - Item HRID with any enhancement level stripped
-     * @returns {{name: string, askPerItem: number, bidPerItem: number}}
+     * @returns {{name: string, askPerItem: number, bidPerItem: number, minimum: boolean, guess: boolean}}
+     *   `minimum`: a chest valued on its real-priced contents alone; `guess`: a dungeon token priced from the
+     *   game's value map
      */
     resolveItemPricing(baseHrid) {
         if (baseHrid === '/items/coin') {
-            return { name: 'Coins', askPerItem: 1, bidPerItem: 1 };
+            return { name: 'Coins', askPerItem: 1, bidPerItem: 1, minimum: false, guess: false };
         }
 
         const itemDetails = dataManager.getItemDetails(baseHrid);
         const name = itemDetails?.name || baseHrid.split('/').pop().replace(/_/g, ' ');
         let askPerItem = 0;
         let bidPerItem = 0;
+        let minimum = false;
+        let guess = false;
+        // Priced by a currency rule or by its contents: neither falls back to a market price
+        let resolved = false;
 
         const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
         const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
         if (askCurrency !== null || bidCurrency !== null) {
             askPerItem = askCurrency ?? bidCurrency;
             bidPerItem = bidCurrency ?? askCurrency;
+            guess = isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid');
+            resolved = true;
         }
 
-        // Check for openable containers — use expected value
-        if (askPerItem === 0 && itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
-            const evData = expectedValueCalculator.calculateExpectedValue(baseHrid);
-            if (evData && evData.expectedValue > 0) {
-                askPerItem = evData.expectedValue;
-                bidPerItem = evData.expectedValue;
+        // Check for openable containers — use expected value. A chest holding a guessed price is valued on its
+        // real-priced contents, which may be 0: that is a flagged minimum, not a reason to read the chest's
+        // own market price
+        if (!resolved) {
+            const chest = this.chestPricing(baseHrid);
+            if (chest) {
+                askPerItem = chest.value;
+                bidPerItem = chest.value;
+                minimum = chest.minimum;
+                resolved = true;
             }
         }
 
         // Fall back to market prices
-        if (askPerItem === 0 && bidPerItem === 0) {
+        if (!resolved && askPerItem === 0 && bidPerItem === 0) {
             const prices = getItemPrices(baseHrid, 0);
             if (prices) {
                 askPerItem = prices.ask || 0;
@@ -1823,7 +1893,7 @@ class LootLogStats {
             }
         }
 
-        return { name, askPerItem, bidPerItem };
+        return { name, askPerItem, bidPerItem, minimum, guess };
     }
 
     /**
@@ -1900,7 +1970,8 @@ class LootLogStats {
         thirdDiv.appendChild(avgTimeSpan);
 
         // Calculate total value for daily output
-        const { askTotal, bidTotal } = this.calculateTotalValue(logData.drops);
+        const { askTotal, bidTotal, minimum, guess } = this.calculateTotalValue(logData.drops);
+        const dayMark = valueMark({ minimum, guess });
         const dayValueAsk = this.calculateDailyOutput(askTotal, duration);
         const dayValueBid = this.calculateDailyOutput(bidTotal, duration);
 
@@ -1916,12 +1987,14 @@ class LootLogStats {
             ? ''
             : `Extrapolated from ${Math.round(duration)}s of activity — too short to be a daily rate`;
 
-        if (dayValueAsk === 0 && dayValueBid === 0) {
+        if (dayValueAsk === 0 && dayValueBid === 0 && !minimum) {
             dayValueSpan.textContent = 'Daily Output: —';
         } else {
             dayValueSpan.textContent =
-                `Daily Output: ${formatLargeNumber(dayValueAsk, 1)}/${formatLargeNumber(dayValueBid, 1)}` + rateSuffix;
-            if (rateTitle) dayValueSpan.title = rateTitle;
+                `Daily Output: ${dayMark.prefix}${formatLargeNumber(dayValueAsk, 1)}/${formatLargeNumber(dayValueBid, 1)}` +
+                rateSuffix;
+            const dayTitle = [dayMark.title, rateTitle].filter(Boolean).join(' ');
+            if (dayTitle) dayValueSpan.title = dayTitle;
         }
 
         dayValueSpan.style.float = 'right';
@@ -1938,10 +2011,12 @@ class LootLogStats {
             dayProfitSpan.className = 'mwi-loot-log-day-profit';
             const dayProfitAsk = (profit.askProfit * 86400) / duration;
             const dayProfitBid = (profit.bidProfit * 86400) / duration;
+            const dayProfitMark = valueMark({ minimum: profit.minimum, guess: profit.guess });
             dayProfitSpan.textContent =
-                `Daily Profit: ${formatLargeNumber(dayProfitAsk, 1)}/${formatLargeNumber(dayProfitBid, 1)}` +
+                `Daily Profit: ${dayProfitMark.prefix}${formatLargeNumber(dayProfitAsk, 1)}/${formatLargeNumber(dayProfitBid, 1)}` +
                 rateSuffix;
-            if (rateTitle) dayProfitSpan.title = rateTitle;
+            const dayProfitTitle = [dayProfitMark.title, rateTitle].filter(Boolean).join(' ');
+            if (dayProfitTitle) dayProfitSpan.title = dayProfitTitle;
             dayProfitSpan.style.float = 'right';
             dayProfitSpan.style.color = this.getProfitColor(dayProfitAsk, dayProfitBid);
             dayProfitSpan.style.fontWeight = 'bold';

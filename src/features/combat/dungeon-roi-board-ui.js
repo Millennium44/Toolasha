@@ -19,7 +19,8 @@ import dungeonTrackerStorage, { filterRunsForCharacter, currentCharacter } from 
 import { buildDungeonRoiRows, sortRoiRows, whatIfFigures, ROI_SORT_COLUMNS } from './dungeon-roi-board.js';
 import { loadAllZonesSnapshot } from '../../utils/all-zones-snapshot.js';
 import { describeKeyCosts } from '../../utils/key-cost.js';
-import { calculateDungeonTokenValue } from '../../utils/token-valuation.js';
+import { calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
+import { describeChestValue, valueMark } from '../../utils/chest-value-minimum.js';
 import { entryKeyFor } from '../../utils/key-ledger.js';
 import { DUNGEON_CHEST_ENTRY_KEYS, DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { formatKMB } from '../../utils/formatters.js';
@@ -185,19 +186,49 @@ function consumableBuyPrice(itemHrid) {
  * @returns {Object} `pricing` for `buildDungeonRoiRows`
  */
 function livePricing(keyCosts) {
+    // One pass's chest figures, so the value and its flag come from one computation
+    const chests = new Map();
+    const chestValue = (itemHrid) => {
+        if (chests.has(itemHrid)) return chests.get(itemHrid);
+        let chest = null;
+        if (dataManager.getItemDetails(itemHrid)?.isOpenable) {
+            // Containers are priced at their expected value; the calculator caches
+            // one once it has been asked, so ask before resolving
+            const ev =
+                expectedValueCalculator.getCachedValue(itemHrid) ||
+                expectedValueCalculator.calculateSingleContainer(itemHrid);
+            if (ev > 0) {
+                // A chest holding a price only the game's value map supplied is valued on its real-priced
+                // contents and flagged a minimum. The figure is net of tax already, so it is not taxed again
+                const counts = expectedValueCalculator.getContainerCounts?.(itemHrid);
+                chest = describeChestValue(
+                    {
+                        expectedValue: ev,
+                        estimatedCount: counts?.estimatedCount || 0,
+                        isPartial: (counts?.missingCount || 0) > 0,
+                    },
+                    () => expectedValueCalculator.calculateFirmContainerValue?.(itemHrid)
+                );
+            }
+        }
+        chests.set(itemHrid, chest);
+        return chest;
+    };
+    const tokenDetails = new Map();
+    const tokenDetail = (itemHrid) => {
+        if (!tokenDetails.has(itemHrid)) tokenDetails.set(itemHrid, calculateDungeonTokenValueDetail(itemHrid));
+        return tokenDetails.get(itemHrid);
+    };
     return {
         rewardsPerRun: rewardsPerCompletion,
         isToken: (itemHrid) => DUNGEON_TOKENS.has(itemHrid),
-        tokenValue: (itemHrid) => calculateDungeonTokenValue(itemHrid),
+        tokenValue: (itemHrid) => tokenDetail(itemHrid)?.value ?? null,
+        isGuess: (itemHrid) => Boolean(tokenDetail(itemHrid)?.estimated),
+        isMinimum: (itemHrid) => Boolean(chestValue(itemHrid)?.minimum),
         valueOf: (itemHrid) => {
-            // Containers are priced at their expected value; the calculator caches
-            // one once it has been asked, so ask before resolving
-            if (dataManager.getItemDetails(itemHrid)?.isOpenable) {
-                const ev =
-                    expectedValueCalculator.getCachedValue(itemHrid) ||
-                    expectedValueCalculator.calculateSingleContainer(itemHrid);
-                if (ev > 0) return ev;
-            }
+            // A chest with a figure (even a flagged 0) never falls through to its own market price
+            const chest = chestValue(itemHrid);
+            if (chest) return chest.value;
             const resolved = expectedValueCalculator.resolveSellSideValue(itemHrid);
             if (!resolved || !(resolved.value > 0)) return null;
             return resolved.needsTax ? taxedDropValue(itemHrid, resolved.value) : resolved.value;
@@ -233,6 +264,25 @@ function clock(seconds) {
 function gold(value) {
     if (!Number.isFinite(value)) return '—';
     return formatKMB(value);
+}
+
+/**
+ * A figure with its minimum or guess mark in front, when it has a figure to mark.
+ * @param {number|null} value - Coins
+ * @param {{prefix: string}} mark - From `valueMark`
+ * @returns {string}
+ */
+function markedGold(value, mark) {
+    return Number.isFinite(value) ? `${mark.prefix}${gold(value)}` : gold(value);
+}
+
+/**
+ * Tooltip lines, skipping the empty ones.
+ * @param {...string} notes - Tooltip pieces
+ * @returns {string}
+ */
+function joinNotes(...notes) {
+    return notes.filter(Boolean).join('\n');
 }
 
 /** Why a measured food bill was set aside, when it was */
@@ -721,24 +771,34 @@ class DungeonRoiBoardUI {
                           })
                           .join('\n'),
         });
-        cell(gold(row.tokenValuePerRun), {
+        const tokenMark = valueMark({ guess: row.tokenGuess });
+        cell(markedGold(row.tokenValuePerRun, tokenMark), {
             color: '#5fda5f',
             title:
                 row.rewardsKnown === false
                     ? 'Unknown: the dungeon reward table is unavailable'
-                    : row.tokenHrid
-                      ? `${row.tokensPerRun.toFixed(1)} tokens per run at the best shop line`
-                      : 'No tokens in this reward table',
+                    : joinNotes(
+                          row.tokenHrid
+                              ? `${row.tokensPerRun.toFixed(1)} tokens per run at the best shop line`
+                              : 'No tokens in this reward table',
+                          tokenMark.title
+                      ),
         });
-        cell(gold(row.chestEvPerRun), {
+        const chestMark = valueMark({ minimum: row.chestMinimum });
+        cell(markedGold(row.chestEvPerRun, chestMark), {
             color: '#5fda5f',
             title:
                 row.rewardsKnown === false
                     ? 'Unknown: the dungeon reward table is unavailable'
-                    : `${row.chestsPerRun.toFixed(2)} chest${row.chestsPerRun === 1 ? '' : 's'}` +
-                      (row.refinementChestsPerRun > 0 ? ` + ${row.refinementChestsPerRun.toFixed(3)} refinement` : '') +
-                      ' per run, at expected value' +
-                      (row.otherValuePerRun > 0 ? `; other rewards ${gold(row.otherValuePerRun)}` : ''),
+                    : joinNotes(
+                          `${row.chestsPerRun.toFixed(2)} chest${row.chestsPerRun === 1 ? '' : 's'}` +
+                              (row.refinementChestsPerRun > 0
+                                  ? ` + ${row.refinementChestsPerRun.toFixed(3)} refinement`
+                                  : '') +
+                              ' per run, at expected value' +
+                              (row.otherValuePerRun > 0 ? `; other rewards ${gold(row.otherValuePerRun)}` : ''),
+                          chestMark.title
+                      ),
         });
         cell(gold(row.consumableCostPerRun), {
             color: '#ff6b6b',
@@ -755,18 +815,21 @@ class DungeonRoiBoardUI {
                         : 'No measured or simulated consumption',
             mark: row.consumableSource === 'sim' ? 'sim' : null,
         });
-        cell(gold(row.netPerRun), {
+        // Net, gold/hr and the per-day what-if are built from the revenue, so they carry its mark
+        const revenueMark = valueMark({ minimum: row.revenueMinimum, guess: row.revenueGuess });
+        cell(markedGold(row.netPerRun, revenueMark), {
             color: row.costComplete === false ? '#666' : row.netPerRun >= 0 ? '#fff' : '#ff6b6b',
-            title: row.costComplete === false ? costGapNote(row) : netNote(row),
+            title: row.costComplete === false ? costGapNote(row) : joinNotes(netNote(row), revenueMark.title),
         });
-        cell(gold(row.netPerHour), {
+        cell(markedGold(row.netPerHour, revenueMark), {
             color: !Number.isFinite(row.netPerHour) ? '#666' : row.netPerHour >= 0 ? '#5fda5f' : '#ff6b6b',
             title:
                 row.costComplete === false
                     ? costGapNote(row)
-                    : row.runsPerHour
-                      ? `${row.runsPerHour.toFixed(2)} runs/hr`
-                      : 'Needs a clear time',
+                    : joinNotes(
+                          row.runsPerHour ? `${row.runsPerHour.toFixed(2)} runs/hr` : 'Needs a clear time',
+                          revenueMark.title
+                      ),
             mark: row.clearSource === 'sim' && Number.isFinite(row.netPerHour) ? 'sim' : null,
         });
         cell(Number.isFinite(row.xpPerHour) ? formatKMB(row.xpPerHour) : '—', {
@@ -807,9 +870,9 @@ class DungeonRoiBoardUI {
                 }
             }
             const capMark = known && what.runsCappedFrom !== null ? ` (max ${what.runsPerDay.toFixed(1)})` : '';
-            cell(known ? `${gold(what.netPerDay)}${capMark}` : '—', {
+            cell(known ? `${revenueMark.prefix}${gold(what.netPerDay)}${capMark}` : '—', {
                 color: !known ? '#666' : what.netPerDay >= 0 ? '#5fda5f' : '#ff6b6b',
-                title,
+                title: known ? joinNotes(title, revenueMark.title) : title,
             });
         }
 
