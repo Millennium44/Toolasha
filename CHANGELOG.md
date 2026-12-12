@@ -6,6 +6,20 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Account panel lists your current character once
+
+The character you were logged in as could appear twice, with the second copy able to show as an idle alt.
+
+### Chat pop-out links and mentions
+
+- A message with an item or market link showed "{{0}}" in the pop-out, with the link at the end. The link now sits where it was written.
+- An @mention from a player you blocked no longer raises the badge on a chat tab.
+- A mention that arrives while its list is open is now added to the list. Closing the list used to clear it unseen.
+
+### Labyrinth best level uses your own tea crate
+
+The gap beside "Best" on skilling rows always assumed an Expert Tea Crate. It now counts the crate you picked: 5, 10 or 15 levels, or none.
+
 ### Enhancement Tracker charges the mirror only when it is used
 
 The game uses a Philosopher's Mirror from your protect-from level up. Below that the tracker charged a mirror and a copy for an ordinary attempt, and at +1 it charged materials when the mirror was used.

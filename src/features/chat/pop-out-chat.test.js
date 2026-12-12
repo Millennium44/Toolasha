@@ -408,6 +408,50 @@ describe('pop-out chat window: blocked-message count', () => {
  * document — see the file header) can only be exercised through the HTML its
  * embedded `<script>` produces, the same way the rest of this file does.
  */
+describe('pop-out chat window: link placeholders in a message', () => {
+    const skillLink = (skillHrid, skillLevel) => ({ linkType: '/chat_link_types/skill', skillHrid, skillLevel });
+
+    test('each {{n}} becomes its link in place and is not repeated after the text', () => {
+        const chat = new PopOutChat();
+        chat.relayChannel = { postMessage: vi.fn() };
+
+        chat._onChatMessage({
+            message: {
+                id: '1',
+                chan: '/chat_channel_types/general',
+                sName: 'Seller',
+                m: 'I am {{1}} and {{0}} too',
+                isSystemMessage: false,
+                linksMetadata: JSON.stringify([skillLink('/skills/magic', 80), skillLink('/skills/attack', 90)]),
+            },
+        });
+
+        const [relayed] = chat.messageBuffer.get('/chat_channel_types/general');
+        expect(relayed.m).toBe('I am [Attack Lv.90] and [Magic Lv.80] too');
+        expect(relayed.renderedLinks).toEqual([]);
+    });
+
+    test('a link the text never names still trails the line, and a stray placeholder is dropped', () => {
+        const chat = new PopOutChat();
+        chat.relayChannel = { postMessage: vi.fn() };
+
+        chat._onChatMessage({
+            message: {
+                id: '2',
+                chan: '/chat_channel_types/general',
+                sName: 'Seller',
+                m: 'look {{0}} {{5}}',
+                isSystemMessage: false,
+                linksMetadata: JSON.stringify([skillLink('/skills/magic', 80), skillLink('/skills/attack', 90)]),
+            },
+        });
+
+        const [relayed] = chat.messageBuffer.get('/chat_channel_types/general');
+        expect(relayed.m).toBe('look [Magic Lv.80] ');
+        expect(relayed.renderedLinks).toEqual(['[Attack Lv.90]']);
+    });
+});
+
 describe('pop-out chat window: chat_message_updated (deletion)', () => {
     test('id rides along on every resolved message, for later deletion to key on', () => {
         const chat = new PopOutChat();

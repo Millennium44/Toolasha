@@ -425,6 +425,18 @@ describe('reading it all back out of storage', () => {
         expect(account.characters.map((row) => row.id).sort()).toEqual(['a', 'b', 'c', 'char-1', 'd']);
     });
 
+    test('a numeric character id from the game is the same member as its stored rows', async () => {
+        game.id = 30404;
+        db.stores.networthHistory = { networth_30404: [{ t: now - HOUR, total: 100 }] };
+        db.stores.queueSnapshots = { queueSnapshot_b: { characterId: 'b', characterName: 'Alt', timestamp: now } };
+
+        const account = await readAccount(now);
+
+        expect(account.characters.map((row) => row.id).sort()).toEqual(['30404', 'b']);
+        expect(account.characters.find((row) => row.id === '30404').isCurrent).toBe(true);
+        expect(account.currentId).toBe('30404');
+    });
+
     test('the 24h and 7d changes come from the full history, not the chart series', async () => {
         // Hourly +1000 for a year: more points than the chart budget, so thinning drops the 24h baseline
         const end = 8760 * HOUR;

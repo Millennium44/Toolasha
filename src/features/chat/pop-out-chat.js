@@ -73,6 +73,18 @@ function resolveMessage(message) {
     }
 
     let resolvedText = message.m || '';
+    if (!message.isSystemMessage && renderedLinks.length > 0) {
+        // The text carries a `{{n}}` placeholder wherever link n renders (live: "{{0}} test link"); the game never
+        // shows it literally, so each takes its link's words and only a link the text never names trails the line
+        const used = new Set();
+        resolvedText = resolvedText.replace(/\{\{(\d+)\}\}/g, (whole, n) => {
+            const words = renderedLinks[Number(n)];
+            if (words === undefined) return '';
+            used.add(Number(n));
+            return words;
+        });
+        renderedLinks = renderedLinks.filter((words, index) => !used.has(index));
+    }
     if (message.isSystemMessage && message.systemMetadata) {
         try {
             const meta = JSON.parse(message.systemMetadata);

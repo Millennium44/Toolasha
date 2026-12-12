@@ -93,12 +93,29 @@ class MentionTracker {
         const text = message.m || '';
         const channel = message.chan || '';
 
-        if (this.isMentioned(text)) {
+        // The game never shows a blocked player's lines, so their @mention is not one the player can see
+        if (this.isMentioned(text) && !this.isBlockedSender(message)) {
             const log = this.mentionLog.get(channel) || [];
             log.push({ sName: message.sName, m: text, t: message.t, id: message.id });
             this.mentionLog.set(channel, log);
             this.updateBadge(channel);
+            // An open popup for this channel is closing-clears-the-log: it must show the new line too, or closing
+            // it drops a mention nobody saw
+            mentionPopup.updateIfOpen(channel, log, this.getChannelDisplayName(channel));
         }
+    }
+
+    /**
+     * Whether the sender is a player this character blocked, by character id or by name (any case).
+     * @param {Object} message - The chat message
+     * @returns {boolean}
+     */
+    isBlockedSender(message) {
+        const blocked = dataManager.getBlockedCharacterMap?.();
+        if (!blocked || typeof blocked !== 'object') return false;
+        if (message.cId != null && Object.prototype.hasOwnProperty.call(blocked, String(message.cId))) return true;
+        const name = String(message.sName || '').toLowerCase();
+        return Object.values(blocked).some((entry) => String(entry).toLowerCase() === name);
     }
 
     /**
