@@ -459,6 +459,24 @@ describe('costing a target', () => {
         expect(watchedTargets()[0].cost).toBe(100_000_000);
     });
 
+    test('the cost hover only claims a trade-in while the old piece is being sold', () => {
+        watchTarget('/items/holy_sword');
+        equipmentSavingsPanel.show();
+        const hover = () =>
+            [...equipmentSavingsPanel.panel.querySelectorAll('[title]')]
+                .map((node) => node.title)
+                .find((title) => title.includes('to buy'));
+
+        expect(hover()).toContain('less');
+
+        setNoSell(true);
+        equipmentSavingsPanel.render();
+        // Keep old gear: the card counts the full ask, so the hover cannot say it is netted off
+        expect(watchedTargets()[0].cost).toBe(100_000_000);
+        expect(hover()).not.toContain('less');
+        expect(hover()).toContain('Keeping your');
+    });
+
     test('an unpriced target is unknown rather than affordable', () => {
         // Zero cost would report it as already bought, which is the most
         // misleading thing this could say

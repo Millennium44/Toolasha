@@ -3192,6 +3192,41 @@ function progressBar(fraction) {
 }
 
 /**
+ * What the cost figure on a card is made of, said the way the card is counting it.
+ *
+ * The trade-in clause is only true while the old piece is being sold (Keep old gear turns it off, and
+ * a build that consumes the worn copy cannot sell it), and "to buy" is only true of the buy route:
+ * an enhancing or crafted card is not quoting the target's ask.
+ *
+ * @param {Object} target - A costed target
+ * @returns {string}
+ */
+function costFigureTitle(target) {
+    if (target.cost === null) {
+        return 'Nobody is selling this, so what it would cost is unknown rather than nothing.';
+    }
+    if (target.route === 'mirror' && target.mirrorBuild) {
+        return (
+            `${formatKMB(target.cost)} in coins to build it with a Philosopher's Mirror. ` +
+            mirrorBuildSummary(target.mirrorBuild)
+        );
+    }
+
+    const sells = Boolean(target.worn) && !target.noSell && !target.wornConsumed;
+    const tradeIn = sells ? `, less ${formatKMB(target.worn.bid)} for your ${target.worn.name}` : '';
+    if (target.enhancing) return `${formatKMB(target.cost)} to enhance it yourself${tradeIn}.`;
+    if (target.route === 'craft' || (target.route === null && target.crafted)) {
+        return `${formatKMB(target.cost)} to craft it from its materials${tradeIn}.`;
+    }
+    if (target.worn) {
+        return target.noSell
+            ? `${formatKMB(target.ask)} to buy. Keeping your ${target.worn.name}, so nothing is traded in.`
+            : `${formatKMB(target.ask)} to buy${tradeIn}.`;
+    }
+    return `${formatKMB(target.ask)} to buy. Nothing in that slot to trade in.`;
+}
+
+/**
  * One target: what it is, what it costs, how far along, and how long.
  *
  * @param {Object} target - From `watchedTargets`
@@ -3247,15 +3282,7 @@ function targetCard(target) {
     const cost = document.createElement('span');
     cost.textContent = target.cost === null ? 'no price' : formatKMB(target.cost);
     cost.style.color = target.cost === null ? ROW_COLORS.bad : ROW_COLORS.gold;
-    cost.title =
-        target.cost === null
-            ? 'Nobody is selling this, so what it would cost is unknown rather than nothing.'
-            : target.route === 'mirror' && target.mirrorBuild
-              ? `${formatKMB(target.cost)} in coins to build it with a Philosopher's Mirror. ` +
-                mirrorBuildSummary(target.mirrorBuild)
-              : target.worn
-                ? `${formatKMB(target.ask)} to buy, less ${formatKMB(target.worn.bid)} for your ${target.worn.name}.`
-                : `${formatKMB(target.ask)} to buy. Nothing in that slot to trade in.`;
+    cost.title = costFigureTitle(target);
 
     const remove = document.createElement('button');
     remove.textContent = '✕';
