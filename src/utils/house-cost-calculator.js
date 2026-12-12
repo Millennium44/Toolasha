@@ -70,7 +70,7 @@ export async function initialize() {
  * @param {'buy'|'ask'} [pricing='buy'] - 'buy' follows the Buy dropdown; 'ask' is the instant ask
  * @returns {number} Price in coins
  */
-function materialUnitPrice(itemHrid, pricing = 'buy') {
+export function materialUnitPrice(itemHrid, pricing = 'buy') {
     if (pricing !== 'ask') {
         const configured = getItemPrice(itemHrid, { context: 'profit', side: 'buy' });
         if (configured !== null && configured !== 0) {
