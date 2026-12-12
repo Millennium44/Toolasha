@@ -476,10 +476,10 @@ describe('reading a buff map', () => {
         // A double conversion shows a 30-second buff as 30 nanoseconds or 30
         // billion seconds; a missed one shows it as 30 billion
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 30) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 30) }],
+            monsters: [],
         });
-        expect(chipsOn('monsters', 0)[0].lastElementChild.textContent).toBe('30');
+        expect(chipsOn('players', 0)[0].lastElementChild.textContent).toBe('30');
     });
 
     test('durations are nanoseconds', () => {
@@ -526,10 +526,10 @@ describe('one cast, one chip', () => {
 
     test('a lone effect is unchanged: its own hrid, its own title, no count', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
-        const chip = chipsOn('monsters', 0)[0];
+        const chip = chipsOn('players', 0)[0];
         expect(chip.getAttribute(CHIP_MARK)).toBe('/buff_uniques/weaken');
         expect(chip.title).toBe('Debuff: /buff_uniques/weaken');
         expect(chip.textContent).not.toContain('×');
@@ -634,10 +634,24 @@ describe('seeding and reconciling', () => {
             ],
         });
 
-        expect(strips()).toHaveLength(2);
+        expect(strips()).toHaveLength(1);
         expect(chipsOn('players', 0)).toHaveLength(1);
         expect(chipsOn('players', 1)).toHaveLength(0);
-        expect(chipsOn('monsters', 0)).toHaveLength(1);
+    });
+
+    test('monsters get no strip: a debuff on one is not drawn, from a new battle or from a tick', () => {
+        send('new_battle', {
+            players: [{ name: 'Alice' }],
+            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+        });
+        expect(chipsOn('monsters', 0)).toHaveLength(0);
+
+        send('battle_updated', {
+            mMap: { 0: { combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) } },
+        });
+        expect(chipsOn('monsters', 0)).toHaveLength(0);
+        expect(strips()).toHaveLength(0);
+        expect(bars.ticking).toBe(false);
     });
 
     test('the join for a player is the name, never the slot', () => {
@@ -658,27 +672,27 @@ describe('seeding and reconciling', () => {
         });
     });
 
-    test('a tick carrying a new debuff on a monster adds it', () => {
-        send('new_battle', { players: [{ name: 'Alice' }], monsters: [{ combatBuffMap: {} }] });
-        expect(chipsOn('monsters', 0)).toHaveLength(0);
+    test('a tick carrying a new effect on a player adds it', () => {
+        send('new_battle', { players: [{ name: 'Alice' }], monsters: [] });
+        expect(chipsOn('players', 0)).toHaveLength(0);
 
         send('battle_updated', {
-            mMap: { 0: { combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) } },
+            pMap: { 0: { combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) } },
         });
-        const chips = chipsOn('monsters', 0);
+        const chips = chipsOn('players', 0);
         expect(chips).toHaveLength(1);
         expect(chips[0].getAttribute(CHIP_MARK)).toBe('/buff_uniques/weaken');
     });
 
     test('a tick that stops listing an effect removes it', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
-        expect(chipsOn('monsters', 0)).toHaveLength(1);
+        expect(chipsOn('players', 0)).toHaveLength(1);
 
-        send('battle_updated', { mMap: { 0: { combatBuffMap: {} } } });
-        expect(chipsOn('monsters', 0)).toHaveLength(0);
+        send('battle_updated', { pMap: { 0: { combatBuffMap: {} } } });
+        expect(chipsOn('players', 0)).toHaveLength(0);
         // And the strip itself goes with the last chip, rather than sitting
         // there as an empty box holding the tile taller
         expect(strips()).toHaveLength(0);
@@ -686,14 +700,14 @@ describe('seeding and reconciling', () => {
 
     test('an effect expires on the clock, without a message saying so', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
-        expect(chipsOn('monsters', 0)).toHaveLength(1);
+        expect(chipsOn('players', 0)).toHaveLength(1);
 
         vi.setSystemTime(NOW + 16_000);
         feature.redraw();
-        expect(chipsOn('monsters', 0)).toHaveLength(0);
+        expect(chipsOn('players', 0)).toHaveLength(0);
     });
 });
 
@@ -716,44 +730,15 @@ describe('unit identity', () => {
         expect(chipsOn('players', 0)).toHaveLength(0);
         expect(chipsOn('players', 1)).toHaveLength(0);
     });
-
-    test('two of the same monster are told apart by slot, not by name', () => {
-        panel(['Alice'], 2);
-        document.querySelectorAll('[class*="BattlePanel_monstersArea"] [class*="CombatUnit_name"]').forEach((node) => {
-            node.textContent = 'Rat';
-        });
-
-        send('new_battle', {
-            players: [],
-            monsters: [
-                { combatBuffMap: {} },
-                { combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) },
-            ],
-        });
-
-        expect(chipsOn('monsters', 0)).toHaveLength(0);
-        expect(chipsOn('monsters', 1)).toHaveLength(1);
-    });
-
-    test("a monster sharing a player's name gets the monster's effects", () => {
-        panel(['Rat 0'], 1);
-        send('new_battle', {
-            players: [{ name: 'Rat 0', combatBuffMap: live('/buff_uniques/toughness', '/buff_types/armor', 20) }],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
-        });
-
-        expect(chipsOn('players', 0)[0].getAttribute(CHIP_MARK)).toBe('/buff_uniques/toughness');
-        expect(chipsOn('monsters', 0)[0].getAttribute(CHIP_MARK)).toBe('/buff_uniques/weaken');
-    });
 });
 
 describe('drawing no more than it must', () => {
     test('the countdown is written only when the rounded second changes', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
-        const chip = chipsOn('monsters', 0)[0];
+        const chip = chipsOn('players', 0)[0];
         const countdown = chip.lastElementChild;
         expect(countdown.textContent).toBe('15');
 
@@ -787,11 +772,11 @@ describe('drawing no more than it must', () => {
 
     test('another feature holding last place does not start a re-seat war', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
         const tile = document.querySelectorAll(
-            '[class*="BattlePanel_monstersArea"] [class*="CombatUnit_combatUnit"]'
+            '[class*="BattlePanel_playersArea"] [class*="CombatUnit_combatUnit"]'
         )[0];
         const strip = tile.querySelector(`[${STRIP_MARK}]`);
 
@@ -816,11 +801,11 @@ describe('drawing no more than it must', () => {
 
     test('a game-owned node below the strip still moves the strip down', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
         const tile = document.querySelectorAll(
-            '[class*="BattlePanel_monstersArea"] [class*="CombatUnit_combatUnit"]'
+            '[class*="BattlePanel_playersArea"] [class*="CombatUnit_combatUnit"]'
         )[0];
         const strip = tile.querySelector(`[${STRIP_MARK}]`);
 
@@ -834,13 +819,13 @@ describe('drawing no more than it must', () => {
 
     test('the chip element survives a redraw rather than being rebuilt', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
-        const chip = chipsOn('monsters', 0)[0];
+        const chip = chipsOn('players', 0)[0];
         vi.setSystemTime(NOW + 3000);
         feature.redraw();
-        expect(chipsOn('monsters', 0)[0]).toBe(chip);
+        expect(chipsOn('players', 0)[0]).toBe(chip);
     });
 
     test('one interval for every unit, and none once the fight is clean', () => {
@@ -863,14 +848,15 @@ describe('the interval does not outlive the fight', () => {
         // Nothing states a duration for it, so it never expires — which on its
         // own kept `_hasEffects()` true and the interval running forever
         send('new_battle', {
-            players: [],
-            monsters: [
+            players: [
                 {
+                    name: 'Alice',
                     combatBuffMap: {
                         '/buff_uniques/unending': { uniqueHrid: '/buff_uniques/unending' },
                     },
                 },
             ],
+            monsters: [],
         });
         expect(bars.ticking).toBe(true);
 
@@ -885,8 +871,8 @@ describe('the interval does not outlive the fight', () => {
 
     test('the panel coming back restarts it, with the state intact', () => {
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 300) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 300) }],
+            monsters: [],
         });
         document.body.innerHTML = '';
         feature.redraw();
@@ -895,7 +881,7 @@ describe('the interval does not outlive the fight', () => {
         panel();
         feature.redraw();
         expect(bars.ticking).toBe(true);
-        expect(chipsOn('monsters', 0)).toHaveLength(1);
+        expect(chipsOn('players', 0)).toHaveLength(1);
     });
 });
 
@@ -911,10 +897,10 @@ describe('icons', () => {
     test('an effect with no sprite falls back to its abbreviation', () => {
         // No ability icon on the page, so nothing resolves
         send('new_battle', {
-            players: [],
-            monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
+            monsters: [],
         });
-        const chip = chipsOn('monsters', 0)[0];
+        const chip = chipsOn('players', 0)[0];
         expect(chip.querySelector('svg')).toBeNull();
         // The effect's own name (`/buff_uniques/weaken`), not its stat type
         expect(chip.firstElementChild.textContent).toBe('WEA');
@@ -939,16 +925,14 @@ describe('a spectated guild trial draws nothing', () => {
 
     test('the watcher’s own live buffs do not land on their trial tile', () => {
         armLiveFight();
-        expect(strips()).toHaveLength(2);
+        expect(strips()).toHaveLength(1);
 
         trialPanel();
         bars.draw();
         expect(strips()).toHaveLength(0);
     });
 
-    test('the trial’s boss gets no monster chips either — slots join positionally', () => {
-        // Monsters are matched by slot, not name, so the live fight's slot 0
-        // debuff would land on whatever the trial happens to draw first
+    test('the trial’s boss gets no monster chips either', () => {
         armLiveFight();
         trialPanel();
         bars.draw();
@@ -994,7 +978,7 @@ describe('a spectated guild trial draws nothing', () => {
         panel();
         bars.draw();
         expect(chipsOn('players', 0)).toHaveLength(1);
-        expect(chipsOn('monsters', 0)).toHaveLength(1);
+        expect(chipsOn('monsters', 0)).toHaveLength(0);
     });
 
     test('the party’s own panel is still drawn when a trial panel shares the page', () => {
@@ -1008,7 +992,7 @@ describe('a spectated guild trial draws nothing', () => {
 
         bars.draw();
         expect(guild.querySelectorAll(`[${STRIP_MARK}]`)).toHaveLength(0);
-        expect(strips()).toHaveLength(2);
+        expect(strips()).toHaveLength(1);
     });
 });
 
@@ -1071,7 +1055,7 @@ describe('lifecycle', () => {
             players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/toughness', '/buff_types/armor', 20) }],
             monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
         });
-        expect(strips()).toHaveLength(2);
+        expect(strips()).toHaveLength(1);
 
         feature.cleanup();
         expect(strips()).toHaveLength(0);
@@ -1086,7 +1070,7 @@ describe('lifecycle', () => {
             players: [{ name: 'Alice', combatBuffMap: live('/buff_uniques/toughness', '/buff_types/armor', 20) }],
             monsters: [{ combatBuffMap: live('/buff_uniques/weaken', '/buff_types/damage_taken', 15) }],
         });
-        expect(strips()).toHaveLength(2);
+        expect(strips()).toHaveLength(1);
 
         for (const handler of opts.dm.get('character_switching') || []) handler();
         expect(strips()).toHaveLength(0);

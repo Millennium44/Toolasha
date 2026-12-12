@@ -2,12 +2,11 @@
  * Buff and debuff bars under every combat unit.
  *
  * A fight is decided by which effects are up, and the game shows almost none of
- * it: your own buffs are a row of icons in one corner, a monster's debuffs are
- * nowhere, and a party member's are nowhere either. So the question "is the
- * boss still cursed, and for how long" is answered by counting seconds in your
- * head from when you last saw the cast. This puts the answer under the unit it
- * is about — the player, each party member, and each monster — as a strip of
- * the game's own ability icons with a live countdown on each.
+ * it: your own buffs are a row of icons in one corner, and a party member's are
+ * nowhere. This puts the answer under the unit it is about — the player and
+ * each party member — as a strip of the game's own ability icons with a live
+ * countdown on each. Monsters get no strip: the game sends a monster's buff map
+ * only when a wave opens, where it is empty, so there was never anything to show.
  *
  * ## The buff maps are authoritative; nothing here is inferred
  *
@@ -24,8 +23,8 @@
  * ever does. So in practice a chip is drawn only for an effect already on a
  * unit when the wave opened, counts down from the server's own start time and
  * duration, and goes when that runs out. An effect cast or refreshed mid-wave
- * is not drawn until the next `new_battle` (a new wave), and a monster, which
- * spawns clean with each wave, rarely has anything to show.
+ * is not drawn until the next `new_battle` (a new wave). A monster spawns clean
+ * with each wave, so its map is not read at all.
  *
  * The map names its entries by unique hrid and says nothing about which ability
  * produced them or whether they help — `utils/ability-effects.js` is the index
@@ -53,16 +52,13 @@
  * chip, marked with the count they stand for and titled with each of their
  * names; `readBuffMap` states the rule.
  *
- * ## Joined by name for players, by slot for monsters
+ * ## Joined by name
  *
- * The same split `portrait-dps.js` makes, for the same reasons. A player's slot
+ * A player's slot
  * is a seat in *this* fight and the moment somebody leaves every index after
  * them means a different person, so the payload's slot is translated to a name
  * at `new_battle` and the tiles are matched on that; a tile whose name is not
- * in the fight gets no strip rather than somebody else's effects. Monsters have
- * no names worth joining on — two of the same monster side by side are two
- * different fights — so they keep the slot, which is stable for the length of a
- * battle.
+ * in the fight gets no strip rather than somebody else's effects.
  *
  * ## The guild trial's fight view draws nothing
  *
@@ -72,11 +68,9 @@
  * `new_guild_battle`/`guild_battle_updated`, which nothing here reads). The
  * watcher's own name is on a tile in both places, so the name join happily
  * painted the *live* fight's buff map onto the trial tile, kept fresh by the
- * watcher's own combat still running in the background. Monsters are worse
- * again: joined by slot, so the trial's boss wore whatever slot 0 of the live
- * fight was carrying.
+ * watcher's own combat still running in the background.
  *
- * So a players or monsters area inside the guild panel is skipped and any strip
+ * So a players area inside the guild panel is skipped and any strip
  * already in it removed. Not "reset on trial start" — the live fight's own
  * messages would re-seed the state and draw it again on the next tick; the
  * *drawing* is what has to stand down. The discriminator is structural rather
@@ -470,8 +464,6 @@ class CombatUnitBuffBars {
         this.names = {};
         /** Player name → Map of their effects */
         this.players = new Map();
-        /** Monster slot → Map of its effects */
-        this.monsters = new Map();
     }
 
     initialize() {
@@ -577,9 +569,6 @@ class CombatUnitBuffBars {
             if (!name) continue;
             this.players.set(name, readBuffMap(player?.combatBuffMap, now, map));
         }
-        for (const [slot, monster] of Object.entries(payload?.monsters || {})) {
-            this.monsters.set(String(slot), readBuffMap(monster?.combatBuffMap, now, map));
-        }
 
         this.draw(now);
     }
@@ -605,10 +594,6 @@ class CombatUnitBuffBars {
             if (!name) continue;
             this.players.set(name, readBuffMap(unit.combatBuffMap, now, map));
         }
-        for (const [slot, unit] of Object.entries(payload?.mMap || {})) {
-            if (!unit?.combatBuffMap) continue;
-            this.monsters.set(String(slot), readBuffMap(unit.combatBuffMap, now, map));
-        }
 
         this.draw(now);
     }
@@ -616,7 +601,6 @@ class CombatUnitBuffBars {
     /** Whether any unit still carries something worth counting down */
     _hasEffects() {
         for (const effects of this.players.values()) if (this._shown(effects).size) return true;
-        for (const effects of this.monsters.values()) if (this._shown(effects).size) return true;
         return false;
     }
 
@@ -655,16 +639,14 @@ class CombatUnitBuffBars {
     draw(now = Date.now()) {
         this._expire(now);
         const players = this._ownArea(PLAYERS_AREA);
-        const monsters = this._ownArea(GAME.BATTLE_MONSTERS_AREA);
-        this._drawSide(players, now, true);
-        this._drawSide(monsters, now, false);
+        this._drawSide(players, now);
         // No panel is no countdown to write, and holding the interval open for
         // one is a timer that outlives the fight: a battle ends without a
         // message saying so, and an effect `readBuffMap` kept with no stated
         // expiry never expires, so `_hasEffects()` alone would have ticked for
         // the rest of the session. The class watcher draws again when the panel
         // comes back, which is what restarts it.
-        if ((players || monsters) && this._hasEffects()) this._startTicking();
+        if (players && this._hasEffects()) this._startTicking();
         else this._stopTicking();
     }
 
@@ -696,7 +678,7 @@ class CombatUnitBuffBars {
      * @param {number} now - `Date.now()` for this pass
      */
     _expire(now) {
-        for (const effects of [...this.players.values(), ...this.monsters.values()]) {
+        for (const effects of this.players.values()) {
             for (const [uniqueHrid, effect] of effects) {
                 if (effect.expiresAt !== null && effect.expiresAt <= now) effects.delete(uniqueHrid);
             }
@@ -704,35 +686,24 @@ class CombatUnitBuffBars {
     }
 
     /**
-     * @param {HTMLElement|null} area - The players or monsters area
+     * @param {HTMLElement|null} area - The players area
      * @param {number} now - `Date.now()` for this pass
-     * @param {boolean} byName - Players join on the name, monsters on the slot
      */
-    _drawSide(area, now, byName) {
+    _drawSide(area, now) {
         if (!area) return;
-        // Players come in two tile shapes and both are matched, because the
-        // name is the join and a mini unit carries one. Monsters are joined by
-        // slot, so their tiles must stay in one DOM-ordered list — a second
-        // selector concatenated onto the first would renumber every slot.
-        const tiles = byName
-            ? [...area.querySelectorAll(`${GAME.COMBAT_UNIT}, ${GAME.MINI_UNIT}`)]
-            : [...area.querySelectorAll(GAME.COMBAT_UNIT)];
-        tiles.forEach((tile, index) => {
-            let effects;
-            if (byName) {
-                const name =
-                    tile.querySelector(GAME.COMBAT_UNIT_NAME)?.textContent?.trim() ||
-                    tile.querySelector(GAME.MINI_UNIT_NAME)?.textContent?.trim() ||
-                    '';
-                // No name match is no strip. Falling back to position is what
-                // puts one player's effects on another's tile the moment
-                // somebody leaves the party.
-                effects = name ? this.players.get(name) : null;
-            } else {
-                effects = this.monsters.get(String(index));
-            }
+        // Players come in two tile shapes and both are matched, because the name is the join and a mini unit
+        // carries one
+        const tiles = [...area.querySelectorAll(`${GAME.COMBAT_UNIT}, ${GAME.MINI_UNIT}`)];
+        for (const tile of tiles) {
+            const name =
+                tile.querySelector(GAME.COMBAT_UNIT_NAME)?.textContent?.trim() ||
+                tile.querySelector(GAME.MINI_UNIT_NAME)?.textContent?.trim() ||
+                '';
+            // No name match is no strip. Falling back to position is what puts one player's effects on
+            // another's tile the moment somebody leaves the party.
+            const effects = name ? this.players.get(name) : null;
             this._strip(tile, effects, now);
-        });
+        }
     }
 
     /**

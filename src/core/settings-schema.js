@@ -3841,7 +3841,7 @@ export const settingsGroups = {
                 label: 'Buff bars: Show the buffs and debuffs on every combat unit',
                 type: 'checkbox',
                 default: false,
-                help: "A strip of the game's ability icons under each tile (yours, party members and monsters) counting down what is on them, read from the server buff maps, so a resisted debuff never appears. Drinks and community buffs show an abbreviation. Off by default.",
+                help: "A strip of the game's ability icons under each player tile (yours and party members') counting down what is on them, read from the server buff maps. The game sends these only at the start of each wave, so a buff cast mid-wave appears on the next one. Off by default.",
             },
             combatUnitBuffBars_showAuras: {
                 id: 'combatUnitBuffBars_showAuras',
