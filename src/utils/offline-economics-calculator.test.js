@@ -293,6 +293,40 @@ describe('calculateOfflineEconomics - offline cap overrun', () => {
         expect(result.overrunValue).toBeCloseTo((1000 / 20) * 28);
     });
 
+    test('per-day figures divide by the hours that earned, as the overrun line does', () => {
+        const result = calculateOfflineEconomics({
+            offlineItems: [{ itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: 10 }],
+            currentTimestamp: NOW,
+            lastOfflineTime: TWO_DAYS_AGO, // 48h away, only 20h counted
+            offlineHourCap: 20,
+        });
+
+        // 1000 earned in 20h is 1200 a day, not the 500 a day that dividing by the 48h away gives
+        expect(result.earnedSeconds).toBe(20 * 3600);
+        expect(result.revenuePerDay).toBeCloseTo(1200);
+        expect(result.profitPerDay).toBeCloseTo(1200);
+        // And the overrun line still costs the same hours at the same rate
+        expect(result.overrunValue).toBeCloseTo((result.profitPerDay / 24) * 28);
+    });
+
+    test('away time under the cap, or no known cap, keeps dividing by the whole window', () => {
+        const under = calculateOfflineEconomics({
+            offlineItems: [{ itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: 1 }],
+            currentTimestamp: NOW,
+            lastOfflineTime: EIGHT_HOURS_AGO,
+            offlineHourCap: 24,
+        });
+        const unknown = calculateOfflineEconomics({
+            offlineItems: [{ itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: 1 }],
+            currentTimestamp: NOW,
+            lastOfflineTime: TWO_DAYS_AGO,
+        });
+
+        expect(under.revenuePerDay).toBeCloseTo(300);
+        expect(unknown.earnedSeconds).toBe(unknown.durationSeconds);
+        expect(unknown.revenuePerDay).toBeCloseTo(50);
+    });
+
     test('away time exactly at the cap reports no overrun (not a hair past it)', () => {
         const result = calculateOfflineEconomics({
             offlineItems: [{ itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: 10 }],
