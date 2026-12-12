@@ -4,6 +4,7 @@
  */
 
 import storage from '../../core/storage.js';
+import { createOwedEdits, foldWantedList } from '../../utils/owed-edits.js';
 
 /**
  * The list stored under a key, for a caller about to write over it.
@@ -21,7 +22,7 @@ export async function readStoredList(key) {
  * Changes taken from a list whose write has not landed, by the baseline they were taken against: hrid → whether the
  * list should hold it. A save made while an earlier one is still in flight carries that one's changes too, since
  * the earlier write may yet fail.
- * @type {WeakMap<Set<string>, Map<string, {wanted: boolean}>>}
+ * @type {WeakMap<Set<string>, ReturnType<typeof createOwedEdits>>}
  */
 const pendingByBaseline = new WeakMap();
 
@@ -37,35 +38,12 @@ const pendingByBaseline = new WeakMap();
  */
 export function takeListChanges(list, baseline) {
     const whole = [...list];
-    const pending = pendingByBaseline.get(baseline) || new Map();
-    pendingByBaseline.set(baseline, pending);
-    for (const hrid of whole) if (!baseline.has(hrid)) pending.set(hrid, { wanted: true });
-    for (const hrid of baseline) if (!list.has(hrid)) pending.set(hrid, { wanted: false });
+    if (!pendingByBaseline.has(baseline)) pendingByBaseline.set(baseline, createOwedEdits());
+    const owed = pendingByBaseline.get(baseline);
+    for (const hrid of whole) if (!baseline.has(hrid)) owed.note(hrid, true);
+    for (const hrid of baseline) if (!list.has(hrid)) owed.note(hrid, false);
     baseline.clear();
     for (const hrid of whole) baseline.add(hrid);
-    const landing = new Map(pending);
-
-    const fold = (stored) => {
-        let held = stored;
-        if (typeof held === 'string') {
-            try {
-                held = JSON.parse(held);
-            } catch {
-                held = null;
-            }
-        }
-        // Nothing readable to fold into: this tab's whole list goes out, never its last change alone
-        if (!Array.isArray(held)) return whole;
-        const next = new Set(held);
-        for (const [hrid, change] of landing) {
-            if (change.wanted) next.add(hrid);
-            else next.delete(hrid);
-        }
-        return [...next];
-    };
-    const settle = (landed) => {
-        if (landed === false) return;
-        for (const [hrid, change] of landing) if (pending.get(hrid) === change) pending.delete(hrid);
-    };
-    return { whole, fold, settle };
+    const save = owed.take({ shape: 'array', whole, apply: foldWantedList });
+    return { whole, fold: save.fold, settle: save.settle };
 }

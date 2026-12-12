@@ -32,7 +32,9 @@ describe('saves that overlap', () => {
 
     test('a landed edit is not repeated over what another tab did since', () => {
         const baseline = new Set();
-        takeListChanges(new Set(['a']), baseline).settle(true);
+        const landed = takeListChanges(new Set(['a']), baseline);
+        landed.fold([]);
+        landed.settle(true);
 
         // The other tab unprotected `a` after it landed
         expect(takeListChanges(new Set(['a', 'b']), baseline).fold(['x'])).toEqual(['x', 'b']);
@@ -42,9 +44,19 @@ describe('saves that overlap', () => {
         const baseline = new Set();
         const on = takeListChanges(new Set(['a']), baseline);
         const off = takeListChanges(new Set(), baseline);
+        on.fold([]);
         on.settle(true);
+        off.fold([]);
         off.settle(false);
 
         expect(takeListChanges(new Set(['b']), baseline).fold(['a'])).toEqual(['b']);
+    });
+
+    test('a flush answering for a write whose fold never ran does not clear its edit', () => {
+        const baseline = new Set();
+        // A flush of an older snapshot settles the newer queued save's promise while that save still waits
+        takeListChanges(new Set(['a']), baseline).settle(true);
+
+        expect(takeListChanges(new Set(['a', 'b']), baseline).fold(['x'])).toEqual(['x', 'a', 'b']);
     });
 });
