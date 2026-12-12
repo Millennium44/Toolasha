@@ -4828,7 +4828,9 @@ class LabyrinthClearRate {
                     action: 'none',
                     code: 'wait-reveal',
                     label: `Next ▸ wait for ${named}`,
-                    reason: `Room ${named} is not revealed yet. It is revealed once the room before it is cleared.`,
+                    reason:
+                        `Room ${named} is not revealed yet. It is revealed once the room before it is cleared. ` +
+                        "Press the game's Start if the run is standing still.",
                 };
             }
             this.latchSkipFallback(

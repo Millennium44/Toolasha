@@ -372,6 +372,8 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
         const step = next();
         expect(step).toMatchObject({ kind: null, action: 'none', code: 'wait-reveal', label: 'Next ▸ wait for 4,1' });
         expect(step.reason).toContain('Skipping beacons');
+        // The queue empties after each room in this mode, so the run stands still until Start is pressed
+        expect(step.reason).toContain("Press the game's Start if the run is standing still.");
         clear(2);
         reveal(3);
         lab.pathData = '[]';
