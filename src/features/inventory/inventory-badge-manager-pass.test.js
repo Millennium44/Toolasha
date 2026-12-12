@@ -81,9 +81,6 @@ vi.mock('../../utils/market-data.js', () => ({
         return 10;
     },
 }));
-vi.mock('../../utils/number-parser.js', () => ({
-    parseItemCount: (text) => parseInt(text, 10) || 0,
-}));
 vi.mock('../../utils/dungeon-keys.js', () => ({ DUNGEON_CHEST_CHEST_KEYS: {} }));
 vi.mock('../../utils/token-valuation.js', () => ({
     DUNGEON_TOKEN_HRIDS: new Set(),
@@ -96,7 +93,7 @@ vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => 0 }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 vi.mock('../../utils/background-work.js', () => ({ yieldToEventLoop: () => Promise.resolve() }));
 
-const { default: inventoryBadgeManager } = await import('./inventory-badge-manager.js');
+const { default: inventoryBadgeManager, tileCount } = await import('./inventory-badge-manager.js');
 const { default: networthCache } = await import('../networth/networth-cache.js');
 
 const INV = '/item_locations/inventory';
@@ -224,6 +221,35 @@ async function pass() {
     inventoryBadgeManager.lastRenderTime = 0;
     await inventoryBadgeManager.renderAllBadges();
 }
+
+describe('a stack the game shortens', () => {
+    // Read off the test server 2026-12-12: text, the stack's count
+    test.each([
+        ['857K', 857771],
+        ['4852K', 4852451],
+        ['73M', 73633306],
+        ['5249M', 5249691800],
+    ])('"%s" counts as the stack held', (text, held) => {
+        expect(tileCount(text, held)).toBe(held);
+    });
+
+    test('a full figure, an unknown stack and a stack the text cannot stand for keep what the tile says', () => {
+        expect(tileCount('99,981', 12)).toBe(99981);
+        expect(tileCount('857K', undefined)).toBe(857000);
+        expect(tileCount('857K', 300)).toBe(857000);
+        expect(tileCount('857K', 1200000)).toBe(857000);
+    });
+
+    test('its value covers every item, not the rounded-down figure', async () => {
+        const last = fixture.inventory.length - 1;
+        const stack = fixture.inventory[last];
+        stack.count = 857771;
+        const el = fixture.tiles[fixture.tiles.length - 1];
+        el.querySelector('[class*="Item_count"]').textContent = '857K';
+        await pass();
+        expect(Number(el.dataset.askValue)).toBe(Number(el.dataset.askPrice) * 857771);
+    });
+});
 
 describe('one pricing pass over a large enhanced inventory', () => {
     test('prices each item hrid and level at most once per pass', async () => {

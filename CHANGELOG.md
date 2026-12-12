@@ -29,6 +29,16 @@ The game uses a Philosopher's Mirror from your protect-from level up. Below that
 - Combining a session that has no forecast with one that does no longer shows an inflated attempt factor.
 - Runs that missed attempts during a page reload, or used a Philosopher's Mirror, no longer count toward the enhancing calibration. They made your luck look better than it was.
 
+### Risk of Ruin with an unpriced key
+
+A dungeon chest whose key had no price was treated as free to open, so the risk looked lower than it is. The panel now names the key and does not guess.
+
+### Inventory values, sorting and watchlist
+
+- Large stacks are valued at their exact count. The game shortens 857,771 to "857K", which left badges and category totals up to 1% low.
+- Turning Inventory Sort off puts the items back in the game's order, and the next character no longer inherits the sort.
+- An item watched only at a higher enhancement level no longer shows "Untrack" in its item menu, where pressing it did nothing.
+
 ### Clearing a number box no longer saves 0
 
 Emptying a number setting, or a box in the Bulk Sell rules, dungeon shop planner, Guild Trial Sim or Combat Level targets, saved 0 or the lowest value, which could switch a rule off. An empty box is now ignored, and an empty Talisman "Balanced" weight goes back to its default. Type 0 to save 0.

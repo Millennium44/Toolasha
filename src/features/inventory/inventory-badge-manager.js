@@ -88,6 +88,19 @@ function setTileData(el, key, value) {
 }
 
 /**
+ * How many items a tile stands for. From 100K the game shortens the text and rounds it down (857,771 reads
+ * "857K"), so a shortened figure takes the stack's own count when that count is one it could stand for.
+ * @param {string} text - The tile's count text
+ * @param {number|undefined} held - Count of the inventory stack with the tile's item and level
+ * @returns {number}
+ */
+export function tileCount(text, held) {
+    const shown = parseItemCount(text, 0);
+    if (!/[kmbt]/i.test(text || '') || !Number.isFinite(held)) return shown;
+    return held >= shown && held < shown * 1.02 ? held : shown;
+}
+
+/**
  * InventoryBadgeManager class manages all inventory item badges from multiple features
  */
 class InventoryBadgeManager {
@@ -523,6 +536,7 @@ class InventoryBadgeManager {
                         if (item.itemLocationHrid === '/item_locations/inventory') {
                             const key = `${item.itemHrid}|${item.count}|${item.enhancementLevel || 0}`;
                             inventoryLookup.set(key, item);
+                            inventoryLookup.set(`${item.itemHrid}@${item.enhancementLevel || 0}`, item);
                         }
                     }
                     // Store in cache
@@ -749,6 +763,7 @@ class InventoryBadgeManager {
                 if (item.itemLocationHrid === '/item_locations/inventory') {
                     const key = `${item.itemHrid}|${item.count}|${item.enhancementLevel || 0}`;
                     inventoryLookup.set(key, item);
+                    inventoryLookup.set(`${item.itemHrid}@${item.enhancementLevel || 0}`, item);
                 }
             }
         }
@@ -855,7 +870,12 @@ class InventoryBadgeManager {
             const countElem = itemElem.querySelector('[class*="Item_count"]');
             if (!countElem) continue;
 
-            const itemCount = parseItemCount(countElem.textContent, 0);
+            const enhEl = itemElem.querySelector('[class*="Item_enhancementLevel"]');
+            const domEnhancementLevel = enhEl ? parseInt(enhEl.textContent.trim().replace('+', ''), 10) || 0 : 0;
+            const itemCount = tileCount(
+                countElem.textContent,
+                inventoryLookup.get(`${itemHrid}@${domEnhancementLevel}`)?.count
+            );
 
             // Dungeon tokens have no market listing, but each is spendable in its token shop for
             // an item that does trade: value them by the same best gold-per-token figure the
@@ -986,8 +1006,6 @@ class InventoryBadgeManager {
             }
 
             // Match to inventory item to get enhancement level
-            const enhEl = itemElem.querySelector('[class*="Item_enhancementLevel"]');
-            const domEnhancementLevel = enhEl ? parseInt(enhEl.textContent.trim().replace('+', ''), 10) || 0 : 0;
             const key = `${itemHrid}|${itemCount}|${domEnhancementLevel}`;
             const inventoryItem = inventoryLookup.get(key);
             const enhancementLevel = inventoryItem?.enhancementLevel || 0;
