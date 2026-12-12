@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Guild trial records stay with the right guild
+
+After your guild changed or was renamed with the page open, this week's trial could be filed under the old guild's name, and
+the saved record for your current guild could be overwritten. New trial data now goes to the guild you are in.
+
 ### Skilling Optimizer clears old results when you change skill or level
 
 Results for one skill stayed on screen after switching to another, and results for the old level stayed after typing a new
