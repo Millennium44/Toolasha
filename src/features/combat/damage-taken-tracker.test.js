@@ -15,6 +15,8 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const listeners = vi.hoisted(() => ({}));
 
 vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => ({}) } }));
+const labFight = vi.hoisted(() => ({ on: true }));
+vi.mock('./labyrinth-activity.js', () => ({ isLabyrinthFightActive: () => labFight.on }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
         on: (type, handler) => (listeners[type] = handler),
@@ -181,6 +183,30 @@ describe('a labyrinth run held as one session', () => {
         });
 
         expect(tracker.takenBreakdown().players[0].damage).toBe(0);
+    });
+
+    test('a regular zone fought while the run stays open is its own session', () => {
+        // The run is still `isActive` after the character walks out to fight Fly
+        listeners.labyrinth_updated({ labyrinth: { isActive: true, startedAt: 'run1' } });
+        listeners.new_battle({
+            players: { 0: { name: 'You' } },
+            monsters: { 0: { name: 'Eye' } },
+            combatStartTime: 'room1',
+        });
+        tick({ 0: { hp: 500, dmg: 0 } }, { 0: { hp: 2000 } });
+        tick({ 0: { hp: 420, dmg: 1 } }, { 0: { hp: 2000 } });
+
+        labFight.on = false;
+        try {
+            listeners.new_battle({
+                players: { 0: { name: 'You' } },
+                monsters: { 0: { name: 'Fly' } },
+                combatStartTime: 'zone',
+            });
+            expect(tracker.takenBreakdown().players[0].damage).toBe(0);
+        } finally {
+            labFight.on = true;
+        }
     });
 });
 

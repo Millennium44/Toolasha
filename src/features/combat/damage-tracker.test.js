@@ -111,6 +111,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => OWN.equipment,
     },
 }));
+const labFight = vi.hoisted(() => ({ on: true }));
+vi.mock('./labyrinth-activity.js', () => ({ isLabyrinthFightActive: () => labFight.on }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
         on: (type, handler) => (listeners[type] = handler),
@@ -412,6 +414,25 @@ describe('a labyrinth run held as one session', () => {
         );
 
         expect(damageBreakdown().players).toEqual([]);
+    });
+
+    test('a regular zone fought while the run stays open is its own session', () => {
+        // The run is still `isActive` after the character walks out to fight Fly
+        listeners.labyrinth_updated({ labyrinth: { isActive: true, startedAt: 'run1' } });
+        seed({ 0: { name: 'You', isPreparingAutoAttack: true } }, { 0: { name: 'Eye', currentHitpoints: 1000 } }, 'r1');
+        swing(1, 900, 1);
+
+        labFight.on = false;
+        try {
+            seed(
+                { 0: { name: 'You', isPreparingAutoAttack: true } },
+                { 0: { name: 'Fly', currentHitpoints: 1000 } },
+                'zone'
+            );
+            expect(damageBreakdown().players).toEqual([]);
+        } finally {
+            labFight.on = true;
+        }
     });
 });
 

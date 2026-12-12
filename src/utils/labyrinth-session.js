@@ -48,10 +48,12 @@ export function noteLabyrinthUpdate(state, data) {
  *
  * @param {Object} state - From `newLabyrinthSessionState`
  * @param {string|null} fallbackKey - What the roster-based `sessionKeyFor` returned
- * @returns {string|null} The labyrinth key while a run is active, else `fallbackKey`
+ * @param {boolean} [inLabyrinthFight] - Whether the battle being named is a labyrinth room. A run stays
+ *   open (`isActive` true) while the character fights a regular zone, and that zone is not part of it
+ * @returns {string|null} The labyrinth key while a run is active and the fight is its own, else `fallbackKey`
  */
-export function labyrinthSessionKey(state, fallbackKey) {
-    return state?.active && state.key ? state.key : fallbackKey;
+export function labyrinthSessionKey(state, fallbackKey, inLabyrinthFight = true) {
+    return state?.active && state.key && inLabyrinthFight ? state.key : fallbackKey;
 }
 
 /**

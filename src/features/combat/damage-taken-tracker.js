@@ -39,6 +39,7 @@ import {
     waveKey,
 } from '../../utils/damage-taken.js';
 import { recoverMonsterNames } from '../../utils/battle-panel-monsters.js';
+import { isLabyrinthFightActive } from './labyrinth-activity.js';
 import { newLabyrinthSessionState, noteLabyrinthUpdate, labyrinthSessionKey } from '../../utils/labyrinth-session.js';
 import {
     createLiveSessionPersister,
@@ -454,7 +455,7 @@ export default {
                 // ticks belong to the fight still on screen.
                 // Overridden while a labyrinth run is active — see
                 // `damage-tracker.js`'s identical override for why
-                const key = labyrinthSessionKey(labyrinthSession, sessionKeyFor(data));
+                const key = labyrinthSessionKey(labyrinthSession, sessionKeyFor(data), isLabyrinthFightActive());
                 if (key && key !== sessionKey) {
                     const seenSlots = Object.keys(state.playersHP || {});
                     const adoptable = sessionKey === null && seenSlots.every((index) => index in players);

@@ -50,6 +50,7 @@ import { recoverMonsterNames } from '../../utils/battle-panel-monsters.js';
 import { inferClass, newCastLog, noteCast } from '../../utils/class-inference.js';
 import { ownWeaponHrid } from '../../utils/class-weapon.js';
 import { abilityActionLabel } from '../../utils/damage-board.js';
+import { isLabyrinthFightActive } from './labyrinth-activity.js';
 import { newLabyrinthSessionState, noteLabyrinthUpdate, labyrinthSessionKey } from '../../utils/labyrinth-session.js';
 import {
     foldHealingTick,
@@ -996,7 +997,7 @@ export default {
                 // its own `combatStartTime`, so the roster-based key would
                 // read each door as a new run and reset this tally at every
                 // one of them
-                const key = labyrinthSessionKey(labyrinthSession, sessionKeyFor(data));
+                const key = labyrinthSessionKey(labyrinthSession, sessionKeyFor(data), isLabyrinthFightActive());
                 if (key && key !== sessionKey) {
                     const seenSlots = Object.keys(state.party || {});
                     const adoptable = sessionKey === null && seenSlots.every((index) => index in (players || {}));
