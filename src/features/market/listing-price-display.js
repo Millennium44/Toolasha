@@ -169,13 +169,15 @@ class ListingPriceDisplay {
     setupWebSocketListeners() {
         // Handle initial character data
         const initHandler = (data) => {
+            const characterId = data.character?.id;
+            if (characterId && String(characterId) !== String(dataManager.getCurrentCharacterId())) return;
             if (data.myMarketListings) {
                 // The full list, not an update: the game also sends it on a reconnect, and a listing
-                // collected elsewhere meanwhile would keep the row count from ever matching again
+                // collected elsewhere meanwhile would keep the row count from ever matching again.
+                // Read from the data manager, not the message: a listing update that arrived while the
+                // login was still being processed is merged there and missing here
                 this.allListings = {};
-                for (const listing of data.myMarketListings) {
-                    this.handleListing(listing);
-                }
+                this.loadInitialListings();
             }
         };
 

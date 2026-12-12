@@ -699,37 +699,60 @@ describe('a column sort and the table being redrawn', () => {
 });
 
 describe('a login snapshot sent again on a reconnect', () => {
-    afterEach(() => {
-        listingPriceDisplay.unregisterWebSocket?.();
-        listingPriceDisplay.unregisterWebSocket = null;
-        listingPriceDisplay.allListings = {};
-        delete dataManager.on;
-        delete dataManager.off;
-    });
+    const handlers = {};
+    let current;
+    const held = () => Object.values(listingPriceDisplay.allListings).map((listing) => listing.id);
+    /** The login message, with the data manager holding the same list unless told otherwise */
+    const login = (myMarketListings, merged = myMarketListings, id = 900001) => {
+        if (merged) current = merged;
+        handlers.character_initialized({ character: { id }, myMarketListings });
+    };
 
-    test('replaces the held listings, so one collected elsewhere does not linger', () => {
-        const handlers = {};
+    beforeEach(() => {
+        current = [];
         dataManager.on = (event, handler) => {
             handlers[event] = handler;
         };
         dataManager.off = () => {};
+        dataManager.getCurrentCharacterId = () => 900001;
+        dataManager.getMarketListings = () => [...current];
         listingPriceDisplay.setupWebSocketListeners();
+    });
 
-        handlers.character_initialized({
-            myMarketListings: [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 }), buildPartlyFilledBuy()],
-        });
-        expect(Object.keys(listingPriceDisplay.allListings)).toHaveLength(3);
+    afterEach(() => {
+        listingPriceDisplay.unregisterWebSocket?.();
+        listingPriceDisplay.unregisterWebSocket = null;
+        listingPriceDisplay.allListings = {};
+        for (const key of ['on', 'off', 'getCurrentCharacterId', 'getMarketListings']) delete dataManager[key];
+    });
+
+    test('replaces the held listings, so one collected elsewhere does not linger', () => {
+        login([buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 }), buildPartlyFilledBuy()]);
+        expect(held()).toHaveLength(3);
 
         // Listing 2 was collected on another device while this page was disconnected
-        handlers.character_initialized({ myMarketListings: [buildPlacedListing({ id: 1 }), buildPartlyFilledBuy()] });
-        expect(Object.values(listingPriceDisplay.allListings).map((l) => l.id)).not.toContain(2);
-        expect(Object.keys(listingPriceDisplay.allListings)).toHaveLength(2);
+        login([buildPlacedListing({ id: 1 }), buildPartlyFilledBuy()]);
+        expect(held()).not.toContain(2);
+        expect(held()).toHaveLength(2);
 
         // A message without the field says nothing about the listings
-        handlers.character_initialized({});
-        expect(Object.keys(listingPriceDisplay.allListings)).toHaveLength(2);
+        login(undefined);
+        expect(held()).toHaveLength(2);
         // and an empty list is a real answer
-        handlers.character_initialized({ myMarketListings: [] });
-        expect(listingPriceDisplay.allListings).toEqual({});
+        login([]);
+        expect(held()).toEqual([]);
+    });
+
+    test('a listing update merged while the login was processed is not undone', () => {
+        // The message as sent holds 1 and 2; before the event arrived 2 was canceled and 3 placed
+        const asSent = [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 })];
+        login(asSent, [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 3, enhancementLevel: 5 })]);
+        expect(held()).toEqual([1, 3]);
+    });
+
+    test('a login of a character no longer current changes nothing', () => {
+        login([buildPlacedListing({ id: 1 })]);
+        login([buildPlacedListing({ id: 8 })], null, 900777);
+        expect(held()).toEqual([1]);
     });
 });
