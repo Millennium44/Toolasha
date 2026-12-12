@@ -150,6 +150,22 @@ describe('the end of a run', () => {
         expect(body.graph.points.length).toBeGreaterThan(2);
     });
 
+    test('a run the tracker restored after a refresh does not draw its earlier damage as one spike', async () => {
+        // Before the first new_battle the tracker is a fresh run
+        sampleCombatHistory(T0, { dealt: reading(2, 9000), audit: null, characterId: 'A' });
+        // The first new_battle adopts the saved run: startedAt moves back, totals arrive whole
+        const restored = (s) => ({ ...reading(s, 1000), restored: { savedAt: T0 - 60_000, at: T0 } });
+        for (let s = 600; s <= 640; s += 2) {
+            sampleCombatHistory(T0 + (s - 598) * 1000, { dealt: restored(s), audit: null, characterId: 'A' });
+        }
+        await stopCombatHistory();
+        const [summary] = await loadHistoryIndex('combat', 'A');
+        const body = await getHistoryEntry('combat', summary.id, 'A');
+        const peak = Math.max(...body.graph.points.map((point) => point.party));
+        // 600 s of earlier damage at 100/s is 60,000 in one bucket if it is drawn from zero
+        expect(peak).toBeLessThan(5000);
+    });
+
     test('a character switch saves the run under the character that fought it', async () => {
         run(40);
         await sampleCombatHistory(T0 + 42_000, { dealt: reading(40), audit: null, characterId: 'B' });
