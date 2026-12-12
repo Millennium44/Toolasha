@@ -564,6 +564,20 @@ describe('an expanded chest row explains the value its row counts', () => {
         expect(out).toContain('Essence (100.0%): ~900');
     });
 
+    test('an opened item with no drops is a plain row, with no breakdown reading 0', () => {
+        Object.assign(chests, { ev: { expectedValue: 0, estimatedCount: 0, isPartial: false, drops: [] } });
+        const host = document.createElement('div');
+        host.innerHTML = networthInventoryDisplay.renderOpenableItemRow({
+            itemHrid: '/items/seal_of_wisdom',
+            name: 'Scroll Of Wisdom',
+            count: 3,
+            value: 600,
+        });
+        chests.ev = null;
+        expect(host.textContent.replace(/\s+/g, ' ').trim()).toBe('Scroll Of Wisdom x3: 600');
+        expect(host.querySelector('[id]')).toBeNull();
+    });
+
     test('a chest with an unpriced drop reads as a minimum, and a whole one is unmarked', () => {
         const ev = { expectedValue: 1000, estimatedCount: 0, isPartial: true, drops: [drop('Gem', 1000)] };
         expect(text(ev, null, 200)).toContain('Net: \u2265 800/chest');

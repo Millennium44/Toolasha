@@ -1106,6 +1106,15 @@ class NetworthInventoryDisplay {
             ? expectedValueCalculator.calculateExpectedValue(item.itemHrid)
             : null;
 
+        // The same figure the row is valued at: real-priced contents only, marked as a minimum
+        const chest = describeChestValue(evData, () =>
+            expectedValueCalculator.calculateFirmContainerValue(item.itemHrid)
+        );
+        // A labyrinth scroll opens but holds no drops, and is counted at its own price: nothing to break down
+        if (evData && !chest && !evData.drops.length) {
+            return `<div>${item.name} x${formatKMB(item.count)}: ${networthFormatter(Math.round(item.value))}</div>`;
+        }
+
         let detailsHTML = '';
         if (evData) {
             const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[item.itemHrid];
@@ -1118,10 +1127,6 @@ class NetworthInventoryDisplay {
                 keyEstimated = keyInfo.estimated;
                 keyName = dataManager.getItemDetails(chestKeyHrid)?.name;
             }
-            // The same figure the row above was valued at: real-priced contents only, marked as a minimum
-            const chest = describeChestValue(evData, () =>
-                expectedValueCalculator.calculateFirmContainerValue(item.itemHrid)
-            );
             detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated, chest);
         }
 

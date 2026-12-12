@@ -851,6 +851,20 @@ describe('dungeon tokens', () => {
         expect(el.dataset.bidValue).toBe('15000');
     });
 
+    test('a cheap item taxed net keeps whole coins per unit, as the game pays', async () => {
+        mocks.settings.invSort_netOfTax = true;
+        mocks.priceBatch = new Map([['/items/cheese:0', { ask: 20, bid: 6 }]]);
+        mocks.initData.itemDetailMap['/items/cheese'] = { name: 'Cheese' };
+        try {
+            const el = tokenEl('cheese', 13755);
+            await inventoryBadgeManager.calculateItemPrices([el], [], mocks.priceBatch);
+            expect([el.dataset.askPrice, el.dataset.bidPrice]).toEqual(['19', '5']);
+            expect(Number(el.dataset.askValue)).toBe(19 * 13755);
+        } finally {
+            mocks.settings.invSort_netOfTax = false;
+        }
+    });
+
     test('net-of-tax mode takes the market cut off a token too', async () => {
         const { MARKET_TAX } = await import('../../utils/profit-constants.js');
         mocks.settings.invSort_netOfTax = true;

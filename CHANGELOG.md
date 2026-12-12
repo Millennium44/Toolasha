@@ -93,7 +93,7 @@ Every enhancement level of an item is added into one row, since excluding it rem
 ### Smaller display corrections
 
 - Dungeon trends show solo and party runs separately.
-- The item tooltip shows Transmute for enhanced items too.
+- A labyrinth scroll in the net worth panel no longer expands to "EV: 0/chest".
 - Buff bars no longer look for monster debuffs, which the game does not send.
 - Typing your own @Name is not counted as a mention.
 - The offline summary's per-day figures divide by the hours that earned, not the whole time away.

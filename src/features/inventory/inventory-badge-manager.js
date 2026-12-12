@@ -1102,8 +1102,9 @@ class InventoryBadgeManager {
             // price came from (vendor, coinify, or the market-price fallback)
             if (netOfTax) {
                 const taxRate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-                askPrice *= 1 - taxRate;
-                bidPrice *= 1 - taxRate;
+                // Per unit and in whole coins, as the game pays it
+                askPrice = floorPriceAfterTax(askPrice, taxRate);
+                bidPrice = floorPriceAfterTax(bidPrice, taxRate);
             }
 
             // Store per-item prices (for badge display)
