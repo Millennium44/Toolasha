@@ -221,12 +221,14 @@ describe('profile score pricing pass', () => {
 
     test('hands the browser a frame between items once a slice runs long', async () => {
         const profile = buildWorld();
+        // A clock that stands still: no slice runs long, however busy the machine is
+        let now = 0;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
         const plain = await calculateCombatScore(profile);
         expect(mocks.yields).toBe(0);
 
         // A clock that moves 20 ms per reading: every item is past the slice budget
-        let now = 0;
-        vi.spyOn(performance, 'now').mockImplementation(() => (now += 20));
+        clock.mockImplementation(() => (now += 20));
         const sliced = await calculateCombatScore(profile);
 
         // 13 combat rows + 3 skiller rows; the first item of each pass starts a fresh slice
