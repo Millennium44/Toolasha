@@ -6,6 +6,41 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### My Listings colors and sorting
+
+- Your own better-priced listing of the same item no longer shows as a red undercut, and a listing left outside the tradable range is colored by who is really ahead.
+- Sorting by an added column keeps its arrow and order when prices update.
+- A listing you collected on another device no longer makes the added columns disappear after a reconnect.
+- Turning listing prices off gives the game's own headers back.
+
+### Market prices no longer step back
+
+A refresh that returns an older price file than the one on screen is ignored, so newer prices and the price age stay.
+
+### Sell queue gives stock back
+
+If the marketplace never opens, items queued while it was loading are released, so crafting plans can use them again.
+
+### Item Finder stops crediting market sales to an Iron Cow
+
+Coin-shop routes on an Iron Cow now count only coins: other outputs get no market credit, and market-priced catalysts, teas and chest keys are left out. If you value items at vendor or best, that value is used instead.
+
+### Star Fruit loop rates no longer move with tea prices
+
+Decompose and coinify now always use the teas you have equipped. Before, an expensive or unpriced tea could drop its speed from the loop while its success bonus still counted.
+
+### Party Luck follows the zone you are fighting
+
+After a zone or tier switch, the verdict waits for the new zone's own result instead of showing the old one.
+
+### Combat Statistics marks consumables with no price
+
+Costs and daily profit now say when a food or drink had no market price and was left out.
+
+### Sidebar XP per hour clears after an action stops
+
+The rate used to stay on the bar until another skill finished an action. It now goes away once it is 10 minutes old.
+
 ### Loot log and Dungeon ROI count only real chest prices
 
 A chest holding something priced only from the game's estimate is now valued on its real-priced contents, and every total, profit and gold per hour built from it shows "≥" as a minimum. So does a chest where some contents have no price at all. A guessed dungeon token price is marked "~", and the Combat Sim no longer counts a guessed token or cowbell as a firm chest drop.
