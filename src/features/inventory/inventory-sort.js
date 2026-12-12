@@ -154,8 +154,10 @@ class InventorySort {
         // and stack-price badges stayed gone until the page was reloaded.
         const ticket = captureOwner(this);
         // Load persisted settings
+        const modeBefore = this.currentMode;
         await this.loadSettings();
         if (!stillOurs(ticket)) return;
+        if (this.currentMode !== modeBefore) this._notifyModeChange();
 
         // Register with badge manager for coordinated rendering (MUST BE BEFORE checking existing inventory)
         inventoryBadgeManager.registerProvider(
@@ -511,8 +513,23 @@ class InventorySort {
         const badges = document.querySelectorAll('.mwi-stack-price');
         badges.forEach((badge) => badge.remove());
 
-        this.modeChangeListeners.forEach((fn) => fn(mode));
+        this._notifyModeChange();
         this.applyCurrentSort();
+    }
+
+    /**
+     * Tell every reader of `currentMode` that it changed. Custom tabs lays out and totals by it, so any
+     * path that changes the mode (a button, turning the setting off or on) goes through here.
+     * @private
+     */
+    _notifyModeChange() {
+        for (const fn of this.modeChangeListeners) {
+            try {
+                fn(this.currentMode);
+            } catch (error) {
+                console.error('[InventorySort] Mode listener failed:', error);
+            }
+        }
     }
 
     /**
@@ -934,12 +951,15 @@ class InventorySort {
             // Clear caches and state. The mode is this character's saved choice, read back by the next
             // initialize(); left behind, another character without one would inherit it, and the badges
             // and category totals that read it would price on the wrong side.
+            const modeCleared = this.currentMode !== 'none';
             this.currentMode = 'none';
             this.warnedItems.clear();
             this.currentInventoryElem = null;
             this.isInitialized = false;
             this.isCalculating = false;
             this.rerunRequested = false;
+            // Last, with everything already torn down. Not saved: the stored choice stays the player's
+            if (modeCleared) this._notifyModeChange();
         } catch (error) {
             console.error('[Inventory Sort] Disable failed part-way:', error);
         } finally {

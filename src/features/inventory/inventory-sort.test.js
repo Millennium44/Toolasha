@@ -132,7 +132,13 @@ vi.mock('./inventory-badge-mode.js', () => ({
 vi.mock('../../utils/timer-registry.js', () => ({
     createTimerRegistry: () => ({ registerInterval: () => {}, registerTimeout: () => {}, clearAll: () => {} }),
 }));
-vi.mock('../../utils/character-key.js', () => ({ readScoped: async () => null, writeScoped: () => {} }));
+const savedSort = vi.hoisted(() => ({ value: null, writes: 0 }));
+vi.mock('../../utils/character-key.js', () => ({
+    readScoped: async () => savedSort.value,
+    writeScoped: () => {
+        savedSort.writes++;
+    },
+}));
 vi.mock('../../utils/init-ownership.js', () => ({
     captureOwner: () => ({}),
     stillOurs: () => true,
@@ -1151,5 +1157,36 @@ describe('InventorySort.disable — leaves the inventory as the game draws it', 
         inventorySort.disable();
 
         expect(inventorySort.currentMode).toBe('none');
+    });
+
+    test('readers of the mode hear it cleared and loaded back, and the saved choice is not touched', async () => {
+        const heard = [];
+        const stop = inventorySort.onModeChange((mode) => heard.push([mode, inventorySort.currentMode]));
+        const failing = inventorySort.onModeChange(() => {
+            throw new Error('a reader that fails');
+        });
+        const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+        savedSort.value = { mode: 'bid' };
+        savedSort.writes = 0;
+        inventorySort.disable();
+        heard.length = 0;
+
+        await inventorySort.initialize();
+        expect(heard).toEqual([['bid', 'bid']]);
+
+        inventorySort.disable();
+        expect(heard).toEqual([
+            ['bid', 'bid'],
+            ['none', 'none'],
+        ]);
+        expect(inventorySort.isInitialized).toBe(false);
+        expect(savedSort.writes).toBe(0);
+
+        inventorySort.disable();
+        expect(heard).toHaveLength(2);
+        savedSort.value = null;
+        quiet.mockRestore();
+        stop();
+        failing();
     });
 });
