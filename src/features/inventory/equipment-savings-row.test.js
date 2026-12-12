@@ -243,6 +243,7 @@ vi.mock('../../utils/enhancement-input-pricing.js', async (importOriginal) => {
 const {
     equipmentSavingsPanel,
     watchTarget,
+    costFigureTitle,
     unwatchTarget,
     isTargeted,
     watchedTargets,
@@ -475,6 +476,22 @@ describe('costing a target', () => {
         expect(watchedTargets()[0].cost).toBe(100_000_000);
         expect(hover()).not.toContain('less');
         expect(hover()).toContain('Keeping your');
+    });
+
+    test('a net figure is not said to have the sale still to come off, nor a worn piece sold to enhance it', () => {
+        const worn = { itemHrid: '/items/cheese_sword', name: 'Cheese Sword', bid: 5_000_000 };
+        const base = { itemHrid: '/items/holy_sword', cost: 20_000_000, ask: 0, worn, noSell: false, mode: 'direct' };
+
+        const craft = costFigureTitle({ ...base, route: 'craft', crafted: true });
+        expect(craft).toContain('to craft it from its materials, after selling your Cheese Sword');
+        expect(craft).not.toContain('less');
+        expect(costFigureTitle({ ...base, route: 'enhance', enhancing: true })).toContain('after selling');
+
+        const own = { ...base, route: 'enhance', enhancing: true, worn: { ...worn, itemHrid: base.itemHrid } };
+        expect(costFigureTitle(own)).not.toContain('selling');
+        expect(costFigureTitle({ ...base, route: 'craft', crafted: true, wornConsumed: true })).not.toContain(
+            'selling'
+        );
     });
 
     test('an unpriced target is unknown rather than affordable', () => {

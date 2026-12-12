@@ -20,6 +20,11 @@ The character you were logged in as could appear twice, with the second copy abl
 
 The gap beside "Best" on skilling rows always assumed an Expert Tea Crate. It now counts the crate you picked: 5, 10 or 15 levels, or none.
 
+### Combat stats key rows and Equipment Watch hover
+
+- Daily Key Costs: each row was rounded up to a whole key, so the rows added up to more than the total under them. They now match.
+- Equipment Watch: hovering a cost said your worn piece was being sold even when you chose to keep it, and called crafting or enhancing "to buy". It now says what the figure counts.
+
 ### Enhancement Tracker charges the mirror only when it is used
 
 The game uses a Philosopher's Mirror from your protect-from level up. Below that the tracker charged a mirror and a copy for an ordinary attempt, and at +1 it charged materials when the mirror was used.

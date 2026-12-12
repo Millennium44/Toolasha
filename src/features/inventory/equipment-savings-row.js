@@ -3196,12 +3196,13 @@ function progressBar(fraction) {
  *
  * The trade-in clause is only true while the old piece is being sold (Keep old gear turns it off, and
  * a build that consumes the worn copy cannot sell it), and "to buy" is only true of the buy route:
- * an enhancing or crafted card is not quoting the target's ask.
+ * an enhancing or crafted card is not quoting the target's ask. Those two routes' figures already have the
+ * sale taken off, so they say "after selling" rather than "less", which would take it off twice.
  *
  * @param {Object} target - A costed target
  * @returns {string}
  */
-function costFigureTitle(target) {
+export function costFigureTitle(target) {
     if (target.cost === null) {
         return 'Nobody is selling this, so what it would cost is unknown rather than nothing.';
     }
@@ -3213,15 +3214,19 @@ function costFigureTitle(target) {
     }
 
     const sells = Boolean(target.worn) && !target.noSell && !target.wornConsumed;
-    const tradeIn = sells ? `, less ${formatKMB(target.worn.bid)} for your ${target.worn.name}` : '';
-    if (target.enhancing) return `${formatKMB(target.cost)} to enhance it yourself${tradeIn}.`;
+    const sale = sells ? `your ${target.worn.name} for ${formatKMB(target.worn.bid)}` : '';
+    if (target.enhancing) {
+        // Enhancing the worn piece itself sells nothing, and the ladder's figure is its own
+        const sold = sale && target.worn.itemHrid !== target.itemHrid && target.mode !== 'ladder';
+        return `${formatKMB(target.cost)} to enhance it yourself${sold ? `, after selling ${sale}` : ''}.`;
+    }
     if (target.route === 'craft' || (target.route === null && target.crafted)) {
-        return `${formatKMB(target.cost)} to craft it from its materials${tradeIn}.`;
+        return `${formatKMB(target.cost)} to craft it from its materials${sale ? `, after selling ${sale}` : ''}.`;
     }
     if (target.worn) {
         return target.noSell
             ? `${formatKMB(target.ask)} to buy. Keeping your ${target.worn.name}, so nothing is traded in.`
-            : `${formatKMB(target.ask)} to buy${tradeIn}.`;
+            : `${formatKMB(target.ask)} to buy${sells ? `, less ${formatKMB(target.worn.bid)} for your ${target.worn.name}` : ''}.`;
     }
     return `${formatKMB(target.ask)} to buy. Nothing in that slot to trade in.`;
 }
