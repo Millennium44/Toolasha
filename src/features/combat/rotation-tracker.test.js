@@ -265,6 +265,43 @@ describe('the first hit of a wave', () => {
     });
 });
 
+describe('a tick that does not name this slot', () => {
+    test('still moves the monster baseline, so an ally’s hit is not credited to the next tick of yours', () => {
+        emit('new_battle', {
+            players: {
+                1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] },
+                2: { name: 'Ally', preparingAbilityHrid: CHEAP },
+            },
+            monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints: 1000 }, currentHitpoints: 1000 } },
+        });
+        // Both swing counters get a baseline
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: {
+                1: { cMP: 100, mMP: 1000, atkCounter: 5, abilityHrid: CHEAP },
+                2: { cMP: 100, mMP: 1000, atkCounter: 5, abilityHrid: CHEAP },
+            },
+            mMap: {},
+        });
+        // The ally's swing: this slot is absent from the delta
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 2: { cMP: 90, mMP: 1000, atkCounter: 6, abilityHrid: CHEAP } },
+            mMap: { 0: { cHP: 900, dmgCounter: 1, mHP: 1000 } },
+        });
+        // Then ours
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cMP: 90, mMP: 1000, atkCounter: 6, abilityHrid: CHEAP } },
+            mMap: { 0: { cHP: 800, dmgCounter: 2, mHP: 1000 } },
+        });
+
+        const row = rotationAudit().fight.abilities.find((entry) => entry.hrid === CHEAP);
+        expect(row.damage).toBe(100);
+        expect(row.hits).toBe(1);
+    });
+});
+
 describe('the per-fight history', () => {
     const START = new Date('2026-08-23T00:00:00Z').getTime();
 

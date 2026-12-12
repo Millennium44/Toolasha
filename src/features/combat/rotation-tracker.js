@@ -254,7 +254,6 @@ export function startRotationTracker() {
 
             if (ownIndex === null) return;
             const player = data?.pMap?.[ownIndex];
-            if (!player) return;
 
             // What was being prepared *going into* this tick, before `noteActions`
             // overwrites it with what is being prepared for the next one — the
@@ -267,6 +266,11 @@ export function startRotationTracker() {
             }).filter((event) => event.playerIndex === ownIndex);
             noteActions(state, data?.pMap);
             noteReflectCasts(reflect, data?.pMap, now);
+
+            // Attributed on every tick, this slot named or not: `pMap` and `mMap` are deltas, and a tick of an
+            // ally's swing leaves this slot out. Returning before the attribution left the monster's baseline
+            // behind that hit, so it was paid out to the next tick of ours as our own swing
+            if (!player) return;
 
             const tick = { at: now, player, action, events, detailMap: map };
             foldRotationTick(fight, tick);
