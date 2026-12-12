@@ -1199,6 +1199,25 @@ describe('a threeWay record whose save has not landed yet', () => {
             expect(pinned(PINS_A)).toEqual(['a']);
         });
 
+        test('a removal on disk with no answer yet, then pinned again: the pin survives', async () => {
+            seed({ [PINS_A]: { act: ['Y', 'a'] } });
+            storage.writeTimeoutMs = 50;
+            const record = pinsTab();
+            await readPins(record);
+            const release = hold('answer');
+            writePins(record, ['a']);
+            await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 100);
+            expect(pinned(PINS_A)).toEqual(['a']);
+
+            // Folds before anyone has said the removal landed: Y missing here is this tab's own doing
+            writePins(record, ['a', 'Y']);
+            await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY + 100);
+            expect(pinned(PINS_A).sort()).toEqual(['Y', 'a']);
+            release();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(pinned(PINS_A).sort()).toEqual(['Y', 'a']);
+        });
+
         test('a write that commits after its timeout: what another tab changed since is not put back', async () => {
             seed({ prices: { a: 1, z: 1, gone: 1 } });
             storage.writeTimeoutMs = 50;

@@ -268,6 +268,29 @@ describe('an edit whose write never committed stays owed', () => {
         expect(owed.size).toBe(0);
     });
 
+    test('a value set while a failing update ran is not replaced by the one the update took over', async () => {
+        storage.set(KEY, ['old'], 'settings');
+        holds.refuse = true;
+        const updating = storage.update(KEY, (held) => [...held, 'u'], 'settings');
+        storage.set(KEY, ['new'], 'settings');
+        expect(await updating).toBeNull();
+        holds.refuse = false;
+        await debounce();
+        expect(data.get(KEY)).toEqual(['new']);
+    });
+
+    test('an edit made while a failing update ran folds over the value the update took over', async () => {
+        storage.set(KEY, ['reset'], 'settings');
+        holds.refuse = true;
+        const updating = storage.update(KEY, (held) => [...held, 'u'], 'settings');
+        edit('a', true);
+        expect(await updating).toBeNull();
+        holds.refuse = false;
+        await debounce();
+        expect(data.get(KEY)).toEqual(['reset', 'a']);
+        expect(owed.size).toBe(0);
+    });
+
     test('the key was deleted while the write waited', async () => {
         edit('a', true);
         await storage.delete(KEY, 'settings');

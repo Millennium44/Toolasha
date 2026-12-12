@@ -2546,13 +2546,20 @@ class Storage {
      * @private
      */
     _requeue(key, entry) {
-        this._debouncedSave(key, entry.value, entry.storeName, entry.fold || null, entry.listeners);
-        const queued = this.pendingWrites.get(`${entry.storeName}:${key}`);
-        // Queued over a newer plain write, it is a new write on top of that one
-        if (queued && !queued.over) {
-            queued.over = entry.over;
-            queued.commit = entry.commit;
+        const timerKey = `${entry.storeName}:${key}`;
+        const newer = this.pendingWrites.get(timerKey);
+        if (newer) {
+            // Asked for while the update ran, so it is the newer word. A fold still goes over a plain value it
+            // would have found queued; anything else replaces this write, as it would have then
+            if (newer.fold && !newer.over && (!entry.fold || entry.over)) {
+                Object.assign(newer, foldOverQueued(newer.fold, key, newer.value, entry));
+            }
+            return;
         }
+        this._debouncedSave(key, entry.value, entry.storeName, entry.fold || null, entry.listeners);
+        const queued = this.pendingWrites.get(timerKey);
+        queued.over = entry.over;
+        queued.commit = entry.commit;
     }
 
     /**
