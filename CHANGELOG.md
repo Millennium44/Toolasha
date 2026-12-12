@@ -15,6 +15,10 @@ With two tabs or devices open, saving one of these lists could undo what the oth
 - Alchemy protected categories
 - Net worth exclusions
 - Pinned actions
+- Equipment savings goals and the guild shrine plan
+- Collection favorites and filters
+- Philo calculator settings and simulated scrolls
+- Recorded Lab Sim runs and items hidden in the Overbid panel
 
 ### Combat Sim editor handles weapons and typed levels correctly
 
