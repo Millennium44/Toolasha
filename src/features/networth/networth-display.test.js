@@ -569,7 +569,7 @@ describe('an expanded chest row explains the value its row counts', () => {
         expect(text(ev, null, 200)).toContain('Net: \u2265 800/chest');
 
         const whole = text({ ...ev, isPartial: false }, null, 200);
-        expect(whole).toContain('EV: 1,000/chest');
+        expect(whole).toContain('EV: 1.00K/chest');
         expect(whole).toContain('Net: 800/chest');
         expect(whole).not.toContain('\u2265');
     });
