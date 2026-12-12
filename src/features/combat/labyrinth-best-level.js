@@ -6,8 +6,10 @@
 import domObserver from '../../core/dom-observer.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import webSocketHook from '../../core/websocket.js';
 import labyrinthTracker from './labyrinth-tracker.js';
 import { getAnnotationContainer, pruneEmptyAnnotationContainers } from './labyrinth-annotations.js';
+import { labyrinthCratesInForce } from '../../utils/labyrinth-session.js';
 
 class LabyrinthBestLevel {
     constructor() {
@@ -64,6 +66,10 @@ class LabyrinthBestLevel {
         const onSetting = () => this.refreshAll();
         dataManager.on('setting_updated', onSetting);
         this.unregisterHandlers.push(() => dataManager.off('setting_updated', onSetting));
+        // ...and an open run keeps the crate it was entered with, so the gap moves when a run starts or ends
+        const onLabyrinth = () => this.refreshAll();
+        webSocketHook.on('labyrinth_updated', onLabyrinth);
+        this.unregisterHandlers.push(() => webSocketHook.off('labyrinth_updated', onLabyrinth));
 
         // Widen the labyrinth automation section to accommodate badge text.
         // Cells wrap so the shared annotation line renders below the native
@@ -200,12 +206,13 @@ class LabyrinthBestLevel {
     }
 
     /**
-     * The skill levels the tea crate picked in the Labyrinth settings adds (5, 10 or 15 by tier).
+     * The skill levels the tea crate in force adds (5, 10 or 15 by tier): the open run's own crate while a run
+     * is open, else the one picked in the Labyrinth settings.
      * @param {string} roomHrid - e.g. "/skills/milking"
      * @returns {{name: string, levels: number}} 0 levels with no crate picked
      */
     _teaCrateBonus(roomHrid) {
-        const crateHrid = dataManager.characterData?.characterSetting?.labyrinthTeaCrateHrid || '';
+        const crateHrid = labyrinthCratesInForce(dataManager.characterData).tea || '';
         const gameData = dataManager.getInitClientData();
         const buffs = gameData?.labyrinthCrateDetailMap?.[crateHrid];
         const typeHrid = `/buff_types/${roomHrid.split('/').pop()}_level`;
