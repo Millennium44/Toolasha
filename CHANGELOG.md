@@ -40,13 +40,17 @@ Emptying a field in the Consumables buy settings saved 0, which switches that ru
 
 Reloading in the middle of a run no longer draws all the earlier damage as one tall spike in the saved graph.
 
+### Build Score after a reload
+
+The score could leave out abilities, guild shrines and current prices after a page load until your inventory next changed. It now updates when those arrive.
+
 ### Collected items open their own popup
 
 In Collections, a tile you have just collected opens the game's popup again instead of the "uncollected" one. Turning the feature off takes effect without a reload.
 
 ### Task filters count a monster in every dungeon
 
-A task whose monster spawns in two dungeons now counts for both dungeon filters.
+A task whose monster spawns in two dungeons now counts for every one of them whose filter is on.
 
 ### Timers that run out read 0s
 

@@ -22,8 +22,10 @@
  * Not on the overlay's timer. Scoring a build prices every worn item, and prices
  * a +13 by simulating what it cost to get there — a worker-pool job, not
  * something to repeat once a second for a figure that changes when you change
- * gear. So it recomputes on equipment and house changes, debounced, and holds
- * the last answer in between.
+ * gear. So it recomputes on equipment, house and guild shrine changes and when a
+ * new set of market prices lands, debounced, and holds the last answer in between.
+ * Prices and shrine levels can arrive after the login's first score, which would
+ * otherwise stay short of them until the next item moved.
  *
  * It also starts working only once something asks: the listeners are attached by
  * the first render, so a row nobody has switched on costs nothing at all.
@@ -182,18 +184,36 @@ class BuildScore {
         const onChange = () => this.schedule();
         webSocketHook.on('items_updated', onChange);
         webSocketHook.on('house_rooms_updated', onChange);
+        // Single prices patched while browsing the market are not worth a rescore; a whole new snapshot is
+        const onPrices = (change) => {
+            if (change?.full !== false) this.schedule();
+        };
+        marketAPI.on?.(onPrices);
+        dataManager.on?.('guild_buffs_updated', onChange);
+        dataManager.on?.('guild_shrine_levels_updated', onChange);
         this.detach = () => {
             webSocketHook.off('items_updated', onChange);
             webSocketHook.off('house_rooms_updated', onChange);
+            marketAPI.off?.(onPrices);
+            dataManager.off?.('guild_buffs_updated', onChange);
+            dataManager.off?.('guild_shrine_levels_updated', onChange);
         };
 
         this.refresh();
     }
 
-    /** Recompute soon, once the burst of changes has settled */
-    schedule() {
+    /**
+     * Recompute soon, once the burst of changes has settled. A change that lands while a score is being computed
+     * or is still fresh waits its turn instead of being dropped: that score may not have seen it.
+     * @param {number} [delay] - Milliseconds to wait
+     */
+    schedule(delay = DEBOUNCE_MS) {
         clearTimeout(this.pending);
-        this.pending = setTimeout(() => this.refresh(), DEBOUNCE_MS);
+        this.pending = setTimeout(() => {
+            const wait = this.running ? DEBOUNCE_MS : this.score ? this.computedAt + MIN_INTERVAL_MS - Date.now() : 0;
+            if (wait > 0) this.schedule(wait);
+            else this.refresh();
+        }, delay);
     }
 
     /** Recompute now, unless one is already running or the last is still fresh */

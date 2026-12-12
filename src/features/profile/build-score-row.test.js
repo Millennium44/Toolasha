@@ -23,6 +23,7 @@ const game = vi.hoisted(() => ({
         blessedTeaBonus: 0,
     },
     priceVersion: 1,
+    priceListeners: new Set(),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -66,6 +67,8 @@ vi.mock('../../api/marketplace.js', () => ({
         get priceVersion() {
             return game.priceVersion;
         },
+        on: (listener) => game.priceListeners.add(listener),
+        off: (listener) => game.priceListeners.delete(listener),
     },
 }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => game.stamp }));
@@ -228,6 +231,41 @@ describe('BuildScore', () => {
         await buildScore.refresh();
 
         expect(buildScore.score).toEqual({ total: 42 });
+    });
+
+    test.each([
+        ['a new set of prices', () => game.priceListeners.forEach((listener) => listener({ full: true }))],
+        ['guild shrine levels', () => game.dmHandlers.guild_shrine_levels_updated()],
+        ['a guild shrine upgrade', () => game.dmHandlers.guild_buffs_updated()],
+    ])('%s landing just after the first score is scored once the interval is up', async (_name, arrive) => {
+        buildScore.ensureWatching();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(buildScore.score).toEqual({ total: 42 });
+
+        game.scoreResult = { total: 99 };
+        arrive();
+        await vi.advanceTimersByTimeAsync(29_000);
+        expect(buildScore.score).toEqual({ total: 42 });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(buildScore.score).toEqual({ total: 99 });
+    });
+
+    test('a single patched price does not rescore the build', async () => {
+        buildScore.ensureWatching();
+        await vi.advanceTimersByTimeAsync(0);
+        game.scoreResult = { total: 99 };
+        game.priceListeners.forEach((listener) => listener({ full: false }));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(buildScore.score).toEqual({ total: 42 });
+    });
+
+    test('switched off, it stops listening for prices and shrines', () => {
+        buildScore.ensureWatching();
+        expect(game.priceListeners.size).toBe(1);
+        buildScore.disable();
+        expect(game.priceListeners.size).toBe(0);
+        expect(game.dmHandlers.guild_shrine_levels_updated).toBeUndefined();
+        expect(game.dmHandlers.guild_buffs_updated).toBeUndefined();
     });
 
     test('a zero-total result does not overwrite a previously good score', async () => {
