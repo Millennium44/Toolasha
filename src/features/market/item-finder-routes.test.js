@@ -164,6 +164,7 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
 }));
 vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPrice: (hrid, _level, side) => game.custom[`${hrid}:${side}`] ?? null,
+    getCustomPriceVersion: () => 0,
 }));
 vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
 vi.mock('../../utils/market-data.js', () => ({
