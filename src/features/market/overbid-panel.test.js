@@ -26,9 +26,13 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) =>
             hoisted.storageGet ? hoisted.storageGet(key) : (hoisted.store[key] ?? fallback),
+        // A write's fold runs against what is stored, as IndexedDB does inside the write's own transaction
         set: (...args) => {
             hoisted.storageSet(...args);
-            hoisted.store[args[0]] = args[1];
+            const fold = args[4]?.fold;
+            const stored = args[0] in hoisted.store ? structuredClone(hoisted.store[args[0]]) : undefined;
+            hoisted.store[args[0]] = fold ? fold(stored, args[1]) : args[1];
+            return true;
         },
     },
 }));
@@ -667,7 +671,13 @@ describe('panel', () => {
             // Both sell +3 sword listings go; sell +5, buy +3 and the cheese stay
             expect([...tableRows()].map((r) => r.dataset.listingId)).toEqual(['3', '4', '5']);
             expect(root().textContent).toContain('Overbid table (3, 2 hidden)');
-            expect(hoisted.storageSet).toHaveBeenLastCalledWith(STORE_KEY, [`${SWORD}:3:sell`], 'settings', true);
+            expect(hoisted.storageSet).toHaveBeenLastCalledWith(
+                STORE_KEY,
+                [`${SWORD}:3:sell`],
+                'settings',
+                true,
+                expect.anything()
+            );
             expect(toggleLine().textContent).toBe('Show hidden (2)');
         });
 
@@ -684,7 +694,7 @@ describe('panel', () => {
             expect(tableRows()).toHaveLength(5);
             expect(root().querySelectorAll('tr[data-overbid-hidden="true"]')).toHaveLength(0);
             expect(toggleLine()).toBeNull();
-            expect(hoisted.storageSet).toHaveBeenLastCalledWith(STORE_KEY, [], 'settings', true);
+            expect(hoisted.storageSet).toHaveBeenLastCalledWith(STORE_KEY, [], 'settings', true, expect.anything());
             expect(root().querySelectorAll('[data-overbid-hide]')).toHaveLength(5);
         });
 
@@ -792,7 +802,13 @@ describe('panel', () => {
             hoisted.handlers.character_initialized.forEach((fn) => fn());
             await vi.advanceTimersByTimeAsync(0);
             expect([...overbidPanel.hidden]).toEqual([`${CHEESE}:0:sell`]);
-            expect(hoisted.storageSet).toHaveBeenLastCalledWith(STORE_KEY, [`${CHEESE}:0:sell`], 'settings', true);
+            expect(hoisted.storageSet).toHaveBeenLastCalledWith(
+                STORE_KEY,
+                [`${CHEESE}:0:sell`],
+                'settings',
+                true,
+                expect.anything()
+            );
         });
 
         it('does not prune while listings are not loaded, nor on a plain listings update', async () => {
@@ -883,7 +899,7 @@ describe('panel', () => {
             hoisted.handlers.character_initialized.forEach((fn) => fn());
             await vi.advanceTimersByTimeAsync(0);
             expect(overbidPanel.hidden.size).toBe(0);
-            expect(hoisted.storageSet).toHaveBeenLastCalledWith(STORE_KEY, [], 'settings', true);
+            expect(hoisted.storageSet).toHaveBeenLastCalledWith(STORE_KEY, [], 'settings', true, expect.anything());
         });
 
         it('turning the setting off and on mid-session keeps a hide whose listing is briefly canceled', async () => {

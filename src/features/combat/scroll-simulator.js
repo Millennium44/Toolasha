@@ -59,6 +59,13 @@ class ScrollSimulator {
          * the number moved drops what it read rather than folding it in.
          */
         this._generation = 0;
+        /**
+         * Selections saved here and not yet known to have landed, per character: key → loadout → hrids. A save
+         * folds these into whatever is stored by the time it writes, and a change stays until a write whose
+         * fold ran has landed, so a write the store refused goes out with the next one.
+         * @type {Map<string, Map<string, string[]>>}
+         */
+        this._unsaved = new Map();
     }
 
     async initialize() {
@@ -202,6 +209,7 @@ class ScrollSimulator {
         }
         const key = loadoutName ?? DEFAULT_KEY;
         this.scrollsByLoadout[key] = new Set(buffTypeHrids);
+        this._unsavedFor(charId).set(key, [...this.scrollsByLoadout[key]]);
         // Before the write: memory is already the truth readers see
         if (typeof document !== 'undefined' && typeof CustomEvent !== 'undefined') {
             document.dispatchEvent(new CustomEvent(SELECTION_CHANGED_EVENT, { detail: { key } }));
@@ -211,16 +219,55 @@ class ScrollSimulator {
     }
 
     /**
-     * Write the whole map under one character's key.
+     * One character's selections not yet known to have landed.
+     * @param {string} charId - Whose selections
+     * @returns {Map<string, string[]>} Loadout (or the default key) → its hrids
+     * @private
+     */
+    _unsavedFor(charId) {
+        if (!this._unsaved.has(charId)) this._unsaved.set(charId, new Map());
+        return this._unsaved.get(charId);
+    }
+
+    /**
+     * Write this tab's changed selections into one character's stored map, folded inside the write's own
+     * transaction. The map was read once, so writing the whole copy would undo a loadout's selection another
+     * tab (or a sync pull) saved since; the stored map stands for every loadout this tab did not change.
      * @param {string} charId - Whose selections these are, already verified
      * @private
      */
     async _persist(charId) {
-        const toSave = {};
+        const whole = {};
         for (const [name, set] of Object.entries(this.scrollsByLoadout)) {
-            toSave[name] = [...set];
+            whole[name] = [...set];
         }
-        await storage.setJSON(storageKeyFor(charId), toSave, 'settings');
+        const pending = this._unsavedFor(charId);
+        const landing = new Map(pending);
+        let folded = false;
+        const fold = (stored) => {
+            folded = true;
+            let held = stored;
+            if (typeof held === 'string') {
+                try {
+                    held = JSON.parse(held);
+                } catch {
+                    held = null;
+                }
+            }
+            // Nothing readable to fold into: this tab's whole map goes out, never its last change alone
+            if (!held || typeof held !== 'object' || Array.isArray(held)) return whole;
+            const next = { ...held };
+            for (const [name, hrids] of landing) next[name] = [...hrids];
+            return next;
+        };
+        try {
+            const landed = await storage.setJSON(storageKeyFor(charId), whole, 'settings', false, { fold });
+            // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
+            if (landed === false || !folded) return;
+            for (const [name, change] of landing) if (pending.get(name) === change) pending.delete(name);
+        } catch (error) {
+            console.error('[ScrollSimulator] Saving scroll selections failed:', error);
+        }
     }
 }
 

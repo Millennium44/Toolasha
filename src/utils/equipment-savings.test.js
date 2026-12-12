@@ -26,9 +26,12 @@ const storageMock = vi.hoisted(() => {
                 ? { found: true, value: structuredClone(map.get(key)) }
                 : { found: false, value: null };
         }),
-        set: vi.fn(async (key, value, store = 'settings') => {
+        // A write's fold runs against what is stored, as IndexedDB does inside the write's own transaction
+        set: vi.fn(async (key, value, store = 'settings', _immediate = false, options = {}) => {
             if (storageMock.unavailable) return false;
-            storeFor(store).set(key, structuredClone(value));
+            const held = storeFor(store).has(key) ? structuredClone(storeFor(store).get(key)) : undefined;
+            const next = options.fold ? options.fold(held, value) : value;
+            storeFor(store).set(key, structuredClone(next ?? value));
             return true;
         }),
         delete: vi.fn(async (key, store = 'settings') => {

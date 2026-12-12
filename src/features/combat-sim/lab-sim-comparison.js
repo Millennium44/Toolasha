@@ -472,6 +472,65 @@ export class LabComparisonStore {
         this._keys = null;
         /** @type {Promise<Object[]>|null} A `reload()` whose read is still out */
         this._reloading = null;
+        /**
+         * Runs this tab added or removed that no write has landed yet, per runs key. A save folds these into
+         * whatever list is stored by the time it writes, so a run another tab (or a sync pull) recorded since the
+         * read survives, and a change stays until a write whose fold ran has landed, so a refused write goes out
+         * with the next change.
+         * @type {Map<string, {adds: Map<string, Object>, removes: Set<string>}>}
+         */
+        this._unsaved = new Map();
+        /**
+         * The baseline this tab chose that no write has landed yet, per runs key. A save writes the baseline only
+         * when there is one, and a choice is dropped only by the write that landed that very choice.
+         * @type {Map<string, {id: string|null}>}
+         */
+        this._unsavedPins = new Map();
+    }
+
+    /**
+     * The unsaved changes of one runs key.
+     * @param {string} runsKey - The key this tab's runs were read from
+     * @returns {{adds: Map<string, Object>, removes: Set<string>}}
+     * @private
+     */
+    _unsavedFor(runsKey) {
+        if (!this._unsaved.has(runsKey)) this._unsaved.set(runsKey, { adds: new Map(), removes: new Set() });
+        return this._unsaved.get(runsKey);
+    }
+
+    /**
+     * Make a run the baseline, not yet saved.
+     * @param {string|null} id - The run's id, or null for none
+     * @private
+     */
+    _pin(id) {
+        this.baselineId = id;
+        if (this._keys) this._unsavedPins.set(this._keys.runs, { id });
+    }
+
+    /**
+     * Note a run as added here, not yet saved.
+     * @param {Object} entry - A recorded run
+     * @private
+     */
+    _noteAdded(entry) {
+        if (!this._keys) return;
+        const pending = this._unsavedFor(this._keys.runs);
+        pending.removes.delete(entry.id);
+        pending.adds.set(entry.id, entry);
+    }
+
+    /**
+     * Note a run as removed here (deleted, cleared or evicted past the window), not yet saved.
+     * @param {string} id - The run's id
+     * @private
+     */
+    _noteRemoved(id) {
+        if (!this._keys) return;
+        const pending = this._unsavedFor(this._keys.runs);
+        pending.adds.delete(id);
+        pending.removes.add(id);
     }
 
     /**
@@ -496,7 +555,17 @@ export class LabComparisonStore {
             // One readonly transaction: the baseline names a run in the list, so they are read as one snapshot
             const read = await storage.getMany([runsKey, baselineKey], 'settings');
             this.runs = sanitizeLabRuns(read.get(runsKey) ?? null);
-            const savedBaseline = read.get(baselineKey) ?? null;
+            // A change this tab made that no write has landed yet is still this tab's view
+            const pending = this._unsaved.get(runsKey);
+            if (pending) {
+                this.runs = this.runs.filter((entry) => !pending.removes.has(entry.id));
+                for (const [id, entry] of pending.adds) {
+                    if (!this.runs.some((own) => own.id === id)) this.runs.push(entry);
+                }
+                this.runs = this.runs.slice(-MAX_LAB_COMPARISON_RUNS);
+            }
+            const pin = this._unsavedPins.get(runsKey);
+            const savedBaseline = pin ? pin.id : (read.get(baselineKey) ?? null);
             this.baselineId = this.runs.some((entry) => entry.id === savedBaseline) ? savedBaseline : null;
         } catch (error) {
             console.error('[LabSimComparison] Failed to load recorded runs:', error);
@@ -552,14 +621,20 @@ export class LabComparisonStore {
         if (!entry) return this.runs;
         await this._afterReload();
         this.runs.push(entry);
+        this._noteAdded(entry);
         while (this.runs.length > MAX_LAB_COMPARISON_RUNS) {
             const evicted = this.runs.shift();
-            if (evicted.id === this.baselineId) this.baselineId = null;
+            this._noteRemoved(evicted.id);
+            if (evicted.id === this.baselineId) {
+                this._pin(null);
+            }
         }
         // The first run has nothing to compare against, so the second is where a
         // baseline starts to mean something — and the oldest is the one people
         // mean by "before"
-        if (!this.baselineId && this.runs.length > 1) this.baselineId = this.runs[0].id;
+        if (!this.baselineId && this.runs.length > 1) {
+            this._pin(this.runs[0].id);
+        }
         await this._persist();
         return this.runs;
     }
@@ -572,7 +647,7 @@ export class LabComparisonStore {
     async setBaseline(id) {
         await this._afterReload();
         if (!this.runs.some((entry) => entry.id === id)) return;
-        this.baselineId = id;
+        this._pin(id);
         await this._persist();
     }
 
@@ -588,10 +663,11 @@ export class LabComparisonStore {
         const before = this.runs.length;
         this.runs = this.runs.filter((entry) => entry.id !== id);
         if (this.runs.length === before) return this.runs;
+        this._noteRemoved(id);
         if (this.runs.length <= 1) {
-            this.baselineId = null;
+            this._pin(null);
         } else if (this.baselineId === id) {
-            this.baselineId = this.runs[0].id;
+            this._pin(this.runs[0].id);
         }
         await this._persist();
         return this.runs;
@@ -603,8 +679,10 @@ export class LabComparisonStore {
      */
     async clear() {
         await this._afterReload();
+        // Only the runs this tab holds are forgotten: one another tab recorded since stays
+        for (const entry of this.runs) this._noteRemoved(entry.id);
         this.runs = [];
-        this.baselineId = null;
+        this._pin(null);
         await this._persist();
     }
 
@@ -635,9 +713,40 @@ export class LabComparisonStore {
             runs: characterKey(LAB_COMPARISON_KEY),
             baseline: characterKey(LAB_COMPARISON_BASELINE_KEY),
         };
+        // This tab's whole list is what goes out when the stored one cannot be folded into (nothing there)
+        const whole = this.runs.map((entry) => ({ ...entry }));
+        const pending = this._unsavedFor(runsKey);
+        const adds = new Map(pending.adds);
+        const removes = new Set(pending.removes);
+        let folded = false;
+        const fold = (stored) => {
+            folded = true;
+            if (!Array.isArray(stored)) return whole;
+            const kept = stored.filter((entry) => !removes.has(entry?.id));
+            const have = new Set(kept.map((entry) => entry?.id));
+            for (const [id, entry] of adds) if (!have.has(id)) kept.push(entry);
+            // Another tab's runs may be older than ours: the window keeps the newest by time, ties in stored order
+            const ordered = kept
+                .map((entry, index) => ({ entry, index }))
+                .sort(
+                    (a, b) => (Number(a.entry?.timestamp) || 0) - (Number(b.entry?.timestamp) || 0) || a.index - b.index
+                )
+                .map(({ entry }) => entry);
+            return ordered.slice(-MAX_LAB_COMPARISON_RUNS);
+        };
         try {
-            await storage.set(runsKey, this.runs, 'settings');
-            await storage.set(baselineKey, this.baselineId, 'settings');
+            const landed = await storage.set(runsKey, whole, 'settings', false, { fold });
+            if (landed === false) return;
+            // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
+            if (folded) {
+                for (const [id, entry] of adds) if (pending.adds.get(id) === entry) pending.adds.delete(id);
+                for (const id of removes) pending.removes.delete(id);
+            }
+            // The baseline names a run in the list, so it is written after it, and only when this tab moved it
+            const pin = this._unsavedPins.get(runsKey);
+            if (!pin) return;
+            const pinLanded = await storage.set(baselineKey, pin.id, 'settings');
+            if (pinLanded !== false && this._unsavedPins.get(runsKey) === pin) this._unsavedPins.delete(runsKey);
         } catch (error) {
             console.error('[LabSimComparison] Failed to save recorded runs:', error);
         }

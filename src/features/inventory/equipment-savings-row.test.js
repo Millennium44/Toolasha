@@ -135,8 +135,11 @@ vi.mock('../../core/storage.js', () => ({
                 : game.stored
                   ? { found: true, value: structuredClone(game.stored) }
                   : { found: false, value: null },
-        set: async (key, value) => {
-            game.writes.push({ key, value });
+        // A write's fold runs against what is stored, as IndexedDB does inside the write's own transaction
+        set: async (key, value, _store, _immediate, options = {}) => {
+            const stored = game.stored ? structuredClone(game.stored) : undefined;
+            const next = options.fold ? options.fold(stored, value) : value;
+            game.writes.push({ key, value: next ?? value });
             return true;
         },
         delete: async () => true,
