@@ -102,6 +102,12 @@ describe('labyrinth_updated', () => {
         webSocketHandlers.get('labyrinth_updated')(entry(), { socket: socketA });
         expect(dataManager.characterData.labyrinth).toEqual({ isActive: false, currentFloor: 2 });
 
+        // The new socket is bound, but the old character's data is still in hand
+        dataManager.isCharacterSwitching = true;
+        webSocketHandlers.get('labyrinth_updated')(entry(), { socket: socketB });
+        dataManager.isCharacterSwitching = false;
+        expect(dataManager.characterData.labyrinth).toEqual({ isActive: false, currentFloor: 2 });
+
         webSocketHandlers.get('labyrinth_updated')(entry(), { socket: socketB });
         expect(dataManager.characterData.labyrinth.isActive).toBe(true);
     });

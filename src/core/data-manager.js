@@ -2293,7 +2293,8 @@ class DataManager {
         // beacon and crate tiers (the consumables panel's restock list, the run ledger's start-up read)
         // kept naming the tier from before the session's runs.
         this.webSocketHook.on('labyrinth_updated', (data, context) => {
-            if (!this._isFromActiveSocket(context)) return;
+            // Not just the active socket: while a new login is still loading, characterData is the old character's
+            if (!this.isFromInitializedCharacter(context)) return;
             if (!this.characterData || !data || data.labyrinth === undefined) return;
             this.characterData.labyrinth = data.labyrinth;
         });
