@@ -329,10 +329,21 @@ describe('Item Finder panel', () => {
         };
         itemFinder.pick(CHEESE);
         await flush();
-        expect(text()).toContain('credited at your Iron Cow valuation');
+        expect(text()).toContain('else your Iron Cow valuation');
         expect(text()).not.toContain('credited after tax');
         expect(text()).toContain('credit 16');
         expect(text()).toContain('some outputs unpriced: credit partial');
+    });
+
+    test('the Iron Cow notes name the custom price, so a credit through one is not denied', async () => {
+        state.result = { ...state.result, ironCow: true, ironCowValuation: 'market', rows: [] };
+        itemFinder.pick(CHEESE);
+        await flush();
+        expect(text()).toContain('unless you set a custom price');
+        state.result = { ...state.result, ironCowValuation: 'vendor' };
+        itemFinder.build();
+        await flush();
+        expect(text()).toContain('credited at a custom price if you set one');
     });
 
     test('a Standard character still sees the Buy side and after-tax credit note', async () => {

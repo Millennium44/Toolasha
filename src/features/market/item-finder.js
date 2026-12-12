@@ -148,6 +148,7 @@ class ItemFinder {
         // rebuilds (once per burst); a closed one rebuilds when it is next drawn
         this.onPricesChanged = () => this.pricesChanged();
         this.priceUnsubscribers = PRICE_SETTING_KEYS.map((key) => config.onSettingChange?.(key, this.onPricesChanged));
+        // A custom price edit reaches here too: it calls marketAPI.scheduleNotify (custom-price-overrides.js)
         marketAPI.on?.(this.onPricesChanged);
     }
 
@@ -460,8 +461,8 @@ class ItemFinder {
             // No market: nothing is bought or sold there, so no Buy side and no sales tax apply
             notes.push(
                 this.result.ironCowValuation && this.result.ironCowValuation !== 'market'
-                    ? 'Other outputs are credited at your Iron Cow valuation (vendor or coinify), untaxed.'
-                    : 'Other outputs carry no credit: an Iron Cow cannot sell them on the market.'
+                    ? 'Other outputs are credited at a custom price if you set one, else your Iron Cow valuation (vendor or coinify), untaxed.'
+                    : 'Other outputs carry no credit unless you set a custom price for them: an Iron Cow cannot sell on the market.'
             );
         } else {
             if (!this.result.tradable) notes.push('Not tradable: no market route.');

@@ -15,6 +15,8 @@ const game = vi.hoisted(() => ({
     /** An Iron Cow's own valuation, and what each item is worth under it (the vendor value it chose) */
     valuation: 'market',
     ironValues: {},
+    /** The player's typed-in prices, keyed `<hrid>:<side>` */
+    custom: {},
     /** Setups the calculator weighs for an alchemy source: (type, hrid) => results; none: only its pick */
     candidates: null,
     estimated: new Set(),
@@ -160,6 +162,9 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
         return game.ironValues[hrid] > 0 ? { price: game.ironValues[hrid], source: 'vendor' } : null;
     },
 }));
+vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPrice: (hrid, _level, side) => game.custom[`${hrid}:${side}`] ?? null,
+}));
 vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -286,6 +291,7 @@ beforeEach(() => {
     game.ironCow = false;
     game.valuation = 'market';
     game.ironValues = {};
+    game.custom = {};
     game.candidates = null;
     game.estimated = new Set();
     game.noPrice = new Set();
@@ -1026,5 +1032,106 @@ describe('an Iron Cow never takes a market price into a coin-shop route', () => 
         expect(
             byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Mystery Crate').incomplete
         ).toBe('Iron Cow: no market prices');
+    });
+
+    describe('a price the player typed in is not a market price', () => {
+        /** A transmute of Gem whose bonus drop (tea) is a second output beside milk */
+        const twoOutputs = () => {
+            game.candidates = (type) =>
+                type === 'transmute'
+                    ? [
+                          {
+                              ...setup(),
+                              dropRevenues: [{ itemHrid: '/items/tea', isEssence: true, dropsPerHour: 100 }],
+                          },
+                      ]
+                    : [];
+        };
+        const gemRow = async () => byLabel((await findItemRoutes('/items/cheese')).rows, 'alchemy', 'Transmute Gem');
+
+        test('market valuation: an output with a custom sell price is credited, another without is not', async () => {
+            await withShop(SHOP_GEM, async () => {
+                twoOutputs();
+                game.ironCow = true;
+                let row = await gemRow();
+                expect(row.perItem.credit).toBe(0);
+                expect(row.noMarketCredit).toBe(true);
+
+                game.custom = { '/items/milk:sell': 8 };
+                row = await gemRow();
+                // 1 milk × 8 per attempt / 0.5 cheese, untaxed; the tea still carries nothing
+                expect(row.perItem.credit).toBeCloseTo(16);
+                expect(row.partialCredit).toBe(true);
+                // Not "no credit": one output is credited, so the row only says some are unpriced
+                expect(row.noMarketCredit).toBeUndefined();
+            });
+        });
+
+        test('only the side the route uses counts: a custom buy price does not credit a sale', async () => {
+            await withShop(SHOP_GEM, async () => {
+                game.ironCow = true;
+                game.custom = { '/items/milk:buy': 8 };
+                const row = await gemRow();
+                expect(row.perItem.credit).toBe(0);
+            });
+        });
+
+        test('a catalyst or a tea with a custom buy price is a setup the Iron Cow can take', async () => {
+            await withShop(SHOP_GEM, async () => {
+                game.candidates = (type) =>
+                    type === 'transmute'
+                        ? [
+                              setup(),
+                              setup({ success: 0.8, catalyst: '/items/prime', catalystPerHour: 100 }),
+                              setup({ success: 0.9, tea: '/items/tea' }),
+                          ]
+                        : [];
+                game.ironCow = true;
+                expect((await gemRow()).perItem.gross).toBeCloseTo(540);
+                game.custom = { '/items/prime:buy': 5 };
+                const withCatalyst = (await gemRow()).perItem.gross;
+                expect(withCatalyst).toBeLessThan(540);
+                game.custom = { '/items/tea:buy': 5 };
+                expect((await gemRow()).perItem.gross).toBeLessThan(withCatalyst);
+                // A sell-side price says nothing about buying one
+                game.custom = { '/items/tea:sell': 5, '/items/prime:sell': 5 };
+                expect((await gemRow()).perItem.gross).toBeCloseTo(540);
+            });
+        });
+
+        test('a chest key with a custom buy price is costed, with none the chest is incomplete', async () => {
+            await withShop(SHOP_CHEST, async () => {
+                game.ironCow = true;
+                const open = async () =>
+                    byLabel((await findItemRoutes('/items/cheese')).rows, 'container', 'Open Pirate Chest');
+                expect((await open()).incomplete).toBe('Iron Cow: no market prices');
+                game.custom = { '/items/pirate_chest_key:buy': 40 };
+                const row = await open();
+                expect(row.perItem.gross).toBeCloseTo((900 + 40) / 1.5);
+                expect(row.incomplete).toBeUndefined();
+            });
+        });
+
+        test('vendor valuation: the custom price wins over the vendor value', async () => {
+            await withShop(SHOP_GEM, async () => {
+                game.ironCow = true;
+                game.valuation = 'vendor';
+                game.ironValues = { '/items/milk': 8 };
+                game.custom = { '/items/milk:sell': 3 };
+                // 1 milk × 3 per attempt / 0.5 cheese
+                expect((await gemRow()).perItem.credit).toBeCloseTo(6);
+                game.custom = {};
+                expect((await gemRow()).perItem.credit).toBeCloseTo(16);
+            });
+        });
+
+        test('a Standard character ignores the Iron Cow path: custom prices change nothing here', async () => {
+            await withShop(SHOP_GEM, async () => {
+                game.custom = { '/items/milk:sell': 3 };
+                const row = await gemRow();
+                expect(row.perItem.credit).toBeCloseTo(20 * TAX);
+                expect(row.noMarketCredit).toBeUndefined();
+            });
+        });
     });
 });
