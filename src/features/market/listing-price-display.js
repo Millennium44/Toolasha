@@ -1199,7 +1199,9 @@ class ListingPriceDisplay {
                     // marketAPI.getPrice, which already clamps.
                     if (topCompeting) {
                         bookPrice = clampToBand(topCompeting.price, itemHrid, enhancementLevel);
-                        bookBeaten = aheadOfYou(bookPrice);
+                        // Who is ahead is the raw prices' business: with your sell at 570, a rival's at 580
+                        // and a range topping out at 555, the banded 555 would read as an undercut
+                        bookBeaten = aheadOfYou(topCompeting.price);
                     } else {
                         bookHasNoCompetitor = true;
                     }

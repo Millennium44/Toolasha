@@ -560,3 +560,46 @@ describe('the Top Order Price cell without an opened book', () => {
         expect(draw(listings[2], { ask: null, bid: 105 }).style.color).toBe(RED);
     });
 });
+
+describe('the Top Order Price cell when the tradable range has moved away from the book', () => {
+    afterEach(() => {
+        bandMax.value = Infinity;
+    });
+
+    test('a dearer rival is not red for being banded below your price, and a cheaper one still is', () => {
+        bandMax.value = 555;
+        const draw = (isSell, ownPrice, rivalPrice) => {
+            const side = isSell ? 'asks' : 'bids';
+            ageMock.orderBooksCache[ITEM] = {
+                lastUpdated: 3000,
+                data: {
+                    orderBooks: {
+                        0: {
+                            [side]: [
+                                { listingId: 1, price: ownPrice },
+                                { listingId: 2, price: rivalPrice },
+                            ],
+                        },
+                    },
+                },
+            };
+            const cell = listingPriceDisplay.createTopOrderPriceCell(
+                ITEM,
+                0,
+                isSell,
+                ownPrice,
+                new Map(),
+                new Set([1])
+            );
+            return cell.querySelector('span');
+        };
+        marketMock.getPrice.mockReturnValue(null);
+
+        expect(draw(true, 570, 580).style.color).toBe('#00FF00');
+        // The figure itself stays banded
+        expect(draw(true, 570, 580).textContent).toContain('555');
+        expect(draw(true, 570, 560).style.color).toBe('#FF0000');
+        // A buy above the range, outbid by a higher one: banded, 555 would read as behind you
+        expect(draw(false, 570, 580).style.color).toBe('#FF0000');
+    });
+});
