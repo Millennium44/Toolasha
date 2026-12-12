@@ -6,6 +6,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Amounts you type are read as you mean them
+
+- The Philo calculator's price boxes read "1.5m" as 15 coins and "10k" as 10. They now take K, M and B.
+- Market price targets refused "4.2m" and silently kept the old target.
+- In a game language that writes "1,5m" and "1.000.000", budgets and gold goals were read 10 times too high or as 1 coin.
+- Output totals follow the game's count box: typing 2.5 runs 2 actions, not 2.5.
+
+### Skilling Optimizer upgrades count the sale tax
+
+An upgrade's cost credited the piece you replace at its full price. It now takes off the market tax, so a swap at equal prices no longer shows as free.
+
+### Task comparison skips actions you cannot start
+
+A task's "vs best alternative" could compare against an action above your level, which made good tasks look like a loss.
+
 ### Profit panel and chest tooltip counts
 
 - Typing an amount like "10k" in an action's count box showed a total profit of 0. The game reads it as 10 actions, and the total now does too.
