@@ -300,6 +300,29 @@ describe('a tick that does not name this slot', () => {
         expect(row.damage).toBe(100);
         expect(row.hits).toBe(1);
     });
+
+    test('a bleed of yours on it is still counted, as bleed', () => {
+        emit('new_battle', {
+            players: { 1: { name: 'Me', preparingAbilityHrid: CHEAP, combatAbilities: [{ abilityHrid: CHEAP }] } },
+            monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints: 1000 }, currentHitpoints: 1000 } },
+        });
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cMP: 100, mMP: 1000, atkCounter: 5, abilityHrid: CHEAP } },
+            mMap: {},
+        });
+        // Health lost with no hit counter moving, on a tick that names nobody
+        emit('battle_updated', { battleId: 'b1', pMap: {}, mMap: { 0: { cHP: 970, dmgCounter: 0, mHP: 1000 } } });
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cMP: 90, mMP: 1000, atkCounter: 6, abilityHrid: CHEAP } },
+            mMap: { 0: { cHP: 870, dmgCounter: 1, mHP: 1000 } },
+        });
+
+        const { fight } = rotationAudit();
+        expect(fight.dotDamage).toBe(30);
+        expect(fight.abilities.find((entry) => entry.hrid === CHEAP).damage).toBe(100);
+    });
 });
 
 describe('the per-fight history', () => {

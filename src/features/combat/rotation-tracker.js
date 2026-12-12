@@ -45,6 +45,7 @@ import {
     newRotationState,
     noteRotationKit,
     noteRotationFight,
+    foldRotationEvents,
     foldRotationTick,
     summariseRotation,
     pushFightRecord,
@@ -270,7 +271,12 @@ export function startRotationTracker() {
             // Attributed on every tick, this slot named or not: `pMap` and `mMap` are deltas, and a tick of an
             // ally's swing leaves this slot out. Returning before the attribution left the monster's baseline
             // behind that hit, so it was paid out to the next tick of ours as our own swing
-            if (!player) return;
+            if (!player) {
+                // A bleed of ours can still land on such a tick
+                foldRotationEvents(fight, events, map);
+                foldRotationEvents(session, events, map);
+                return;
+            }
 
             const tick = { at: now, player, action, events, detailMap: map };
             foldRotationTick(fight, tick);
