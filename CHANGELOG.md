@@ -25,7 +25,15 @@ Turning either off now stops dragging without a page reload, and an open window 
 
 ### A new guild no longer shows your last guild's buildings
 
-After moving to a guild that has built nothing, the Guild Trial Sim and shrine limits kept using the levels saved from your previous guild.
+### Leaving or changing guilds clears the old guild
+
+- After moving to a guild that has built nothing, the Guild Trial Sim and shrine limits kept using the levels saved from your previous guild.
+- Leaving a guild kept its name, level and members in the guild tools until a page reload.
+- A simulator opened after leaving a guild still imported the shrine buffs from before.
+
+### Labyrinth restock list names your last run's supplies
+
+The Consumables panel kept the torch, shroud, beacon and crate tiers from when the page loaded, even after a run with different ones.
 
 ### Gold sources totals match the measured change
 

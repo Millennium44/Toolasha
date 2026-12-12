@@ -2287,6 +2287,17 @@ class DataManager {
             this.emit('setting_updated', data);
         });
 
+        // Handle labyrinth_updated: the game keeps the whole object as `characterLabyrinth` and
+        // replaces it on every message (`null` included). The login copy is `characterData.labyrinth`;
+        // without this it stayed at what login reported, so readers of the last run's torch, shroud,
+        // beacon and crate tiers (the consumables panel's restock list, the run ledger's start-up read)
+        // kept naming the tier from before the session's runs.
+        this.webSocketHook.on('labyrinth_updated', (data, context) => {
+            if (!this._isFromActiveSocket(context)) return;
+            if (!this.characterData || !data || data.labyrinth === undefined) return;
+            this.characterData.labyrinth = data.labyrinth;
+        });
+
         // Handle quests_updated (keep characterQuests in sync mid-session)
         this.webSocketHook.on('quests_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
