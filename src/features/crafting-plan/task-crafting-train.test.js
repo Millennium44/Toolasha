@@ -735,3 +735,126 @@ describe('the lifetime of a walk’s claim', () => {
         expect([...mocks.owners]).toEqual(['craftingPlan:/items/holy_plate_legs']);
     });
 });
+
+describe('pressing Start merged walk after the board moved', () => {
+    const HAT = '/actions/tailoring/hat';
+    const BOOTS = '/actions/tailoring/boots';
+    const CHEESE = '/actions/cooking/cheese';
+    const GLOVES = '/actions/tailoring/gloves';
+
+    const plans = {
+        [HAT]: (owed) =>
+            craft('/items/hat', owed, HAT, owed, [
+                craft('/items/leather', owed * 3, '/actions/tailoring/leather', owed * 3, [
+                    buy('/items/hide', owed * 9),
+                ]),
+            ]),
+        [BOOTS]: bootsPlan,
+        [CHEESE]: cheesePlan,
+        [GLOVES]: () =>
+            craft('/items/gloves', 4, GLOVES, 4, [
+                craft('/items/leather', 12, '/actions/tailoring/leather', 12, [buy('/items/hide', 36)]),
+            ]),
+    };
+
+    /** What the board offers when it holds these tasks (hrid → actions owed). */
+    const groupsFor = (board) =>
+        groupTasksBySharedChain(
+            planTaskTargets(
+                Object.entries(board).map(([actionHrid, quantity]) => ({ actionHrid, quantity, label: actionHrid })),
+                { planFor: (actionHrid, owed) => plans[actionHrid](owed) }
+            )
+        );
+
+    let board;
+    beforeEach(() => {
+        taskCraftingTrain.disable();
+        board = { [HAT]: 10, [BOOTS]: 5 };
+        vi.spyOn(taskCraftingTrain, '_currentGroups').mockImplementation(() => groupsFor(board));
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        taskCraftingTrain.disable();
+    });
+
+    const panelText = () => document.getElementById('mwi-task-train-panel')?.textContent || '';
+    const press = async () => {
+        document.querySelector('#mwi-task-train-panel button').click();
+        // The press awaits the claim before the walk starts
+        await vi.waitFor(() => expect(true).toBe(true));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    test('nothing changed: the walk starts and the list stays closed', async () => {
+        taskCraftingTrain._openChooser();
+
+        await press();
+
+        expect(mocks.started).not.toBeNull();
+        expect(panelText()).toBe('');
+    });
+
+    test('the same tasks with less owed: the walk starts on the numbers as they are now', async () => {
+        taskCraftingTrain._openChooser();
+        board = { [HAT]: 4, [BOOTS]: 5 };
+
+        await press();
+
+        const crafted = mocks.started.find((step) => step.key.includes('hat'));
+        expect(crafted.count).toBe(4);
+    });
+
+    test('a task finished: nothing starts and the list reopens without that merge', async () => {
+        taskCraftingTrain._openChooser();
+        board = { [HAT]: 10 };
+
+        await press();
+
+        expect(mocks.started).toBeNull();
+        expect(panelText()).toContain('The task board changed');
+        expect(panelText()).toContain('nothing on it merges any more');
+        expect(panelText()).not.toContain('Start merged walk');
+    });
+
+    test('a task rerolled into another: the list reopens with the merges the board has now', async () => {
+        taskCraftingTrain._openChooser();
+        board = { [HAT]: 10, [CHEESE]: 8 };
+
+        await press();
+
+        expect(mocks.started).toBeNull();
+        expect(panelText()).toContain('nothing on it merges any more');
+    });
+
+    test('a new task that joins the chain: nothing starts, the bigger merge is offered', async () => {
+        taskCraftingTrain._openChooser();
+        board = { [HAT]: 10, [BOOTS]: 5, [GLOVES]: 4 };
+
+        await press();
+
+        expect(mocks.started).toBeNull();
+        expect(panelText()).toContain('These are the merges it offers now');
+        expect(panelText()).toContain(GLOVES);
+        expect(panelText()).toContain('Start merged walk');
+    });
+
+    test('a new unrelated task: the merge the player pressed still starts', async () => {
+        taskCraftingTrain._openChooser();
+        board = { [HAT]: 10, [BOOTS]: 5, [CHEESE]: 8 };
+
+        await press();
+
+        expect(mocks.started).not.toBeNull();
+    });
+
+    test('an empty board: nothing starts and the player is told so', async () => {
+        taskCraftingTrain._openChooser();
+        board = {};
+
+        await press();
+
+        expect(mocks.started).toBeNull();
+        expect(panelText()).toContain('nothing on it merges any more');
+        expect(panelText()).toContain('No two tasks on the board share a crafting step.');
+    });
+});

@@ -404,6 +404,19 @@ function readTaskTargets() {
     return targets;
 }
 
+/**
+ * What a merge is made of, as the player sees it: which tasks. Counts are left out on purpose, because they
+ * fall as the player crafts, and a merge whose tasks are the same is the same merge at a smaller size.
+ * @param {{tasks: Array<{target: {actionHrid: string}}>}} group
+ * @returns {string}
+ */
+function groupSignature(group) {
+    return group.tasks
+        .map((task) => task.target.actionHrid)
+        .sort()
+        .join('|');
+}
+
 class TaskCraftingTrain {
     constructor() {
         this.isInitialized = false;
@@ -506,13 +519,12 @@ class TaskCraftingTrain {
      * Offer the merges the board actually has. Nothing is planned until the
      * button is pressed: a plan is a pass over the order books per task, and the
      * task panel is drawn far more often than this is wanted.
+     * @param {{groups?: Array<Object>, notice?: string}} [options] - Groups already planned, and a line to
+     *   open with (why the list the player pressed in is not the list they are looking at)
      * @private
      */
-    _openChooser() {
+    _openChooser({ groups = this._currentGroups(), notice = '' } = {}) {
         document.getElementById(PANEL_ID)?.remove();
-
-        const planned = planTaskTargets(readTaskTargets());
-        const groups = groupTasksBySharedChain(planned);
 
         const panel = document.createElement('div');
         panel.id = PANEL_ID;
@@ -523,6 +535,13 @@ class TaskCraftingTrain {
             background: ${GAME_FRAME.background}; color: ${GAME_COLORS.text};
             font-size: 0.85em; box-shadow: ${GAME_FRAME.boxShadow};
         `;
+
+        if (notice) {
+            const note = document.createElement('div');
+            note.style.cssText = `color: ${GAME_COLORS.textDim}; margin-bottom: 6px;`;
+            note.textContent = notice;
+            panel.appendChild(note);
+        }
 
         if (groups.length === 0) {
             const empty = document.createElement('div');
@@ -542,6 +561,44 @@ class TaskCraftingTrain {
 
         markToolashaSurface(panel, 'panel');
         document.body.appendChild(panel);
+    }
+
+    /**
+     * The merges the board offers right now: every task read and planned again.
+     * @returns {Array<Object>} From {@link groupTasksBySharedChain}
+     * @private
+     */
+    _currentGroups() {
+        return groupTasksBySharedChain(planTaskTargets(readTaskTargets()));
+    }
+
+    /**
+     * Start the merge the player pressed, planned against the board as it is now.
+     *
+     * The chooser plans once, when it opens, and can sit open while tasks are finished, rerolled or handed
+     * out. So the press plans again and starts only a merge made of the same tasks the player was shown (the
+     * counts may have moved with their progress; the walk takes the fresh ones). When the tasks differ, nothing
+     * starts: the list is shown again, current, with a line saying the board changed, so the player never
+     * walks a merge they did not see.
+     *
+     * @param {Object} group - The group the pressed row offered
+     * @returns {Promise<boolean>} Whether a walk started
+     * @private
+     */
+    async _startOffered(group) {
+        const groups = this._currentGroups();
+        const wanted = groupSignature(group);
+        const fresh = groups.find((candidate) => groupSignature(candidate) === wanted);
+        if (fresh) return this.startMergedWalk(fresh);
+
+        this._openChooser({
+            groups,
+            notice:
+                groups.length === 0
+                    ? 'The task board changed since this list was opened, and nothing on it merges any more.'
+                    : 'The task board changed since this list was opened. These are the merges it offers now.',
+        });
+        return false;
     }
 
     /** One offered merge: who it covers, what it saves, and the button that starts it. @private */
@@ -567,7 +624,7 @@ class TaskCraftingTrain {
         styleGameButton(start, 'primary', true);
         start.addEventListener('click', async () => {
             document.getElementById(PANEL_ID)?.remove();
-            await this.startMergedWalk(group);
+            await this._startOffered(group);
         });
         row.appendChild(start);
 
