@@ -22,6 +22,10 @@ the saved record for your current guild could be overwritten. New trial data now
 Results for one skill stayed on screen after switching to another, and results for the old level stayed after typing a new
 one. They now clear until you press Optimize or Simulate again.
 
+### Alchemy Best Items filters start empty after a character switch
+
+The table kept hiding rows by the last character's price range and search while every box looked blank.
+
 ### Talisman budget says when a cost is only an upper limit
 
 When no talisman target fit your budget, the cheapest cost was shown as exact even when it was only an upper limit. The
