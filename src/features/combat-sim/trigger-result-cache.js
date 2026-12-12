@@ -67,6 +67,7 @@ const RESULT_FIELDS = [
     'stopped',
     'profitLeftOut',
     'unpriced',
+    'estimated',
     'valuationFailed',
 ];
 

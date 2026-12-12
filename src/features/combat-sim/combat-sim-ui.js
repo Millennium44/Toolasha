@@ -20940,6 +20940,7 @@ class CombatSimUI {
                 error: row.error ?? null,
                 profitLeftOut: Boolean(row.profitLeftOut),
                 unpriced: row.unpriced ?? [],
+                ...(row.estimated?.length ? { estimated: row.estimated } : {}),
                 ...(row.tooFew ? { tooFew: true } : {}),
                 ...(row.deaths ? { deaths: row.deaths } : {}),
             };

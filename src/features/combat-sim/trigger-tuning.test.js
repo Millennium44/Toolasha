@@ -507,8 +507,22 @@ describe('profitValuation', () => {
         expect(profitValuation([[sample({})], [sample({ unpriced: [] })]], ['a', 'b'])).toEqual({
             complete: true,
             unpriced: [],
+            estimated: [],
             failed: false,
         });
+    });
+
+    test('names the items only the value map priced, for judged players only, and stays complete', () => {
+        const sets = [[sample({ estimated: ['/items/z'] })], [sample({ estimated: ['/items/y', '/items/z'] })]];
+        expect(profitValuation(sets, ['a'])).toEqual({
+            complete: true,
+            unpriced: [],
+            estimated: ['/items/y', '/items/z'],
+            failed: false,
+        });
+        expect(profitValuation(sets, ['b']).estimated).toEqual([]);
+        // A sample from before the field existed reads as none
+        expect(profitValuation([[{ perPlayer: { a: { profit: 1 } } }]], ['a']).estimated).toEqual([]);
     });
 
     test('names unpriced items and a failed valuation, for judged players only', () => {
@@ -516,6 +530,7 @@ describe('profitValuation', () => {
         expect(profitValuation(sets, ['a'])).toEqual({
             complete: false,
             unpriced: ['/items/y', '/items/z'],
+            estimated: [],
             failed: true,
         });
         expect(profitValuation(sets, ['b']).complete).toBe(true);

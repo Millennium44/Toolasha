@@ -47,6 +47,7 @@ const result = () => ({
     stopped: false,
     profitLeftOut: true,
     unpriced: ['/items/donut'],
+    estimated: ['/items/coffee'],
     valuationFailed: false,
     baseline: { xp: 1 },
     screened: [{ key: 'k', range: 3 }],
@@ -140,6 +141,10 @@ describe('compactTriggerResult', () => {
         expect(compact.profitLeftOut).toBe(true);
         expect(compact.notPriced).toEqual([]);
         expect(compact.unpriced).toEqual(['/items/donut']);
+        // The estimate survives the whole-record replay, and a record from before the field has none
+        expect(compact.estimated).toEqual(['/items/coffee']);
+        const { estimated: _estimated, ...older } = result();
+        expect(compactTriggerResult(older).estimated).toBeUndefined();
         expect(compact.valuationFailed).toBe(false);
         expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(result()).length);
     });
