@@ -217,8 +217,16 @@ describe('resolveRunningContext (the running action never takes the skill defaul
         expect(result.drinks).toEqual(CURRENT_DRINKS);
     });
 
-    test('a saved id is that loadout', () => {
+    test('a saved id is still the worn gear and slots: the server runs the action on what is worn now', () => {
+        // Measured live: an action started under a saved loadout, then the player changed gear. Its tick,
+        // efficiency and XP matched the worn gear, not the loadout's
         const result = resolveRunningContext(TYPE, 30284);
+        expect(result.equipment).toBe(CURRENT_EQ);
+        expect(result.drinks).toEqual(CURRENT_DRINKS);
+    });
+
+    test('a queued (not running) row keeps its saved loadout', () => {
+        const result = resolveLoadoutContext(TYPE, 30284, { running: false });
         expect(result.equipment.get('/item_locations/main_hand').itemHrid).toBe('/items/saved_pan');
         expect(result.drinks).toEqual(SAVED.drinks);
     });

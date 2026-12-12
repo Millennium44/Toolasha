@@ -18,6 +18,7 @@ const game = vi.hoisted(() => ({
     predictionCalls: [],
     successCalls: [],
     penaltyCalls: [],
+    actions: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -28,6 +29,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: () => null,
         getActionDetails: (hrid) => game.details[hrid] || null,
         getActionDrinkSlots: () => [],
+        getCurrentActions: () => game.actions,
         getInventory: () => [],
         getElapsedSecondsInCurrentUnit: () => 0,
         on: () => () => {},
@@ -36,7 +38,13 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../utils/action-context.js', () => ({
     resolveActionContext: () => ({ tag: 'default', equipment: new Map(), drinks: [] }),
-    resolveLoadoutContext: (type, id) => ({ tag: `loadout_${id}`, equipment: new Map(), drinks: [], tea: id * 0.01 }),
+    resolveLoadoutContext: (type, id, options) => ({
+        tag: `loadout_${id}`,
+        running: Boolean(options?.running),
+        equipment: new Map(),
+        drinks: [],
+        tea: id * 0.01,
+    }),
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../core/tooltip-observer.js', () => ({
@@ -99,6 +107,7 @@ beforeEach(() => {
     game.predictionCalls.length = 0;
     game.successCalls.length = 0;
     game.penaltyCalls.length = 0;
+    game.actions = [];
     game.details = {
         [CHEESE]: {
             hrid: CHEESE,
@@ -170,6 +179,19 @@ describe('enhancing rows are predicted on their own loadout', () => {
 
         const options = game.predictionCalls[0][4];
         expect(options.actionContext.tag).toBe('loadout_0');
+        expect(options.timeFromContext).toBe(false);
+    });
+
+    test('the running row is the worn gear whatever loadout it started under: live buff maps time it', () => {
+        const running = enhanceRow({ id: 9, ordinal: 0, isDone: false, characterLoadoutID: 30284 });
+        game.actions = [running];
+        actionTimeDisplay.calculateEnhancingQueueTime(running, game.details[ENHANCE], {
+            byHrid: {},
+            byEnhancedKey: {},
+        });
+
+        const options = game.predictionCalls[0][4];
+        expect(options.actionContext.running).toBe(true);
         expect(options.timeFromContext).toBe(false);
     });
 

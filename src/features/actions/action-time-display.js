@@ -786,6 +786,7 @@ class ActionTimeDisplay {
         this.queueMenuObserver = null; // Observer for queue menu mutations
         this.unregisterActionNameObserver = null;
         this.characterInitHandler = null; // Handler for character switch
+        this.buffsUpdatedHandler = null; // Repaints the bar when worn gear or drinks change mid-run
         this.activeProfitCalculationId = null; // Track active profit calculation to prevent race conditions
         this.activeBarProfitId = null;
         this.waitForPanelTimeout = null;
@@ -2065,6 +2066,22 @@ class ActionTimeDisplay {
 
         // The recorder initializes in a background task well after this feature does, and an
         // infinite gathering action's header never changes — nothing else would prompt the
+        // The running action runs on the gear and drinks worn now, so a re-equip, loadout swap or tea change
+        // mid-run moves the bar's time, efficiency and XP; an endless action's header text never changes to
+        // prompt a repaint, so the buff messages do
+        if (!this.buffsUpdatedHandler) {
+            this.buffsUpdatedHandler = () => {
+                this.updateDisplay();
+            };
+            dataManager.on('buffs_updated', this.buffsUpdatedHandler);
+            registry.registerCleanup(() => {
+                if (this.buffsUpdatedHandler) {
+                    dataManager.off('buffs_updated', this.buffsUpdatedHandler);
+                    this.buffsUpdatedHandler = null;
+                }
+            });
+        }
+
         // "so far this run" row to look again once the recorder has something to say. Subscribe
         // once; the handler itself is idempotent to re-registration guards below.
         if (!this._unsubscribeItemFlowChange) {
@@ -3041,9 +3058,9 @@ class ActionTimeDisplay {
 
         this.applyActionBarWidth(actionNameElement, false);
 
-        // Get character data. The running action's gear and drinks come from the loadout it was
-        // queued under, as every queue row's do; an action with no loadout id keeps worn gear and
-        // the per-skill drinks. One context feeds speed, efficiency, the tea and Gourmet bonuses.
+        // Get character data. The running action runs on the gear and drinks worn now (whatever loadout
+        // it started under), unlike a queued row, which gets its own loadout's; an action with no loadout
+        // id keeps worn gear and the per-skill drinks. One context feeds speed, efficiency, the tea and Gourmet bonuses.
         const runningContext = this.queuedActionContext(actionDetails, action);
         const equipment = runningContext?.equipment ?? dataManager.getEquipment();
         const runningDrinks = runningContext?.drinks ?? resolveActionContext(actionDetails.type).drinks;
@@ -4016,10 +4033,11 @@ class ActionTimeDisplay {
     }
 
     /**
-     * The gear a queued enhancing row is predicted with. A row queued under a saved loadout is
-     * timed and rolled on that loadout's detected stats; a row queued on "No Loadout" (id 0) is
-     * the gear worn now, so the live buff maps stay its time base. A row with no loadout id
-     * keeps the per-skill default it always had.
+     * The gear a queued enhancing row is predicted with. A queued row under a saved loadout is
+     * timed and rolled on that loadout's detected stats; a row queued on "No Loadout" (id 0), and
+     * the row running now (the server runs it on the gear worn now, whatever loadout it started
+     * under), keep the live buff maps as their time base. A row with no loadout id keeps the
+     * per-skill default it always had.
      * @param {Object|null} actionObj - The queued action
      * @returns {{actionContext?: Object, timeFromContext?: boolean}} Options for
      *   `calculateEnhancementPredictions`
@@ -4028,11 +4046,9 @@ class ActionTimeDisplay {
         const id = actionObj?.characterLoadoutID;
         if (typeof id !== 'number' || !Number.isFinite(id)) return {};
         const running = this.isRunningAction(actionObj);
-        // A running run whose saved loadout is gone is on the worn gear, so the live buff maps time it
-        const gone = running && id > 0 && !(loadoutSnapshot() || bundledLoadoutSnapshot).getSnapshotById?.(id);
         return {
             actionContext: resolveLoadoutContext('/action_types/enhancing', id, { running }),
-            timeFromContext: id > 0 && !gone,
+            timeFromContext: id > 0 && !running,
         };
     }
 
