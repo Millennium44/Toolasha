@@ -174,6 +174,7 @@ const SLOTS = [
     'head',
     'legs',
     'main_hand',
+    'two_hand',
     'neck',
     'off_hand',
     'pouch',

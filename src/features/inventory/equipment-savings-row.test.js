@@ -762,6 +762,16 @@ describe('the slot layout', () => {
         expect(text()).toContain('Charm:');
     });
 
+    test('a two-handed weapon gets its own section, with what is worn in it', () => {
+        game.details['/items/war_bow'] = { name: 'War Bow', equipmentDetail: { type: '/equipment_types/two_hand' } };
+        game.equipment.set('/item_locations/two_hand', { itemHrid: '/items/war_bow', enhancementLevel: 3 });
+        equipmentSavingsPanel.show();
+
+        const section = equipmentSavingsPanel.panel.querySelector('[data-slot="two_hand"]');
+        expect(section?.textContent).toContain('War Bow +3');
+        expect(section.querySelector('[data-watch-slot="two_hand"]')).toBeTruthy();
+    });
+
     test('off the test server a watched belt target still shows', () => {
         game.testServer = false;
         game.details['/items/large_talisman_belt'] = {

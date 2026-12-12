@@ -12,7 +12,7 @@ The totals no longer count days outside the first and last net worth readings, s
 
 ### Two-handed weapon goals count the weapon you would sell
 
-Saving for a two-handed weapon now takes off what your one-handed weapon would sell for, and the other way around. Before, such a goal looked more expensive than it was.
+Saving for a two-handed weapon now takes off what your one-handed weapon would sell for, and the other way around. Before, such a goal looked more expensive than it was. Equipment Watch also has a Two Hand row now, so a bow or bulwark you wear is shown and a goal can be picked there.
 
 ### Budget calculator shows the cost of one action
 
