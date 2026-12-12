@@ -907,7 +907,7 @@ class MarketAPI {
     }
 
     /**
-     * Put a snapshot in place, unless it is the one already held.
+     * Put a snapshot in place, unless it is the one already held or an older one.
      * @param {Object} data - The snapshot's per-item price map
      * @param {number} timestampSec - Its API timestamp, in seconds
      * @returns {boolean} Whether the held snapshot was replaced
@@ -917,6 +917,9 @@ class MarketAPI {
         const at = timestampSec * 1000;
         // One API timestamp is one snapshot: re-reading it from the cache changes no price
         if (this.marketData && data && this.lastFetchTimestamp === at) return false;
+        // An older copy (a lagging CDN edge, or the stored cache after a failed write) must not take
+        // newer prices back. Only what this page holds is guarded; a reload starts from what is served.
+        if (this.marketData && this.lastFetchTimestamp > at) return false;
         this.marketData = data;
         this.lastFetchTimestamp = at;
         this._recordChange({ full: true });

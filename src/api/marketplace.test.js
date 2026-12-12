@@ -950,6 +950,51 @@ describe('MarketAPI change descriptor', () => {
         expect(marketAPI.changesSince(seen).full).toBe(true);
     });
 
+    test('an older copy does not replace the newer snapshot held', async () => {
+        const { getJSON } = createMocks(true);
+        const { default: marketAPI } = await import('./marketplace.js');
+        const now = 999_600;
+        const serve = (ask, timestamp) =>
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => ({
+                    ok: true,
+                    json: async () => ({ marketData: { '/items/holy_cheese': { 0: { a: ask, b: -1 } } }, timestamp }),
+                }))
+            );
+        getJSON.mockResolvedValue(null);
+        serve(900, now);
+        await marketAPI.fetch(true);
+
+        // A lagging CDN edge answers the next refresh with the hour before
+        serve(700, now - 3600);
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice('/items/holy_cheese', 0)).toEqual({ ask: 900, bid: null });
+        expect(marketAPI.getPriceTimestamp('/items/holy_cheese', 0)).toBe(now * 1000);
+
+        // So does the stored cache, when the newer copy never reached storage and the next fetch fails
+        getJSON.mockImplementation(async (key) =>
+            key === 'Toolasha_marketAPI_json'
+                ? { marketData: { '/items/holy_cheese': { 0: { a: 700, b: -1 } } }, timestamp: now - 3600 }
+                : null
+        );
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => {
+                throw new Error('offline');
+            })
+        );
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice('/items/holy_cheese', 0).ask).toBe(900);
+
+        // A newer one still lands
+        serve(950, now + 600);
+        await marketAPI.fetch(true, { ignoreFailureDeferral: true });
+        expect(marketAPI.getPrice('/items/holy_cheese', 0).ask).toBe(950);
+    });
+
     test('a re-read of the cached snapshot notifies without a full change', async () => {
         const { get, getJSON } = createMocks(true);
         const cachedAt = Date.now();
