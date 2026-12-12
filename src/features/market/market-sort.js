@@ -284,26 +284,6 @@ class MarketSort {
 
         this.unregisterHandlers.push(unregister);
 
-        // Clear cache when navigating away from marketplace
-        const unregisterNav = domObserver.onClass(
-            'market-sort-nav',
-            'MarketplacePanel_panel',
-            () => {
-                // Panel appeared, don't clear cache
-            },
-            () => {
-                // Panel disappeared, clear cache and original order
-                this.clearCaches();
-                this.originalOrder = [];
-                this.hasSorted = false;
-                this.hasCapturedOrder = false;
-                this.sortDirection = 'desc';
-                this.resetSortButtonLabel();
-            }
-        );
-
-        this.unregisterHandlers.push(unregisterNav);
-
         // Watch for tab changes within marketplace (items container gets replaced)
         const unregisterItems = domObserver.onClass('market-sort-items', 'MarketplacePanel_marketItems', () => {
             // Items container appeared/changed - reset sort state

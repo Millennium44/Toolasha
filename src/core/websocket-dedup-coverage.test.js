@@ -23,7 +23,6 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Types whose byte-identical repeat inside the one-second window cannot lose anything. One reason each. */
 const DEDUP_OK = {
     chat_message_received: 'every line carries its own id and timestamp, so two lines are never byte-identical',
-    cancel_character_action: 'a signal; the only handler resets a session, which is idempotent',
     init_character_data: 'one per login, and the dedup key is per socket, so a new connection is never a repeat',
     skills_updated: 'delta rows carrying experience; the same bytes twice in a second is one frame or a no-op merge',
     guild_characters_updated: 'whole guildCharacterMap replacement; identical bytes are the same state',

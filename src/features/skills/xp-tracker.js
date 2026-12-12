@@ -5,7 +5,6 @@
 
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
-import webSocketHook from '../../core/websocket.js';
 import config from '../../core/config.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -363,18 +362,12 @@ class XPTracker {
             if (!sameFightRunning) this._resetCombatSession();
         };
 
-        const cancelActionHandler = () => {
-            this._resetCombatSession();
-        };
-
         dataManager.on('actions_updated', actionsUpdatedHandler);
-        webSocketHook.on('cancel_character_action', cancelActionHandler);
 
         this.unregisterObservers.push(() => {
             dataManager.off('character_initialized', characterInitHandler);
             dataManager.off('action_completed', actionCompletedHandler);
             dataManager.off('actions_updated', actionsUpdatedHandler);
-            webSocketHook.off('cancel_character_action', cancelActionHandler);
         });
 
         // If character data is already loaded, initialize immediately

@@ -2728,8 +2728,8 @@ function registerFeatures() {
             // Left false deliberately: a live stop and restart rebuilds the combat session baseline (its rate for the fight in progress) and leaves a gap in the recorded history.
             liveStop: false,
             // Every listener it owns - `character_initialized`,
-            // `action_completed`, `actions_updated`, `cancel_character_action`
-            // - is registered *before* its first await, so deferring the wait
+            // `action_completed`, `actions_updated` - is registered
+            // *before* its first await, so deferring the wait
             // cannot widen a recording window. What is left after the await is
             // the nav-bar rate spans and the skill-tooltip watcher, both of
             // which find or create their own anchors rather than appending in
