@@ -166,10 +166,35 @@ function describeBookShortfall(sale, purchase, selectedRow, bestRow, quantity) {
  * read instead ({@link planState}).
  */
 const SHRINE_PLAN_KEY = 'guildShrinePlan';
+
+/**
+ * Fold a stored plan under the one in memory, for a save made before this character's plan has been read back
+ * (or after a read that failed): the plan's own keys with memory winning, and the two maps entry by entry, so a
+ * target typed in before the read is kept and no stored target is dropped.
+ * @param {Object} stored - The plan as stored
+ * @param {Object} memory - The plan as held
+ * @returns {Object} The merged plan
+ */
+function mergeShrinePlans(stored, memory) {
+    const maps = mergeMaps();
+    const theirs = stored && typeof stored === 'object' ? stored : {};
+    const ours = memory && typeof memory === 'object' ? memory : {};
+    const merged = maps(theirs, ours);
+    for (const key of ['targets', 'tokenCredits']) {
+        if (theirs[key] || ours[key]) merged[key] = maps(theirs[key], ours[key]);
+    }
+    return merged;
+}
+
 const shrinePlanRecord = createCuratedRecord({
     base: SHRINE_PLAN_KEY,
     empty: () => ({}),
-    merge: mergeMaps(),
+    merge: mergeShrinePlans,
+    // Read when the planner opens and saved on every edit, so a second tab's target or ticked color would be
+    // erased by this tab's whole copy. Each target is its own buff's level and each tick its own color, so
+    // two tabs' edits to different ones do not conflict; a save writes this tab's changes and follows the
+    // stored plan for the rest.
+    threeWay: true,
     label: 'GuildShrinePlanner',
 });
 
