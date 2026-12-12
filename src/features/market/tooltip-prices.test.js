@@ -2951,6 +2951,14 @@ describe('injectExpectedValueDisplay key deduction', () => {
         expect(out).toContain('Net after key: ≥ 700');
     });
 
+    test('a floor the key takes below zero shows no negative net, and says why', () => {
+        const out = text(evOf({ estimatedCount: 2, floor: true }), 1500);
+
+        expect(out).toContain('Expected Return: ≥ 1.00K');
+        expect(out).toContain('Net Value: not shown, the key costs more than the really priced drops');
+        expect(out).not.toContain('Net after key');
+    });
+
     test('a figure resting on value-map prices is marked ~ with its estimated-drop count', () => {
         const out = text(evOf({ estimatedCount: 2 }), 300);
 

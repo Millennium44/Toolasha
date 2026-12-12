@@ -166,7 +166,9 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 vi.mock('../../utils/networth-worker-manager.js', () => ({ calculateItemValueBatch: vi.fn() }));
 vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => mocks.artisan }));
-vi.mock('../../utils/dungeon-keys.js', () => ({ DUNGEON_CHEST_CHEST_KEYS: {} }));
+vi.mock('../../utils/dungeon-keys.js', () => ({
+    DUNGEON_CHEST_CHEST_KEYS: { '/items/keyed_crate': '/items/crate_key' },
+}));
 vi.mock('../../utils/game-lookups.js', () => ({
     getShopCoinOnlyCost: () => 0,
     getShopCoinCost: (hrid) => mocks.shopCosts[hrid] ?? 0,
@@ -512,6 +514,20 @@ describe('calculateItemValue', () => {
         const detail = await calculateItemValueDetailed({ itemHrid: '/items/crate', enhancementLevel: 0, count: 3 });
 
         expect(detail).toMatchObject({ value: 4500, partial: true });
+    });
+
+    test('a key dearer than the real-priced contents leaves a flagged 0, never a negative worth', async () => {
+        const chest = '/items/keyed_crate';
+        mocks.itemDetails[chest] = { isOpenable: true };
+        mocks.itemPrices['/items/crate_key'] = { ask: 2000, bid: 2000 };
+        mocks.ev = { initialized: true, values: { [chest]: 4000 }, estimated: { [chest]: 2 }, firm: { [chest]: 1500 } };
+        const item = { itemHrid: chest, enhancementLevel: 0, count: 5056 };
+
+        expect(await calculateItemValueDetailed(item)).toMatchObject({ value: 0, partial: true });
+
+        // A cheaper key still comes off
+        mocks.itemPrices['/items/crate_key'] = { ask: 500, bid: 500 };
+        expect(await calculateItemValueDetailed({ ...item, count: 1 })).toMatchObject({ value: 1000, partial: true });
     });
 
     test('a held chest whose every content is estimated is a flagged 0, not its full expected value', async () => {

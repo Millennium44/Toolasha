@@ -2201,8 +2201,9 @@ class TooltipPrices {
         if (evData.isPartial) evSuffix += ` ${unpricedNote}`;
         if (floor ? evData.estimatedCount > 0 : !evData.isPartial && evData.estimatedCount > 0)
             evSuffix += ` ${estimatedNote}`;
-        // A floor of nothing has no net to show: the key would only take it below zero
-        const netShown = !(floor && evData.expectedValue <= 0);
+        // A floor the key takes to zero or below has no net to show: "at least" a negative number says nothing,
+        // since the estimated contents it leaves out may be most of the chest
+        const netShown = !(floor && evData.expectedValue - (keyPrice ?? 0) <= 0);
         html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Expected Return: ${evPrefix}${formatTooltipPrice(evData.expectedValue)}${evSuffix}</div>`;
         const keyLabel = keyName ? `Key Cost (${keyName})` : 'Key Cost';
         // A key costed from materials priced from the game's value map is a guess: the cost and every net built on
@@ -2219,6 +2220,8 @@ class TooltipPrices {
             html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};"${keyGuessTitle}>- ${keyLabel}: ${keyGuess}${formatTooltipPrice(keyPrice)}</div>`;
             if (netShown) {
                 html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">Net Value: ${netPrefix}${formatTooltipPrice(evData.expectedValue - keyPrice)}</div>`;
+            } else if (evData.expectedValue > 0) {
+                html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};">Net Value: not shown, the key costs more than the really priced drops</div>`;
             }
         }
 

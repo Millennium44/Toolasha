@@ -449,6 +449,10 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
                     netValue -= getKeyUnitCost(chestKeyHrid) ?? 0;
                 }
 
+                // The whole key comes off only part of the contents, which can land below zero. A floor is never
+                // negative: a held chest can stay shut
+                if (chest.minimum) netValue = Math.max(0, netValue);
+
                 return { price: netValue, partial: chest.minimum };
             }
         }
