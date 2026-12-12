@@ -124,4 +124,19 @@ describe('hidden items saved while another tab saves too', () => {
 
         expect(stored()).toEqual([EGG, MILK]);
     });
+
+    it('a hide whose write was refused is still hidden when the set is read back for the character', async () => {
+        world.disk.set(KEY, [MILK]);
+        await overbidPanel.loadHidden();
+        world.refuse = true;
+        overbidPanel.setHidden(row('/items/egg'), true);
+        await settle();
+
+        // Another character was shown and this one comes back: the set is read from disk again
+        overbidPanel.hiddenOwner = 'other';
+        overbidPanel.hidden = new Set();
+        await overbidPanel.loadHidden();
+
+        expect([...overbidPanel.hidden]).toEqual([MILK, EGG]);
+    });
 });

@@ -59,6 +59,7 @@ import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME, MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { createOwedEdits } from '../../utils/owed-edits.js';
 
 /** Master switch for the panel */
 export const SETTING = 'market_overbidPanel';
@@ -479,7 +480,7 @@ class OverbidPanel {
          * Hides and unhides not yet known to have landed, per character: key → `{hidden}`, oldest change first.
          * A save folds these into whatever is stored by the time it writes, so another tab's hides survive, and a
          * change stays until a write whose fold ran has landed, so a refused write goes out with the next one.
-         * @type {Map<string, Map<string, {hidden: boolean}>>}
+         * @type {Map<string, ReturnType<typeof createOwedEdits>>}
          */
         this.hiddenUnsaved = new Map();
         /** Keys set or cleared by the player since the last storage read began; a prune never judges them */
@@ -631,6 +632,11 @@ class OverbidPanel {
             const keys = Array.isArray(saved) ? saved.filter((key) => typeof key === 'string') : [];
             // Anything hidden while the read was in flight is kept
             const merged = new Set([...keys, ...(this.hiddenOwner === owner ? this.hidden : [])]);
+            // A hide or unhide made here whose write has not landed is still this tab's choice
+            for (const [key, hidden] of this._owedHides(owner).entries()) {
+                if (hidden) merged.add(key);
+                else merged.delete(key);
+            }
             this.hidden = new Set([...merged].slice(-MAX_HIDDEN));
             this.hiddenOwner = owner;
             return keys.filter((key) => !this.touchedKeys.has(key));
@@ -646,16 +652,23 @@ class OverbidPanel {
     }
 
     /**
+     * One character's hides and unhides not yet known to have landed.
+     * @param {string} owner - Whose hides
+     * @returns {ReturnType<typeof createOwedEdits>}
+     * @private
+     */
+    _owedHides(owner) {
+        if (!this.hiddenUnsaved.has(owner)) this.hiddenUnsaved.set(owner, createOwedEdits());
+        return this.hiddenUnsaved.get(owner);
+    }
+
+    /**
      * Note one hide or unhide as not yet saved, newest last.
      * @param {string} key - See {@link hiddenKey}
      * @param {boolean} hidden - True when the key was hidden, false when brought back
      */
     noteHiddenChange(key, hidden) {
-        const owner = this.hiddenOwner ?? currentOwner();
-        if (!this.hiddenUnsaved.has(owner)) this.hiddenUnsaved.set(owner, new Map());
-        const pending = this.hiddenUnsaved.get(owner);
-        pending.delete(key);
-        pending.set(key, { hidden });
+        this._owedHides(this.hiddenOwner ?? currentOwner()).note(key, hidden);
     }
 
     /**
@@ -669,22 +682,18 @@ class OverbidPanel {
         if (this.hiddenOwner === null) return;
         const owner = this.hiddenOwner;
         const whole = [...this.hidden];
-        const pending = this.hiddenUnsaved.get(owner) ?? new Map();
-        const landing = new Map(pending);
-        let folded = false;
-        const fold = (stored) => {
-            folded = true;
-            // Nothing readable to fold into: this tab's whole set goes out, never its last change alone
-            if (!Array.isArray(stored)) return whole;
-            const next = stored.filter((key) => typeof key === 'string' && !landing.has(key));
-            for (const [key, change] of landing) if (change.hidden) next.push(key);
-            return next.slice(-MAX_HIDDEN);
-        };
+        // Nothing readable to fold into: this tab's whole set goes out, never its last change alone
+        const save = this._owedHides(owner).take({
+            shape: 'array',
+            whole,
+            apply: (held, landing) => {
+                const next = held.filter((key) => typeof key === 'string' && !landing.has(key));
+                for (const [key, hidden] of landing) if (hidden) next.push(key);
+                return next.slice(-MAX_HIDDEN);
+            },
+        });
         try {
-            const landed = await storage.set(hiddenStorageKey(owner), whole, HIDDEN_STORE, true, { fold });
-            // A flush of an older queued save can answer for this one while it still waits: only a fold that ran has landed
-            if (landed === false || !folded) return;
-            for (const [key, change] of landing) if (pending.get(key) === change) pending.delete(key);
+            save.settle(await storage.set(hiddenStorageKey(owner), whole, HIDDEN_STORE, true, { fold: save.fold }));
         } catch (error) {
             console.error('[OverbidPanel] Saving hidden items failed:', error);
         }
