@@ -14,6 +14,8 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const tracker = vi.hoisted(() => ({ breakdown: { seconds: 0, startedAt: 0, players: [] } }));
 const registered = vi.hoisted(() => ({ row: null }));
 
+const place = vi.hoisted(() => ({ labyrinth: false }));
+vi.mock('./labyrinth-activity.js', () => ({ isLabyrinthFightActive: () => place.labyrinth }));
 vi.mock('./damage-tracker.js', () => ({
     HIT_TAPE_MS: 60_000,
     recentHits: () => [],
@@ -246,5 +248,25 @@ describe('without attribution', () => {
         expect(container.textContent).toContain('Party DPS');
         expect(container.textContent).toContain('Taken');
         expect(container.title).toContain('who struck');
+    });
+
+    test('a zone fought after a labyrinth run starts its own total, though both fights are battle 1', () => {
+        const fight = (from, to, at) => {
+            combatDPS._onNewBattle({ battleId: 1, monsters: [{ currentHitpoints: from }], players: [] });
+            vi.setSystemTime(at);
+            combatDPS._onBattleUpdated({ battleId: 1, mMap: { 0: { cHP: from } }, pMap: {} });
+            vi.setSystemTime(at + 1000);
+            combatDPS._onBattleUpdated({ battleId: 1, mMap: { 0: { cHP: to } }, pMap: {} });
+        };
+        place.labyrinth = true;
+        fight(500, 100, 10_000);
+        fight(500, 100, 12_000);
+        // Two rooms of one run stay one total
+        expect(combatDPS.damage).toBe(800);
+
+        place.labyrinth = false;
+        fight(100, 90, 20_000);
+        expect(combatDPS.damage).toBe(10);
+        expect(combatDPS.seconds).toBeCloseTo(1);
     });
 });

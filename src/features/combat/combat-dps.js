@@ -30,6 +30,7 @@
 import config from '../../core/config.js';
 import webSocketHook from '../../core/websocket.js';
 import { damageBreakdown } from './damage-tracker.js';
+import { isLabyrinthFightActive } from './labyrinth-activity.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { rows, blank, ROW_COLORS } from '../../utils/overlay-format.js';
@@ -73,6 +74,8 @@ class CombatDPS {
         this.partySlots = new Set();
         this.battleId = null;
         this.battleSeeded = false;
+        /** Whether the last `new_battle` was a labyrinth fight; null before one */
+        this.inLabyrinth = null;
     }
 
     initialize() {
@@ -122,6 +125,11 @@ class CombatDPS {
      */
     _onNewBattle(data) {
         try {
+            // Every labyrinth room is battle 1 and so is the first zone battle after one, so the falling battle id
+            // that marks a new run never comes: the change of place marks it instead
+            const inLabyrinth = isLabyrinthFightActive();
+            if (this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth) this.reset();
+            this.inLabyrinth = inLabyrinth;
             for (const [slot, monster] of Object.entries(data?.monsters || {})) {
                 const hp = Number(
                     monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
