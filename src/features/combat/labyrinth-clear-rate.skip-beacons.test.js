@@ -688,3 +688,64 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
         expect(tiles[2].needsShroud).toBe(false);
     });
 });
+
+describe('the gear panel row, on the real control strip', () => {
+    beforeEach(() => {
+        settings.map.clear();
+        labyrinthClearRate._tileControlsCollapsed = false;
+        const grid = document.createElement('div');
+        for (let i = 0; i < 4; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'LabyrinthPanel_roomCell_abc';
+            grid.appendChild(cell);
+        }
+        const wrapper = document.createElement('div');
+        wrapper.appendChild(grid);
+        document.body.replaceChildren(wrapper);
+        labyrinthClearRate.roomData = [
+            [null, null],
+            [null, null],
+        ];
+        labyrinthClearRate.currentFloor = 3;
+        config.setSetting.mockImplementation((key, value) => settings.map.set(key, value));
+    });
+
+    afterEach(() => {
+        document.body.replaceChildren();
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate._tileControlsCollapsed = undefined;
+        config.setSetting.mockReset();
+        config.getSetting.mockImplementation(() => true);
+    });
+
+    const button = () => document.querySelector('.mwi-labyrinth-tile-controls-skip-beacons');
+    const limit = () => document.querySelector('.mwi-labyrinth-tile-controls-skip-beacons-max');
+
+    test('is labeled as soon as the strip is drawn, and a press flips it', () => {
+        labyrinthClearRate.injectTileControls();
+
+        expect(button().textContent).toBe('Skip beacons: off');
+        expect(limit().value).toBe('2');
+
+        button().click();
+        expect(settings.map.get('labyrinthSkipBeacons')).toBe(true);
+        expect(button().textContent).toBe('Skip beacons: on');
+    });
+
+    test('a press still shows with the step buttons off', () => {
+        config.getSetting.mockImplementation((key) => key !== 'labyrinthPathStepper');
+        labyrinthClearRate.injectTileControls();
+
+        button().click();
+        expect(button().textContent).toBe('Skip beacons: on');
+    });
+
+    test('a typed limit is kept within 0 to 10', () => {
+        labyrinthClearRate.injectTileControls();
+        limit().value = '99';
+        limit().dispatchEvent(new Event('change'));
+
+        expect(settings.map.get('labyrinthSkipBeaconsMax')).toBe(10);
+        expect(limit().value).toBe('10');
+    });
+});

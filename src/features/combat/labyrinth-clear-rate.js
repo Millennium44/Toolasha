@@ -3981,9 +3981,13 @@ class LabyrinthClearRate {
             this.syncSkipBeaconsControls();
             this.refreshStepButtons();
         });
-        skipRow.append(skipButton, skipLimit);
+        const skipUnit = document.createElement('span');
+        skipUnit.textContent = 'shrouds or fewer';
+        skipUnit.title = skipLimit.title;
+        skipRow.append(skipButton, skipLimit, skipUnit);
         settingsPanel.appendChild(skipRow);
-        this.syncSkipBeaconsControls();
+        // The panel is not in the document yet, so the controls are handed over rather than looked up
+        this.syncSkipBeaconsControls(skipButton, skipLimit);
 
         // How the beacon planner ranks placements; any change redraws a plan on the map
         const beaconGroup = document.createElement('div');
@@ -7329,11 +7333,15 @@ class LabyrinthClearRate {
         button.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
 
-    /** Label the gear panel's skip-beacons switch and limit to match their settings */
-    syncSkipBeaconsControls() {
-        const button = document.querySelector(`.${TILE_CONTROLS_CLASS}-skip-beacons`);
-        const input = document.querySelector(`.${TILE_CONTROLS_CLASS}-skip-beacons-max`);
-        const on = this.skipOptionOn();
+    /**
+     * Label the gear panel's skip-beacons switch and limit to match their settings. The switch shows its own
+     * setting, not whether it applies: with the step buttons off a press must still be seen to flip it
+     */
+    syncSkipBeaconsControls(
+        button = document.querySelector(`.${TILE_CONTROLS_CLASS}-skip-beacons`),
+        input = document.querySelector(`.${TILE_CONTROLS_CLASS}-skip-beacons-max`)
+    ) {
+        const on = config.getSettingValue('labyrinthSkipBeacons', false) === true;
         if (button) {
             button.textContent = on ? 'Skip beacons: on' : 'Skip beacons: off';
             button.style.background = on ? 'rgba(60,180,120,0.85)' : 'rgba(120,134,160,0.85)';
