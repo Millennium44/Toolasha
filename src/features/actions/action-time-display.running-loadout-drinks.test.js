@@ -172,6 +172,24 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         expect(game.loadoutAsks).toContainEqual({ id: 30284, running: true });
     });
 
+    test('items/hr adds up every drop of a zone action, not just the first', () => {
+        // Farmland-like: four drops at 0.3, averages 3.5, 3.5, 7.5 and 2 -> 0.3 * 16.5 = 4.95 items per action
+        game.details = {
+            ...FORAGE,
+            dropTable: [
+                { itemHrid: '/items/a', dropRate: 0.3, minCount: 1, maxCount: 6 },
+                { itemHrid: '/items/b', dropRate: 0.3, minCount: 1, maxCount: 6 },
+                { itemHrid: '/items/c', dropRate: 0.3, minCount: 5, maxCount: 10 },
+                { itemHrid: '/items/d', dropRate: 0.3, minCount: 1, maxCount: 3 },
+            ],
+        };
+        game.wornDrinks = [];
+        game.loadoutDrinks = [];
+        actionTimeDisplay.updateDisplay();
+        // 3.6s -> 1000 actions/hr
+        expect(stats()).toContain('1000 actions/hr (4950 items/hr)');
+    });
+
     test('a buff change mid-run repaints the bar (an endless action never changes its header text)', () => {
         game.details = FORAGE;
         game.loadoutDrinks = [];

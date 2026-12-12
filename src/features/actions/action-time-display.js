@@ -2066,8 +2066,6 @@ class ActionTimeDisplay {
             });
         }
 
-        // The recorder initializes in a background task well after this feature does, and an
-        // infinite gathering action's header never changes — nothing else would prompt the
         // The running action runs on the gear and drinks worn now, so a re-equip, loadout swap or tea change
         // mid-run moves the bar's time, efficiency and XP; an endless action's header text never changes to
         // prompt a repaint, so the buff messages do
@@ -2084,6 +2082,8 @@ class ActionTimeDisplay {
             });
         }
 
+        // The recorder initializes in a background task well after this feature does, and an
+        // infinite gathering action's header never changes — nothing else would prompt the
         // "so far this run" row to look again once the recorder has something to say. Subscribe
         // once; the handler itself is idempotent to re-registration guards below.
         if (!this._unsubscribeItemFlowChange) {
@@ -3131,8 +3131,12 @@ class ActionTimeDisplay {
             GATHERING_TYPES.includes(actionDetails.type)
         ) {
             // Gathering action - use dropTable with gathering quantity bonus
-            const mainDrop = actionDetails.dropTable[0];
-            const baseAvgAmount = (mainDrop.minCount + mainDrop.maxCount) / 2;
+            // Every entry of the table: a zone action drops several items at partial rates, and the
+            // gathering profit calculator counts all of them (items per base action before bonuses)
+            const baseItemsPerAction = actionDetails.dropTable.reduce(
+                (sum, drop) => sum + (drop.dropRate ?? 1) * ((drop.minCount + drop.maxCount) / 2),
+                0
+            );
 
             // Calculate gathering quantity bonus (same as gathering-profit.js)
             const drinkConcentration = getDrinkConcentration(equipment, itemDetailMap);
@@ -3161,10 +3165,10 @@ class ActionTimeDisplay {
             // Apply gathering bonus to average amount
             // Talisman Abundance triples the gathered amount with its chance: (1 + 2 x chance) in expectation
             const abundance = talismanStat(equipment, SKILLING_SPECIAL_STATS.abundance);
-            const avgAmountPerAction = baseAvgAmount * (1 + totalGathering) * (1 + 2 * abundance);
+            const itemsPerAction = baseItemsPerAction * (1 + totalGathering) * (1 + 2 * abundance);
 
-            // Items per hour = actions × drop rate × avg amount × efficiency
-            itemsPerHour = baseActionsPerHour * mainDrop.dropRate * avgAmountPerAction * avgActionsPerBaseAction;
+            // Items per hour = actions × (Σ drop rate × avg amount) × efficiency
+            itemsPerHour = baseActionsPerHour * itemsPerAction * avgActionsPerBaseAction;
         } else if (actionDetails.outputItems && actionDetails.outputItems.length > 0) {
             // Production action - use outputItems
             const outputAmount = actionDetails.outputItems[0].count || 1;
