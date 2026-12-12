@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim food search uses your own food triggers
+
+The Upgrade tab's food search tried every food on the item's default triggers, even when you had set your own, so its
+results did not match your setup. It now keeps the triggers you set on each slot.
+
+### Stopped trigger searches no longer recommend unconfirmed changes
+
+When you stopped a condition search early, the headline and Copy for chat still listed changes that had not been checked
+together, though Apply refused them. The headline now says the search stopped early, and the copied text leaves them out.
+
 ### Protection lists survive a failed read
 
 If the browser could not read its storage at login, alchemy protection lost its protected categories at once, and the

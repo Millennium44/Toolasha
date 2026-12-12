@@ -296,21 +296,44 @@ export function triggerHeadline(result) {
     return result?.fineTuneOnly ? `Fine-tune of the applied conditions only: ${text}` : text;
 }
 
+/**
+ * How many condition changes a result recommends: the ones Apply would make. A search stopped before its
+ * all-together check has `changes` the box calls "not yet recommendations", and Apply refuses them.
+ * @param {Object} result - Optimizer result
+ * @returns {number}
+ */
+function confirmedConditionChanges(result) {
+    return buildConditionEditorChanges(result.conditions, 'x').length;
+}
+
+/**
+ * The headline of a search stopped with condition changes that passed one at a time only.
+ * @param {Object} result - Optimizer result
+ * @returns {string|null} Text, or null when there are none waiting on the all-together check
+ */
+function unconfirmedConditionsText(result) {
+    const count = result.conditions?.changes?.length || 0;
+    if (count === 0 || result.conditions.combined) return null;
+    return `Stopped early: ${count} condition change${count === 1 ? '' : 's'} not checked together yet`;
+}
+
 function headlineText(result) {
     if (!result) return 'Stopped before the baseline finished';
     if (result.noTunables) {
         // No thresholds to tune, but the condition search may still have an answer, and the expanded view shows it
-        const conditionChanges = result.conditions?.changes?.length || 0;
+        const conditionChanges = confirmedConditionChanges(result);
         if (conditionChanges > 0) {
             return `${conditionChanges} condition change${conditionChanges === 1 ? '' : 's'} recommended`;
         }
-        return 'Nothing to tune';
+        return unconfirmedConditionsText(result) || 'Nothing to tune';
     }
     if (result.profitLeftOut && result.objective === 'profit') return 'Nothing recommended: profit cannot be counted';
     if (result.reliable === false) return 'No reliable improvement found';
     const changes = result.changes?.length || 0;
-    const found = changes + (result.conditions?.changes?.length || 0);
+    const found = changes + confirmedConditionChanges(result);
     if (found > 0) return `${found} change${found === 1 ? '' : 's'} recommended`;
+    const unconfirmed = unconfirmedConditionsText(result);
+    if (unconfirmed) return unconfirmed;
     if (!changes && (result.unused || []).length > 0 && !(result.unchanged || []).length) {
         return 'No trigger came into play in this fight';
     }
