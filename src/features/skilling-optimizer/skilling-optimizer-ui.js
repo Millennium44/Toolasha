@@ -41,6 +41,7 @@ import {
     resolveLoadoutTalismans,
     talismanBonusesOf,
 } from '../../utils/talisman-bonuses.js';
+import { gearAbovePlannedLevel, gearRemovedNote } from './skilling-gear-level.js';
 import { SkillingTalismanSection, skillingTalismansAvailable } from '../talismans/skilling-talisman-section.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 
@@ -114,6 +115,8 @@ class SkillingSimulatorUI {
         this.equipment = new Map(); // locationHrid → { itemHrid, enhancementLevel }
         this.teas = [null, null, null];
         this.selectedActionHrids = null; // null = all available
+        // The line saying which worn pieces were taken off for the planned level ('' when none were)
+        this._gearNote = '';
 
         // UI element refs (updated in place without rebuilding panel)
         this._slotBtns = new Map(); // locationHrid → { nameBtn, enhInput, clearBtn }
@@ -811,6 +814,12 @@ class SkillingSimulatorUI {
         actionsRow.appendChild(actionBtn);
         wrap.appendChild(actionsRow);
 
+        const gearNote = document.createElement('div');
+        gearNote.style.cssText = 'color: rgba(255,255,255,0.5); font-size: 11px;';
+        this._gearNoteEl = gearNote;
+        this._renderGearNote();
+        wrap.appendChild(gearNote);
+
         // Wire up skill/level changes
         const resetActions = () => {
             this.selectedActionHrids = null;
@@ -824,6 +833,7 @@ class SkillingSimulatorUI {
             this.currentLevel = getPlayerSkillLevel(this.currentSkill);
             this.teas = [null, null, null];
             this.selectedActionHrids = null;
+            this._takeOffGearAbovePlannedLevel();
             // The last Optimize was for the other skill: drawn under this one it reads as this skill's answer
             this.lastOptimizerResult = null;
             this._rebuildPanel();
@@ -834,6 +844,7 @@ class SkillingSimulatorUI {
             levelInput.value = String(level);
             const changed = level !== this.currentLevel;
             this.currentLevel = level;
+            this._takeOffGearAbovePlannedLevel();
             resetActions();
             if (!changed) return;
             // Both modes drew their figures at the old level and nothing marks them stale: clear them. Only
@@ -864,6 +875,29 @@ class SkillingSimulatorUI {
         } else {
             this.simLoadoutName = null;
         }
+    }
+
+    /** Shows the gear note, if any */
+    _renderGearNote() {
+        if (!this._gearNoteEl) return;
+        this._gearNoteEl.textContent = this._gearNote;
+        this._gearNoteEl.style.display = this._gearNote ? 'block' : 'none';
+    }
+
+    /**
+     * Takes off worn pieces that need more than the planned level, and says which in one line. A piece the planned
+     * character could not wear would otherwise keep counting toward the figures.
+     */
+    _takeOffGearAbovePlannedLevel() {
+        const removed = gearAbovePlannedLevel(this.equipment, this.currentSkill, this.currentLevel);
+        for (const piece of removed) {
+            this.equipment.delete(piece.locationHrid);
+            const refs = this._slotBtns.get(piece.locationHrid);
+            if (refs) this._updateSlotUI(piece.locationHrid, refs, null, 0);
+        }
+        this._gearNote = gearRemovedNote(removed, this.currentLevel);
+        this._renderGearNote();
+        if (removed.length) this._notifyTalismans();
     }
 
     /** The Talismans section's stale check: the shown gear changed (loadout, a row, a tea) */
@@ -959,6 +993,7 @@ class SkillingSimulatorUI {
         ];
 
         // Update slot UI
+        this._takeOffGearAbovePlannedLevel();
         for (const [locationHrid, refs] of this._slotBtns) {
             const eq = this.equipment.get(locationHrid);
             this._updateSlotUI(locationHrid, refs, eq?.itemHrid || null, eq?.enhancementLevel ?? 0);
