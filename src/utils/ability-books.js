@@ -127,7 +127,8 @@ export function abilityPlan({ ability, perBookExperience, bookPrice, table, targ
  * The ability whose next level costs least.
  *
  * Plans with no price are not candidates — an unpriced book is unknown rather
- * than free, and treating it as zero would make it win every time.
+ * than free, and treating it as zero would make it win every time. A plan whose
+ * books are all in the bag really is free (`costToNext` 0), and wins.
  *
  * @param {Array<Object>} plans - From `abilityPlan`
  * @returns {Object|null}
@@ -135,7 +136,7 @@ export function abilityPlan({ ability, perBookExperience, bookPrice, table, targ
 export function cheapestNextLevel(plans) {
     let best = null;
     for (const plan of plans || []) {
-        if (!plan || plan.costToNext === null || !(plan.costToNext > 0)) continue;
+        if (!plan || !Number.isFinite(plan.costToNext) || plan.costToNext < 0) continue;
         if (!best || plan.costToNext < best.costToNext) best = plan;
     }
     return best;

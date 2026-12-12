@@ -162,6 +162,26 @@ describe('cheapestNextLevel', () => {
         expect(best.abilityHrid).toBe('/abilities/b');
     });
 
+    test('a next level the held books cover is free and wins, over a paid or a capped one', () => {
+        const table = [0, 0, 1000, 5000];
+        const of = (abilityHrid, level, heldBooks, bookPrice = 10) =>
+            abilityPlan({
+                ability: { abilityHrid, level, experience: table[level] },
+                perBookExperience: 500,
+                bookPrice,
+                table,
+                heldBooks,
+            });
+        const free = of('/abilities/a', 1, 2, 0);
+        expect(free.costToNext).toBe(0);
+        // Level 3 is the end of the table: books in the bag do not make it a candidate
+        const capped = of('/abilities/c', 3, 99);
+
+        expect(cheapestNextLevel([of('/abilities/b', 1, 0), capped, free])).toBe(free);
+        expect(cheapestNextLevel([free])).toBe(free);
+        expect(cheapestNextLevel([capped])).toBeNull();
+    });
+
     test('nothing priced is no answer', () => {
         expect(cheapestNextLevel([plan('/abilities/a', null)])).toBeNull();
         expect(cheapestNextLevel([])).toBeNull();

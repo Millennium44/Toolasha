@@ -559,6 +559,12 @@ class AbilityBookPanel {
         linkToMarketplace(icon, best.itemHrid, openBook);
         if (best.shopPriced) icon.title = 'Open in the Tester shop';
 
+        if (best.booksToNext === 0) {
+            this.headerBest.append(icon, this._value('books held', ROW_COLORS.good));
+            this.headerBest.title = `${best.name}: the books you hold already cover its next level.`;
+            return;
+        }
+
         this.headerBest.append(
             icon,
             this._value(formatWithSeparator(best.booksToNext), ROW_COLORS.good),

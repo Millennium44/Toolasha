@@ -231,12 +231,16 @@ describe('books already in the bag', () => {
         expect(smack).toMatchObject({ booksToNext: 0, costToNext: 0, heldBooks: 9 });
     });
 
-    test('an ability the bag covers costs nothing, so it is not offered as the cheapest to buy', () => {
+    test('an ability the bag covers leads the header as books held, with no price or count to buy', () => {
         game.inventory = [bag('/items/smack', 9)];
         const plans = abilityPlans();
 
         expect(plans.find((plan) => plan.name === 'Smack').costToNext).toBe(0);
-        expect(cheapestNextLevel(plans)?.name).not.toBe('Smack');
+        expect(cheapestNextLevel(plans)?.name).toBe('Smack');
+
+        abilityBookPanel.show();
+        expect(abilityBookPanel.headerBest.textContent).toBe('books held');
+        expect(abilityBookPanel.headerBest.title).toContain('already cover its next level');
     });
 });
 
