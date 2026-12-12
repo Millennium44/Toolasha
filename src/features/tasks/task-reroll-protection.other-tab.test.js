@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const world = vi.hoisted(() => ({ disk: new Map() }));
+const world = vi.hoisted(() => ({ disk: new Map(), refuse: false }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -18,12 +18,16 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({
     default: { onClass: () => () => {}, onReady: () => () => {} },
 }));
-vi.mock('../../core/websocket.js', () => ({ default: { on: vi.fn(), off: vi.fn() } }));
+vi.mock('../../core/websocket.js', () => ({
+    default: { on: vi.fn(), off: vi.fn(), onSocketEvent: vi.fn(), offSocketEvent: vi.fn() },
+}));
 vi.mock('./task-card-state.js', () => ({
     isCardInConfirmState: () => false,
     armConfirmSettleWatch: () => {},
     onConfirmFlowSettled: () => () => {},
 }));
+vi.mock('./task-profit-calculator.js', () => ({ calculateTaskTokenValue: () => null }));
+vi.mock('./task-profit-display.js', () => ({ readVisibleTaskRatings: () => [] }));
 vi.mock('./task-reroll-options.js', () => ({ findRerollOptions: () => [] }));
 vi.mock('./task-card-quest.js', () => ({ questForTaskCard: (card) => card.quest }));
 vi.mock('../../utils/adoption-consent.js', () => ({
@@ -41,6 +45,7 @@ vi.mock('../../core/storage.js', () => ({
             return true;
         },
         setJSON: async (key, value, _store, _immediate, options = {}) => {
+            if (world.refuse) return false;
             const next = options.fold ? options.fold(world.disk.get(key), value) : value;
             world.disk.set(key, structuredClone(next ?? value));
             return true;
@@ -48,6 +53,7 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 import feature from './task-reroll-protection.js';
+import { taskAutoReroll } from './task-auto-reroll.js';
 
 const protection = feature.protection;
 const MILKING = '/actions/milking/cow';
@@ -91,5 +97,40 @@ describe('a second tab protected a task after this one read the list', () => {
         expect(world.disk.get(KEY)).toEqual([]);
         await protection.toggleProtected(MILKING);
         expect(world.disk.get(KEY)).toEqual([MILKING]);
+    });
+
+    test('a list that cannot be read by then is written whole, not as the last change alone', async () => {
+        for (const unreadable of [undefined, 'not json']) {
+            world.disk.set(KEY, [MILKING, KEEPER]);
+            feature.disable();
+            await feature.initialize();
+            world.disk.set(KEY, unreadable);
+            await protection.toggleProtected(THIRD);
+            expect([...world.disk.get(KEY)].sort()).toEqual([MILKING, KEEPER, THIRD].sort());
+        }
+    });
+
+    test('a write that does not land goes out with the next one', async () => {
+        world.refuse = true;
+        await protection.toggleProtected(THIRD);
+        world.refuse = false;
+        expect(world.disk.get(KEY)).toEqual([MILKING]);
+        await protection.toggleProtected(KEEPER);
+        expect([...world.disk.get(KEY)].sort()).toEqual([MILKING, KEEPER, THIRD].sort());
+    });
+});
+
+describe('the auto-reroll list, saved the same way', () => {
+    const LIST = 'taskAutoRerollHrids_alice';
+
+    test('a task the second tab took off it is not put back for rerolling', async () => {
+        const instance = taskAutoReroll;
+        world.disk.set(LIST, [MILKING, KEEPER]);
+        instance.disable();
+        await instance.initialize();
+        world.disk.set(LIST, [KEEPER]);
+        await instance.toggleHrid(THIRD);
+        expect([...world.disk.get(LIST)].sort()).toEqual([KEEPER, THIRD].sort());
+        instance.disable();
     });
 });

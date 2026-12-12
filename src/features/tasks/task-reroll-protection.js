@@ -20,7 +20,7 @@ import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { characterKey, readScopedFrom } from '../../utils/character-key.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
-import { readStoredList } from './task-stored-list.js';
+import { readStoredList, saveListChanges } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -60,8 +60,7 @@ class TaskRerollProtection {
         this._listOwner = null;
         this._closePopup = null;
         this.protectedHrids = new Set();
-        // The list as this tab last read or wrote it, so a save sends only this tab's own additions and removals
-        // and folds them into whatever another tab has stored since (see `_save`)
+        // The list as this tab last read or saved it, which tells its own changes from another tab's
         this._storedBaseline = new Set();
         this.capProtectionEnabled = false;
         this.coinThreshold = DEFAULT_COIN_THRESHOLD;
@@ -610,31 +609,7 @@ class TaskRerollProtection {
             if (!this._listSeen) for (const hrid of stored) this.protectedHrids.add(hrid);
             this._listSeen = true;
         }
-        // Only this tab's own changes go out, folded into the stored list inside the write's own transaction: a
-        // second tab that protected a task since this one read the list keeps it, where a whole-list write of
-        // this tab's older copy would have taken it off the disk and the next load would let that task reroll.
-        const baseline = this._storedBaseline;
-        const added = new Set([...this.protectedHrids].filter((hrid) => !baseline.has(hrid)));
-        const removed = new Set([...baseline].filter((hrid) => !this.protectedHrids.has(hrid)));
-        this._storedBaseline = new Set(this.protectedHrids);
-        const fold = (stored) => {
-            let list = stored;
-            if (typeof list === 'string') {
-                try {
-                    list = JSON.parse(list);
-                } catch {
-                    list = [];
-                }
-            }
-            const held = Array.isArray(list) ? list : [];
-            return [...new Set([...held, ...added])].filter((hrid) => !removed.has(hrid));
-        };
-        const landed = await storage.setJSON(key, Array.from(this.protectedHrids), 'settings', true, { fold });
-        // A write that did not land leaves its changes to go out with the next save
-        if (landed === false && stillOurs(ticket)) {
-            for (const hrid of added) this._storedBaseline.delete(hrid);
-            for (const hrid of removed) this._storedBaseline.add(hrid);
-        }
+        await saveListChanges(key, this.protectedHrids, this._storedBaseline);
     }
 
     /**

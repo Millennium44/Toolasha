@@ -23,7 +23,7 @@ import { readVisibleTaskRatings } from './task-profit-display.js';
 import { isCardInConfirmState, armConfirmSettleWatch, onConfirmFlowSettled } from './task-card-state.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { GAME } from '../../utils/selectors.js';
-import { readStoredList } from './task-stored-list.js';
+import { readStoredList, saveListChanges } from './task-stored-list.js';
 import { buildSkillGroups, toggleSkillGroup, renderSkillBar } from './task-skill-groups.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -101,6 +101,8 @@ class TaskAutoReroll {
     constructor() {
         this.isInitialized = false;
         this.autoRerollHrids = new Set();
+        // The list as this tab last read or saved it, which tells its own changes from another tab's
+        this._storedBaseline = new Set();
         this.protectedHrids = new Set();
         this.unregisterHandlers = [];
         /**
@@ -143,6 +145,7 @@ class TaskAutoReroll {
         const read = await storage.getMany([keys.list, keys.protected], 'settings');
         if (!current()) return;
         this.autoRerollHrids = new Set(storage.parseJSON(read.get(keys.list), keys.list, []));
+        this._storedBaseline = new Set(this.autoRerollHrids);
         this._listOwner = charId;
         this._listSeen = read.get(keys.list) != null;
         this.protectedHrids = new Set(storage.parseJSON(read.get(keys.protected), keys.protected, []));
@@ -425,7 +428,7 @@ class TaskAutoReroll {
             if (!this._listSeen) for (const hrid of stored) this.autoRerollHrids.add(hrid);
             this._listSeen = true;
         }
-        await storage.setJSON(key, Array.from(this.autoRerollHrids), 'settings', true);
+        await saveListChanges(key, this.autoRerollHrids, this._storedBaseline);
     }
 
     openConfigPopup() {
