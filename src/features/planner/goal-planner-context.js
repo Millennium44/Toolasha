@@ -61,7 +61,7 @@ import { GATHERING_TYPES, PRODUCTION_TYPES, MARKET_TAX } from '../../utils/profi
 import { outputTaxRate, calculateDrinksPerHour } from '../../utils/profit-helpers.js';
 import { getPriceAgeString } from '../../utils/market-data.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
-import { effectiveInventory, shortfallNote } from '../../utils/inventory-reservations.js';
+import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
 import { RESERVATION_OWNER_PREFIX } from './goal-planner.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
@@ -1276,6 +1276,7 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
 
         skill: skillState,
         owned: availableCount,
+        reservationsOn: reservationsEnabled,
         reservationNote: (short, itemHrid, goalId) =>
             shortfallNote(short, itemHrid, 0, {
                 excludeOwner: goalId ? `${RESERVATION_OWNER_PREFIX}${goalId}` : null,
