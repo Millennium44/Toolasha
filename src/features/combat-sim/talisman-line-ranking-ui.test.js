@@ -448,7 +448,7 @@ describe('set modes and orbs', () => {
             pick('set-mode', 'budget');
             q('budget').value = '3000';
             await run();
-            expect(text()).toMatch(/the cheapest one measured needs ~at most [\d.]+/);
+            expect(text()).toMatch(/the cheapest one measured needs at most ~[\d.]+/);
             expect(text()).toMatch(/\d+ targets over the budget were costed only as an upper bound/);
         } finally {
             spy.mockRestore();

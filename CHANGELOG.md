@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Talisman budget says when a cost is only an upper limit
+
+When no talisman target fit your budget, the cheapest cost was shown as exact even when it was only an upper limit. The
+text now says "at most" and how many targets over the budget may still fit.
+
+### Lab combined check no longer shows gold per 1% with a price missing
+
+Checking several upgrades together worked out gold per 1% from the priced ones only, which made the set look cheaper than
+it is. The figure is now left out while any checked upgrade has no price.
+
 ### Combat Sim food search uses your own food triggers
 
 The Upgrade tab's food search tried every food on the item's default triggers, even when you had set your own, so its

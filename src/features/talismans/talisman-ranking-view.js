@@ -1225,9 +1225,10 @@ export class TalismanRankingSectionBase {
         if (!set) {
             let why = `No line adds to ${metric.label} here, so there is no set to recommend.`;
             if (result.setReason === 'budget') {
-                why = `No talisman target fits a budget of ${budgetText(result)}; the cheapest one measured needs ~${result.cheapestIsUpperBound ? 'at most ' : ''}${orbsText(result.cheapest)}.`;
+                why = `No talisman target fits a budget of ${budgetText(result)}; the cheapest one measured needs ${result.cheapestIsUpperBound ? 'at most ' : ''}~${orbsText(result.cheapest)}.`;
                 if (result.overUpperBound > 0) {
-                    why += ` ${result.overUpperBound} targets over the budget were costed only as an upper bound (the solver's grade clamp or Mutation left out), so they may fit.`;
+                    const one = result.overUpperBound === 1;
+                    why += ` ${result.overUpperBound} target${one ? '' : 's'} over the budget ${one ? 'was' : 'were'} costed only as an upper bound (the solver's grade clamp or Mutation left out), so ${one ? 'it' : 'they'} may fit.`;
                 }
             } else if (result.setReason === 'limited') {
                 why = 'The orb solve limit was reached before a target fit the budget.';
