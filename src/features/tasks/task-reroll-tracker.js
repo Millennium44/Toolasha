@@ -194,6 +194,25 @@ registerSyncMerge({
     liveSafe: true,
 });
 
+/**
+ * Does this quest row name a different task from the one the record holds?
+ *
+ * A reroll keeps the quest id and replaces what it stands for. A paid reroll also raises a count, which is
+ * what the handlers below used to wait for; a free one replaces the task and raises neither, so the record
+ * kept describing the task it replaced. The card is found by that description ({@link
+ * TaskRerollTracker#getTaskIdFromElement}), so the spend line of a task paid for twice vanished once a free
+ * reroll swapped it.
+ * @param {Object} held - The record
+ * @param {Object} quest - The quest row from the server
+ * @returns {boolean}
+ */
+function namesAnotherTask(held, quest) {
+    // Only a field the row carries speaks: a row that names none of them describes nothing new
+    return ['monsterHrid', 'actionHrid', 'goalCount'].some(
+        (field) => quest[field] !== undefined && quest[field] !== null && quest[field] !== (held[field] ?? quest[field])
+    );
+}
+
 class TaskRerollTracker {
     constructor() {
         this.taskRerollData = new Map(); // key: taskId, value: { coinRerollCount, cowbellRerollCount }
@@ -527,7 +546,8 @@ class TaskRerollTracker {
                 if (
                     !existingData ||
                     newCoinCount > existingData.coinRerollCount ||
-                    newCowbellCount > existingData.cowbellRerollCount
+                    newCowbellCount > existingData.cowbellRerollCount ||
+                    namesAnotherTask(existingData, quest)
                 ) {
                     this.taskRerollData.set(quest.id, {
                         coinRerollCount: Math.max(existingData?.coinRerollCount || 0, newCoinCount),
@@ -585,7 +605,8 @@ class TaskRerollTracker {
                 if (
                     !existingData ||
                     newCoinCount > existingData.coinRerollCount ||
-                    newCowbellCount > existingData.cowbellRerollCount
+                    newCowbellCount > existingData.cowbellRerollCount ||
+                    namesAnotherTask(existingData, quest)
                 ) {
                     this.taskRerollData.set(quest.id, {
                         coinRerollCount: Math.max(existingData?.coinRerollCount || 0, newCoinCount),
