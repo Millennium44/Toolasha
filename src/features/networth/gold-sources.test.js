@@ -548,6 +548,54 @@ describe('attributeGoldSources', () => {
         expect(result.totals.residual).toBe(4800);
     });
 
+    describe('which days the totals cover', () => {
+        const prod = [
+            { d: '2026-08-18', outputValue: 1, inputValue: 0 },
+            { d: '2026-08-19', outputValue: 1, inputValue: 0 },
+            { d: '2026-08-20', outputValue: 1, inputValue: 0 },
+        ];
+        const covered = (series, from = D18, to = D20 + 3600_000) =>
+            attributeGoldSources({ from, to, series, price, productionDays: prod }).totals.coveredDays;
+
+        test('history starting inside the window', () => {
+            expect(
+                covered([
+                    { t: D19, total: 1 },
+                    { t: D20, total: 2 },
+                ])
+            ).toEqual({ first: '2026-08-20', last: '2026-08-20' });
+        });
+
+        test('days after the last close', () => {
+            expect(
+                covered([
+                    { t: D18 - DAY, total: 1 },
+                    { t: D19, total: 2 },
+                ])
+            ).toEqual({ first: '2026-08-18', last: '2026-08-19' });
+        });
+
+        test('both at once', () => {
+            expect(
+                covered([
+                    { t: D18, total: 1 },
+                    { t: D19, total: 2 },
+                ])
+            ).toEqual({ first: '2026-08-19', last: '2026-08-19' });
+        });
+
+        test('full coverage and no measured change say nothing', () => {
+            expect(
+                covered([
+                    { t: D18 - DAY, total: 1 },
+                    { t: D20, total: 2 },
+                ])
+            ).toBeNull();
+            expect(covered([{ t: D19, total: 1 }])).toBeNull();
+            expect(covered([])).toBeNull();
+        });
+    });
+
     test('costs come through negative', () => {
         const result = attributeGoldSources({
             ...base,

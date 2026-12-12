@@ -1675,7 +1675,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   from: number, to: number,
  *   days: Array<{day: string, sources: Object, explained: number, delta: number|null, residual: number|null,
  *     categories: Object|null}>,
- *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null},
+ *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null,
+ *     coveredDays: {first: string, last: string}|null},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
  *   unpricedAlchemySessions: number,
@@ -2087,6 +2088,12 @@ export function attributeGoldSources(input) {
         days: rows,
         totals: {
             sources: totalsSources,
+            // The first and last day the totals span, null when that is every day of the window or nothing was
+            // measured
+            coveredDays:
+                windowDelta !== null && days.length > 0 && (firstCovered > 0 || lastCovered < days.length - 1)
+                    ? { first: days[firstCovered], last: days[lastCovered] }
+                    : null,
             explained: totalExplained,
             delta: windowDelta,
             settingChange: windowSettingChange,
