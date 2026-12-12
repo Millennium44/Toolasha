@@ -14,7 +14,6 @@ A chest holding something priced only from the game's estimate is now valued on 
 
 - The open list rebuilds when you change the Iron Cow valuation or the craft-upgrade-item settings.
 - A row whose byproduct credit leaves out an item nobody is bidding on says its net cost is an upper bound.
-- A chest row says when its key was priced at craft cost, and when that cost is an estimate.
 
 ### Compare zones no longer reuses out-of-date costs
 

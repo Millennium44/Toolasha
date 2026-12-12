@@ -20,8 +20,6 @@ const game = vi.hoisted(() => ({
     craftUnpriced: false,
     craftMultiOutput: false,
     keyPrice: 500,
-    keyBasis: 'market',
-    keyEstimated: false,
     profitCalls: 0,
     drinks: [],
 }));
@@ -150,10 +148,7 @@ vi.mock('../../utils/action-context.js', () => ({
 }));
 vi.mock('../../utils/yield-to-browser.js', () => ({ yieldToBrowser: async () => {} }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => game.ironCow }));
-vi.mock('../../utils/key-cost.js', () => ({
-    getKeyUnitCostInfo: () =>
-        game.keyPrice === null ? null : { unitCost: game.keyPrice, basis: game.keyBasis, estimated: game.keyEstimated },
-}));
+vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getPricingMode: () => game.pricingBuy,
@@ -283,8 +278,6 @@ beforeEach(() => {
     game.craftLocked = false;
     game.craftUnpriced = false;
     game.keyPrice = 500;
-    game.keyBasis = 'market';
-    game.keyEstimated = false;
     game.profitCalls = 0;
     game.drinks = [];
 });
@@ -588,32 +581,6 @@ describe('containerRow', () => {
         expect(row.perItem.credit).toBeCloseTo((10 * 10 * TAX + 100) / 1.5);
         expect(row.purchase).toEqual({ waits: false, hrid: '/items/pirate_chest', ask: 1000, perItem: 1 / 1.5 });
         expect(row.detail).toMatch(/Pirate Chest Key/);
-    });
-
-    test('a key priced at craft cost is flagged, and flagged estimated when its materials are', () => {
-        const drops = GAME_DATA.openableLootDropMap['/items/pirate_chest'];
-        let row = containerRow('/items/pirate_chest', drops, '/items/cheese', 1.5, deps);
-        expect(row).toMatchObject({ keyAtCraftCost: false, keyEstimated: false });
-        game.keyBasis = 'craft';
-        row = containerRow('/items/pirate_chest', drops, '/items/cheese', 1.5, deps);
-        expect(row).toMatchObject({ keyAtCraftCost: true, keyEstimated: false });
-        game.keyEstimated = true;
-        row = containerRow('/items/pirate_chest', drops, '/items/cheese', 1.5, deps);
-        expect(row).toMatchObject({ keyAtCraftCost: true, keyEstimated: true });
-        // The figure is unchanged: only the note differs
-        expect(row.perItem.gross).toBeCloseTo(1000);
-        // A chest with no key has nothing to flag
-        row = containerRow(
-            '/items/mystery_crate',
-            GAME_DATA.openableLootDropMap['/items/mystery_crate'],
-            '/items/cheese',
-            1,
-            {
-                ...deps,
-                sourcePrice: () => ({ price: 10, from: 'market' }),
-            }
-        );
-        expect(row).toMatchObject({ keyAtCraftCost: false, keyEstimated: false });
     });
 
     test('a chest whose key has no price is incomplete', () => {

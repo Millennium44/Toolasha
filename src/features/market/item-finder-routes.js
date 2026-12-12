@@ -14,7 +14,7 @@
  * - gather: `calculateGatheringProfit` through the Collection Optimizer's `gatherRoute`.
  * - transmute: the calculator's setups through the optimizer's `transmuteSetups`.
  * - decompose: `calculateDecomposeProfit` per setup, the same basis (`alchemyRunBasis`) transmute uses.
- * - container: its drop table, plus the chest key a dungeon chest takes (`getKeyUnitCostInfo`).
+ * - container: its drop table, plus the chest key a dungeon chest takes (`getKeyUnitCost`).
  * - shop: the coin price of an entry that sells the +0 item; never the test server's Tester tab.
  *
  * Everything a route yields besides the item is credited as it sells: the Sell side after the market
@@ -47,7 +47,7 @@ import { getDrinkConcentration, parseTeaSkillLevelBonus } from '../../utils/tea-
 import { alchemyRunBasis } from '../../utils/self-use-alchemy.js';
 import { shopEntriesFor, isTesterShopEntry } from '../../utils/shop-index.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
-import { getKeyUnitCostInfo } from '../../utils/key-cost.js';
+import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { zonesDroppingItem } from '../../utils/drop-sources.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 
@@ -804,8 +804,7 @@ export function containerRow(
             perItem: null,
         };
     }
-    const keyInfo = keyHrid ? getKeyUnitCostInfo(keyHrid) : null;
-    const key = keyHrid ? (keyInfo?.unitCost ?? null) : 0;
+    const key = keyHrid ? getKeyUnitCost(keyHrid) : 0;
     if (keyHrid && !(key > 0)) return { ...base, incomplete: `no price for ${nameOf(keyHrid)}`, perItem: null };
     let credit = 0;
     let partialCredit = false;
@@ -830,9 +829,6 @@ export function containerRow(
         detail: `${base.detail}${bought.from === 'shop' ? ' (shop)' : ''}`,
         perItem: { gross, credit: credit / perOpen, net: gross - credit / perOpen },
         partialCredit,
-        // A key nobody sells is charged at what its recipe costs, which may rest on estimated materials
-        keyAtCraftCost: keyInfo?.basis === 'craft',
-        keyEstimated: keyInfo?.basis === 'craft' && keyInfo.estimated,
         unquotedCredit: creditHasUnquoted(
             drops.map((drop) => (expectedUnits(drop) > 0 ? drop.itemHrid : null)).filter(Boolean),
             itemHrid,

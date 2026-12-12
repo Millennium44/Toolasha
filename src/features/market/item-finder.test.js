@@ -266,26 +266,6 @@ describe('Item Finder panel', () => {
         expect(rows[1].textContent).not.toContain('upper bound');
     });
 
-    test('a chest row notes a key priced at craft cost, and an estimated one', async () => {
-        const chest = (keyEstimated) => ({
-            kind: 'container',
-            label: 'Open Chest',
-            keyAtCraftCost: true,
-            keyEstimated,
-            perItem: { gross: 100, credit: 0, net: 100 },
-            secondsPerItem: 0,
-        });
-        state.result = { ...state.result, rows: [chest(false)] };
-        itemFinder.pick(CHEESE);
-        await flush();
-        expect(text()).toContain('key priced at craft cost');
-        expect(text()).not.toContain('estimated');
-        state.result = { ...state.result, rows: [chest(true)] };
-        itemFinder.build();
-        await flush();
-        expect(text()).toContain('key priced at craft cost, estimated');
-    });
-
     test('no source at all says so, apart from every route filtered out', async () => {
         state.result = { ironCow: false, tradable: true, rows: [], combat: [] };
         itemFinder.pick(CHEESE);

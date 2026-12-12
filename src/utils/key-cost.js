@@ -61,7 +61,7 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { describeDirectCraft } from '../features/crafting-plan/craft-arbitrage-adapter.js';
-import { getItemPriceInfo, getPricingMode } from './market-data.js';
+import { getItemPrice, getPricingMode } from './market-data.js';
 import { ironCowBook } from './ironcow-valuation.js';
 import { isPatientTickOn, patientTickPrice } from './patient-tick.js';
 import { coinFormatter, timeReadable } from './formatters.js';
@@ -233,10 +233,8 @@ function followsGlobalMode(resolved, mode) {
  * @param {Map} [options.actionStats] - Shared action-stats cache, for costing
  *   several keys' craft times in one pass
  * @returns {{itemHrid: string, itemName: string, pricingMode: string, basis: string,
- *   buyPrice: number|null, craftCost: number|null, craftEstimated: boolean, craftSeconds: number|null,
+ *   buyPrice: number|null, craftCost: number|null, craftSeconds: number|null,
  *   craftActionHrid: string|null, cheaper: string|null, unitCost: number|null, savings: number}}
- *   `craftEstimated` is true when `craftCost` rests on at least one material priced only by the
- *   official value map (no live order); false when there is no craft cost.
  */
 export function describeKeyCost(keyHrid, options = {}) {
     const resolved = resolveKeyPricing();
@@ -253,7 +251,6 @@ export function describeKeyCost(keyHrid, options = {}) {
         basis,
         buyPrice: null,
         craftCost: null,
-        craftEstimated: false,
         craftSeconds: null,
         craftActionHrid: null,
         cheaper: null,
@@ -267,8 +264,6 @@ export function describeKeyCost(keyHrid, options = {}) {
     const buyPrice = buyPriceFor(keyHrid, mode, followsGlobal);
 
     let craft = null;
-    // Whether any material price below came from the value map: `describeDirectCraft` only sums
-    let craftEstimated = false;
     try {
         // The key's own recipe only — each material priced at the market by the
         // same side/tick rule `buyPriceFor` already applies to the key itself,
@@ -279,15 +274,12 @@ export function describeKeyCost(keyHrid, options = {}) {
             // Through the canonical buy-side resolver the tooltip's own-use figure uses:
             // custom overrides, the value-map fill and the price-band clamp all apply.
             // Following the global mode leaves `mode` unset so the patient tick applies.
-            getMaterialPrice: (materialHrid) => {
-                const info = getItemPriceInfo(materialHrid, {
+            getMaterialPrice: (materialHrid) =>
+                getItemPrice(materialHrid, {
                     mode: followsGlobal ? undefined : mode,
                     context: 'profit',
                     side: 'buy',
-                });
-                if (info.estimated) craftEstimated = true;
-                return info.price;
-            },
+                }),
             actionStats: options.actionStats,
         });
     } catch (error) {
@@ -320,7 +312,6 @@ export function describeKeyCost(keyHrid, options = {}) {
         basis,
         buyPrice,
         craftCost,
-        craftEstimated: craftCost !== null && craftEstimated,
         craftSeconds,
         craftActionHrid: craft?.actionHrid ?? null,
         cheaper: route,
@@ -340,7 +331,7 @@ export function describeKeyCost(keyHrid, options = {}) {
 const CRAFT_COST_TTL_MS = 60_000;
 
 /**
- * `keyHrid|priceSide|tick|characterId` to `{at, info}` (`info` is what `getKeyUnitCostInfo` returns).
+ * `keyHrid|priceSide|characterId` to `{at, unitCost}`.
  *
  * The side is in the key so a setting change misses. The character is in it
  * for a stronger reason: a craft cost is personal — artisan tea removes
@@ -351,64 +342,6 @@ const CRAFT_COST_TTL_MS = 60_000;
  * the key an alt spends its first minute deducting somebody else's key cost.
  */
 const craftCostCache = new Map();
-
-/**
- * What one key is worth under the user's setting, and how that figure was reached.
- *
- * The one resolver behind {@link getKeyUnitCost}; a caller that must say where a key's price came from
- * (a chest row noting "key priced at craft cost", a sim line flagging an estimate) reads this instead.
- *
- * - `basis: 'market'`: the key's own market price (or an Iron Cow's valuation). Never an estimate.
- * - `basis: 'craft'`: the key's own recipe, every material bought. Used when the setting is `craft`, and
- *   also when the setting is a market side but nobody is selling the key (so a costable key is not left
- *   uncosted). A `craft` setting whose recipe cannot be priced falls back to the market and reports
- *   `'market'`, because that is what the figure is.
- * - `estimated`: true when a `craft` figure rests on at least one material priced only by the official
- *   value map (no live order behind it), so the key may cost more or less than shown. Always false for
- *   `market`. The figure is unchanged either way; the flag only says how far to trust it.
- *
- * The craft basis is cached for {@link CRAFT_COST_TTL_MS}, flag and figure together, so a flag can lag a
- * material's order book by up to that long, exactly as the figure does.
- *
- * @param {string} keyHrid - Key item HRID
- * @returns {{unitCost: number, basis: 'market'|'craft', estimated: boolean}|null} Null when neither route
- *   can be priced
- */
-export function getKeyUnitCostInfo(keyHrid) {
-    if (!keyHrid) return null;
-
-    const resolved = resolveKeyPricing();
-    const { priceSide, basis } = resolved;
-    if (basis !== 'craft') {
-        const market = buyPriceFor(keyHrid, priceSide, followsGlobalMode(resolved, priceSide));
-        // No quote falls through to the recipe, as `describeKeyCost` does; a
-        // null here reaches callers that read it as a free key
-        if (market !== null) return { unitCost: market, basis: 'market', estimated: false };
-    }
-
-    // The tick is in the key for the same reason the side is: toggling it must miss
-    const tick = isPatientTickOn('buy') ? 'tick' : '';
-    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}`;
-    const cached = craftCostCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) return cached.info;
-
-    const cost = describeKeyCost(keyHrid, { mode: priceSide, basis: 'craft' });
-    // A null is "nothing could price this yet", not an answer worth keeping.
-    // The market snapshot loads asynchronously at start-up, so the first pass
-    // over an inventory can legitimately see an empty book; caching that for a
-    // minute would leave every `?? 0` downstream deducting a free key long
-    // after the prices arrived. The market basis has no cache and self-heals on
-    // the next read; the craft basis has to be told to.
-    if (cost.unitCost === null) return null;
-    const crafted = cost.cheaper === 'craft';
-    const info = {
-        unitCost: cost.unitCost,
-        basis: crafted ? 'craft' : 'market',
-        estimated: crafted && cost.craftEstimated,
-    };
-    craftCostCache.set(cacheKey, { at: Date.now(), info });
-    return info;
-}
 
 /**
  * What one key is worth under the user's setting, as a single number.
@@ -424,7 +357,33 @@ export function getKeyUnitCostInfo(keyHrid) {
  * @returns {number|null} Gold per key, or null when neither route can be priced
  */
 export function getKeyUnitCost(keyHrid) {
-    return getKeyUnitCostInfo(keyHrid)?.unitCost ?? null;
+    if (!keyHrid) return null;
+
+    const resolved = resolveKeyPricing();
+    const { priceSide, basis } = resolved;
+    if (basis !== 'craft') {
+        const market = buyPriceFor(keyHrid, priceSide, followsGlobalMode(resolved, priceSide));
+        // No quote falls through to the recipe, as `describeKeyCost` does; a
+        // null here reaches callers that read it as a free key
+        if (market !== null) return market;
+    }
+
+    // The tick is in the key for the same reason the side is: toggling it must miss
+    const tick = isPatientTickOn('buy') ? 'tick' : '';
+    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}`;
+    const cached = craftCostCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) return cached.unitCost;
+
+    const { unitCost } = describeKeyCost(keyHrid, { mode: priceSide, basis: 'craft' });
+    // A null is "nothing could price this yet", not an answer worth keeping.
+    // The market snapshot loads asynchronously at start-up, so the first pass
+    // over an inventory can legitimately see an empty book; caching that for a
+    // minute would leave every `?? 0` downstream deducting a free key long
+    // after the prices arrived. The market basis has no cache and self-heals on
+    // the next read; the craft basis has to be told to.
+    if (unitCost === null) return null;
+    craftCostCache.set(cacheKey, { at: Date.now(), unitCost });
+    return unitCost;
 }
 
 /** Drop the craft-basis cache, for a surface that has just changed the setting. */
@@ -510,7 +469,6 @@ export default {
     resolveKeyPricing,
     getKeyPricingMode,
     getKeyUnitCost,
-    getKeyUnitCostInfo,
     invalidateKeyCostCache,
     describeKeyCost,
     describeKeyCosts,
