@@ -57,8 +57,8 @@ import { enhancementParamsFor, describeEnhancementSource } from '../enhancement/
 import * as houseCostCalculator from '../../utils/house-cost-calculator.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
-import { GATHERING_TYPES, PRODUCTION_TYPES, MARKET_TAX } from '../../utils/profit-constants.js';
-import { outputTaxRate, calculateDrinksPerHour } from '../../utils/profit-helpers.js';
+import { GATHERING_TYPES, PRODUCTION_TYPES } from '../../utils/profit-constants.js';
+import { calculatePriceAfterTax, calculateDrinksPerHour } from '../../utils/profit-helpers.js';
 import { getPriceAgeString } from '../../utils/market-data.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
@@ -383,13 +383,17 @@ function productionSaleLines(profit) {
  */
 function noteTrainingSales(sales, actionHrid, profit, lines) {
     if (trainingMarginOf(profit) === null) return;
-    const keep = profit.excludeSellTax ? 1 : 1 - outputTaxRate(MARKET_TAX);
+    // Net per unit, as the game pays it (floor(price * 0.96) a unit): a line's units at its one price
+    const netOf = (line) =>
+        profit.excludeSellTax || !(line.unitsPerHour > 0)
+            ? line.grossPerHour
+            : line.unitsPerHour * calculatePriceAfterTax(line.grossPerHour / line.unitsPerHour);
     const outputs = lines
         .map((line) => ({
             itemHrid: line.itemHrid,
             name: line.name,
             unitsPerHour: line.unitsPerHour,
-            proceeds: line.grossPerHour * keep,
+            proceeds: netOf(line),
         }))
         .filter((output) => output.proceeds > 0 && output.unitsPerHour > 0);
     if (outputs.length) sales.push({ actionHrid, outputs });

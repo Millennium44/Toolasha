@@ -55,6 +55,7 @@ import {
     calculateValueAfterTax,
     calculateProductionActionTotalsFromBase,
     calculateGatheringActionTotalsFromBase,
+    calculateSaleTax,
     resolveItemPrice,
 } from './profit-helpers.js';
 import { MARKET_TAX } from './profit-constants.js';
@@ -762,5 +763,65 @@ describe('resolveItemPrice', () => {
 
         expect(chain.productionCostModes).toEqual(['bid']);
         expect(result).toEqual({ price: 700, custom: false, missing: false, estimated: true, production: true });
+    });
+});
+
+describe('market tax is taken per unit, as the game pays it (qty * floor(price * 0.96))', () => {
+    test('calculateSaleTax is what one unit loses: a unit at 6 nets 5, so 1 coin of tax, not 0.24', () => {
+        expect(calculateSaleTax(6)).toBe(1);
+        expect(calculateSaleTax(100)).toBe(4);
+        expect(calculateSaleTax(0)).toBe(0);
+        expect(calculateSaleTax(NaN)).toBe(0);
+    });
+
+    test('production totals tax every output unit and market-priced bonus drop at its own price', () => {
+        const result = calculateProductionActionTotalsFromBase({
+            actionsCount: 10,
+            actionsPerHour: 5,
+            outputAmount: 2,
+            outputPrice: 6,
+            gourmetBonus: 0.5,
+            bonusDrops: [
+                { revenuePerAction: 18, dropsPerAction: 3, priceEach: 6 },
+                { revenuePerAction: 500, dropsPerAction: 1, priceEach: 500, taxExempt: true },
+            ],
+            materialCosts: [],
+            totalTeaCostPerHour: 0,
+        });
+
+        // 20 items + 10 gourmet at 1 coin each, 30 bonus units at 1 coin each; the container is already net
+        expect(result.totalMarketTax).toBe(60);
+    });
+
+    test('gathering totals tax each base output and bonus drop per unit, and give back the raw a conversion used', () => {
+        const result = calculateGatheringActionTotalsFromBase({
+            actionsCount: 10,
+            actionsPerHour: 4,
+            baseOutputs: [{ revenuePerAction: 12, itemsPerAction: 2, priceEach: 6 }],
+            bonusDrops: [{ revenuePerAction: 6, dropsPerAction: 1, priceEach: 6 }],
+            processingConversions: [
+                {
+                    conversionsPerAction: 1,
+                    rawConsumedPerAction: 1,
+                    rawPriceEach: 6,
+                    processedPriceEach: 10,
+                },
+            ],
+            processingRevenueBonusPerAction: 4,
+            drinkCostPerHour: 0,
+        });
+
+        // 20 raw + 10 bonus at 1; the conversion sells 10 at a tax of 1 (10 nets 9) and sells 10 fewer raw at 1
+        expect(result.totalMarketTax).toBe(20 + 10 + (10 - 10));
+    });
+
+    test('profit data from before drops carried their prices is still taxed, at the rate', () => {
+        const result = calculateGatheringActionTotalsFromBase({
+            actionsCount: 10,
+            actionsPerHour: 4,
+            baseOutputs: [{ revenuePerAction: 3 }],
+            drinkCostPerHour: 0,
+        });
+        expect(result.totalMarketTax).toBeCloseTo(30 * MARKET_TAX, 6);
     });
 });

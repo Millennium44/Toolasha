@@ -19,7 +19,7 @@ import {
     calculateActionsPerHour,
     calculateEffectiveActionsPerHour,
     calculateDrinksPerHour,
-    outputTaxRate,
+    calculateSaleTax,
 } from './profit-helpers.js';
 import { getItemPrice, getItemPriceInfo } from './market-data.js';
 import { calculateBonusRevenue } from './bonus-revenue-calculator.js';
@@ -495,6 +495,8 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
 
     // Calculate revenue from drops
     let totalRevenue = 0;
+    // Tax per unit sold, as the game takes it (the tile's own rule), so a tea ranks on the figure the tile shows
+    let saleTax = 0;
     const dropTable = actionDetails.dropTable || [];
     const gatheringBonus = 1 + buffs.gathering + (otherEfficiency.gathering || 0);
 
@@ -545,6 +547,12 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
                 // Total = base raw revenue + processing net gain
                 const baseRawItemsPerHour = actionsPerHour * dropRate * avgAmountPerAction * efficiencyMultiplier;
                 totalRevenue += baseRawItemsPerHour * rawPrice + processingNetValue;
+                // The raw a conversion consumes was never sold: its tax comes back off
+                saleTax +=
+                    baseRawItemsPerHour * calculateSaleTax(rawPrice) +
+                    actionsPerHour *
+                        processedPerCompletion *
+                        (calculateSaleTax(processedPrice) - conversionRatio * calculateSaleTax(rawPrice));
                 continue;
             }
         }
@@ -552,6 +560,7 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
         // No processing - simple calculation
         const itemsPerHour = actionsPerHour * dropRate * avgAmountPerAction * efficiencyMultiplier;
         totalRevenue += itemsPerHour * rawPrice;
+        saleTax += itemsPerHour * calculateSaleTax(rawPrice);
     }
 
     // Add bonus revenue from essence and rare find drops
@@ -559,8 +568,11 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
     const efficiencyBoostedBonusRevenue = bonusRevenue.totalBonusRevenue * efficiencyMultiplier;
     totalRevenue += efficiencyBoostedBonusRevenue;
 
-    const netContainerRevenue = (bonusRevenue.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
-    const profitPerHour = totalRevenue - (totalRevenue - netContainerRevenue) * outputTaxRate();
+    // A container bonus drop is already net of its contents' tax
+    for (const drop of bonusRevenue.bonusDrops || []) {
+        if (!drop.taxExempt) saleTax += drop.dropsPerHour * efficiencyMultiplier * calculateSaleTax(drop.priceEach);
+    }
+    const profitPerHour = totalRevenue - saleTax;
 
     return profitPerHour;
 }
@@ -668,9 +680,14 @@ function calculateProductionGoldPerHour(actionDetails, buffs, playerLevel, other
     const efficiencyBoostedBonusRevenue = (bonusRevenue?.totalBonusRevenue || 0) * efficiencyMultiplier;
 
     // Container bonus EV has already paid its contents' market tax.
-    const revenuePerHour = actionsPerHour * outputRevenue * efficiencyMultiplier;
-    const netContainerRevenue = (bonusRevenue?.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
-    const marketTax = (revenuePerHour + efficiencyBoostedBonusRevenue - netContainerRevenue) * outputTaxRate();
+    let marketTax = 0;
+    for (const output of actionDetails.outputItems || []) {
+        const price = getItemPrice(output.itemHrid, { context: 'profit', side: 'sell' }) || 0;
+        marketTax += actionsPerHour * efficiencyMultiplier * output.count * gourmetBonus * calculateSaleTax(price);
+    }
+    for (const drop of bonusRevenue?.bonusDrops || []) {
+        if (!drop.taxExempt) marketTax += drop.dropsPerHour * efficiencyMultiplier * calculateSaleTax(drop.priceEach);
+    }
     // Prosperity (talisman Special line, Cheesesmithing, Crafting and Tailoring): with its chance the action also pays
     // untaxed coins equal to the vendor value of what it produced, one per efficiency repeat, Gourmet copies left out
     // (profit-calculator.js reads it the same way)

@@ -10,7 +10,7 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { DUNGEON_CHEST_ENTRY_KEYS, DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { describeKeyCost, resolveKeyPricing } from '../../utils/key-cost.js';
 import { treasureTracker } from '../../utils/bundle-bridge.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { ironCowBook, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { salesTaxNetted } from './sales-tax-view.js';
@@ -126,21 +126,25 @@ export function valueOfLoot(loot) {
     // net of the tax. A vendor or coinify value is not a market sale and is
     // untaxed — and neither is a plain market price on an Iron Cow character,
     // which has no market access to realize it through either.
-    const mult =
+    const taxRate =
         !ironCow && !isIronCowCharacter() && salesTaxNetted()
-            ? 1 - (loot.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX)
-            : 1;
+            ? loot.itemHrid === COWBELL_BAG_HRID
+                ? COWBELL_BAG_TAX
+                : MARKET_TAX
+            : 0;
+    // One unit's price is taxed as the game pays it, qty * floor(price * 0.96), not the rate on the stack
+    const stackValue = (price) => (taxRate > 0 ? itemCount * floorPriceAfterTax(price, taxRate) : price * itemCount);
 
     // The configured sell side — `getItemPrice` already folds in custom price
     // overrides, the Iron Cow valuation and the patient tick, so this is
     // exactly what every other profit figure in the script reads
     const configuredPrice = getItemPrice(loot.itemHrid, { context: 'profit', side: 'sell' });
-    const value = typeof configuredPrice === 'number' && configuredPrice >= 0 ? configuredPrice * itemCount * mult : 0;
+    const value = typeof configuredPrice === 'number' && configuredPrice >= 0 ? stackValue(configuredPrice) : 0;
 
     // Resolved apart from the raw book: an override or the official value map
     // can price a drop the marketplace snapshot has no entry for
     if (!prices) return { ask: 0, bid: 0, value };
-    return { ask: prices.ask * itemCount * mult, bid: prices.bid * itemCount * mult, value };
+    return { ask: stackValue(prices.ask), bid: stackValue(prices.bid), value };
 }
 
 /**

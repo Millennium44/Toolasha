@@ -13,7 +13,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { calculateBonusRevenue } from '../../utils/bonus-revenue-calculator.js';
 import { getItemPrice } from '../../utils/market-data.js';
-import { GATHERING_TYPES, MARKET_TAX } from '../../utils/profit-constants.js';
+import { GATHERING_TYPES } from '../../utils/profit-constants.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { expectedProcessedItemsWithAbundance } from '../../utils/gathering-processing.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -21,6 +21,7 @@ import {
     calculateProfitPerAction,
     calculateProfitPerDay,
     calculateActionsPerHour,
+    calculateSaleTax,
     calculateTeaCostsPerHour,
     createPriceCache,
 } from '../../utils/profit-helpers.js';
@@ -291,8 +292,21 @@ export async function calculateGatheringProfit(actionHrid, { keepSellTax = false
     // Calculate market tax — an Iron Cow character never pays it: it cannot use the
     // market at all, so its revenue (vendor sale, coinify, or the value-map fallback
     // for an item with neither) is never actually taxed.
-    const netContainerRevenue = (bonusRevenue.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
-    const marketTax = isIronCowCharacter() || excludeSellTax ? 0 : (revenuePerHour - netContainerRevenue) * MARKET_TAX;
+    // Taxed per unit sold, as the game pays it (qty * floor(price * 0.96)), so a cheap drop's rounding counts.
+    // A raw item a Processing conversion consumed was never sold, so its tax comes back off; a container
+    // bonus drop is already net of its contents' tax.
+    let saleTaxPerHour = 0;
+    for (const output of baseOutputs) saleTaxPerHour += output.itemsPerHour * calculateSaleTax(output.priceEach);
+    for (const conversion of processingConversions) {
+        saleTaxPerHour +=
+            conversion.conversionsPerHour * calculateSaleTax(conversion.processedPriceEach) -
+            conversion.rawConsumedPerHour * calculateSaleTax(conversion.rawPriceEach);
+    }
+    for (const drop of bonusRevenue.bonusDrops || []) {
+        if (!drop.taxExempt)
+            saleTaxPerHour += drop.dropsPerHour * efficiencyMultiplier * calculateSaleTax(drop.priceEach);
+    }
+    const marketTax = isIronCowCharacter() || excludeSellTax ? 0 : saleTaxPerHour;
 
     // Calculate net profit (revenue - market tax - drink costs)
     const profitPerHour = revenuePerHour - marketTax - drinkCostPerHour;

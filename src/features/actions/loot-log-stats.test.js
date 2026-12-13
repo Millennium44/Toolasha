@@ -613,14 +613,24 @@ describe('LootLogStats.calculateProfit container valuation', () => {
         const drops = { [chestHrid]: 1, '/items/milk': 2, '/items/coin': 50 };
         const profit = stats.calculateProfit({ ...entry, drops });
 
-        expect(profit.askProfit).toBeCloseTo(150 + 200 * (1 - MARKET_TAX), 10);
-        expect(profit.bidProfit).toBeCloseTo(150 + 160 * (1 - MARKET_TAX), 10);
+        // The game pays qty * floor(price * 0.96): milk at 80 nets 76 a unit, not 76.8
+        expect(profit.askProfit).toBe(150 + 2 * 96);
+        expect(profit.bidProfit).toBe(150 + 2 * 76);
         expect(stats.calculateTotalValue(drops)).toEqual({
             askTotal: 350,
             bidTotal: 310,
             minimum: false,
             guess: false,
         });
+    });
+
+    test('a stack of a cheap drop is taxed a unit at a time: ten at 6 net 50, not 57.6', () => {
+        getItemPrices.mockReturnValue({ ask: 6, bid: 6 });
+
+        const profit = stats.calculateProfit({ ...entry, drops: { '/items/milk': 10 } });
+
+        expect(profit.askProfit).toBe(50);
+        expect(profit.bidProfit).toBe(50);
     });
 
     test('a chest with mixed coin and taxed-item EV uses that net value once', () => {
@@ -635,8 +645,8 @@ describe('LootLogStats.calculateProfit container valuation', () => {
         expectedValueCalculator.calculateExpectedValue.mockReturnValue(null);
 
         const profit = stats.calculateProfit(entry);
-        expect(profit.askProfit).toBeCloseTo(100 * (1 - MARKET_TAX), 10);
-        expect(profit.bidProfit).toBeCloseTo(80 * (1 - MARKET_TAX), 10);
+        expect(profit.askProfit).toBe(96);
+        expect(profit.bidProfit).toBe(76);
     });
 });
 
@@ -677,8 +687,8 @@ describe('LootLogStats non-market currency valuation', () => {
             drops: { '/items/task_token': 2, '/items/milk': 1 },
         };
         const profit = stats.calculateProfit(entry);
-        expect(profit.askProfit).toBeCloseTo(60_000 + 100 * (1 - MARKET_TAX), 10);
-        expect(profit.bidProfit).toBeCloseTo(48_000 + 80 * (1 - MARKET_TAX), 10);
+        expect(profit.askProfit).toBe(60_000 + 96);
+        expect(profit.bidProfit).toBe(48_000 + 76);
     });
 
     test('the model price and the item breakdown use the same value, each column on its own side', () => {

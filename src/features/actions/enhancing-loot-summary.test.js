@@ -117,6 +117,19 @@ describe('computeEnhancingSummary', () => {
         expect(s.profit).toBeCloseTo(100000 * 0.98 - 500 * 0.98 - 19000, 3);
     });
 
+    test('each sale nets floor(price * 0.96) a unit, as the game pays it', () => {
+        const s = computeEnhancingSummary(run, {
+            calculateEnhancement,
+            params: {},
+            ...deps,
+            itemValue: (_hrid, level) => (level > 0 ? 107 : 6),
+            itemDetails,
+            marketTax: 0.04,
+        });
+        // 107 nets 102 and 6 nets 5 (not 102.72 and 5.76), less the 19,000 spent
+        expect(s.profit).toBe(102 - 5 - 19000);
+    });
+
     test('a failed run values the item at the base price', () => {
         const failed = { ...run, success: false, targetLevel: 4, maxLevel: 3, levelCounts: { 0: 15, 3: 4 } };
         const s = computeEnhancingSummary(failed, { calculateEnhancement, params: {}, ...deps, itemDetails });

@@ -58,7 +58,8 @@ vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
         essenceFindBonus: 0,
         rareFindBonus: 0,
         rareFindBreakdown: {},
-        bonusDrops: [],
+        // The 1,000 an hour is 10 drops at 100 each; their tax is taken a unit at a time like the milk's
+        bonusDrops: [{ itemHrid: '/items/essence', dropsPerHour: 10, priceEach: 100, revenuePerHour: 1000 }],
         hasMissingPrices: false,
     }),
 }));

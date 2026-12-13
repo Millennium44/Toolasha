@@ -184,6 +184,35 @@ describe('calculateGatheringProfit — applicability', () => {
     });
 });
 
+describe('calculateGatheringProfit — tax per unit, as the game pays it', () => {
+    test('milk at 6 nets 5 a unit: the tax is 1 coin a milk, not 4% of the hour', async () => {
+        market.prices[MILK] = 6;
+        buffs.bonusRevenue = {
+            ...noBonusRevenue(),
+            totalBonusRevenue: 60,
+            bonusDrops: [{ itemHrid: '/items/shard', dropsPerHour: 10, priceEach: 6, revenuePerHour: 60 }],
+        };
+
+        const result = await calculateGatheringProfit(COW);
+
+        // 360 milk at 6 = 2,160, plus 10 shards at 6 = 60; the tax is 1 coin on each of the 370 units
+        expect(result.marketTax).toBe(370);
+        expect(result.profitPerHour).toBe(2160 + 60 - 370);
+    });
+
+    test('a Processing conversion gives back the tax of the raw it consumed', async () => {
+        market.prices[MILK] = 6;
+        market.prices[CHEESE] = 10;
+        buffs.context = efficiencyContext({ processingBonus: 1 });
+
+        const result = await calculateGatheringProfit(COW);
+
+        const conversions = result.processingConversions[0].conversionsPerHour;
+        // 360 milk at a 1 coin tax; each cheese sold adds 1 (10 nets 9) and takes its milk's 1 back off
+        expect(result.marketTax).toBeCloseTo(360 + conversions * (1 - 1), 6);
+    });
+});
+
 describe('calculateGatheringProfit — baseline drop table math', () => {
     test('pins revenue, tax and profit for a single guaranteed drop', async () => {
         // 3600 / 10s              = 360 actions/hour
@@ -445,7 +474,15 @@ describe('calculateGatheringProfit — Processing Tea', () => {
 
 describe('calculateGatheringProfit — bonus revenue and edge cases', () => {
     test('already-net container bonuses keep their value after efficiency scaling', async () => {
-        buffs.bonusRevenue = { ...noBonusRevenue(), totalBonusRevenue: 1000, taxExemptBonusRevenue: 600 };
+        buffs.bonusRevenue = {
+            ...noBonusRevenue(),
+            totalBonusRevenue: 1000,
+            taxExemptBonusRevenue: 600,
+            bonusDrops: [
+                { itemHrid: '/items/shard', dropsPerHour: 4, priceEach: 100, revenuePerHour: 400 },
+                { itemHrid: '/items/chest', dropsPerHour: 6, priceEach: 100, revenuePerHour: 600, taxExempt: true },
+            ],
+        };
         buffs.context = efficiencyContext({ efficiencyMultiplier: 2 });
 
         const result = await calculateGatheringProfit(COW);
@@ -457,7 +494,11 @@ describe('calculateGatheringProfit — bonus revenue and edge cases', () => {
     });
 
     test('essence/rare-find revenue is scaled by efficiency', async () => {
-        buffs.bonusRevenue = { ...noBonusRevenue(), totalBonusRevenue: 1000 };
+        buffs.bonusRevenue = {
+            ...noBonusRevenue(),
+            totalBonusRevenue: 1000,
+            bonusDrops: [{ itemHrid: '/items/shard', dropsPerHour: 10, priceEach: 100, revenuePerHour: 1000 }],
+        };
         buffs.context = efficiencyContext({
             efficiencyMultiplier: 2,
             efficiencyBreakdown: { totalEfficiency: 100, levelEfficiency: 100 },

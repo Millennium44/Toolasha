@@ -928,13 +928,36 @@ describe('training margins are held to what the market absorbs', () => {
 
     test('bonus tax above the main revenue still bounds the main output', async () => {
         rates.production = {
-            '/actions/cooking/stew': { ...stew, revenuePerHour: 1_000, marketTax: 5_000, profitPerHour: 90_000 },
+            '/actions/cooking/stew': {
+                ...stew,
+                totalItemsPerHour: 10,
+                revenuePerHour: 1_000,
+                marketTax: 5_000,
+                profitPerHour: 90_000,
+            },
         };
         liquidity.throttle['/items/stew'] = 0.5;
 
         const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
         // 1k - 40 tax = 960 net, half unsold
         expect(cooking.goldPerHour).toBe(89_520);
+    });
+
+    test('a cheap output nets floor(price * 0.96) a unit: 100 at 6 net 500, not 576', async () => {
+        rates.production = {
+            '/actions/cooking/stew': {
+                ...stew,
+                totalItemsPerHour: 100,
+                revenuePerHour: 600,
+                marketTax: 100,
+                profitPerHour: 90_000,
+            },
+        };
+        liquidity.throttle['/items/stew'] = 0.5;
+
+        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        // half of the 500 net proceeds goes unsold
+        expect(cooking.goldPerHour).toBe(89_750);
     });
 
     test('a production result that excluded the sell tax has untaxed main proceeds', async () => {

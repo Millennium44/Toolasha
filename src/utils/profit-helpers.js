@@ -260,6 +260,20 @@ export function calculatePriceAfterTax(price, taxRate = MARKET_TAX) {
 }
 
 /**
+ * The tax the game takes off ONE unit sold at `price`: the price less what {@link calculatePriceAfterTax} leaves.
+ * Whole coins, since the game pays qty * floor(price * 0.96); zero for a character who pays none (Iron Cow).
+ * A figure that sells many units multiplies this by the count, never the 4% by a gross total, so a cheap item's
+ * rounding is not lost (at 6 coins the tax is 1, not 0.24).
+ * @param {number} price - One unit's listing price before tax
+ * @param {number} [taxRate=MARKET_TAX] - Tax rate (e.g., 0.04 for 4%)
+ * @returns {number} Coins of tax on one unit
+ */
+export function calculateSaleTax(price, taxRate = MARKET_TAX) {
+    if (!(price > 0)) return 0;
+    return price - calculatePriceAfterTax(price, taxRate);
+}
+
+/**
  * Tax taken off a value that is not one unit's listing price, without flooring: an average or expected
  * value, a total over several units, a synthetic or craft value, a token's worth. Same character-aware
  * rate as {@link calculatePriceAfterTax}.
@@ -310,6 +324,8 @@ export function createPriceCache(getItemPriceFn) {
  * @param {number} params.actionsPerHour - Base actions per hour
  * @param {number} params.outputAmount - Items produced per action
  * @param {number} params.outputPrice - Output price per item (pre-tax)
+ * @param {number|null} [params.priceAfterTax=null] - What the calculator netted per output item; absent, the
+ *   listing price is floored here the same way
  * @param {number} params.gourmetBonus - Gourmet bonus as decimal (e.g., 0.1 for 10%)
  * @param {Array} [params.bonusDrops] - Entries with revenuePerAction and optional taxExempt for already-net EV
  * @param {Array} [params.materialCosts] - Material cost entries per action
@@ -324,6 +340,7 @@ export function calculateProductionActionTotalsFromBase({
     actionsPerHour,
     outputAmount,
     outputPrice,
+    priceAfterTax = null,
     gourmetBonus,
     bonusDrops = [],
     materialCosts = [],
@@ -358,12 +375,18 @@ export function calculateProductionActionTotalsFromBase({
     const totalGourmetRevenue = totalGourmetItems * outputPrice;
     const totalBonusRevenue = bonusDrops.reduce((sum, drop) => sum + (drop.revenuePerAction || 0) * actionsCount, 0);
     const totalRevenue = totalBaseRevenue + totalGourmetRevenue + totalBonusRevenue;
-    // Missing metadata is a gross market value, preserving older callers.
-    const netContainerRevenue = bonusDrops.reduce(
-        (sum, drop) => sum + (drop.taxExempt ? (drop.revenuePerAction || 0) * actionsCount : 0),
-        0
-    );
-    const totalMarketTax = excludeSellTax ? 0 : (totalRevenue - netContainerRevenue) * outputTaxRate();
+    // Missing metadata is a gross market value, preserving older callers (taxed below)
+    // Tax by the unit, as the game takes it: each output item and each market-priced bonus drop is taxed at its own
+    // price. A drop without its price (an older caller) falls back to the rate on its revenue
+    const outputUnitTax = Number.isFinite(priceAfterTax) ? outputPrice - priceAfterTax : calculateSaleTax(outputPrice);
+    const bonusTax = bonusDrops.reduce((sum, drop) => {
+        if (drop.taxExempt) return sum;
+        if (Number.isFinite(drop.priceEach) && Number.isFinite(drop.dropsPerAction)) {
+            return sum + drop.dropsPerAction * actionsCount * calculateSaleTax(drop.priceEach);
+        }
+        return sum + (drop.revenuePerAction || 0) * actionsCount * outputTaxRate();
+    }, 0);
+    const totalMarketTax = excludeSellTax ? 0 : (totalBaseItems + totalGourmetItems) * (outputUnitTax || 0) + bonusTax;
     const totalMaterialCost = materialCosts.reduce((sum, material) => sum + material.totalCost * actionsCount, 0);
     const hoursNeeded = calculateHoursForActions(actionsCount, effectiveActionsPerHour);
     const totalTeaCost = totalTeaCostPerHour * hoursNeeded;
@@ -399,6 +422,8 @@ export function calculateProductionActionTotalsFromBase({
  * @param {Array} [params.baseOutputs] - Base outputs with revenuePerAction
  * @param {Array} [params.bonusDrops] - Entries with revenuePerAction and optional taxExempt for already-net EV
  * @param {number} params.processingRevenueBonusPerAction - Processing bonus per action
+ * @param {Array} [params.processingConversions] - Processing conversions with per-action counts and both prices;
+ *   absent, the bonus is taxed at the rate
  * @param {number} params.gourmetRevenueBonusPerAction - Gourmet bonus revenue per action
  * @param {number} params.drinkCostPerHour - Drink costs per hour
  * @param {number} [params.efficiencyMultiplier=1] - Efficiency multiplier for time scaling
@@ -411,6 +436,7 @@ export function calculateGatheringActionTotalsFromBase({
     baseOutputs = [],
     bonusDrops = [],
     processingRevenueBonusPerAction,
+    processingConversions = null,
     gourmetRevenueBonusPerAction,
     drinkCostPerHour,
     efficiencyMultiplier = 1,
@@ -439,11 +465,35 @@ export function calculateGatheringActionTotalsFromBase({
     const totalProcessingRevenue = (processingRevenueBonusPerAction || 0) * actionsCount;
     const totalGourmetRevenue = (gourmetRevenueBonusPerAction || 0) * actionsCount;
     const totalRevenue = totalBaseRevenue + totalGourmetRevenue + totalBonusRevenue + totalProcessingRevenue;
-    const netContainerRevenue = bonusDrops.reduce(
-        (sum, drop) => sum + (drop.taxExempt ? (drop.revenuePerAction || 0) * actionsCount : 0),
-        0
-    );
-    const totalMarketTax = excludeSellTax ? 0 : (totalRevenue - netContainerRevenue) * outputTaxRate();
+    // Tax by the unit, as the game takes it (see the production totals above). The raw item a conversion consumes
+    // was never sold, so its tax comes back off. Anything without the prices to do it by unit takes the rate
+    const rate = outputTaxRate();
+    const priced = (entry) => Number.isFinite(entry?.priceEach) && Number.isFinite(entry?.itemsPerAction);
+    let totalMarketTax = 0;
+    for (const output of baseOutputs) {
+        totalMarketTax += priced(output)
+            ? output.itemsPerAction * actionsCount * calculateSaleTax(output.priceEach)
+            : (output.revenuePerAction || 0) * actionsCount * rate;
+    }
+    for (const drop of bonusDrops) {
+        if (drop.taxExempt) continue;
+        totalMarketTax +=
+            Number.isFinite(drop.priceEach) && Number.isFinite(drop.dropsPerAction)
+                ? drop.dropsPerAction * actionsCount * calculateSaleTax(drop.priceEach)
+                : (drop.revenuePerAction || 0) * actionsCount * rate;
+    }
+    if (Array.isArray(processingConversions)) {
+        for (const conversion of processingConversions) {
+            totalMarketTax +=
+                ((conversion.conversionsPerAction || 0) * calculateSaleTax(conversion.processedPriceEach || 0) -
+                    (conversion.rawConsumedPerAction || 0) * calculateSaleTax(conversion.rawPriceEach || 0)) *
+                actionsCount;
+        }
+    } else {
+        totalMarketTax += totalProcessingRevenue * rate;
+    }
+    totalMarketTax += totalGourmetRevenue * rate;
+    if (excludeSellTax) totalMarketTax = 0;
     const hoursNeeded = calculateHoursForActions(actionsCount, effectiveActionsPerHour);
     const totalDrinkCost = drinkCostPerHour * hoursNeeded;
     const totalCosts = totalDrinkCost + totalMarketTax;
@@ -555,6 +605,7 @@ export default {
     calculateDrinksPerHour,
     calculateTeaCostsPerHour,
     calculatePriceAfterTax,
+    calculateSaleTax,
     calculateValueAfterTax,
     floorPriceAfterTax,
     outputTaxRate,
