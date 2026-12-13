@@ -48,6 +48,21 @@ const buffs = vi.hoisted(() => ({ actionStats: { actionTime: 60, totalEfficiency
 /** Who is logged in, and the artisan bonus that makes their craft cost theirs */
 const player = vi.hoisted(() => ({ id: 'char-1', artisan: 0 }));
 
+/** The Iron Cow valuation in force: 'market' for a market character, 'vendor' values items at their vendor price */
+const ironCow = vi.hoisted(() => ({ mode: 'market' }));
+
+vi.mock('./ironcow-valuation.js', async (importOriginal) => {
+    const vendorOf = (hrid) => (ironCow.mode === 'vendor' ? game.itemDetails[hrid]?.sellPrice || null : null);
+    return {
+        ...(await importOriginal()),
+        getIronCowValuationMode: () => ironCow.mode,
+        ironCowBook: (hrid) => {
+            const price = vendorOf(hrid);
+            return price ? { ask: price, bid: price, source: 'vendor' } : null;
+        },
+    };
+});
+
 vi.mock('../core/config.js', () => ({
     default: {
         getSettingValue: (id) => {
@@ -79,6 +94,9 @@ vi.mock('./market-data.js', () => {
         // The real resolver's first step: a player's custom price for this side
         const custom = options.side === 'buy' ? customPrices.buy[hrid] : undefined;
         if (custom != null) return { price: custom, source: 'custom', estimated: false };
+        // Its second: an Iron Cow character's vendor valuation replaces the book
+        const vendor = ironCow.mode === 'vendor' ? game.itemDetails[hrid]?.sellPrice : null;
+        if (vendor) return { price: vendor, source: 'vendor', estimated: false };
         const entry = market.book[hrid];
         if (!entry) return { price: null, source: null, estimated: false };
 
@@ -167,6 +185,7 @@ beforeEach(() => {
     market.estimated = new Set();
     player.id = 'char-1';
     player.artisan = 0;
+    ironCow.mode = 'market';
     invalidateKeyCostCache();
     buffs.actionStats = { actionTime: 60, totalEfficiency: 0 };
 
@@ -194,6 +213,23 @@ beforeEach(() => {
         [CHEST_KEY]: { ask: 8000, bid: 4000 },
         [ENTRY_KEY]: { ask: 20000, bid: 15000 },
     };
+});
+
+describe('the Iron Cow valuation', () => {
+    test('switching it misses the craft-basis cache instead of serving the old figure', () => {
+        settings.keyPricingMode = 'craft';
+        game.itemDetails[ESSENCE].sellPrice = 40;
+
+        // Not on the market, so the craft basis costs 5 essence at the ask
+        expect(getKeyCostInfo(PIRATE_KEY).unitCost).toBe(5000);
+
+        // Vendor valuation: the essence is worth its vendor price, within the cache's minute
+        ironCow.mode = 'vendor';
+        expect(getKeyCostInfo(PIRATE_KEY).unitCost).toBe(200);
+
+        ironCow.mode = 'market';
+        expect(getKeyCostInfo(PIRATE_KEY).unitCost).toBe(5000);
+    });
 });
 
 describe('patient +1 tick', () => {
