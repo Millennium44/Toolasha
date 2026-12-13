@@ -845,13 +845,15 @@ describe('a device that never chose a layout follows the gist', () => {
 
         test.each([
             ['', 0],
-            [', its manifest not downloading for a moment', 1],
+            // Both tries of one download (the page's, then the authenticated one)
+            [', its manifest not downloading for a moment', 2],
         ])('a push after a pull that stood down keeps the other device’s change%s', async (_case, failures) => {
             await otherDevicePushed();
             await standDown();
             clearRawFileCache();
             gist.failRawManifest = failures;
             expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(gist.failRawManifest).toBe(0);
             const { settings } = JSON.parse(await headPayload()).stores;
             expect(settings.actionSortMode_shared).toEqual({ value: 'changed there' });
             expect(settings.actionSortMode_mine).toEqual({ value: 'changed here' });
