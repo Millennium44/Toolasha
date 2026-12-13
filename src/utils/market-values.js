@@ -174,6 +174,9 @@ function binGap(whole, enhancementLevel) {
     return enhanced ? 5 * unit : unit;
 }
 
+/** The lowest price an order can carry: the game's `getBinnedPrice` answers 2 for anything at or below 1. */
+const MIN_ORDER_PRICE = 2;
+
 /**
  * The marketplace's price increment at a price — the step of the game client's
  * `getBinnedPrice`, which is its `binGap`: 1,000-1,199 → 4, 1,200-1,499 → 5 …
@@ -198,11 +201,11 @@ export function priceIncrement(price, enhancementLevel = 0) {
  * 999 goes to 1,000 rather than 1,001.
  * @param {number} price - A price (fractions are floored first)
  * @param {number} [enhancementLevel=0] - Enhancement level of the item being priced
- * @returns {number} The next ladder price up; 1 for anything not above 0
+ * @returns {number} The next ladder price up; 2, the lowest price an order can carry, for anything below 2
  */
 export function nextPriceUp(price, enhancementLevel = 0) {
     const whole = Math.floor(price);
-    if (!(whole > 0)) return 1;
+    if (!(whole > 0)) return MIN_ORDER_PRICE;
     const step = priceIncrement(whole, enhancementLevel);
     return (Math.floor(whole / step) + 1) * step;
 }
@@ -212,16 +215,17 @@ export function nextPriceUp(price, enhancementLevel = 0) {
  *
  * The step is taken from one below `price`, so crossing down into a finer
  * tier uses the finer step: 1,200 goes to 1,196 (the step at 1,199 is 4), not 1,195
- * (the step at 1,200 is 5). Never goes below 1, the lowest price an order can carry.
+ * (the step at 1,200 is 5). Never goes below 2, the lowest price an order can carry: the game's
+ * `getBinnedPrice` turns anything at or below 1 into 2, so at 2 the answer is 2 itself.
  * @param {number} price - A price (fractions are rounded up first, so the result stays below it)
  * @param {number} [enhancementLevel=0] - Enhancement level of the item being priced
- * @returns {number} The next ladder price down, floored at 1
+ * @returns {number} The next ladder price down, floored at 2
  */
 export function nextPriceDown(price, enhancementLevel = 0) {
     const below = Math.ceil(price) - 1;
-    if (!(below > 1)) return 1;
+    if (!(below > MIN_ORDER_PRICE)) return MIN_ORDER_PRICE;
     const step = priceIncrement(below, enhancementLevel);
-    return Math.max(1, Math.floor(below / step) * step);
+    return Math.max(MIN_ORDER_PRICE, Math.floor(below / step) * step);
 }
 
 /**
