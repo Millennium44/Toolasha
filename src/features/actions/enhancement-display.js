@@ -1577,13 +1577,13 @@ function formatEnhancementDisplay(
     );
 
     if (params.teas.blessed) {
-        const blessedBonus = 1.1;
+        const blessedText = (params.blessedTeaBonus * params.guzzlingBonus * 100).toFixed(2);
         lines.push(
-            `<div class="mwi-enh-toggle" data-target="mwi-enh-blessed" style="color: #ffdd88; cursor: pointer;"><span style="color: #888;">Blessed:</span> +${blessedBonus.toFixed(1)}% <span class="mwi-enh-arrow" style="color: ${GAME_COLORS.textDim}; font-size: 0.8em;">▸</span></div>`
+            `<div class="mwi-enh-toggle" data-target="mwi-enh-blessed" style="color: #ffdd88; cursor: pointer;"><span style="color: #888;">Blessed:</span> +${blessedText}% <span class="mwi-enh-arrow" style="color: ${GAME_COLORS.textDim}; font-size: 0.8em;">▸</span></div>`
         );
         lines.push('<div id="mwi-enh-blessed" style="display: none;">');
         lines.push(
-            `<div style="color: #ffdd88; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">Blessed Tea:</span> ${blessedBonus}% chance to skip a level</div>`
+            `<div style="color: #ffdd88; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">Blessed Tea:</span> ${blessedText}% chance to skip a level</div>`
         );
         lines.push('</div>');
     }

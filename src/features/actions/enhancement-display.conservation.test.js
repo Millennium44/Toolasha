@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
         '/items/brie_sword': 50_000,
     },
     blessedTeaBonus: 0.01,
+    guzzlingBonus: 1,
     conservation: 0,
     teas: { blessed: false },
     items: {
@@ -99,7 +100,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
         experienceBonus: 20,
         rareFindBonus: 0,
         detectedTeaBonus: 0,
-        guzzlingBonus: 1,
+        guzzlingBonus: state.guzzlingBonus,
         blessedTeaBonus: state.blessedTeaBonus,
         conservation: state.conservation,
         teas: state.teas,
@@ -226,5 +227,20 @@ describe('the costs-by-level Protection column', () => {
         const kept = await protectionsTo5();
         expect(plain).toBeGreaterThan(0);
         expect(kept).toBeCloseTo(plain * 0.5, 1);
+    });
+});
+
+describe('the Blessed line', () => {
+    test("states the chance the chain uses: the tea's own, scaled by the pouch", async () => {
+        state.teas = { blessed: true };
+        state.blessedTeaBonus = 0.02;
+        state.guzzlingBonus = 1.15;
+        await protectionsTo5();
+        const text = document.body.textContent;
+        state.teas = { blessed: false };
+        state.blessedTeaBonus = 0.01;
+        state.guzzlingBonus = 1;
+        expect(text).toContain('Blessed: +2.30%');
+        expect(text).toContain('Blessed Tea: 2.30% chance to skip a level');
     });
 });
