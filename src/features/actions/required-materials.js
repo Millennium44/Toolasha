@@ -22,6 +22,8 @@ class RequiredMaterials {
         this.observers = [];
         this.processedPanels = new WeakSet();
         this.unsubscribeRefresh = null;
+        // Panel -> takes its input listeners off again
+        this.inputCleanups = new Map();
     }
 
     initialize() {
@@ -64,10 +66,19 @@ class RequiredMaterials {
         // Mark as processed
         this.processedPanels.add(panel);
 
+        for (const [known, release] of this.inputCleanups) {
+            if (known.isConnected) continue;
+            release?.();
+            this.inputCleanups.delete(known);
+        }
+
         // Attach input listeners using utility
-        attachInputListeners(panel, inputField, (value) => {
-            this.updateRequiredMaterials(panel, value);
-        });
+        this.inputCleanups.set(
+            panel,
+            attachInputListeners(panel, inputField, (value) => {
+                if (this.initialized) this.updateRequiredMaterials(panel, value);
+            })
+        );
 
         // Initial update if there's already a value
         performInitialUpdate(inputField, (value) => {
@@ -251,13 +262,15 @@ class RequiredMaterials {
         this.observers.forEach((unregister) => unregister());
         this.observers = [];
         this.processedPanels = new WeakSet();
+        this.inputCleanups.forEach((release) => release?.());
+        this.inputCleanups.clear();
 
         if (this.unsubscribeRefresh) {
             this.unsubscribeRefresh();
             this.unsubscribeRefresh = null;
         }
 
-        document.querySelectorAll('.mwi-required-materials').forEach((el) => el.remove());
+        document.querySelectorAll('.mwi-required-materials, .mwi-artisan-warning').forEach((el) => el.remove());
 
         this.initialized = false;
     }
