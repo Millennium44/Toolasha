@@ -2736,6 +2736,12 @@ describe('the market tax the total would owe', () => {
         expect(result.marketTax).toBe(10);
     });
 
+    test('an averaged (non-whole) unit value is taxed at the plain rate, not floored per unit', async () => {
+        // 3 swords valued 10 in all: 3.33 each is no listing price, so 4% of 10 = 0.4, not 3 * (3.33 - 3)
+        const result = await sweep({ swordPrice: 10 / 3, swordCount: 3 });
+        expect(result.marketTax).toBeCloseTo(0.4, 6);
+    });
+
     test('still counts an excluded tradable item, since the history total counts it', async () => {
         mocks.excluded.add(`item:${SWORD}`);
         const result = await sweep();

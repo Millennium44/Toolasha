@@ -17,8 +17,7 @@ import dataManager from '../../core/data-manager.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import marketAPI from '../../api/marketplace.js';
 import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
-import { calculatePriceAfterTax, calculateSaleTax } from '../../utils/profit-helpers.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { calculateHouseBuildCost } from '../../utils/house-cost-calculator.js';
 import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
@@ -1285,12 +1284,22 @@ export async function calculateNetworth() {
     // trades are taxed, so coins and untradable items add nothing; a sell listing is already valued net of its
     // fee. Excluded items are included, because the history's `total` counts them too.
     let marketTax = 0;
-    // Taxed per unit, as the game pays it (qty * floor(price * 0.96)), so a cheap stack's rounding counts.
-    const taxOn = (itemHrid, value, count) => {
+    // What a stack of `count` units valued at `value` keeps after the fee `rate`. A +0 stack whose unit value is a
+    // whole number is a real market price, which the game pays as qty * floor(price * 0.96), so a cheap stack's
+    // rounding counts. An enhanced, averaged, crafted or other synthetic value is not a listing price: it takes the
+    // plain rate (as calculateValueAfterTax does). The rate is applied as given: net worth has always taxed here
+    // whatever the character, and the history zeroes an Iron Cow's stamp itself.
+    const netOfFee = (value, count, rate, enhancementLevel = 0) => {
+        const units = count > 0 ? count : 1;
+        const each = value / units;
+        if (enhancementLevel > 0 || !(each > 0) || !Number.isInteger(each)) return value * (1 - rate);
+        return units * floorPriceAfterTax(each, rate);
+    };
+    const taxOn = (itemHrid, value, count, enhancementLevel = 0) => {
         if (itemHrid === '/items/coin' || gameData.itemDetailMap[itemHrid]?.isTradable !== true) return 0;
         if (!(value > 0)) return 0;
-        const units = count > 0 ? count : 1;
-        return units * calculateSaleTax(value / units, itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX);
+        const rate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
+        return value - netOfFee(value, count, rate, enhancementLevel);
     };
 
     // Accumulate excluded amounts keyed by type:value
@@ -1327,7 +1336,7 @@ export async function calculateNetworth() {
         const itemDetails = gameData.itemDetailMap[item.itemHrid];
         const itemName = itemDetails?.name || item.itemHrid.replace('/items/', '');
         const displayName = item.enhancementLevel > 0 ? `${itemName} +${item.enhancementLevel}` : itemName;
-        marketTax += taxOn(item.itemHrid, value, item.count);
+        marketTax += taxOn(item.itemHrid, value, item.count, item.enhancementLevel || 0);
 
         // Check exclusions in priority order: assetType > item > loadout
         if (entireEquippedExcluded) {
@@ -1445,8 +1454,9 @@ export async function calculateNetworth() {
         const isAbilityBook = categoryHrid === '/item_categories/ability_book';
         const booksAsInventory = config.getSetting('networth_abilityBooksAsInventory') === true;
         // A book valued as a fixed asset is costed, not sold
-        if (!(isAbilityBook && !booksAsInventory)) marketTax += taxOn(item.itemHrid, value, item.count);
-        if (isAbilityBook) bookTax += taxOn(item.itemHrid, value, item.count);
+        if (!(isAbilityBook && !booksAsInventory))
+            marketTax += taxOn(item.itemHrid, value, item.count, item.enhancementLevel || 0);
+        if (isAbilityBook) bookTax += taxOn(item.itemHrid, value, item.count, item.enhancementLevel || 0);
 
         // Check item-level and category-level exclusions
         if (isExcluded('item', item.itemHrid)) {
@@ -1550,12 +1560,9 @@ export async function calculateNetworth() {
 
             // An ended listing's handed-back units are held items again, not yet netted of the fee
             const listingUnits = ended ? listing.unclaimedItemCount || 0 : quantity;
-            if (ended) marketTax += taxOn(listing.itemHrid, value, listingUnits);
-            // Netted per unit, as the game pays a sale: units * floor(unit price * (1 - fee))
-            const netValue =
-                listingUnits > 0 && value > 0
-                    ? listingUnits * calculatePriceAfterTax(value / listingUnits, fee)
-                    : value;
+            if (ended) marketTax += taxOn(listing.itemHrid, value, listingUnits, enhancementLevel);
+            // Netted per unit where the value is a real +0 listing price (units * floor(price * (1 - fee)))
+            const netValue = value > 0 ? netOfFee(value, listingUnits, fee, enhancementLevel) : value;
             const listingValue = netValue + listing.unclaimedCoinCount;
             listingsValue += listingValue;
             listingsBreakdown.push({
@@ -1584,7 +1591,7 @@ export async function calculateNetworth() {
             // header's own "unclaimed" figure counts them on every listing.
             // They cannot double-count `quantity * price`, which is what is
             // still locked against the units that have *not* filled.
-            marketTax += taxOn(listing.itemHrid, unclaimedValue, listing.unclaimedItemCount);
+            marketTax += taxOn(listing.itemHrid, unclaimedValue, listing.unclaimedItemCount, enhancementLevel);
             const listingValue = quantity * listing.price + unclaimedValue + (listing.unclaimedCoinCount || 0);
             listingsValue += listingValue;
             listingsBreakdown.push({

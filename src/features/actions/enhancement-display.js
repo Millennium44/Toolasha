@@ -1055,9 +1055,13 @@ function slotProtectionPrice(itemHrid, enhancedHrid, level = 0) {
  * @param {string} itemHrid - Item hrid
  * @returns {number} Price in coins, 0 when nothing knows one
  */
-function sweepSellPrice(itemHrid) {
+function sweepSellPrice(itemHrid, level = 0) {
     try {
-        const resolved = resolveItemPrice(itemHrid, { context: 'profit', side: 'sell' });
+        const resolved = resolveItemPrice(itemHrid, {
+            context: 'profit',
+            side: 'sell',
+            ...(level > 0 ? { enhancementLevel: level } : {}),
+        });
         // A partial craft cost is a lower bound, not what a copy sells for: unpriced, as the sibling above reads it
         const quote = resolved?.partial ? 0 : resolved?.price || 0;
         return calculatePriceAfterTax(quote);
@@ -1183,9 +1187,15 @@ export function protectSweepHTML({
         const benchAtZero = !(currentLevel > 0);
         const holdingsOf = (hrid) => {
             // Copies a crafting or goal plan has claimed are not spare
-            const held = effectiveInventory(hrid, 0);
-            return hrid === itemDetails.hrid && benchAtZero ? Math.max(0, held - 1) : held;
+            // The slot's option is the stack at the slot's level, so its spare copies are that level's
+            const level = hrid === protectionItemHrid ? protectionItemLevel : 0;
+            const held = effectiveInventory(hrid, level);
+            return hrid === itemDetails.hrid && benchAtZero && level === 0 ? Math.max(0, held - 1) : held;
         };
+        const sweepSellOf = (hrid) =>
+            hrid === protectionItemHrid && protectionItemLevel > 0
+                ? sweepSellPrice(hrid, protectionItemLevel)
+                : sweepSellPrice(hrid);
         // The slot's own stack at its own level; every other candidate is a +0 copy
         const sweepPriceOf = (hrid) =>
             hrid === protectionItemHrid
@@ -1210,9 +1220,7 @@ export function protectSweepHTML({
             pickedHrid: chosen,
             priceOf: sweepPriceOf,
             nameOf,
-            ...(stockSettings.enabled
-                ? { holdingsOf, reserve: stockSettings.reserve, sellPriceOf: sweepSellPrice }
-                : {}),
+            ...(stockSettings.enabled ? { holdingsOf, reserve: stockSettings.reserve, sellPriceOf: sweepSellOf } : {}),
         });
         const optionOf = new Map(options.map((option) => [option.itemHrid, option]));
 
