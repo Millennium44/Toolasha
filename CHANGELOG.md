@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Profit figures take the market tax per unit, like the game
+
+The game takes its 4% tax from each unit and rounds it down. Profit, worth-it and loot figures now do the same, so cheap items no longer show a little less profit than the game pays.
+
+### Export CSV writes your whole market history
+
+Market History's Export CSV now saves every row, whatever the filters show, so it works as the backup Clear History recommends.
+
+### Clearing dungeon history keeps the run you are in
+
+"Clear all" in the dungeon tracker no longer throws away the run in progress: it is recorded when it ends. Your alts' runs are cleared as before.
+
+### Each alt keeps its own guild trial captures
+
+Two characters in one guild no longer share a single trial capture, so one can no longer replace the other's.
+
 ### Your overlay layout is no longer overwritten
 
 - Opening the overlay with its setting off, or right after switching characters, no longer saves an empty or another character's layout over yours.
