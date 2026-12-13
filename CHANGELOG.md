@@ -6,6 +6,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Bulk Sell no longer sells an item you skipped
+
+Pressing Skip while the assistant was still checking an item could leave a ready sale of that whole stack open. The skipped item is now ignored while the next one loads.
+
+### Alchemy figures in the goal planner and Philosopher's calculator
+
+- The planner's alchemy cap no longer overstates items one action uses two at a time, and no longer offers a stack too small for one action.
+- A transmute is no longer held back by how fast its self-returned input sells.
+- The Philosopher's Gamba cost box reads "500k" and "1.5m" like the other price boxes.
+- The Best Items breakdown row spans the whole table under the Retransmute/hr sort.
+
+### Iron Bell Farming panel ticks and Refresh
+
+Ticking two plan stages quickly no longer unticks the first, a failed Refresh now says so instead of showing the old time, and new figures appear as soon as costing finishes.
+
 ### Your overlay layout is no longer overwritten
 
 - Opening the overlay with its setting off, or right after switching characters, no longer saves an empty or another character's layout over yours.
