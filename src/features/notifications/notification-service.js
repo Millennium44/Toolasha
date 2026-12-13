@@ -566,17 +566,25 @@ class NotificationService {
      * import time rather than from a feature's `initialize`, because every
      * notification setting defaults to off — so the feature that would have
      * installed the hook is exactly the feature that is not running yet.
+     *
+     * Through `onAnySettingChange`, not a per-key `onSettingChange`: the per-key
+     * callbacks also fire for a settings *load* that differs from the map in
+     * hand, and the first load of every page differs from the schema defaults
+     * for each notification the player has on. That asked for permission on
+     * every page load, outside any gesture, in every tab — the prompt this
+     * exists to avoid, and dismissals Chrome counts toward blocking for good.
+     * The any-change hook fires only for a write made by `setSetting`.
      */
     watchSettings() {
         const state = sharedState();
         if (state.watching) return;
+        if (typeof config.onAnySettingChange !== 'function') return;
         state.watching = true;
 
-        for (const key of NOTIFICATION_SETTING_KEYS) {
-            config.onSettingChange(key, (enabled) => {
-                if (enabled) this.requestPermission();
-            });
-        }
+        const keys = new Set(NOTIFICATION_SETTING_KEYS);
+        config.onAnySettingChange((key, enabled) => {
+            if (enabled && keys.has(key)) this.requestPermission();
+        });
     }
 
     /**
