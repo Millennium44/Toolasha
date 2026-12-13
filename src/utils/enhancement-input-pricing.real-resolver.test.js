@@ -48,6 +48,8 @@ vi.mock('../api/marketplace.js', () => ({
 vi.mock('./ironcow-valuation.js', () => ({
     getIronCowValue: (_hrid, level = 0) => (level ? null : state.ironCow),
     isIronCowCharacter: () => false,
+    // The production-cost memo keys on it; a set Iron Cow value stands for a valuation other than Market
+    getIronCowValuationMode: () => (state.ironCow ? 'vendor' : 'market'),
 }));
 vi.mock('./action-context.js', () => {
     const mod = { resolveActionContext: () => ({ equipment: new Map(), drinks: [] }) };

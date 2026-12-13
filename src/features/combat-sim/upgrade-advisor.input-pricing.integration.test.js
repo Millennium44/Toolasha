@@ -104,7 +104,10 @@ vi.mock('../../utils/action-context.js', () => {
     };
     return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
 });
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => false }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => false,
+    getIronCowValuationMode: () => 'market',
+}));
 vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPrice: (hrid, level = 0, side = 'sell') => state.custom[`${hrid}:${level}:${side}`] ?? null,
     getCustomPriceVersion: () => 0,
