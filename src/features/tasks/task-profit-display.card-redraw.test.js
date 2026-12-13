@@ -136,3 +136,53 @@ describe('several passes waiting on one market load', () => {
         expect(card.querySelectorAll('.mwi-task-profit-loading')).toHaveLength(1);
     });
 });
+
+describe('a skilling task progressing in place', () => {
+    beforeEach(() => {
+        settings.add('taskProfitCalculator');
+        settings.add('taskMaterialsIndicator');
+    });
+
+    test('the profit and time left follow the progress', async () => {
+        const card = mountCard();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+        expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('100');
+
+        setProgress(card, 60);
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+
+        expect(card.querySelectorAll('.mwi-task-profit')).toHaveLength(1);
+        expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('40');
+        expect(card.textContent).toContain('💰 400');
+    });
+
+    test('what the player had expanded stays expanded', async () => {
+        const card = mountCard();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+        card.querySelector('.mwi-task-profit > div').click();
+        card.querySelector('.mwi-expandable-header[data-section="production"]').click();
+        materials(card).click();
+
+        setProgress(card, 60);
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+
+        expect(card.querySelector('.mwi-task-profit-breakdown').style.display).toBe('block');
+        expect(card.querySelector('.mwi-expandable-section[data-section="production"]').style.display).toBe('block');
+        expect(card.querySelector('[data-materials-detail]').style.display).toBe('block');
+        expect(card.querySelector('.mwi-task-profit > div').textContent).toContain('▾');
+    });
+
+    test('nothing is recalculated when the progress has not moved', async () => {
+        mountCard();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+
+        expect(calculateTaskProfit).toHaveBeenCalledTimes(1);
+    });
+});

@@ -413,6 +413,7 @@ function buildMaterialsBadge(profitData) {
     summary.style.color = enough ? '#4ade80' : config.COLOR_WARNING;
     summary.textContent = `\u{1F4E6} ${craftable}/${remaining} \u25B8`;
     summary.setAttribute('data-materials-summary', 'true');
+    summary.dataset.toggle = 'materials';
     container.appendChild(summary);
 
     // Expandable detail section (hidden by default)
@@ -1436,7 +1437,12 @@ class TaskProfitDisplay {
                 // Check if task has changed (rerolled)
                 const savedTaskKey = existingProfit.dataset.taskKey;
                 if (!forceRefresh && savedTaskKey === currentTaskKey) {
-                    continue; // Same task, skip
+                    // Same task: only its progress can have moved, which the time and profit left depend on
+                    const drawnProgress = existingProfit.dataset.taskProgress;
+                    if (drawnProgress !== undefined && drawnProgress !== `${taskData.currentProgress}`) {
+                        this._redrawTaskProgress(taskNode, existingProfit, taskData);
+                    }
+                    continue;
                 }
 
                 this._clearTaskProfit(taskNode);
@@ -1444,6 +1450,43 @@ class TaskProfitDisplay {
 
             this.addProfitToTask(taskNode);
             noteCardTaskDrawn(taskNode, 'profit');
+        }
+    }
+
+    /**
+     * Redraw a skilling card whose progress moved, keeping whatever the player had expanded. The old rows
+     * stay up until the new figures are ready.
+     * @param {Element} taskNode - Task card DOM element
+     * @param {Element} drawn - The container being replaced
+     * @param {Object} taskData - The task as it stands
+     * @private
+     */
+    async _redrawTaskProgress(taskNode, drawn, taskData) {
+        const generation = this._renderGeneration;
+        try {
+            const profitData = await calculateTaskProfit(taskData);
+            if (
+                generation !== this._renderGeneration ||
+                !drawn.isConnected ||
+                !this._liveTaskData(taskNode, taskData) ||
+                shouldSkipConfirmingCard(taskNode, 'profit') ||
+                !profitData ||
+                profitData.error ||
+                profitData.rewards?.error
+            ) {
+                return;
+            }
+
+            const open = [...drawn.querySelectorAll('[data-toggle]')]
+                .filter((toggle) => toggle.nextElementSibling?.style.display === 'block')
+                .map((toggle) => toggle.dataset.toggle);
+            this._clearTaskProfit(taskNode);
+            this.displayTaskProfit(taskNode, profitData);
+            for (const name of open) {
+                taskNode.querySelector(`${TOOLASHA.TASK_PROFIT} [data-toggle="${name}"]`)?.click();
+            }
+        } catch (error) {
+            console.error('[Task Profit Display] Redrawing a card after progress failed:', error);
         }
     }
 
@@ -3229,6 +3272,7 @@ class TaskProfitDisplay {
         if (profitData.taskInfo) {
             const taskKey = `${profitData.taskInfo.description}|${profitData.taskInfo.quantity}`;
             profitContainer.dataset.taskKey = taskKey;
+            profitContainer.dataset.taskProgress = `${profitData.taskInfo.currentProgress ?? 0}`;
         }
 
         // Check for error state
@@ -3256,6 +3300,7 @@ class TaskProfitDisplay {
 
         if (showProfit) {
             const profitLine = document.createElement('div');
+            profitLine.dataset.toggle = 'profit';
             const profitLineColor = profitData.hasMissingPrices
                 ? config.COLOR_ACCENT
                 : profitData.totalProfit >= 0
@@ -3285,6 +3330,7 @@ class TaskProfitDisplay {
             breakdownSection.innerHTML = this.buildBreakdownHTML(profitData);
 
             breakdownSection.querySelectorAll('.mwi-expandable-header').forEach((header) => {
+                header.dataset.toggle = `section-${header.dataset.section}`;
                 const listener = (e) => {
                     e.stopPropagation();
                     const section = header.getAttribute('data-section');
@@ -3322,6 +3368,7 @@ class TaskProfitDisplay {
             const hasSpeedBreakdown = !!speedTimeHTML;
 
             const timeLine = document.createElement('div');
+            if (hasSpeedBreakdown) timeLine.dataset.toggle = 'time';
             timeLine.style.cssText = `color: ${config.COLOR_ACCENT};${hasSpeedBreakdown ? ' cursor: pointer; user-select: none;' : ''}`;
             timeLine.innerHTML = `<span style="display: inline-block; margin-right: 0.25em;">⏱</span> ${timeEstimate}${hasSpeedBreakdown ? ' ▸' : ''}`;
 
