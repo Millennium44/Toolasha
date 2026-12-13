@@ -1204,15 +1204,22 @@ export function protectSweepHTML({
             hrid === protectionItemHrid && levelFor(hrid, optionLevel) === (protectionItemLevel || 0)
                 ? slotProtectionPrice(hrid, itemDetails.hrid, protectionItemLevel)
                 : protectionUnitPrice(hrid, itemDetails.hrid);
+        // The picker lists what a pick prices: every candidate at +0, the slot item included (with a +N stack in
+        // the slot, picking that item means its +0 copy)
         const candidates = protectionCandidates({
             itemHrid: itemDetails.hrid,
             itemDetails,
-            priceOf: sweepPriceOf,
+            priceOf: (hrid) => sweepPriceOf(hrid, 0),
             nameOf,
         });
-        // A pick equal to the slot item is ignored by the sweep and drawn as Auto, so drop it: left
-        // stored, it would turn active when the slot later changes, under a select still showing Auto
-        if (pickedHrid === undefined && protectPicks.get(itemDetails.hrid) === protectionItemHrid) {
+        // A pick equal to the slot's +0 item is ignored by the sweep and drawn as Auto, so drop it: left
+        // stored, it would turn active when the slot later changes, under a select still showing Auto. With a
+        // +N stack in the slot the same item is a pick of its +0 copy, which the sweep prices, so it stays
+        if (
+            pickedHrid === undefined &&
+            !(protectionItemLevel > 0) &&
+            protectPicks.get(itemDetails.hrid) === protectionItemHrid
+        ) {
             protectPicks.delete(itemDetails.hrid);
         }
         const chosen = pickedHrid === undefined ? protectPicks.get(itemDetails.hrid) || null : pickedHrid;
