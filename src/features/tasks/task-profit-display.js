@@ -798,6 +798,14 @@ class TaskProfitDisplay {
      * Register WebSocket message listeners
      */
     registerWebSocketListeners() {
+        // A task's progress rides on action_completed; quests_updated brings claims and rerolls. A finished
+        // action that moved no task sends an empty list or none
+        const progressHandler = (data) => {
+            // A pass already waiting is left to run: actions finishing fast would put it off forever
+            if (!data.endCharacterQuests?.length || this._questsTimer) return;
+            questsHandler(data);
+        };
+
         const questsHandler = (data) => {
             if (!data.endCharacterQuests) return;
 
@@ -812,9 +820,11 @@ class TaskProfitDisplay {
         };
 
         webSocketHook.on('quests_updated', questsHandler);
+        webSocketHook.on('action_completed', progressHandler);
 
         this.unregisterHandlers.push(() => {
             webSocketHook.off('quests_updated', questsHandler);
+            webSocketHook.off('action_completed', progressHandler);
             if (this._questsTimer) clearTimeout(this._questsTimer);
             this._questsTimer = null;
         });

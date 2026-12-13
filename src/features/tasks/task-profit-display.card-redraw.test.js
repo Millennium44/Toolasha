@@ -17,6 +17,8 @@ vi.mock('./task-profit-calculator.js', () => ({
 import taskProfitDisplay from './task-profit-display.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import webSocketHook from '../../core/websocket.js';
+import { buildActionCompleted } from '../../__fixtures__/wire/action-completed.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { calculateTaskProfit } from './task-profit-calculator.js';
 
@@ -174,6 +176,35 @@ describe('a skilling task progressing in place', () => {
         expect(card.querySelector('.mwi-expandable-section[data-section="production"]').style.display).toBe('block');
         expect(card.querySelector('[data-materials-detail]').style.display).toBe('block');
         expect(card.querySelector('.mwi-task-profit > div').textContent).toContain('▾');
+    });
+
+    test('a finished action that moved the task redraws the card, at a pace faster than the wait too', async () => {
+        const card = mountCard();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+        taskProfitDisplay.registerWebSocketListeners();
+        const finished = (endCharacterQuests) =>
+            webSocketHook.processMessage(JSON.stringify(buildActionCompleted({ endCharacterQuests })));
+
+        vi.useFakeTimers();
+        try {
+            for (let done = 1; done <= 4; done++) {
+                setProgress(card, done);
+                finished([{ id: 1, currentCount: done }]);
+                await vi.advanceTimersByTimeAsync(100);
+            }
+            expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('97');
+            await vi.advanceTimersByTimeAsync(300);
+            expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('96');
+
+            calculateTaskProfit.mockClear();
+            setProgress(card, 5);
+            finished([]);
+            await vi.advanceTimersByTimeAsync(300);
+            expect(calculateTaskProfit).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test('nothing is recalculated when the progress has not moved', async () => {
