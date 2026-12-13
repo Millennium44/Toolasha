@@ -414,47 +414,91 @@ function foldItemList(winner, loser, graves, cleared) {
 }
 
 /**
- * Merge the item lists of two copies of one top-level subtree.
+ * Merge two copies of one top-level subtree, tab by tab.
  *
- * Everything except `items` comes from the winner - a rename, a color, the
- * child list and its order all stay last-write-wins by `updatedAt`, which is
- * what those fields are. Nested tabs are paired by id wherever the loser has
- * the same id, so an item added to a CHILD tab on the other device survives
- * too; a child only the loser has is still dropped with the rest of the loser's
- * structure, which is the existing whole-subtree rule and not what this fixes.
- * @param {Object} winner
+ * Each tab's own fields (name, color, open state) come from that tab's newer
+ * copy by `updatedAt`, the `winner` side on a tie, so a rename made on one
+ * device survives a sibling edited later on the other. ITEMS are folded from
+ * both copies (`foldItemList`). CHILDREN are unioned by id: the children of the
+ * tab's newer copy in that copy's order, then any child only the other copy
+ * has, appended in its order with its whole subtree. A child only one side has
+ * is either new there or deleted on the other side; this cannot tell which, so
+ * it keeps it and leaves the deletion to the tombstones and removal records
+ * `mergeConfigs` applies to the result. Keeping the newer copy's children whole
+ * instead dropped a nested tab created on the device that edited its root
+ * earlier.
+ *
+ * Pairing is by id across the whole subtree, and a child is appended only when
+ * its id appears nowhere in the copy it is missing from, so a tab never shows up
+ * twice. No helper moves a tab between parents, so that guard is for a record
+ * written by something else.
+ * @param {Object} winner - The root copy with the newer stamp (ours on a tie)
  * @param {Object} loser
  * @param {Object} graves - The config-level item-tombstone map
  * @param {Array<Array<string>>} cleared - Appended to: [tabId, hrid] to forget
- * @returns {Object} The winner, a new copy only where items actually changed
+ * @returns {Object} The winner, a new copy only where something actually changed
  */
-function mergeSubtreeItems(winner, loser, graves, cleared) {
-    const loserById = new Map();
-    const index = (tabs) => {
+function mergeSubtree(winner, loser, graves, cleared) {
+    const index = (tabs, byId) => {
         for (const node of Array.isArray(tabs) ? tabs : []) {
-            if (node?.id != null) loserById.set(node.id, node);
-            index(node?.children);
+            if (node && typeof node === 'object' && node.id != null && !byId.has(node.id)) byId.set(node.id, node);
+            index(node?.children, byId);
         }
+        return byId;
     };
-    index([loser]);
+    const winnerById = index([winner], new Map());
+    const loserById = index([loser], new Map());
+    const isNode = (node) => node && typeof node === 'object' && node.id != null;
 
-    const rewrite = (tab) => {
-        if (!tab || typeof tab !== 'object') return tab;
-        const rival = tab.id != null ? loserById.get(tab.id) : undefined;
-        const items = rival && rival !== tab ? foldItemList(tab, rival, graves[tab.id], cleared) : tab.items;
-        const children = Array.isArray(tab.children) ? tab.children.map(rewrite) : tab.children;
-        const childrenChanged = Array.isArray(children) && children.some((child, i) => child !== tab.children[i]);
-        // The item list is folded from both copies, so its date is the later of the two (the loser's included)
-        const rivalItemsAt = rival && rival !== tab ? Number(rival.itemsUpdatedAt) : NaN;
-        const itemsAtChanged = Number.isFinite(rivalItemsAt) && !(Number(tab.itemsUpdatedAt) >= rivalItemsAt);
-        if (items === tab.items && !childrenChanged && !itemsAtChanged) return tab;
-        const next = { ...tab };
-        if (items !== tab.items) next.items = items;
-        if (childrenChanged) next.children = children;
-        if (itemsAtChanged) next.itemsUpdatedAt = rivalItemsAt;
+    // `w` is the copy from the winner's tree, `l` its rival from the loser's (either may be the newer)
+    const mergeNode = (w, l) => {
+        if (!l || l === w) return w;
+        const [newer, older] = stampOf(l) > stampOf(w) ? [l, w] : [w, l];
+        const items = foldItemList(newer, older, graves[newer.id], cleared);
+
+        const ownKids = Array.isArray(w.children) ? w.children : [];
+        const rivalKids = Array.isArray(l.children) ? l.children : [];
+        const mergedOwn = ownKids.map((child) => (isNode(child) ? mergeNode(child, loserById.get(child.id)) : child));
+        const mergedById = new Map();
+        ownKids.forEach((child, i) => {
+            if (isNode(child)) mergedById.set(child.id, mergedOwn[i]);
+        });
+        // A rival child the winner's tree holds nowhere: new on that side, or deleted on this one (judged later)
+        const rivalOnly = rivalKids.filter((child) => isNode(child) && !winnerById.has(child.id));
+        // An own child the loser's tree holds nowhere is kept where it is; one it holds is paired above
+        let children;
+        if (newer === w) children = [...mergedOwn, ...rivalOnly];
+        else {
+            const placed = new Set();
+            children = [];
+            for (const child of rivalKids) {
+                if (!isNode(child)) continue;
+                if (mergedById.has(child.id)) {
+                    children.push(mergedById.get(child.id));
+                    placed.add(child.id);
+                } else if (!winnerById.has(child.id)) children.push(child);
+            }
+            for (const [i, child] of ownKids.entries()) {
+                if (!isNode(child)) children.push(mergedOwn[i]);
+                else if (!placed.has(child.id)) children.push(mergedOwn[i]);
+            }
+        }
+
+        // The item list is folded from both copies, so its date is the later of the two
+        const olderItemsAt = Number(older.itemsUpdatedAt);
+        const itemsAtChanged = Number.isFinite(olderItemsAt) && !(Number(newer.itemsUpdatedAt) >= olderItemsAt);
+        const newerKids = Array.isArray(newer.children) ? newer.children : null;
+        const childrenChanged =
+            !newerKids || children.length !== newerKids.length || children.some((child, i) => child !== newerKids[i]);
+        const keepChildren = !newerKids && children.length === 0;
+        if (items === newer.items && (keepChildren || !childrenChanged) && !itemsAtChanged) return newer;
+        const next = { ...newer };
+        if (items !== newer.items) next.items = items;
+        if (!keepChildren && childrenChanged) next.children = children;
+        if (itemsAtChanged) next.itemsUpdatedAt = olderItemsAt;
         return next;
     };
-    return rewrite(winner);
+    return mergeNode(winner, loser);
 }
 
 /**
@@ -545,7 +589,10 @@ function _treeHasId(tabs, id) {
  * wins, unstamped counting as beginning-of-time so a stamped copy beats an
  * unstamped one and two unstamped copies fall back to ours. A tab whose id
  * carries a tombstone newer than that copy is dropped from both sides; one
- * touched after the deletion survives and clears the tombstone.
+ * touched after the deletion survives and clears the tombstone. Nested tabs
+ * follow the same rules inside each root (`mergeSubtree`): unioned by id, the
+ * newer copy of each tab winning its fields and its child order, and the
+ * tombstones applied through the whole tree.
  *
  * ITEMS are the exception to "the newer tab wins". A tab's item list is a
  * collection two devices add to independently, so it is unioned per tab
@@ -582,7 +629,7 @@ function mergeConfigs(stored, memory) {
             continue;
         }
         const [winner, loser] = stampOf(rival) > stampOf(tab) ? [rival, tab] : [tab, rival];
-        byId.set(tab.id, mergeSubtreeItems(winner, loser, itemGraves, clearedItems));
+        byId.set(tab.id, mergeSubtree(winner, loser, itemGraves, clearedItems));
     }
     // An item that survived its own tombstone has outlived it (`foldItemList`)
     for (const [tabId, hrid] of clearedItems) {
@@ -1266,9 +1313,10 @@ function _stampPast(tab, at) {
 }
 
 /**
- * Stamp a tab and every ancestor of it (mutates), because the merge resolves
- * whole top-level subtrees by id: an edit to a nested tab is an edit to the
- * root copy that carries it, and only the root's stamp is compared.
+ * Stamp a tab and every ancestor of it (mutates). The merge pairs nested tabs by
+ * id (`mergeSubtree`), but each parent's stamp still decides its child order,
+ * and builds before that merge resolved whole top-level subtrees by the root's
+ * stamp alone, so an edit to a nested tab is still an edit to every ancestor.
  * @param {Array} tabs
  * @param {string} id
  * @param {number} at

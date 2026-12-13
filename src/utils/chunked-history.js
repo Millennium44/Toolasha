@@ -146,8 +146,38 @@ function stonesOf(value) {
             bulk: stone.bulk === true,
         };
         if (Number.isFinite(stone.rev)) out[id].rev = stone.rev;
+        if (stone.restored === true) out[id].restored = true;
     }
     return out;
+}
+
+/**
+ * Whether a stone is a restore mark: "this row was put back on purpose at `at`", not a deletion.
+ *
+ * A backup restore files one in place of each deletion of a row it puts back (see `restoredTombstones`). It
+ * deletes nothing, and it sits under the row's id like a stone, so the per-id rule every merge already has (the
+ * later `at` wins, `mergeTombstones`) makes the restore beat an older deletion on every device that syncs it,
+ * and a deletion made after the restore beat the mark.
+ *
+ * Shaped `{at, fp: '', bulk: false, restored: true}` so that an older build, which reads a stone back as
+ * `{at, fp, bulk, rev?}` and drops `restored`, still cannot delete with it: no fingerprint and no revision
+ * match nothing (`_matchingStone`). That stripped shape counts as a mark here too. A real deletion never has
+ * it unless its row would not serialize, and such a stone matches nothing either.
+ * @param {*} stone - A normalized stone
+ * @returns {boolean} True for a restore mark
+ */
+function isRestoreMark(stone) {
+    if (!stone || typeof stone !== 'object') return false;
+    if (stone.restored === true) return true;
+    return stone.fp === '' && stone.bulk !== true && !Number.isFinite(stone.rev);
+}
+
+/**
+ * @param {number} at - When the row was put back, epoch ms
+ * @returns {{at: number, fp: string, bulk: boolean, restored: boolean}} A restore mark (see `isRestoreMark`)
+ */
+function restoreMark(at) {
+    return { at, fp: '', bulk: false, restored: true };
 }
 
 /**
@@ -255,6 +285,20 @@ function withoutClearedStones(stones, stored, seen) {
         if (out === stones) out = { ...stones };
         delete out[id];
     }
+    // A restore mark on disk newer than what this store holds for the id (a backup restored, or a pull that
+    // carried one in, since this store read the map) stays: written over by the older deletion held in memory,
+    // the restored row is hidden again, and the next push takes the deletion to every device
+    const now = Date.now();
+    let marked = false;
+    for (const [id, mark] of Object.entries(stonesOf(stored))) {
+        if (!isRestoreMark(mark) || now - mark.at >= TOMBSTONE_MAX_AGE_MS) continue;
+        const held = out[id];
+        if (held && !(Number(held.at) < mark.at)) continue;
+        if (out === stones) out = { ...stones };
+        out[id] = mark;
+        marked = true;
+    }
+    if (marked) capTombstones(out);
     return out;
 }
 
@@ -462,15 +506,23 @@ export function createChunkedHistory(options) {
 }
 
 /**
- * The deletion keys a backup restore has to clear so the records it puts back are not hidden again.
+ * The deletion keys a backup restore has to mark so the records it puts back are not hidden again.
  *
  * A deletion is remembered for 30 days and applied on every read. A backup made before a history's first
  * deletion carries its records and no deletions key, so the restore left this device's in place and the next
- * read dropped every row it had just put back.
+ * read dropped every row it had just put back. Taking this device's deletion off was not enough either: the gist
+ * still lists it, and the next pull put it back. So each deletion this device holds of a row the restore puts
+ * back is replaced by a restore mark (`_stonesWithout`), which wins over it on every device it syncs to.
+ *
+ * A deletions key the restore carries (a backup made after some deletion, or one the restore already reconciled)
+ * is still written as carried, with marks added for the rows this device had deleted. A row the carried map
+ * itself deletes is left to it. A deletion this device never received (made elsewhere and not yet pulled) has
+ * nothing here to be marked against, and still applies when it arrives.
  * @param {string} storeName - Object store being restored
  * @param {Record<string, *>} entries - What the restore is about to write
- * @returns {Array<{key: string, clear: function(*): (Object|null)}>} For each deletions key the restore does not
- *   carry: its key, and what to store there given what is stored now, null when nothing there hides a restored row
+ * @returns {Array<{key: string, clear: function(*): (Object|null)}>} For each deletions key of a character the
+ *   restore puts rows back for: its key, and what to store there given what this device has stored there now,
+ *   null when nothing there hides a restored row (the restore then writes what it carries, or nothing)
  */
 export function restoredTombstones(storeName, entries) {
     const found = [];
@@ -490,12 +542,32 @@ export function restoredTombstones(storeName, entries) {
             }
             if (!charId) continue;
             const tombKey = history.tombKey(charId);
-            if (Object.hasOwn(entries, tombKey)) continue;
             if (!rowsByKey.has(tombKey)) rowsByKey.set(tombKey, []);
             rowsByKey.get(tombKey).push(...rows);
         }
         for (const [key, rows] of rowsByKey) {
-            found.push({ key, clear: (stored) => history._stonesWithout(stonesOf(stored), rows) });
+            if (!Object.hasOwn(entries, key)) {
+                found.push({ key, clear: (stored) => history._stonesWithout(stonesOf(stored), rows) });
+                continue;
+            }
+            const carried = entries[key];
+            const carriedStones = stonesOf(carried);
+            found.push({
+                key,
+                clear: (stored) => {
+                    const marked = history._stonesWithout(stonesOf(stored), rows, carriedStones);
+                    if (!marked) return null;
+                    // Only the marks are taken from this device's map: the rest of it is what the carried one replaces
+                    const out = carried && typeof carried === 'object' && !Array.isArray(carried) ? { ...carried } : {};
+                    let added = false;
+                    for (const [id, stone] of Object.entries(marked)) {
+                        if (stone.restored !== true || (out[id] && !(Number(out[id].at) < stone.at))) continue;
+                        out[id] = stone;
+                        added = true;
+                    }
+                    return added ? out : null;
+                },
+            });
         }
     }
     return found;
@@ -615,6 +687,8 @@ class ChunkedHistory {
          * @type {Map<string, Object<string, number>>}
          */
         this._seenStones = new Map();
+        /** A pull's download -> the restore marks it carries for the loaded character; see `_downloadMarks` */
+        this._marksByDownload = new WeakMap();
         /** Called with `(charId, entries)` when a pull brought entries memory lacked; see `onRefreshed` */
         this._refreshListeners = new Set();
 
@@ -668,9 +742,12 @@ class ChunkedHistory {
          * reading of that is the whole-key write it would have had.
          * @param {*} local - This device's value
          * @param {*} incoming - The value coming down
+         * @param {Object} [context] - The fold context (`forUpload`, and the gist's keys as `download`)
+         * @param {Object} [stones] - The deletions to judge the incoming side by: the loaded character's, less
+         *   those a restore mark among the gist's keys overrules (`_stonesForPull`)
          * @returns {*} Merged
          */
-        const merge = (local, incoming, context) => {
+        const merge = (local, incoming, context, stones = this._stonesForPull(context?.download)) => {
             if (!Array.isArray(local)) return incoming;
             if (!Array.isArray(incoming)) return local;
             let offered = incoming;
@@ -687,7 +764,7 @@ class ChunkedHistory {
                     offered = incoming;
                 }
             }
-            const united = this._union(local, offered);
+            const united = this._union(local, offered, stones);
             let result = united;
             if (this.pruneEntries) {
                 try {
@@ -714,8 +791,9 @@ class ChunkedHistory {
         // `pruneIncoming` judge only the gist's side. So a pull always folds it
         // this way round. Declared as its own pull fold, which keeps the sync's
         // "this device moved" rule from turning it around: that would treat
-        // the gist's expired and deleted entries as this device's and keep them
-        const pull = (local, incoming) => merge(local, incoming);
+        // the gist's expired and deleted entries as this device's and keep them.
+        // Judged without the deletions a restore mark in the same download overrules (`_stonesForPull`)
+        const pull = (local, incoming, context) => merge(local, incoming, null, this._stonesForPull(context?.download));
 
         registerSyncMerge({
             store: this.storeName,
@@ -1008,24 +1086,78 @@ class ChunkedHistory {
     }
 
     /**
-     * A tombstone map without the stones that would drop any of some entries.
+     * A tombstone map with every stone that would drop one of some entries replaced by a restore mark.
+     *
+     * A mark rather than nothing: the gist, and every device that has not seen the restore, still holds the
+     * deletion, and the next pull's fold would put it back here (the later stone wins per id). A mark stamped
+     * after it wins that fold instead, here and on every device the next push reaches, while a deletion made
+     * after the restore still beats the mark. Stamped one past the deletion when this clock is behind the clock
+     * that made it, so a slow clock here cannot lose the restore to the deletion it overrules.
      * @param {Object} stones - The tombstone map; not mutated
      * @param {Array<Object>} rows - Entries being put back on purpose
-     * @returns {Object|null} The smaller map, or null when no stone covers any of them
+     * @param {Object} [skip] - Another map: a row one of its stones drops is left alone (a backup's own deletion)
+     * @returns {Object|null} The map with marks, or null when no stone covers any of them
      * @private
      */
-    _stonesWithout(stones, rows) {
+    _stonesWithout(stones, rows, skip = null) {
         const kept = { ...stones };
+        const now = Date.now();
         let cleared = false;
         for (const row of rows) {
             if (row === null || row === undefined) continue;
             const id = this._identity(row);
+            if (skip && this._matchingStone(id, row, skip) !== undefined) continue;
+            // A mark is never a match (`_stoneKeys`), so this ends once every stone dropping the row is replaced
             for (let key = this._matchingStone(id, row, kept); key; key = this._matchingStone(id, row, kept)) {
-                delete kept[key];
+                kept[key] = restoreMark(Math.max(now, kept[key].at + 1));
                 cleared = true;
             }
         }
         return cleared ? kept : null;
+    }
+
+    /**
+     * The loaded character's deletions, less those a restore mark in a pull's download overrules.
+     *
+     * A pull folds the records with the deletions this store holds in memory, and writes the deletions key in
+     * the same pass: a row another device restored arrives with its mark, while memory still holds the deletion
+     * the mark replaces, and was dropped from the fold. That chunk on disk then lacked the row until the gist's
+     * copy of it changed again, which for an old month is never.
+     * @param {Object<string, *>} [download] - Every key the download holds in this store (the pull's context)
+     * @returns {Object} The map to judge the incoming side by: `this._tombs`, or a copy without the overruled
+     * @private
+     */
+    _stonesForPull(download) {
+        const stones = this._tombs;
+        if (!download || typeof download !== 'object' || this._charId === null) return stones;
+        const marks = this._downloadMarks(download);
+        let out = stones;
+        for (const [id, at] of marks) {
+            const held = stones[id];
+            if (!held || isRestoreMark(held) || !(held.at < at)) continue;
+            if (out === stones) out = { ...stones };
+            delete out[id];
+        }
+        return out;
+    }
+
+    /**
+     * The restore marks a download carries for the loaded character (`id -> at`), read once per download.
+     * @param {Object<string, *>} download - The pull's keys in this store
+     * @returns {Map<string, number>} Marks still within `TOMBSTONE_MAX_AGE_MS`
+     * @private
+     */
+    _downloadMarks(download) {
+        const key = this.tombKey(this._charId);
+        const cached = this._marksByDownload.get(download);
+        if (cached?.key === key) return cached.marks;
+        const marks = new Map();
+        const now = Date.now();
+        for (const [id, stone] of Object.entries(stonesOf(download[key]))) {
+            if (isRestoreMark(stone) && now - stone.at < TOMBSTONE_MAX_AGE_MS) marks.set(id, stone.at);
+        }
+        this._marksByDownload.set(download, { key, marks });
+        return marks;
     }
 
     /**
@@ -1103,25 +1235,29 @@ class ChunkedHistory {
      * changed, and a peer still holding the entry would hand it back.
      * @param {*} id - The entry's identity
      * @param {Object} entry - The entry
+     * A restore mark (`isRestoreMark`) is not a deletion and is never one of them: it neither drops the entry
+     * nor is it taken off as outlived (`_applyTombstones`), which would let the older deletion it overrules come
+     * back with the next pull.
      * @param {Object} stones - The tombstone map
      * @returns {string[]} Keys present in `stones`, identity first
      * @private
      */
     _stoneKeys(id, entry, stones) {
         const keys = [];
-        if (id !== undefined && id !== null && stones[id]) keys.push(id);
+        const deletes = (key) => Boolean(stones[key]) && !isRestoreMark(stones[key]);
+        if (id !== undefined && id !== null && deletes(id)) keys.push(id);
         if (!this._customIdentity) return keys;
         // An id from before the store's identity last changed (the loot log's
         // `characterActionId`): a deletion filed under it is still a deletion
         for (const legacy of this._legacyIdentities(entry, id)) {
-            if (stones[legacy] && !keys.includes(legacy)) keys.push(legacy);
+            if (deletes(legacy) && !keys.includes(legacy)) keys.push(legacy);
         }
         // Serialising every entry a fold meets is not free; a history nobody
         // has deleted from has no stone to find and must not pay for it
         for (const key in stones) {
             if (!Object.hasOwn(stones, key)) continue;
             const legacy = defaultIdentity(entry);
-            if (legacy !== undefined && legacy !== id && stones[legacy]) keys.push(legacy);
+            if (legacy !== undefined && legacy !== id && deletes(legacy)) keys.push(legacy);
             break;
         }
         return keys;
@@ -2009,14 +2145,17 @@ class ChunkedHistory {
             const id = this._identity(entry);
             if (id !== undefined && id !== null) surviving.add(id);
         }
-        const at = Date.now();
+        const now = Date.now();
+        // After a restore mark on the row, even one stamped ahead of this clock (`_stonesWithout`): deleting a
+        // restored row again is the newer decision
+        const stampFor = (id) => (isRestoreMark(this._tombs[id]) ? Math.max(now, this._tombs[id].at + 1) : now);
         let added = false;
 
         // Deletions the caller named: tombstoned wherever they sat, last survivor or not
         for (const entry of Array.isArray(explicit) ? explicit : []) {
             const id = this._identity(entry);
             if (id === undefined || id === null || surviving.has(id)) continue;
-            const stone = this._stoneFor(entry, at, false);
+            const stone = this._stoneFor(entry, stampFor(id), false);
             this._tombs[id] = stone;
             for (const legacy of this._legacyIdentities(entry, id)) this._tombs[legacy] = { ...stone };
             added = true;
@@ -2035,7 +2174,7 @@ class ChunkedHistory {
                 const entry = previous[index];
                 const id = this._identity(entry);
                 if (id === undefined || id === null || surviving.has(id)) continue;
-                const stone = this._stoneFor(entry, at, false);
+                const stone = this._stoneFor(entry, stampFor(id), false);
                 this._tombs[id] = stone;
                 // Under the earlier identity too, so a device on the earlier build
                 // drops its own copy instead of handing it back on the next sync
@@ -2148,8 +2287,10 @@ class ChunkedHistory {
             const id = this._identity(entry);
             if (id === undefined || id === null) continue;
             // `bulk`, so the mass-delete refusal lets it through on the other
-            // device: emptying the record is precisely what the user asked for
-            const stone = this._stoneFor(entry, at, true);
+            // device: emptying the record is precisely what the user asked for. After a restore mark on it,
+            // even one stamped ahead of this clock
+            const stamp = isRestoreMark(stones[id]) ? Math.max(at, stones[id].at + 1) : at;
+            const stone = this._stoneFor(entry, stamp, true);
             stones[id] = stone;
             // Under the earlier identity too, as `_recordDeletions` does, so a device on the
             // earlier build drops its own copy instead of uploading it again
@@ -2466,7 +2607,9 @@ class ChunkedHistory {
             } catch {
                 continue;
             }
-            if (held(chunkId).has(id)) continue;
+            // Let go of here, unless a restore mark has overruled the deletion since: the row was put back on
+            // purpose on another device (a deletion here after the mark would have replaced it)
+            if (held(chunkId).has(id) && !isRestoreMark(this._tombs[id])) continue;
             added.push({ id, entry });
             touched.add(chunkId);
         }

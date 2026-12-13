@@ -143,7 +143,9 @@ const KEY_START_NEW = 'toolasha_sync_startNewGist';
  * it" from "the gist moved it" — so every whole-value key would silently take
  * the gist's value. A pressed exchange is where the player decides that
  * (Merge with the gist and push, or Pull). Automatic pushes already wait, as
- * `never-synced`. Cleared by the first exchange recorded, and by unlinking.
+ * `never-synced`. Cleared by the first exchange recorded. Also set by unlinking (or a gist found gone): the next
+ * push rediscovers this server's gist with no baseline, and an automatic pull would apply it over every edit made
+ * here since (`localChanged` needs a last hash, which the unlink forgot).
  */
 const KEY_LINK_PENDING = 'toolasha_sync_linkPending';
 
@@ -3187,13 +3189,19 @@ class SyncManager {
 
     /**
      * Forget which gist this device uses, without touching the gist itself.
-     * The next push discovers this server's gist or creates one.
+     * The next push discovers this server's gist or creates one. Automatic sync then waits for a pressed Push
+     * (which offers to merge) or Pull with a gist it finds (KEY_LINK_PENDING).
      * @returns {Promise<void>}
      */
     async forgetGist() {
         return this._exclusive(async () => {
             await this._forgetGistNow();
-            return { ok: true, message: 'Unlinked.' };
+            return {
+                ok: true,
+                message:
+                    'Unlinked. When a gist for this server is found again, automatic sync waits until you Push ' +
+                    '(and merge) or Pull once.',
+            };
         });
     }
 
@@ -3203,7 +3211,10 @@ class SyncManager {
      * @private
      */
     async _forgetGistNow() {
-        await rememberLocal(forgottenGistEntries());
+        // Whatever gist this device links to next (rediscovered by the next sync, or chosen) is merged with or
+        // pulled by a pressed exchange first, as a gist chosen by hand is: the baseline is gone, so an automatic
+        // pull would take the gist's value of every key over the edits made here since
+        await rememberLocal({ ...forgottenGistEntries(), [KEY_LINK_PENDING]: true });
         this._resetOnceNotices();
         this._notifyLinkChange();
     }

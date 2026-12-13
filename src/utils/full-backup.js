@@ -336,10 +336,12 @@ async function reconcileChunkedTombstones(storeName, entries, { strict = false, 
 }
 
 /**
- * A backup's records with this device's deletions of them taken off, for every chunked history (net worth, loot
- * log, alchemy sessions, task completions and the rest; see {@link restoredTombstones}). Only where the backup
- * carries no deletions key of its own: one it carries replaces this device's whole. A backup restore only: a
- * sync pull merges the two sides' deletions and must not undo one.
+ * A backup's records with this device's deletions of them replaced by restore marks, for every chunked history
+ * (net worth, loot log, alchemy sessions, task completions, the listing archive and the rest; see
+ * {@link restoredTombstones}). A mark outranks the same deletion when a sync pull brings it back from the gist,
+ * and a deletion made after the restore outranks the mark. A deletions key the backup carries is written as
+ * carried, with the marks added. A backup restore only: a sync pull merges the two sides' deletions and must not
+ * undo one.
  * @param {string} storeName - Object store
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with deletions keys set

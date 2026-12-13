@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Restored history stays restored on your other devices
+
+A row brought back from a backup is no longer hidden again by the next sync because the gist still listed it as deleted. Deleting it again after the restore still works.
+
+### Sync waits for you after a gist is unlinked
+
+After Unlink, or when the gist is found gone, the next sync waits for a pressed Push or Pull, so a relinked device no longer pulls the gist over changes made on it meanwhile.
+
+### Nested custom tabs survive a sync merge
+
+A tab made inside another custom tab on one device is no longer dropped when the other device edited that tab group later.
+
 ### Bulk Sell no longer sells an item you skipped
 
 Pressing Skip while the assistant was still checking an item could leave a ready sale of that whole stack open. The skipped item is now ignored while the next one loads.
