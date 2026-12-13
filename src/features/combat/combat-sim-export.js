@@ -574,7 +574,10 @@ export function constructSelfPlayer(characterObj, clientObj) {
     // snapshot's. Either source counts as knowing the levels — an empty map is not a reading
     // (it is what a character looks like before guild traffic arrives), and without a
     // reading the block is omitted rather than zeroed.
-    const ownBuffMap = characterObj.characterGuildBuffMap;
+    // On the game page the live map replaces login's whole, an empty one included: it starts as login's and only
+    // a message empties it, when the character left the guild.
+    const liveBuffMap = isLiveCharacter(characterObj) ? dataManager.characterGuildBuffMap : null;
+    const ownBuffMap = liveBuffMap ?? characterObj.characterGuildBuffMap;
     const liveLevel = (buffHrid) => dataManager.getCharacterGuildBuffLevel?.(buffHrid) || 0;
     const hasOwnMap = !!ownBuffMap && typeof ownBuffMap === 'object' && Object.keys(ownBuffMap).length > 0;
     if (hasOwnMap || GUILD_COMBAT_BUFF_HRIDS.some((hrid) => liveLevel(hrid) > 0)) {

@@ -290,6 +290,7 @@ describe('guildCombatBuffLevels in the export', () => {
 
     afterEach(() => {
         delete dataManagerMock.getCharacterGuildBuffLevel;
+        delete dataManagerMock.characterGuildBuffMap;
     });
 
     test("the character's own guild buff map becomes all five short keys, zeros included", async () => {
@@ -350,6 +351,20 @@ describe('guildCombatBuffLevels in the export', () => {
         const player = JSON.parse(result.exportObj[1]);
 
         expect(player.guildCombatBuffLevels).toEqual({ force: 4, tempo: 2, spirit: 0, rarity: 0, scholar: 0 });
+    });
+
+    test('the shrine buffs of a guild left since login are not exported', async () => {
+        dataManagerMock.characterData = selfCharacter({
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 4 } },
+        });
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('char-mine');
+        dataManagerMock.characterGuildBuffMap = {};
+        dataManagerMock.getCharacterGuildBuffLevel = vi.fn(() => 0);
+
+        const player = (await constructExportObject(null, true)).exportObj;
+
+        expect(player).not.toHaveProperty('guildCombatBuffLevels');
+        expect(player).not.toHaveProperty('guildBuffs');
     });
 
     test('a character whose shrine levels are simply unknown gets no key at all, and nor do blank slots', async () => {
