@@ -251,12 +251,12 @@ class CombatScore {
     /**
      * The guild shrine contribution line, or nothing at all.
      *
-     * Shrine levels are known for exactly one character — yours. Every other
-     * profile the panel opens is a `profile_shared` payload that has never
-     * carried them, so there is no figure to show and a zero would be a lie
-     * about the player rather than about the data. The line is therefore built
-     * only when the score says the levels were actually read, and only when
-     * something was bought: a shrine at level 0 is worth no row.
+     * Shrine levels come from the payload: your own profile carries
+     * `characterGuildBuffMap`, a shared one `guildBuffLevelMap`. A payload with
+     * neither has no figure to show, and a zero would be a lie about the player
+     * rather than about the data. The line is therefore built only when the
+     * score says the levels were actually read, and only when something was
+     * bought: a shrine at level 0 is worth no row.
      *
      * Scored the same way House and Ability are — what it cost, in millions of
      * coins — so the three lines under a score add up in the same units. Guild
@@ -451,8 +451,7 @@ class CombatScore {
             )
             .join('');
 
-        // Guild shrine lines — present only for your own profile, where the
-        // levels are actually known
+        // Guild shrine lines — present whenever the payload carried the levels (own or shared profile)
         const guildShrineHTML = this.buildGuildShrineHTML(scoreData, 'combat');
         const skillerGuildShrineHTML = this.buildGuildShrineHTML(scoreData, 'skiller');
 
@@ -903,7 +902,7 @@ class CombatScore {
             });
         }
 
-        // Toggle guild shrine breakdowns — absent on every profile but your own
+        // Toggle guild shrine breakdowns — absent when the payload carried no shrine levels
         for (const [prefix, score] of [
             ['mwi-guild-shrine', scoreData.guildShrineCombat],
             ['mwi-skiller-guild-shrine', scoreData.skillerGuildShrine],
