@@ -853,6 +853,7 @@ class MarketHistoryViewer {
         searchBox.placeholder = 'Search items...';
         searchBox.value = this.searchTerm;
         searchBox.className = 'mwi-search-box';
+        this.searchBoxEl = searchBox;
         searchBox.style.cssText = `
             padding: 6px 12px;
             border: 1px solid ${GAME_COLORS.border};
@@ -872,6 +873,7 @@ class MarketHistoryViewer {
         // Type filter
         const typeFilter = document.createElement('select');
         typeFilter.classList.add('toolasha-select');
+        this.typeFilterEl = typeFilter;
         typeFilter.style.cssText = `
             padding: 6px 12px;
             border: 1px solid ${GAME_COLORS.border};
@@ -903,6 +905,7 @@ class MarketHistoryViewer {
         // Status filter
         const statusFilter = document.createElement('select');
         statusFilter.classList.add('toolasha-select');
+        this.statusFilterEl = statusFilter;
         statusFilter.style.cssText = `
             padding: 6px 12px;
             border: 1px solid ${GAME_COLORS.border};
@@ -3071,8 +3074,12 @@ class MarketHistoryViewer {
         this.searchTerm = '';
         this.typeFilter = 'all';
         this.statusFilter = 'all';
+        // The controls are built once and only their stats text is refreshed after, so the inputs are reset
+        // here or they keep showing the filters that no longer apply
+        if (this.searchBoxEl) this.searchBoxEl.value = '';
+        if (this.typeFilterEl) this.typeFilterEl.value = 'all';
+        if (this.statusFilterEl) this.statusFilterEl.value = 'all';
         await this.clearAllFilters();
-        this.renderControls?.();
     }
 
     /**

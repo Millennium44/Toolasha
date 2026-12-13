@@ -984,6 +984,10 @@ describe('saved filters that match no rows', () => {
         marketHistoryViewer.searchTerm = 'zzzqqq';
         marketHistoryViewer.typeFilter = 'buy';
         marketHistoryViewer.statusFilter = 'active';
+        const input = (value) => Object.assign(document.createElement('input'), { value });
+        marketHistoryViewer.searchBoxEl = input('zzzqqq');
+        marketHistoryViewer.typeFilterEl = input('buy');
+        marketHistoryViewer.statusFilterEl = input('active');
         proto.applyFilters.call(marketHistoryViewer);
         expect(marketHistoryViewer.filteredListings).toHaveLength(0);
 
@@ -999,8 +1003,12 @@ describe('saved filters that match no rows', () => {
         expect(marketHistoryViewer.searchTerm).toBe('');
         expect(marketHistoryViewer.typeFilter).toBe('all');
         expect(marketHistoryViewer.statusFilter).toBe('all');
-        expect(marketHistoryViewer.renderControls).toHaveBeenCalled();
+        // The controls are not rebuilt (renderControls returns early once built): the inputs themselves are reset
+        expect(marketHistoryViewer.searchBoxEl.value).toBe('');
+        expect(marketHistoryViewer.typeFilterEl.value).toBe('all');
+        expect(marketHistoryViewer.statusFilterEl.value).toBe('all');
         marketHistoryViewer.modal = null;
+        marketHistoryViewer.searchBoxEl = marketHistoryViewer.typeFilterEl = marketHistoryViewer.statusFilterEl = null;
     });
 
     test('a selection that still has company is still cleaned up as before', () => {
