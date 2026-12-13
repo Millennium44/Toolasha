@@ -1208,7 +1208,7 @@ class SettingsStorage {
     async _applyRewriteBatch(saved, characterKey, batch) {
         const flagKey = `${DEFAULT_REWRITE_FLAG_KEY}_${batch}_${characterKey}`;
         try {
-            if (await storage.get(flagKey, this.storageArea, false)) return saved;
+            if (await this._readDoneRecord(flagKey)) return saved;
 
             let next = saved;
             for (const entry of DEFAULT_REWRITES) {
@@ -1427,6 +1427,23 @@ class SettingsStorage {
     }
 
     /**
+     * A record of what has already been done to a save file (a rewrite batch's flag, the migrations applied).
+     *
+     * A read that failed is not "not done yet": taken for that, a one-time rewrite runs again over a value
+     * the player has since picked by hand. So it throws, and the caller leaves the map as it is until a load
+     * that can read the record.
+     * @param {string} key - The record's storage key
+     * @returns {Promise<*>} The record, or null when none is stored
+     * @throws {Error} When the record could not be read
+     * @private
+     */
+    async _readDoneRecord(key) {
+        const probed = await storage.tryGet(key, this.storageArea);
+        if (probed === null) throw new Error(`${key} could not be read`);
+        return probed.found ? storage.parseJSON(probed.value, key, null) : null;
+    }
+
+    /**
      * Which key migrations this character's save file has already had.
      *
      * @param {string} stateKey - Where the per-character record lives
@@ -1435,11 +1452,11 @@ class SettingsStorage {
      * @private
      */
     async _appliedKeyMigrations(stateKey, characterKey) {
-        const state = await storage.getJSON(stateKey, this.storageArea, null);
+        const state = await this._readDoneRecord(stateKey);
         if (Array.isArray(state)) return new Set(state);
 
         for (const { key, entries } of LEGACY_KEY_MIGRATION_FLAGS) {
-            if (await storage.get(`${key}_${characterKey}`, this.storageArea, false)) return new Set(entries);
+            if (await this._readDoneRecord(`${key}_${characterKey}`)) return new Set(entries);
         }
         return new Set();
     }
