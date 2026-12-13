@@ -231,7 +231,9 @@ class CoinifyHistoryViewer {
      * which decides when the pane is visible.
      */
     async openModal() {
-        this.sessions = await coinifyHistoryTracker.loadSessions();
+        // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
+        // the new attempts beside the profit worked out for the old ones
+        this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
         this.includePreFix = await loadIncludePreFix('coinify');
         // Torn down (character switch, feature off) while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
@@ -1611,7 +1613,8 @@ class CoinifyHistoryViewer {
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await coinifyHistoryTracker.deleteSessions(ids);
-            this.sessions = await coinifyHistoryTracker.loadSessions();
+            this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
+            this.profitCache.clear();
         } catch (error) {
             console.error('[CoinifyHistoryViewer] Failed to delete session:', error);
         }
@@ -1857,7 +1860,7 @@ class CoinifyHistoryViewer {
             return;
         }
 
-        this.sessions = await coinifyHistoryTracker.loadSessions();
+        this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();

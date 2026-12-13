@@ -201,7 +201,9 @@ class TransmuteHistoryViewer {
      * which decides when the pane is visible.
      */
     async openModal() {
-        this.sessions = await transmuteHistoryTracker.loadSessions();
+        // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
+        // the new attempts beside the profit worked out for the old ones
+        this.sessions = structuredClone(await transmuteHistoryTracker.loadSessions());
         this.includePreFix = await loadIncludePreFix('transmute');
         // Torn down (character switch, feature off) while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
@@ -2343,7 +2345,8 @@ class TransmuteHistoryViewer {
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await transmuteHistoryTracker.deleteSessions(ids);
-            this.sessions = await transmuteHistoryTracker.loadSessions();
+            this.sessions = structuredClone(await transmuteHistoryTracker.loadSessions());
+            this.profitCache.clear();
         } catch (error) {
             console.error('[TransmuteHistoryViewer] Failed to delete session:', error);
         }
@@ -2621,7 +2624,7 @@ class TransmuteHistoryViewer {
             return;
         }
 
-        this.sessions = await transmuteHistoryTracker.loadSessions();
+        this.sessions = structuredClone(await transmuteHistoryTracker.loadSessions());
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();
