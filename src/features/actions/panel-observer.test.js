@@ -326,6 +326,42 @@ describe('late-rendered enhancement protection slot', () => {
             vi.useRealTimers();
         });
 
+        const fire = (event) => {
+            for (const [name, fn] of dataManager.on.mock.calls) if (name === event) fn({});
+        };
+
+        test('an item taken out of the panel is not drawn again by the next message', async () => {
+            vi.useFakeTimers();
+            const panel = buildEnhancingPanel();
+            document.body.appendChild(panel);
+            await enhancingCallback()(panel);
+            expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
+
+            panel.querySelector('img').remove();
+            await enhancingCallback()(panel);
+            displayEnhancementStats.mockClear();
+            syncExpectedActionsButton.mockClear();
+            fire('items_updated');
+            await vi.advanceTimersByTimeAsync(1000);
+
+            expect(displayEnhancementStats).not.toHaveBeenCalled();
+            expect(syncExpectedActionsButton).not.toHaveBeenCalledWith(panel, '/items/gator_vest');
+        });
+
+        test('a redraw already waiting draws the item chosen since, not the one it was asked for', async () => {
+            vi.useFakeTimers();
+            const panel = buildEnhancingPanel();
+            panel.dataset.mwiItemHrid = '/items/gator_vest';
+            document.body.appendChild(panel);
+            fire('items_updated');
+            await vi.advanceTimersByTimeAsync(400);
+            displayEnhancementStats.mockClear();
+            panel.dataset.mwiItemHrid = '/items/griffin_tunic';
+            await vi.advanceTimersByTimeAsync(1000);
+
+            expect(displayEnhancementStats.mock.calls.map(([, hrid]) => hrid)).toEqual(['/items/griffin_tunic']);
+        });
+
         test('disabling the observer detaches both listeners', () => {
             const added = dataManager.on.mock.calls.filter(
                 ([name]) => name === 'actions_updated' || name === 'talismans_updated'
