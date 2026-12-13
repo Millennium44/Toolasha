@@ -1274,6 +1274,25 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             open.mockRestore();
         });
 
+        test('an insta fill across several bids is netted rung by rung, so the market keeps a sale it pays more for', () => {
+            settings['market_bulkSellMinListingValue'] = 1500;
+            game.details['/items/cheese'].sellPrice = 14;
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 2 };
+            bulkSell._vendorMenuPending = false;
+            const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+            bulkSell.decision = null;
+            // Bids 25 and 6 net 24 + 5 = 29 (14.5 a unit); the taxed average floors to 14, which the 14 vendor ties
+            bulkSell._decideAndOpen({
+                asks: [{ price: 30, orderQuantity: 10, filledQuantity: 0, createdTimestamp: new Date().toISOString() }],
+                bids: [
+                    { price: 25, orderQuantity: 1, filledQuantity: 0 },
+                    { price: 6, orderQuantity: 1, filledQuantity: 0 },
+                ],
+            });
+            expect(open).not.toHaveBeenCalled();
+            open.mockRestore();
+        });
+
         test('an insta sale with nothing to sell into lets the vendor win', () => {
             bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 1 };
             bulkSell._vendorMenuPending = false;

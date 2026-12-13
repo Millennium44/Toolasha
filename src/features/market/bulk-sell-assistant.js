@@ -2693,7 +2693,10 @@ class BulkSellAssistant {
         // market rate here overstated the market side by 14% of the price and sent bags to the
         // market that the vendor actually beat
         const tax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-        const marketNet = Math.floor(referencePrice * (1 - tax));
+        // An insta fill's net was summed rung by rung in `_evaluateBook`; flooring the taxed average again
+        // would understate a fill across several prices (25 and 6 net 24 + 5 = 29, not 2 × floor(15.5 × 0.96))
+        const walkedNet = result?.insta ? Number(result.decision?.netAvgPrice) : NaN;
+        const marketNet = Number.isFinite(walkedNet) ? walkedNet : Math.floor(referencePrice * (1 - tax));
         if (vendorPrice < marketNet) return false;
         const opened = this._openVendorSell(vendorPrice, marketNet);
         if (opened) this._vendorMenuPending = true;
@@ -2869,20 +2872,27 @@ class BulkSellAssistant {
         // (as a per-unit average) is what the chip reports.
         let instaPrice = bids[0]?.price ?? 0;
         let instaAvg = instaPrice;
+        let instaNetAvg = null;
         let depthShort = false;
         if (insta) {
             let covered = 0;
             let proceeds = 0;
+            // What the seller keeps: the tax floors per unit at each rung's own price, so the net of the
+            // walked fill is the sum of each rung's floored net, not the floored net of the average
+            const fillTax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
+            let netProceeds = 0;
             for (const row of bids) {
                 const available = Math.max(0, (row.orderQuantity ?? row.quantity ?? 0) - (row.filledQuantity ?? 0));
                 const taken = Math.min(available, this.current.count - covered);
                 covered += taken;
                 proceeds += taken * row.price;
+                netProceeds += taken * floorPriceAfterTax(row.price, fillTax);
                 instaPrice = row.price;
                 if (covered >= this.current.count) break;
             }
             depthShort = covered < this.current.count;
             instaAvg = covered > 0 ? proceeds / covered : instaPrice;
+            instaNetAvg = covered > 0 ? netProceeds / covered : null;
         }
         const price = insta ? instaPrice : askPrice || bidPrice || 0;
 
@@ -2916,6 +2926,7 @@ class BulkSellAssistant {
                 insta,
                 price,
                 avgPrice: insta ? instaAvg : null,
+                netAvgPrice: insta ? instaNetAvg : null,
                 reason: reason + depthNote,
                 ...(aboveBand ? { warning: ABOVE_BAND_WARNING } : {}),
             },
