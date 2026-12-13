@@ -1927,10 +1927,10 @@ class EstimatedListingAge {
                         const bids = orderBook.bids;
                         const topBid = bids?.length > 0 ? bids[0].price : null;
 
-                        // Only update if we have at least one price
-                        if (topAsk !== null || topBid !== null) {
-                            patches.push({ itemHrid, enhancementLevel, ask: topAsk, bid: topBid });
-                        }
+                        // A level the game sends with nothing on either side has emptied: patch it
+                        // too, or the last price seen there keeps reading as a live quote.
+                        // updatePrices drops it when there was no price to blank.
+                        patches.push({ itemHrid, enhancementLevel, ask: topAsk, bid: topBid });
                     };
                     if (Array.isArray(orderBooks)) {
                         // Enhancement level is the ARRAY INDEX
