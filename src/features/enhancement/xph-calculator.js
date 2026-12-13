@@ -789,6 +789,8 @@ class XPHCalculator {
                 this.panel.remove();
                 this.panel = null;
             }
+            // The datalist went with the panel: the next one has to be filled again
+            this._itemsByName = null;
             document.querySelectorAll(`.${BTN_CLASS}`).forEach((el) => el.remove());
             this.isInitialized = false;
         } catch (error) {

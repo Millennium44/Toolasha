@@ -15,7 +15,13 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
-vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => ({ itemDetailMap: {} }) } }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInitClientData: () => ({
+            itemDetailMap: { '/items/test_sword': { name: 'Test Sword', enhancementCosts: [{}] } },
+        }),
+    },
+}));
 vi.mock('../../utils/panel-z-index.js', () => ({
     registerFloatingPanel: vi.fn(),
     unregisterFloatingPanel: vi.fn(),
@@ -122,5 +128,22 @@ describe('xph calculator resize', () => {
         expect(panel().style.maxHeight).toBe('580px');
         expect(clearSize).toHaveBeenCalledWith('mwi-xph-calc-panel');
         expect(clearGeometry).not.toHaveBeenCalled();
+    });
+});
+
+describe('xph calculator item list', () => {
+    const focusItemBox = () => {
+        panel().querySelector('#mwi-xph-item').dispatchEvent(new Event('focus'));
+        return panel().querySelectorAll('#mwi-xph-item-list option').length;
+    };
+
+    test('the item suggestions are still there after the setting is turned off and on', () => {
+        calc.initialize();
+        expect(focusItemBox()).toBe(1);
+
+        calc.disable();
+        calc.initialize();
+
+        expect(focusItemBox()).toBe(1);
     });
 });
