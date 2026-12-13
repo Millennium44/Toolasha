@@ -1251,7 +1251,9 @@ describe('what the scan can read', () => {
         // today — they are found so that the next one, which might be, is too.
         // `_writeScopedIfChanged` forwards a Lab Sim base into `writeScoped` for the
         // panel's grouped saves, which write only the key that changed.
+        // `_writeOverlayRecord` forwards the overlay's layout and applied-name bases.
         expect([...analysis.discovered].sort()).toEqual([
+            '_writeOverlayRecord',
             '_writeScopedIfChanged',
             'collectionRecord',
             'loadUpgradeResults',

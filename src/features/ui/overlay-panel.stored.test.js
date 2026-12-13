@@ -9,7 +9,15 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const store = vi.hoisted(() => ({ data: new Map(), unreadable: false, hold: null, debounce: false }));
+const store = vi.hoisted(() => ({
+    data: new Map(),
+    unreadable: false,
+    hold: null,
+    holdLayouts: null,
+    debounce: false,
+    refuseWrites: false,
+    queued: new Map(),
+}));
 const game = vi.hoisted(() => ({ character: 'alice', on: true, actions: [] }));
 
 vi.mock('../../core/config.js', () => ({
@@ -56,18 +64,30 @@ vi.mock('../../core/storage.js', () => {
                     ])
                 );
             },
-            tryGet: async (key) =>
-                store.unreadable
-                    ? null
-                    : store.data.has(key)
-                      ? { found: true, value: copy(store.data.get(key)) }
-                      : { found: false, value: null },
+            tryGet: async (key) => {
+                if (store.holdLayouts && key === 'overlayLayouts') await store.holdLayouts;
+                if (store.unreadable) return null;
+                return store.data.has(key)
+                    ? { found: true, value: copy(store.data.get(key)) }
+                    : { found: false, value: null };
+            },
             getJSON: async (key) => (store.data.has(key) ? copy(store.data.get(key)) : null),
-            set: async (key, value, _storeName, immediate = false) => {
-                // A queued write is not in what `tryGetMany` reads, as in the real module
-                if (store.debounce && !immediate) return new Promise(() => {});
-                store.data.set(key, copy(value));
-                return true;
+            set: async (key, value, _storeName, immediate = false, { onLanded } = {}) => {
+                const land = () => {
+                    store.data.set(key, copy(value));
+                    onLanded?.();
+                };
+                if (!store.debounce && !store.refuseWrites) {
+                    land();
+                    return true;
+                }
+                // As the real one: a queued write is not in what `tryGetMany` reads, a newer write of the key takes
+                // its place, and only one that was queued is tried again after it failed
+                store.queued.delete(key);
+                if (immediate && store.refuseWrites) return false;
+                if (immediate) land();
+                else store.queued.set(key, land);
+                return immediate || (store.refuseWrites ? false : new Promise(() => {}));
             },
             delete: async (key) => store.data.delete(key),
         },
@@ -131,6 +151,9 @@ beforeEach(async () => {
     store.unreadable = false;
     store.hold = null;
     store.debounce = false;
+    store.refuseWrites = false;
+    store.holdLayouts = null;
+    store.queued.clear();
     game.character = 'alice';
     game.on = true;
     game.actions = [];
@@ -463,4 +486,86 @@ test('auto-switch asks again for saved layouts it could not read, instead of tak
     await tick(5 * SWITCH_STABILITY_MS);
     expect(fresh.appliedLayout).toBe('Mine');
     fresh.disable();
+});
+
+describe('an edit still queued when the overlay stops', () => {
+    /** Let storage write what it has queued */
+    const landQueued = () => {
+        for (const land of store.queued.values()) land();
+        store.queued.clear();
+    };
+
+    test('is never written under the next character’s key', async () => {
+        store.data.set(ALICE, { ...arranged(['gold', 'dps']), textScale: 100 });
+        store.data.set(BOB, arranged(['luck']));
+        game.on = false;
+        await press();
+        store.debounce = true;
+        overlayPanel._stepTextScale(10);
+
+        game.character = 'bob';
+        game.on = true;
+        await overlayPanel.initialize();
+        overlayPanel.disable();
+        await settle();
+        landQueued();
+
+        expect(store.data.get(BOB)).toEqual(arranged(['luck']));
+        expect(store.data.get(ALICE).textScale).toBe(110);
+    });
+
+    test('the arriving character’s layout is not read into the departing one’s record', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.data.set(BOB, arranged(['luck']));
+        await login('alice');
+        await press();
+        store.debounce = true;
+        overlayPanel._stepTextScale(10);
+        overlayPanel.disable();
+        store.debounce = false;
+        const release = holdReads();
+        overlayPanel.toggle();
+        game.character = 'bob';
+        release();
+        await settle();
+        game.character = 'alice';
+        overlayPanel._stepTextScale(10);
+        landQueued();
+
+        expect(store.data.get(ALICE).visible).toEqual({ gold: true, dps: true });
+        expect(store.data.get(BOB)).toEqual(arranged(['luck']));
+    });
+
+    test('survives storage refusing writes as it stops', async () => {
+        store.data.set(ALICE, { ...arranged(['gold', 'dps']), textScale: 100 });
+        await login('alice');
+        await press();
+        store.debounce = true;
+        overlayPanel._stepTextScale(10);
+        store.refuseWrites = true;
+        overlayPanel.disable();
+        await settle();
+        store.refuseWrites = false;
+
+        await press();
+        expect(overlayPanel.settings.textScale).toBe(110);
+        landQueued();
+        expect(store.data.get(ALICE).textScale).toBe(110);
+    });
+
+    test('once landed it no longer stands in for what is stored', async () => {
+        store.data.set(ALICE, { ...arranged(['gold', 'dps']), textScale: 100 });
+        await login('alice');
+        await press();
+        store.refuseWrites = true;
+        overlayPanel._stepTextScale(10);
+        await settle();
+        store.refuseWrites = false;
+        landQueued();
+        // Another tab of the same character, later
+        store.data.set(ALICE, { ...arranged(['luck']), textScale: 90 });
+
+        await login('alice');
+        expect(overlayPanel.settings.textScale).toBe(90);
+    });
 });

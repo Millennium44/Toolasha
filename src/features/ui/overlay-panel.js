@@ -606,10 +606,11 @@ class OverlayPanel {
         this.settingsKey = null;
         /** An open pressed while the layout was being read, kept when a start-up takes the read over */
         this.openPressed = false;
-        /** What has been handed to storage and not landed, by key base, for `disable` to write at once */
+        /**
+         * What has been handed to storage and has not landed, by full storage key: a batched read answers from
+         * the disk, so the next read of a key takes it from here.
+         */
         this.unlanded = new Map();
-        /** `disable`'s last writes, which the next read waits for */
-        this.lastWrites = null;
         /** Counts reads, so one that finishes after a newer began is dropped */
         this.loadRun = 0;
         /** The read in flight, for an open pressed while it runs; null when there is none */
@@ -710,13 +711,19 @@ class OverlayPanel {
         this.settingsUnread = true;
         // Not the last character's: Update would save this one's tiles over that layout
         this.appliedLayout = null;
-        if (this.lastWrites) await this.lastWrites;
+        // Taken before the read: one that lands during it is in neither the answer nor the map afterwards
+        const waiting = new Map(this.unlanded);
         const state = await storage.tryGetMany(
             [STORAGE_KEY, LEGACY_STORAGE_KEY, APPLIED_LAYOUT_KEY].flatMap((base) => [characterKey(base), base]),
             'settings'
         );
+        for (const key of state?.keys() || []) {
+            const write = waiting.get(key);
+            if (write) state.set(key, { found: write.value !== null, value: structuredClone(write.value) });
+        }
         const { ok, value: saved } = await this._readSettings(state);
-        if (run !== this.loadRun) return false;
+        // Overtaken, or read for a character who has left since
+        if (run !== this.loadRun || this.settingsKey !== characterKey(STORAGE_KEY)) return false;
         this.settingsUnread = !ok;
         const freshDashboard = !saved || typeof saved !== 'object';
         this.settings = !freshDashboard
@@ -790,15 +797,8 @@ class OverlayPanel {
             unregisterCommand('Overlay');
             this._removePanel();
             this.isInitialized = false;
-            // A re-read would find the record without the edits still waiting to be written
-            if (!this._unread() && this.unlanded.size) {
-                this.lastWrites = Promise.all(
-                    [...this.unlanded].map(([base, { value }]) => this._write(base, value, true))
-                );
-            }
             // From here the settings are nobody's: the next character's are not read yet, and an open pressed
             // now reads them first. A read still under way is for a panel that is no longer wanted
-            this.unlanded.clear();
             this.settingsUnread = true;
             this.openPressed = false;
             this.loadRun++;
@@ -942,25 +942,28 @@ class OverlayPanel {
             console.warn('[OverlayPanel] The stored layout has not been read, so this change is not saved over it.');
             return;
         }
-        this._write(STORAGE_KEY, this.settings);
+        this._writeOverlayRecord(STORAGE_KEY, this.settings);
     }
 
     /**
-     * Hand a record to storage, remembering it until it lands.
+     * Hand this character's record to storage, remembering it until it lands.
      * @param {string} base - The key, unscoped
      * @param {*} value - What to store
-     * @param {boolean} [immediate] - Write now rather than after the usual delay
      * @returns {Promise<void>}
      */
-    async _write(base, value, immediate = false) {
+    async _writeOverlayRecord(base, value) {
+        const key = characterKey(base);
         const write = { value };
-        this.unlanded.set(base, write);
+        this.unlanded.set(key, write);
+        const onLanded = () => {
+            if (this.unlanded.get(key) === write) this.unlanded.delete(key);
+        };
         try {
-            await writeScoped(base, value, 'settings', immediate);
+            // One that failed is queued again by storage, and stays here until that lands
+            if ((await writeScoped(base, value, 'settings', false, { onLanded })) !== false) onLanded();
         } catch (error) {
             console.error(`[OverlayPanel] Saving ${base} failed:`, error);
         }
-        if (this.unlanded.get(base) === write) this.unlanded.delete(base);
     }
 
     /**
@@ -1002,7 +1005,7 @@ class OverlayPanel {
     _setAppliedLayout(name) {
         this.appliedLayout = name || null;
         if (this._unread()) return;
-        this._write(APPLIED_LAYOUT_KEY, this.appliedLayout);
+        this._writeOverlayRecord(APPLIED_LAYOUT_KEY, this.appliedLayout);
     }
 
     _createPanel() {
