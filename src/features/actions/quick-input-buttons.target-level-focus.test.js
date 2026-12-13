@@ -171,4 +171,36 @@ describe('target level calculator', () => {
         expect(Number(input.value)).toBeGreaterThan(0);
         expect(document.activeElement).toBe(target);
     });
+
+    test('a rebuilt section keeps a count the player typed, and refills only an empty or auto-filled box', () => {
+        settings.actionPanel_showLevelProgress = true;
+        const { panel, nameEl, input } = buildPanel('Log');
+        const rebuild = () => {
+            // What a scroll chip change does: drop the injected sections and inject again
+            delete panel.dataset.mwiInjectedAction;
+            quickInputButtons.injectButtons(panel, context(panel, nameEl, CHOP_LOG, logDetails()));
+        };
+
+        quickInputButtons.injectButtons(panel, context(panel, nameEl, CHOP_LOG, logDetails()));
+        const target = panel.querySelector('#mwi-target-level-input');
+        target.value = '8';
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+        const filled = input.value;
+        expect(Number(filled)).toBeGreaterThan(0);
+
+        // Still the calculator's own number: a rebuild may refill it
+        rebuild();
+        expect(input.value).toBe(filled);
+
+        // The player types their own count over it: a rebuild leaves it
+        input.value = '123';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        rebuild();
+        expect(input.value).toBe('123');
+
+        // Emptied: the saved target fills it again
+        input.value = '';
+        rebuild();
+        expect(input.value).toBe(filled);
+    });
 });

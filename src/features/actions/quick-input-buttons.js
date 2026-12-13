@@ -237,6 +237,12 @@ class QuickInputButtons {
         this.cleanupRegistry = createCleanupRegistry();
         this._targetLevelByAction = new Map();
         /**
+         * What the Target Level Calculator last wrote into each queue input, so a rebuild of the section
+         * can tell a count it filled itself from one the player typed.
+         * @type {WeakMap<HTMLInputElement, string>}
+         */
+        this._autoFilledCount = new WeakMap();
+        /**
          * Release functions for what each injection wired onto a game panel, keyed by panel.
          * A panel's entry is released when it is injected again (an action switch on a reused
          * panel) or found detached at the next injection, so the registry holds the panels on
@@ -1719,7 +1725,10 @@ class QuickInputButtons {
             const targetLevelInput = content.querySelector('#mwi-target-level-input');
             const targetLevelResult = content.querySelector('#mwi-target-level-result');
 
-            const updateTargetLevel = () => {
+            // `restoring`: the section was rebuilt (a scroll chip changed, the panel redrew) and is showing the
+            // saved target again. That is not the player asking for a fill, so a count they typed stays; the box
+            // is filled only when it is empty or still holds what this calculator wrote last.
+            const updateTargetLevel = (restoring = false) => {
                 const targetLevel = parseInt(targetLevelInput.value);
                 this._targetLevelByAction.set(actionDetails.hrid, targetLevel);
 
@@ -1741,15 +1750,24 @@ class QuickInputButtons {
                     targetLevelResult.style.color = `var(--text-color-primary, ${config.COLOR_TEXT_PRIMARY})`;
 
                     // Auto-fill the queue input without taking focus from the target input
-                    this.setInputValue(numberInput, result.actionsNeeded, { focus: false });
+                    const typed = String(numberInput.value ?? '').trim();
+                    const mayFill =
+                        !restoring ||
+                        typed === '' ||
+                        Number(typed) === 0 ||
+                        typed === this._autoFilledCount.get(numberInput);
+                    if (mayFill) {
+                        this.setInputValue(numberInput, result.actionsNeeded, { focus: false });
+                        this._autoFilledCount.set(numberInput, String(result.actionsNeeded));
+                    }
                 } else {
                     targetLevelResult.textContent = 'Invalid level';
                     targetLevelResult.style.color = 'var(--color-error, #ff4444)';
                 }
             };
 
-            targetLevelInput.addEventListener('input', updateTargetLevel);
-            targetLevelInput.addEventListener('change', updateTargetLevel);
+            targetLevelInput.addEventListener('input', () => updateTargetLevel());
+            targetLevelInput.addEventListener('change', () => updateTargetLevel());
 
             // The other way round: a quantity typed into the queue input shows
             // the level it would reach. This never writes targetLevelInput, so
@@ -1793,7 +1811,7 @@ class QuickInputButtons {
 
             // If restoring a saved target level, compute and display the result immediately
             if (initialTargetLevel !== nextLevel) {
-                updateTargetLevel();
+                updateTargetLevel(true);
             }
 
             // Create summary for collapsed view (time to next level)
