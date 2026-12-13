@@ -853,11 +853,15 @@ describe('who asks for the context', () => {
 
         expect(pulls.length).toBeGreaterThan(5);
         const third = pulls.filter((options) => paramsOf(options.pull).length > 2);
-        expect(third.map((options) => options.label).sort()).toEqual([
-            'Dungeon run history',
-            'Dungeon runs removed',
-            'Trade ledger fills (daily)',
-        ]);
+        // Every chunked history's record fold reads the download for the restore marks it carries
+        const chunked = /^.+ (records|legacy key)$/;
+        expect(third.some((options) => chunked.test(options.label))).toBe(true);
+        expect(
+            third
+                .filter((options) => !chunked.test(options.label))
+                .map((options) => options.label)
+                .sort()
+        ).toEqual(['Dungeon run history', 'Dungeon runs removed', 'Trade ledger fills (daily)']);
         expect(third.every((options) => paramsOf(options.pull)[2].startsWith('context'))).toBe(true);
     });
 });

@@ -1980,6 +1980,31 @@ describe('a history that opts in takes a sync pull without a reload', () => {
         expect(heard).toEqual([]);
     });
 
+    test('an entry this store deleted is taken back in when the pull carries a restore of it', async () => {
+        const history = buildLive('liveRevive');
+        const heard = [];
+        history.onRefreshed((charId, entries) => heard.push(entries.map((entry) => entry.v)));
+        await history.load('a');
+        await history.save('a', [at(2026, 8, 1), at(2026, 8, 2), at(2026, 8, 3)]);
+        await settle();
+        await history.save('a', [at(2026, 8, 1), at(2026, 8, 3)]);
+        await settle();
+        const [id] = Object.keys(storageMock.store.get('liveReviveTomb_a'));
+        const deletedAt = storageMock.store.get('liveReviveTomb_a')[id].at;
+
+        // Another device restored it from a backup: the pull brings the row and the mark over the deletion
+        storageMock.store.set('liveRevive_a_2026-08', [at(2026, 8, 1), at(2026, 8, 2), at(2026, 8, 3)]);
+        storageMock.store.set('liveReviveTomb_a', { [id]: { at: deletedAt + 1, fp: '', bulk: false, restored: true } });
+        announceSyncPullApplied({ testStore: ['liveRevive_a_2026-08', 'liveReviveTomb_a'] });
+        await settle();
+
+        expect(heard).toEqual([['2026-8-2']]);
+        // The next save keeps it on disk
+        await history.save('a', await history.load('a'));
+        await settle();
+        expect(storageMock.store.get('liveRevive_a_2026-08')).toHaveLength(3);
+    });
+
     test('a pull of another character, or of nothing of its own, is not read', async () => {
         const history = buildLive('liveOther');
         await history.load('a');

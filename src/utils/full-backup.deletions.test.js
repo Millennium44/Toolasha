@@ -39,6 +39,7 @@ vi.mock('../core/storage.js', () => {
 
 const { createChunkedHistory } = await import('./chunked-history.js');
 const { importEverything } = await import('./full-backup.js');
+const { mergeForKey } = await import('./sync-merge-registry.js');
 const storage = (await import('../core/storage.js')).default;
 
 const STORE = 'alchemyHistory';
@@ -58,11 +59,16 @@ const build = () =>
 const session = (id, day, totalAttempts = 5) => ({ id, startTime: Date.UTC(2026, 7, day), totalAttempts });
 const sessions = [session('a', 1), session('b', 2), session('c', 3)];
 const TOMBS = 'transmuteSessionsRecTomb_c1';
-const backup = () => ({ formatVersion: 1, stores: { [STORE]: Object.fromEntries(mock.db.get(STORE)) } });
+const backup = () => ({
+    formatVersion: 1,
+    stores: { [STORE]: structuredClone(Object.fromEntries(mock.db.get(STORE))) },
+});
 
 beforeEach(() => {
     mock.db = new Map([[STORE, new Map()]]);
     vi.restoreAllMocks();
+    // Back to the reading stand-in: a test that makes reads fail must not reach the next one
+    storage.tryGet.mockReset();
 });
 
 describe('a backup made before the first deletion', () => {
@@ -88,8 +94,9 @@ describe('a backup made before the first deletion', () => {
 
         await importEverything({ formatVersion: 1, stores: { [STORE]: { transmuteSessions_c1: sessions } } });
 
-        // The session the backup never held stays deleted
-        expect(Object.keys(mock.db.get(STORE).get(TOMBS))).toEqual(['later']);
+        // The session the backup never held stays deleted; the ones it put back carry restore marks
+        const tombs = mock.db.get(STORE).get(TOMBS);
+        expect(Object.keys(tombs).filter((id) => tombs[id].restored !== true)).toEqual(['later']);
         expect(await build().load('c1')).toEqual(sessions);
     });
 
@@ -117,5 +124,188 @@ describe('a backup made before the first deletion', () => {
         await importEverything(payload, { liveSafeMerge: true });
 
         expect(await build().load('c1')).toEqual([]);
+    });
+});
+
+describe('a restore newer than a deletion the gist still lists', () => {
+    const disk = () => mock.db.get(STORE);
+    const tombsFold = () => mergeForKey(STORE, TOMBS);
+    /** A sync pull of the deletions key: the registered fold, written as a pull writes it */
+    const pullTombs = async (gistMap) => {
+        const merged = tombsFold().foldPull(structuredClone(disk().get(TOMBS)), structuredClone(gistMap), {});
+        await importEverything({ formatVersion: 1, stores: { [STORE]: { [TOMBS]: merged } } }, { liveSafeMerge: true });
+    };
+    /** The deletions key as the gist holds it after this device's deletion went up */
+    const deletedOnGist = async (history) => {
+        await history.save('c1', sessions);
+        const payload = backup();
+        await history.save('c1', [sessions[0], sessions[2]]);
+        const gist = structuredClone(disk().get(TOMBS));
+        expect(gist.b).toMatchObject({ fp: expect.any(String) });
+        return { payload, gist };
+    };
+
+    test('keeps the restored row through the next pull of the older deletion', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload, gist } = await deletedOnGist(history);
+
+        await importEverything(payload);
+        expect(await build().load('c1')).toEqual(sessions);
+        expect(disk().get(TOMBS).b).toMatchObject({ restored: true, fp: '' });
+
+        await pullTombs(gist);
+        expect(disk().get(TOMBS).b).toMatchObject({ restored: true });
+        expect(await build().load('c1')).toEqual(sessions);
+    });
+
+    test('a deletion made after the restore still wins, here and from another device', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload, gist } = await deletedOnGist(history);
+        await importEverything(payload);
+        const restoredAt = disk().get(TOMBS).b.at;
+
+        // Another device deletes it again, later than the restore
+        const later = { b: { ...gist.b, at: restoredAt + 1000 } };
+        await pullTombs(later);
+        expect(disk().get(TOMBS).b).toEqual(later.b);
+        expect(await build().load('c1')).toEqual([sessions[0], sessions[2]]);
+    });
+
+    test('a deletion made here after the restore wins over the mark', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload } = await deletedOnGist(history);
+        await importEverything(payload);
+
+        const after = build();
+        expect(await after.load('c1')).toEqual(sessions);
+        await after.save('c1', [sessions[0], sessions[2]]);
+        expect(disk().get(TOMBS).b.restored).toBeUndefined();
+        expect(await build().load('c1')).toEqual([sessions[0], sessions[2]]);
+    });
+
+    test('marks the rows when the backup carries a deletions key of its own', async () => {
+        const history = build();
+        await history.load('c1');
+        await history.save('c1', [...sessions, session('d', 4)]);
+        // An unrelated deletion before the backup, so the backup carries the key
+        const e = { id: 'e', startTime: Date.UTC(2026, 7, 3, 12), totalAttempts: 5 };
+        await history.save('c1', [...sessions, e, session('d', 4)]);
+        await history.save('c1', [...sessions, session('d', 4)]);
+        const payload = backup();
+        expect(payload.stores[STORE]).toHaveProperty(TOMBS);
+        await history.save('c1', [sessions[0], sessions[2], session('d', 4)]);
+        const gist = structuredClone(disk().get(TOMBS));
+
+        await importEverything(payload);
+        await pullTombs(gist);
+
+        expect(disk().get(TOMBS).b).toMatchObject({ restored: true });
+        expect(disk().get(TOMBS).e).toMatchObject({ fp: expect.any(String) });
+        expect(disk().get(TOMBS).e.restored).toBeUndefined();
+        expect(await build().load('c1')).toEqual([...sessions, session('d', 4)]);
+    });
+
+    test('a mark an older build wrote back without its flag still overrules the deletion', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload, gist } = await deletedOnGist(history);
+        await importEverything(payload);
+        // An older build reads a stone back as {at, fp, bulk, rev?}, dropping `restored`
+        const { restored: _flag, ...stripped } = disk().get(TOMBS).b;
+        disk().set(TOMBS, { ...disk().get(TOMBS), b: stripped });
+
+        expect(await build().load('c1')).toEqual(sessions);
+        // Not taken off as outlived on the read, so the older deletion cannot come back under it
+        expect(disk().get(TOMBS).b).toEqual(stripped);
+        await pullTombs(gist);
+        expect(await build().load('c1')).toEqual(sessions);
+    });
+
+    test('a deletion stamped by a clock ahead of this one still loses to the restore, and a later one here wins', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload, gist } = await deletedOnGist(history);
+        const ahead = { ...gist, b: { ...gist.b, at: Date.now() + 3_600_000 } };
+        disk().set(TOMBS, structuredClone(ahead));
+
+        await importEverything(payload);
+        expect(disk().get(TOMBS).b.at).toBe(ahead.b.at + 1);
+        await pullTombs(ahead);
+        const after = build();
+        expect(await after.load('c1')).toEqual(sessions);
+
+        await after.save('c1', [sessions[0], sessions[2]]);
+        expect(disk().get(TOMBS).b).toMatchObject({ at: ahead.b.at + 2, fp: gist.b.fp });
+        expect(await build().load('c1')).toEqual([sessions[0], sessions[2]]);
+    });
+
+    test('a deletions key from an older version, with no marks, deletes as it did', async () => {
+        const history = build();
+        await history.load('c1');
+        const { gist } = await deletedOnGist(history);
+        disk().set('transmuteSessionsRec_c1_2026-08-02', [sessions[1]]);
+        disk().set(TOMBS, gist);
+        expect(await build().load('c1')).toEqual([sessions[0], sessions[2]]);
+    });
+
+    test('a store loaded before the restore cannot write its older deletion over the mark', async () => {
+        const stale = build();
+        await stale.load('c1');
+        const { payload } = await deletedOnGist(stale);
+        await importEverything(payload);
+
+        // The pre-restore page records another deletion, writing its whole map (deletion of b included)
+        await stale.save('c1', [sessions[0]], { deleted: [sessions[2]] });
+
+        expect(disk().get(TOMBS).b).toMatchObject({ restored: true });
+        expect(disk().get(TOMBS).c.restored).toBeUndefined();
+        expect((await build().load('c1')).map((row) => row.id)).toEqual(['a', 'b']);
+    });
+
+    test('a deletions key that cannot be read is written as the backup carries it, or left alone', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload } = await deletedOnGist(history);
+        const mine = structuredClone(disk().get(TOMBS));
+        storage.tryGet.mockImplementation(async () => null);
+
+        await importEverything(payload);
+        expect(disk().get(TOMBS)).toEqual(mine);
+    });
+
+    test('another device holding the deletion in memory takes the restored row from the same pull', async () => {
+        const prefix = 'pullSessionsRec';
+        const device = createChunkedHistory({
+            storeName: STORE,
+            prefix,
+            legacyKey: (charId) => `pullSessions_${charId}`,
+            groupOf: (row) => new Date(row.startTime).toISOString().slice(0, 10),
+            compare: (a, b) => a.startTime - b.startTime,
+            identityOf: (row) => row.id,
+            revisionOf: (row) => row.totalAttempts,
+            immediate: true,
+            label: 'Pull',
+        });
+        await device.load('c1');
+        await device.save('c1', sessions);
+        await device.save('c1', [sessions[0], sessions[2]]);
+        const deletedAt = disk().get(`${prefix}Tomb_c1`).b.at;
+        const chunk = `${prefix}_c1_2026-08-02`;
+        const records = mergeForKey(STORE, chunk);
+
+        // The download: the restoring device's chunk with the row, and its mark over the deletion
+        const download = {
+            [chunk]: [sessions[1]],
+            [`${prefix}Tomb_c1`]: { b: { at: deletedAt + 5000, fp: '', bulk: false, restored: true } },
+        };
+        expect(records.foldPull([], download[chunk], { download })).toEqual([sessions[1]]);
+        // Without the mark the deletion still holds
+        expect(records.foldPull([], download[chunk], { download: { [chunk]: [sessions[1]] } })).toEqual([]);
+        // A deletion here newer than the mark is not overruled
+        const newer = { [`${prefix}Tomb_c1`]: { b: { at: deletedAt - 5000, fp: '', restored: true } } };
+        expect(records.foldPull([], download[chunk], { download: newer })).toEqual([]);
     });
 });
