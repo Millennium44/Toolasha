@@ -9,6 +9,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import actionPanelSort from './action-panel-sort.js';
+import maxProduceable from './max-produceable.js';
 // Through the default export rather than as named imports: the combat sim panel
 // is a bundle of its own, and a cross-bundle named import compiles to a property
 // read off a global that carries only that default
@@ -950,7 +951,8 @@ class PinnedActionsPage {
             const materials = calculateMaterialRequirements(action.actionHrid, 1, false);
             if (!materials || materials.length === 0) continue;
 
-            const canProduce = Math.max(0, Math.min(...materials.map((m) => Math.floor(m.have / m.required))));
+            // The action tile's own count: one craft's rounded-up inputs would leave out the Artisan saving
+            const canProduce = maxProduceable.calculateMaxProduceable(action.actionHrid) ?? 0;
 
             // Action group header row
             const groupHeader = document.createElement('div');

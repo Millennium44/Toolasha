@@ -821,3 +821,24 @@ describe('a pending Materials draw', () => {
         page.activeTab = 'overview';
     });
 });
+
+describe('the Materials tab', () => {
+    test('counts crafts as the action tile does, not by one craft rounded up', async () => {
+        // 1 lumber per craft with Artisan 10%: 90 held make 100 crafts, though one craft alone needs a whole lumber
+        mockMaterials.lines = [{ itemHrid: '/items/lumber', itemName: 'Lumber', have: 90, required: 1 }];
+        mockMaxProduceable.count = 100;
+        page.itemsSpriteUrl = 'sprite';
+        page.contentArea = document.createElement('div');
+        page.allActions = [
+            { actionHrid: '/actions/crafting/bow', name: 'Bow', skill: 'Crafting', type: '/action_types/crafting' },
+        ];
+        page.activeTab = 'materials';
+        page.renderContent();
+        expect(page.contentArea.textContent).toContain('Can produce: 100');
+
+        page.contentArea = null;
+        page.itemsSpriteUrl = null;
+        page.allActions = [];
+        page.activeTab = 'overview';
+    });
+});
