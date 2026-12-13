@@ -100,7 +100,8 @@ class NetworthHistoryChart {
         if (prefs.movingAvgWindow !== undefined) this.movingAvgWindow = prefs.movingAvgWindow;
         if (prefs.categoryVisibility !== undefined)
             this.categoryVisibility = { ...this.categoryVisibility, ...prefs.categoryVisibility };
-        if (prefs.activeRange !== undefined) this.activeRange = prefs.activeRange;
+        // A build that saved 'custom' saved no dates with it, so there is no range to restore
+        if (Object.hasOwn(RANGE_MS, prefs.activeRange)) this.activeRange = prefs.activeRange;
     }
 
     /**
@@ -653,7 +654,7 @@ class NetworthHistoryChart {
         const fromMs = fromInput.value ? new Date(fromInput.value + 'T00:00:00').getTime() : 0;
         const toMs = toInput.value ? new Date(toInput.value + 'T23:59:59').getTime() : Date.now();
 
-        this.activeRange = 'custom';
+        // activeRange stays the last preset: it is what is saved and reopened, and the dates are not
         this.renderChart('custom', fromMs, toMs);
     }
 

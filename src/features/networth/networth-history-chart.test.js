@@ -40,6 +40,7 @@ vi.mock('./networth-history.js', () => ({
     GAP_THRESHOLD_MS: 2 * 60 * 60 * 1000,
 }));
 
+const { default: storage } = await import('../../core/storage.js');
 const { default: networthHistoryChart, computeAllTimeExtremes } = await import('./networth-history-chart.js');
 
 /** A captured Chart.js construction, so tests can inspect what would be drawn. */
@@ -564,5 +565,38 @@ describe('the rate divides by the span its change covers', () => {
         // (232M - 100M step) = +132M, over 23.2 h = 5.69M/hr
         expect(statsText()).toContain('+132.00M');
         expect(statsText()).toContain('+5.69M/hr');
+    });
+});
+
+describe('picking dates and then pressing a toggle', () => {
+    /** Open the chart, pick a From date, press Connect Gaps; returns the prefs that press saved */
+    async function pickDateThenToggle() {
+        await networthHistoryChart.openModal();
+        const from = document.getElementById('mwi-nw-date-from');
+        from.value = '2026-08-01';
+        from.dispatchEvent(new Event('change'));
+        expect(networthHistoryChart.currentRange).toBe('custom');
+        document.querySelector('.mwi-nw-gap-toggle').click();
+        return storage.set.mock.calls.findLast(([key]) => key === 'networthChartPrefs')[1];
+    }
+
+    const reopenWith = async (prefs) => {
+        networthHistoryChart.closeModal();
+        storage.get.mockImplementationOnce(async () => prefs);
+        await networthHistoryChart.openModal();
+    };
+
+    test('the last preset is what is saved, and what the next opening shows', async () => {
+        networthHistoryChart.activeRange = '30d';
+        const saved = await pickDateThenToggle();
+        expect(saved.activeRange).toBe('30d');
+        await reopenWith(saved);
+        expect(networthHistoryChart.currentRange).toBe('30d');
+    });
+
+    test("a 'custom' range saved by an older build opens on a preset", async () => {
+        networthHistoryChart.activeRange = '7d';
+        await reopenWith({ activeRange: 'custom' });
+        expect(networthHistoryChart.currentRange).toBe('7d');
     });
 });
