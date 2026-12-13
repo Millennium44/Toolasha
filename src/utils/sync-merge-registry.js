@@ -407,6 +407,8 @@ export function listSyncMerges() {
  *   earliest row a key could hold; `end` when `parse` gives none)
  * @property {SyncRetentionIndex} [index] - The window is a list the owner keeps in a key of its own; see
  *   `registerSyncRetention`
+ * @property {string|null} [id] - Tells apart two rules on one store and prefix
+ * @property {boolean} [displaces] - False when a pull must never delete a local key for this rule's `supersededBy`
  */
 
 /**
@@ -466,10 +468,16 @@ const retentions = [];
  * @param {(key: string) => boolean} [options.keepLocal] - Keys this device holds that a pull must never delete
  *   as displaced, though the rule drops them from a download and an upload: the owner still has to read them
  *   (the pre-split networth array, which its loader migrates and then deletes itself)
- * @param {(key: string, value: *, keys: string[]) => boolean} [options.supersededBy] - A key whose own value says
- *   the other keys in play make it redundant (the pre-split networth array, once every entry has a snapshot key).
- *   Reads a value, so it is only applied where the caller passes `valueOf` to {@link retentionDrops}; a key with no
- *   value to read is never dropped by it
+ * @param {(key: string, value: *, keys: string[], valueOf: (key: string) => *) => boolean} [options.supersededBy] -
+ *   A key whose own value says the other keys in play make it redundant (the pre-split networth array, once every
+ *   entry has a snapshot key). Reads a value, so it is only applied where the caller passes `valueOf` to
+ *   {@link retentionDrops}; a key with no value to read is never dropped by it. The fourth argument reads any other
+ *   key's value in force (a chunked history's deletions key beside its records)
+ * @param {string} [options.id] - Names the rule, so a second rule can own the same store and prefix (a chunked
+ *   history's fully deleted chunks beside an owner's own window). Rules are told apart by store, prefix and id
+ * @param {boolean} [options.displaces=true] - False: what this rule's `supersededBy` drops leaves the download and
+ *   the upload, but a pull never deletes this device's own copy for it. For a rule whose owner removes its local
+ *   copy itself, judged against what only this device holds (its own restore marks)
  * @returns {() => void} Unregister, mostly for tests
  */
 export function registerSyncRetention({
@@ -482,6 +490,8 @@ export function registerSyncRetention({
     index,
     keepLocal,
     supersededBy,
+    id,
+    displaces = true,
 }) {
     if (!store || typeof prefix !== 'string' || !prefix) {
         throw new Error('[SyncMergeRegistry] registerSyncRetention needs a store and a prefix');
@@ -500,7 +510,10 @@ export function registerSyncRetention({
     }
     // One rule per store and prefix: a bundle copy of the owning module makes
     // the same call again, and the first stands
-    const existing = retentions.find((rule) => rule.store === store && rule.prefix === prefix);
+    const ruleId = typeof id === 'string' && id ? id : null;
+    const existing = retentions.find(
+        (rule) => rule.store === store && rule.prefix === prefix && (rule.id ?? null) === ruleId
+    );
     const rule = existing || {
         store,
         prefix,
@@ -511,6 +524,8 @@ export function registerSyncRetention({
         index: hasIndex ? index : undefined,
         keepLocal: typeof keepLocal === 'function' ? keepLocal : undefined,
         supersededBy: typeof supersededBy === 'function' ? supersededBy : undefined,
+        id: ruleId,
+        displaces: displaces !== false,
     };
     if (!existing) retentions.push(rule);
     return () => {
@@ -554,12 +569,18 @@ export function retentionKeepsLocal(store, key) {
  * @param {string} store - Object store name
  * @param {Iterable<string>} keys - Every key in play (this device's and the other side's)
  * @param {(key: string) => *} [valueOf] - The value in force for a key, for index rules
- * @param {{indexOnly?: boolean, supersedeValueOf?: (key: string) => *}} [options] - `indexOnly` judges the index
- *   rules alone; `supersedeValueOf` supplies values for `supersededBy` rules without switching the index rules on
- *   (`valueOf` serves both when it is the only one given)
+ * @param {{indexOnly?: boolean, supersedeValueOf?: (key: string) => *, displacingOnly?: boolean}} [options] -
+ *   `indexOnly` judges the index rules alone; `supersedeValueOf` supplies values for `supersededBy` rules without
+ *   switching the index rules on (`valueOf` serves both when it is the only one given); `displacingOnly` leaves out
+ *   the `supersededBy` of a rule registered with `displaces: false` (what a pull may delete locally)
  * @returns {Set<string>} The keys to leave out
  */
-export function retentionDrops(store, keys, valueOf, { indexOnly = false, supersedeValueOf } = {}) {
+export function retentionDrops(
+    store,
+    keys,
+    valueOf,
+    { indexOnly = false, supersedeValueOf, displacingOnly = false } = {}
+) {
     const dropped = new Set();
     const rules = retentions.filter((rule) => rule.store === store);
     if (rules.length === 0) return dropped;
@@ -572,12 +593,14 @@ export function retentionDrops(store, keys, valueOf, { indexOnly = false, supers
         }
         if (indexOnly) continue;
         const supersedeOf = typeof supersedeValueOf === 'function' ? supersedeValueOf : valueOf;
-        if (rule.supersededBy && typeof supersedeOf === 'function') {
+        if (rule.supersededBy && typeof supersedeOf === 'function' && !(displacingOnly && rule.displaces === false)) {
             for (const key of keyList) {
                 if (typeof key !== 'string' || !key.startsWith(rule.prefix)) continue;
                 try {
                     const value = supersedeOf(key);
-                    if (value !== undefined && rule.supersededBy(key, value, keyList) === true) dropped.add(key);
+                    if (value !== undefined && rule.supersededBy(key, value, keyList, supersedeOf) === true) {
+                        dropped.add(key);
+                    }
                 } catch (error) {
                     console.error(`[SyncMergeRegistry] supersededBy for ${rule.prefix} threw:`, error);
                 }

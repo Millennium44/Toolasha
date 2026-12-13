@@ -2657,14 +2657,19 @@ async function weighAgainstLocal(payload, baseline, foldsSame = new Set()) {
         const ownDrops = new Set(retentionDrops(storeName, localKeys));
         // Value-aware rules (a key superseded by what else is in play) read the download's copy, else this device's
         const valueOf = (key) => (Object.hasOwn(entries, key) ? entries[key] : localValues[key]);
-        for (const key of retentionDrops(storeName, [...Object.keys(entries), ...localKeys], undefined, {
-            supersedeValueOf: valueOf,
-        })) {
+        const inPlay = [...Object.keys(entries), ...localKeys];
+        /** The drops a pull may delete locally for: not a rule whose owner removes its own copy (`displaces`) */
+        let displacing = null;
+        for (const key of retentionDrops(storeName, inPlay, undefined, { supersedeValueOf: valueOf })) {
             if (!Object.hasOwn(entries, key)) {
                 // Pushed out of the window by what the download brings: the
                 // import only puts keys, so it is deleted here. One this device
                 // would drop by itself is left to its owner's own pruning
-                if (!ownDrops.has(key) && !retentionKeepsLocal(storeName, key))
+                displacing ??= retentionDrops(storeName, inPlay, undefined, {
+                    supersedeValueOf: valueOf,
+                    displacingOnly: true,
+                });
+                if (displacing.has(key) && !ownDrops.has(key) && !retentionKeepsLocal(storeName, key))
                     displaced.push({ store: storeName, key });
                 continue;
             }

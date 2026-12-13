@@ -42,7 +42,7 @@
  */
 
 import storage from '../core/storage.js';
-import { registerSyncMerge, onSyncPullApplied } from './sync-merge-registry.js';
+import { registerSyncMerge, registerSyncRetention, onSyncPullApplied } from './sync-merge-registry.js';
 
 /**
  * Prefixes whose sync merge is already registered, each with the store that registered it (which knows how its
@@ -828,6 +828,21 @@ class ChunkedHistory {
             liveSafe: this.liveSafe,
         });
 
+        // A chunk every row of which is deleted leaves the gist, before its deletions can expire. Absence is not a
+        // deletion to sync (the upload keeps a key only the gist holds), so a chunk this device emptied stayed in
+        // the gist for good, and once its stones aged out after `TOMBSTONE_MAX_AGE_MS` every device read its rows
+        // back. Judged per upload and per download on the payload's own copies (`_wholeChunkDeleted`). Never a
+        // local delete from a pull (`displaces: false`): this device's copy is removed by its own read, judged
+        // against its own restore marks too (`_read`)
+        registerSyncRetention({
+            store: this.storeName,
+            prefix: `${this.prefix}_`,
+            id: 'chunked-history-deleted',
+            parse: () => null,
+            displaces: false,
+            supersededBy: (key, value, keys, valueOf) => this._wholeChunkDeleted(key, value, keys, valueOf),
+        });
+
         const legacyBase = this._legacyBase();
         if (legacyBase) {
             registerSyncMerge({
@@ -892,6 +907,90 @@ class ChunkedHistory {
             console.error(`[${this.label}] Could not derive the legacy key stem for sync:`, error);
             return null;
         }
+    }
+
+    /**
+     * Whether a record key in a sync payload holds only rows its character's deletions cover, so it can leave the
+     * gist (the retention rule registered in `_registerSyncMerge`).
+     *
+     * Judged on the payload's own values: the chunk as the payload holds it and the deletions key of the chunk's
+     * own character beside it (in an upload, both sides folded; a restore mark there is not a deletion, see
+     * `_stoneKeys`). A chunk is kept whenever anything is unsure: a value that is not a non-empty array, a row
+     * that is null or has no identity, a row no live deletion matches (`_matchingStone`, the read's own test), no
+     * deletions key in play, or a deletion the read would refuse as a mass delete over that character's chunks
+     * in play (`_applyTombstones`).
+     * @param {string} key - A record key, `${prefix}_${charId}_${chunkId}`
+     * @param {*} value - Its value in the payload
+     * @param {Array<string>} keys - Every key in play in the store
+     * @param {(key: string) => *} valueOf - Any key's value in play
+     * @returns {boolean} True when every row is deleted
+     * @private
+     */
+    _wholeChunkDeleted(key, value, keys, valueOf) {
+        if (typeof valueOf !== 'function' || !Array.isArray(value) || value.length === 0) return false;
+        const scope = `${this.prefix}_`;
+        if (typeof key !== 'string' || !key.startsWith(scope)) return false;
+        const rest = key.slice(scope.length);
+        const end = rest.indexOf('_');
+        if (end <= 0 || end === rest.length - 1) return false;
+        const charId = rest.slice(0, end);
+        let stones;
+        try {
+            stones = stonesOf(valueOf(this.tombKey(charId)));
+        } catch {
+            return false;
+        }
+        if (Object.keys(stones).length === 0) return false;
+        for (const row of value) {
+            if (row === null || row === undefined) return false;
+            const id = this._identity(row);
+            if (id === undefined || id === null) return false;
+            if (this._matchingStone(id, row, stones) === undefined) return false;
+        }
+        return !this._refusesMassDelete(charId, keys, valueOf, stones);
+    }
+
+    /**
+     * Whether the read would refuse these deletions as a mass delete, counted over every chunk of the character
+     * in play: more than `MASS_DELETE_FLOOR` rows dropped by ordinary (not `bulk`) deletions, and more than half of
+     * them (`_applyTombstones`). Answered once per set of keys and character.
+     * @param {string} charId - Whose chunks
+     * @param {Array<string>} keys - Every key in play
+     * @param {(key: string) => *} valueOf - Any key's value in play
+     * @param {Object} stones - That character's deletions
+     * @returns {boolean} True when the read would keep every row
+     * @private
+     */
+    _refusesMassDelete(charId, keys, valueOf, stones) {
+        let byChar = this._massDeleteAnswers?.get(keys);
+        if (!byChar) {
+            this._massDeleteAnswers ??= new WeakMap();
+            byChar = new Map();
+            if (keys && typeof keys === 'object') this._massDeleteAnswers.set(keys, byChar);
+        }
+        if (byChar.has(charId)) return byChar.get(charId);
+        const scoped = `${this.prefix}_${charId}_`;
+        let total = 0;
+        let casual = 0;
+        for (const key of keys || []) {
+            if (typeof key !== 'string' || !key.startsWith(scoped)) continue;
+            let rows;
+            try {
+                rows = valueOf(key);
+            } catch {
+                rows = null;
+            }
+            if (!Array.isArray(rows)) continue;
+            for (const row of rows) {
+                total += 1;
+                if (row === null || row === undefined) continue;
+                const match = this._matchingStone(this._identity(row), row, stones);
+                if (match !== undefined && stones[match]?.bulk !== true) casual += 1;
+            }
+        }
+        const refused = casual > MASS_DELETE_FLOOR && casual * 2 > total;
+        byChar.set(charId, refused);
+        return refused;
     }
 
     /**
@@ -1481,6 +1580,10 @@ class ChunkedHistory {
             tombsChanged: false,
             legacy: false,
             readable: true,
+            /** Each row read from a record -> the chunk it was read from */
+            chunkOf: new Map(),
+            /** chunk id -> how many rows (null ones included) its record held */
+            chunkSizes: new Map(),
         };
 
         try {
@@ -1562,7 +1665,39 @@ class ChunkedHistory {
         this._adopted = new Map();
         this._loaded = true;
         if (collapsed.chunks.size > 0 && !state.legacy) this._writeChunks(charId, collapsed.chunks);
+        if (!state.legacy) this._removeDeletedChunks(charId, state, applied.dropped);
         return [...this._entries];
+    }
+
+    /**
+     * Remove the records every row of which this read's deletions dropped.
+     *
+     * Their rows are gone from memory, so no save ever wrote the chunk again, and the record stayed on disk (and
+     * in every upload) holding only deleted rows until the deletions expired and the rows came back. Only a chunk
+     * whose every row, as read, was dropped: a row a fold replaced (`_collapse`), a null row, or one kept by a
+     * restore mark or a refused mass delete leaves the chunk alone. The removal is folded like any write
+     * (`_removeChunk`): a row another tab or a pull put on disk since, that no deletion covers, is kept.
+     * @param {string} charId - Whose history, as just committed
+     * @param {{chunkOf: Map<Object, string>, chunkSizes: Map<string, number>}} state - The read's bookkeeping
+     * @param {Array<Object>} dropped - The rows the deletions dropped
+     * @private
+     */
+    _removeDeletedChunks(charId, state, dropped) {
+        if (!dropped?.length || !state.chunkOf || !state.chunkSizes) return;
+        const counts = new Map();
+        for (const entry of dropped) {
+            const chunkId = state.chunkOf.get(entry);
+            if (chunkId !== undefined) counts.set(chunkId, (counts.get(chunkId) || 0) + 1);
+        }
+        if (counts.size === 0) return;
+        const grouped = this._group(this._entries);
+        for (const [chunkId, count] of counts) {
+            if (count !== state.chunkSizes.get(chunkId) || grouped.has(chunkId)) continue;
+            this._snapshot.delete(chunkId);
+            Promise.resolve(this._removeChunk(charId, chunkId, true)).catch((error) => {
+                console.error(`[${this.label}] Removing deleted chunk ${chunkId} failed:`, error);
+            });
+        }
     }
 
     /**
@@ -2868,7 +3003,12 @@ class ChunkedHistory {
             // genuinely corrupt bucket, and is skipped as it always was.
             if (bucket === null) return null;
             if (!Array.isArray(bucket)) continue;
-            snapshot.set(key.slice(prefixLength), { json: JSON.stringify(bucket), count: bucket.length });
+            const chunkId = key.slice(prefixLength);
+            snapshot.set(chunkId, { json: JSON.stringify(bucket), count: bucket.length });
+            // Which chunk each row was read from, so a chunk the deletions empty can be removed (`_read`)
+            state.chunkSizes?.set(chunkId, bucket.length);
+            for (const entry of bucket)
+                if (entry !== null && typeof entry === 'object') state.chunkOf?.set(entry, chunkId);
             entries.push(...bucket);
         }
 
