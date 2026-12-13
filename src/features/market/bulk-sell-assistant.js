@@ -1749,7 +1749,7 @@ class BulkSellAssistant {
             // opened): said and counted as held, the way the step's own start says it, not as gone
             const raw = this._rawLiveCount();
             if (raw > 0 && this._keptNow() > 0) {
-                this.heldCount += Math.max(0, raw - (this.current.counted || 0));
+                this._countKeptAsHeld(raw);
                 this._skip('held for queued actions or reservations', ours);
                 return false;
             }
@@ -2591,6 +2591,17 @@ class BulkSellAssistant {
     }
 
     /**
+     * Add the current step's stack to the held count when it turns out all kept back, once: units already
+     * counted (at the queue build, or by an earlier skip of this step that Retry restarted) are not added again.
+     * @param {number} raw - The stack in the bag now, kept units included
+     */
+    _countKeptAsHeld(raw) {
+        const counted = this.current.counted || 0;
+        this.heldCount += Math.max(0, raw - counted);
+        this.current.counted = Math.max(counted, raw);
+    }
+
+    /**
      * Units of the current step's item kept back right now, read live at every press: a craft queued after
      * the step opened, or a reservation made since, claims stock the step must not sell.
      * @returns {number}
@@ -2655,10 +2666,8 @@ class BulkSellAssistant {
         // vendor menu's "All" would no longer match). Gone entirely, there is nothing left to sell.
         const live = this._liveCount();
         if (live <= 0) {
-            // Units already counted as kept when the queue was built are not counted again
-            const stillUncounted = Math.max(0, this._rawLiveCount() - (this.current.counted || 0));
             if (this._keptNow() > 0 && this._rawLiveCount() > 0) {
-                this.heldCount += stillUncounted;
+                this._countKeptAsHeld(this._rawLiveCount());
                 this._skip('held for queued actions or reservations');
                 return;
             }

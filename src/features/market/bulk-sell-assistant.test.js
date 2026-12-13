@@ -3947,6 +3947,27 @@ describe('the status bar and its Retry button', () => {
             expect(retryOffered()).toBe(false);
         });
 
+        test('a step held for queued actions counts its units once however often Retry is pressed', async () => {
+            setStack(100);
+            plans.queued = { [GOLEM]: 100 };
+            try {
+                bulkSell.heldCount = 0;
+                bulkSell._navigatedSinceClick = true;
+                bulkSell._prepareCurrent();
+                expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                expect(bulkSell.heldCount).toBe(100);
+                for (let press = 0; press < 2; press++) {
+                    expect(retryEnabled()).toBe(true);
+                    retryBtn().click();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                }
+                expect(bulkSell.heldCount).toBe(100);
+            } finally {
+                plans.queued = {};
+            }
+        });
+
         test('not offered for a step the game refused on its merits', () => {
             game.locked.add(`${GOLEM}:0`);
             // As a press of Next or Retry leaves it: the click's one action is spent
