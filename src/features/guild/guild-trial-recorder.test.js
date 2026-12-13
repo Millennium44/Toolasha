@@ -1323,6 +1323,78 @@ describe('a trial cut short by a reload keeps its history', () => {
     });
 });
 
+describe('a page load, where the feature starts the recorder before it knows the guild', () => {
+    /** The page went away and came back: started nameless, then named in the same breath, as guild-trials.js does */
+    const pageLoad = async (guildName = 'Milky Way') => {
+        guildTrialRecorder.cleanup();
+        guildTrialRecorder.session = null;
+        guildTrialRecorder.pendingReconcile = null;
+        guildTrialRecorder._priorSession = null;
+        guildTrialRecorder.initialize(null);
+        guildTrialRecorder.setGuildName(guildName);
+        await vi.advanceTimersByTimeAsync(0);
+    };
+    const key = trialSessionStorageKey('Milky Way');
+
+    beforeEach(() => guildTrialRecorder.setGuildName('Milky Way'));
+    afterEach(() => guildTrialRecorder.setGuildName(null));
+
+    test('a trial cut off by the reload keeps its history', async () => {
+        game.breakdown = breakdown({ encounter: 'badger' });
+        guildTrialRecorder.noteActivity('trial-fight');
+        game.breakdown = breakdown({ encounter: 'badger', totalDamage: 600_000 });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        expect(game.store[key].session.snapshots).toHaveLength(2);
+
+        await pageLoad();
+        game.breakdown = breakdown({ encounter: 'badger', totalDamage: 700_000 });
+        guildTrialRecorder.noteActivity('trial-fight');
+
+        expect(guildTrialRecorder.session.snapshots.map((row) => row.totalDamage)).toEqual([500_000, 600_000, 700_000]);
+    });
+
+    test('the game’s totals arriving after the reload still reach the ledger', async () => {
+        game.breakdown = breakdown({ encounter: 'badger' });
+        guildTrialRecorder.noteActivity('trial-fight');
+        game.breakdown = breakdown({ encounter: 'badger', endedAt: now + 1000, active: false });
+        guildTrialRecorder.noteLifecycle('completed', now + 1000);
+        expect(game.accrued).toHaveLength(1);
+
+        await pageLoad();
+        game.breakdown = breakdown({ encounter: 'badger', endedAt: now + 1000, active: false, reported });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+
+        expect(game.accrued).toHaveLength(2);
+        expect(game.accrued[1].guildName).toBe('Milky Way');
+        expect(lastOf(game.accrued[1].session).basis).toBe('game');
+    });
+
+    test('an alt in the same guild does not take over the other character’s session', async () => {
+        guildTrialRecorder.noteActivity('trial-fight');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        game.store[key].session.characterId = 'someone-else';
+
+        await pageLoad();
+
+        expect(guildTrialRecorder._priorSession).toBeNull();
+        expect(guildTrialRecorder.session).toBeNull();
+    });
+
+    test('a resumed session folds under the trial it knew, when the breakdown names none yet', async () => {
+        game.breakdown = breakdown({ encounter: 'badger' });
+        guildTrialRecorder.noteActivity('trial-fight');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+
+        await pageLoad();
+        game.breakdown = { active: false, players: [] };
+        guildTrialRecorder.noteActivity('guild-updated');
+        guildTrialRecorder.stop('nothing seen');
+
+        expect(game.accrued).toHaveLength(1);
+        expect(game.accrued[0].encounter).toBe('badger');
+    });
+});
+
 describe('restarting', () => {
     test('ends the old session and opens a new one in a single gesture', () => {
         guildTrialRecorder.start('button');

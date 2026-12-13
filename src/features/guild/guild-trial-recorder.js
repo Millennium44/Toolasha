@@ -374,9 +374,13 @@ class GuildTrialRecorder {
     setGuildName(guildName) {
         const next = guildName || null;
         if (this.guildName !== next) this.exportScopeVersion++;
+        const arrived = Boolean(next) && this.guildName !== next;
         if (this.guildName && next && this.guildName !== next) this.forget();
         this.guildName = next;
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        // The feature starts this recorder before it knows the guild, so the read
+        // `initialize` fired was of the nameless key: a guild's own is read here
+        if (arrived && this.initialized) this._restoreFromStorage();
     }
 
     /**
@@ -511,9 +515,12 @@ class GuildTrialRecorder {
             // Read once, synchronously: `forget` resets the damage module
             // straight after this returns
             const breakdown = this._breakdown();
+            const context = this._foldContext(breakdown, this.session);
+            // A session seeded across a reload knows its trial before the damage module does again
+            context.encounter ??= this.session.encounter ?? null;
             const fold = {
                 session: this.session,
-                context: this._foldContext(breakdown, this.session),
+                context,
                 guildName: this.guildName,
                 characterId: this.characterId,
                 armedAt: at,
@@ -1109,6 +1116,9 @@ class GuildTrialRecorder {
 
             const { session, pendingReconcile } = this._unwrap(stored);
             if (!session) return;
+            // The key is the guild's: an alt in the same guild may have written it last
+            const owner = session.characterId ?? null;
+            if (owner !== null && String(owner) !== String(this.characterId)) return;
 
             if (session.endedAt) {
                 // Closed, and still waiting on the game's own totals when the
