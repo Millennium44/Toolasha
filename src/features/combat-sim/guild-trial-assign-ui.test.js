@@ -673,6 +673,46 @@ describe('the Assign skilling view', () => {
         expect(text(shell.querySelector('[data-trial-assign="check"]'))).toContain('T3–T5 (P10–P90)');
     });
 
+    test('a guild update repeating the login draw keeps the chosen trials, the recommendation and the check', async () => {
+        const { planner, shell, sim } = makeSim();
+        sim.panel.render();
+        planner.trialOverrides = [CRAFTING];
+        sim.panel.render();
+        await recommend(planner, shell);
+        const before = planner.result;
+        game.simulate.mockImplementation(async () => {
+            // As the data manager does first: the login copy becomes the message's own set
+            const set = structuredClone(game.characterData.guildWeeklyTrialSet);
+            game.characterData.guildWeeklyTrialSet = set;
+            planner.setWeeklyTrialSet(set);
+            return { lowHighestTier: 3, highHighestTier: 5, medianHighestTier: 4, meanBasePoints: 520 };
+        });
+        click(shell, 'Check with simulator');
+        await vi.waitFor(() => expect(planner.controller).toBeNull());
+        expect(planner.error).toBe('');
+        expect(planner.trialOverrides).toEqual([CRAFTING]);
+        expect(planner.result).toBe(before);
+        expect(planner.check).toHaveLength(1);
+    });
+
+    test('a new draw during the check drops the recommendation without reporting a failure', async () => {
+        const { planner, shell, sim } = makeSim();
+        sim.panel.render();
+        await recommend(planner, shell);
+        game.simulate.mockImplementation(async () => {
+            const set = { skillHrids: [CRAFTING], combatHrids: [] };
+            game.characterData.guildWeeklyTrialSet = set;
+            planner.setWeeklyTrialSet(set);
+            return { lowHighestTier: 3, highHighestTier: 5, medianHighestTier: 4, meanBasePoints: 520 };
+        });
+        click(shell, 'Check with simulator');
+        await vi.waitFor(() => expect(planner.controller).toBeNull());
+        expect(game.simulate).toHaveBeenCalledTimes(1);
+        expect(planner.error).toBe('');
+        expect(planner.result).toBeNull();
+        expect(text(shell)).toContain('The drawn trials changed');
+    });
+
     test('canceling the check is not an error and drops partial results', async () => {
         const { planner, shell, sim } = makeSim();
         sim.panel.render();
@@ -693,6 +733,21 @@ describe('the Assign skilling view', () => {
         expect(planner.check).toBeNull();
         expect(text(shell)).toContain('Canceled.');
         expect(shell.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    test('a check that fails part-way shows the error and no partial results', async () => {
+        const { planner, shell, sim } = makeSim();
+        sim.panel.render();
+        await recommend(planner, shell);
+        game.simulate
+            .mockResolvedValueOnce({ lowHighestTier: 1, highHighestTier: 2, medianHighestTier: 1, meanBasePoints: 1 })
+            .mockRejectedValueOnce(new Error('worker died'));
+        click(shell, 'Check with simulator');
+        await vi.waitFor(() => expect(planner.controller).toBeNull());
+        expect(game.simulate).toHaveBeenCalledTimes(2);
+        expect(text(shell.querySelector('[role="alert"]'))).toContain('worker died');
+        expect(shell.querySelector('[data-trial-assign="check"]')).toBeNull();
+        expect(planner.result).not.toBeNull();
     });
 
     test('an edit removes the shown recommendation at once and keeps the caret in the input', async () => {

@@ -290,6 +290,7 @@ describe('guildCombatBuffLevels in the export', () => {
 
     afterEach(() => {
         delete dataManagerMock.getCharacterGuildBuffLevel;
+        delete dataManagerMock.characterGuildBuffMap;
     });
 
     test("the character's own guild buff map becomes all five short keys, zeros included", async () => {
@@ -350,6 +351,20 @@ describe('guildCombatBuffLevels in the export', () => {
         const player = JSON.parse(result.exportObj[1]);
 
         expect(player.guildCombatBuffLevels).toEqual({ force: 4, tempo: 2, spirit: 0, rarity: 0, scholar: 0 });
+    });
+
+    test('the shrine buffs of a guild left since login are not exported', async () => {
+        dataManagerMock.characterData = selfCharacter({
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 4 } },
+        });
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('char-mine');
+        dataManagerMock.characterGuildBuffMap = {};
+        dataManagerMock.getCharacterGuildBuffLevel = vi.fn(() => 0);
+
+        const player = (await constructExportObject(null, true)).exportObj;
+
+        expect(player).not.toHaveProperty('guildCombatBuffLevels');
+        expect(player).not.toHaveProperty('guildBuffs');
     });
 
     test('a character whose shrine levels are simply unknown gets no key at all, and nor do blank slots', async () => {
@@ -763,6 +778,41 @@ describe('party members whose cached profile cannot be trusted', () => {
             const result = await constructExportObject();
 
             expect(result.importedPlayerPositions).toEqual([true, false, false, false, false]);
+        });
+
+        /** The simulator page: no live character, only the bridged one */
+        function importBridged(character) {
+            dataManagerMock.characterData = null;
+            globalThis.GM_getValue = vi.fn((key) => {
+                if (key === 'toolasha_init_character_data') return JSON.stringify(character);
+                if (key === 'toolasha_profile_list') return JSON.stringify(profiles(Date.now()));
+                return null;
+            });
+            return constructExportObject();
+        }
+
+        test('a bridged character whose slot map is empty mid-dungeon still seats itself, in that zone', async () => {
+            const bridged = midBattleCharacter();
+            bridged.partyInfo.party = { actionHrid: '/actions/combat/chimerical_den', difficultyTier: 1 };
+
+            const result = await importBridged(bridged);
+
+            expect(result.importedPlayerPositions).toEqual([true, false, false, false, false]);
+            expect(result.playerIDs[0]).toBe('Me');
+            expect(result.yourSlotIndex).toBe(1);
+            expect(result.zone).toBe('/actions/combat/chimerical_den');
+            expect(result.difficultyTier).toBe(1);
+        });
+
+        test('a bridged party that was disbanded is not imported', async () => {
+            const bridged = partyCharacter();
+            bridged.partyInfo.party.status = 'disbanded';
+
+            const result = await importBridged(bridged);
+
+            expect(result.importedPlayerPositions).toEqual([true, false, false, false, false]);
+            expect(result.playerIDs[0]).toBe('Me');
+            expect(result.profileWarnings).toEqual([]);
         });
 
         test('a bridged character keeps its own slot map and ignores the live roster', async () => {

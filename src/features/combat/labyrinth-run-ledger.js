@@ -203,11 +203,6 @@ export function foldSighting(state, labyrinth, nowMs) {
             shroud: previous?.start?.shroud ?? left.shroud,
             beacon: previous?.start?.beacon ?? left.beacon,
         };
-        // Only a run first seen at the door measures true spend; one first
-        // seen on floor 2+ was joined mid-way and its start is just "wherever
-        // we came in"
-        const firstFloor = Math.floor(Number(labyrinth?.currentFloor) || 0);
-        const startTrusted = previous ? (previous.startTrusted ?? false) : firstFloor <= 1;
         // True spend, accumulated sighting to sighting: a fall in `left` is a
         // room entered and is added in, a rise is a mid-run shop purchase (the
         // labyrinth shop sells more supplies for points earned in the run) and
@@ -234,6 +229,14 @@ export function foldSighting(state, labyrinth, nowMs) {
                 })
             )
         );
+        // Only a run first seen at the door measures true spend; one first
+        // seen on floor 2+, or on floor 1 with rooms already cleared (a
+        // reload there), was joined mid-way and its start is just "wherever
+        // we came in"
+        const firstFloor = Math.floor(Number(labyrinth?.currentFloor) || 0);
+        const startTrusted = previous
+            ? (previous.startTrusted ?? false)
+            : firstFloor <= 1 && !floorFold.floors[firstFloor]?.partial;
         return {
             state: {
                 phase: 'active',

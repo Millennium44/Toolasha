@@ -18,10 +18,11 @@ vi.mock('../../core/storage.js', () => ({
 
 const HOUR = 3_600_000;
 const getHistory = vi.fn(() => []);
+const getDetailSnapshot = vi.fn(() => ({ t: Date.now() - 24 * HOUR, items: {} }));
 vi.mock('./networth-history.js', () => ({
     default: {
         getHistory,
-        getDetailSnapshot: () => ({ t: Date.now() - 24 * HOUR, items: {} }),
+        getDetailSnapshot,
         deleteSnapshot: async () => {},
     },
     GAP_THRESHOLD_MS: 2 * HOUR,
@@ -73,5 +74,45 @@ describe('the 24h breakdown beside a setting change', () => {
         expect(container.textContent).toContain('Setting change (left out of the headline)');
         // headline is +50K (1.45M - 1.0M - 0.4M); the row is the 400K taken back out
         expect(container.textContent).toContain('-400.00K');
+    });
+});
+
+describe('the 24h breakdown of an item held both worn and in the bag', () => {
+    /** The calculation with three spare swords in the bag beside the worn one, and 500 coins listed as a row */
+    const currentData = () => ({
+        totalNetworth: 4500,
+        coins: 500,
+        countedCoins: 500,
+        excluded: { total: 0 },
+        currentAssets: {
+            inventory: {
+                breakdown: [
+                    { itemHrid: '/items/coin', enhancementLevel: 0, count: 500, value: 500, name: 'Coin' },
+                    { itemHrid: '/items/sword', enhancementLevel: 5, count: 3, value: 3000, name: 'Sword +5' },
+                ],
+            },
+            equipped: { breakdown: [{ itemHrid: '/items/sword', enhancementLevel: 5, value: 1000, name: 'Sword +5' }] },
+            listings: { breakdown: [] },
+        },
+        fixedAssets: {
+            houses: { breakdown: [] },
+            abilities: { breakdown: [] },
+            abilityBooks: { breakdown: [] },
+        },
+    });
+
+    test('nothing changed reads as no change, not as the spares leaving', () => {
+        getHistory.mockReturnValue([]);
+        getDetailSnapshot.mockReturnValueOnce({
+            t: Date.now() - 24 * HOUR,
+            items: {
+                '/items/coin:0': { count: 500, value: 500 },
+                '/items/sword:5': { count: 4, value: 4000 },
+            },
+        });
+        chart.networthFeature = { currentData: currentData() };
+        const container = document.createElement('div');
+        chart.render24hBreakdown(container);
+        expect(container.textContent).toContain('No item-level changes in the last 24h');
     });
 });

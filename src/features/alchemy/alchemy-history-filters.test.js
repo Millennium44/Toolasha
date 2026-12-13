@@ -53,6 +53,9 @@ vi.mock('../../core/data-manager.js', () => ({
 const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
 const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
 const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
+const { transmuteHistoryTracker } = await import('./transmute-history-tracker.js');
+const { decomposeHistoryTracker } = await import('./decompose-history-tracker.js');
+const { coinifyHistoryTracker } = await import('./coinify-history-tracker.js');
 
 const NAMES = { '/items/a': 'Zebra', '/items/b': 'Apple', '/items/c': 'Lime', '/items/dust': 'Magic Dust' };
 const day = (date, hour = 0, minute = 0, second = 0, ms = 0) =>
@@ -188,5 +191,58 @@ describe.each([
         viewer.sortDirection = 'desc';
         viewer.applyFilters();
         expect(ids(viewer.filteredSessions)).toEqual(['third', 'first', 'second']);
+    });
+});
+
+describe.each([
+    ['transmute', transmuteHistoryViewer, transmuteHistoryTracker],
+    ['decompose', decomposeHistoryViewer, decomposeHistoryTracker],
+    ['coinify', coinifyHistoryViewer, coinifyHistoryTracker],
+])('%s history open while a run is recording', (kind, viewer, tracker) => {
+    /** The run being recorded: the store hands out this very object, and the tracker keeps adding to it */
+    let running;
+    let older;
+    let wasInitialized;
+    beforeEach(() => {
+        running = session('running', '/items/a', day(10), { totalAttempts: 10, results: {} });
+        older = session('older', '/items/b', day(9), { totalAttempts: 4, results: {} });
+        vi.spyOn(tracker, 'loadSessions').mockImplementation(async () => [older, running]);
+        // Profit follows attempts, as it does for a real session
+        vi.spyOn(viewer, 'computeSessionProfit').mockImplementation((s) => ({ profit: s.totalAttempts * 100 }));
+        vi.spyOn(viewer, 'createModal').mockImplementation(() => {});
+        vi.spyOn(viewer, 'renderTable').mockImplementation(() => {});
+        wasInitialized = viewer.isInitialized;
+        viewer.isInitialized = true;
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        delete tracker.deleteSessions;
+        viewer.isInitialized = wasInitialized;
+        viewer.sessions = [];
+        viewer.filteredSessions = [];
+        viewer.profitCache.clear();
+    });
+
+    const figures = () => {
+        const row = viewer.filteredSessions.find((s) => s.id === 'running');
+        return { attempts: row.totalAttempts, profit: viewer.profitCache.get('running').profit };
+    };
+
+    test('a sort after more attempts keeps the attempts and the profit of one moment', async () => {
+        await viewer.openModal();
+        running.totalAttempts = 25;
+        viewer.applyFilters();
+        expect(figures()).toEqual({ attempts: 10, profit: 1000 });
+    });
+
+    test('deleting another row brings both up to date', async () => {
+        await viewer.openModal();
+        running.totalAttempts = 25;
+        tracker.deleteSessions = async () => {
+            tracker.loadSessions.mockImplementation(async () => [running]);
+        };
+        await viewer.deleteSession('older');
+        expect(viewer.filteredSessions.map((s) => s.id)).toEqual(['running']);
+        expect(figures()).toEqual({ attempts: 25, profit: 2500 });
     });
 });

@@ -375,10 +375,12 @@ export function describePartyProfiles(characterObj, profileList, now = Date.now(
     const members = [];
     // The live character's `partySlotMap` is frozen at login and emptied for a whole battle, so the
     // roster comes from dataManager (the newer of the last fight's and the last login payload's). A
-    // bridged character (simulator page) has no live roster; its slot map is all there is.
+    // bridged character (simulator page) has no live roster; its slot map is all there is, and a
+    // disbanded party's names nobody.
+    const bridgedParty = characterObj?.partyInfo;
     const roster = isLiveCharacter(characterObj)
         ? dataManager.getPartyMembers().members
-        : Object.values(characterObj?.partyInfo?.partySlotMap || {});
+        : Object.values((bridgedParty?.party?.status !== 'disbanded' && bridgedParty?.partySlotMap) || {});
     for (const member of roster) {
         if (!member?.characterID || sameCharacterId(member.characterID, ownerId)) continue;
         const profile =

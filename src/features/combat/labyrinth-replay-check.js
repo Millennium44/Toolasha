@@ -153,6 +153,23 @@ export function binomialMarginPct(rate, trials) {
 }
 
 /**
+ * The band on an observed clear rate, as a percent of the predicted one: the fights' own spread, and never less
+ * than the spread that many fights would have if the prediction were right. A group that all cleared (or all
+ * lost) has no spread of its own, so 5 clears in 5 against a predicted 90% read as a sim that is wrong.
+ *
+ * @param {number[]} samples - 1 per clear, 0 per loss
+ * @param {number} predicted - Predicted clear rate, 0..1
+ * @param {number} fights
+ * @returns {number|null}
+ */
+function clearRateMarginPct(samples, predicted, fights) {
+    const own = widenedMarginPct(samples);
+    const expected = predicted <= 1 ? binomialMarginPct(predicted, fights) : null;
+    if (own === null || expected === null) return own ?? expected;
+    return Math.max(own, expected);
+}
+
+/**
  * Signed deviation of an observed value from a predicted one, as a percent of
  * the prediction. Positive means observed ran higher than the sim expected.
  *
@@ -1194,7 +1211,9 @@ export function compareLab(observed, predicted) {
         observed.clearRate,
         predicted.clearRate,
         observed.clearSamples,
-        observed.fights
+        observed.fights,
+        0,
+        clearRateMarginPct(observed.clearSamples, predicted.clearRate, observed.fights)
     );
     const seconds = compareMetric(
         'secondsPerFight',

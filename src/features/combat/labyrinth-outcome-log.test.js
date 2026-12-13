@@ -91,6 +91,25 @@ describe('foldFloorOutcomes', () => {
         expect(state.totals[MIMIC]).toBeUndefined();
     });
 
+    test('a room fought and lost, then shrouded, keeps its losses and gains no clear', () => {
+        const lost = [combat({ entryCount: 2 }), combat({ monsterHrid: '/monsters/wark' })];
+        const first = foldFloorOutcomes({}, {}, readFloorRooms([lost]), { scope: 'run|1' });
+        const shrouded = readFloorRooms([[clearedRoom(), lost[1]]]);
+        const second = foldFloorOutcomes(first.totals, first.seen, shrouded, { scope: 'run|1', shroudOnly: true });
+        expect(second.totals[MIMIC]).toMatchObject({ attempts: 2, clears: 0 });
+        // ...and the next sighting of the same cleared room does not count it late
+        const third = foldFloorOutcomes(second.totals, second.seen, shrouded, { scope: 'run|1' });
+        expect(third.totals[MIMIC]).toMatchObject({ attempts: 2, clears: 0 });
+    });
+
+    test('two rooms clearing in one update with a shroud gone cannot be told apart, so the win stands', () => {
+        const before = [combat({ entryCount: 1 }), combat({ monsterHrid: '/monsters/wark' })];
+        const first = foldFloorOutcomes({}, {}, readFloorRooms([before]), { scope: 'run|1' });
+        const both = readFloorRooms([[clearedRoom(), clearedRoom()]]);
+        const second = foldFloorOutcomes(first.totals, first.seen, both, { scope: 'run|1', shroudOnly: true });
+        expect(second.totals[MIMIC]).toMatchObject({ attempts: 1, clears: 1 });
+    });
+
     test('the same floor folded twice counts once', () => {
         const rooms = readFloorRooms(grid([combat({ entryCount: 3, isCleared: true })]));
         const first = foldFloorOutcomes({}, {}, rooms, { scope: 'run|1' });

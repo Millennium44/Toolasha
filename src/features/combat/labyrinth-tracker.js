@@ -6,6 +6,7 @@
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import { isFromActiveSocket } from './labyrinth-activity.js';
+import { readFloorRooms, supplySighting, onlyShroudSpent, clearWasShroud } from './labyrinth-outcome-log.js';
 import config from '../../core/config.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
@@ -53,6 +54,7 @@ const SKILLING_ROOM_TYPE = '/labyrinth_room_types/skilling';
 class LabyrinthTracker {
     constructor() {
         this.prevRoomData = null;
+        this.prevSupplies = null;
         this.monsterBestLevels = {};
         // Kept through the shared load/save discipline: a read that could not
         // be made keeps the levels in memory rather than blanking them, and a
@@ -115,6 +117,7 @@ class LabyrinthTracker {
             }
 
             this.prevRoomData = null;
+            this.prevSupplies = null;
             this.updateListeners = [];
             // The bests are one character's; forgotten here so the next initialize
             // — which is how a character switch arrives — reads the arriving
@@ -140,9 +143,11 @@ class LabyrinthTracker {
             return;
         }
 
+        const supplies = supplySighting(data.labyrinth);
         if (this.prevRoomData) {
-            this.diffRooms(this.prevRoomData, roomData);
+            this.diffRooms(this.prevRoomData, roomData, onlyShroudSpent(this.prevSupplies, supplies));
         }
+        this.prevSupplies = supplies;
 
         // Deep-copy to snapshot current state
         this.prevRoomData = roomData.map((row) => row.map((cell) => (cell ? { ...cell } : null)));
@@ -152,8 +157,16 @@ class LabyrinthTracker {
      * Compare previous and current room grids to find newly cleared rooms
      * @param {Array} prevRooms - Previous room grid snapshot
      * @param {Array} currRooms - Current room grid
+     * @param {boolean} [shroudOnly] - Only a shroud was spent between the two
      */
-    diffRooms(prevRooms, currRooms) {
+    diffRooms(prevRooms, currRooms, shroudOnly = false) {
+        // A room fought and lost, then shrouded, carries entries and still was not won
+        const wasCleared = (coord) => {
+            const [x, y] = coord.split(',');
+            return !!prevRooms[y]?.[x]?.isCleared;
+        };
+        if (clearWasShroud(shroudOnly, readFloorRooms(currRooms), wasCleared)) return;
+
         for (let row = 0; row < currRooms.length; row++) {
             for (let col = 0; col < currRooms[row].length; col++) {
                 const prev = prevRooms[row]?.[col];

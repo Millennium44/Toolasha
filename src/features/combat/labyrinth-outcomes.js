@@ -24,12 +24,14 @@ import {
     accuracyBySubject,
     totalsSince,
     foldRoomResult,
+    floorScope,
+    supplySighting,
+    onlyShroudSpent,
 } from './labyrinth-outcome-log.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { CLEAR_FOLD_LIMIT } from '../../utils/cleared-record.js';
-import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
  * Deciding a side needs far fewer fights than measuring a rate
@@ -358,6 +360,7 @@ export const outcomeMethods = {
         outcomeOwner = null;
         this._outcomes = {};
         this._outcomesSeen = {};
+        this._outcomeSupplies = null;
         this._baseline = null;
         this._outcomesClearedAt = 0;
         this._baselineClearedAt = 0;
@@ -379,7 +382,7 @@ export const outcomeMethods = {
      * @returns {string}
      */
     outcomeScope(labyrinth) {
-        return `${labyrinthRunStamp(labyrinth?.startedAt)}|${Math.floor(Number(labyrinth?.currentFloor) || 0)}`;
+        return floorScope(labyrinth);
     },
 
     /**
@@ -445,6 +448,11 @@ export const outcomeMethods = {
         const roomData = labyrinth?.roomData;
         if (!roomData) return;
         const started = this._outcomeGeneration || 0;
+        const scope = this.outcomeScope(labyrinth);
+        // Read before the await, so each grid is compared with the one that arrived just before it
+        const supplies = supplySighting(labyrinth);
+        const shroudOnly = onlyShroudSpent(this._outcomeSupplies, supplies);
+        this._outcomeSupplies = supplies;
         await this.loadOutcomes();
         // This grid is the departing character's floor if a switch landed in
         // the load — `forgetOutcomes()` emptied the totals for the arriving
@@ -453,7 +461,8 @@ export const outcomeMethods = {
         if ((this._outcomeGeneration || 0) !== started) return;
 
         const folded = foldFloorOutcomes(this._outcomes, this._outcomesSeen, readFloorRooms(roomData), {
-            scope: this.outcomeScope(labyrinth),
+            scope,
+            shroudOnly,
             predictedFor: (hrid, level, kind) => this.predictedClearChance(hrid, level, kind),
         });
         this._outcomes = stampOutcomeUpdates(this._outcomes, folded.totals);
@@ -626,7 +635,7 @@ export const outcomeMethods = {
     /** Throw the fight record away and start counting again */
     async resetOutcomes() {
         this._outcomes = {};
-        this._outcomesSeen = {};
+        // `_outcomesSeen` stays: it is what stops the next update counting this floor's earlier entries again
         this._baseline = null;
         this._outcomesLoaded = true;
         // Stamped, so a peer that still holds the old buckets cannot restate

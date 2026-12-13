@@ -245,7 +245,9 @@ class DecomposeHistoryViewer {
      * which decides when the pane is visible.
      */
     async openModal() {
-        this.sessions = await decomposeHistoryTracker.loadSessions();
+        // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
+        // the new attempts beside the profit worked out for the old ones
+        this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
         this.includePreFix = await loadIncludePreFix('decompose');
         // Torn down (character switch, feature off) while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
@@ -1882,8 +1884,8 @@ class DecomposeHistoryViewer {
         const input = document.createElement('input');
         input.type = 'date';
         input.value = value;
-        if (minDate) input.min = minDate.toISOString().split('T')[0];
-        if (maxDate) input.max = maxDate.toISOString().split('T')[0];
+        if (minDate) input.min = this.formatLocalDateValue(minDate);
+        if (maxDate) input.max = this.formatLocalDateValue(maxDate);
         input.style.cssText = `
             width: 100%; padding: 6px; background: #1a1a1a;
             border: 1px solid #555; border-radius: 3px; color: #fff; margin-bottom: 10px;
@@ -2026,7 +2028,8 @@ class DecomposeHistoryViewer {
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await decomposeHistoryTracker.deleteSessions(ids);
-            this.sessions = await decomposeHistoryTracker.loadSessions();
+            this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
+            this.profitCache.clear();
         } catch (error) {
             console.error('[DecomposeHistoryViewer] Failed to delete session:', error);
         }
@@ -2294,7 +2297,7 @@ class DecomposeHistoryViewer {
             return;
         }
 
-        this.sessions = await decomposeHistoryTracker.loadSessions();
+        this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();

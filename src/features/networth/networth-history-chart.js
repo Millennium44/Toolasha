@@ -100,7 +100,8 @@ class NetworthHistoryChart {
         if (prefs.movingAvgWindow !== undefined) this.movingAvgWindow = prefs.movingAvgWindow;
         if (prefs.categoryVisibility !== undefined)
             this.categoryVisibility = { ...this.categoryVisibility, ...prefs.categoryVisibility };
-        if (prefs.activeRange !== undefined) this.activeRange = prefs.activeRange;
+        // A build that saved 'custom' saved no dates with it, so there is no range to restore
+        if (Object.hasOwn(RANGE_MS, prefs.activeRange)) this.activeRange = prefs.activeRange;
     }
 
     /**
@@ -653,7 +654,7 @@ class NetworthHistoryChart {
         const fromMs = fromInput.value ? new Date(fromInput.value + 'T00:00:00').getTime() : 0;
         const toMs = toInput.value ? new Date(toInput.value + 'T23:59:59').getTime() : Date.now();
 
-        this.activeRange = 'custom';
+        // activeRange stays the last preset: it is what is saved and reopened, and the dates are not
         this.renderChart('custom', fromMs, toMs);
     }
 
@@ -1207,6 +1208,16 @@ class NetworthHistoryChart {
         // Build current items map from live data
         const currentItems = {};
         const gameData = dataManager.getInitClientData();
+        // Summed like takeDetailSnapshot: a worn piece and its spares in the bag share one key
+        const addItem = (key, count, value, name) => {
+            const held = currentItems[key];
+            if (held) {
+                held.count += count;
+                held.value += value;
+            } else {
+                currentItems[key] = { count, value, name };
+            }
+        };
 
         // Gold — the counted coins, matching what the detail snapshots record:
         // coin is an excludable item, and comparing an on-hand balance against
@@ -1220,24 +1231,17 @@ class NetworthHistoryChart {
 
         // Inventory items
         for (const item of currentData.currentAssets.inventory.breakdown) {
-            if (!item.itemHrid) continue;
+            // Gold already owns the coin entry above, as it does in the snapshot
+            if (!item.itemHrid || item.itemHrid === '/items/coin') continue;
             const key = `${item.itemHrid}:${item.enhancementLevel || 0}`;
-            currentItems[key] = {
-                count: item.count || 0,
-                value: Math.round(item.value || 0),
-                name: item.name,
-            };
+            addItem(key, item.count || 0, Math.round(item.value || 0), item.name);
         }
 
         // Equipped items
         for (const item of currentData.currentAssets.equipped.breakdown) {
             if (!item.itemHrid) continue;
             const key = `${item.itemHrid}:${item.enhancementLevel || 0}`;
-            currentItems[key] = {
-                count: 1,
-                value: Math.round(item.value || 0),
-                name: item.name,
-            };
+            addItem(key, 1, Math.round(item.value || 0), item.name);
         }
 
         // Houses (fixed assets)
@@ -1261,11 +1265,7 @@ class NetworthHistoryChart {
         // Ability books (fixed assets)
         for (const book of currentData.fixedAssets.abilityBooks.breakdown) {
             if (!book.itemHrid) continue;
-            currentItems[`abilitybook:${book.itemHrid}`] = {
-                count: book.count || 1,
-                value: Math.round(book.value || 0),
-                name: book.name,
-            };
+            addItem(`abilitybook:${book.itemHrid}`, book.count || 1, Math.round(book.value || 0), book.name);
         }
 
         // Market listings
