@@ -36,6 +36,7 @@ const game = vi.hoisted(() => ({
     stored: new Map(),
     settingOn: true,
     opened: [],
+    connected: true,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -79,6 +80,10 @@ vi.mock('../../core/data-manager.js', () => ({
         on: () => {},
         off: () => {},
     },
+}));
+
+vi.mock('../../core/connection-state.js', () => ({
+    default: { isConnected: () => game.connected },
 }));
 
 vi.mock('../../core/storage.js', () => ({
@@ -263,6 +268,7 @@ beforeEach(() => {
         guildMeta: null,
         settingOn: true,
         opened: [],
+        connected: true,
     });
     game.stored.clear();
     observer.handlers = [];
@@ -793,6 +799,30 @@ describe('quick refresh vs a return', () => {
         await feature.initialize();
 
         expect(game.stored.get('sessionBriefingLastAlive_char-1')).toBe(now);
+    });
+});
+
+describe('presence while the socket is gone', () => {
+    test('a page taken over by another device stamps nothing, so a reload hours later is a return', async () => {
+        await feature.initialize();
+        game.stored.delete('sessionBriefingLastAlive_char-1');
+
+        // close 1005: the tab sits on the Disconnected overlay; pressing Refresh fires pagehide
+        game.connected = false;
+        window.dispatchEvent(new Event('pagehide'));
+        await Promise.resolve();
+
+        expect(game.stored.has('sessionBriefingLastAlive_char-1')).toBe(false);
+    });
+
+    test('a connected page still stamps on pagehide', async () => {
+        await feature.initialize();
+        game.stored.delete('sessionBriefingLastAlive_char-1');
+
+        window.dispatchEvent(new Event('pagehide'));
+        await Promise.resolve();
+
+        expect(game.stored.has('sessionBriefingLastAlive_char-1')).toBe(true);
     });
 });
 
