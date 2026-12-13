@@ -646,6 +646,23 @@ describe('lifecycle', () => {
         vi.restoreAllMocks();
     });
 
+    test('a failed Refresh says so in the header rather than the last costing time', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        ironCowFarmPanel.show();
+        await ironCowFarmPanel.load();
+        await ironCowFarmPanel.refresh();
+        expect(ironCowFarmPanel.statusEl.textContent).toMatch(/^costed /);
+
+        loop.result = new Error('nope');
+        await ironCowFarmPanel.refresh();
+        expect(ironCowFarmPanel.statusEl.textContent).toBe('Costing failed — see the console.');
+
+        loop.result = null;
+        await ironCowFarmPanel.refresh();
+        expect(ironCowFarmPanel.statusEl.textContent).toBe('Nothing to cost — game data has not loaded.');
+        vi.restoreAllMocks();
+    });
+
     test('the action-bar strip starts with the feature and stops with it', async () => {
         const { default: strip } = await import('./ironcow-action-strip.js');
         await ironCowFarmPanel.initialize();

@@ -513,6 +513,8 @@ class IronCowFarmPanel {
         // whatever `load()` had just correctly set up for them.
         this.busy = true;
         this._status('Costing…');
+        // Said after the redraw below, which otherwise puts "costed <the old time>" over it
+        let failure = '';
         try {
             const loop = await calculateStarfruitLoop();
             if (!this._owns(owner)) {
@@ -526,14 +528,15 @@ class IronCowFarmPanel {
                 this.pricedAt = loop.computedAt || Date.now();
                 await saveSnapshot(loop);
             } else {
-                this._status('Nothing to cost — game data has not loaded.');
+                failure = 'Nothing to cost — game data has not loaded.';
             }
         } catch (error) {
             console.error('[IronCow] Costing the loop failed:', error);
-            this._status('Costing failed — see the console.');
+            failure = 'Costing failed — see the console.';
         } finally {
             this.busy = false;
             this._render();
+            if (failure) this._status(failure);
         }
     }
 
