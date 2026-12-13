@@ -1745,7 +1745,6 @@ class EnhancementUI {
         const color = worth.net >= 0 ? STYLE.colors.success : STYLE.colors.danger;
         const sign = worth.net >= 0 ? '+' : '−';
         const detailsId = `worth-details-${session.id}`;
-        const keep = 1 - worth.sellTax;
         const feePct = (worth.sellTax * 100).toFixed(0);
         // Attempts a reload gap missed were never costed, so the net is at most what it reads
         const gapNote =
@@ -1772,8 +1771,8 @@ class EnhancementUI {
             </div>`;
         html += `<div id="${detailsId}" style="display: none; margin-left: 10px; margin-top: 3px;">`;
         html += row(`+${worth.level} sale value`, this.formatNumber(worth.valueN));
-        html += row(`After ${feePct}% sell fee`, this.formatNumber(worth.valueN * keep));
-        html += row(`Starting +${worth.baseLevel} value (after fee)`, `− ${this.formatNumber(worth.value0 * keep)}`);
+        html += row(`After ${feePct}% sell fee`, this.formatNumber(worth.netN));
+        html += row(`Starting +${worth.baseLevel} value (after fee)`, `− ${this.formatNumber(worth.net0)}`);
         html += row('Spent enhancing', `− ${this.formatNumber(worth.spent)}`);
         if (gapNote) html += row(gapNote, 'net is at most', STYLE.colors.textSecondary);
         html += row('Net', `${netPrefix}${sign}${this.formatNumber(Math.abs(worth.net))}`, color);

@@ -17,7 +17,7 @@
  * Idea for the hourly rate from MWI Hourly Rate Show (wangchyan, MIT).
  */
 
-import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 
 /**
  * Recover the item, target level, success and attempt count from a loot-log
@@ -218,14 +218,15 @@ export function computeEnhancingSummary(run, deps) {
     // Worth it: +N resale (after fee) minus base given up (after fee) minus spent. A base item
     // with no sale price is unknown, not worth 0: a successful run would then book the whole +N value as
     // profit. (A failed run ends where it began, so its base cancels and the loss is the spend.)
-    const keep = 1 - marketTax;
+    // What a sale nets is floored per unit, as the game pays it (floor(price * 0.96)); no tax leaves the price as is
+    const net = (price) => (marketTax > 0 ? floorPriceAfterTax(price, marketTax) : price);
     const baseQuote = itemValue(run.baseHrid, 0);
     const baseValue = baseQuote > 0 ? baseQuote : null;
     let finalValue;
     let profit;
     if (run.success) {
         finalValue = itemValue(run.baseHrid, run.targetLevel) ?? null;
-        profit = finalValue == null || baseValue == null ? null : finalValue * keep - baseValue * keep - totalActual;
+        profit = finalValue == null || baseValue == null ? null : net(finalValue) - net(baseValue) - totalActual;
     } else {
         finalValue = baseValue;
         profit = -totalActual;

@@ -83,8 +83,10 @@ vi.mock('../../utils/profit-constants.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculateActionsPerHour: (t) => (t > 0 ? 3600 / Math.max(3, t) : 0),
-    calculatePriceAfterTax: (price, tax = 0.02) => price * (1 - tax),
+    // One unit's price, floored to whole coins as the real helper does
+    calculatePriceAfterTax: (price, tax = 0.02) => Math.floor(price * (1 - tax) + 1e-9),
     calculateValueAfterTax: (price, tax = 0.02) => price * (1 - tax),
+    calculateSaleTax: (price, tax = 0.02) => price - Math.floor(price * (1 - tax) + 1e-9),
     outputTaxRate: (tax = 0.02) => tax,
     calculateProfitPerAction: (perHour, actionsPerHour) => (actionsPerHour > 0 ? perHour / actionsPerHour : 0),
     calculateProfitPerDay: (perHour) => perHour * 24,
@@ -646,6 +648,21 @@ describe('calculateProfit — itemPrice reconciliation', () => {
             expect(mocks.bonusOptions.at(-1)).toEqual({ grossContainers: false });
         });
 
+        test('an output at 6 nets 5 a unit: the tax is 1 coin each, and a market-priced bonus drop pays its own', async () => {
+            simpleRecipe();
+            mocks.marketPrices['/items/cheese'] = 6;
+            mocks.bonusRevenue = {
+                totalBonusRevenue: 60,
+                taxExemptBonusRevenue: 0,
+                bonusDrops: [{ itemHrid: '/items/shard', dropsPerHour: 10, priceEach: 6, revenuePerHour: 60 }],
+            };
+
+            const result = await profitCalculator.calculateProfit('/items/cheese');
+
+            // 360 cheese at a tax of 1 (6 nets 5), plus 10 shards at 1; 4% of the revenue would have been 0.24 each
+            expect(result.marketTax).toBeCloseTo(370, 6);
+        });
+
         test('keepSellTax ignores the setting, for consumers that value output as a sale', async () => {
             simpleRecipe();
             mocks.marketPrices['/items/cheese'] = 100;
@@ -663,7 +680,14 @@ describe('calculateProfit — itemPrice reconciliation', () => {
         simpleRecipe();
         mocks.marketPrices['/items/cheese'] = 100;
         mocks.efficiencyContext.efficiencyMultiplier = 2;
-        mocks.bonusRevenue = { totalBonusRevenue: 1000, taxExemptBonusRevenue: 600 };
+        mocks.bonusRevenue = {
+            totalBonusRevenue: 1000,
+            taxExemptBonusRevenue: 600,
+            bonusDrops: [
+                { itemHrid: '/items/shard', dropsPerHour: 4, priceEach: 100, revenuePerHour: 400 },
+                { itemHrid: '/items/chest', dropsPerHour: 6, priceEach: 100, revenuePerHour: 600, taxExempt: true },
+            ],
+        };
 
         const result = await profitCalculator.calculateProfit('/items/cheese');
 
@@ -844,6 +868,20 @@ describe('calculateProfit — enhancement carried through an upgrade craft', () 
 
         const plain = await profitCalculator.calculateProfit('/items/upgraded');
         expect(plain.outputVariants).toBeNull();
+    });
+
+    test('an expected (averaged) enhanced price is taxed unfloored, a listing price is floored', async () => {
+        setup();
+        // Expected output (2001 + 4000) / 2 = 3000.5: an average, not a listing, so no whole-coin floor
+        mocks.marketPrices['/items/upgraded:3'] = 2001;
+        const enhanced = await profitCalculator.calculateProfit('/items/upgraded', { upgradeItemLevel: 5 });
+        expect(enhanced.outputPrice).toBeCloseTo(3000.5, 6);
+        expect(enhanced.priceAfterTax).toBeCloseTo(3000.5 * 0.98, 6);
+
+        // A plain output is one listing and floors: 1001 * 0.98 = 981.0
+        mocks.marketPrices['/items/upgraded'] = 1005;
+        const plain = await profitCalculator.calculateProfit('/items/upgraded');
+        expect(plain.priceAfterTax).toBe(Math.floor(1005 * 0.98));
     });
 
     test('a recipe that retains enhancement carries the whole level', async () => {

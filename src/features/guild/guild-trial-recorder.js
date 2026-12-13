@@ -104,21 +104,36 @@ export const GAP_AFTER_MS = 3 * SNAPSHOT_MS;
 export const RECONCILE_WAIT_MS = 2 * 60_000;
 
 /**
- * Storage key for a guild's most recent session.
+ * Storage key for a character's most recent session in a guild.
  *
- * Falls back to the character rather than to one shared bucket, for the reason
- * `guildTrialsStorageKey` spells out: two characters in one tab must not read
- * each other's trials back.
+ * One key per guild AND character: two alts in one guild used to share a single key, and the one that wrote
+ * last replaced the other's capture. Before the guild's name is known it falls back to the character alone,
+ * for the reason `guildTrialsStorageKey` spells out: two characters in one tab must not read each other's
+ * trials back. A guild with no character id yet gets the shared key of builds before this one
+ * ({@link legacyTrialSessionStorageKey}).
  *
  * @param {string|null} guildName - Guild name, or null before it is known
- * @param {string|number|null} [characterId] - The viewing character, for the fallback key
+ * @param {string|number|null} [characterId] - The viewing character
  * @returns {string} Storage key
  */
 export function trialSessionStorageKey(guildName, characterId = null) {
-    if (guildName) return `${KEY_PREFIX}_${guildName}`;
-    return characterId === null || characterId === undefined
-        ? `${KEY_PREFIX}_default`
-        : `${KEY_PREFIX}_char_${characterId}`;
+    const hasCharacter = characterId !== null && characterId !== undefined;
+    if (guildName) return hasCharacter ? `${KEY_PREFIX}_${guildName}__${characterId}` : `${KEY_PREFIX}_${guildName}`;
+    return hasCharacter ? `${KEY_PREFIX}_char_${characterId}` : `${KEY_PREFIX}_default`;
+}
+
+/**
+ * The one key per guild that every alt shared before sessions were kept per character. An older build still
+ * reads and writes only this key. A newer one reads it once, as the answer for a character with no key of its
+ * own yet, and never writes or deletes it.
+ *
+ * @param {string|null} guildName - Guild name
+ * @param {string|number|null} [characterId] - The viewing character
+ * @returns {string|null} The shared key, or null when it is also the character's own key (no guild or no id)
+ */
+export function legacyTrialSessionStorageKey(guildName, characterId = null) {
+    if (!guildName || characterId === null || characterId === undefined) return null;
+    return `${KEY_PREFIX}_${guildName}`;
 }
 
 /**
@@ -1136,11 +1151,10 @@ class GuildTrialRecorder {
      * @returns {Promise<void>}
      */
     async _restoreFromStorage() {
-        const key = trialSessionStorageKey(this.guildName, this.characterId);
         const scopedCharacterId = this.characterId;
         const scopedGuildName = this.guildName;
         try {
-            const stored = await storage.get(key, STORE_NAME, null);
+            const stored = await this._readStoredSession(scopedGuildName, scopedCharacterId);
             // Stale by the time the read lands: a guild or character switch,
             // or a session already open, makes this read's answer moot
             if (this.characterId !== scopedCharacterId || this.guildName !== scopedGuildName) return;
@@ -1179,6 +1193,26 @@ class GuildTrialRecorder {
         }
     }
 
+    /**
+     * What a character's key holds. A character with no key of its own yet (nothing written since sessions went
+     * per character) is answered from the guild's old shared key instead, when that key's session is nobody
+     * else's. That key is only read: left where it is for an older build, and never written back, so a capture
+     * made since is never replaced by it.
+     *
+     * @param {string|null} guildName - Guild whose key to read, fixed by the caller before any await
+     * @param {string|number|null} characterId - Character whose key to read, fixed likewise
+     * @returns {Promise<*>} Whatever `storage.get` answered with
+     */
+    async _readStoredSession(guildName, characterId) {
+        const stored = await storage.get(trialSessionStorageKey(guildName, characterId), STORE_NAME, null);
+        if (stored !== null && stored !== undefined) return stored;
+        const legacyKey = legacyTrialSessionStorageKey(guildName, characterId);
+        if (!legacyKey) return stored;
+        const shared = await storage.get(legacyKey, STORE_NAME, null);
+        const owner = this._unwrap(shared).session?.characterId ?? null;
+        return owner !== null && String(owner) !== String(characterId) ? stored : shared;
+    }
+
     /** Write the session down, and whatever is still waiting on the game's totals; not awaited by callers on the render path */
     async _persist() {
         try {
@@ -1200,11 +1234,7 @@ class GuildTrialRecorder {
     async loadSession() {
         if (this.session) return this.session;
         try {
-            const stored = await storage.get(
-                trialSessionStorageKey(this.guildName, this.characterId),
-                STORE_NAME,
-                null
-            );
+            const stored = await this._readStoredSession(this.guildName, this.characterId);
             return this._unwrap(stored).session;
         } catch (error) {
             console.error('[GuildTrialRecorder] Reading the session failed:', error);

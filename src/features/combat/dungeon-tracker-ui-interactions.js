@@ -494,9 +494,13 @@ class DungeonTrackerUIInteractions {
         if (!clearBtn) return;
 
         clearBtn.addEventListener('click', async () => {
+            // A run being fought now is not history yet: it stays, and is recorded when it ends
+            const inProgressStart = dungeonTracker.getInProgressRunStart?.() ?? null;
             const confirmed = await askChoice({
                 title: 'Delete all run history',
-                message: 'Delete ALL run history data?\n\nThis cannot be undone!',
+                message:
+                    'Delete ALL run history data?\n\nThis cannot be undone!' +
+                    (inProgressStart === null ? '' : '\n\nThe run in progress is kept and recorded when it ends.'),
                 choices: [
                     { value: 'delete', label: 'Delete everything', tone: 'danger' },
                     { value: null, label: 'Cancel' },
@@ -505,7 +509,7 @@ class DungeonTrackerUIInteractions {
             if (confirmed) {
                 try {
                     // Clear unified storage completely
-                    await dungeonTrackerStorage.clearAllRuns();
+                    await dungeonTrackerStorage.clearAllRuns({ inProgressStart });
                     alert('All run history cleared.');
 
                     // Refresh both history and chart display

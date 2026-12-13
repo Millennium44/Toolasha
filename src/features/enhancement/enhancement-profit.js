@@ -11,7 +11,7 @@
  *    gave up minus what you spent — did enhancing it pay off.
  */
 
-import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { deriveUnpricedInput, getGapAttempts, getMirrorUsage, getProtectionUsage } from './enhancement-session.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -107,7 +107,7 @@ export const MARKET_SELL_TAX = MARKET_TAX;
  * @param {number} [sellTax] - Fraction taken on a sale; `MARKET_SELL_TAX`, or `0` for the
  *   current Iron Cow character, which has no market access to sell an enhanced piece on
  * @returns {{level:number, baseLevel:number, spent:number, valueN:number|null, value0:number|null,
- *   net:number|null, sellTax:number, gapAttempts:number}|null} null when an input was unpriced; `value0` is the sale price at `baseLevel`, the session's start level; `gapAttempts` is how many attempts a
+ *   netN:number, net0:number, net:number|null, sellTax:number, gapAttempts:number}|null} null when an input was unpriced; `value0` is the sale price at `baseLevel`, the session's start level; `gapAttempts` is how many attempts a
  *   reload gap missed, whose cost is not in `spent` (so `net` is at most the true figure)
  */
 export function valueVsCost(session, getPrices, sellTax = isIronCowCharacter() ? 0 : MARKET_SELL_TAX) {
@@ -130,14 +130,18 @@ export function valueVsCost(session, getPrices, sellTax = isIronCowCharacter() ?
 
     if (valueN == null || value0 == null)
         return { level, baseLevel, spent, valueN, value0, net: null, sellTax, gapAttempts };
-    const keep = 1 - sellTax;
+    // Each piece is one listing, and the game pays floor(price * 0.96) for it
+    const netN = floorPriceAfterTax(valueN, sellTax);
+    const net0 = floorPriceAfterTax(value0, sellTax);
     return {
         level,
         baseLevel,
         spent,
         valueN,
         value0,
-        net: valueN * keep - value0 * keep - spent,
+        netN,
+        net0,
+        net: netN - net0 - spent,
         sellTax,
         gapAttempts,
     };

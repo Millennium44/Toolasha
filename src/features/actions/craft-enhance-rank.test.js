@@ -560,6 +560,19 @@ describe('craftUnitFigures', () => {
         expect(figures.otherNetPerUnit).toBeCloseTo(500, 6);
     });
 
+    test('the output tax backed out is the one the calculator took per unit: a unit at 6 netted 5', () => {
+        // 100 units an hour at 6, each netting 5 (the game floors the tax per unit): 500 net, less 5000 and 1000
+        const cheap = profit({
+            outputPrice: 6,
+            priceAfterTax: 5,
+            revenuePerHour: 600,
+            profitPerHour: 500 - 5000 - 1000,
+        });
+        const figures = craftUnitFigures({ materialCostPerAction: 50, profit: cheap, taxRate: 0.04 });
+        // Nothing beyond the sale, materials and tea, so other is 0 (4% of 600 would have left 0.76 a unit of it)
+        expect(figures.otherNetPerUnit).toBeCloseTo(0, 6);
+    });
+
     test('a recipe with no output rate has no figures', () => {
         expect(
             craftUnitFigures({ materialCostPerAction: 1, profit: profit({ totalItemsPerHour: 0 }), taxRate: 0 })
