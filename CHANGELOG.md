@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth torch plan counts the cleared entrance out
+
+The rush advisor counted the entrance room on every floor, which the game hands over already cleared and which costs no torch; each floor now needs one torch fewer (a full clear of floors 1-3 is 74, not 77).
+
+### Constellation Temple keys, chests and waves
+
+The new dungeon's entry key, chest key and both chests are tracked like the other dungeons', and its run tracker knows it has 50 waves.
+
+### Enhancing protection fixes
+
+With the item being enhanced and the protection slot holding copies at the same level, the copy on the bench is no longer counted as a spare protection, and emptying the protection slot now redraws the costs table instead of keeping the old item's column.
+
+### Market history delete after a restore
+
+Deleting a row right after restoring a full backup now says to reload the page first, instead of asking to try again.
+
+### Overlay layout read notice
+
+Picking a saved overlay layout from Ctrl+K that could not be read now shows a notice that it was left untouched, instead of doing nothing.
+
+### Custom tabs follow the right loadout
+
+A loadout bound to a tab from now on is remembered by its id, so two loadouts with the same name stay apart and renaming it keeps the tab's items; tabs bound earlier keep matching by name until the loadout is bound again.
+
 ### Market tax rounds down per unit everywhere
 
 Net worth, Bulk Sell's patient premium, the guild exchange advisor and the enhancing tooltip's minimum sell price now take the 4% tax per unit, rounded down, like the game.
