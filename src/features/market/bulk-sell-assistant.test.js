@@ -1021,7 +1021,7 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 1 };
             const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
 
-            expect(bulkSell._tryVendorSell()).toBe(false);
+            expect(bulkSell._tryVendorSell({ insta: false, askPrice: 100, bidPrice: 90 })).toBe(false);
             expect(open).not.toHaveBeenCalled();
             open.mockRestore();
         });
@@ -1030,9 +1030,51 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             bulkSell.current = { itemHrid: COWBELL, enhancementLevel: 0, count: 1 };
             const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
 
-            expect(bulkSell._tryVendorSell()).toBe(true);
+            expect(bulkSell._tryVendorSell({ insta: false, askPrice: 100, bidPrice: 90 })).toBe(true);
             expect(open).toHaveBeenCalledWith(85, 82);
             open.mockRestore();
+        });
+
+        test('a listing stack is compared with the live book ask, an insta stack with the live bid', () => {
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 1 };
+            const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+
+            // bid 80 nets 76 (<= 85): the vendor wins an insta-sell; ask 100 nets 95: it loses a listing
+            expect(bulkSell._tryVendorSell({ insta: true, askPrice: 100, bidPrice: 80 })).toBe(true);
+            bulkSell._vendorMenuPending = false;
+            expect(bulkSell._tryVendorSell({ insta: false, askPrice: 100, bidPrice: 80 })).toBe(false);
+            open.mockRestore();
+        });
+
+        test('a stack worth the listing minimum reads the book first, then vendors when the vendor pays more', () => {
+            settings['market_bulkSellMinListingValue'] = 1500;
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 100 };
+            const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+            const nav = shortcuts.listing.length;
+
+            // Before the book: nothing is decided and nothing opened (the old cached-price check ran here)
+            bulkSell.decision = null;
+            bulkSell._decideAndOpen({
+                asks: [{ price: 80, orderQuantity: 10, filledQuantity: 0, createdTimestamp: new Date().toISOString() }],
+                bids: [{ price: 70, orderQuantity: 10, filledQuantity: 0 }],
+            });
+
+            // Ask 80 nets 76 < vendor 85, so the vendor menu opens and the market form does not
+            expect(open).toHaveBeenCalledWith(85, 76);
+            expect(shortcuts.listing.length).toBe(nav);
+            expect(bulkSell._vendorMenuPending).toBe(true);
+            open.mockRestore();
+        });
+
+        test('a book arriving twice while the vendor menu opens is decided once', () => {
+            bulkSell.state = 'preparing';
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 1 };
+            bulkSell._vendorMenuPending = true;
+            const decide = vi.spyOn(bulkSell, '_decideAndOpen');
+            bulkSell._onOrderBook({ marketItemOrderBooks: { itemHrid: '/items/cheese', orderBooks: [{}] } });
+            expect(decide).not.toHaveBeenCalled();
+            decide.mockRestore();
+            bulkSell._vendorMenuPending = false;
         });
     });
 

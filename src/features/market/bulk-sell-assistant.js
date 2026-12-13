@@ -2504,11 +2504,9 @@ class BulkSellAssistant {
         }
         if (live !== this.current.count) this.current.count = live;
 
-        // Vendor check runs BEFORE any marketplace navigation: the item action
-        // menu must be the only thing touching the UI, or the navigation's
-        // trailing clicks/re-renders dismiss it right after it opens
-        if (this._tryVendorSell()) return;
-
+        // The vendor comparison waits for the order book (`_decideAndOpen`): the book's own bid and ask are the
+        // market side of it, where the cached prices that used to stand in here could be hours old
+        this._vendorMenuPending = false;
         this._navigatedSinceClick = true;
         navigateToMarketplace(this.current.itemHrid, this.current.enhancementLevel);
         // No order book within the timeout → item isn't marketable right now
@@ -2516,32 +2514,19 @@ class BulkSellAssistant {
     }
 
     /**
-     * Vendor beats the market when its flat price matches or exceeds the
-     * cached market price net of the market tax (e.g. ask 100 → 96 net at the 4%
-     * tax, so a vendor paying 96 wins; a bag of cowbells is taxed 18%, so 100 → 82).
-     * Cached prices are plenty accurate for this comparison and let the
-     * decision happen without navigating the marketplace.
+     * Vendor beats the market when its flat price matches or exceeds what the market path this step would
+     * take pays net of the market tax (e.g. ask 100 → 96 net at the 4% tax, so a vendor paying 96 wins; a bag
+     * of cowbells is taxed 18%, so 100 → 82). Runs once the order book is in, so the market side is the live
+     * bid (when the rules insta-sell) or the banded ask (when they list), not a cached price.
+     * @param {{insta: boolean, askPrice: number, bidPrice: number}} result - `_evaluateBook` result
      * @returns {boolean} True when the vendor flow was opened
      */
-    _tryVendorSell() {
+    _tryVendorSell(result) {
         if (!config.getSetting('market_bulkSellVendorCheck')) return false;
         if (this.current.enhancementLevel !== 0) return false;
         const vendorPrice = dataManager.getInitClientData()?.itemDetailMap?.[this.current.itemHrid]?.sellPrice || 0;
         if (vendorPrice <= 0) return false;
-        const cached = marketAPI.getPrice(this.current.itemHrid, 0);
-        const ask = cached?.ask ?? null;
-        const bid = cached?.bid ?? null;
-        if (ask === null && bid === null) return false;
-
-        // Vendor must beat the market path the decision rules would actually
-        // take: below the minimum listing value the insta path is forced, so
-        // vendor competes with the bid; otherwise with the ask a listing
-        // would target
-        const rawMin = Number(config.getSettingValue('market_bulkSellMinListingValue', 1500000));
-        const minListingValue = Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : 1500000;
-        const stackValue = this.current.count * (ask ?? bid);
-        const wouldInsta = minListingValue > 0 && stackValue < minListingValue;
-        const referencePrice = (wouldInsta ? (bid ?? ask) : (ask ?? bid)) || 0;
+        const referencePrice = (result?.insta ? result.bidPrice : result?.askPrice || result?.bidPrice) || 0;
         if (referencePrice <= 0) return false;
         // Cowbell bags are taxed at 18%, everything else at MARKET_TAX — a flat
         // market rate here overstated the market side by 14% of the price and sent bags to the
@@ -2549,7 +2534,9 @@ class BulkSellAssistant {
         const tax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
         const marketNet = Math.floor(referencePrice * (1 - tax));
         if (vendorPrice < marketNet) return false;
-        return this._openVendorSell(vendorPrice, marketNet);
+        const opened = this._openVendorSell(vendorPrice, marketNet);
+        if (opened) this._vendorMenuPending = true;
+        return opened;
     }
 
     _onOrderBook(data) {
@@ -2557,6 +2544,8 @@ class BulkSellAssistant {
         // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
         // and one arriving after a skip, while the next item waits to open, is the skipped item's
         if (this.retryTimeout || this.advanceTimeout) return;
+        // The vendor menu is on its way for this step: a second copy of the book must not decide it again
+        if (this._vendorMenuPending) return;
         if (data.marketItemOrderBooks?.itemHrid !== this.current.itemHrid) return;
         clearTimeout(this.bookTimeout);
         this.bookTimeout = null;
@@ -2585,6 +2574,8 @@ class BulkSellAssistant {
             this._skip('no orders');
             return;
         }
+        // Vendor pays more than the market path would: the item menu replaces the market form for this step
+        if (this._tryVendorSell(result)) return;
         // Kept so a stack that grows before the press can be walked down the same book again
         this._book = book;
         this.decision = result.decision;
