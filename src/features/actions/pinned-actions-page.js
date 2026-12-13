@@ -45,6 +45,9 @@ const COLUMNS = [
     { key: 'expPerHour', label: 'XP/hr', align: 'right', filterable: false },
 ];
 
+/** How long a figure this page worked out is taken as current before it is worked out again */
+const STATS_FRESH_MS = 60_000;
+
 const GRID_COLUMNS = '28px 1fr 120px 50px 90px 90px';
 
 /**
@@ -432,7 +435,10 @@ class PinnedActionsPage {
 
             // A figure the action tiles cached is uncapped: this page ranks by the liquidity-capped
             // pace, so such a row paints at once and is still resolved through computeStats.
-            if (!isWarm || cachedStats.liquidityChecked !== true) {
+            // One this page worked out earlier paints too, and is redone once it is old: prices, gear and
+            // levels have moved since, and nothing else ever refreshes an alchemy pin.
+            const isFresh = Date.now() - (cachedStats?.checkedAt || 0) < STATS_FRESH_MS;
+            if (!isWarm || cachedStats.liquidityChecked !== true || !isFresh) {
                 pendingResolutions.push(this._resolveRowStats(row, actionHrid, details, pinnedItemHrid));
             }
         }
@@ -1219,7 +1225,14 @@ class PinnedActionsPage {
                 }
             }
 
-            const stats = { profitPerHour, expPerHour, liquidityLimit, liquidityChecked: true, hasMissingPrices };
+            const stats = {
+                profitPerHour,
+                expPerHour,
+                liquidityLimit,
+                liquidityChecked: true,
+                hasMissingPrices,
+                checkedAt: Date.now(),
+            };
             const cacheKey = pinnedItemHrid ? `${actionHrid}|${pinnedItemHrid}` : actionHrid;
             if (actionPanelSort.cachedStats === cache) cache[cacheKey] = stats;
 

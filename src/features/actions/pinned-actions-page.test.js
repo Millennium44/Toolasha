@@ -479,6 +479,23 @@ describe('loadActions', () => {
         });
     });
 
+    test('a figure this page worked out long ago paints at once, then is worked out again', async () => {
+        // Nothing but this page ever refreshes an alchemy pin, so it showed the first figure all session
+        mockActionPanelSort.cachedStats[ACTION_HRID] = {
+            profitPerHour: 9_000,
+            expPerHour: 300,
+            liquidityLimit: null,
+            liquidityChecked: true,
+            checkedAt: Date.now() - 60 * 60_000,
+        };
+        vi.spyOn(page, 'computeStats').mockResolvedValue({ profitPerHour: 4_000, expPerHour: 350 });
+
+        const loading = page.loadActions();
+        expect(page.allActions[0]).toMatchObject({ pending: false, profitPerHour: 9_000 });
+        await loading;
+        expect(page.allActions[0]).toMatchObject({ pending: false, profitPerHour: 4_000, expPerHour: 350 });
+    });
+
     test('a figure that lands after a character switch is not filed as the new character’s', async () => {
         const hrid = '/actions/foraging/apple';
         const before = mockActionPanelSort.cachedStats;
