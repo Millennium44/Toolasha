@@ -55,7 +55,7 @@ import {
 } from './best-protection-plan.js';
 import { publishPlanBill, planBillKey, syncPlanSummaryBox, PLAN_BOX_ID } from './plan-summary-box.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
-import { buildItemHash, parseItemHash } from '../../utils/item-hash.js';
+import { buildItemHash } from '../../utils/item-hash.js';
 import { readAlchemyPanelSelection } from '../alchemy/alchemy-profit.js';
 import { openAlchemyOnItem, selectAlchemyTab as selectAlchemyTabAt } from '../../utils/alchemy-navigation.js';
 import { getCatalystWhatIfResult, onCatalystWhatIfChange } from '../alchemy/alchemy-catalyst-whatif.js';
@@ -1083,47 +1083,15 @@ function alchemyItemsPerAction(itemHrid) {
 }
 
 /**
- * Units of an unenhanced item the finite action queue will already consume:
- * production inputs (as the action panel bill counts them) plus queued alchemy
- * actions on the same +0 item, which name their input by stack hash rather
- * than in `inputItems`. Infinite actions are skipped, as for production.
+ * Units of an unenhanced item the finite action queue will already consume: production inputs,
+ * queued alchemy (its item and catalyst, named by stack hash) and queued enhancing (the item,
+ * its per-attempt materials and its protection item), all tallied by `calculateQueuedMaterialsForAction`
+ * so every bill subtracts the same queue. Infinite actions are skipped.
  * @param {string} itemHrid - Item HRID
  * @returns {number} Queued units
  */
 function queuedAlchemyInput(itemHrid) {
-    let queued = calculateQueuedMaterialsForAction(null).get(itemHrid) || 0;
-    const perAction = alchemyItemsPerAction(itemHrid);
-    for (const action of dataManager.getCurrentActions?.() || []) {
-        if (!action?.actionHrid?.startsWith('/actions/alchemy/') || !action.hasMaxCount) continue;
-        const parsed = parseItemHash(action.primaryItemHash);
-        if (parsed.itemHrid !== itemHrid || parsed.level !== 0) continue;
-        const remaining = (Number(action.maxCount) || 0) - (Number(action.currentCount) || 0);
-        if (remaining > 0) queued += remaining * perAction;
-    }
-    return queued;
-}
-
-/**
- * Catalysts the finite action queue has already committed: queued alchemy
- * actions name theirs in `secondaryItemHash`. A catalyst is spent only on a
- * success, but a queued entry's success rate is not known here (it depends on
- * the catalyst and gear it was queued under), so each remaining action counts
- * as one catalyst — the upper bound, which can only under-state what is free,
- * never promise stock the queue will use. Infinite actions are skipped.
- * @param {string} catalystHrid - Catalyst item HRID
- * @returns {number} Queued catalyst units
- */
-function queuedAlchemyCatalyst(catalystHrid) {
-    let queued = 0;
-    for (const action of dataManager.getCurrentActions?.() || []) {
-        if (!action?.actionHrid?.startsWith('/actions/alchemy/') || !action.hasMaxCount) continue;
-        if (!action.secondaryItemHash) continue;
-        const parsed = parseItemHash(action.secondaryItemHash);
-        if (parsed.itemHrid !== catalystHrid || parsed.level !== 0) continue;
-        const remaining = (Number(action.maxCount) || 0) - (Number(action.currentCount) || 0);
-        if (remaining > 0) queued += remaining;
-    }
-    return queued;
+    return calculateQueuedMaterialsForAction(null).get(itemHrid) || 0;
 }
 
 /**
@@ -1169,12 +1137,12 @@ function alchemyMaterials(ctx) {
     ];
     if (ctx.catalyst?.catalystHrid && ctx.catalyst.successRate > 0) {
         const catalystCount = Math.ceil(numActions * ctx.catalyst.successRate - 1e-9);
-        const catalystQueued = ignoreQueue ? 0 : queuedAlchemyCatalyst(ctx.catalyst.catalystHrid);
+        // The queue tally already holds every queued use of the catalyst, as an item and as a catalyst
+        const catalystQueued = ignoreQueue ? 0 : queuedAlchemyInput(ctx.catalyst.catalystHrid);
         if (ctx.catalyst.catalystHrid === ctx.itemHrid) {
             // The item being alchemized is also the catalyst (a catalyst coinified or decomposed):
             // one stack feeds both roles, so it is one line, not two that each see the whole bag
             lines[0].count += catalystCount;
-            lines[0].queued += catalystQueued;
         } else {
             lines.push({ itemHrid: ctx.catalyst.catalystHrid, count: catalystCount, queued: catalystQueued });
         }

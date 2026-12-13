@@ -96,6 +96,9 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
 
         const actionDetails = dataManager.getActionDetails(queuedAction.actionHrid);
         if (!actionDetails) {
+            // Alchemy and enhancing name what they spend by hash and by the item, not by the action's details
+            const left = queuedAction.hasMaxCount ? queuedAction.maxCount - queuedAction.currentCount : 0;
+            if (left > 0) addQueuedHashConsumption(queuedMaterials, queuedAction, null, left);
             continue;
         }
 
@@ -147,9 +150,62 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
             const currentQueued = queuedMaterials.get(key) || 0;
             queuedMaterials.set(key, currentQueued + totalForAction);
         }
+
+        addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, actionCount);
     }
 
     return queuedMaterials;
+}
+
+/**
+ * Add what a queued alchemy or enhancing action spends, which it names by stack hash (and, for
+ * enhancing, in the item's own `enhancementCosts`) rather than in `inputItems`. A craft's bill must
+ * not promise stock one of these will take first.
+ *
+ * Counts are upper bounds, the side that can only understate what is free: a catalyst is spent only on
+ * a success and a protection item only on a failure, but a queued entry's odds are not known here, so
+ * each remaining action counts as one of each. Enhancing materials are per attempt, and an item that
+ * reaches its target early spends fewer.
+ *
+ * Keys follow the rest of the map: the +0 item by its hrid, an enhanced copy as `itemHrid@level`.
+ * @param {Map<string, number>} queuedMaterials - The map being built
+ * @param {Object} queuedAction - A queued action (carries the item hashes)
+ * @param {Object|null} actionDetails - Its game action details, when known
+ * @param {number} actionCount - Remaining actions, above 0
+ */
+function addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, actionCount) {
+    const add = (key, count) => {
+        if (key && count > 0) queuedMaterials.set(key, (queuedMaterials.get(key) || 0) + count);
+    };
+    const keyOf = (hash) => {
+        if (!hash) return null;
+        const { itemHrid, level } = parseItemHash(hash);
+        if (!itemHrid) return null;
+        return level > 0 ? `${itemHrid}@${level}` : itemHrid;
+    };
+
+    if (String(queuedAction.actionHrid).startsWith('/actions/alchemy/')) {
+        const primary = parseItemHash(queuedAction.primaryItemHash);
+        const bulk = Number(dataManager.getItemDetails?.(primary.itemHrid)?.alchemyDetail?.bulkMultiplier);
+        add(keyOf(queuedAction.primaryItemHash), actionCount * (Number.isFinite(bulk) && bulk >= 1 ? bulk : 1));
+        add(keyOf(queuedAction.secondaryItemHash), actionCount);
+        return;
+    }
+
+    if (
+        actionDetails?.type === '/action_types/enhancing' ||
+        String(queuedAction.actionHrid).startsWith('/actions/enhancing/')
+    ) {
+        const primary = parseItemHash(queuedAction.primaryItemHash);
+        if (!primary.itemHrid) return;
+        // The item being enhanced leaves its level, once however many attempts it takes
+        add(keyOf(queuedAction.primaryItemHash), 1);
+        const costs = dataManager.getItemDetails?.(primary.itemHrid)?.enhancementCosts;
+        if (Array.isArray(costs)) {
+            for (const cost of costs) add(cost?.itemHrid, (Number(cost?.count) || 0) * actionCount);
+        }
+        add(keyOf(queuedAction.secondaryItemHash), actionCount);
+    }
 }
 
 /**

@@ -1755,42 +1755,10 @@ describe('the Alchemy panel button', () => {
         expect(document.getElementById('mwi-missing-mats-button')).toBeNull();
     });
 
-    test('the finite queue eats stock first — production inputs and queued alchemy on the same +0 item', () => {
+    test('the alchemy bill subtracts the queue tally: production inputs and queued alchemy on the same +0 item', () => {
         state.inventory[0].count = 25;
-        state.queuedInputs = new Map([[MILK, 4]]);
-        state.currentActions = [
-            // 3 left × 2 = 6 queued
-            {
-                actionHrid: '/actions/alchemy/decompose',
-                hasMaxCount: true,
-                maxCount: 5,
-                currentCount: 2,
-                primaryItemHash: STACK_HASH,
-            },
-            // Not counted: infinite, enhanced, another item, not alchemy
-            { actionHrid: '/actions/alchemy/decompose', hasMaxCount: false, primaryItemHash: STACK_HASH },
-            {
-                actionHrid: '/actions/alchemy/coinify',
-                hasMaxCount: true,
-                maxCount: 9,
-                currentCount: 0,
-                primaryItemHash: `char1::/item_locations/inventory::${MILK}::3`,
-            },
-            {
-                actionHrid: '/actions/alchemy/coinify',
-                hasMaxCount: true,
-                maxCount: 9,
-                currentCount: 0,
-                primaryItemHash: 'char1::/item_locations/inventory::/items/egg::0',
-            },
-            {
-                actionHrid: '/actions/cooking/cake',
-                hasMaxCount: true,
-                maxCount: 9,
-                currentCount: 0,
-                primaryItemHash: STACK_HASH,
-            },
-        ];
+        // The tally (material-calculator.test.js walks the queue itself): 4 from production, 6 from alchemy
+        state.queuedInputs = new Map([[MILK, 10]]);
         mountAlchemyPanel();
         missingMaterials.initialize();
 
@@ -2098,7 +2066,8 @@ describe('the Alchemy panel button', () => {
         };
 
         test('catalysts committed to finite queued alchemy are not available', async () => {
-            // 4 actions left use 4 of the 10; 8 are needed, so 2 short
+            // 4 actions left use 4 of the 10 (the tally says so); 8 are needed, so 2 short
+            state.queuedInputs = new Map([[CAT, 4]]);
             state.currentActions = [queuedWith()];
             const whatIf = await publish();
             expect(button().title).toContain('Prime Catalyst ×2');
@@ -2106,10 +2075,12 @@ describe('the Alchemy panel button', () => {
         });
 
         test('ignoring the queue, and infinite entries, leave the stack free', async () => {
+            state.queuedInputs = new Map();
             state.currentActions = [queuedWith({ hasMaxCount: false })];
             const whatIf = await publish();
             expect(button().title).not.toContain('Prime Catalyst');
             state.ignoreQueue = true;
+            state.queuedInputs = new Map([[CAT, 4]]);
             state.currentActions = [queuedWith()];
             whatIf.setCatalystWhatIf('prime');
             await vi.advanceTimersByTimeAsync(200);

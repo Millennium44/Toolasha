@@ -26,6 +26,7 @@ vi.mock('../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => state.gameData,
         getInventory: () => state.inventory,
+        getItemDetails: (hrid) => state.gameData?.itemDetailMap?.[hrid] || null,
         getCurrentActions: () => state.currentActions,
         getActionDetails: (hrid) => state.gameData?.actionDetailMap?.[hrid] || null,
         getActionDrinkSlots: () => state.drinks,
@@ -440,6 +441,76 @@ describe('calculateQueuedMaterialsForAction', () => {
         ];
         const map = calculateQueuedMaterialsForAction();
         expect(map.get('/items/plank')).toBe(24); // 4 * (10-4)
+    });
+
+    describe('queued alchemy and enhancing spend the same stock a craft bill counts', () => {
+        const hash = (hrid, level = 0) => `char1::/item_locations/inventory::${hrid}::${level}`;
+        const queued = (actionHrid, over = {}) => ({
+            actionHrid,
+            hasMaxCount: true,
+            maxCount: 10,
+            currentCount: 4,
+            ...over,
+        });
+
+        test('alchemy counts its item (bulk multiplier) and catalyst, an enhanced copy under its own key', () => {
+            state.gameData.itemDetailMap['/items/milk'] = { name: 'Milk', alchemyDetail: { bulkMultiplier: 2 } };
+            state.gameData.actionDetailMap['/actions/alchemy/decompose'] = { type: '/action_types/alchemy' };
+            state.currentActions = [
+                // 6 left x 2 = 12 milk, 6 catalysts
+                queued('/actions/alchemy/decompose', {
+                    primaryItemHash: hash('/items/milk'),
+                    secondaryItemHash: hash('/items/prime_catalyst'),
+                }),
+                // The same milk at +3 is a different stack; a second entry adds to the first
+                queued('/actions/alchemy/decompose', { primaryItemHash: hash('/items/milk', 3), maxCount: 6 }),
+                queued('/actions/alchemy/decompose', { primaryItemHash: hash('/items/milk'), maxCount: 5 }),
+                // Infinite entries are skipped
+                queued('/actions/alchemy/decompose', { primaryItemHash: hash('/items/milk'), hasMaxCount: false }),
+            ];
+            const map = calculateQueuedMaterialsForAction();
+            expect(map.get('/items/milk')).toBe(12 + 2);
+            expect(map.get('/items/milk@3')).toBe(4);
+            expect(map.get('/items/prime_catalyst')).toBe(6);
+        });
+
+        test('alchemy is counted even when the action has no details of its own', () => {
+            state.currentActions = [queued('/actions/alchemy/coinify', { primaryItemHash: hash('/items/egg') })];
+            expect(calculateQueuedMaterialsForAction().get('/items/egg')).toBe(6);
+        });
+
+        test('enhancing counts the item once, its per-attempt materials and its protection item', () => {
+            state.gameData.itemDetailMap['/items/sword'] = {
+                name: 'Sword',
+                enhancementCosts: [
+                    { itemHrid: '/items/coin', count: 100 },
+                    { itemHrid: '/items/plank', count: 3 },
+                ],
+            };
+            state.gameData.actionDetailMap['/actions/enhancing/enhance'] = { type: '/action_types/enhancing' };
+            state.currentActions = [
+                queued('/actions/enhancing/enhance', {
+                    primaryItemHash: hash('/items/sword', 4),
+                    secondaryItemHash: hash('/items/protection_scroll'),
+                }),
+                // Crafting still adds its own inputs on top
+                queued('/actions/crafting/table', { maxCount: 2, currentCount: 0 }),
+            ];
+            const map = calculateQueuedMaterialsForAction();
+            expect(map.get('/items/sword@4')).toBe(1);
+            expect(map.get('/items/plank')).toBe(3 * 6 + 4 * 2);
+            expect(map.get('/items/protection_scroll')).toBe(6);
+            expect(map.get('/items/nail')).toBe(4);
+        });
+
+        test('an enhancing entry with no readable item, or nothing left, adds nothing', () => {
+            state.gameData.actionDetailMap['/actions/enhancing/enhance'] = { type: '/action_types/enhancing' };
+            state.currentActions = [
+                queued('/actions/enhancing/enhance', { primaryItemHash: null }),
+                queued('/actions/enhancing/enhance', { primaryItemHash: hash('/items/sword'), currentCount: 10 }),
+            ];
+            expect(calculateQueuedMaterialsForAction().size).toBe(0);
+        });
     });
 
     test('filters to a specific actionHrid when provided', () => {
