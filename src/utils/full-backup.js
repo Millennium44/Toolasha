@@ -8,6 +8,7 @@
  */
 
 import storage from '../core/storage.js';
+import { restoredTombstones } from './chunked-history.js';
 import { flushPersistedRecords } from './persisted-record.js';
 import { isLiveSafeKey, isLivePullSafeKey } from './sync-merge-registry.js';
 
@@ -330,6 +331,29 @@ async function reconcileChunkedTombstones(storeName, entries, { strict = false, 
             if (out === entries) out = { ...entries };
             out[tombKey] = kept;
         }
+    }
+    return out;
+}
+
+/**
+ * A backup's records with this device's deletions of them taken off, for every chunked history (net worth, loot
+ * log, alchemy sessions, task completions and the rest; see {@link restoredTombstones}). Only where the backup
+ * carries no deletions key of its own: one it carries replaces this device's whole. A backup restore only: a
+ * sync pull merges the two sides' deletions and must not undo one.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the restore is about to write; not mutated
+ * @returns {Promise<Record<string, *>>} `entries`, or a copy with deletions keys set
+ */
+async function clearDeletionsOfRestored(storeName, entries) {
+    if (typeof storage.tryGet !== 'function') return entries;
+    let out = entries;
+    for (const { key, clear } of restoredTombstones(storeName, entries)) {
+        const probed = await storage.tryGet(key, storeName);
+        // A read that failed says nothing about what is stored: leave it
+        const kept = probed?.found ? clear(probed.value) : null;
+        if (!kept) continue;
+        if (out === entries) out = { ...entries };
+        out[key] = kept;
     }
     return out;
 }
@@ -737,7 +761,8 @@ export async function importEverything(payload, options = {}) {
                 keyedTombstoneKeys(storeName, stripped),
                 options.tombstoneBase?.[storeName]
             );
-            const entries = await reconcileRestoredTombstones(storeName, stripped);
+            const reconciled = await reconcileRestoredTombstones(storeName, stripped);
+            const entries = options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled);
             const want = Object.keys(entries).length;
             // The restore is the one writer the latch is not protecting against
             // — it is what the latch is protecting. A second pull in the same
