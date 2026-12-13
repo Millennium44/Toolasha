@@ -52,6 +52,10 @@ class LabyrinthShopPrices {
             })
         );
 
+        // An Iron Cow's valuation mode decides which figure ironCowBook returns, so a switch made while
+        // the shop is open must reprice the tiles already drawn
+        this.unregisterHandlers.push(config.onSettingChange('profitCalc_ironCowValuation', () => this.refreshAll()));
+
         this.isInitialized = true;
     }
 

@@ -5,13 +5,24 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ book: {}, ironCow: {} }));
+const state = vi.hoisted(() => ({ book: {}, ironCow: {}, listeners: {} }));
 
 vi.mock('../../core/dom-observer.js', () => ({
     default: { onClass: () => () => {}, onReady: () => () => {} },
 }));
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true, COLOR_INVBADGE_ASK: '#0f0', COLOR_INVBADGE_BID: '#00f' },
+    default: {
+        getSetting: () => true,
+        COLOR_INVBADGE_ASK: '#0f0',
+        COLOR_INVBADGE_BID: '#00f',
+        // Same contract as the real config: returns an unregister function
+        onSettingChange: (key, cb) => {
+            state.listeners[key] = [...(state.listeners[key] || []), cb];
+            return () => {
+                state.listeners[key] = (state.listeners[key] || []).filter((c) => c !== cb);
+            };
+        },
+    },
 }));
 vi.mock('../../api/marketplace.js', () => ({
     default: { getPrice: (hrid) => state.book[hrid] ?? null },
@@ -38,7 +49,14 @@ beforeEach(() => {
     document.body.innerHTML = '';
     state.book = {};
     state.ironCow = {};
+    state.listeners = {};
 });
+
+/** An Iron Cow changes its valuation: the figures change, then the setting's listeners fire */
+function switchValuation(ironCow) {
+    state.ironCow = ironCow;
+    (state.listeners.profitCalc_ironCowValuation || []).forEach((cb) => cb('vendor'));
+}
 
 describe('refreshAll', () => {
     test('a market character sees the order book', () => {
@@ -66,6 +84,35 @@ describe('refreshAll', () => {
         const item = shopItem('unlisted_thing');
 
         labyrinthShopPrices.refreshAll();
+
+        expect(item.querySelector('.mwi-labyrinth-shop-price')).toBeNull();
+    });
+});
+
+describe('an Iron Cow switching valuation while the shop is open', () => {
+    test('reprices the tiles already drawn', () => {
+        state.ironCow['/items/star_fragment'] = { ask: 500, bid: 500, source: 'vendor' };
+        const item = shopItem('star_fragment');
+        labyrinthShopPrices.initialize();
+        labyrinthShopPrices.refreshAll();
+        expect(item.querySelector('.mwi-lsp-ask').textContent).toBe('500');
+
+        switchValuation({ '/items/star_fragment': { ask: 700, bid: 600, source: 'book' } });
+
+        expect(item.querySelector('.mwi-lsp-ask').textContent).toBe('700');
+        expect(item.querySelector('.mwi-lsp-bid').textContent).toBe('600');
+        labyrinthShopPrices.disable();
+    });
+
+    test('stops once the feature is disabled', () => {
+        state.ironCow['/items/star_fragment'] = { ask: 500, bid: 500, source: 'vendor' };
+        const item = shopItem('star_fragment');
+        labyrinthShopPrices.initialize();
+        labyrinthShopPrices.refreshAll();
+        labyrinthShopPrices.disable();
+        expect(state.listeners.profitCalc_ironCowValuation).toHaveLength(0);
+
+        switchValuation({ '/items/star_fragment': { ask: 700, bid: 600, source: 'book' } });
 
         expect(item.querySelector('.mwi-labyrinth-shop-price')).toBeNull();
     });
