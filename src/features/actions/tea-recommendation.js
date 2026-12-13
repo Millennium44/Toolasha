@@ -8,6 +8,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import actionFilter from './action-filter.js';
 import alchemyProfit from '../alchemy/alchemy-profit.js';
+import { readAlchemyTabType } from '../alchemy/alchemy-tabs.js';
 import {
     findOptimalTeas,
     findXpFloorChoice,
@@ -142,15 +143,7 @@ function getCurrentLocationTab() {
  */
 async function getAlchemyContext() {
     // Determine action type from DOM tab first (reflects what the user is viewing)
-    let actionType = null;
-
-    const tabContainer = document.querySelector('[class*="AlchemyPanel_tabsComponentContainer"]');
-    const selectedTab = tabContainer?.querySelector('[role="tab"][aria-selected="true"]');
-    const tabText = selectedTab?.textContent?.trim()?.toLowerCase() || '';
-
-    if (tabText.includes('coinify')) actionType = 'coinify';
-    else if (tabText.includes('transmute')) actionType = 'transmute';
-    else if (tabText.includes('decompose')) actionType = 'decompose';
+    let actionType = readAlchemyTabType();
 
     if (!actionType) {
         // Fall back to active action in queue
@@ -160,6 +153,7 @@ async function getAlchemyContext() {
             if (actionHrid === '/actions/alchemy/coinify') actionType = 'coinify';
             else if (actionHrid === '/actions/alchemy/transmute') actionType = 'transmute';
             else if (actionHrid === '/actions/alchemy/decompose') actionType = 'decompose';
+            else if (actionHrid === '/actions/alchemy/unrefine') actionType = 'unrefine';
         }
     }
 

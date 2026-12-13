@@ -244,3 +244,34 @@ describe('the profitable count', () => {
         expect(popups()[0].textContent).toContain('0 profitable of 1');
     });
 });
+
+describe('the Unrefine tab', () => {
+    const askOnAlchemyPanel = async (selected) => {
+        const panel = document.createElement('div');
+        panel.className = 'AlchemyPanel_panel';
+        const strip = document.createElement('div');
+        strip.className = 'AlchemyPanel_tabsComponentContainer';
+        for (const name of ['Coinify', 'Decompose', 'Transmute', 'Unrefine', 'Current Action']) {
+            const tab = document.createElement('button');
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-selected', String(name === selected));
+            tab.textContent = name;
+            strip.appendChild(tab);
+        }
+        const anchor = makeAnchor();
+        panel.append(strip, anchor);
+        document.body.appendChild(panel);
+        mocks.requirements = [[{ itemHrid: '/items/cape_refined', enhancementLevel: 0 }]];
+        await teaRecommendation.showRecommendation('xp', anchor);
+        return mocks.optCalls.at(-1)?.[5]?.actionType;
+    };
+
+    test('is rated as Unrefine, not as the alchemy running in the background', async () => {
+        expect(await askOnAlchemyPanel('Unrefine')).toBe('unrefine');
+    });
+
+    test('a running Unrefine is read on the Current Action tab', async () => {
+        mocks.runningAlchemy = '/actions/alchemy/unrefine';
+        expect(await askOnAlchemyPanel('Current Action')).toBe('unrefine');
+    });
+});
