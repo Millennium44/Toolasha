@@ -85,6 +85,59 @@ const STRIP_CONTAINER_ATTR = 'data-mwi-toolasha-inv-strip';
  */
 let cancelDetachedNativeRestore = null;
 
+/**
+ * The item hrids of a loadout snapshot, as a tab's binding lists them.
+ * @param {Object} snapshot - A loadout snapshot
+ * @param {boolean} includeConsumables - Whether food and drinks count
+ * @returns {string[]} Item hrids, equipment with its "+N"
+ */
+function snapshotItemHrids(snapshot, includeConsumables) {
+    const worn = (snapshot.equipment || [])
+        .filter((eq) => eq.itemHrid)
+        .map((eq) => (eq.enhancementLevel > 0 ? `${eq.itemHrid}+${eq.enhancementLevel}` : eq.itemHrid));
+    if (!includeConsumables) return worn;
+    const used = [...(snapshot.food || []), ...(snapshot.drinks || [])].map((entry) => entry.itemHrid);
+    return [...worn, ...used.filter(Boolean)];
+}
+
+/**
+ * What a loadout bound to a tab holds now.
+ *
+ * A binding knows its loadout by name only, and the game allows two loadouts of one name ("Main" for
+ * Milking and for Foraging). Taking the first would swap the tab's items for the other loadout's, so the one
+ * most like what was bound is taken. That is a guess, so the tab is left as it is when two are equally like it
+ * or none is at least half like it, and a bound item another loadout of the name still holds is never dropped.
+ *
+ * @param {Object} snapshots - The loadout snapshots, by loadout id
+ * @param {string} loadoutName - The bound name
+ * @param {string[]} boundItems - What the binding listed when it last synced
+ * @param {boolean} includeConsumables - Whether food and drinks count
+ * @returns {string[]|null} Its item hrids, or null when there is none or no telling which
+ */
+function loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables) {
+    const lists = Object.values(snapshots)
+        .filter((snapshot) => snapshot.name === loadoutName)
+        .map((snapshot) => snapshotItemHrids(snapshot, includeConsumables));
+    if (lists.length <= 1) return lists[0] || null;
+    // A tab both were added to holds them under the one name
+    lists.push([...new Set(lists.flat())]);
+    const bound = new Set(boundItems.map(getBaseHrid));
+    const scored = lists.map((items) => {
+        const bases = new Set(items.map(getBaseHrid));
+        const shared = [...bases].filter((base) => bound.has(base)).length;
+        return { items, likeness: shared / (bases.size + bound.size - shared || 1) };
+    });
+    const best = Math.max(...scored.map((entry) => entry.likeness));
+    const matches = scored.filter((entry) => entry.likeness === best).map((entry) => entry.items);
+    const same = matches.every((items) => JSON.stringify(items) === JSON.stringify(matches[0]));
+    if (!same || best < 0.5) return null;
+
+    const taken = new Set(matches[0].map(getBaseHrid));
+    const elsewhere = new Set(lists.flat().map(getBaseHrid));
+    const kept = boundItems.filter((hrid) => !taken.has(getBaseHrid(hrid)) && elsewhere.has(getBaseHrid(hrid)));
+    return [...matches[0], ...kept];
+}
+
 // ---------------------------------------------------------------------------
 // CSS
 // ---------------------------------------------------------------------------
@@ -4455,27 +4508,9 @@ ${unpricedTitle(unpriced)}`;
             for (const tab of tabs) {
                 if (tab.loadoutBindings && Object.keys(tab.loadoutBindings).length > 0) {
                     // Sync each binding against current snapshot
-                    for (const [loadoutName, _boundItems] of Object.entries(tab.loadoutBindings)) {
-                        // Find the matching snapshot
-                        const snapshot = Object.values(snapshots).find((s) => s.name === loadoutName);
-                        if (!snapshot) continue; // Will be cleaned up by orphan logic below
-
-                        // Build new snapshot items list
-                        const newItems = [];
-                        for (const eq of snapshot.equipment || []) {
-                            if (!eq.itemHrid) continue;
-                            const hrid =
-                                eq.enhancementLevel > 0 ? `${eq.itemHrid}+${eq.enhancementLevel}` : eq.itemHrid;
-                            newItems.push(hrid);
-                        }
-                        if (includeConsumables) {
-                            for (const f of snapshot.food || []) {
-                                if (f.itemHrid) newItems.push(f.itemHrid);
-                            }
-                            for (const d of snapshot.drinks || []) {
-                                if (d.itemHrid) newItems.push(d.itemHrid);
-                            }
-                        }
+                    for (const [loadoutName, boundItems] of Object.entries(tab.loadoutBindings)) {
+                        const newItems = loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables);
+                        if (!newItems) continue; // Gone (the orphan logic below cleans it up) or ambiguous
 
                         const result = syncLoadoutBinding(this._config, tab.id, loadoutName, newItems);
                         if (result.changed || result.bindingChanged) {
