@@ -60,6 +60,8 @@ const SETTLE_CHECK_DELAYS_MS = [150, 400];
 
 /** Slack after a cool-down ends before the promised retry, so the retry never lands just inside it */
 const COOLDOWN_RETRY_SLACK_MS = 500;
+/** Waits before each automatic refetch after the server could not be reached; after the last, only the Retry button */
+const UNREACHABLE_RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 
 /** Smallest the overlay is scaled to fit beside the Buy button; below this it would be unreadable */
 const MIN_FIT_SCALE = 0.55;
@@ -141,6 +143,8 @@ class MarketVolumeStats {
         this.settleTimers = new Set();
         /** Pending refetch from `scheduleCooldownRetry()` */
         this.cooldownRetryTimer = null;
+        /** `{key, count}`: how many times in a row the server could not be reached for the shown item */
+        this.unreachable = null;
         this.visibleColumnIds = new Set(DEFAULT_COLUMN_IDS);
         this.columnPrefsLoaded = false;
         /** The in-flight initialize() promise, so a second call while one awaits shares it instead of racing */
@@ -358,6 +362,7 @@ class MarketVolumeStats {
 
         this.currentKey = key;
         this.loadedKey = null;
+        this.unreachable = null;
         this.fetchAndRender(currentItemElement, itemHrid, enhancementLevel, key, false);
         this.scheduleSettleChecks();
     }
@@ -516,11 +521,16 @@ class MarketVolumeStats {
                     );
                     this.scheduleCooldownRetry(key, cooldownMs);
                 } else {
-                    this.renderStatus(freshPanel, 'could not reach the shared price-history server');
+                    const count = this.unreachable?.key === key ? this.unreachable.count + 1 : 1;
+                    this.unreachable = { key, count };
+                    const delay = UNREACHABLE_RETRY_DELAYS_MS[count - 1];
+                    this.renderUnreachable(freshPanel, delay);
+                    if (delay) this.scheduleCooldownRetry(key, delay - COOLDOWN_RETRY_SLACK_MS);
                 }
                 this.loadedKey = key;
                 return;
             }
+            this.unreachable = null;
 
             const windows = computeAllWindows(rows, Date.now(), enhancementLevel, {
                 volumeMerged: Boolean(source.volumeFrom),
@@ -644,6 +654,8 @@ class MarketVolumeStats {
 
     removePanel() {
         this.closeColumnMenu();
+        // A refetch scheduled for a panel that is gone has nothing to draw into
+        this.clearCooldownRetry();
         document.querySelectorAll('.mwi-volume-stats').forEach((el) => el.remove());
         this.mobileHost?.remove();
         this.mobileHost = null;
@@ -656,6 +668,33 @@ class MarketVolumeStats {
     renderLoading(panel) {
         this.closeColumnMenu();
         panel.innerHTML = '<span style="color:#AAAAAA;font-size:11px;">Loading trade stats…</span>';
+    }
+
+    /**
+     * The "could not reach" status with a Retry button, and the wait before the next automatic try when there is one.
+     * @param {HTMLElement} panel - The panel content container
+     * @param {number} [nextRetryMs] - Delay before the automatic retry; undefined once the retries are used up
+     */
+    renderUnreachable(panel, nextRetryMs) {
+        this.closeColumnMenu();
+        const note = nextRetryMs
+            ? `; trying again in ${nextRetryMs < 60_000 ? `${Math.round(nextRetryMs / 1000)}s` : describeCooldown(nextRetryMs)}`
+            : '';
+        panel.innerHTML = `<span style="color:#FF6B6B;font-size:11px;">${escapeHtml(
+            `could not reach the shared price-history server${note}`
+        )} </span>`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Retry';
+        button.className = 'mwi-volume-stats-retry';
+        button.style.cssText =
+            'font-size:11px;padding:0 6px;margin-left:4px;cursor:pointer;border:0;border-radius:3px;' +
+            'background:rgba(255,255,255,0.15);color:#fff;';
+        button.addEventListener('click', () => {
+            this.unreachable = null;
+            this.refresh();
+        });
+        panel.appendChild(button);
     }
 
     renderStatus(panel, text) {
@@ -941,6 +980,7 @@ class MarketVolumeStats {
         this.cleanupRegistry.cleanupAll();
         this.clearSettleChecks();
         this.clearCooldownRetry();
+        this.unreachable = null;
         this.isInitialized = false;
         this.currentKey = null;
         this.loadedKey = null;

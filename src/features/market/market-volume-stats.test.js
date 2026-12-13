@@ -152,6 +152,62 @@ describe('rendering', () => {
         expect(panelText()).toContain('could not reach');
     });
 
+    describe('after the server could not be reached', () => {
+        const recentRow = () => ({ a: 110, b: 90, p: 100, v: 10, time: Math.floor(Date.now() / 1000) - 3600 });
+
+        async function openUnreachable() {
+            vi.useFakeTimers();
+            historyApi.rows = null;
+            historyApi.cooldownMs = 0;
+            buildCurrentItem('/items/coin');
+            await marketVolumeStats.initialize();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(panelText()).toContain('could not reach');
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(1);
+        }
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        test('retries at 30 s, 2 min and 10 min, then stops', async () => {
+            await openUnreachable();
+            expect(panelText()).toContain('30s');
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(2);
+            await vi.advanceTimersByTimeAsync(121_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(3);
+            await vi.advanceTimersByTimeAsync(601_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(4);
+            expect(panelText()).not.toContain('trying again');
+            await vi.advanceTimersByTimeAsync(3_600_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(4);
+        });
+
+        test('a retry that gets through draws the table', async () => {
+            await openUnreachable();
+            historyApi.rows = [recentRow()];
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(panelText()).toContain('Average');
+            expect(document.querySelector('.mwi-volume-stats-retry')).toBeNull();
+        });
+
+        test('the Retry button refetches at once and the backoff starts over', async () => {
+            await openUnreachable();
+            document.querySelector('.mwi-volume-stats-retry').click();
+            await vi.advanceTimersByTimeAsync(10);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(2);
+            expect(panelText()).toContain('30s');
+        });
+
+        test('closing the panel or turning the feature off cancels the pending retry', async () => {
+            await openUnreachable();
+            marketVolumeStats.removePanel();
+            await vi.advanceTimersByTimeAsync(700_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(1);
+        });
+    });
+
     test('a fetch that answers null during a cool-down says so and roughly how long is left', async () => {
         historyApi.rows = null;
         historyApi.cooldownMs = 90_000;
