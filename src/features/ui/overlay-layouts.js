@@ -286,8 +286,22 @@ let turn = Promise.resolve();
  * @returns {Promise<T>} Its result
  */
 function inTurn(run) {
-    const next = turn.then(run, run);
-    turn = next.catch(() => {});
+    const previous = turn;
+    const next = (async () => {
+        try {
+            await previous;
+        } catch {
+            // The operation before failed; its caller has the rejection, this one still runs
+        }
+        return run();
+    })();
+    turn = (async () => {
+        try {
+            await next;
+        } catch {
+            // Each caller gets its own rejection; the queue only waits
+        }
+    })();
     return next;
 }
 
