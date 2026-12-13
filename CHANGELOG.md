@@ -16,7 +16,7 @@ Next no longer offers exit beacons twice on one floor, switching characters no l
 
 ### Guild trial ledger keeps both trials
 
-Two alts in one guild finishing trials at the same moment in two tabs no longer drop each other's trial, and a fight that runs past the weekly rollover keeps its encounter and roster.
+Two alts in one guild finishing trials at the same moment in two tabs no longer drop each other's trial.
 
 ### Gourmet and collection rates
 
