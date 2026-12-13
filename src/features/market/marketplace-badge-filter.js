@@ -162,7 +162,11 @@ class MarketplaceBadgeFilter {
         };
         dataManager.on('character_initialized', updateHandler);
         dataManager.on('market_listings_updated', updateHandler);
+        // The registry keeps this module running while either setting is on, so switching only the
+        // badge one is not a start or a stop and has to be followed here
+        const offBadgeSetting = config.onSettingChange('market_badgeOnlyWhenFinished', () => this.refresh());
         this.unregister = () => {
+            offBadgeSetting?.();
             dataManager.off('character_initialized', updateHandler);
             dataManager.off('market_listings_updated', updateHandler);
         };
@@ -196,6 +200,7 @@ class MarketplaceBadgeFilter {
 
         this.announce(finished);
         if (config.getSetting('market_badgeOnlyWhenFinished')) this.apply(finished);
+        else this._release();
     }
 
     /**
@@ -385,13 +390,18 @@ class MarketplaceBadgeFilter {
         this.badge = null;
     }
 
-    disable() {
-        this.unregister?.();
-        this.unregister = null;
+    /** Give the badge back to the game: unhidden, and no longer written into */
+    _release() {
         this._stopWatching();
         removeStyles(STYLE_ID);
         this.hidden = false;
         this.showing = null;
+    }
+
+    disable() {
+        this.unregister?.();
+        this.unregister = null;
+        this._release();
         this.lastFinishedCount = null;
         // The book is per-character. Left behind, the previous character's
         // listings are what `book()` falls back to while the new one's own copy
