@@ -83,7 +83,8 @@ vi.mock('./inventory-reservations.js', () => ({
         }
         return Math.max(0, held - reserved);
     },
-    shortfallNote: (short, itemHrid) => `${short} short — reserved elsewhere (${itemHrid})`,
+    shortfallNote: (short, itemHrid, level = 0) =>
+        `${short} short — reserved elsewhere (${itemHrid}${level > 0 ? ` +${level}` : ''})`,
 }));
 
 const {
@@ -260,6 +261,15 @@ describe('calculateMaterialRequirements', () => {
                 upgradeItemLevel: 3,
             }).find((m) => m.isUpgradeItem);
             expect(line.queued).toBe(0);
+        });
+
+        test("a levelled slot's reservation note names the claims at its level, not +0", () => {
+            state.inventory = stacks();
+            // Another plan claims all five +3 tables the slot draws from (the double reads claims by item)
+            ledger.claims = { other: { '/items/table': 5 } };
+            const line = upgrade({ upgradeItemLevel: 3, ownerId: 'me' });
+            expect(line).toMatchObject({ required: 2, have: 5, missing: 2, reserved: 5 });
+            expect(line.reservedNote).toBe('2 short — reserved elsewhere (/items/table +3)');
         });
 
         test('queued upgrade crafts are deducted at the level their hash names', () => {

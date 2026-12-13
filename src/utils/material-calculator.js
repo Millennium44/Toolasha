@@ -267,9 +267,11 @@ export function unclaimedBoughtCount(itemHrid) {
  * @param {number} queued - Units the action queue has spoken for
  * @param {number} reserved - Units other owners have claimed
  * @param {string|null} ownerId - Who is asking
+ * @param {number} [claimed=0] - Units an earlier line of this call already took from the same stock
+ * @param {number} [level=0] - Enhancement level of the stock the line draws (a levelled upgrade slot)
  * @returns {{reserved?: number, reservedNote?: string}} Fields to spread onto the line
  */
-function reservationFields(missing, itemHrid, required, have, queued, reserved, ownerId, claimed = 0) {
+function reservationFields(missing, itemHrid, required, have, queued, reserved, ownerId, claimed = 0, level = 0) {
     if (!(reserved > 0) || !(missing > 0)) return {};
     // Only when the claim is what made it short: a player who is simply out of
     // logs needs no explanation, and a note that fires either way explains
@@ -279,7 +281,8 @@ function reservationFields(missing, itemHrid, required, have, queued, reserved, 
     // reserved` is not that number and suppressed the commonest case of all: a
     // bag holding precisely what the action needs, every unit of it claimed.
     if (Math.max(0, have - queued - claimed) < required) return { reserved };
-    const reservedNote = shortfallNote(missing, itemHrid, 0, { excludeOwner: ownerId });
+    // Named at the line's own level, the stock `reserved` was read from: a +3 slot's note is about +3 claims
+    const reservedNote = shortfallNote(missing, itemHrid, level, { excludeOwner: ownerId });
     return reservedNote ? { reserved, reservedNote } : { reserved };
 }
 
@@ -370,7 +373,7 @@ function buildMaterialLine(
         isUpgradeItem,
         // Only a levelled line names its stack, so every +0 line keeps the shape it always had
         ...(level > 0 ? { enhancementLevel: level } : {}),
-        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, ownerId, claimed),
+        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, ownerId, claimed, level),
     };
 }
 
