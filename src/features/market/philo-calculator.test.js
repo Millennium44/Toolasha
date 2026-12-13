@@ -1979,6 +1979,28 @@ describe('automatic catalyst and tea setup per row', () => {
         expect(row.effectiveTransmuteChance).toBeCloseTo(0.625, 10);
     });
 
+    test('every other alchemy drink whose bonus the row takes is charged in every setup', () => {
+        // The slotted drink lifts efficiency/level through the action context, so its upkeep is paid with or
+        // without Catalytic Tea; the Catalytic Tea cost still comes on top only where that setup drinks it
+        mocks.drinkSlots = [{ itemHrid: ARTISAN_TEA_HRID }];
+        mocks.inventory = [{ itemHrid: ARTISAN_TEA_HRID, count: 5 }];
+        mocks.prices[`${ARTISAN_TEA_HRID}+0`] = { ask: 300, bid: 250 };
+        mocks.prices[`${TEA_HRID}+0`] = { ask: 500, bid: 400 };
+        const off = fresh({ catalystMode: 'none', teaMode: 'off' }).calculateRow(WIDGET_HRID, RICH());
+        expect(off.teaCostPerAction).toBeCloseTo((300 * 12) / off.actionsPerHour, 6);
+        const on = fresh({ catalystMode: 'none', teaMode: 'on' }).calculateRow(WIDGET_HRID, RICH());
+        expect(on.teaCostPerAction).toBeCloseTo((800 * 12) / on.actionsPerHour, 6);
+    });
+
+    test('a slotted drink nothing prices leaves the row unpriced, never free', () => {
+        mocks.drinkSlots = [{ itemHrid: ARTISAN_TEA_HRID }];
+        mocks.inventory = [{ itemHrid: ARTISAN_TEA_HRID, count: 5 }];
+        delete mocks.prices[`${ARTISAN_TEA_HRID}+0`];
+        const row = fresh({ catalystMode: 'none', teaMode: 'off' }).calculateRow(WIDGET_HRID, RICH());
+        expect(row.setupUnpriced).toEqual(['Drinks']);
+        expect(row.profitPerHour).toBeNull();
+    });
+
     test('forced to a tea nothing prices: cost figures are blank', () => {
         delete mocks.prices[`${TEA_HRID}+0`];
         const row = fresh({ catalystMode: 'none', teaMode: 'on' }).calculateRow(WIDGET_HRID, RICH());

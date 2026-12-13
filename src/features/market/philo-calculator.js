@@ -861,7 +861,13 @@ class PhiloCalculator {
             return this._actionStatsCache.get(level);
         }
 
-        let stats = { actionTime: FALLBACK_ACTION_TIME_SECONDS, efficiency: 0, estimated: true, conservation: 0 };
+        let stats = {
+            actionTime: FALLBACK_ACTION_TIME_SECONDS,
+            efficiency: 0,
+            estimated: true,
+            conservation: 0,
+            drinks: [],
+        };
         try {
             const gameData = dataManager.getInitClientData();
             const actionDetails = gameData?.actionDetailMap?.[TRANSMUTE_ACTION_HRID];
@@ -874,6 +880,11 @@ class PhiloCalculator {
                 Math.max(0, talismanStat(actionContext.equipment, SKILLING_SPECIAL_STATS.conservation))
             );
             stats.conservation = conservation;
+            // Every drink in the context lifts this row's efficiency, speed or level, so each is also paid for
+            // (Catalytic Tea is its own candidate setup and is charged only where that setup drinks it)
+            stats.drinks = (actionContext.drinks || []).filter(
+                (drink) => drink?.itemHrid && drink.itemHrid !== CATALYTIC_TEA_HRID
+            );
             if (actionDetails?.baseTimeCost) {
                 const actionStats = calculateActionStats(actionDetails, {
                     skills: dataManager.getSkills(),
@@ -889,6 +900,7 @@ class PhiloCalculator {
                         efficiency: (actionStats.totalEfficiency || 0) / 100,
                         estimated: false,
                         conservation,
+                        drinks: stats.drinks,
                     };
                 }
             }
@@ -901,14 +913,15 @@ class PhiloCalculator {
     }
 
     /**
-     * Catalytic tea cost charged against a single action, and whether the market prices it. Teas are
+     * Drink cost charged against a single action, and whether the market prices every drink. Teas are
      * consumed on a clock, not per action, so the hourly burn is divided by the action rate the same
      * way calculateTeaCostsPerHour is consumed elsewhere.
      * @param {number} actionsPerHour - Effective actions per hour (with efficiency)
-     * @returns {{perAction: number, missing: boolean}} Coins per action; missing when the tea has no price
+     * @param {Array<{itemHrid: string}>} [drinkSlots] - The drinks to price; Catalytic Tea alone by default
+     * @returns {{perAction: number, missing: boolean}} Coins per action; missing when a drink has no price
      */
-    getTeaCost(actionsPerHour) {
-        if (!(actionsPerHour > 0)) {
+    getTeaCost(actionsPerHour, drinkSlots = [{ itemHrid: CATALYTIC_TEA_HRID }]) {
+        if (!(actionsPerHour > 0) || drinkSlots.length === 0) {
             return { perAction: 0, missing: false };
         }
 
@@ -916,7 +929,7 @@ class PhiloCalculator {
             const gameData = dataManager.getInitClientData();
             const buyType = this.getPriceType('buy');
             const teaCosts = calculateTeaCostsPerHour({
-                drinkSlots: [{ itemHrid: CATALYTIC_TEA_HRID }],
+                drinkSlots,
                 drinkConcentration: this.getDrinkConcentrationForLevel(this.drinkConcentrationLevel),
                 itemDetailMap: gameData?.itemDetailMap || {},
                 getItemPrice: (hrid) => {
@@ -1262,7 +1275,7 @@ class PhiloCalculator {
         const coinCost = getAlchemyCoinCost(itemDetails, 'transmute');
 
         // Real action time and efficiency from game data
-        const { actionTime, efficiency, estimated, conservation = 0 } = this.getActionStats(itemLevel);
+        const { actionTime, efficiency, estimated, conservation = 0, drinks = [] } = this.getActionStats(itemLevel);
         const actionsPerHour = calculateActionsPerHour(actionTime) * (1 + efficiency);
 
         const bonusRevenuePerAction = this.getBonusRevenuePerAction(itemHrid);
@@ -1323,6 +1336,8 @@ class PhiloCalculator {
         const drinkConcentration = this.getDrinkConcentrationForLevel(this.drinkConcentrationLevel);
         // The tea's price does not depend on the row's setup, so it is looked up once, and only if a candidate drinks
         let teaCost = null;
+        // The drinks whose efficiency, speed or level the row takes are drunk in every setup: priced once
+        let drinkCost = null;
 
         /**
          * The row as one setup would produce it.
@@ -1353,6 +1368,8 @@ class PhiloCalculator {
             // A catalyst or tea nothing prices is never treated as free: it blanks the cost figures of a row
             // that was forced to it, and Auto does not consider it at all
             const unpriced = [];
+            drinkCost ??= this.getTeaCost(actionsPerHour, drinks);
+            if (drinkCost.missing) unpriced.push('Drinks');
             const catalystUnitPrice = this.catalystPriceFor(catalyst);
             if (catalystUnitPrice === null) unpriced.push(this.setupLabel(catalyst, false));
             if (tea) {
@@ -1365,7 +1382,7 @@ class PhiloCalculator {
             // Catalyst cost per action (consumed only on success, less the share Conservation keeps)
             const catalystCostPerAction = successRate * (catalystUnitPrice ?? 0) * (1 - conservation);
             // Teas are drunk on a clock, so the hourly burn is spread over this row's actions per hour
-            const teaCostPerAction = tea ? teaCost.perAction : 0;
+            const teaCostPerAction = (tea ? teaCost.perAction : 0) + drinkCost.perAction;
 
             // Total cost per transmute action
             const totalCostPerAction = itemCost * bulkMultiplier + catalystCostPerAction + coinCost + teaCostPerAction;
@@ -2136,7 +2153,13 @@ class PhiloCalculator {
             lines.push(`${candidate.chosen ? '▶ ' : '   '}${candidate.label}: ${figure}`);
         }
         if (row.setupUnpriced?.length > 0) {
-            lines.push(`${row.setupUnpriced.join(' + ')} has no price: type one in above to cost this setup.`);
+            const typeable = row.setupUnpriced.filter((label) => label !== 'Drinks');
+            if (typeable.length > 0) {
+                lines.push(`${typeable.join(' + ')} has no price: type one in above to cost this setup.`);
+            }
+            if (row.setupUnpriced.includes('Drinks')) {
+                lines.push('A drink in your alchemy slots has no market price, so this row is left unpriced.');
+            }
         }
         return lines.join('\n');
     }
