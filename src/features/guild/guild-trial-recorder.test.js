@@ -150,6 +150,7 @@ const {
 } = await import('./guild-trial-recorder.js');
 
 const { sessionContribution } = await import('./guild-trial-ledger.js');
+const { trialWeekStart } = await import('./guild-trials-math.js');
 
 const now = Date.parse('2026-08-05T15:00:00Z');
 
@@ -896,6 +897,28 @@ describe('a trial that has already ended', () => {
         // Nothing of last week's: neither its players nor the game's totals for it
         expect(game.accrued[0].session.snapshots).toEqual([]);
         expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
+    });
+
+    test('a fight still running past the weekly rollover keeps being recorded', () => {
+        const rollover = trialWeekStart(now) + 7 * 86_400_000;
+        vi.setSystemTime(rollover - 10 * 60_000);
+        game.breakdown = breakdown({ active: false, players: [] });
+        guildTrialRecorder.start('button');
+
+        vi.setSystemTime(rollover + 5 * 60_000);
+        game.breakdown = breakdown({ encounter: 'badger', spectator: { lastAt: Date.now() } });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        game.breakdown = breakdown({
+            encounter: 'badger',
+            active: false,
+            endedAt: Date.now(),
+            spectator: { lastAt: Date.now() },
+            reported,
+        });
+        guildTrialRecorder.stop('button');
+
+        expect(guildTrialRecorder.session.snapshots).toHaveLength(1);
+        expect(lastOf(guildTrialRecorder.session).basis).toBe('game');
     });
 
     test('a breakdown from this week hands the session its roster and participant count', () => {
