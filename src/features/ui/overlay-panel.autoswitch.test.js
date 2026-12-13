@@ -43,12 +43,17 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (key) => (store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null),
-        getMany: async (keys) => {
+        tryGetMany: async (keys) => {
             // One transaction however many keys it carries, which is what the
             // panel's start-up read is counted on
             store.transactions.push([...keys]);
             return new Map(
-                keys.map((key) => [key, store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null])
+                keys.map((key) => [
+                    key,
+                    store.data.has(key)
+                        ? { found: true, value: JSON.parse(JSON.stringify(store.data.get(key))) }
+                        : { found: false, value: null },
+                ])
             );
         },
         setJSON: async (key, value) => {
