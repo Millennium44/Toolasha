@@ -2097,6 +2097,30 @@ function foldSettingsMap(localValue, incomingValue, localStamps, incomingStamps,
 }
 
 /**
+ * For an upload over a gist that holds a map and no stamps record for it (an older build pushed it): a setting
+ * both sides hold with the same value keeps this device's stamp. The fold takes an unstamped value over a
+ * default's `fill` or `pin` stamp, which for equal values only loses the word that nobody chose it, and the
+ * default then beats another device's unstamped choice.
+ *
+ * Only with no record at all. A gist with one that leaves this setting out says it is unstamped on purpose, and
+ * stamping it again would trade the two forms between devices for ever.
+ * @param {Record<string, *>} stamps - The folded stamps, added to
+ * @param {*} localValue - This device's map
+ * @param {*} incomingValue - The gist's map
+ * @param {Record<string, *>|null} localStamps - This device's stamps for it
+ */
+function keepStampsOfEqualValues(stamps, localValue, incomingValue, localStamps) {
+    const local = settingsMapObject(localValue);
+    const incoming = settingsMapObject(incomingValue);
+    if (!local || !incoming || !localStamps) return;
+    for (const [id, stamp] of Object.entries(localStamps)) {
+        if (Object.hasOwn(stamps, id) || LOCAL_ONLY_SETTING_IDS.includes(id)) continue;
+        if (!Object.hasOwn(local, id) || !Object.hasOwn(incoming, id)) continue;
+        if (stableStringify(local[id]) === stableStringify(incoming[id])) stamps[id] = stamp;
+    }
+}
+
+/**
  * A settings map as an object, whether stored as one or as JSON text.
  * @param {*} value - A stored or folded map
  * @returns {Object|null} The map, or null when it is not one
@@ -3009,6 +3033,9 @@ function* mergeForUploadSteps(localText, remoteText, baseline, { revisionFold = 
                     true
                 );
                 out[key] = folded.value;
+                if (folded.stamps && !Object.hasOwn(theirs, stampKey)) {
+                    keepStampsOfEqualValues(folded.stamps, value, theirs[key], readStamps(mine[stampKey]));
+                }
                 if (folded.stamps) out[stampKey] = folded.stamps;
                 else delete out[stampKey];
                 continue;

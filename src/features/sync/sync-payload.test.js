@@ -2253,6 +2253,33 @@ describe('mergeForUpload, which writes nothing local', () => {
         expect(next[MAP].A).toEqual({ v: 'theirs' });
     });
 
+    test('a gist with a map and no stamps: an equal default stays marked as one, so another device’s choice wins', () => {
+        const fill = { at: 0, seq: null, system: true, fill: true };
+        const withDefault = { [MAP]: { X: { v: 'default' } }, [STAMPS]: { X: fill } };
+        const oldBuild = payloadOf({ settings: { [MAP]: { X: { v: 'default' } } } });
+
+        const first = mergeForUpload(payloadOf({ settings: withDefault }), oldBuild, null);
+        expect(JSON.parse(first.text).stores.settings).toEqual(withDefault);
+        // Nothing for this device to take: no import, no reload prompt
+        expect(first.remoteAdds).toBe(false);
+
+        // Another device whose choice predates stamps
+        const chooser = payloadOf({ settings: { [MAP]: { X: { v: 'choice' } } } });
+        const second = mergeForUpload(chooser, first.text, null).text;
+        expect(JSON.parse(second).stores.settings[MAP].X).toEqual({ v: 'choice' });
+    });
+
+    test('a gist whose stamps leave a setting out is not given the default stamp back', () => {
+        // Two devices holding one value, one stamped as a default: they settle on one form, never trade them
+        const fill = { at: 0, seq: null, system: true, fill: true };
+        const stamped = payloadOf({ settings: { [MAP]: { X: { v: 1 } }, [STAMPS]: { X: fill } } });
+        const unstamped = payloadOf({ settings: { [MAP]: { X: { v: 1 } }, [STAMPS]: {} } });
+        for (const local of [stamped, unstamped]) {
+            const merged = JSON.parse(mergeForUpload(local, unstamped, null).text).stores.settings;
+            expect(merged[STAMPS]).toEqual({});
+        }
+    });
+
     test('folds a registered history with its merge, and keeps keys either side alone has', () => {
         const local = payloadOf({ settings: { treasureTally_abc: { chests: { a: 3 } }, playerColors: 1 } });
         const remote = payloadOf({ settings: { treasureTally_abc: { chests: { a: 1, b: 2 } }, charmPanelFolds: 2 } });
