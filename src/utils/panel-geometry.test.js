@@ -50,7 +50,15 @@ vi.mock('../core/storage.js', () => ({
             store[name][key] = value;
             return true;
         },
-        update: async (key, mutate, name = 'settings') => {
+        update: async (key, mutate, name = 'settings', options = {}) => {
+            if (store.lateUpdate) {
+                // Answers null for taking too long, and commits a moment later all the same
+                store.lateCommit = () => {
+                    store[name][key] = mutate(structuredClone(store[name][key]), true);
+                    options.onLanded?.();
+                };
+                return null;
+            }
             if (store.refuseUpdate) return null;
             const held = store[name]?.[key];
             const value = mutate(held === undefined ? undefined : structuredClone(held), held !== undefined);
@@ -624,6 +632,23 @@ describe('two tabs sharing one record', () => {
             luck: { left: 1, top: 2 },
             loot: { left: 7, top: 8 },
         });
+    });
+
+    test('a move whose save answered late but went through is not replayed over a newer one', async () => {
+        await saveGeometry('treasure', { left: 1, top: 1 });
+        store.lateUpdate = true;
+        store.refuseUpdate = true;
+        try {
+            await saveGeometry('treasure', { left: 10, top: 1 });
+        } finally {
+            store.lateUpdate = false;
+            store.refuseUpdate = false;
+        }
+        store.lateCommit();
+        // Another tab moves it again before the queued fallback write runs
+        store.settings.panelGeometry.treasure = { left: 99, top: 1 };
+        store.queued();
+        expect(store.settings.panelGeometry.treasure).toEqual({ left: 99, top: 1 });
     });
 
     test('opening a panel keeps what the same character opened in another tab', async () => {

@@ -264,18 +264,21 @@ const waitingChanges = new Map();
 async function changeStored(key, change, whole, whenAbsent = {}) {
     const changes = [...(waitingChanges.get(key) || []), change];
     waitingChanges.set(key, changes);
+    // Each change leaves once it is on disk: an update that answered null for taking too long can still commit,
+    // and the queued write below must not put it back over a newer move from another tab
     const onLanded = () => {
         waitingChanges.set(
             key,
-            waitingChanges.get(key).filter((waiting) => !changes.includes(waiting))
+            (waitingChanges.get(key) || []).filter((waiting) => !changes.includes(waiting))
         );
     };
     const onStored = (stored) => {
         const map = { ...(stored && typeof stored === 'object' ? stored : whenAbsent) };
-        for (const apply of changes) apply(map);
+        const waiting = waitingChanges.get(key) || [];
+        for (const apply of changes) if (waiting.includes(apply)) apply(map);
         return map;
     };
-    if (await storage.update(key, onStored, 'settings')) {
+    if (await storage.update(key, onStored, 'settings', { onLanded })) {
         onLanded();
         return;
     }
