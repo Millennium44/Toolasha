@@ -688,6 +688,62 @@ describe('alchemyGoldRates', () => {
         expect(one.sustainable.gold).toBeCloseTo(hundred.sustainable.gold / 100, 6);
     });
 
+    test('a transmute that can hand its input back does not list that copy as something to sell', () => {
+        mocks.initClientData = gameData({
+            '/items/ore': {
+                name: 'Ore',
+                itemLevel: 30,
+                sellPrice: 500,
+                alchemyDetail: {
+                    transmuteSuccessRate: 0.5,
+                    transmuteDropTable: [
+                        { itemHrid: '/items/gem', dropRate: 0.6, minCount: 1, maxCount: 1 },
+                        { itemHrid: '/items/ore', dropRate: 0.4, minCount: 1, maxCount: 1 },
+                    ],
+                    bulkMultiplier: 1,
+                },
+            },
+        });
+        const ore = alchemyGoldRates().find((rate) => rate.itemHrid === '/items/ore');
+
+        // The returned copy goes back in the bag, so its market volume must not bound the rate
+        const sold = ore.sells.map((entry) => entry.itemHrid);
+        expect(sold).toContain('/items/gem');
+        expect(sold).not.toContain('/items/ore');
+    });
+
+    test('a bulk item spends its bulk per action, so the ceiling is per copy, not per action', () => {
+        // Three copies go into every coinify, and come out as three times the coins
+        mocks.initClientData = gameData({
+            '/items/cheese': {
+                name: 'Cheese',
+                itemLevel: 10,
+                sellPrice: 100,
+                alchemyDetail: { isCoinifiable: true, bulkMultiplier: 3 },
+            },
+        });
+        mocks.inventory = [{ itemHrid: '/items/cheese', itemLocationHrid: INVENTORY, count: 30, enhancementLevel: 0 }];
+        const cheese = alchemyGoldRates().find((rate) => rate.itemHrid === '/items/cheese');
+
+        // Thirty copies are ten actions
+        expect(cheese.sustainable.units).toBe(30);
+        expect(cheese.sustainable.goldPerUnit).toBeCloseTo(cheese.goldPerHour / ACTIONS_PER_HOUR / 3, 6);
+        expect(cheese.sustainable.gold).toBeCloseTo((cheese.goldPerHour * 10) / ACTIONS_PER_HOUR, 6);
+    });
+
+    test('a bulk item held below one bulk is not offered — it cannot start once', () => {
+        mocks.initClientData = gameData({
+            '/items/cheese': {
+                name: 'Cheese',
+                itemLevel: 10,
+                sellPrice: 100,
+                alchemyDetail: { isCoinifiable: true, bulkMultiplier: 3 },
+            },
+        });
+        mocks.inventory = [{ itemHrid: '/items/cheese', itemLocationHrid: INVENTORY, count: 2, enhancementLevel: 0 }];
+        expect(alchemyGoldRates().some((rate) => rate.itemHrid === '/items/cheese')).toBe(false);
+    });
+
     test('an item you own none of is not offered — you cannot start it once', () => {
         mocks.inventory = mocks.inventory.filter((item) => item.itemHrid !== '/items/ore');
         expect(alchemyGoldRates().some((rate) => rate.itemHrid === '/items/ore')).toBe(false);

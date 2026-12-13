@@ -496,14 +496,17 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
         for (const entry of ranked) {
             if (!(entry.profitPerHour > 0)) continue;
 
+            // One action eats the item's bulk (Holy Milk: 2 copies), so a stack below one bulk cannot start once
+            const bulk = Number(entry.profitData?.requirementCosts?.[0]?.count) || 1;
             const units = stock.get(entry.itemHrid) || 0;
-            if (units <= 0) continue;
+            if (units <= 0 || units < bulk) continue;
 
             // The calculator's own per-action margin, which already carries the
             // tea, catalyst and coin-fee arithmetic — dividing the hourly figure
-            // here would be a second opinion about the same number
-            const goldPerUnit = Number(entry.profitData?.profitPerAction);
-            const perUnit = Number.isFinite(goldPerUnit) && goldPerUnit > 0 ? goldPerUnit : 0;
+            // here would be a second opinion about the same number. Spread over the
+            // copies one action eats, so the ceiling counts copies, not actions
+            const goldPerAction = Number(entry.profitData?.profitPerAction);
+            const perUnit = Number.isFinite(goldPerAction) && goldPerAction > 0 ? goldPerAction / bulk : 0;
             if (!perUnit) continue;
 
             const name = entry.name || entry.itemHrid.split('/').pop();
@@ -516,8 +519,9 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
             // They are attached at the point the rate is built because this is
             // where the calculator's own answer is still in scope; re-deriving
             // them later would be a second opinion about the same numbers.
+            // A transmute's self-return goes back in the bag, never to market, as sellsFromProfitData has it
             const sells = (entry.profitData?.dropRevenues || [])
-                .filter((drop) => drop?.itemHrid && Number(drop.dropsPerHour) > 0)
+                .filter((drop) => drop?.itemHrid && !drop.isSelfReturn && Number(drop.dropsPerHour) > 0)
                 .map((drop) => ({
                     itemHrid: drop.itemHrid,
                     name: drop.itemName || null,

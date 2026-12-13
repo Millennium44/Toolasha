@@ -84,3 +84,46 @@ describe('Philo price box', () => {
         expect(philoCalculator.philoPrice).toBe(777);
     });
 });
+
+describe('Cost override box', () => {
+    const HRID = '/items/widget';
+
+    /** Click a row's cost cell, type into the box it opens and leave it, as a player does. */
+    function typeCostOverride(text) {
+        const td = document.createElement('td');
+        document.body.appendChild(td);
+        philoCalculator.renderCostCell(td, { itemHrid: HRID, cost: 1000, costSource: 'market' });
+        td.click();
+        const input = td.querySelector('input');
+        input.value = text;
+        input.dispatchEvent(new Event('blur'));
+    }
+
+    beforeEach(() => {
+        philoCalculator.recalculate = vi.fn();
+        philoCalculator.saveSettings = vi.fn();
+        philoCalculator.itemCostOverrides = {};
+    });
+
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test.each([
+        ['500k', 500000],
+        ['1.5m', 1500000],
+        ['1,234,567', 1234567],
+        ['1.500', 1500],
+        ['900', 900],
+    ])('typing %j saves an override of %i', (typed, cost) => {
+        typeCostOverride(typed);
+        expect(philoCalculator.itemCostOverrides[HRID]).toBe(cost);
+        expect(philoCalculator.saveSettings).toHaveBeenCalled();
+    });
+
+    test.each([[''], ['0'], ['abc']])('typing %j clears the override', (typed) => {
+        philoCalculator.itemCostOverrides = { [HRID]: 900 };
+        typeCostOverride(typed);
+        expect(HRID in philoCalculator.itemCostOverrides).toBe(false);
+    });
+});

@@ -11,8 +11,8 @@
  * not the main's plan, and a bare key would show each of them the other's.
  */
 
-import dataManager from '../../core/data-manager.js';
-import { readScoped, writeScoped } from '../../utils/character-key.js';
+import storage from '../../core/storage.js';
+import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 
 // The panel's display name changed to "Iron Bell Farming", but these two keys
 // are kept exactly as they were (ironCowFarmOverrides / ironCowFarmSnapshot) —
@@ -56,23 +56,30 @@ export async function loadOverrides() {
  * @returns {Promise<Object>} The new tick map
  */
 export async function setOverride(stageId, ticked) {
-    // Captured before `loadOverrides()`'s await: `characterKey()` is resolved
-    // again, fresh, inside `writeScoped` below, against whatever character is
-    // current *then*. A switch landing in the gap — the player ticks a stage
-    // just as a switch begins — would otherwise write the departing
-    // character's tick map under the arriving character's key, corrupting
-    // their stored overrides with a tick they never made.
-    const charId = dataManager.getCurrentCharacterId();
-    const overrides = await loadOverrides();
-    if (ticked) overrides[stageId] = true;
-    else delete overrides[stageId];
-    if (dataManager.getCurrentCharacterId() !== charId) return overrides;
+    // The key is taken now, before any await: a character switch landing mid-write must not file this
+    // character's tick under the arriving one's key. One read-change-write transaction, so a second tick
+    // (this tab or another on the same character) can never write a map without this one over it.
+    const key = characterKey(OVERRIDES_KEY);
     try {
-        await writeScoped(OVERRIDES_KEY, overrides, 'settings');
+        const result = await storage.update(
+            key,
+            (stored) => {
+                const next = {};
+                if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                    for (const [id, value] of Object.entries(stored)) if (value === true) next[id] = true;
+                }
+                if (ticked) next[stageId] = true;
+                else delete next[stageId];
+                return next;
+            },
+            'settings'
+        );
+        if (result?.written) return result.value;
     } catch (error) {
         console.error('[IronCow] Saving the stage ticks failed:', error);
     }
-    return overrides;
+    // Not saved: show what is stored, so a tick that did not land does not look ticked
+    return loadOverrides();
 }
 
 /**

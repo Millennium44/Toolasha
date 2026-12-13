@@ -2254,9 +2254,9 @@ class PhiloCalculator {
         `;
 
         const commit = () => {
-            const raw = input.value.replaceAll(',', '').replaceAll('.', '').trim();
-            const parsed = parseInt(raw, 10);
-            if (raw === '' || parsed <= 0 || isNaN(parsed)) {
+            // Read like the price boxes above ("500k", "1.5m", grouped digits); empty, unreadable or 0 clears it
+            const parsed = readPriceBox(input.value);
+            if (parsed === null || !(parsed > 0)) {
                 delete this.itemCostOverrides[row.itemHrid];
             } else {
                 this.itemCostOverrides[row.itemHrid] = parsed;

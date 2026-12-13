@@ -2554,8 +2554,9 @@ class BulkSellAssistant {
 
     _onOrderBook(data) {
         if (this.state !== 'preparing' || !this.current) return;
-        // A book arriving while Retry waits to start the step over belongs to the attempt being discarded
-        if (this.retryTimeout) return;
+        // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
+        // and one arriving after a skip, while the next item waits to open, is the skipped item's
+        if (this.retryTimeout || this.advanceTimeout) return;
         if (data.marketItemOrderBooks?.itemHrid !== this.current.itemHrid) return;
         clearTimeout(this.bookTimeout);
         this.bookTimeout = null;
@@ -2838,8 +2839,9 @@ class BulkSellAssistant {
     _onModal(modal) {
         if (this.state !== 'preparing' && this.state !== 'awaiting_confirm') return;
         if (!this.current) return;
-        // A modal appearing while Retry waits is the one being closed, not the restarted step's
-        if (this.retryTimeout) return;
+        // A modal appearing while Retry waits is the one being closed, not the restarted step's; one
+        // appearing after a skip, while the next item waits to open, belongs to the skipped item
+        if (this.retryTimeout || this.advanceTimeout) return;
         const header = modal.querySelector('div[class*="MarketplacePanel_header"]');
         const text = header?.textContent || '';
         if (!text.includes('Sell Now') && !text.includes('Sell Listing')) return;

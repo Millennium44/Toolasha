@@ -3181,6 +3181,15 @@ describe('the Retransmute/hr sort', () => {
         expect(settings.values.alchemy_bestItems_sortMode).toBe('retransmutePerHour');
     });
 
+    test('an opened breakdown spans every column, the Retransmute/hr one included', () => {
+        fixture();
+        sortButton().click();
+        bestItems.modal.querySelector('tbody tr').click();
+        const columns = bestItems.modal.querySelectorAll('thead th').length;
+        const breakdown = bestItems.modal.querySelector('.mwi-best-items-breakdown td');
+        expect(Number(breakdown.getAttribute('colspan'))).toBe(columns);
+    });
+
     test('with no gold rate there is no figure, a dash and the plain order', () => {
         fixture();
         settings.values[GOLD_RATE] = 0;

@@ -2574,7 +2574,8 @@ class AlchemyBestItems {
         const expansionRow = document.createElement('tr');
         expansionRow.classList.add('mwi-best-items-breakdown');
         const td = document.createElement('td');
-        td.setAttribute('colspan', this.isChainMode() ? '7' : '6');
+        // Both extra-column sorts (Chain/hr, Retransmute/hr) draw seven columns
+        td.setAttribute('colspan', this.isChainMode() || this.isRetransmuteMode() ? '7' : '6');
         td.style.cssText = 'padding: 8px 16px; background: #1e1e1e; font-size: 0.75rem;';
         td.appendChild(this.renderBreakdownContent(this.chainView(item)));
         expansionRow.appendChild(td);
