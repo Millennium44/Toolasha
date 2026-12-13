@@ -304,11 +304,21 @@ class CombatScore {
      * @returns {boolean} True when this is your own profile
      */
     isOwnProfile(profileData) {
-        const profileCharId =
+        const profileCharId = this.profileCharacterId(profileData);
+        return Boolean(profileCharId) && profileCharId === dataManager.getCurrentCharacterId();
+    }
+
+    /**
+     * The character id of a profile payload, from whichever of its three shapes it arrived in.
+     * @param {Object} profileData - Profile data from WebSocket
+     * @returns {number|string|undefined} The id, or undefined when the payload carries none
+     */
+    profileCharacterId(profileData) {
+        return (
             profileData?.profile?.sharableCharacter?.id ||
             profileData?.profile?.characterSkills?.[0]?.characterID ||
-            profileData?.profile?.character?.id;
-        return Boolean(profileCharId) && profileCharId === dataManager.getCurrentCharacterId();
+            profileData?.profile?.character?.id
+        );
     }
 
     /**
@@ -920,6 +930,8 @@ class CombatScore {
         const applySimFormatLabel = () => {
             if (combatSimBtn) {
                 combatSimBtn.textContent = SIM_EXPORT_FORMAT_LABELS[simFormatState.format];
+                // A status still showing puts this label back when it clears, not the format left behind
+                if (combatSimBtn._statusRest) combatSimBtn._statusRest.text = combatSimBtn.textContent;
             }
         };
 
@@ -938,9 +950,13 @@ class CombatScore {
             updateFormatMarkers();
         });
 
+        // The exports copy the profile this panel was drawn for. The stored `currentProfileId` is one key every
+        // tab shares, so another tab opening a profile would otherwise make this panel copy that player.
+        const panelProfileId = this.profileCharacterId(profileData);
+
         if (combatSimBtn) {
             combatSimBtn.addEventListener('click', async () => {
-                await this.handleCombatSimExport(combatSimBtn, simFormatState.format);
+                await this.handleCombatSimExport(combatSimBtn, simFormatState.format, panelProfileId);
             });
             combatSimBtn.addEventListener('mouseenter', () => {
                 combatSimBtn.style.opacity = '0.8';
@@ -976,7 +992,7 @@ class CombatScore {
                     closeSimFormatDropdown();
                     await this.setSimExportFormat(format);
                     if (combatSimBtn) {
-                        await this.handleCombatSimExport(combatSimBtn, format);
+                        await this.handleCombatSimExport(combatSimBtn, format, panelProfileId);
                     }
                 });
                 opt.addEventListener('mouseenter', () => {
@@ -1117,7 +1133,7 @@ class CombatScore {
         const milkonomyBtn = panel.querySelector('#mwi-milkonomy-export-btn');
         if (milkonomyBtn) {
             milkonomyBtn.addEventListener('click', async () => {
-                await this.handleMilkonomyExport(milkonomyBtn);
+                await this.handleMilkonomyExport(milkonomyBtn, panelProfileId);
             });
             milkonomyBtn.addEventListener('mouseenter', () => {
                 milkonomyBtn.style.opacity = '0.8';
@@ -1501,11 +1517,18 @@ class CombatScore {
      * @param {string} originalBg - Background to restore after the delay
      */
     showButtonStatus(button, text, background, originalText, originalBg) {
+        // A press while a status still shows read that status as the label, and its timer then put it back for
+        // good: the label the first status replaced is kept until a timer restores it
+        if (!button._statusRest) button._statusRest = { text: originalText, background: originalBg };
+        if (button._statusTimer) this.timerRegistry.cancelTimeout(button._statusTimer);
         button.textContent = text;
         button.style.background = background;
-        this.timerRegistry.scheduleTimeout(() => {
-            button.textContent = originalText;
-            button.style.background = originalBg;
+        button._statusTimer = this.timerRegistry.scheduleTimeout(() => {
+            const rest = button._statusRest;
+            button._statusRest = null;
+            button._statusTimer = null;
+            button.textContent = rest.text;
+            button.style.background = rest.background;
         }, 3000);
     }
 
@@ -1914,14 +1937,15 @@ class CombatScore {
      * Handle Combat Sim Export button click
      * @param {Element} button - Button element
      * @param {string} format - One of SIM_EXPORT_FORMATS
+     * @param {number|string} [profileId] - The profile the panel shows; the stored last-opened one when not given
      */
-    async handleCombatSimExport(button, format) {
+    async handleCombatSimExport(button, format, profileId) {
         const originalText = button.textContent;
         const originalBg = button.style.background || BUTTON_LOOK.primary.rest;
 
         try {
-            // Get current profile ID (if viewing someone else's profile)
-            const currentProfileId = await storage.get('currentProfileId', 'combatExport', null);
+            // The panel's own profile; the stored key is shared by every tab
+            const currentProfileId = profileId ?? (await storage.get('currentProfileId', 'combatExport', null));
 
             const exportString = await this.buildPlainExportString(format, currentProfileId);
             if (!exportString) {
@@ -1971,44 +1995,30 @@ class CombatScore {
     /**
      * Handle Milkonomy Export button click
      * @param {Element} button - Button element
+     * @param {number|string} [profileId] - The profile the panel shows; the stored last-opened one when not given
      */
-    async handleMilkonomyExport(button) {
+    async handleMilkonomyExport(button, profileId) {
         const originalText = button.textContent;
         const originalBg = button.style.background || BUTTON_LOOK.primary.rest;
 
         try {
-            // Get current profile ID (if viewing someone else's profile)
-            const currentProfileId = await storage.get('currentProfileId', 'combatExport', null);
+            // The panel's own profile; the stored key is shared by every tab
+            const currentProfileId = profileId ?? (await storage.get('currentProfileId', 'combatExport', null));
 
             // Get export data (pass profile ID if viewing external profile)
             const exportData = await constructMilkonomyExport(currentProfileId);
             if (!exportData) {
-                button.textContent = '✗ No Data';
-                button.style.background = config.COLOR_LOSS;
-                this.timerRegistry.scheduleTimeout(() => {
-                    button.textContent = originalText;
-                    button.style.background = originalBg;
-                }, 3000);
+                this.showButtonStatus(button, '✗ No Data', config.COLOR_LOSS, originalText, originalBg);
                 return;
             }
 
             const exportString = JSON.stringify(exportData);
             await navigator.clipboard.writeText(exportString);
 
-            button.textContent = '✓ Copied';
-            button.style.background = config.COLOR_PROFIT;
-            this.timerRegistry.scheduleTimeout(() => {
-                button.textContent = originalText;
-                button.style.background = originalBg;
-            }, 3000);
+            this.showButtonStatus(button, '✓ Copied', config.COLOR_PROFIT, originalText, originalBg);
         } catch (error) {
             console.error('[Combat Score] Milkonomy export failed:', error);
-            button.textContent = '✗ Failed';
-            button.style.background = config.COLOR_LOSS;
-            this.timerRegistry.scheduleTimeout(() => {
-                button.textContent = originalText;
-                button.style.background = originalBg;
-            }, 3000);
+            this.showButtonStatus(button, '✗ Failed', config.COLOR_LOSS, originalText, originalBg);
         }
     }
 

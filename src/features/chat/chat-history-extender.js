@@ -1207,6 +1207,12 @@ class ChatTabHandler {
         // by a disable or a character switch. Nothing below may touch it, and
         // a departed handler must not refill the arriving character's tabs.
         if (!this.bufferEl.isConnected) return 0;
+        // The pane became another tab while the read was in flight: that tab's own restore fills it. Drawing this
+        // one's history (a Party or whisper line in Trade) or filing the pane's live count under this key would be
+        // wrong. Read from the strip now: a switch between two empty panes changes no child, so no batch has
+        // updated `tabKey`. A pane the strip has merely stopped naming is still this tab.
+        const current = chatTabKey(this.container) || this.tabKey;
+        if (current && current !== tabKey) return 0;
         // A failed read answers `{}`, the same as an empty record. Only a
         // successful one is the persistence layer's own snapshot object.
         if (!loaded || loaded !== chatHistoryPersistence.snapshot) {
