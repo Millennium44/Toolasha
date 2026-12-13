@@ -60,7 +60,9 @@ function getExportPartyMembers(characterObj) {
     }
     const slots = characterObj.partyInfo?.partySlotMap;
     if (!slots) return null;
-    const members = Object.values(slots).filter((member) => member?.characterID);
+    // A disbanded party names nobody, whatever its slot map still holds (the same rule as `getPartyMembers`)
+    const disbanded = characterObj.partyInfo.party?.status === 'disbanded';
+    const members = disbanded ? [] : Object.values(slots).filter((member) => member?.characterID);
     // The game empties the map for a whole battle, and the bridge has no roster until a wave names one. You are
     // still there, and `partyInfo.party` still says which zone.
     return members.length ? members : [{ characterID: characterObj.character?.id }];

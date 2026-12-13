@@ -804,6 +804,17 @@ describe('party members whose cached profile cannot be trusted', () => {
             expect(result.difficultyTier).toBe(1);
         });
 
+        test('a bridged party that was disbanded is not imported', async () => {
+            const bridged = partyCharacter();
+            bridged.partyInfo.party.status = 'disbanded';
+
+            const result = await importBridged(bridged);
+
+            expect(result.importedPlayerPositions).toEqual([true, false, false, false, false]);
+            expect(result.playerIDs[0]).toBe('Me');
+            expect(result.profileWarnings).toEqual([]);
+        });
+
         test('a bridged character keeps its own slot map and ignores the live roster', async () => {
             const bridged = partyCharacter();
             dataManagerMock.characterData = null; // simulator page: no current character
