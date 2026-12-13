@@ -33,6 +33,9 @@ const game = vi.hoisted(() => ({
     noInit: false,
     // The market's own price version (moves at once; the listener fires later, coalesced)
     apiVersion: 0,
+    // The Iron Cow valuation in force ('market' for a market character); 'vendor' prices every input at its
+    // vendor price, as getItemPrice does for an Iron Cow character
+    icMode: 'market',
 }));
 
 vi.mock('../core/data-manager.js', () => ({
@@ -68,11 +71,16 @@ vi.mock('../api/marketplace.js', () => ({
 vi.mock('../features/settings/custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => game.customVersion,
 }));
+vi.mock('./ironcow-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getIronCowValuationMode: () => game.icMode,
+}));
 vi.mock('./market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid, level = 0) => game.prices[`${hrid}:${level}`] || null,
     getItemPrice: (hrid, { mode = 'ask', side = 'sell' } = {}) =>
-        game.customSides[hrid]?.[side] ?? (game.prices[`${hrid}:0`]?.[mode] || 0),
+        game.customSides[hrid]?.[side] ??
+        (game.icMode === 'vendor' ? game.items[hrid]?.sellPrice || 0 : game.prices[`${hrid}:0`]?.[mode] || 0),
     // The decompose cape value prices its outputs on the Sell side the settings name
     getItemPriceInfo: (hrid, { context = 'profit' } = {}) => {
         const price = game.prices[`${hrid}:0`]?.[game.contextSide?.[context] ?? game.sellSide ?? 'ask'];
@@ -104,6 +112,7 @@ beforeEach(() => {
     game.drinks = [];
     game.resolvedDrinks = undefined;
     game.noInit = false;
+    game.icMode = 'market';
     // Monotonic across tests, never reset: the memo maps are module state and
     // survive between tests, so rewinding the version would revive their entries
     game.buffVersion++;
@@ -420,6 +429,28 @@ describe('getProductionCostDetailed before game data loads', () => {
             outputItems: [{ itemHrid: '/items/late_mat', count: 1 }],
         };
         expect(getProductionCostDetailed('/items/late_mat').cost).toBe(200);
+    });
+});
+
+describe('getProductionCostDetailed and the Iron Cow valuation', () => {
+    test('switching the valuation reprices a cost already remembered', () => {
+        game.items['/items/ic_out'] = { name: 'Out' };
+        game.prices['/items/enhance_mat:0'] = { ask: 1_000, bid: 900 };
+        game.actions['/actions/make_ic_out'] = {
+            type: '/action_types/cheesesmithing',
+            inputItems: [{ itemHrid: '/items/enhance_mat', count: 3 }],
+            outputItems: [{ itemHrid: '/items/ic_out', count: 1 }],
+        };
+        // Market valuation: the book's ask
+        expect(getProductionCostDetailed('/items/ic_out').cost).toBe(3_000);
+
+        // Vendor valuation moves no price feed, buff or custom version, yet every input is now 100
+        game.icMode = 'vendor';
+        expect(getProductionCostDetailed('/items/ic_out').cost).toBe(300);
+
+        // And back: the market figure, not the vendor one remembered a moment ago
+        game.icMode = 'market';
+        expect(getProductionCostDetailed('/items/ic_out').cost).toBe(3_000);
     });
 });
 
