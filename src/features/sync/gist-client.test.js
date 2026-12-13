@@ -2219,6 +2219,8 @@ describe('the server marker file', () => {
         name,
         { filename: name, type: 'text/plain', size, raw_url: `https://gist.githubusercontent.com/u/x/raw/${name}` },
     ];
+    // A single gist's answer carries its small files' content
+    const carried = [MANIFEST_FILE, { filename: MANIFEST_FILE, type: 'text/plain', size: 2, content: '{}' }];
     const listedGist = (id, updatedAt, marker, description = LEGACY) => ({
         id,
         description,
@@ -2282,7 +2284,7 @@ describe('the server marker file', () => {
             status: 200,
             body: {
                 description: LEGACY,
-                files: Object.fromEntries([listed(MANIFEST_FILE), listed(serverMarkerFile('test'))]),
+                files: Object.fromEntries([carried, listed(serverMarkerFile('test'))]),
             },
         });
         responses.push({ status: 200, body: { id: 'abc' } });
@@ -2296,7 +2298,7 @@ describe('the server marker file', () => {
     });
 
     test('a push does not try to delete a marker that is not there', async () => {
-        responses.push({ status: 200, body: { files: Object.fromEntries([listed(MANIFEST_FILE)]) } });
+        responses.push({ status: 200, body: { files: Object.fromEntries([carried]) } });
         responses.push({ status: 200, body: { id: 'abc' } });
         await writeSyncGist('tok', 'abc', { chunks: 1 }, ['data'], 0, null, { server: 'live' });
         const { files } = JSON.parse(calls.at(-1).data);
@@ -2433,7 +2435,7 @@ describe('the server marker file', () => {
     test('the marker is not an orphan chunk and does not count against the size ceiling', async () => {
         responses.push({
             status: 200,
-            body: { files: Object.fromEntries([listed(MANIFEST_FILE), listed(serverMarkerFile('live'), 8_999_000)]) },
+            body: { files: Object.fromEntries([carried, listed(serverMarkerFile('live'), 8_999_000)]) },
         });
         responses.push({ status: 200, body: { id: 'abc' } });
         await expect(

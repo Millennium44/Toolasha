@@ -2333,11 +2333,15 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
         const version = historyVersions(exchange.data)?.[0] ?? null;
         // A split gist's manifest names the parts a split write may leave in place, and its counter and encryption
         // are what the write's guards read. GitHub leaves it out of a large gist's answer, so it is downloaded by
-        // its pinned URL (a few kilobytes, and from the raw cache when this tab has it). A chunk gist is listed as
-        // it always was
+        // its pinned URL (a few kilobytes, and from the raw cache when this tab has it). A chunk gist's is read the
+        // same way, for the counter and the encryption: unread, a push wrote a counter the gist already had, and an
+        // unencrypted gist read as encrypted. Its order stays untold (`unordered`): a write that could not read the
+        // counter may have put a lower one over a higher, so a gist that moved is still merged, never judged older
         const manifestFile = exchange.data?.files?.[MANIFEST_FILE];
-        if (files && listed.manifestUnknown && manifestFile && Object.keys(files).some(isPartFileName)) {
-            listed = (await readListedManifest(token, exchange.data.files, manifestFile)) ?? listed;
+        if (files && listed.manifestUnknown && manifestFile) {
+            const read = await readListedManifest(token, exchange.data.files, manifestFile);
+            const split = Object.keys(files).some(isPartFileName);
+            if (read) listed = split ? read : { ...read, unordered: true };
         }
         if (listed.manifest) rememberManifest(gistId, version, listed.manifest);
         return files
@@ -2410,7 +2414,7 @@ async function readListedManifest(token, files, manifestFile) {
         text = await readFileContent(token, manifestFile, MANIFEST_FILE);
     } catch (error) {
         // Not read: the listing keeps saying its manifest is unknown
-        console.warn('[GistClient] Could not read the manifest of a split gist:', error?.message || error);
+        console.warn('[GistClient] Could not read the manifest of a large gist:', error?.message || error);
         return null;
     }
     // Read: one that does not parse, or is not a sync manifest, names nothing (a Push replaces it)

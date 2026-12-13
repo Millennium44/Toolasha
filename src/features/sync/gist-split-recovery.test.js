@@ -841,6 +841,34 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(settings.actionSortMode_shared).toEqual({ value: 'changed there' });
             expect(settings.actionSortMode_mine).toEqual({ value: 'changed here' });
         });
+
+        test('the merge goes up with a counter above the gist’s', async () => {
+            await otherDevicePushed();
+            await standDown();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().syncSeq).toBeGreaterThan(6);
+        });
+
+        test('a pressed Push writes a counter above a gist this device is far behind', async () => {
+            joinedAt(await olderBuildPush(shared('before'), { syncSeq: 5 }), false);
+            await olderBuildPush(shared('changed there'), { syncSeq: 9, exportedAt: '2026-12-02T11:00:00.000Z' });
+            expect(await pushQuietly({ silent: true })).toMatchObject({ ok: true });
+            expect(headManifest().syncSeq).toBeGreaterThan(9);
+        });
+
+        test('an unencrypted gist takes an automatic push from a device with no passphrase', async () => {
+            const { serverKind } = await import('./sync-server.js');
+            const text = shared('before');
+            const chunks = chunkPayload(text);
+            const manifest = manifestFor(text, { server: serverKind(), chunks: chunks.length, syncSeq: 5 });
+            await writeSyncGist('tok', GIST, manifest, chunks, 0, null);
+            joinedAt(manifest, false);
+            device.settings.sync_passphrase = '';
+            device.localText = shared('before', 'changed here');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().encrypted).toBeUndefined();
+            expect(await headPayload()).toContain('"actionSortMode_mine"');
+        });
     });
 
     /**
