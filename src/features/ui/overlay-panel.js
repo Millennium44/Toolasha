@@ -1023,6 +1023,7 @@ class OverlayPanel {
         });
 
         this.panel.appendChild(this._createHeader(Boolean(host), this._wantsDock() && !host));
+        if (this._unread()) this.panel.appendChild(this._unreadNotice());
 
         // The scroll container, so the canvas below can be as large as the tiles
         // need without the panel growing to match
@@ -1078,6 +1079,16 @@ class OverlayPanel {
         this._watchViewport();
         this._startRefreshing();
         this._checkPresetFit();
+    }
+
+    /** The line a panel opened on a failed read carries; a reopen reads again and draws none. @returns {HTMLElement} */
+    _unreadNotice() {
+        const notice = document.createElement('div');
+        notice.dataset.overlayUnread = '';
+        notice.textContent =
+            'Your saved layout could not be read. Changes are not kept; close and reopen to try again.';
+        Object.assign(notice.style, { flex: '0 0 auto', padding: '4px 8px', fontSize: '11px', color: '#ff9d9d' });
+        return notice;
     }
 
     /**

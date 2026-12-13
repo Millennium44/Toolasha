@@ -154,6 +154,23 @@ describe('a start-up read that failed', () => {
         expect(store.data.get(ALICE).order).toEqual(['gold', 'dps']);
     });
 
+    test('the panel says so while its changes are not kept, and not after a read that worked', async () => {
+        const notice = () => overlayPanel.panel.textContent.includes('could not be read. Changes are not kept');
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.unreadable = true;
+        await login('alice');
+        overlayPanel.show();
+        await vi.waitFor(() => expect(overlayPanel.isOpen).toBe(true));
+        expect(notice()).toBe(true);
+
+        overlayPanel.hide();
+        store.unreadable = false;
+        overlayPanel.show();
+        await vi.waitFor(() => expect(overlayPanel.isOpen).toBe(true));
+        expect(notice()).toBe(false);
+        expect(shown()).toEqual(['gold', 'dps']);
+    });
+
     test('opening once storage answers again brings the layout back, and edits save', async () => {
         store.data.set(ALICE, arranged(['gold', 'dps']));
         store.unreadable = true;
