@@ -1602,6 +1602,43 @@ describe('a gist that moved to a lower counter than this device holds', () => {
     });
 });
 
+describe('a lower-counter gist an interval pull meets first', () => {
+    // The pull used to settle it as old news and mark the version current, so the next push read it as unmoved
+    test("A's silent pull takes B's edit, and A's next push keeps it", async () => {
+        const { a, b } = await syncedPair();
+        await as(a, async () => {
+            changeSetting(a, 'Y', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        await as(a, async () => {
+            a.db.xpHistory.testHistory_c1 = ['s1', 'a-two'];
+            expect((await auto.push()).ok).toBe(true);
+        });
+        const aSeq = a.db.settings.toolasha_sync_lastSyncedSeq;
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        // B is an older build: its write carries a counter below A's
+        gist.state = { ...gist.state, manifest: { ...gist.state.manifest, syncSeq: aSeq - 1 } };
+        gist.etag += 1;
+        gist.revisions.push({ version: `v${gist.etag}`, ...gist.state });
+
+        // A's interval pull meets it first, then A's interval push
+        await as(a, auto.pull);
+        await as(a, async () => {
+            changeSetting(a, 'Z', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+        expect(gistStores().settings[MAP].Z.isTrue).toBe(true);
+        // And A reaches B's edit at its next page load at the latest
+        await as(a, auto.startup);
+        expect(a.db.settings[MAP].X.isTrue).toBe(true);
+        expect(a.db.settings[MAP].Z.isTrue).toBe(true);
+    });
+});
+
 describe('the merge path through gzip and encryption', () => {
     test('an encrypted, compressed gist is read, merged and sent back sealed the same way', async () => {
         // The real gzip and WebCrypto; fake timers would starve their promises

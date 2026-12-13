@@ -2513,7 +2513,18 @@ class SyncManager {
             await readBookkeeping(KEY_LAST_PUSHED_MANIFEST_VERSION, null)
         );
 
-        if (!retryHeld && !takeUnapplied && !replaced && !isNewer(remoteAt, lastSyncedAt, remoteSeq, lastSeq)) {
+        // A gist that moved since the version this device last saw, to a counter below its own, holds a push an
+        // older build wrote without raising the counter (see `movedBelow`): news, though the counter says not.
+        // Settled here as old news, it was marked current, and the next automatic push then took it as unmoved
+        // and wrote over it
+        const movedLower = !replaced && Boolean(seen) && movedBelow({ ...seen, syncSeq: remoteSeq }, known, lastSeq);
+        if (
+            !retryHeld &&
+            !takeUnapplied &&
+            !replaced &&
+            !movedLower &&
+            !isNewer(remoteAt, lastSyncedAt, remoteSeq, lastSeq)
+        ) {
             // Settled: nothing in this version is news to this device. Deletes an earlier pull could not
             // land are still owed, and this path never reaches the retry in the apply
             await retryPendingDisplacedDeletes();
