@@ -1416,6 +1416,26 @@ describe('character switches', () => {
         }
     });
 
+    test('orphans are reclaimed for a numeric character id, which is what the game sends', async () => {
+        chars.current = 30404;
+        seedTrace('30404', 'live-trace');
+        store.set('trialTraceChunk_7_30404', { seq: 7, events: 500, gz: false, data: 'orphan' });
+        store.set('trialTraceChunk_7_3040', { seq: 7, events: 500, gz: false, data: 'not ours' });
+
+        const instance = new GuildTrialTrace();
+        instance.initialize();
+        await instance.whenReady();
+        await instance._settle();
+        try {
+            expect(store.has('trialTraceChunk_0_30404')).toBe(true);
+            expect(store.has('trialTraceChunk_7_30404')).toBe(false);
+            expect(store.has('trialTraceChunk_7_3040')).toBe(true);
+        } finally {
+            chars.current = 'c1';
+            instance.cleanup();
+        }
+    });
+
     test('clear() reclaims orphans too, not only what the manifest names', async () => {
         const instance = new GuildTrialTrace({ flushEvents: 1 });
         instance.initialize();

@@ -1001,7 +1001,8 @@ class GuildTrialTrace {
             let skipped = 0;
             for (const key of keys) {
                 const match = typeof key === 'string' ? CHUNK_KEY_RE.exec(key) : null;
-                if (!match || match[2] !== charId) continue;
+                // The game's character id is a number; the key carries it as text
+                if (!match || match[2] !== String(charId)) continue;
                 // The owner moved on: `this.chunks` is now some other
                 // character's list and cannot say what is orphaned here
                 if (this.ownerId && this.ownerId !== charId) break;
