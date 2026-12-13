@@ -1383,6 +1383,22 @@ describe('the walk replans rather than clicking the wrong thing', () => {
         expect(walk.step.kind).toBe('back');
     });
 
+    test('a currency switched in the settings panel before the press is replanned, not paid in the old one', async () => {
+        // The widget's own Pay-with select replans on change; the same setting edited from the
+        // settings panel only reaches the walk at the press, which spent the currency the old plan named
+        settings.values.tasks_rerollWalkCurrency = 'coin';
+        board([{ name: 'Milking - Cow', buttons: ['Back', '10,000', '1'], quest: quest(MILKING) }]);
+        await walk.start();
+        expect(walk.step.kind).toBe('pay');
+        expect(walk.step.currency).toBe('coin');
+
+        settings.values.tasks_rerollWalkCurrency = 'cowbell';
+
+        expect(walk.advance()).toBe(false);
+        expect(clicks).toEqual([]);
+        expect(walk.step.currency).toBe('cowbell');
+    });
+
     test('raising the protection limits cancels an already planned discard confirmation', async () => {
         taskRerollProtection.protection.isInitialized = true;
         taskRerollProtection.protection.coinThreshold = 10000;
