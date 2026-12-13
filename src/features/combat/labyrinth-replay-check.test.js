@@ -565,6 +565,28 @@ describe('compareLab verdicts and diagnosis', () => {
         expect(result.sim.stoppedOnPrecision).toBeNull();
     });
 
+    test('five clears in five against a predicted 90% is not "above"', () => {
+        const wins = deriveObserved(
+            Array.from({ length: 5 }, () => attempt({ outcome: 'clear', cleared: true, monsterHpEnd: 0 }))
+        )[0];
+        const predicted = { dps: wins.dps, takenPerSecond: wins.takenPerSecond, clearRate: 0.9, secondsPerFight: 50 };
+        const clear = (result) => result.metrics.find((m) => m.key === 'clearRate');
+        const result = compareLab(wins, predicted);
+        expect(clear(result).verdict).toBe('consistent');
+        expect(result.diagnosis).toMatch(/within noise/i);
+        // A prediction five straight clears do contradict still says so
+        expect(clear(compareLab(wins, { ...predicted, clearRate: 0.3 })).verdict).toBe('above');
+    });
+
+    test('a group that never cleared is judged against the prediction, not called unreadable', () => {
+        const clear = (n, clearRate) =>
+            compareLab(deriveObserved(losses(n))[0], predictedLike({ clearRate })).metrics.find(
+                (m) => m.key === 'clearRate'
+            );
+        expect(clear(12, 0.55).verdict).toBe('below');
+        expect(clear(6, 0.1).verdict).toBe('consistent');
+    });
+
     test('too few fights is called insufficient, not consistent', () => {
         const thin = deriveObserved(losses(2))[0];
         const result = compareLab(thin, predictedLike());

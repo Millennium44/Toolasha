@@ -13,6 +13,7 @@
  * `scripts/vitest-forks-files.test.js` fails if a test file sets TZ without being covered here.
  */
 export default [
+    'src/features/alchemy/alchemy-history-date-bounds.test.js',
     'src/features/sync/**/*.test.js',
     'src/features/networth/day-row-retention.test.js',
     'src/features/networth/gold-sources.test.js',

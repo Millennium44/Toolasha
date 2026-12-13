@@ -136,6 +136,30 @@ describe('labyrinth tracker', () => {
         expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBeNull();
     });
 
+    test('a room fought and lost, then shrouded, sets no best level; one won by torch does', async () => {
+        await labyrinthTracker.initialize();
+        const send = (rooms, supplies) =>
+            game.wsHandlers.labyrinth_updated({
+                labyrinth: {
+                    startedAt: '2026-11-02T00:09:55.006Z',
+                    currentFloor: 3,
+                    roomData: [rooms],
+                    ...supplies,
+                },
+            });
+        const cleared = { roomType: '', recommendedLevel: 0, isCleared: true };
+        const wark = combatRoom({ monsterHrid: '/monsters/wark', recommendedLevel: 50, entryCount: 0 });
+
+        send([combatRoom(), wark], { torchCount: 40, shroudCount: 3 });
+        send([cleared, wark], { torchCount: 40, shroudCount: 2 });
+        expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBeNull();
+
+        send([cleared, { ...wark, entryCount: 1 }], { torchCount: 39, shroudCount: 2 });
+        send([cleared, cleared], { torchCount: 39, shroudCount: 2 });
+        expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBeNull();
+        expect(labyrinthTracker.getBestLevel('/monsters/wark')).toBe(50);
+    });
+
     test('a first-try win whose entry and clear land in the same update is still recorded', async () => {
         // A room revealed but not yet entered (entryCount 0), then in the very next
         // update it is both entered AND cleared in one shot — the entry and the

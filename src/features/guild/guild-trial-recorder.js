@@ -374,9 +374,13 @@ class GuildTrialRecorder {
     setGuildName(guildName) {
         const next = guildName || null;
         if (this.guildName !== next) this.exportScopeVersion++;
+        const arrived = Boolean(next) && this.guildName !== next;
         if (this.guildName && next && this.guildName !== next) this.forget();
         this.guildName = next;
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        // The feature starts this recorder before it knows the guild, so the read
+        // `initialize` fired was of the nameless key: a guild's own is read here
+        if (arrived && this.initialized) this._restoreFromStorage();
     }
 
     /**
@@ -511,9 +515,12 @@ class GuildTrialRecorder {
             // Read once, synchronously: `forget` resets the damage module
             // straight after this returns
             const breakdown = this._breakdown();
+            const context = this._foldContext(breakdown, this.session);
+            // A session seeded across a reload knows its trial before the damage module does again
+            context.encounter ??= this.session.encounter ?? null;
             const fold = {
                 session: this.session,
-                context: this._foldContext(breakdown, this.session),
+                context,
                 guildName: this.guildName,
                 characterId: this.characterId,
                 armedAt: at,
@@ -538,6 +545,31 @@ class GuildTrialRecorder {
             console.error('[GuildTrialRecorder] Reading the trial breakdown failed:', error);
             return {};
         }
+    }
+
+    /**
+     * Whether the fight the damage module holds is from a week before a session's.
+     *
+     * It keeps the last fight in memory until another arms, so a tab left open
+     * still answers with last week's when this week's skilling hour opens. A
+     * fight from after the session opened is never stale, even past the rollover.
+     *
+     * @param {Object} breakdown - `guildTrialDamage.breakdown()`
+     * @param {Object} session - The session asking
+     * @returns {boolean} False when either side states no time
+     */
+    _fromEarlierWeek(breakdown, session) {
+        const seen = this._fightSeenAt(breakdown);
+        return seen !== undefined && Number.isFinite(session?.weekStart) && trialWeekStart(seen) < session.weekStart;
+    }
+
+    /**
+     * When the held fight was last seen.
+     * @param {Object} breakdown - `guildTrialDamage.breakdown()`
+     * @returns {number|undefined} Epoch ms
+     */
+    _fightSeenAt(breakdown) {
+        return [breakdown?.spectator?.lastAt, breakdown?.endedAt].find((stamp) => Number.isFinite(stamp) && stamp > 0);
     }
 
     /**
@@ -566,9 +598,7 @@ class GuildTrialRecorder {
      *   cycleAt: number|null}}
      */
     _foldContext(breakdown, session) {
-        const seen = [breakdown?.spectator?.lastAt, breakdown?.endedAt].find(
-            (stamp) => Number.isFinite(stamp) && stamp > 0
-        );
+        const seen = this._fightSeenAt(breakdown);
         const thisWeek =
             seen === undefined || !Number.isFinite(session?.weekStart) || trialWeekStart(seen) === session.weekStart;
         return {
@@ -609,6 +639,8 @@ class GuildTrialRecorder {
         }
         const encounter = breakdown?.encounter ?? null;
         if (pending.context.encounter && encounter !== pending.context.encounter) return false;
+        // A skilling session knows no encounter, and last week's totals are not its own
+        if (this._fromEarlierWeek(breakdown, pending.session)) return false;
 
         const snapshots = pending.session.snapshots || (pending.session.snapshots = []);
         const last = snapshots[snapshots.length - 1] || null;
@@ -937,7 +969,12 @@ class GuildTrialRecorder {
 
             // A session somebody pressed Record for stops when they say so. The
             // rules below are for the ones that armed themselves.
-            const ranLong = now - this.session.startedAt > (automatic ? TRIAL_ACTIVE_MS : MANUAL_MAX_MS);
+            // The hour is the trial's, not the session's: one armed partway through
+            // the skilling hour is still open when the fight starts, and cutting it
+            // there threw away every reading of the fight so far
+            const fighting =
+                Boolean(breakdown?.active) && !Number.isFinite(breakdown.endedAt) && breakdown.endedByGame !== true;
+            const ranLong = now - this.session.startedAt > (automatic && !fighting ? TRIAL_ACTIVE_MS : MANUAL_MAX_MS);
             // …and even then, not while the panel says a trial is running: an
             // open trial with a shut panel is still an open trial
             const wentQuiet = automatic && this.phase !== 'live' && quietFor > IDLE_STOP_MS;
@@ -1009,6 +1046,8 @@ class GuildTrialRecorder {
         }
 
         if (!breakdown?.players?.length) return;
+        // Last week's figures are not this week's trial
+        if (this._fromEarlierWeek(breakdown, this.session)) return;
 
         const snapshot = thinBreakdown(breakdown, at);
         const previous = this.session.snapshots[this.session.snapshots.length - 1];
@@ -1109,6 +1148,9 @@ class GuildTrialRecorder {
 
             const { session, pendingReconcile } = this._unwrap(stored);
             if (!session) return;
+            // The key is the guild's: an alt in the same guild may have written it last
+            const owner = session.characterId ?? null;
+            if (owner !== null && String(owner) !== String(this.characterId)) return;
 
             if (session.endedAt) {
                 // Closed, and still waiting on the game's own totals when the

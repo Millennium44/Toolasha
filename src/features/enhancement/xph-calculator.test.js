@@ -295,6 +295,23 @@ describe('calculateItemXPH', () => {
         expect(result.costPerHour).toBeGreaterThan(0);
     });
 
+    test.each([
+        [1, 0],
+        [2, 2],
+    ])('protect from %i runs the solver with protection from %i', async (asked, used) => {
+        const { calculateEnhancement } = await import('../../utils/enhancement-calculator.js');
+        const { getCheapestProtectionPrice } = await import('./tooltip-enhancement.js');
+        engineResult.protectionCount = 2;
+        getCheapestProtectionPrice.mockReturnValueOnce({ itemHrid: '/items/mirror', price: 50 });
+
+        const result = calculateItemXPH(ITEM, itemDetails, 5, asked, params);
+        getCheapestProtectionPrice.mockReset().mockReturnValue({ itemHrid: null, price: 0 });
+
+        expect(calculateEnhancement.mock.lastCall[0].protectFrom).toBe(used);
+        // The game never spends a protection below +2, so none may be billed there
+        expect(result.costPerHour).toBeCloseTo(used === 0 ? 100 : 100 + 2 * 50);
+    });
+
     test('a partially-priced cost still produces a profit figure, flagged partial', () => {
         prices[`${ITEM}::5`] = { ask: 500, bid: 400 };
         materialCostResult.costPartial = true;
@@ -319,7 +336,16 @@ describe('capXPHRowProfit', () => {
         expect(bounded.uncappedProfitPerHour).toBe(1000);
         expect(bounded.liquidityLimit).toBe(liquidityResult.limit);
         // Bounded on what this row actually sells, not on some other item's volume
-        expect(capCalls[0]).toEqual({ goldPerHour: 1000, sells: [{ itemHrid: ITEM, unitsPerHour: 2 }] });
+        expect(capCalls[0]).toMatchObject({ goldPerHour: 1000, sells: [{ itemHrid: ITEM, unitsPerHour: 2 }] });
+    });
+
+    test('the volume checked is the finished item at its target level, not the +0 item', async () => {
+        prices[`${ITEM}::5`] = { ask: 5000, bid: 4000 };
+        const row = calculateItemXPH(ITEM, itemDetails, 5, 0, params);
+
+        await capXPHRowProfit(row);
+
+        expect(capCalls[0].sells).toEqual([{ itemHrid: ITEM, enhancementLevel: 5, unitsPerHour: 1 }]);
     });
 
     test('a liquid market leaves the row untouched', async () => {

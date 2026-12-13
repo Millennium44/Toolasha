@@ -413,6 +413,7 @@ function buildMaterialsBadge(profitData) {
     summary.style.color = enough ? '#4ade80' : config.COLOR_WARNING;
     summary.textContent = `\u{1F4E6} ${craftable}/${remaining} \u25B8`;
     summary.setAttribute('data-materials-summary', 'true');
+    summary.dataset.toggle = 'materials';
     container.appendChild(summary);
 
     // Expandable detail section (hidden by default)
@@ -427,8 +428,16 @@ function buildMaterialsBadge(profitData) {
     summary.addEventListener('click', (e) => {
         e.stopPropagation();
         const hidden = detailSection.style.display === 'none';
+        // The list is not redrawn while closed, so the bag and the progress may have moved since it was drawn
+        const left = parseInt(container.dataset.remaining, 10) || 0;
+        if (hidden) {
+            renderMaterialDetails(
+                detailSection,
+                calcMaterialsAvailability(materialsJson, left, buildInventoryMap()).details
+            );
+        }
         detailSection.style.display = hidden ? 'block' : 'none';
-        const prefix = `\u{1F4E6} ${summary.dataset.craftable || craftable}/${remaining}`;
+        const prefix = `\u{1F4E6} ${summary.dataset.craftable || craftable}/${left}`;
         summary.textContent = `${prefix} ${hidden ? '\u25BE' : '\u25B8'}`;
     });
 
@@ -789,6 +798,14 @@ class TaskProfitDisplay {
      * Register WebSocket message listeners
      */
     registerWebSocketListeners() {
+        // A task's progress rides on action_completed; quests_updated brings claims and rerolls. A finished
+        // action that moved no task sends an empty list or none
+        const progressHandler = (data) => {
+            // A pass already waiting is left to run: actions finishing fast would put it off forever
+            if (!data.endCharacterQuests?.length || this._questsTimer) return;
+            questsHandler(data);
+        };
+
         const questsHandler = (data) => {
             if (!data.endCharacterQuests) return;
 
@@ -803,9 +820,11 @@ class TaskProfitDisplay {
         };
 
         webSocketHook.on('quests_updated', questsHandler);
+        webSocketHook.on('action_completed', progressHandler);
 
         this.unregisterHandlers.push(() => {
             webSocketHook.off('quests_updated', questsHandler);
+            webSocketHook.off('action_completed', progressHandler);
             if (this._questsTimer) clearTimeout(this._questsTimer);
             this._questsTimer = null;
         });
@@ -1436,7 +1455,12 @@ class TaskProfitDisplay {
                 // Check if task has changed (rerolled)
                 const savedTaskKey = existingProfit.dataset.taskKey;
                 if (!forceRefresh && savedTaskKey === currentTaskKey) {
-                    continue; // Same task, skip
+                    // Same task: only its progress can have moved, which the time and profit left depend on
+                    const drawnProgress = existingProfit.dataset.taskProgress;
+                    if (drawnProgress !== undefined && drawnProgress !== `${taskData.currentProgress}`) {
+                        this._redrawTaskProgress(taskNode, existingProfit, taskData);
+                    }
+                    continue;
                 }
 
                 this._clearTaskProfit(taskNode);
@@ -1444,6 +1468,43 @@ class TaskProfitDisplay {
 
             this.addProfitToTask(taskNode);
             noteCardTaskDrawn(taskNode, 'profit');
+        }
+    }
+
+    /**
+     * Redraw a skilling card whose progress moved, keeping whatever the player had expanded. The old rows
+     * stay up until the new figures are ready.
+     * @param {Element} taskNode - Task card DOM element
+     * @param {Element} drawn - The container being replaced
+     * @param {Object} taskData - The task as it stands
+     * @private
+     */
+    async _redrawTaskProgress(taskNode, drawn, taskData) {
+        const generation = this._renderGeneration;
+        try {
+            const profitData = await calculateTaskProfit(taskData);
+            if (
+                generation !== this._renderGeneration ||
+                !drawn.isConnected ||
+                !this._liveTaskData(taskNode, taskData) ||
+                shouldSkipConfirmingCard(taskNode, 'profit') ||
+                !profitData ||
+                profitData.error ||
+                profitData.rewards?.error
+            ) {
+                return;
+            }
+
+            const open = [...drawn.querySelectorAll('[data-toggle]')]
+                .filter((toggle) => toggle.nextElementSibling?.style.display === 'block')
+                .map((toggle) => toggle.dataset.toggle);
+            this._clearTaskProfit(taskNode);
+            this.displayTaskProfit(taskNode, profitData);
+            for (const name of open) {
+                taskNode.querySelector(`${TOOLASHA.TASK_PROFIT} [data-toggle="${name}"]`)?.click();
+            }
+        } catch (error) {
+            console.error('[Task Profit Display] Redrawing a card after progress failed:', error);
         }
     }
 
@@ -1480,11 +1541,11 @@ class TaskProfitDisplay {
         const pendingNodes = Array.from(this.pendingTaskNodes);
         this.pendingTaskNodes.clear();
 
-        this.timerRegistry.clearAll();
-
         for (const taskNode of pendingNodes) {
             // Check if node still exists in DOM
             if (document.contains(taskNode)) {
+                // The "Loading" row counts as a drawn card, so addProfitToTask would leave it there for good
+                if (taskNode.querySelector('.mwi-task-profit-loading')) this._clearTaskProfit(taskNode);
                 this.addProfitToTask(taskNode);
             }
         }
@@ -1559,7 +1620,7 @@ class TaskProfitDisplay {
                 }
                 if (!initialized || !expectedValueCalculator.isInitialized) {
                     this.pendingTaskNodes.add(taskNode);
-                    this.displayLoadingState(taskNode, taskData);
+                    if (!taskNode.querySelector(TOOLASHA.TASK_PROFIT)) this.displayLoadingState(taskNode, taskData);
                     return;
                 }
             }
@@ -1567,6 +1628,11 @@ class TaskProfitDisplay {
             // Calculate profit
             const profitData = await calculateTaskProfit(taskData);
             if (isStale()) {
+                return;
+            }
+
+            // Several passes can wait on the same market load; the first one to resume drew the card
+            if (taskNode.querySelector(TOOLASHA.TASK_PROFIT)) {
                 return;
             }
 
@@ -1612,11 +1678,6 @@ class TaskProfitDisplay {
 
                 // Show loading state instead of error
                 this.displayLoadingState(taskNode, taskData);
-                return;
-            }
-
-            // Check one more time before adding (another async call might have added it)
-            if (taskNode.querySelector(TOOLASHA.TASK_PROFIT)) {
                 return;
             }
 
@@ -3229,6 +3290,7 @@ class TaskProfitDisplay {
         if (profitData.taskInfo) {
             const taskKey = `${profitData.taskInfo.description}|${profitData.taskInfo.quantity}`;
             profitContainer.dataset.taskKey = taskKey;
+            profitContainer.dataset.taskProgress = `${profitData.taskInfo.currentProgress ?? 0}`;
         }
 
         // Check for error state
@@ -3256,6 +3318,7 @@ class TaskProfitDisplay {
 
         if (showProfit) {
             const profitLine = document.createElement('div');
+            profitLine.dataset.toggle = 'profit';
             const profitLineColor = profitData.hasMissingPrices
                 ? config.COLOR_ACCENT
                 : profitData.totalProfit >= 0
@@ -3285,6 +3348,7 @@ class TaskProfitDisplay {
             breakdownSection.innerHTML = this.buildBreakdownHTML(profitData);
 
             breakdownSection.querySelectorAll('.mwi-expandable-header').forEach((header) => {
+                header.dataset.toggle = `section-${header.dataset.section}`;
                 const listener = (e) => {
                     e.stopPropagation();
                     const section = header.getAttribute('data-section');
@@ -3322,6 +3386,7 @@ class TaskProfitDisplay {
             const hasSpeedBreakdown = !!speedTimeHTML;
 
             const timeLine = document.createElement('div');
+            if (hasSpeedBreakdown) timeLine.dataset.toggle = 'time';
             timeLine.style.cssText = `color: ${config.COLOR_ACCENT};${hasSpeedBreakdown ? ' cursor: pointer; user-select: none;' : ''}`;
             timeLine.innerHTML = `<span style="display: inline-block; margin-right: 0.25em;">⏱</span> ${timeEstimate}${hasSpeedBreakdown ? ' ▸' : ''}`;
 

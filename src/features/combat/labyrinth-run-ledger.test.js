@@ -160,6 +160,21 @@ describe('foldSighting', () => {
         expect(observedUse([ended], 'torch')).toEqual([]);
     });
 
+    test('a run first seen on floor 1 with rooms already cleared was joined mid-way too', () => {
+        const fresh = buildLabyrinthUpdated('entry').labyrinth;
+        expect(foldSighting(start, fresh, 1000).state.run.startTrusted).toBe(true);
+
+        // A reload after one room: the torches spent before it were never seen
+        const joined = buildLabyrinthUpdated('roomClearReveal').labyrinth;
+        const { ended } = foldSighting(
+            foldSighting(start, joined, 1000).state,
+            buildLabyrinthUpdated('exit').labyrinth,
+            2000
+        );
+        expect(ended.startTrusted).toBe(false);
+        expect(observedUse([ended], 'torch')).toEqual([]);
+    });
+
     test('a record from before the trust flag existed does not count either', () => {
         expect(observedUse([{ start: { torch: 100 }, left: { torch: 40 } }], 'torch')).toEqual([]);
     });
