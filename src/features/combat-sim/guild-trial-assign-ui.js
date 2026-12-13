@@ -692,9 +692,9 @@ export class TrialAssignPlanner {
             this.status = '';
         } catch (error) {
             if (!this.stillOwner(owner)) return;
+            // A partial check would read as the whole sheet's
+            this.check = null;
             if (controller.signal.aborted) {
-                // A partial check would read as the whole sheet's
-                this.check = null;
                 this.error = '';
                 this.status = 'Canceled.';
             } else {

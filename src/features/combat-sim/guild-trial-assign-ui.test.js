@@ -735,6 +735,21 @@ describe('the Assign skilling view', () => {
         expect(shell.querySelector('[role="alert"]')).toBeNull();
     });
 
+    test('a check that fails part-way shows the error and no partial results', async () => {
+        const { planner, shell, sim } = makeSim();
+        sim.panel.render();
+        await recommend(planner, shell);
+        game.simulate
+            .mockResolvedValueOnce({ lowHighestTier: 1, highHighestTier: 2, medianHighestTier: 1, meanBasePoints: 1 })
+            .mockRejectedValueOnce(new Error('worker died'));
+        click(shell, 'Check with simulator');
+        await vi.waitFor(() => expect(planner.controller).toBeNull());
+        expect(game.simulate).toHaveBeenCalledTimes(2);
+        expect(text(shell.querySelector('[role="alert"]'))).toContain('worker died');
+        expect(shell.querySelector('[data-trial-assign="check"]')).toBeNull();
+        expect(planner.result).not.toBeNull();
+    });
+
     test('an edit removes the shown recommendation at once and keeps the caret in the input', async () => {
         const { planner, shell, sim } = makeSim();
         sim.panel.render();
