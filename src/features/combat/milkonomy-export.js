@@ -5,6 +5,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import { getEnhancementMultiplier } from '../../utils/enhancement-multipliers.js';
 import { SCROLL_BUFF_ITEMS } from '../../utils/scroll-buff-values.js';
 
 /**
@@ -119,6 +120,22 @@ function itemHasSkillStats(itemDetail, skillName) {
 }
 
 /**
+ * What an item gives a skill at its enhancement level: the sum of its stats named for that skill.
+ * Ranks items of one slot against each other; it is not a rate.
+ * @param {Object} itemDetail - Item detail from game data
+ * @param {string} skillName - Skill name (e.g., 'brewing', 'enhancing')
+ * @param {number} enhancementLevel - The copy's enhancement level
+ * @returns {number} Summed stats
+ */
+function skillStatTotal(itemDetail, skillName, enhancementLevel) {
+    let total = 0;
+    for (const [statKey, value] of Object.entries(itemDetail.equipmentDetail.noncombatStats)) {
+        if (statKey.toLowerCase().startsWith(skillName.toLowerCase())) total += Number(value) || 0;
+    }
+    return total * getEnhancementMultiplier(itemDetail, enhancementLevel);
+}
+
+/**
  * Get best equipment for a specific skill and slot from entire inventory
  * @param {Array} inventory - Full inventory array from dataManager
  * @param {Object} gameData - Game data (initClientData)
@@ -163,12 +180,13 @@ function getBestEquipmentForSkill(inventory, gameData, skillName, slotType) {
             hrid: invItem.itemHrid,
             enhancementLevel: invItem.enhancementLevel || 0,
             name: itemDetail.name,
+            score: skillStatTotal(itemDetail, skillName, invItem.enhancementLevel || 0),
         });
     }
 
-    // Sort by enhancement level (descending) and pick the best
+    // Best by what the copy gives the skill: a low tier at a high level can be worse than a high tier at +0
     if (matchingItems.length > 0) {
-        matchingItems.sort((a, b) => b.enhancementLevel - a.enhancementLevel);
+        matchingItems.sort((a, b) => b.score - a.score || b.enhancementLevel - a.enhancementLevel);
         const best = matchingItems[0];
 
         const equipment = {

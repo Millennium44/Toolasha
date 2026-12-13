@@ -10,6 +10,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
 
 const game = vi.hoisted(() => ({
     characterData: null,
@@ -204,7 +205,7 @@ describe('picking the best gear for a skill', () => {
         };
     });
 
-    test('the highest enhancement among the items that help wins', async () => {
+    test('the copy that gives the skill most wins', async () => {
         game.inventory = [
             { itemHrid: '/items/brewing_pot', enhancementLevel: 5 },
             { itemHrid: '/items/better_pot', enhancementLevel: 10 },
@@ -217,6 +218,26 @@ describe('picking the best gear for a skill', () => {
             type: 'brewing_tool',
             hrid: '/items/better_pot',
             enhanceLevel: 10,
+        });
+    });
+
+    test('a stronger tool at +0 beats a weak one with a few levels on it', async () => {
+        game.clientData.enhancementLevelTotalBonusMultiplierTable = ENHANCEMENT_TABLE;
+        game.clientData.itemDetailMap['/items/cheese_pot'] = equipmentDetail('/equipment_types/brewing_tool', {
+            brewingSpeed: 0.15,
+        });
+        game.clientData.itemDetailMap['/items/holy_pot'] = equipmentDetail('/equipment_types/brewing_tool', {
+            brewingSpeed: 0.9,
+        });
+        game.inventory = [
+            { itemHrid: '/items/cheese_pot', enhancementLevel: 5 },
+            { itemHrid: '/items/holy_pot', enhancementLevel: 0 },
+        ];
+
+        expect((await constructMilkonomyExport()).actionConfigMap.brewing.tool).toEqual({
+            type: 'brewing_tool',
+            hrid: '/items/holy_pot',
+            enhanceLevel: null,
         });
     });
 
