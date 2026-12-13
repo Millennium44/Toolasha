@@ -24,6 +24,7 @@ vi.mock('../../core/config.js', () => ({
 
 import settingsStorage from '../../core/settings-storage.js';
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import settingsUI, { clampToInputRange } from './settings-ui.js';
 
 describe('number setting range clamping', () => {
@@ -77,5 +78,69 @@ describe('number setting range clamping', () => {
         await settingsUI.handleSettingChange({ target: input });
         expect(settingsStorage.setSetting).toHaveBeenCalledWith('someNumberSetting', 25);
         expect(input.value).toBe('25');
+    });
+});
+
+describe('a change whose save outlives the character it was made for', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        dataManager.getCurrentCharacterId.mockImplementation(() => 'char-1');
+        settingsUI.currentSettings = {};
+        settingsUI.config = config;
+    });
+
+    // settingsStorage.setSetting refuses the write when the character changes under its load; the edit must not
+    // then land in config, whose map is the arriving character's by the time the await returns
+    const switchDuringSave = () =>
+        settingsStorage.setSetting.mockImplementationOnce(async () => {
+            dataManager.getCurrentCharacterId.mockImplementation(() => 'char-2');
+        });
+
+    test('a checkbox flipped on one character is not written into the next one', async () => {
+        document.body.innerHTML =
+            '<div class="toolasha-setting" data-type="checkbox"><input type="checkbox" id="someToggle"></div>';
+        const input = document.getElementById('someToggle');
+        input.checked = true;
+        switchDuringSave();
+
+        await settingsUI.handleSettingChange({ target: input });
+
+        expect(settingsStorage.setSetting).toHaveBeenCalledWith('someToggle', true);
+        expect(config.setSetting).not.toHaveBeenCalled();
+        expect(settingsUI.currentSettings.someToggle).toBeUndefined();
+    });
+
+    test('a number typed on one character is not written into the next one', async () => {
+        const inputHTML = settingsUI.generateSettingInput('someNumberSetting', { type: 'number', default: 5 });
+        document.body.innerHTML = `<div class="toolasha-setting" data-type="number">${inputHTML}</div>`;
+        const input = document.getElementById('someNumberSetting');
+        input.value = '7';
+        switchDuringSave();
+
+        await settingsUI.handleSettingChange({ target: input });
+
+        expect(config.setSettingValue).not.toHaveBeenCalled();
+    });
+
+    test('Reset to Pro defaults stops at the first save the character changed under', async () => {
+        document.body.innerHTML = '';
+        switchDuringSave();
+
+        await settingsUI.resetEnhanceSimToProDefaults();
+
+        expect(settingsStorage.setSetting).toHaveBeenCalledTimes(1);
+        expect(config.setSetting).not.toHaveBeenCalled();
+        expect(config.setSettingValue).not.toHaveBeenCalled();
+    });
+
+    test('the same character still gets its change', async () => {
+        document.body.innerHTML =
+            '<div class="toolasha-setting" data-type="checkbox"><input type="checkbox" id="someToggle"></div>';
+        const input = document.getElementById('someToggle');
+        input.checked = true;
+
+        await settingsUI.handleSettingChange({ target: input });
+
+        expect(config.setSetting).toHaveBeenCalledWith('someToggle', true);
     });
 });
