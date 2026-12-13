@@ -921,6 +921,74 @@ describe('the active check reads the game status', () => {
     });
 });
 
+describe('saved filters that match no rows', () => {
+    const proto = Object.getPrototypeOf(marketHistoryViewer);
+    const row = (id, itemHrid, isSell = true) => ({
+        id,
+        itemHrid,
+        enhancementLevel: 0,
+        isSell,
+        status: 'filled',
+        timestamp: 1000 + id,
+        createdTimestamp: '2026-10-29T00:00:00.000Z',
+    });
+
+    beforeEach(() => {
+        marketHistoryViewer.filters = {
+            dateFrom: null,
+            dateTo: null,
+            selectedItems: [],
+            selectedEnhLevels: [],
+            selectedTypes: [],
+        };
+        marketHistoryViewer.searchTerm = '';
+        marketHistoryViewer.typeFilter = 'all';
+        marketHistoryViewer.statusFilter = 'all';
+        marketHistoryViewer.sortColumn = 'createdTimestamp';
+        marketHistoryViewer.sortDirection = 'desc';
+        marketHistoryViewer.currentPage = 1;
+        marketHistoryViewer.rowsPerPage = 50;
+        marketHistoryViewer.showAll = false;
+        marketHistoryViewer.applyFilters = proto.applyFilters;
+        marketHistoryViewer.saveFilters = vi.fn(async () => {});
+    });
+
+    test('are kept, not dropped as invalid, and the empty table says No rows match with a Clear filters button', async () => {
+        marketHistoryViewer.listings = [row(1, '/items/a'), row(2, '/items/b')];
+        marketHistoryViewer.filters.selectedItems = ['/items/gone'];
+        marketHistoryViewer.filters.selectedEnhLevels = [3];
+        proto.applyFilters.call(marketHistoryViewer);
+
+        expect(marketHistoryViewer.filteredListings).toHaveLength(0);
+        expect(marketHistoryViewer.filters.selectedItems).toEqual(['/items/gone']);
+        expect(marketHistoryViewer.filters.selectedEnhLevels).toEqual([3]);
+        expect(marketHistoryViewer.saveFilters).not.toHaveBeenCalled();
+
+        marketHistoryViewer.modal = document.createElement('div');
+        const container = document.createElement('div');
+        container.className = 'mwi-market-history-table-container';
+        marketHistoryViewer.modal.appendChild(container);
+        marketHistoryViewer.renderControls = vi.fn();
+        marketHistoryViewer.renderPagination = vi.fn();
+        proto.renderTable.call(marketHistoryViewer);
+        expect(container.textContent).toContain('No rows match');
+        container.querySelector('.mwi-no-match-clear-filters').click();
+        await vi.waitFor(() => expect(marketHistoryViewer.filteredListings).toHaveLength(2));
+        expect(marketHistoryViewer.filters.selectedItems).toEqual([]);
+        expect(marketHistoryViewer.filteredListings).toHaveLength(2);
+        marketHistoryViewer.modal = null;
+    });
+
+    test('a selection that still has company is still cleaned up as before', () => {
+        marketHistoryViewer.listings = [row(1, '/items/a'), row(2, '/items/b')];
+        marketHistoryViewer.filters.selectedItems = ['/items/a', '/items/gone'];
+        proto.applyFilters.call(marketHistoryViewer);
+
+        expect(marketHistoryViewer.filters.selectedItems).toEqual(['/items/a']);
+        expect(marketHistoryViewer.filteredListings).toHaveLength(1);
+    });
+});
+
 describe('deleting a row keeps the page', () => {
     const rows = (n) =>
         Array.from({ length: n }, (_, i) => ({

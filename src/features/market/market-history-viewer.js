@@ -554,8 +554,10 @@ class MarketHistoryViewer {
         this.filteredListings = filtered;
         this.currentPage = 1; // Reset to first page when filters change
 
-        // Auto-cleanup invalid filter selections (only on first pass to prevent infinite recursion)
-        if (!this._cleanupInProgress) {
+        // Auto-cleanup invalid filter selections (only on first pass to prevent infinite recursion).
+        // Not when nothing matches at all: every selection would then read as invalid and be dropped, losing
+        // the player's saved filters. The table says "No rows match" with a Clear filters button instead.
+        if (!this._cleanupInProgress && (filtered.length > 0 || this.listings.length === 0)) {
             this._cleanupInProgress = true;
             const cleaned = this.cleanupInvalidSelections();
 
@@ -1450,12 +1452,23 @@ class MarketHistoryViewer {
             const row = document.createElement('tr');
             const cell = document.createElement('td');
             cell.colSpan = columns.length;
-            cell.textContent = 'No listings found';
+            // Rows exist but the filters hide all of them: say so, and offer the way out
+            const filteredOut = this.listings.length > 0 && this.filteredListings.length === 0;
+            cell.textContent = filteredOut ? 'No rows match' : 'No listings found';
             cell.style.cssText = `
                 padding: 20px;
                 text-align: center;
                 color: #888;
             `;
+            if (filteredOut) {
+                const clearBtn = document.createElement('button');
+                clearBtn.className = 'mwi-no-match-clear-filters';
+                clearBtn.textContent = 'Clear filters';
+                styleGameButton(clearBtn, 'quiet');
+                clearBtn.style.marginLeft = '10px';
+                clearBtn.addEventListener('click', () => this.clearAllFilters());
+                cell.appendChild(clearBtn);
+            }
             row.appendChild(cell);
             tbody.appendChild(row);
         } else {
