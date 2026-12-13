@@ -492,6 +492,8 @@ describe('dungeon waves', () => {
             enchanted_fortress: { maxWaves: 65, randomKeys: [0, 20, 40], fixedStep: 5 },
             pirate_cove: { maxWaves: 65, randomKeys: [0, 20, 40], fixedStep: 5 },
             sinister_circus: { maxWaves: 60, randomKeys: [0, 15, 40], fixedStep: 5 },
+            // Test server, 2026-12-13
+            constellation_temple: { maxWaves: 50, randomKeys: [0, 15, 30], fixedStep: 5 },
         };
 
         for (const [name, { maxWaves, randomKeys, fixedStep }] of Object.entries(REAL_DUNGEONS)) {

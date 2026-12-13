@@ -731,7 +731,8 @@ class CombatSimulator {
                 this.simResult.bossSpawns.push(waveName);
             });
         }
-        if (this.zone.monsterSpawnInfo.bossSpawns) {
+        // A dungeon may carry no fightInfo at all (Zone reads it with ?. too); a null here threw away the whole run
+        if (this.zone.monsterSpawnInfo?.bossSpawns) {
             for (const boss of this.zone.monsterSpawnInfo.bossSpawns) {
                 this.simResult.bossSpawns.push(boss.combatMonsterHrid);
             }
