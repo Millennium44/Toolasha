@@ -454,3 +454,28 @@ describe('the save-time fold', () => {
         expect(kidIds(stored(), 'R')).toEqual(['a', 'p']);
     });
 });
+
+describe('a tab bound to a loadout by id', () => {
+    const bound = (stamp, ids, items) => ({
+        ...tab('R', { stamp, items }),
+        loadoutBindings: { Main: items },
+        ...(ids ? { loadoutBindingIds: ids } : {}),
+    });
+
+    test('keeps its id through a merge with a copy that has none, either way round', () => {
+        const withId = layout([bound(T0 + 200, { Main: '12' }, ['/items/a'])]);
+        const without = layout([bound(T0 + 100, null, ['/items/a'])]);
+        for (const merged of both(withId, without)) {
+            expect(flat(merged).get('R').loadoutBindingIds).toEqual({ Main: '12' });
+            expect(flat(merged).get('R').loadoutBindings).toEqual({ Main: ['/items/a'] });
+        }
+    });
+
+    test('a newer copy without the id (an older build edited it) leaves the binding itself whole', () => {
+        const withId = layout([bound(T0 + 100, { Main: '12' }, ['/items/a'])]);
+        const without = layout([bound(T0 + 200, null, ['/items/a', '/items/b'])]);
+        for (const merged of both(withId, without)) {
+            expect(flat(merged).get('R').loadoutBindings.Main).toEqual(['/items/a', '/items/b']);
+        }
+    });
+});

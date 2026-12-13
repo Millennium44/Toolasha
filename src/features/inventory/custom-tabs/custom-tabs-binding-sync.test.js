@@ -103,7 +103,7 @@ vi.mock('../../../utils/adoption-consent.js', () => ({
 }));
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
-const { addItem, removeItem, flushConfigWrites } = await import('./custom-tabs-data.js');
+const { addItem, removeItem, flushConfigWrites, addLoadoutBinding } = await import('./custom-tabs-data.js');
 
 const SWORD = '/items/sword';
 
@@ -371,5 +371,106 @@ describe('two loadouts with one name', () => {
         ui._onLoadoutSnapshotUpdate();
         expect(ui._config.tabs[0].items).toEqual([SHEARS, HAT]);
         expect(ui._config.tabs[0].loadoutBindings.Main).toEqual([SHEARS, HAT]);
+    });
+});
+
+describe('a binding that records its loadout id', () => {
+    const BRUSH = '/items/brush';
+    const SHEARS = '/items/shears';
+    const HAT = '/items/hat';
+    const worn = (...hrids) => hrids.map((itemHrid) => ({ itemHrid, enhancementLevel: 0 }));
+
+    async function bindTo(items, ids) {
+        ui.cleanup();
+        storageMock.reset();
+        const config = boundConfig();
+        config.tabs[0].items = [...items];
+        config.tabs[0].loadoutBindings = { Main: [...items] };
+        if (ids) config.tabs[0].loadoutBindingIds = ids;
+        storageMock.storeFor('settings').set('char1_inventoryTabs_config', config);
+        ui = new CustomTabsUI();
+        await ui.initialize();
+    }
+
+    test('follows its own loadout where the name guess finds no telling which', async () => {
+        // Equally like the bound items (one shared item each), so the name alone would leave the tab as it is
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(SHEARS, HAT, SWORD) },
+        };
+        await bindTo([BRUSH, HAT], { Main: '12' });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items.sort()).toEqual([HAT, SHEARS, SWORD].sort());
+        expect(ui._config.tabs[0].loadoutBindingIds).toEqual({ Main: '12' });
+    });
+
+    test('a record with no id still goes by name', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(SWORD, HAT) },
+        };
+        await bindTo([SHEARS, HAT]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([SHEARS, HAT]);
+    });
+
+    test('an id that is no longer among the loadouts falls back to the name', async () => {
+        loadoutSnapshotMock.snapshots = { 11: { name: 'Main', equipment: worn(BRUSH, HAT, SWORD) } };
+        await bindTo([BRUSH, HAT], { Main: '99' });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SWORD]);
+    });
+
+    test('a renamed loadout keeps its binding and its items', async () => {
+        loadoutSnapshotMock.snapshots = { 11: { name: 'Renamed', equipment: worn(BRUSH, HAT, SWORD) } };
+        await bindTo([BRUSH, HAT], { Main: '11' });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].loadoutBindings.Main).toEqual([BRUSH, HAT, SWORD]);
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SWORD]);
+    });
+
+    test('a deleted loadout still drops its binding, items and id', async () => {
+        loadoutSnapshotMock.snapshots = { 12: { name: 'Other', equipment: worn(SWORD) } };
+        await bindTo([BRUSH, HAT], { Main: '11' });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].loadoutBindings).toEqual({});
+        expect(ui._config.tabs[0].loadoutBindingIds).toBeUndefined();
+    });
+
+    test('a stale id naming a loadout now called something else does not override the name', async () => {
+        // Id 11 now belongs to a loadout renamed "Alt"; "Main" is another loadout (12)
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Alt', equipment: worn(SWORD) },
+            12: { name: 'Main', equipment: worn(BRUSH, HAT, SHEARS) },
+        };
+        await bindTo([BRUSH, HAT], { Main: '11' });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SHEARS]);
+    });
+
+    test('adding a second same-named loadout to the tab drops the id rather than keep one of two', () => {
+        let c = { version: 1, tabs: [{ id: 't', name: 'T', items: [], children: [] }] };
+        c = addLoadoutBinding(c, 't', 'Main', [BRUSH], '11');
+        expect(c.tabs[0].loadoutBindingIds).toEqual({ Main: '11' });
+        c = addLoadoutBinding(c, 't', 'Main', [HAT], '11');
+        expect(c.tabs[0].loadoutBindingIds).toEqual({ Main: '11' });
+        c = addLoadoutBinding(c, 't', 'Main', [SHEARS], '12');
+        expect(c.tabs[0].loadoutBindingIds).toBeUndefined();
+        expect(c.tabs[0].loadoutBindings.Main).toEqual([BRUSH, HAT, SHEARS]);
+    });
+
+    test('an id onto a binding that had none is not recorded (its items may be from another loadout)', () => {
+        let c = {
+            version: 1,
+            tabs: [{ id: 't', name: 'T', items: [], children: [], loadoutBindings: { Main: [BRUSH] } }],
+        };
+        c = addLoadoutBinding(c, 't', 'Main', [HAT], '12');
+        expect(c.tabs[0].loadoutBindingIds).toBeUndefined();
     });
 });

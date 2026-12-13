@@ -59,6 +59,7 @@ import {
     addLoadoutBinding,
     syncLoadoutBinding,
     cleanOrphanedBindings,
+    snapshotForBinding,
     getBaseHrid,
     importLayout,
     tombstoneItem,
@@ -165,9 +166,13 @@ function inBoundOrder(items, boundItems) {
  * @param {string} loadoutName - The bound name
  * @param {string[]} boundItems - What the binding listed when it last synced
  * @param {boolean} includeConsumables - Whether food and drinks count
+ * @param {Object|null} [tab] - The tab holding the binding, for the loadout id it recorded
  * @returns {string[]|null} Its item hrids, or null when there is none or no telling which
  */
-function loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables) {
+function loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables, tab = null) {
+    // By the recorded id when there is one and it still names a loadout: no guessing between same-named loadouts
+    const byId = snapshotForBinding(snapshots, tab, loadoutName);
+    if (byId) return snapshotItemHrids(byId, includeConsumables);
     const lists = Object.values(snapshots)
         .filter((snapshot) => snapshot.name === loadoutName)
         .map((snapshot) => snapshotItemHrids(snapshot, includeConsumables));
@@ -4571,7 +4576,7 @@ ${unpricedTitle(unpriced)}`;
                 if (tab.loadoutBindings && Object.keys(tab.loadoutBindings).length > 0) {
                     // Sync each binding against current snapshot
                     for (const [loadoutName, boundItems] of Object.entries(tab.loadoutBindings)) {
-                        const newItems = loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables);
+                        const newItems = loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables, tab);
                         if (!newItems) continue; // Gone (the orphan logic below cleans it up) or ambiguous
 
                         const result = syncLoadoutBinding(this._config, tab.id, loadoutName, newItems);
@@ -4581,8 +4586,12 @@ ${unpricedTitle(unpriced)}`;
                         }
                     }
 
-                    // Clean orphaned bindings (loadout deleted/renamed)
-                    const orphanResult = cleanOrphanedBindings(this._config, tab.id, currentSnapshotNames);
+                    // Clean orphaned bindings (loadout deleted); one still found by its id is only renamed
+                    const alive = new Set(currentSnapshotNames);
+                    for (const name of Object.keys(tab.loadoutBindings)) {
+                        if (snapshotForBinding(snapshots, tab, name)) alive.add(name);
+                    }
+                    const orphanResult = cleanOrphanedBindings(this._config, tab.id, alive);
                     if (orphanResult.changed) {
                         this._config = orphanResult.config;
                         anyChanged = true;
@@ -4606,7 +4615,10 @@ ${unpricedTitle(unpriced)}`;
         container.innerHTML = '';
         const loadoutSnapshot = getLoadoutSnapshot();
         const snapshots = loadoutSnapshot.snapshots;
-        const entries = Object.values(snapshots);
+        // The key is the loadout's id, which the binding records beside the name
+        const entries = Object.entries(snapshots).map(([id, snapshot]) =>
+            snapshot.id == null ? { ...snapshot, id } : snapshot
+        );
 
         if (entries.length === 0) {
             const msg = document.createElement('span');
@@ -4663,7 +4675,7 @@ ${unpricedTitle(unpriced)}`;
                 }
                 // Record binding so this tab auto-syncs with loadout changes
                 if (loadoutItems.length > 0) {
-                    this._config = addLoadoutBinding(this._config, tabId, snapshot.name, loadoutItems);
+                    this._config = addLoadoutBinding(this._config, tabId, snapshot.name, loadoutItems, snapshot.id);
                     this._boundBaseHrids = null; // Invalidate cache
                 }
                 this._save();

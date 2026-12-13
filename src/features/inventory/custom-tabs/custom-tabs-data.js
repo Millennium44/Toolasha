@@ -1981,23 +1981,61 @@ export function getBaseHrid(hrid) {
 
 /**
  * Record which items were added from a loadout
+ *
+ * `loadoutId` is stored beside the name in `tab.loadoutBindingIds` (`{ [loadoutName]: loadoutId }`, optional): a
+ * reader that finds its loadout by that id is not fooled by two loadouts of one name. A name that already holds items
+ * from another loadout (no id on record, or a different one) is ambiguous, so its id is dropped and readers fall back
+ * to the name, as they do for a record from before ids existed.
  * @param {Object} config
  * @param {string} tabId
  * @param {string} loadoutName
  * @param {string[]} items - HRIDs added from this loadout
+ * @param {string|number} [loadoutId] - The loadout's id
  * @returns {Object} new config
  */
-export function addLoadoutBinding(config, tabId, loadoutName, items) {
+export function addLoadoutBinding(config, tabId, loadoutName, items, loadoutId) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (!result) return c;
     if (!result.tab.loadoutBindings) result.tab.loadoutBindings = {};
+    const isNew = !Object.hasOwn(result.tab.loadoutBindings, loadoutName);
     const existing = result.tab.loadoutBindings[loadoutName] || [];
     // Merge new items into the binding (avoid duplicates)
     const merged = new Set(existing);
     for (const h of items) merged.add(h);
     result.tab.loadoutBindings[loadoutName] = [...merged];
+    if (loadoutId !== undefined && loadoutId !== null && loadoutId !== '') {
+        const id = String(loadoutId);
+        const recorded = result.tab.loadoutBindingIds?.[loadoutName];
+        if (isNew || recorded === id) {
+            if (!result.tab.loadoutBindingIds) result.tab.loadoutBindingIds = {};
+            result.tab.loadoutBindingIds[loadoutName] = id;
+        } else if (recorded !== undefined) {
+            delete result.tab.loadoutBindingIds[loadoutName];
+            if (Object.keys(result.tab.loadoutBindingIds).length === 0) delete result.tab.loadoutBindingIds;
+        }
+    }
     return c;
+}
+
+/**
+ * The loadout a binding means, by its recorded id.
+ *
+ * Null when no id is recorded or it is not among the snapshots (an older record, a deleted loadout), and the caller
+ * goes by name. An id that now names a loadout of another name is taken only when nothing carries the bound name
+ * any more (the loadout was renamed); where another loadout holds that name, the id is stale and the name decides.
+ * @param {Object} snapshots - The loadout snapshots, by loadout id
+ * @param {Object} tab - The tab holding the binding
+ * @param {string} loadoutName - The bound name
+ * @returns {Object|null} The snapshot, or null to go by name
+ */
+export function snapshotForBinding(snapshots, tab, loadoutName) {
+    const id = tab?.loadoutBindingIds?.[loadoutName];
+    if (id === undefined || id === null || !snapshots) return null;
+    const snapshot = snapshots[id];
+    if (!snapshot) return null;
+    if (snapshot.name === loadoutName) return snapshot;
+    return Object.values(snapshots).some((s) => s.name === loadoutName) ? null : snapshot;
 }
 
 /**
@@ -2109,7 +2147,8 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
  * Items that appear in other remaining bindings are preserved.
  * @param {Object} config
  * @param {string} tabId
- * @param {Set<string>} currentSnapshotNames - Set of loadout names that currently exist
+ * @param {Set<string>} currentSnapshotNames - Set of loadout names that currently exist, plus any binding name whose
+ *   loadout is still found by its id (a renamed loadout is not an orphan)
  * @returns {{ config: Object, changed: boolean }}
  */
 export function cleanOrphanedBindings(config, tabId, currentSnapshotNames) {
@@ -2145,7 +2184,9 @@ export function cleanOrphanedBindings(config, tabId, currentSnapshotNames) {
             }
         }
         delete tab.loadoutBindings[orphanName];
+        if (tab.loadoutBindingIds) delete tab.loadoutBindingIds[orphanName];
     }
+    if (tab.loadoutBindingIds && Object.keys(tab.loadoutBindingIds).length === 0) delete tab.loadoutBindingIds;
 
     return { config: c, changed: true };
 }
