@@ -1744,7 +1744,16 @@ class BulkSellAssistant {
             // The modal is closed only when it is the sell form this step opened; one the player swapped in
             // is theirs and stays open, the way the changed-count path leaves it
             const openModal = document.querySelector('[class*="Modal_modalContainer"]');
-            this._skip('no longer in inventory', !openModal || !this._modalIdentityProblem(openModal));
+            const ours = !openModal || !this._modalIdentityProblem(openModal);
+            // Still in the bag but all of it kept back now (a craft queued or a reservation made since the step
+            // opened): said and counted as held, the way the step's own start says it, not as gone
+            const raw = this._rawLiveCount();
+            if (raw > 0 && this._keptNow() > 0) {
+                this.heldCount += Math.max(0, raw - (this.current.counted || 0));
+                this._skip('held for queued actions or reservations', ours);
+                return false;
+            }
+            this._skip('no longer in inventory', ours);
             return false;
         }
         const queued = this.current.count;

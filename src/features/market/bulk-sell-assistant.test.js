@@ -1826,6 +1826,22 @@ describe('confirming from the strip', () => {
             expect(bulkSell.statusNote).toBe('no longer in inventory');
         });
 
+        test('all kept back since the step opened: skipped as held, counted once, nothing pressed', () => {
+            openModal({ qty: 18 });
+            runAtStep0();
+            const heldBefore = bulkSell.heldCount;
+            // A craft queued while the sell form was open needs every one of the 18
+            plans.queued = { '/items/cheese': 18 };
+            try {
+                confirmBtn().click();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                expect(bulkSell.heldCount).toBe(heldBefore + 18);
+            } finally {
+                plans.queued = {};
+            }
+        });
+
         describe('gone with a modal open', () => {
             const addClose = (modal) => {
                 let closes = 0;
