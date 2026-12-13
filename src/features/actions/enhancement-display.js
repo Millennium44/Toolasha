@@ -1181,10 +1181,10 @@ export function protectSweepHTML({
 
         const nameOf = (hrid) => dataManager.getItemDetails?.(hrid)?.name || null;
         const stockSettings = protectStockSettings();
-        // The copy on the bench is the one being enhanced: at +0 it sits in the bag beside any
-        // spares and is counted with them, but it cannot protect itself. Unknown level counts as
-        // +0, the cautious reading — it can only hide one spare, never invent one
-        const benchAtZero = !(currentLevel > 0);
+        // The copy on the bench is the one being enhanced: it sits in the bag beside any spares at
+        // its own level and is counted with them, but it cannot protect itself. Unknown level counts
+        // as +0, the cautious reading — it can only hide one spare, never invent one
+        const benchLevel = currentLevel > 0 ? currentLevel : 0;
         // Each option names its own level (the slot's stack at the slot's level, every other copy at +0); a
         // call without one is the slot item at the slot's level, as before
         const levelFor = (hrid, level) =>
@@ -1193,7 +1193,7 @@ export function protectSweepHTML({
             // Copies a crafting or goal plan has claimed are not spare
             const level = levelFor(hrid, optionLevel);
             const held = effectiveInventory(hrid, level);
-            return hrid === itemDetails.hrid && benchAtZero && level === 0 ? Math.max(0, held - 1) : held;
+            return hrid === itemDetails.hrid && level === benchLevel ? Math.max(0, held - 1) : held;
         };
         const sweepSellOf = (hrid, optionLevel) => {
             const level = levelFor(hrid, optionLevel);

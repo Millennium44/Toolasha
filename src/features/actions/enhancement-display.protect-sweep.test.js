@@ -579,6 +579,17 @@ describe('protect-from sweep spending held protection', () => {
         expect(groupHeader(other, 'Cheese Sword (').textContent).toContain('3 held, 1 spare');
     });
 
+    test('an enhanced bench copy is set aside from the same item at its level, whatever the level', async () => {
+        stockOn(0);
+        state.sellPrices = { [SWORD]: 45_000, [`${SWORD}+2`]: 20_000 };
+        // Two +2 swords in the bag: one is on the bench, so only the other can protect it
+        state.inventory = [stack(SWORD, 2, { level: 2 })];
+        const stats = await render({ itemName: 'Cheese Sword +2', protection: 'cheese_sword', protectionLevel: 2 });
+        const header = groupHeader(stats, 'Cheese Sword +2 (');
+        expect(header.textContent).toContain('1 held, 1 spare');
+        expect(header.textContent).not.toContain('2 held');
+    });
+
     test('reserve 0 spends every spare copy', async () => {
         stockOn(0);
         state.sellPrices = { [PROTECTOR]: 3_000 };
