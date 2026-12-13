@@ -127,6 +127,7 @@ import {
 } from './overlay-layouts.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
+import { showToast } from '../../utils/toast.js';
 import {
     columnsForLayout,
     MAX_SPAN,
@@ -149,6 +150,9 @@ import {
  * you saved by name is a template, and templates are worth sharing across
  * characters.
  */
+/** Said when a layout is picked while the saved one could not be read: nothing was applied or written */
+const UNREAD_LAYOUT_TOAST = 'Your saved overlay layout could not be read, so it was left untouched.';
+
 const STORAGE_KEY = 'overlayPanelV2';
 
 /**
@@ -2526,7 +2530,13 @@ class OverlayPanel {
             // settings are read, one would be saved over them or lost to the read. With the panel up on a
             // failed read it goes on screen only, as the panel says
             if (this.loading || (this._unread() && !this.isOpen)) {
-                if (!(await this._ensureRead()) || this._unread()) return false;
+                if (!(await this._ensureRead())) return false;
+                if (this._unread()) {
+                    // Silent before: a palette pick did nothing and said nothing. Only a pick by hand says so —
+                    // an auto-switch would repeat it at every activity change
+                    if (byHand) showToast(UNREAD_LAYOUT_TOAST, { kind: 'warn' });
+                    return false;
+                }
             }
             const run = this.loadRun;
             const character = characterKey(STORAGE_KEY);

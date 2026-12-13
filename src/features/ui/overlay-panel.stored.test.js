@@ -596,3 +596,28 @@ describe('a layout picked while its file is being read', () => {
         expect(store.data.get(BOB)).toEqual(arranged(['luck']));
     });
 });
+
+describe('a layout picked while the saved one cannot be read', () => {
+    const toasts = () => document.getElementById('toolasha-toasts')?.textContent || '';
+
+    test('says the saved layout was left untouched, and writes nothing', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.unreadable = true;
+        await login('alice');
+
+        expect(await overlayPanel.applyNamedLayout('Combat')).toBe(false);
+
+        expect(toasts()).toContain('could not be read, so it was left untouched');
+        expect(store.data.get(ALICE)).toEqual(arranged(['gold', 'dps']));
+    });
+
+    test('an automatic switch stays quiet', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.unreadable = true;
+        await login('alice');
+
+        expect(await overlayPanel.applyNamedLayout('Combat', { byHand: false })).toBe(false);
+
+        expect(toasts()).toBe('');
+    });
+});
