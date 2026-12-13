@@ -101,9 +101,13 @@ class ListingMarkers {
         if (problem) throw new TypeError(`listingMarkers.register("${name}"): ${problem}`);
 
         const id = String(name || 'anonymous');
-        this.markers.set(id, { ...marker, name: id });
+        const entry = { ...marker, name: id };
+        this.markers.set(id, entry);
         this.notify();
         return () => {
+            // Only this registration: a script that registered again under the same name (a re-init) holds a
+            // newer entry, and the old remover must not take that one down with it
+            if (this.markers.get(id) !== entry) return;
             this.markers.delete(id);
             this.notify();
         };
