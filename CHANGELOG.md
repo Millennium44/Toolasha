@@ -20,7 +20,7 @@ With Protect From 2 or more and an empty protection slot, the Costs table and th
 
 ### Bulk Sell checks the vendor after the order book
 
-Bulk Sell reads the book before comparing the vendor, holds back what your queued actions and reservations need, and is hidden in Iron Cow mode.
+Bulk Sell reads the book before comparing the vendor (against the price a big sale really fills at), holds back what queued actions and reservations need at the moment you press (an unlimited action keeps its inputs whole), and is hidden in Iron Cow mode.
 
 ### Market History keeps your filters and page
 
@@ -45,6 +45,10 @@ Dungeon history shows one summary line per tier, and runs rebuilt from party cha
 ### Net Worth chart remembers your range
 
 A picked custom date range is remembered when the chart reopens, and a long stretch with no change draws flat instead of as a gap.
+
+### Combat Sim: Finisher and the Constellation Temple
+
+The sim adds the Taurus Slasher's Finisher (+30% damage to enemies below half HP) to auto attacks and abilities, and a dungeon with no fight info, like the new Constellation Temple, no longer loses its whole result.
 
 ### Talisman belts survive the game's rename
 
