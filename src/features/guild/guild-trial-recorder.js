@@ -959,7 +959,12 @@ class GuildTrialRecorder {
 
             // A session somebody pressed Record for stops when they say so. The
             // rules below are for the ones that armed themselves.
-            const ranLong = now - this.session.startedAt > (automatic ? TRIAL_ACTIVE_MS : MANUAL_MAX_MS);
+            // The hour is the trial's, not the session's: one armed partway through
+            // the skilling hour is still open when the fight starts, and cutting it
+            // there threw away every reading of the fight so far
+            const fighting =
+                Boolean(breakdown?.active) && !Number.isFinite(breakdown.endedAt) && breakdown.endedByGame !== true;
+            const ranLong = now - this.session.startedAt > (automatic && !fighting ? TRIAL_ACTIVE_MS : MANUAL_MAX_MS);
             // …and even then, not while the panel says a trial is running: an
             // open trial with a shut panel is still an open trial
             const wentQuiet = automatic && this.phase !== 'live' && quietFor > IDLE_STOP_MS;

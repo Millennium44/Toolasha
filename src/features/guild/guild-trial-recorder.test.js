@@ -662,6 +662,7 @@ describe('stopping', () => {
     });
 
     test('an hour is as long as a trial runs, for a session that armed itself', () => {
+        game.breakdown = breakdown({ active: false });
         guildTrialRecorder.noteActivity('tab-reading');
 
         // Still active, so it is not the idle rule that fires
@@ -671,6 +672,30 @@ describe('stopping', () => {
 
         expect(guildTrialRecorder.recording).toBe(false);
         expect(guildTrialRecorder.session.endedBy).toMatch(/hour a trial runs/);
+    });
+
+    test('a session armed in the skilling hour is not cut in the middle of the combat fight', () => {
+        // Armed half an hour into skilling; the fight is watched from the next hour on
+        game.breakdown = breakdown({ active: false, players: [] });
+        guildTrialRecorder.noteActivity('tab-reading');
+        guildTrialRecorder.noteLifecycle('live');
+        const session = guildTrialRecorder.session;
+
+        for (let minute = 30; minute <= 70; minute += 10) {
+            vi.setSystemTime(now + minute * 60_000);
+            game.breakdown = breakdown({ encounter: 'badger', totalDamage: minute, seconds: (minute - 30) * 60 });
+            vi.advanceTimersByTime(SNAPSHOT_MS);
+        }
+        expect(guildTrialRecorder.session).toBe(session);
+        expect(guildTrialRecorder.recording).toBe(true);
+        expect(session.snapshots.map((row) => row.totalDamage)).toEqual([30, 40, 50, 60, 70]);
+
+        // The fight's own end closes it, with every reading still there
+        game.breakdown = breakdown({ encounter: 'badger', totalDamage: 80, endedAt: Date.now(), active: false });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        expect(guildTrialRecorder.recording).toBe(false);
+        expect(session.snapshots).toHaveLength(6);
+        expect(game.accrued).toHaveLength(1);
     });
 
     test('a closed session is folded into the attendance ledger, once', () => {
