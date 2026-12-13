@@ -773,6 +773,11 @@ class OverlayPanel {
         return this.settings.docked === true && !isMobileMode();
     }
 
+    /** Whether the panel on screen sits in the character column rather than floating. @returns {boolean} */
+    _isDocked() {
+        return this.panel?.dataset.docked === 'true';
+    }
+
     /** Open the panel, or raise it if it is already up */
     show() {
         if (this.isOpen) {
@@ -3000,8 +3005,10 @@ class OverlayPanel {
         this.settings.textScale = 100;
 
         clearGeometry(GEOMETRY_KEY);
-        this.panel.style.width = `${DEFAULT_PANEL.width}px`;
-        this.panel.style.height = `${DEFAULT_PANEL.height}px`;
+        if (!this._isDocked()) {
+            this.panel.style.width = `${DEFAULT_PANEL.width}px`;
+            this.panel.style.height = `${DEFAULT_PANEL.height}px`;
+        }
         this.panel.style.fontSize = `${this._baseFontPx()}px`;
         // The design size is a desktop's; on a phone it is wider than the screen
         this._clampToViewport();
@@ -3131,7 +3138,8 @@ class OverlayPanel {
         // on, so an imported one cannot arrive half below the fold.
         const geometry = read.geometry || {};
         if (Object.keys(geometry).length) await saveGeometry(GEOMETRY_KEY, geometry);
-        await restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 });
+        // Kept for when it floats, but not worn while docked: the column decides that panel's box
+        if (!this._isDocked()) await restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 });
 
         // The arriving layout brings its own column count and its own text
         // scale, and neither is picked up by drawing alone: the grid reads the
