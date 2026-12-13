@@ -35,6 +35,18 @@ Profit and XP on the Pinned page are worked out again once they are a minute old
 - Export CSV in Market History works when an old listing has an unreadable date.
 - The Blessed Tea line shows your real chance, and Eff. XP/hr no longer keeps an old figure when nothing is profitable.
 
+### History survives a storage hiccup
+
+If your history could not be read when the page loaded, the next save could delete what was stored: net worth, gold sources, tasks, loot log and alchemy sessions. The stored entries are now put back.
+
+### Restoring a backup brings deleted history back
+
+Restoring a backup after clearing or deleting history now shows the restored rows. They used to stay hidden because this device still remembered deleting them.
+
+### Setting choices are not undone after a failed read
+
+A one-time settings change no longer runs again over something you picked since, when its record could not be read.
+
 ### Shrouds and beacons per floor
 
 The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
