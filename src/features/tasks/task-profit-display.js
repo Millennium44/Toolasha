@@ -1559,7 +1559,7 @@ class TaskProfitDisplay {
                 }
                 if (!initialized || !expectedValueCalculator.isInitialized) {
                     this.pendingTaskNodes.add(taskNode);
-                    this.displayLoadingState(taskNode, taskData);
+                    if (!taskNode.querySelector(TOOLASHA.TASK_PROFIT)) this.displayLoadingState(taskNode, taskData);
                     return;
                 }
             }
@@ -1567,6 +1567,11 @@ class TaskProfitDisplay {
             // Calculate profit
             const profitData = await calculateTaskProfit(taskData);
             if (isStale()) {
+                return;
+            }
+
+            // Several passes can wait on the same market load; the first one to resume drew the card
+            if (taskNode.querySelector(TOOLASHA.TASK_PROFIT)) {
                 return;
             }
 
@@ -1612,11 +1617,6 @@ class TaskProfitDisplay {
 
                 // Show loading state instead of error
                 this.displayLoadingState(taskNode, taskData);
-                return;
-            }
-
-            // Check one more time before adding (another async call might have added it)
-            if (taskNode.querySelector(TOOLASHA.TASK_PROFIT)) {
                 return;
             }
 

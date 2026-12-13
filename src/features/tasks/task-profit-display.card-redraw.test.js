@@ -103,3 +103,36 @@ describe('market data arriving late', () => {
         expect(clear).not.toHaveBeenCalled();
     });
 });
+
+describe('several passes waiting on one market load', () => {
+    test('a combat card gets one estimate, not one per pass', async () => {
+        settings.add('taskCombatEstimate');
+        calculateTaskProfit.mockReset().mockResolvedValue(null);
+        evReady = false;
+        let ready;
+        vi.spyOn(taskProfitDisplay, 'ensureMarketDataInitialized').mockReturnValue(
+            new Promise((resolve) => (ready = resolve))
+        );
+        const card = mountCard('Defeat - Swampy');
+        taskProfitDisplay.updateTaskProfits();
+        taskProfitDisplay.updateTaskProfits();
+        taskProfitDisplay.updateTaskProfits();
+
+        evReady = true;
+        ready(true);
+        await flush();
+
+        expect(card.querySelectorAll('.mwi-combat-est-btn')).toHaveLength(1);
+    });
+
+    test('a load that failed shows one loading row', async () => {
+        evReady = false;
+        vi.spyOn(taskProfitDisplay, 'ensureMarketDataInitialized').mockResolvedValue(false);
+        const card = mountCard();
+        taskProfitDisplay.updateTaskProfits();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+
+        expect(card.querySelectorAll('.mwi-task-profit-loading')).toHaveLength(1);
+    });
+});
