@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
     enhancingParams: { enhancingLevel: 1, houseLevel: 0, toolBonus: 0, speedBonus: 0, teas: {}, guzzlingBonus: 1 },
     enhancementResult: { attempts: 1, protectionCount: 0 },
     marketListings: [],
+    loadoutContext: null,
 }));
 
 vi.mock('../core/config.js', () => ({
@@ -38,7 +39,11 @@ vi.mock('./action-context.js', () => {
     const mod = {
         resolveActionContext: () => ({ equipment: state.equipment, drinks: state.drinks }),
     };
-    return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
+    return {
+        ...mod,
+        resolveLoadoutContext: (actionTypeHrid, id, options) =>
+            state.loadoutContext?.(actionTypeHrid, id, options) ?? mod.resolveActionContext(actionTypeHrid),
+    };
 });
 
 vi.mock('./enhancement-config.js', () => ({
@@ -116,6 +121,7 @@ beforeEach(() => {
     state.equipment = new Map();
     state.drinks = [];
     state.marketListings = [];
+    state.loadoutContext = null;
     ledger.claims = {};
 });
 
@@ -511,6 +517,49 @@ describe('calculateQueuedMaterialsForAction', () => {
             ];
             expect(calculateQueuedMaterialsForAction().size).toBe(0);
         });
+    });
+
+    test('a queued entry is billed with the drinks of the loadout it was queued under', () => {
+        // The per-skill pick (what a fresh craft would start with) has no tea; the queued entry's own
+        // loadout slots Artisan Tea, and the entry running now reads the worn kit (also no tea here)
+        state.gameData.itemDetailMap['/items/artisan_tea'] = {
+            consumableDetail: { buffs: [{ typeHrid: '/buff_types/artisan', flatBoost: 0.1 }] },
+        };
+        const calls = [];
+        state.loadoutContext = (type, id, { running } = {}) => {
+            calls.push({ id, running });
+            return id === 7 && !running
+                ? { equipment: new Map(), drinks: [{ itemHrid: '/items/artisan_tea' }] }
+                : { equipment: new Map(), drinks: [] };
+        };
+        state.currentActions = [
+            // Insertion order: the queued entry first, the running one (lower ordinal) second
+            {
+                id: 2,
+                ordinal: 5,
+                actionHrid: '/actions/crafting/table',
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 7,
+            },
+            {
+                id: 1,
+                ordinal: 1,
+                actionHrid: '/actions/crafting/table',
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 0,
+            },
+        ];
+        const map = calculateQueuedMaterialsForAction();
+        // Running: 10 x 4 = 40 planks; queued under the tea loadout: 10 x 3.6 = 36
+        expect(map.get('/items/plank')).toBe(40 + 36);
+        expect(calls).toEqual([
+            { id: 7, running: false },
+            { id: 0, running: true },
+        ]);
     });
 
     test('filters to a specific actionHrid when provided', () => {

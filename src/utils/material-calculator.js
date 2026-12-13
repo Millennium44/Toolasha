@@ -7,7 +7,8 @@ import dataManager from '../core/data-manager.js';
 import { parseArtisanBonus, getDrinkConcentration } from './tea-parser.js';
 import { getEnhancingParams } from './enhancement-config.js';
 import { calculateEnhancement, protectionKeepChance } from './enhancement-calculator.js';
-import { resolveActionContext } from './action-context.js';
+import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
+import { runningAction } from './combat-actions.js';
 import { parseItemHash } from './item-hash.js';
 import { effectiveInventory, INVENTORY_LOCATION, reservedElsewhere, shortfallNote } from './inventory-reservations.js';
 import {
@@ -86,6 +87,8 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
     }
 
     const artisanMode = getArtisanMaterialMode();
+    // Which entry runs now: it reads the gear and drinks worn now, every other entry the loadout it was queued under
+    const running = runningAction(queuedActions);
 
     // Process each queued action
     for (const queuedAction of queuedActions) {
@@ -118,9 +121,17 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
             continue;
         }
 
-        // Calculate artisan bonus for this action type
+        // Artisan from the drinks this entry will run with: the loadout it was queued under (as the queue's time
+        // walk costs it), not the per-skill pick for a fresh action. An entry with no loadout id keeps that pick.
+        const context =
+            typeof queuedAction.characterLoadoutID === 'number'
+                ? resolveLoadoutContext(actionDetails.type, queuedAction.characterLoadoutID, {
+                      running: queuedAction === running,
+                  })
+                : null;
         const artisanBonus = calculateArtisanBonus(actionDetails, {
             worstCase: usesWorstCaseRounding(artisanMode, actionCount),
+            context,
         });
 
         // Process regular input items
@@ -538,17 +549,18 @@ export function mergeMaterialsByItem(materials) {
  * With Invigoration (talisman, cooking and brewing) the reduction is the expected one over its two outcomes; a caller
  * that bills every craft rounded up asks for `worstCase` and gets the outcome that saves least.
  * @param {Object} actionDetails - Action details from game data
- * @param {{worstCase?: boolean}} [options]
+ * @param {{worstCase?: boolean, context?: {equipment: Map, drinks: Array}|null}} [options] - `context`: the gear
+ *   and drinks to read (a queued entry's own loadout); left out, the per-skill pick of `resolveActionContext`
  * @returns {number} Artisan bonus (0-1 decimal, e.g., 0.1129 for 11.29% reduction)
  */
-export function calculateArtisanBonus(actionDetails, { worstCase = false } = {}) {
+export function calculateArtisanBonus(actionDetails, { worstCase = false, context = null } = {}) {
     try {
         const gameData = dataManager.getInitClientData();
         if (!gameData) {
             return 0;
         }
 
-        const { equipment, drinks: activeDrinks } = resolveActionContext(actionDetails.type);
+        const { equipment, drinks: activeDrinks } = context ?? resolveActionContext(actionDetails.type);
         const itemDetailMap = gameData.itemDetailMap || {};
 
         return artisanBonusFor({
