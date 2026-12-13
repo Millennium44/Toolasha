@@ -28,6 +28,13 @@ Collecting or canceling an old market order no longer sets its price as your lat
 
 A tab filled from the second of two loadouts with the same name keeps its own items instead of taking the first one's.
 
+### House rooms, arbitrage and trial captures stay right
+
+- Upgrading one house room keeps your other rooms counted in efficiency and profit.
+- The Arbitrage board ranks again when prices, gear, teas, levels, house or community buffs change.
+- Opening Trial Abilities an hour after a trial no longer clears the loadouts captured in it.
+- Switching off "Sidebar badge only for finished listings" brings the game's badge back at once.
+
 ### More panel fixes
 
 - Emptying "Never delay or silence these categories" now lets quiet hours hold every notice.
