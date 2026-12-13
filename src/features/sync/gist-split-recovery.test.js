@@ -161,6 +161,8 @@ async function route(url, init = {}) {
         return { status: 200, body: gistBody(gist.files, gist.history), headers: { etag: `W/"${gist.history[0]}"` } };
     }
     if (path === `/gists/${GIST}` && method === 'PATCH') {
+        // A token that may read this gist and not write it
+        if (gist.readOnly) return { status: 404, body: { message: 'Not Found' } };
         const body = JSON.parse(init.body);
         if (gist.beforePatch) {
             const hook = gist.beforePatch;
@@ -706,6 +708,19 @@ describe('a device that never chose a layout follows the gist', () => {
         expect(await headPayload()).toContain('"actionSortMode_mine again"');
         expect(headManifest().chunks).toBeGreaterThanOrEqual(1);
         expect(holdsParts()).toBe(false);
+    });
+
+    test('a gist this token may read but not write is not forgotten', async () => {
+        const seen = await olderBuildPush(textOf('older build'));
+        joinedAt(seen, false);
+        device.records.set('toolasha_sync_baseline', { 'settings/x': 'h' });
+        gist.readOnly = true;
+        const head = gist.history[0];
+        expect(await pushQuietly()).toEqual({ ok: false, reason: 'auth' });
+        expect(gist.history[0]).toBe(head);
+        expect(device.records.get('toolasha_sync_gistId')).toBe(GIST);
+        expect(device.records.get('toolasha_sync_lastSyncedAt')).toBe(seen.exportedAt);
+        expect(device.records.get('toolasha_sync_baseline')).toEqual({ 'settings/x': 'h' });
     });
 
     test('a gist that holds nothing of this sync takes the default: split', async () => {

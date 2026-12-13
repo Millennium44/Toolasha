@@ -1956,9 +1956,25 @@ export async function writeSyncGist(
             : { layout: 1, partsSent: chunkList.length, partsTotal: chunkList.length, bytesSent: payloadBytes };
 
         if (gistId) {
-            const updated = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
-                body: serialized.text,
-            });
+            let updated;
+            try {
+                updated = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
+                    body: serialized.text,
+                });
+            } catch (error) {
+                // The gist was there a moment ago (listed above). GitHub answers 404 to a token that may read a
+                // gist and not write it, and `not-found` would make this device forget its gist and everything
+                // it knows of the last exchange. One really deleted answers 404 to the next pull's read
+                if (error instanceof GistError && error.kind === 'not-found' && listing?.files) {
+                    throw new GistError(
+                        'auth',
+                        'GitHub let this token read the sync gist but not write it. Either the token is missing ' +
+                            'the "gist" scope, or the gist belongs to another GitHub account.',
+                        { githubMessage: error.githubMessage }
+                    );
+                }
+                throw error;
+            }
             // GitHub takes a PATCH unconditionally — the update endpoint has no
             // precondition and answers no 409 — so two devices that both listed
             // the gist before either wrote both succeed, and the later write
