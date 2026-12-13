@@ -302,7 +302,9 @@ class ProductionArbitrageBoard {
                     // panel currently on screen
                     if (generation !== this.generation) return;
                     this.progress = { done, total };
-                    if (!replacing) this.rows = partial;
+                    // Over finished rows there is nothing new to draw yet, and a draw rebuilds the controls in use
+                    if (replacing) return;
+                    this.rows = partial;
                     this.panel?.render();
                 },
             });
@@ -421,6 +423,8 @@ class ProductionArbitrageBoard {
         search.placeholder = 'Filter items…';
         search.value = this.query;
         search.setAttribute('data-arb-search', 'true');
+        // Focus and caret survive the redraw when a ranking lands mid-typing
+        search.dataset.panelControl = 'arb-search';
         Object.assign(search.style, {
             padding: '2px 6px',
             borderRadius: '4px',

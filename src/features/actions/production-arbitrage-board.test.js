@@ -312,6 +312,21 @@ describe('a ranking whose prices, gear or levels have moved', () => {
         expect(ranking.rankCalls).toBe(2);
         expect(text()).not.toContain('could not be drawn');
     });
+
+    test('a re-rank leaves the board alone until it is done, and the filter box keeps its place in a redraw', async () => {
+        board.open();
+        await settle();
+        const search = panelState.created.panel.querySelector('[data-arb-search]');
+        expect(search.dataset.panelControl).toBe('arb-search');
+
+        ranking.state = 'after a price refresh';
+        const draws = vi.spyOn(panelState.created, 'render');
+        board.open();
+        await settle();
+        expect(ranking.rankCalls).toBe(2);
+        // The opening, the start and the landing, none for the partial rows between
+        expect(draws).toHaveBeenCalledTimes(3);
+    });
 });
 
 describe('table', () => {
