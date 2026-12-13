@@ -1173,6 +1173,9 @@ class PinnedActionsPage {
      * @returns {Object|null} { profitPerHour, expPerHour }
      */
     async computeStats(actionHrid, details, pinnedItemHrid = null) {
+        // The cache is replaced on a character switch and on a pricing change: an answer that lands after
+        // either is about the old one, and must not be filed as the new one's
+        const cache = (actionPanelSort.cachedStats ??= {});
         try {
             let profitPerHour = null;
             let expPerHour = null;
@@ -1217,9 +1220,8 @@ class PinnedActionsPage {
             }
 
             const stats = { profitPerHour, expPerHour, liquidityLimit, liquidityChecked: true, hasMissingPrices };
-            if (!actionPanelSort.cachedStats) actionPanelSort.cachedStats = {};
             const cacheKey = pinnedItemHrid ? `${actionHrid}|${pinnedItemHrid}` : actionHrid;
-            actionPanelSort.cachedStats[cacheKey] = stats;
+            if (actionPanelSort.cachedStats === cache) cache[cacheKey] = stats;
 
             return stats;
         } catch (error) {
