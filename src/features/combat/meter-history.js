@@ -529,6 +529,9 @@ async function runQueued(key, task) {
 
 /**
  * The stored index, through the cache.
+ *
+ * Throws when storage could not be read: an unreadable index taken for an empty
+ * one would be written back by the next save, losing every session it listed.
  * @param {string} characterId - Whose
  * @param {string} type - Which
  * @returns {Promise<Array<Object>>}
@@ -536,7 +539,10 @@ async function runQueued(key, task) {
 async function readIndex(characterId, type) {
     const cacheKey = `${characterId}:${type}`;
     if (indexCache.has(cacheKey)) return indexCache.get(cacheKey);
-    const stored = splitIndex(await storage.get(historyIndexKey(characterId, type), HISTORY_STORE, []));
+    const read = await storage.tryGet(historyIndexKey(characterId, type), HISTORY_STORE);
+    // Not cached, so the next read asks again
+    if (!read) throw new Error('the saved session list could not be read');
+    const stored = splitIndex(read.found ? read.value : []);
     const index = stored ? stored.summaries : [];
     // A write queued behind this read may already have filled the cache
     if (!indexCache.has(cacheKey)) {
@@ -668,7 +674,8 @@ export async function ensureHistoryLoaded(type, redraw) {
     } finally {
         loading.delete(cacheKey);
     }
-    if (currentCharacterId() === characterId) redraw?.();
+    // Nothing to draw after a failed read, and redrawing would ask for the list again at once
+    if (indexCache.has(cacheKey) && currentCharacterId() === characterId) redraw?.();
 }
 
 /**
