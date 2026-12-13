@@ -6,6 +6,38 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrouded rooms no longer count as wins
+
+- A labyrinth room you lost and then shrouded no longer raises your clear rate or sets a best level.
+- Resetting the record mid-floor no longer brings that floor's rooms back.
+- A run reloaded partway through floor 1 no longer lowers your average torch and shroud use.
+- The sim comparison no longer calls five wins in five wrong against a predicted 90%.
+
+### Guild trial records survive a reload
+
+- The DPS graph carries on after you reload mid-trial, and a recording is no longer cut off in the middle of the fight.
+- Leaving the game open over the weekly reset no longer adds last week's damage and attendance to this week.
+- Time to guild level no longer reads "1 hour 60 minutes".
+
+### Task cards keep up with your progress
+
+Profit and time left on a skilling task now follow its progress while the Tasks tab is open. Cards no longer stay on "Loading market data..." or show the same estimate two or three times.
+
+### Net worth and alchemy history fixes
+
+- Spares of a piece you are wearing no longer show as lost in the 24h breakdown.
+- The net worth chart reopens on your last range button after you picked your own dates.
+- Alchemy history date filters no longer gray out your own day, and figures stay together while a run is going.
+
+### Enhancing XP table uses the right level
+
+Profit per hour is now limited by the market for the level you are making, not the +0 item. "Protect from 1" counts as no protection, as in the game.
+
+### Trial assignments and sim exports hold together
+
+- Hand-picked skilling trials no longer reset on the first guild update, and a failed check no longer leaves a partial result.
+- Exporting your build after leaving a guild drops that guild's shrine levels.
+
 ### Shrouds and beacons per floor
 
 The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
