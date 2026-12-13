@@ -1915,6 +1915,11 @@ describe('items per hour for a produced item', () => {
         expect(mockEfficiency.calls.at(-1)).toMatchObject({ isProduction: false, communityEfficiency: 0 });
     });
 
+    test("Gourmet's extra copies count as items made", () => {
+        expect(produce({ gourmetBonus: 0.12 })).toBeCloseTo(360 * 1.5 * 1.12, 9);
+        expect(produce({})).toBeCloseTo(360 * 1.5, 9);
+    });
+
     test('an action is never faster than the game minimum of 3 seconds', () => {
         // 2 s from the speed bonuses still completes 1,200 times an hour, not 1,800
         expect(produce({ actionTime: 2, efficiencyMultiplier: 1 })).toBeCloseTo(1200, 9);

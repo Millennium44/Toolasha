@@ -1503,12 +1503,15 @@ class CollectionFilters {
 
             // totalGathering is 0 for production actions (efficiency.js zeroes it out), and so is abundance (the
             // talisman chance to triple a gathered amount, applied to the gathered quantity like main's profit).
-            // The game never runs an action faster than its minimum time, whatever the speed bonuses add up to
+            // Gourmet's extra copies are made items too (zero off cooking and brewing). The game never runs an action
+            // faster than its minimum time, whatever the speed bonuses add up to
+            const gourmet = source === 'outputItems' ? ctx.gourmetBonus || 0 : 0;
             const rate =
                 (3600 / Math.max(MIN_ACTION_TIME_SECONDS, ctx.actionTime)) *
                 ctx.efficiencyMultiplier *
                 (1 + ctx.totalGathering) *
                 (1 + 2 * (ctx.abundance || 0)) *
+                (1 + gourmet) *
                 outputCount;
             return rate;
         } catch (err) {
