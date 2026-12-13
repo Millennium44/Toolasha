@@ -89,6 +89,9 @@ const {
     addTab,
     removeTab,
     renameTab,
+    setTabColor,
+    moveTab,
+    addItem,
     LINEBREAK_HRID,
     _resetConfigRecords,
 } = await import('./custom-tabs-data.js');
@@ -319,6 +322,102 @@ describe('a record from an older version', () => {
         for (const merged of both(legacy, stamped)) {
             expect(kidIds(merged, 'R')).toEqual(['new-kid', 'legacy-kid']);
             expect(flat(merged).get('legacy-kid').items).toEqual(['/items/l', LINEBREAK_HRID]);
+        }
+    });
+});
+
+describe("a parent tab's own fields against a later child edit on the other device", () => {
+    // Worst failure: an edit lost. A parent's rename or child order must survive a later edit of one of its
+    // children on the other device, and the child edit must survive too
+    const base = () =>
+        layout([tab('R', { name: 'Root', children: [tab('a', { items: ['/items/a'] }), tab('b'), tab('c')] })]);
+
+    test('a rename outlives a later item added to a child, and the item stays', () => {
+        vi.setSystemTime(T0 + 200);
+        const renamed = renameTab(base(), 'R', 'Renamed');
+        vi.setSystemTime(T0 + 300);
+        const childEdited = addItem(base(), 'a', '/items/new');
+        for (const merged of both(renamed, childEdited)) {
+            const all = flat(merged);
+            expect(all.get('R').name).toBe('Renamed');
+            expect(all.get('a').items).toEqual(['/items/a', '/items/new']);
+        }
+    });
+
+    test('a rename and a color outlive a later child rename and a later child added, all kept', () => {
+        vi.setSystemTime(T0 + 200);
+        const own = setTabColor(renameTab(base(), 'R', 'Renamed'), 'R', '#ff0000');
+        vi.setSystemTime(T0 + 300);
+        const kid = renameTab(base(), 'b', 'Bee');
+        vi.setSystemTime(T0 + 400);
+        const { config: kids, tabId } = addTab(kid, 'R', 'Fresh');
+        for (const merged of both(own, kids)) {
+            const all = flat(merged);
+            expect(all.get('R').name).toBe('Renamed');
+            expect(all.get('R').color).toBe('#ff0000');
+            expect(all.get('b').name).toBe('Bee');
+            expect(kidIds(merged, 'R')).toEqual(['a', 'b', 'c', tabId]);
+        }
+    });
+
+    test('a reorder of the children outlives a later child edit on the other device', () => {
+        vi.setSystemTime(T0 + 200);
+        const reordered = moveTab(base(), 'c', 0);
+        vi.setSystemTime(T0 + 300);
+        const childEdited = renameTab(base(), 'a', 'Ay');
+        for (const merged of both(reordered, childEdited)) {
+            expect(kidIds(merged, 'R')).toEqual(['c', 'a', 'b']);
+            expect(flat(merged).get('a').name).toBe('Ay');
+        }
+    });
+
+    test('a later rename still beats an earlier one', () => {
+        vi.setSystemTime(T0 + 200);
+        const first = renameTab(base(), 'R', 'First');
+        vi.setSystemTime(T0 + 300);
+        const second = addItem(renameTab(base(), 'R', 'Second'), 'a', '/items/z');
+        for (const merged of both(first, second)) expect(flat(merged).get('R').name).toBe('Second');
+    });
+
+    test('the fold is stable, and a child edit made on top of it keeps the rename', () => {
+        vi.setSystemTime(T0 + 200);
+        const renamed = renameTab(base(), 'R', 'Renamed');
+        vi.setSystemTime(T0 + 300);
+        const childEdited = addItem(base(), 'b', '/items/b');
+        const sameAs = mergeForKey('settings', KEY).sameAs;
+        for (const merged of both(renamed, childEdited)) {
+            for (const side of [renamed, childEdited]) {
+                expect(sameAs(merged, merge(merged, side))).toBe(true);
+                expect(sameAs(merged, merge(side, merged))).toBe(true);
+            }
+            vi.setSystemTime(T0 + 500);
+            const later = addItem(merged, 'c', '/items/c');
+            expect(flat(merge(later, renamed)).get('R').name).toBe('Renamed');
+            expect(flat(merge(renamed, later)).get('R').name).toBe('Renamed');
+        }
+    });
+
+    test('a rename made by an older build, which does not move the own stamp, is not lost', () => {
+        vi.setSystemTime(T0 + 100);
+        const synced = renameTab(base(), 'R', 'Ours');
+        // An older build renames R later: it moves `updatedAt` and carries the own-stamp fields it does not know
+        const oldBuild = structuredClone(synced);
+        oldBuild.tabs[0].name = 'Old build';
+        oldBuild.tabs[0].updatedAt = T0 + 300;
+        vi.setSystemTime(T0 + 200);
+        const childEdited = addItem(synced, 'a', '/items/new');
+        for (const merged of both(oldBuild, childEdited)) {
+            expect(flat(merged).get('R').name).toBe('Old build');
+            expect(flat(merged).get('a').items).toContain('/items/new');
+        }
+    });
+
+    test('records without the own stamp merge as before: the newer copy wins the name', () => {
+        const older = layout([tab('R', { stamp: T0 + 200, name: 'Renamed', children: [tab('a')] })]);
+        const newer = layout([tab('R', { stamp: T0 + 300, children: [tab('a', { stamp: T0 + 300, name: 'Ay' })] })]);
+        for (const merged of both(older, newer)) {
+            expect(flat(merged).get('R').name).toBe('R');
+            expect(flat(merged).get('R')).not.toHaveProperty('ownUpdatedAt');
         }
     });
 });

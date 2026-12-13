@@ -109,6 +109,33 @@ function itemsStampOf(tab) {
     return Math.max(stampOf(tab), Number.isFinite(at) ? at : 0);
 }
 
+/** A tab's own fields: what `ownStampOf` dates, alongside the order of its children */
+const OWN_FIELDS = ['name', 'color'];
+
+/**
+ * When a tab's OWN fields last changed: its name, its color and the order of its children.
+ *
+ * `updatedAt` dates every edit to a tab and to any tab under it, since an edit to a nested tab still stamps each
+ * ancestor (`_stampNode`). Judged by it alone, a parent renamed on one device lost to any later edit of one of its
+ * children on the other. `ownUpdatedAt` dates the own fields alone, so the two merge independently
+ * (`mergeSubtree`).
+ *
+ * It counts only while `ownStampBase` still equals `updatedAt`: this build writes both with every stamp, so a
+ * mismatch means something that does not know the field (an older build, the upstream script sharing the key)
+ * stamped the tab since, maybe for a rename, and the tab falls back to `updatedAt` as before. A record without
+ * the fields reads the same way, so it merges exactly as it always did.
+ * @param {Object} tab
+ * @returns {number}
+ */
+function ownStampOf(tab) {
+    const at = stampOf(tab);
+    const own = Number(tab?.ownUpdatedAt);
+    const base = Number(tab?.ownStampBase);
+    if (tab?.ownUpdatedAt == null || tab?.ownStampBase == null) return at;
+    if (!Number.isFinite(own) || !Number.isFinite(base) || base !== at || own > at) return at;
+    return own;
+}
+
 /**
  * Date a tab's item list (mutates the tab), later than any stamp it already holds.
  *
@@ -416,12 +443,14 @@ function foldItemList(winner, loser, graves, cleared) {
 /**
  * Merge two copies of one top-level subtree, tab by tab.
  *
- * Each tab's own fields (name, color, open state) come from that tab's newer
- * copy by `updatedAt`, the `winner` side on a tie, so a rename made on one
- * device survives a sibling edited later on the other. ITEMS are folded from
- * both copies (`foldItemList`). CHILDREN are unioned by id: the children of the
- * tab's newer copy in that copy's order, then any child only the other copy
- * has, appended in its order with its whole subtree. A child only one side has
+ * Each tab's own fields (name, color) and the order of its children come from
+ * the copy whose own fields changed last (`ownStampOf`), the `winner` side on a
+ * tie, so a rename made on one device survives a sibling, or a child of the same
+ * tab, edited later on the other. Everything else (the open state, bindings)
+ * follows the newer copy by `updatedAt`. ITEMS are folded from both copies
+ * (`foldItemList`). CHILDREN are unioned by id: the children in the own-newer
+ * copy's order, then any child only the other copy has, appended in its order
+ * with its whole subtree. A child only one side has
  * is either new there or deleted on the other side; this cannot tell which, so
  * it keeps it and leaves the deletion to the tombstones and removal records
  * `mergeConfigs` applies to the result. Keeping the newer copy's children whole
@@ -454,6 +483,9 @@ function mergeSubtree(winner, loser, graves, cleared) {
     const mergeNode = (w, l) => {
         if (!l || l === w) return w;
         const [newer, older] = stampOf(l) > stampOf(w) ? [l, w] : [w, l];
+        // The own fields and the child order follow the copy whose own fields changed last (`ownStampOf`); for a
+        // record without the own stamp that is the newer copy, as before
+        const ownNewer = ownStampOf(l) > ownStampOf(w) ? l : w;
         const items = foldItemList(newer, older, graves[newer.id], cleared);
 
         const ownKids = Array.isArray(w.children) ? w.children : [];
@@ -467,7 +499,7 @@ function mergeSubtree(winner, loser, graves, cleared) {
         const rivalOnly = rivalKids.filter((child) => isNode(child) && !winnerById.has(child.id));
         // An own child the loser's tree holds nowhere is kept where it is; one it holds is paired above
         let children;
-        if (newer === w) children = [...mergedOwn, ...rivalOnly];
+        if (ownNewer === w) children = [...mergedOwn, ...rivalOnly];
         else {
             const placed = new Set();
             children = [];
@@ -491,11 +523,21 @@ function mergeSubtree(winner, loser, graves, cleared) {
         const childrenChanged =
             !newerKids || children.length !== newerKids.length || children.some((child, i) => child !== newerKids[i]);
         const keepChildren = !newerKids && children.length === 0;
-        if (items === newer.items && (keepChildren || !childrenChanged) && !itemsAtChanged) return newer;
+        const ownMoved = ownNewer !== newer;
+        if (items === newer.items && (keepChildren || !childrenChanged) && !itemsAtChanged && !ownMoved) return newer;
         const next = { ...newer };
         if (items !== newer.items) next.items = items;
         if (!keepChildren && childrenChanged) next.children = children;
         if (itemsAtChanged) next.itemsUpdatedAt = olderItemsAt;
+        if (ownMoved) {
+            // The other copy's own fields, dated by their own stamp, under the newer copy's `updatedAt`
+            for (const field of OWN_FIELDS) {
+                if (Object.hasOwn(ownNewer, field)) next[field] = ownNewer[field];
+                else delete next[field];
+            }
+            next.ownUpdatedAt = ownStampOf(ownNewer);
+            next.ownStampBase = stampOf(next);
+        }
         return next;
     };
     return mergeNode(winner, loser);
@@ -1218,7 +1260,8 @@ export function sanitizeImportedConfig(parsed, now = serverNow()) {
                 // the file came from outside and the read helpers iterate it
                 // unguarded (see `normalizeTabs`)
                 // Another config's item date: the import's own `updatedAt` dates the list here
-                const { itemsUpdatedAt: _itemsAt, ...fields } = tab;
+                // and its own-fields date (`ownStampOf`): the import's `updatedAt` dates them all
+                const { itemsUpdatedAt: _itemsAt, ownUpdatedAt: _ownAt, ownStampBase: _ownBase, ...fields } = tab;
                 return {
                     ...fields,
                     id,
@@ -1313,23 +1356,40 @@ function _stampPast(tab, at) {
 }
 
 /**
+ * Date one tab (mutates): `updatedAt` always, and the own stamp (`ownStampOf`) with it, moved to the new date for
+ * an edit of the tab's own fields and otherwise kept at what it read before, so a child or item edit does not date
+ * the name. `ownStampBase` records the `updatedAt` the own stamp was written beside.
+ * @param {Object} tab
+ * @param {number} at
+ * @param {boolean} own - The edit changed the tab's own fields (name, color, child order)
+ */
+function _restamp(tab, at, own) {
+    const ownBefore = ownStampOf(tab);
+    tab.updatedAt = _stampPast(tab, at);
+    tab.ownUpdatedAt = own ? tab.updatedAt : ownBefore;
+    tab.ownStampBase = tab.updatedAt;
+}
+
+/**
  * Stamp a tab and every ancestor of it (mutates). The merge pairs nested tabs by
- * id (`mergeSubtree`), but each parent's stamp still decides its child order,
- * and builds before that merge resolved whole top-level subtrees by the root's
- * stamp alone, so an edit to a nested tab is still an edit to every ancestor.
+ * id (`mergeSubtree`), and builds before that merge resolved whole top-level
+ * subtrees by the root's stamp alone, so an edit to a nested tab is still an
+ * edit to every ancestor's `updatedAt`. Only the tab itself, and only for an
+ * edit of its own fields, moves its own stamp.
  * @param {Array} tabs
  * @param {string} id
  * @param {number} at
+ * @param {boolean} [own=false] - The edit changed the tab's own fields
  * @returns {boolean} Whether the id was found
  */
-function _stampNode(tabs, id, at) {
+function _stampNode(tabs, id, at, own = false) {
     for (const tab of tabs) {
         if (tab.id === id) {
-            tab.updatedAt = _stampPast(tab, at);
+            _restamp(tab, at, own);
             return true;
         }
-        if (tab.children?.length && _stampNode(tab.children, id, at)) {
-            tab.updatedAt = _stampPast(tab, at);
+        if (tab.children?.length && _stampNode(tab.children, id, at, own)) {
+            _restamp(tab, at, false);
             return true;
         }
     }
@@ -1341,10 +1401,11 @@ function _stampNode(tabs, id, at) {
  * @param {Object} config - Mutated in place (callers pass their fresh clone)
  * @param {string} tabId
  * @param {number} [at]
+ * @param {{own?: boolean}} [options] - `own`: the edit changed the tab's own fields (name, color, child order)
  * @returns {Object} The same config
  */
-function stampTab(config, tabId, at = serverNow()) {
-    if (tabId != null && Array.isArray(config?.tabs)) _stampNode(config.tabs, tabId, at);
+function stampTab(config, tabId, at = serverNow(), { own = false } = {}) {
+    if (tabId != null && Array.isArray(config?.tabs)) _stampNode(config.tabs, tabId, at, own);
     return config;
 }
 
@@ -1582,7 +1643,7 @@ export function renameTab(config, tabId, name) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.name = name;
-        stampTab(c, tabId);
+        stampTab(c, tabId, serverNow(), { own: true });
     }
     return c;
 }
@@ -1599,7 +1660,7 @@ export function setTabColor(config, tabId, color) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.color = color;
-        stampTab(c, tabId);
+        stampTab(c, tabId, serverNow(), { own: true });
     }
     return c;
 }
@@ -1628,7 +1689,8 @@ export function moveTab(config, tabId, newIndex) {
     const now = serverNow();
     // Past an order stamp still held from before the clock was corrected, or the stored order wins the fold
     c.orderUpdatedAt = Number(c.orderUpdatedAt) >= now ? stampAfter([c.orderUpdatedAt], now) : now;
-    if (result.parent) stampTab(c, result.parent.id, now);
+    // The parent's child order is one of its own fields
+    if (result.parent) stampTab(c, result.parent.id, now, { own: true });
     return c;
 }
 
