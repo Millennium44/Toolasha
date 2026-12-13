@@ -68,7 +68,9 @@ export async function setOverride(stageId, ticked) {
     else delete overrides[stageId];
     if (dataManager.getCurrentCharacterId() !== charId) return overrides;
     try {
-        await writeScoped(OVERRIDES_KEY, overrides, 'settings');
+        // Immediate: a debounced write is invisible to the next tick's read for seconds, and that tick
+        // would then write a map without this one over it
+        await writeScoped(OVERRIDES_KEY, overrides, 'settings', true);
     } catch (error) {
         console.error('[IronCow] Saving the stage ticks failed:', error);
     }

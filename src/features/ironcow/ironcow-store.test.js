@@ -9,7 +9,9 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const disk = vi.hoisted(() => ({ values: {}, readPending: null }));
+// `debounce` models storage's debounced writes: a non-immediate write waits in `queued`, where a read does
+// not see it, and a newer write of the same key replaces it
+const disk = vi.hoisted(() => ({ values: {}, readPending: null, debounce: false, queued: {} }));
 // Mutable so the character-switch race test can move the active character
 // mid-flight, the way a real switch does.
 const characterId = vi.hoisted(() => ({ current: 'charA' }));
@@ -19,8 +21,9 @@ vi.mock('../../utils/character-key.js', () => ({
         if (disk.readPending) await disk.readPending;
         return base in disk.values ? disk.values[base] : fallback;
     },
-    writeScoped: async (base, value) => {
-        disk.values[base] = value;
+    writeScoped: async (base, value, _store, immediate = false) => {
+        if (disk.debounce && !immediate) disk.queued[base] = value;
+        else disk.values[base] = value;
         return true;
     },
 }));
@@ -49,6 +52,8 @@ const {
 beforeEach(() => {
     disk.values = {};
     disk.readPending = null;
+    disk.debounce = false;
+    disk.queued = {};
     characterId.current = 'charA';
 });
 
@@ -80,6 +85,16 @@ describe('the stage ticks', () => {
         await setOverride('rooms', true);
         await setOverride('rooms', false);
         expect(disk.values[OVERRIDES_KEY]).toEqual({});
+    });
+
+    test('two stages ticked in quick succession both stay ticked', async () => {
+        // A debounced write is not visible to the next read for seconds, so the second tick read the map
+        // without the first and replaced it
+        disk.debounce = true;
+        await setOverride('rooms', true);
+        await expect(setOverride('jewelry', true)).resolves.toEqual({ rooms: true, jewelry: true });
+        Object.assign(disk.values, disk.queued);
+        await expect(loadOverrides()).resolves.toEqual({ rooms: true, jewelry: true });
     });
 
     test('anything stored that is not a tick is dropped on the way in', async () => {
