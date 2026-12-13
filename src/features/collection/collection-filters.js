@@ -13,6 +13,7 @@ import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
+import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { characterKey } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
@@ -1501,9 +1502,10 @@ class CollectionFilters {
             }
 
             // totalGathering is 0 for production actions (efficiency.js zeroes it out), and so is abundance (the
-            // talisman chance to triple a gathered amount, applied to the gathered quantity like main's profit)
+            // talisman chance to triple a gathered amount, applied to the gathered quantity like main's profit).
+            // The game never runs an action faster than its minimum time, whatever the speed bonuses add up to
             const rate =
-                (3600 / ctx.actionTime) *
+                (3600 / Math.max(MIN_ACTION_TIME_SECONDS, ctx.actionTime)) *
                 ctx.efficiencyMultiplier *
                 (1 + ctx.totalGathering) *
                 (1 + 2 * (ctx.abundance || 0)) *

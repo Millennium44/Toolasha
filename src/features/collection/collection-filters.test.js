@@ -1914,4 +1914,9 @@ describe('items per hour for a produced item', () => {
         collectionFilters._getEffectiveItemsPerHour('milk');
         expect(mockEfficiency.calls.at(-1)).toMatchObject({ isProduction: false, communityEfficiency: 0 });
     });
+
+    test('an action is never faster than the game minimum of 3 seconds', () => {
+        // 2 s from the speed bonuses still completes 1,200 times an hour, not 1,800
+        expect(produce({ actionTime: 2, efficiencyMultiplier: 1 })).toBeCloseTo(1200, 9);
+    });
 });
