@@ -10,7 +10,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const store = vi.hoisted(() => ({ settings: {}, networthHistory: {} }));
+const store = vi.hoisted(() => ({ settings: {}, networthHistory: {}, refuseUpdate: false, queued: null }));
 
 const mockDataManager = vi.hoisted(() => ({
     characterId: 'market123',
@@ -33,7 +33,15 @@ vi.mock('../core/storage.js', () => ({
     default: {
         ready: Promise.resolve(true),
         get: async (key, name = 'settings', fallback = null) => store[name]?.[key] ?? fallback,
-        set: async (key, value, name = 'settings') => {
+        set: async (key, value, name = 'settings', _immediate = false, options = {}) => {
+            // As the real one: the newest queued write of a key replaces the older, fold and all
+            if (store.refuseUpdate) {
+                store.queued = () => {
+                    store[name][key] = options.fold(structuredClone(store[name][key]), value);
+                    options.onLanded?.();
+                };
+                return true;
+            }
             store[name][key] = value;
             return true;
         },
@@ -41,6 +49,13 @@ vi.mock('../core/storage.js', () => ({
         setJSON: async (key, value, name = 'settings') => {
             store[name][key] = value;
             return true;
+        },
+        update: async (key, mutate, name = 'settings') => {
+            if (store.refuseUpdate) return null;
+            const held = store[name]?.[key];
+            const value = mutate(held === undefined ? undefined : structuredClone(held), held !== undefined);
+            if (value !== undefined) store[name][key] = value;
+            return { written: value !== undefined, value: value ?? held };
         },
         updateMany: async (name, keys, mutate) => {
             const values = {};
@@ -68,6 +83,7 @@ const {
     allGeometry,
     reopenIfLeftOpen,
     clearPosition,
+    clearGeometry,
     clearSize,
     restoreGeometry,
     clampGeometry,
@@ -560,5 +576,63 @@ describe('a character switch while the open flags load', () => {
         await saveOpenState('dps', true);
 
         expect(store.settings.panelOpenState_market123).toEqual({ dps: true });
+    });
+});
+
+describe('two tabs sharing one record', () => {
+    test('moving one panel leaves where another tab put the others', async () => {
+        store.settings.panelGeometry = { dps: { left: 10, top: 10 }, loot: { left: 20, top: 20 } };
+        await allGeometry();
+
+        // Another tab moves the loot panel and opens one this tab has never seen
+        store.settings.panelGeometry = {
+            dps: { left: 10, top: 10 },
+            loot: { left: 500, top: 300 },
+            luck: { left: 1, top: 2 },
+        };
+
+        await saveGeometry('dps', { left: 40, top: 50 });
+        await clearSize('dps');
+        await clearPosition('gone');
+
+        expect(store.settings.panelGeometry).toEqual({
+            dps: { left: 40, top: 50 },
+            loot: { left: 500, top: 300 },
+            luck: { left: 1, top: 2 },
+        });
+
+        await clearGeometry('dps');
+        expect(Object.keys(store.settings.panelGeometry)).toEqual(['loot', 'luck']);
+    });
+
+    test('two moves a busy store refused both land later, still beside the other tab', async () => {
+        store.settings.panelGeometry = { dps: { left: 10, top: 10 } };
+        await allGeometry();
+        store.settings.panelGeometry = { dps: { left: 10, top: 10 }, luck: { left: 1, top: 2 } };
+
+        store.refuseUpdate = true;
+        try {
+            await saveGeometry('dps', { left: 40, top: 50 });
+            await saveGeometry('loot', { left: 7, top: 8 });
+        } finally {
+            store.refuseUpdate = false;
+        }
+        store.queued();
+
+        expect(store.settings.panelGeometry).toEqual({
+            dps: { left: 40, top: 50 },
+            luck: { left: 1, top: 2 },
+            loot: { left: 7, top: 8 },
+        });
+    });
+
+    test('opening a panel keeps what the same character opened in another tab', async () => {
+        store.settings.panelOpenState_market123 = { dps: true };
+        expect(await wasOpen('dps')).toBe(true);
+        store.settings.panelOpenState_market123 = { dps: true, loot: true };
+
+        await saveOpenState('luck', true);
+
+        expect(store.settings.panelOpenState_market123).toEqual({ dps: true, loot: true, luck: true });
     });
 });
