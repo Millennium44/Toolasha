@@ -930,6 +930,8 @@ class CombatScore {
         const applySimFormatLabel = () => {
             if (combatSimBtn) {
                 combatSimBtn.textContent = SIM_EXPORT_FORMAT_LABELS[simFormatState.format];
+                // A status still showing puts this label back when it clears, not the format left behind
+                if (combatSimBtn._statusRest) combatSimBtn._statusRest.text = combatSimBtn.textContent;
             }
         };
 

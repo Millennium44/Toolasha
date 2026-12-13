@@ -681,6 +681,27 @@ describe('sim export split button', () => {
         }
     });
 
+    test('changing the format while a status shows leaves the new format named on the button', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const settle = () => vi.advanceTimersByTimeAsync(0);
+            combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
+            await settle();
+            const sim = document.querySelector('#mwi-combat-sim-export-btn');
+            sim.click();
+            await settle();
+            await vi.advanceTimersByTimeAsync(1000);
+            document.querySelector('#mwi-combat-sim-format-btn').click();
+            document.querySelector('.mwi-combat-sim-format-option[data-format="shykai"]').click();
+            await settle();
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(sim.textContent).not.toBe('Metz Sim Export');
+            expect(sim.textContent).toContain('Shykai');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('choosing Shykai copies the single-player export shape and persists the choice', async () => {
         combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
         await flush();
