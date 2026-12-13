@@ -82,6 +82,8 @@ class NetworthHistoryChart {
         this.currentRange = '7d';
         this.currentCustomFrom = null;
         this.currentCustomTo = null;
+        /** A picked custom date range, kept as the two inputs' own `YYYY-MM-DD` strings ('' for an empty one) */
+        this.customRange = null;
         this._deletePopup = null;
         this._deletePopupOutsideHandler = null;
         this._deletePopupOutsideTimer = null;
@@ -102,6 +104,14 @@ class NetworthHistoryChart {
             this.categoryVisibility = { ...this.categoryVisibility, ...prefs.categoryVisibility };
         // A build that saved 'custom' saved no dates with it, so there is no range to restore
         if (Object.hasOwn(RANGE_MS, prefs.activeRange)) this.activeRange = prefs.activeRange;
+        // Dates a player picked, kept so reopening lands on them. An older build wrote none, and an
+        // older build reading a record that has them ignores them (and drops them on its next save)
+        const picked = prefs.customRange;
+        const isDay = (value) => value === '' || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
+        this.customRange =
+            picked && isDay(picked.from) && isDay(picked.to) && (picked.from || picked.to)
+                ? { from: picked.from, to: picked.to }
+                : null;
     }
 
     /**
@@ -125,6 +135,7 @@ class NetworthHistoryChart {
                 movingAvgWindow: this.movingAvgWindow,
                 categoryVisibility: this.categoryVisibility,
                 activeRange: this.activeRange,
+                customRange: this.customRange,
             },
             'networthHistory'
         );
@@ -228,7 +239,7 @@ class NetworthHistoryChart {
             btn.textContent = range === 'all' ? 'All' : range.toUpperCase();
             btn.dataset.range = range;
             btn.className = 'mwi-nw-range-btn';
-            styleGameButton(btn, range === this.activeRange ? 'primary' : 'quiet', true);
+            styleGameButton(btn, !this.customRange && range === this.activeRange ? 'primary' : 'quiet', true);
             btn.addEventListener('click', () => {
                 this._selectPresetRange(btn, rangeRow, range);
             });
@@ -605,8 +616,28 @@ class NetworthHistoryChart {
             document.addEventListener('mousedown', this.outsideClickHandler);
         }, 0);
 
-        // Render default view
-        this.renderChart(this.activeRange);
+        // Render default view: the dates last picked, or the last preset
+        if (this.customRange) {
+            fromInput.value = this.customRange.from;
+            toInput.value = this.customRange.to;
+            const { fromMs, toMs } = this._customBounds(fromInput.value, toInput.value);
+            this.renderChart('custom', fromMs, toMs);
+        } else {
+            this.renderChart(this.activeRange);
+        }
+    }
+
+    /**
+     * The timestamps a pair of date inputs mean: from is the start of its day, to the end of its day.
+     * @param {string} from - `YYYY-MM-DD` or ''
+     * @param {string} to - `YYYY-MM-DD` or ''
+     * @returns {{fromMs: number, toMs: number}} An empty from is 0, an empty to is now
+     */
+    _customBounds(from, to) {
+        return {
+            fromMs: from ? new Date(from + 'T00:00:00').getTime() : 0,
+            toMs: to ? new Date(to + 'T23:59:59').getTime() : Date.now(),
+        };
     }
 
     /**
@@ -629,6 +660,7 @@ class NetworthHistoryChart {
         if (toInput) toInput.value = '';
 
         this.activeRange = range;
+        this.customRange = null;
         this._saveChartPrefs();
         this.renderChart(range);
     }
@@ -651,10 +683,11 @@ class NetworthHistoryChart {
         }
 
         // Parse dates (from = start of day, to = end of day)
-        const fromMs = fromInput.value ? new Date(fromInput.value + 'T00:00:00').getTime() : 0;
-        const toMs = toInput.value ? new Date(toInput.value + 'T23:59:59').getTime() : Date.now();
+        const { fromMs, toMs } = this._customBounds(fromInput.value, toInput.value);
 
-        // activeRange stays the last preset: it is what is saved and reopened, and the dates are not
+        // activeRange stays the last preset (the one a cleared range falls back to); the dates are saved beside it
+        this.customRange = { from: fromInput.value, to: toInput.value };
+        this._saveChartPrefs();
         this.renderChart('custom', fromMs, toMs);
     }
 

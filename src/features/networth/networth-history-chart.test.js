@@ -590,8 +590,42 @@ describe('picking dates and then pressing a toggle', () => {
         networthHistoryChart.activeRange = '30d';
         const saved = await pickDateThenToggle();
         expect(saved.activeRange).toBe('30d');
-        await reopenWith(saved);
+        // The preset is what a range with no dates falls back to
+        await reopenWith({ ...saved, customRange: null });
         expect(networthHistoryChart.currentRange).toBe('30d');
+    });
+
+    test('the dates picked are saved and the next opening lands on them', async () => {
+        networthHistoryChart.activeRange = '30d';
+        const saved = await pickDateThenToggle();
+        expect(saved.customRange).toEqual({ from: '2026-08-01', to: '' });
+        await reopenWith(saved);
+        expect(networthHistoryChart.currentRange).toBe('custom');
+        expect(document.getElementById('mwi-nw-date-from').value).toBe('2026-08-01');
+        expect(document.getElementById('mwi-nw-date-to').value).toBe('');
+        expect(networthHistoryChart.currentCustomFrom).toBe(new Date('2026-08-01T00:00:00').getTime());
+        // No preset button claims the range the dates are showing
+        const styles = [...document.querySelectorAll('.mwi-nw-range-btn')].map((btn) => btn.style.cssText);
+        expect(new Set(styles).size).toBe(1);
+    });
+
+    test('pressing a preset forgets the picked dates', async () => {
+        const saved = await pickDateThenToggle();
+        await reopenWith(saved);
+        document.querySelector('.mwi-nw-range-btn[data-range="24h"]').click();
+        const afterPreset = storage.set.mock.calls.findLast(([key]) => key === 'networthChartPrefs')[1];
+        expect(afterPreset.customRange).toBeNull();
+        expect(afterPreset.activeRange).toBe('24h');
+        await reopenWith(afterPreset);
+        expect(networthHistoryChart.currentRange).toBe('24h');
+        expect(document.getElementById('mwi-nw-date-from').value).toBe('');
+    });
+
+    test('a saved range that is not two date strings is ignored', async () => {
+        await reopenWith({ activeRange: '7d', customRange: { from: 'yesterday', to: '' } });
+        expect(networthHistoryChart.currentRange).toBe('7d');
+        await reopenWith({ activeRange: '7d', customRange: { from: '', to: '' } });
+        expect(networthHistoryChart.currentRange).toBe('7d');
     });
 
     test("a 'custom' range saved by an older build opens on a preset", async () => {
