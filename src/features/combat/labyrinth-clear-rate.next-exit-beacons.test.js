@@ -452,6 +452,21 @@ describe('Next places the exit beacons before it queues rooms', () => {
         expect(labyrinthClearRate._exitStage).toBeNull();
     });
 
+    test('the run tried is the same run when the game respells its start at millisecond precision', async () => {
+        // Live shape: the opening message says ...55.00649767Z, every later one ...55.006Z (wire-facts 2026-11-01)
+        lab.startedAt = '2026-11-25T03:00:55.00649767Z';
+        await labyrinthClearRate.pressNextStep();
+        expect(runBeacons).toHaveBeenCalledTimes(1);
+        lab.startedAt = '2026-11-25T03:00:55.006Z';
+        expect(labyrinthClearRate.exitBeaconStep()).toBeNull();
+        expect(labyrinthClearRate.describeNextStep().kind).not.toBe('plan-beacons');
+        await labyrinthClearRate.pressNextStep();
+        expect(runBeacons).toHaveBeenCalledTimes(1);
+        // A new run on the same floor is still offered the plan again
+        lab.startedAt = '2026-11-25T04:10:00.123Z';
+        expect(labyrinthClearRate.exitBeaconStep()?.kind).toBe('plan-beacons');
+    });
+
     test('a supply already armed is never armed over', () => {
         drawPlan();
         gamePanel.state.supplyMode = 'shroud';

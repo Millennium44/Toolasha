@@ -4459,13 +4459,15 @@ class LabyrinthClearRate {
         if (b.code !== 'no-plan') return null;
         const characterId = dataManager.getCurrentCharacterId() ?? null;
         const tried = this._exitBeaconsTried;
-        // A new run can start on the same floor number, so the run's start time is part of what was tried
-        const run = findLabyrinthPanel()?.props?.characterLabyrinth?.startedAt ?? null;
+        // A new run can start on the same floor number, so the run's start time is part of what was tried. Compared
+        // as the run's stamp: the game spells one run's start at two precisions (the opening message in nanoseconds,
+        // every later one in milliseconds), and a raw compare took the next message for another run
+        const run = labyrinthRunStamp(findLabyrinthPanel()?.props?.characterLabyrinth?.startedAt);
         if (
             tried &&
             tried.floor === this.currentFloor &&
             tried.characterId === characterId &&
-            (tried.run ?? null) === run
+            labyrinthRunStamp(tried.run) === run
         ) {
             return null;
         }
