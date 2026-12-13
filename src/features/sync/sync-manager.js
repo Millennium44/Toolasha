@@ -1036,6 +1036,10 @@ class SyncManager {
                             ? (listed) =>
                                   (!merged && Boolean(unapplied)) ||
                                   (Boolean(listed.unordered) && listingMoved(listed, known)) ||
+                                  // A manifest GitHub left out of a large gist's answer, at a version this device
+                                  // only saw (a silent pull that stood down on it): that version holds an
+                                  // exchange not taken here, and nothing in the listing says so
+                                  (!merged && Boolean(listed.manifestUnknown) && !known?.current) ||
                                   isNewer(listed.exportedAt, aheadOf.at, listed.syncSeq, aheadOf.seq)
                             : heldTo
                               ? (listed) => listingMoved(listed, heldTo)

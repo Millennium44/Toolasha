@@ -135,6 +135,11 @@ function gistBody(files, history) {
 async function route(url, init = {}) {
     const method = init.method || 'GET';
     if (url.startsWith(RAW_HOST)) {
+        // The next downloads of the manifest fail, as GitHub's file host failing for a moment
+        if (gist.failRawManifest > 0 && url.endsWith(`/${MANIFEST_FILE}`)) {
+            gist.failRawManifest -= 1;
+            return { status: 500, body: 'Server Error' };
+        }
         const text = gist.blobs.get(url.slice(RAW_HOST.length).split('/')[1]);
         return text === undefined ? { status: 404, body: 'Not Found' } : { status: 200, body: text };
     }
@@ -204,6 +209,7 @@ beforeEach(() => {
         holdManifestWrite: null,
         afterCommit: null,
         failRevisions: new Set(),
+        failRawManifest: 0,
         times: new Map(),
         clock: null,
     };
@@ -783,6 +789,58 @@ describe('a device that never chose a layout follows the gist', () => {
         const folded = await headPayload();
         expect(folded).toContain('"actionSortMode_mine"');
         expect(folded).toContain('"actionSortMode_older build"');
+    });
+
+    /**
+     * A chunk gist of a few megabytes: GitHub's answer leaves the manifest out. Worst failure: another device's
+     * change overwritten by an automatic push, and then pulled back as lost by that device too. Mild: a merge more.
+     */
+    describe('a large chunk gist whose answer leaves the manifest out', () => {
+        /** A payload with one whole key both devices know, and this device's own beside it when it has one */
+        function shared(value, mine = null) {
+            const payload = JSON.parse(textOf('common'));
+            payload.stores.settings.actionSortMode_shared = { value };
+            if (mine) payload.stores.settings.actionSortMode_mine = { value: mine };
+            return JSON.stringify(payload);
+        }
+
+        /** Both devices in step; the other one then changes the shared key and pushes, and this one changes its own */
+        async function otherDevicePushed() {
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            const base = shared('before');
+            joinedAt(await olderBuildPush(base, { syncSeq: 5 }), false);
+            device.records.set('toolasha_sync_lastHash', contentHash(base));
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(base));
+            await olderBuildPush(shared('changed there'), {
+                syncSeq: 6,
+                exportedAt: '2026-12-02T11:00:00.000Z',
+            });
+            device.localText = shared('before', 'changed here');
+        }
+
+        async function standDown() {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'conflict' });
+            } finally {
+                warn.mockRestore();
+            }
+            expect(device.records.get('toolasha_sync_gistVersion')).toMatchObject({ current: false });
+        }
+
+        test.each([
+            ['', 0],
+            [', its manifest not downloading for a moment', 1],
+        ])('a push after a pull that stood down keeps the other device’s change%s', async (_case, failures) => {
+            await otherDevicePushed();
+            await standDown();
+            clearRawFileCache();
+            gist.failRawManifest = failures;
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            const { settings } = JSON.parse(await headPayload()).stores;
+            expect(settings.actionSortMode_shared).toEqual({ value: 'changed there' });
+            expect(settings.actionSortMode_mine).toEqual({ value: 'changed here' });
+        });
     });
 
     /**
