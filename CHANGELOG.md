@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Tab editor buttons act on the right row
+
+When a sync or loadout change edits a tab while its editor is open, the remove and move buttons now act on their own row instead of a neighbor, and two overlay layout saves in quick succession both keep.
+
+### Queue figures use each queued action's own loadout
+
+Missing materials and the drink timer now cost each queued action with the loadout it was queued under, queued alchemy is timed from the item's level, and a +N slot's reservation note names the claims at that level.
+
+### Enhancing predictions with Protect From below 2
+
+Protect From below 2 or above the target now predicts as no protection, as in game, instead of too few attempts or a blank action bar line, and Conservation now thins protections in the enhancer achievement and route costs at the target.
+
 ### Bulk Sell kept stacks counted right
 
 A craft queued while a sell form is open is no longer read as a sale, a press that finds the whole stack kept says "held" instead of "no longer in inventory", and Retry no longer counts the same kept units again.
