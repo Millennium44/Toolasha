@@ -1535,6 +1535,25 @@ describe('forgetGist', () => {
         expect(stored.map.toolasha_sync_linkPending).toBeNull();
     });
 
+    test('an unlink whose write fails leaves the link whole, baseline and all', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_baseline = { kept: 'hash' };
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { default: storageFake } = await import('../../core/storage.js');
+        const put = vi.spyOn(storageFake, 'putAll').mockResolvedValue(0);
+        try {
+            await syncManager.forgetGist();
+        } finally {
+            put.mockRestore();
+            error.mockRestore();
+        }
+        expect(stored.map.toolasha_sync_gistId).toBe('abc');
+        expect(stored.map.toolasha_sync_lastSyncedAt).toBe('2026-02-01T00:00:00.000Z');
+        expect(stored.map.toolasha_sync_baseline).toEqual({ kept: 'hash' });
+        expect(stored.map.toolasha_sync_linkPending).toBeUndefined();
+    });
+
     test('a gist found gone also holds automatic pulls for the next one found', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
