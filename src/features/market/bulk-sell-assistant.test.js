@@ -120,6 +120,18 @@ vi.mock('../inventory/watchlist.js', () => ({
     watchlistEntries: () => game.watched.map((hrid) => ({ hrid, name: hrid.split('/').pop() })),
 }));
 
+/** What queued actions consume (`hrid` or `hrid@level` -> units) and what the ledger holds, per owner */
+const plans = vi.hoisted(() => ({ queued: {}, reserved: [] }));
+vi.mock('../../utils/material-calculator.js', () => ({
+    calculateQueuedMaterialsForAction: () => new Map(Object.entries(plans.queued)),
+}));
+vi.mock('../../utils/inventory-reservations.js', () => ({
+    reservedElsewhere: (itemHrid, level = 0, { excludeOwner = null } = {}) =>
+        plans.reserved
+            .filter((r) => r.itemHrid === itemHrid && (r.level || 0) === level && r.owner !== excludeOwner)
+            .reduce((sum, r) => sum + r.count, 0),
+}));
+
 // The vendor confirm goes through the game's React handler; here it still clicks, so the counts hold
 const reactClicks = vi.hoisted(() => ({ calls: [] }));
 vi.mock('../../utils/react-click.js', () => ({
@@ -306,6 +318,82 @@ describe('Locked items are never queued', () => {
 
         expect(queued()).not.toContain('/items/milk');
         expect(bulkSell.lockedSkipped).toBe(0);
+    });
+});
+
+describe('stock that queued actions or reservations need is not offered', () => {
+    beforeEach(() => {
+        plans.queued = {};
+        plans.reserved = [];
+        game.items.length = 0;
+        game.items.push(
+            inventory('/items/cheese', 100, 0),
+            inventory('/items/milk', 8, 0),
+            inventory('/items/sword', 3, 7)
+        );
+        bulkSell.selectedTabId = 'all';
+    });
+    afterEach(() => {
+        plans.queued = {};
+        plans.reserved = [];
+        bulkSell._stop('');
+    });
+    const entry = (hrid, level = 0) => bulkSell.queue.find((e) => e.itemHrid === hrid && e.enhancementLevel === level);
+
+    test('only the amount above the queue is offered, and the rest is counted as held back', async () => {
+        plans.queued = { '/items/cheese': 30 };
+        await bulkSell._start();
+        expect(entry('/items/cheese').count).toBe(70);
+        expect(bulkSell.heldCount).toBe(30);
+    });
+
+    test('a stack the queue needs whole is not queued at all', async () => {
+        plans.queued = { '/items/milk': 8 };
+        await bulkSell._start();
+        expect(entry('/items/milk')).toBeUndefined();
+        expect(bulkSell.heldCount).toBe(8);
+    });
+
+    test('a claim larger than the stack takes the whole stack and no more', async () => {
+        plans.queued = { '/items/milk': 50 };
+        await bulkSell._start();
+        expect(entry('/items/milk')).toBeUndefined();
+        expect(bulkSell.heldCount).toBe(8);
+    });
+
+    test('reservations add to the queue, but the Sell Queue is not a claim against selling', async () => {
+        plans.queued = { '/items/cheese': 10 };
+        plans.reserved = [
+            { itemHrid: '/items/cheese', owner: 'goal:1', count: 15 },
+            { itemHrid: '/items/cheese', owner: 'sellQueue', count: 100 },
+        ];
+        await bulkSell._start();
+        expect(entry('/items/cheese').count).toBe(75);
+    });
+
+    test('an enhanced stack is claimed at its own level only', async () => {
+        plans.queued = { '/items/sword@7': 1, '/items/sword': 2 };
+        await bulkSell._start();
+        expect(entry('/items/sword', 7).count).toBe(2);
+    });
+
+    test('a step re-reads the claim: the stack is offered above it, and a fully claimed stack is skipped as held', () => {
+        plans.queued = { '/items/cheese': 40 };
+        bulkSell.queue = [{ itemHrid: '/items/cheese', enhancementLevel: 0, count: 100, name: 'Cheese' }];
+        bulkSell.index = 0;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.current.count).toBe(60);
+        expect(bulkSell._tryVendorSell({ insta: false, askPrice: 1, bidPrice: 1 })).toBe(false);
+        bulkSell._stop('');
+
+        plans.queued = { '/items/milk': 8 };
+        bulkSell.queue = [{ itemHrid: '/items/milk', enhancementLevel: 0, count: 8, name: 'Milk' }];
+        bulkSell.index = 0;
+        bulkSell.heldCount = 0;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+        expect(bulkSell.heldCount).toBe(8);
+        expect(bulkSell.bookTimeout).toBeNull();
     });
 });
 
