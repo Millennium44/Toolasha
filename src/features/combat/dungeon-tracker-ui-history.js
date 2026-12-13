@@ -234,24 +234,37 @@ class DungeonTrackerUIHistory {
     /**
      * One group's stats per tier. A tier's clear times are not another's (a T5 clear is not a T0 clear), so the
      * summary of a group holding more than one tier reads each tier on its own; runs with no tier are a group of
-     * their own, last, never folded into a tier.
+     * their own, last, never folded into a tier. A group holding more than one dungeon (a team's group, with no
+     * dungeon filter) splits by dungeon too: one dungeon's T1 clear is not another's (Constellation Temple runs 50
+     * waves, Pirate Cove 65), so each line is one dungeon at one tier, named.
      * @param {Array} attempts - A group's runs, possibly with failed and canceled attempts
-     * @returns {Array<{tier: number|null, label: string, stats: Object}>} Ascending by tier, untiered last
+     * @returns {Array<{tier: number|null, dungeonName?: string, label: string, stats: Object}>} By dungeon name, then
+     *   ascending by tier, untiered last
      */
     calculateTierStats(attempts) {
-        const byTier = new Map();
-        for (const run of attempts || []) {
+        const list = attempts || [];
+        const dungeonOf = (run) => run?.dungeonName || 'Unknown';
+        const splitByDungeon = new Set(list.map(dungeonOf)).size > 1;
+        const buckets = new Map();
+        for (const run of list) {
             const tier = typeof run?.tier === 'number' && Number.isFinite(run.tier) ? run.tier : null;
-            if (!byTier.has(tier)) byTier.set(tier, []);
-            byTier.get(tier).push(run);
+            const dungeonName = splitByDungeon ? dungeonOf(run) : null;
+            const key = `${dungeonName ?? ''}\u0000${tier ?? ''}`;
+            if (!buckets.has(key)) buckets.set(key, { tier, dungeonName, runs: [] });
+            buckets.get(key).runs.push(run);
         }
-        return [...byTier.entries()]
-            .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a - b))
-            .map(([tier, runs]) => ({
-                tier,
-                label: tier === null ? 'No tier' : `T${tier}`,
-                stats: this.calculateStatsForRuns(runs),
-            }));
+        const byTier = (a, b) => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : a - b);
+        return [...buckets.values()]
+            .sort((a, b) => (a.dungeonName ?? '').localeCompare(b.dungeonName ?? '') || byTier(a.tier, b.tier))
+            .map(({ tier, dungeonName, runs }) => {
+                const tierLabel = tier === null ? 'No tier' : `T${tier}`;
+                return {
+                    tier,
+                    ...(dungeonName === null ? {} : { dungeonName }),
+                    label: dungeonName === null ? tierLabel : `${dungeonName} ${tierLabel}`,
+                    stats: this.calculateStatsForRuns(runs),
+                };
+            });
     }
 
     /**
