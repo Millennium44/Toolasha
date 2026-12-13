@@ -411,6 +411,8 @@ export class TrialAssignPlanner {
         this.pins = {};
         this.manual = {};
         this.weeklyTrialSet = null;
+        // The drawn set the view last read, from a guild update or the login payload
+        this.knownTrialSet = null;
         this.trialMinLevelsData = null;
         // `guildTrialSignupLevelMap`; null falls back to the login payload's copy
         this.signupLevelMap = null;
@@ -426,8 +428,11 @@ export class TrialAssignPlanner {
      * @param {Object} set - `guildWeeklyTrialSet`
      */
     setWeeklyTrialSet(set) {
-        if (JSON.stringify(set) === JSON.stringify(this.weeklyTrialSet)) return;
+        // The first update of a session usually repeats the draw the login payload carried. The login copy
+        // itself is no use here: the data manager has already replaced it from this same message.
+        const known = this.weeklyTrialSet ?? this.knownTrialSet;
         this.weeklyTrialSet = set;
+        if (JSON.stringify(set) === JSON.stringify(known)) return;
         this.trialOverrides = null;
         this.prunePins(drawnSkillingTrials({ weeklyTrialSet: set }).trials);
         this.edited();
@@ -446,6 +451,7 @@ export class TrialAssignPlanner {
         const tracker = guildXpTracker();
         const skills = guildMemberSkills();
         const drawn = drawnSkillingTrials({ weeklyTrialSet: this.weeklyTrialSet, characterData });
+        this.knownTrialSet = this.weeklyTrialSet ?? characterData?.guildWeeklyTrialSet ?? null;
         const trials = this.trialOverrides ?? drawn.trials;
         const roster = cycleRoster(tracker);
         const encampment = Object.values(clientData?.guildBuildingDetailMap || {}).some(
@@ -641,7 +647,8 @@ export class TrialAssignPlanner {
         this.error = '';
         this.check = [];
         this.sim.panel?.render();
-        const { result, problem } = this.result;
+        const checked = this.result;
+        const { result, problem, context } = checked;
         try {
             const gameData = buildTrialGameData();
             if (!gameData) throw new Error('Game data is not ready.');
@@ -652,7 +659,7 @@ export class TrialAssignPlanner {
                     .filter((member) => member?.rates?.[trial.trialHrid])
                     .map((member) => ({ id: member.id, name: member.name, ...member.rates[trial.trialHrid] }));
                 if (!members.length) continue;
-                this.status = `Simulating ${trialLabel(trial.trialHrid, this.result.context.clientData)}…`;
+                this.status = `Simulating ${trialLabel(trial.trialHrid, context.clientData)}…`;
                 this.sim.panel?.render();
                 const summary = await runGuildTrialSimulation(
                     {
@@ -675,6 +682,11 @@ export class TrialAssignPlanner {
                 );
                 if (controller.signal.aborted) throw new Error('Simulation canceled.');
                 if (!this.stillOwner(owner)) return;
+                if (this.result !== checked) {
+                    // A new draw dropped the recommendation being checked; `edited()` cleared the check with it
+                    this.status = 'The drawn trials changed since the last recommendation.';
+                    return;
+                }
                 this.check.push({ trialHrid: trial.trialHrid, summary });
             }
             this.status = '';
