@@ -2003,6 +2003,16 @@ describe('a history that opts in takes a sync pull without a reload', () => {
         await history.save('a', await history.load('a'));
         await settle();
         expect(storageMock.store.get('liveRevive_a_2026-08')).toHaveLength(3);
+
+        // The mild side, accepted: while the mark lives, a removal that files no deletion (here every row but the
+        // first, which reads as the window sliding) lets the marked row back in at the next pull. Not the others
+        heard.length = 0;
+        await history.save('a', [at(2026, 8, 1)]);
+        await settle();
+        storageMock.store.set('liveRevive_a_2026-08', [at(2026, 8, 1), at(2026, 8, 2), at(2026, 8, 3)]);
+        announceSyncPullApplied({ testStore: ['liveRevive_a_2026-08'] });
+        await settle();
+        expect(heard).toEqual([['2026-8-2']]);
     });
 
     test('a pull of another character, or of nothing of its own, is not read', async () => {

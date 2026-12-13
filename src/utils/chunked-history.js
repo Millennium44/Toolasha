@@ -742,11 +742,12 @@ class ChunkedHistory {
          * reading of that is the whole-key write it would have had.
          * @param {*} local - This device's value
          * @param {*} incoming - The value coming down
-         * @param {Object} [context] - The fold context (`forUpload`, a pull's `download`)
-         * @param {Object} [stones] - The deletions to judge the incoming side by; the loaded character's
+         * @param {Object} [context] - The fold context (`forUpload`, and the gist's keys as `download`)
+         * @param {Object} [stones] - The deletions to judge the incoming side by: the loaded character's, less
+         *   those a restore mark among the gist's keys overrules (`_stonesForPull`)
          * @returns {*} Merged
          */
-        const merge = (local, incoming, context, stones = this._tombs) => {
+        const merge = (local, incoming, context, stones = this._stonesForPull(context?.download)) => {
             if (!Array.isArray(local)) return incoming;
             if (!Array.isArray(incoming)) return local;
             let offered = incoming;

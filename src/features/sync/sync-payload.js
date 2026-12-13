@@ -3006,6 +3006,10 @@ function* mergeForUploadSteps(localText, remoteText, baseline, { revisionFold = 
             if (splitRetiredKey(storeName, theirs, key)) dropsFromRemote = true;
         }
         const out = { ...theirs };
+        // The upload context with the gist's keys in this store, as a pull's context carries them: a chunked
+        // history's record fold reads the restore marks there, so a device still holding a deletion that another
+        // device's restore overruled does not strip the restored row from the gist's copy
+        const uploadContext = Object.freeze({ ...UPLOAD_CONTEXT, download: theirs });
         for (const [key, value] of Object.entries(mine)) {
             if (!Object.hasOwn(theirs, key)) {
                 // The gist holds the map and no stamps for it (an older build pushed it): the map's fold writes the
@@ -3072,8 +3076,8 @@ function* mergeForUploadSteps(localText, remoteText, baseline, { revisionFold = 
                     // setting would upload the trimmed copy and delete, from the
                     // gist, history the other device keeps (see UPLOAD_CONTEXT)
                     out[key] = mineMoved
-                        ? registration.merge(theirs[key], value, UPLOAD_CONTEXT)
-                        : registration.merge(value, theirs[key], UPLOAD_CONTEXT);
+                        ? registration.merge(theirs[key], value, uploadContext)
+                        : registration.merge(value, theirs[key], uploadContext);
                 } catch (error) {
                     console.error(
                         `[Sync] Merging ${storeName}/${key} for upload failed; keeping the gist's copy:`,

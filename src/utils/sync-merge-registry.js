@@ -55,8 +55,9 @@
 
 /**
  * @typedef {(local: *, incoming: *, context?: {forUpload?: boolean, download?: Object<string, *>}) => *} SyncMerge
- * `context.download`, handed only to a registration's own `pull` (see `foldPull`), is every key the download
- * holds in the record's store, as it came.
+ * `context.download`, handed to a registration's own `pull` (see `foldPull`), is every key the download
+ * holds in the record's store, as it came. A merged upload hands it too, beside `forUpload`, to a merge that
+ * asked for the context: the gist's keys in that store.
  * `context.forUpload` is set when the fold builds an automatic upload rather
  * than a local apply. A merge that caps or prunes by this device's live
  * settings must keep everything then — the gist is every device's copy, and

@@ -276,6 +276,28 @@ describe('a restore newer than a deletion the gist still lists', () => {
         expect(disk().get(TOMBS)).toEqual(mine);
     });
 
+    test('a restore whose write fails leaves the deletion and the rows as they were', async () => {
+        const history = build();
+        await history.load('c1');
+        const { payload } = await deletedOnGist(history);
+        // Values only (this stand-in keeps a fold's delete marker as a value)
+        const snapshot = () => JSON.stringify([...disk()].filter(([, value]) => typeof value !== 'symbol'));
+        const before = snapshot();
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const put = vi.spyOn(storage, 'putAll').mockRejectedValue(new Error('QuotaExceededError'));
+
+        await importEverything(payload).catch(() => {});
+        put.mockRestore();
+        error.mockRestore();
+
+        expect(snapshot()).toBe(before);
+        expect(await build().load('c1')).toEqual([sessions[0], sessions[2]]);
+        // A second try, once the disk takes it, restores and marks as the first would have
+        await importEverything(payload);
+        expect(disk().get(TOMBS).b).toMatchObject({ restored: true });
+        expect(await build().load('c1')).toEqual(sessions);
+    });
+
     test('another device holding the deletion in memory takes the restored row from the same pull', async () => {
         const prefix = 'pullSessionsRec';
         const device = createChunkedHistory({
