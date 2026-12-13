@@ -289,6 +289,9 @@ export function protectionCandidates({ itemHrid, itemDetails, priceOf, nameOf })
  * @param {number} [args.reserve=0] - Copies of each protection item to keep
  * @param {function(string): number} [args.sellPriceOf] - What one copy would sell for, 0 when
  *   unknown; falls back to the buy price, and never exceeds it
+ * @param {number} [args.selectedLevel=0] - The slot stack's enhancement level. Above 0, the +0 copy of the
+ *   same item is a separate candidate: the callbacks receive `(hrid, level)` and each option carries its
+ *   `level` and an `optionKey` (`hrid`, or `hrid@level` above +0) that tells the two apart
  * @param {string|null} [args.pickedHrid] - A protection item the player chose to price instead of
  *   the cheapest alternative (role 'picked'), owned or not; null for auto. Ignored when it is not
  *   a valid candidate or is the slot item. With no buy quote it is kept but flagged
@@ -309,8 +312,11 @@ export function chooseProtectionOptions({
     reserve = 0,
     sellPriceOf,
     pickedHrid = null,
+    selectedLevel = 0,
 }) {
     const name = (hrid) => (typeof nameOf === 'function' ? nameOf(hrid) : null) || hrid;
+    const slotLevel = Math.max(0, Math.floor(Number(selectedLevel) || 0));
+    const keyOf = (hrid, level) => (level > 0 ? `${hrid}@${level}` : hrid);
     const selectedIsMirror = selectedHrid === PHILOSOPHERS_MIRROR_HRID;
     const selected = selectedIsMirror ? null : selectedHrid || null;
     const useStock = typeof holdingsOf === 'function';
@@ -320,14 +326,15 @@ export function chooseProtectionOptions({
     // built without holdings is the same object it always was
     const withStock = (option, role) => {
         if (!useStock) return option;
-        const held = Math.max(0, Math.floor(Number(holdingsOf(option.itemHrid)) || 0));
+        const level = option.level || 0;
+        const held = Math.max(0, Math.floor(Number(holdingsOf(option.itemHrid, level)) || 0));
         // Only the item protecting itself is held back: a Mirror of Protection or any other
         // protection item is spent freely
         const keepHere = option.itemHrid === itemHrid ? keep : 0;
         const spare = spareStock(held, keepHere);
         let stockPrice = 0;
         if (spare > 0) {
-            const sell = typeof sellPriceOf === 'function' ? Number(sellPriceOf(option.itemHrid)) || 0 : 0;
+            const sell = typeof sellPriceOf === 'function' ? Number(sellPriceOf(option.itemHrid, level)) || 0 : 0;
             // A copy spent is a copy not sold. With no bid, what buying one would cost is the
             // stand-in; a bid above the ask is never what a copy is worth to keep
             stockPrice = sell > 0 ? (option.price > 0 ? Math.min(sell, option.price) : sell) : option.price;
@@ -350,7 +357,14 @@ export function chooseProtectionOptions({
     const options = [];
     if (selected) {
         const selectedOption = withStock(
-            { itemHrid: selected, name: name(selected), price: priceOf(selected) || 0, selected: true },
+            {
+                itemHrid: selected,
+                name: name(selected),
+                price: priceOf(selected, slotLevel) || 0,
+                selected: true,
+                level: slotLevel,
+                optionKey: keyOf(selected, slotLevel),
+            },
             'slot'
         );
         if (selectedOption.price > 0 || selectedOption.stock > 0) {
@@ -361,14 +375,18 @@ export function chooseProtectionOptions({
     // A chosen item takes the cheapest alternative's place, priced whether or not it is owned
     const picked =
         pickedHrid &&
-        pickedHrid !== selected &&
+        // With a +N copy in the slot, the same item picked means its +0 copy
+        (pickedHrid !== selected || slotLevel > 0) &&
         pickedHrid !== PHILOSOPHERS_MIRROR_HRID &&
         candidates.includes(pickedHrid)
             ? pickedHrid
             : null;
     if (picked) {
-        const price = priceOf(picked) || 0;
-        const pickedOption = withStock({ itemHrid: picked, name: name(picked), price, selected: false }, 'picked');
+        const price = priceOf(picked, 0) || 0;
+        const pickedOption = withStock(
+            { itemHrid: picked, name: name(picked), price, selected: false, level: 0, optionKey: picked },
+            'picked'
+        );
         options.push({ ...pickedOption, role: 'picked', ...(price > 0 ? {} : { buyPriceUnknown: true }) });
     }
 
@@ -376,9 +394,13 @@ export function chooseProtectionOptions({
     const priced = [];
     const unpricedHeld = [];
     for (const hrid of new Set(candidates)) {
-        if (!hrid || hrid === selected || hrid === picked || hrid === PHILOSOPHERS_MIRROR_HRID) continue;
-        const price = priceOf(hrid) || 0;
-        const option = { itemHrid: hrid, name: name(hrid), price, selected: false };
+        // The slot's item is skipped only when the slot holds its +0 copy: a +N stack leaves the +0 copy a
+        // separate, usually far cheaper, alternative
+        if (!hrid || (hrid === selected && slotLevel === 0) || hrid === picked || hrid === PHILOSOPHERS_MIRROR_HRID) {
+            continue;
+        }
+        const price = priceOf(hrid, 0) || 0;
+        const option = { itemHrid: hrid, name: name(hrid), price, selected: false, level: 0, optionKey: hrid };
         if (price > 0) {
             priced.push(option);
             if (!cheapest || price < cheapest.price) cheapest = option;
@@ -520,6 +542,7 @@ export function sweepProtectFrom({
         return {
             protectFrom,
             itemHrid: option?.itemHrid || null,
+            optionKey: option?.optionKey || option?.itemHrid || null,
             name: option?.name || null,
             selected: Boolean(option?.selected),
             attempts: calc.attempts,
@@ -645,7 +668,7 @@ function memoKey(args) {
     // Holdings and the reserve are in it: a copy bought, sold or spent, or a changed keep-N,
     // moves what the bag covers and so every protected row
     const options = (args.protectionOptions || []).map((option) => [
-        option.itemHrid,
+        option.optionKey ?? option.itemHrid,
         option.price,
         option.selected,
         option.held ?? null,

@@ -1185,20 +1185,23 @@ export function protectSweepHTML({
         // spares and is counted with them, but it cannot protect itself. Unknown level counts as
         // +0, the cautious reading — it can only hide one spare, never invent one
         const benchAtZero = !(currentLevel > 0);
-        const holdingsOf = (hrid) => {
+        // Each option names its own level (the slot's stack at the slot's level, every other copy at +0); a
+        // call without one is the slot item at the slot's level, as before
+        const levelFor = (hrid, level) =>
+            level === undefined ? (hrid === protectionItemHrid ? protectionItemLevel || 0 : 0) : level;
+        const holdingsOf = (hrid, optionLevel) => {
             // Copies a crafting or goal plan has claimed are not spare
-            // The slot's option is the stack at the slot's level, so its spare copies are that level's
-            const level = hrid === protectionItemHrid ? protectionItemLevel : 0;
+            const level = levelFor(hrid, optionLevel);
             const held = effectiveInventory(hrid, level);
             return hrid === itemDetails.hrid && benchAtZero && level === 0 ? Math.max(0, held - 1) : held;
         };
-        const sweepSellOf = (hrid) =>
-            hrid === protectionItemHrid && protectionItemLevel > 0
-                ? sweepSellPrice(hrid, protectionItemLevel)
-                : sweepSellPrice(hrid);
-        // The slot's own stack at its own level; every other candidate is a +0 copy
-        const sweepPriceOf = (hrid) =>
-            hrid === protectionItemHrid
+        const sweepSellOf = (hrid, optionLevel) => {
+            const level = levelFor(hrid, optionLevel);
+            return level > 0 ? sweepSellPrice(hrid, level) : sweepSellPrice(hrid);
+        };
+        // The slot's own stack at its own level; every other candidate, the slot item's +0 copy included, is +0
+        const sweepPriceOf = (hrid, optionLevel) =>
+            hrid === protectionItemHrid && levelFor(hrid, optionLevel) === (protectionItemLevel || 0)
                 ? slotProtectionPrice(hrid, itemDetails.hrid, protectionItemLevel)
                 : protectionUnitPrice(hrid, itemDetails.hrid);
         const candidates = protectionCandidates({
@@ -1221,8 +1224,10 @@ export function protectSweepHTML({
             priceOf: sweepPriceOf,
             nameOf,
             ...(stockSettings.enabled ? { holdingsOf, reserve: stockSettings.reserve, sellPriceOf: sweepSellOf } : {}),
+            selectedLevel: protectionItemLevel || 0,
         });
-        const optionOf = new Map(options.map((option) => [option.itemHrid, option]));
+        const keyOfOption = (entry) => entry?.optionKey || entry?.itemHrid || null;
+        const optionOf = new Map(options.map((option) => [keyOfOption(option), option]));
 
         let materialCostPerAttempt = 0;
         let materialsUnpriced = false;
@@ -1261,10 +1266,11 @@ export function protectSweepHTML({
         });
 
         const selectedHrid = options.find((option) => option.selected)?.itemHrid || null;
+        const selectedKey = keyOfOption(options.find((option) => option.selected));
         const pickedOption = options.find((option) => option.role === 'picked') || null;
         const currentProtect = protectFromLevel >= 2 ? protectFromLevel : 0;
         const isCurrentRow = (row) =>
-            row.protectFrom === currentProtect && (currentProtect === 0 || row.itemHrid === selectedHrid);
+            row.protectFrom === currentProtect && (currentProtect === 0 || keyOfOption(row) === selectedKey);
 
         const coins = (value) => formatLargeNumber(Math.round(value));
         const cell = (text, color = '#ccc', extra = '') =>
@@ -1273,8 +1279,8 @@ export function protectSweepHTML({
         const rows = [];
         let lastItem;
         sweep.rows.forEach((row, index) => {
-            if (row.itemHrid !== lastItem && row.itemHrid) {
-                const option = optionOf.get(row.itemHrid);
+            if (keyOfOption(row) !== lastItem && row.itemHrid) {
+                const option = optionOf.get(keyOfOption(row));
                 let label = 'cheapest alternative';
                 if (row.selected) label = 'in the slot';
                 else if (option?.role === 'held') label = 'held';
@@ -1288,11 +1294,11 @@ export function protectSweepHTML({
                     priceNote = `${option.held.toLocaleString()} held, ${option.stock.toLocaleString()} spare @${coins(option.stockPrice)}${buyNote}`;
                 }
                 rows.push(
-                    `<tr><td colspan="9" style="padding:6px 0 2px; color:#9bd; font-weight:bold;">${row.name} ` +
+                    `<tr><td colspan="9" style="padding:6px 0 2px; color:#9bd; font-weight:bold;">${row.name}${option?.level > 0 ? ` +${option.level}` : ''} ` +
                         `<span style="color:#888; font-weight:normal;">(${label}, ${priceNote})</span></td></tr>`
                 );
             }
-            lastItem = row.itemHrid;
+            lastItem = keyOfOption(row);
 
             const cheapest = index === sweep.cheapestIndex;
             const bestXp = index === sweep.bestGoldPerXpIndex;

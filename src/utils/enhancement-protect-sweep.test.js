@@ -288,7 +288,14 @@ describe('chooseProtectionOptions', () => {
     test('an empty slot yields the cheapest candidate alone', () => {
         const { options } = chooseProtectionOptions({ itemHrid: '/items/sword', itemDetails, priceOf });
         expect(options).toEqual([
-            { itemHrid: '/items/sword_protector', name: '/items/sword_protector', price: 3_000, selected: false },
+            {
+                itemHrid: '/items/sword_protector',
+                name: '/items/sword_protector',
+                price: 3_000,
+                selected: false,
+                level: 0,
+                optionKey: '/items/sword_protector',
+            },
         ]);
     });
 });
@@ -741,5 +748,41 @@ describe('protectionCandidates and a picked protection item', () => {
         const cheap = run('/items/cape_a').rows.find((row) => row.protectFrom === 2 && row.itemHrid);
         const dear = mirror.rows.find((row) => row.protectFrom === 2 && row.itemHrid);
         expect(dear.expectedCost).toBeGreaterThan(cheap.expectedCost);
+    });
+});
+
+describe('a +N protection stack in the slot', () => {
+    test('leaves the +0 copy of the same item a separate, cheaper alternative', () => {
+        const prices = { '/items/sword@2': 100000, '/items/sword': 1000, '/items/mirror_of_protection': 20000 };
+        const { options } = chooseProtectionOptions({
+            itemHrid: '/items/sword',
+            itemDetails: { protectionItemHrids: [] },
+            selectedHrid: '/items/sword',
+            selectedLevel: 2,
+            priceOf: (hrid, level = 0) => prices[level > 0 ? `${hrid}@${level}` : hrid] || 0,
+        });
+        expect(options[0]).toMatchObject({
+            itemHrid: '/items/sword',
+            level: 2,
+            optionKey: '/items/sword@2',
+            price: 100000,
+        });
+        expect(options[1]).toMatchObject({
+            itemHrid: '/items/sword',
+            level: 0,
+            optionKey: '/items/sword',
+            price: 1000,
+        });
+        expect(options).toHaveLength(2);
+    });
+
+    test('a +0 slot item is still not offered twice', () => {
+        const { options } = chooseProtectionOptions({
+            itemHrid: '/items/sword',
+            itemDetails: { protectionItemHrids: [] },
+            selectedHrid: '/items/sword',
+            priceOf: (hrid) => ({ '/items/sword': 1000, '/items/mirror_of_protection': 20000 })[hrid] || 0,
+        });
+        expect(options.filter((o) => o.itemHrid === '/items/sword')).toHaveLength(1);
     });
 });
