@@ -2743,6 +2743,27 @@ class DungeonTracker {
     }
 
     /**
+     * When the run being tracked began, on the server's clock: the moment its record will be stamped with
+     * (`saveTeamRun` files a run under its start, not its end). Null when no run is being tracked.
+     *
+     * "Delete all history" uses it to leave a run in progress out of the clear, which the epoch it writes would
+     * otherwise cover (the run started before the clear and is only recorded when it ends). A paused run counts:
+     * it is waiting behind another action, not abandoned.
+     *
+     * @returns {number|null} Epoch milliseconds, the earliest start any evidence gives
+     */
+    getInProgressRunStart() {
+        const run = this.currentRun;
+        if (!this.isTracking || !run) return null;
+        const starts = [];
+        if (Number.isFinite(this.firstKeyCountTimestamp)) starts.push(this.firstKeyCountTimestamp);
+        if (Number.isFinite(run.recoveredStartTime)) starts.push(run.recoveredStartTime);
+        // A solo run is stamped with its device-clock start moved onto the server's clock
+        if (Number.isFinite(run.startTime)) starts.push(run.startTime + (serverNow() - Date.now()));
+        return starts.length > 0 ? Math.min(...starts) : null;
+    }
+
+    /**
      * Hold a failed-or-canceled attempt that may yet be told it was a failure.
      *
      * An unexplained end waits for a message to say how it ended; a cancel

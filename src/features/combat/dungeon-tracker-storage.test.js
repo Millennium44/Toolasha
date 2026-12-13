@@ -945,6 +945,24 @@ describe('deleting runs', () => {
         ).toBe(true);
     });
 
+    test('a run in progress when history is cleared is still recorded and kept when it ends', async () => {
+        const started = Date.now() - 5 * 60 * 1000;
+        seedRuns([{ timestamp: new Date(started - 3600000).toISOString(), teamKey: 'A,B', duration: 500 }]);
+
+        await dungeonTrackerStorage.clearAllRuns({ inProgressStart: started });
+        expect(await dungeonTrackerStorage.getAllRuns()).toEqual([]);
+
+        // The run ends after the clear and is stamped with its start, which predates the clear
+        const startedAt = new Date(started).toISOString();
+        expect(await dungeonTrackerStorage.saveTeamRun('A,B', { timestamp: startedAt, duration: 300000 })).toBe(true);
+        await dungeonTrackerStorage.flushPendingSave();
+
+        // A fresh load folds the clear epoch over the stored list: the run must survive it
+        dungeonTrackerStorage._resetCache();
+        const runs = await dungeonTrackerStorage.getAllRuns();
+        expect(runs.map((r) => r.timestamp)).toEqual([startedAt]);
+    });
+
     test('clearAllRuns empties the list and writes at once', async () => {
         seedRuns([{ timestamp: '2026-01-02T00:00:00Z', teamKey: 'A,B', duration: 500 }]);
 

@@ -678,6 +678,24 @@ describe('a dungeon that is only queued', () => {
     });
 });
 
+describe('the start of the run in progress', () => {
+    test('none when nothing is tracked', () => {
+        tracker.isTracking = false;
+        tracker.currentRun = null;
+        expect(tracker.getInProgressRunStart()).toBeNull();
+    });
+
+    test('the party anchor when it is earlier than the local start, the local start otherwise', () => {
+        const startTime = Date.now() - 60000;
+        beTracking({ startTime });
+        tracker.firstKeyCountTimestamp = startTime - 5000;
+        expect(tracker.getInProgressRunStart()).toBe(startTime - 5000);
+
+        tracker.firstKeyCountTimestamp = null;
+        expect(Math.abs(tracker.getInProgressRunStart() - startTime)).toBeLessThan(2000);
+    });
+});
+
 describe('the in-progress record', () => {
     test('a run in flight is written under this character', async () => {
         beTracking({ waveTimes: [3000, 5000], keyCountsMap: { Alice: 12 } });

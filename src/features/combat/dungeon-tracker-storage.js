@@ -1796,9 +1796,17 @@ class DungeonTrackerStorage {
 
     /**
      * Forget every stored run.
+     *
+     * A run is stamped with its start, so a run still in progress is older than the clear and the epoch below
+     * would drop it the moment it is recorded. `inProgressStart` is that run's start: the epoch is held just
+     * before it, so everything recorded so far is forgotten and the run in progress still lands when it ends.
+     * A run cannot have started earlier than one already finished, so nothing finished is kept by this.
+     *
+     * @param {Object} [options]
+     * @param {number|null} [options.inProgressStart] - Epoch ms the running dungeon began, on the server's clock
      * @returns {Promise<boolean>} Whether the write landed
      */
-    async clearAllRuns() {
+    async clearAllRuns({ inProgressStart = null } = {}) {
         // An armed deferred save would read the stored list back and merge the
         // very runs this was asked to forget
         if (this._pendingTimer !== null) {
@@ -1809,7 +1817,9 @@ class DungeonTrackerStorage {
         // The epoch is what survives the round trip: a peer that never saw this
         // clear will push its whole history back, and the union that folds it in
         // has nothing else to tell those runs from ones recorded since.
-        this._clearedAt = serverNow();
+        const now = serverNow();
+        // Chat stamps are truncated to the second, so the margin keeps the run's own stamp above the epoch
+        this._clearedAt = Number.isFinite(inProgressStart) ? Math.min(now, inProgressStart - 1001) : now;
         // The clear supersedes every tombstone it covers, which is why the set
         // is pruned here rather than emptied: a tombstone for a run the epoch
         // cannot place is still the only thing keeping that run away.

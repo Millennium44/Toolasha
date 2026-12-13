@@ -19,6 +19,7 @@ vi.mock('./dungeon-tracker.js', () => ({
         backfillFromChatHistory: vi.fn(),
         getCurrentRun: vi.fn(() => null),
         getPendingDungeon: vi.fn(() => null),
+        getInProgressRunStart: vi.fn(() => null),
     },
 }));
 vi.mock('./dungeon-tracker-chat-annotations.js', () => ({ default: { refreshRunCounts: vi.fn() } }));
@@ -87,6 +88,7 @@ beforeEach(() => {
     dungeonTrackerStorage.latestStatsKey.mockReset().mockResolvedValue(null);
     dungeonTracker.getCurrentRun.mockReset().mockReturnValue(null);
     dungeonTracker.getPendingDungeon.mockReset().mockReturnValue(null);
+    dungeonTracker.getInProgressRunStart.mockReset().mockReturnValue(null);
 });
 
 describe('filter indicator', () => {
@@ -212,6 +214,26 @@ describe('clear-history confirmation', () => {
         await vi.waitFor(() => expect(dungeonTrackerStorage.clearAllRuns).toHaveBeenCalledTimes(1));
 
         expect(onUpdateHistory).toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+});
+
+describe('clear all with a run in progress', () => {
+    test('hands the run start to the clear and says the run is kept', async () => {
+        const container = buildContainer('<button id="mwi-dt-clear-all"></button>');
+        const interactions = new DungeonTrackerUIInteractions(makeState(), null, null);
+        interactions.container = container;
+        interactions.callbacks = { onUpdateHistory: vi.fn(), onUpdateChart: vi.fn() };
+        dungeonTracker.getInProgressRunStart.mockReturnValue(1234567);
+        askChoiceMock.mockResolvedValue('delete');
+        vi.stubGlobal('alert', vi.fn());
+
+        interactions.setupClearAll();
+        container.querySelector('#mwi-dt-clear-all').click();
+        await vi.waitFor(() => expect(dungeonTrackerStorage.clearAllRuns).toHaveBeenCalledTimes(1));
+
+        expect(dungeonTrackerStorage.clearAllRuns).toHaveBeenCalledWith({ inProgressStart: 1234567 });
+        expect(askChoiceMock.mock.calls[0][0].message).toContain('The run in progress is kept');
         vi.unstubAllGlobals();
     });
 });
