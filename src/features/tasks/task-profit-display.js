@@ -234,6 +234,19 @@ const HOUSE_ROOM_MAP = {
 };
 
 /**
+ * Actions per hour once the task badge applies, kept under the game's 3 s floor.
+ * The rate handed in is already floored at 3 s; the game divides the action time by task speed before that
+ * floor, so the badge can shorten an action down to 3 s and no further. Capping the product restores that order
+ * exactly. The calculator's own copy (task-profit-calculator.js `withTaskSpeed`) prices the same hours.
+ * @param {number} actionsPerHour - Actions per hour without task speed
+ * @returns {number} Actions per hour with task speed
+ */
+function taskSpeedActionsPerHour(actionsPerHour) {
+    const multiplier = 1 + (dataManager.getTaskSpeedBonus() || 0) / 100;
+    return Math.min(3600 / MIN_ACTION_TIME_SECONDS, actionsPerHour * multiplier);
+}
+
+/**
  * Calculate task completion time in seconds based on task progress and action rates
  * @param {Object} profitData - Profit calculation result
  * @returns {number|null} Completion time in seconds or null if unavailable
@@ -255,8 +268,7 @@ function calculateTaskCompletionSeconds(profitData) {
     const efficiencyMultiplier = profitData.action.details.efficiencyMultiplier || 1;
     const baseActionsNeeded = Math.ceil(remainingActions / (efficiencyMultiplier > 0 ? efficiencyMultiplier : 1));
 
-    const taskSpeedBonus = dataManager.getTaskSpeedBonus();
-    const adjustedActionsPerHour = actionsPerHour * (1 + taskSpeedBonus / 100);
+    const adjustedActionsPerHour = taskSpeedActionsPerHour(actionsPerHour);
 
     return calculateSecondsForActions(baseActionsNeeded, adjustedActionsPerHour);
 }
@@ -278,8 +290,7 @@ function calculateTaskTotalSeconds(profitData) {
     const efficiencyMultiplier = profitData.action?.details?.efficiencyMultiplier || 1;
     const baseActionsNeeded = Math.ceil(totalQuantity / (efficiencyMultiplier > 0 ? efficiencyMultiplier : 1));
 
-    const taskSpeedBonus = dataManager.getTaskSpeedBonus();
-    const adjustedActionsPerHour = actionsPerHour * (1 + taskSpeedBonus / 100);
+    const adjustedActionsPerHour = taskSpeedActionsPerHour(actionsPerHour);
 
     return calculateSecondsForActions(baseActionsNeeded, adjustedActionsPerHour);
 }
