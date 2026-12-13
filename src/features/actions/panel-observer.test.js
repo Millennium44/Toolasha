@@ -348,6 +348,24 @@ describe('late-rendered enhancement protection slot', () => {
             expect(syncExpectedActionsButton).not.toHaveBeenCalledWith(panel, '/items/gator_vest');
         });
 
+        test('nor when the game drops the whole outputs section with the item', async () => {
+            vi.useFakeTimers();
+            const panel = buildEnhancingPanel();
+            document.body.appendChild(panel);
+            await enhancingCallback()(panel);
+
+            // As the game does it (read live 2026-12-12), and with no redraw of the panel in between
+            panel.querySelector('div.SkillActionDetail_enhancingOutput__VPHbY').remove();
+            displayEnhancementStats.mockClear();
+            syncExpectedActionsButton.mockClear();
+            fire('items_updated');
+            await vi.advanceTimersByTimeAsync(1000);
+
+            expect(displayEnhancementStats).not.toHaveBeenCalled();
+            expect(syncExpectedActionsButton).not.toHaveBeenCalledWith(panel, '/items/gator_vest');
+            expect(panel.dataset.mwiItemHrid).toBeUndefined();
+        });
+
         test('a redraw already waiting draws the item chosen since, not the one it was asked for', async () => {
             vi.useFakeTimers();
             const panel = buildEnhancingPanel();

@@ -111,6 +111,7 @@ function triggerEnhancementUpdate(panel, itemHrid) {
     // Set new timeout
     const timeoutId = timerRegistry.scheduleTimeout(async () => {
         updateTimeouts.delete(itemHrid);
+        if (!selectedItemIcon(panel)) forgetSelectedItem(panel);
         // The item in the panel now, not when this was scheduled: it may have been changed or taken out since
         const currentHrid = panel.dataset.mwiItemHrid || null;
         if (currentHrid) await displayEnhancementStats(panel, currentHrid);
@@ -595,6 +596,25 @@ function setupProtectionSlotObserver(panel) {
 }
 
 /**
+ * The icon of the item in an enhancing panel's slot.
+ * @param {HTMLElement} panel - Enhancing panel
+ * @returns {Element|null} The icon, or null when the slot is empty
+ */
+function selectedItemIcon(panel) {
+    return panel.querySelector(SELECTORS.ENHANCING_OUTPUT)?.querySelector('svg[role="img"], img') || null;
+}
+
+/**
+ * Forget the item an enhancing panel held, or the next inventory or action message would draw the
+ * calculator for it again.
+ * @param {HTMLElement} panel - Enhancing panel whose slot is empty
+ */
+function forgetSelectedItem(panel) {
+    panel.querySelector('#mwi-enhancement-stats')?.remove();
+    delete panel.dataset.mwiItemHrid;
+}
+
+/**
  * Handle enhancing panel appearance
  * @param {HTMLElement} panel - Enhancing panel element
  */
@@ -619,24 +639,10 @@ async function handleEnhancingPanel(panel) {
         return;
     }
 
-    // Find the output element that shows the enhanced item
+    // With no item selected the game drops the outputs section, or leaves it without an icon
     const outputsSection = panel.querySelector(SELECTORS.ENHANCING_OUTPUT);
-    if (!outputsSection) {
-        return;
-    }
-
-    // Check if there's actually an item selected (not just placeholder)
-    // When no item is selected, the outputs section exists but has no item icon
-    const itemIcon = outputsSection.querySelector('svg[role="img"], img');
-    if (!itemIcon) {
-        // No item icon = no item selected, don't show calculator
-        // Remove existing calculator display if present
-        const existingDisplay = panel.querySelector('#mwi-enhancement-stats');
-        if (existingDisplay) {
-            existingDisplay.remove();
-        }
-        // Forgotten, or the next inventory or action message would draw the calculator for it again
-        delete panel.dataset.mwiItemHrid;
+    if (!selectedItemIcon(panel)) {
+        forgetSelectedItem(panel);
         // No item: the E button stays, disabled, and says so
         syncExpectedActionsButton(panel, null);
         return;
