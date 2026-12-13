@@ -7,6 +7,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
+import { MIN_PROTECT_FROM } from '../../utils/enhancement-protect-sweep.js';
 import { calculateSuccessXP, calculateFailureXP } from './enhancement-xp.js';
 import { benchNote, enhancementParamsFor } from './enhancement-params-source.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
@@ -39,13 +40,14 @@ const BTN_CLASS = 'mwi-xph-calc-btn';
  * @param {string} itemHrid
  * @param {Object} itemDetails
  * @param {number} maxLevel
- * @param {number} protectFrom
+ * @param {number} requestedProtectFrom - Below 2 the game never uses a protection, so it counts as none
  * @param {Object} params - from enhancementParamsFor()
  * @returns {{itemHrid, name, xph, goldPerXP, costPerHour, costPartial, itemsPerHour, profitPerHour,
  *   profitUnavailableReason, profitEstimated, liquidityLimit}|null}
  */
-export function calculateItemXPH(itemHrid, itemDetails, maxLevel, protectFrom, params) {
+export function calculateItemXPH(itemHrid, itemDetails, maxLevel, requestedProtectFrom, params) {
     const itemLevel = itemDetails.itemLevel || 0;
+    const protectFrom = requestedProtectFrom >= MIN_PROTECT_FROM ? requestedProtectFrom : 0;
 
     let calc;
     try {
@@ -155,6 +157,8 @@ export function calculateItemXPH(itemHrid, itemDetails, maxLevel, protectFrom, p
         costPerHour,
         costPartial: hasCost && costPartial,
         itemsPerHour,
+        // The level the finished item sells at, so the volume cap reads that level's market
+        enhancementLevel: maxLevel,
         profitPerHour,
         profitUnavailableReason,
         profitEstimated,
@@ -180,7 +184,13 @@ export async function capXPHRowProfit(row) {
     try {
         const capped = await capProfitRate({
             goldPerHour: row.profitPerHour,
-            sells: [{ itemHrid: row.itemHrid, unitsPerHour: row.itemsPerHour }],
+            sells: [
+                {
+                    itemHrid: row.itemHrid,
+                    enhancementLevel: row.enhancementLevel || 0,
+                    unitsPerHour: row.itemsPerHour,
+                },
+            ],
         });
         if (!capped.capped) return row;
         return {
@@ -779,6 +789,8 @@ class XPHCalculator {
                 this.panel.remove();
                 this.panel = null;
             }
+            // The datalist went with the panel: the next one has to be filled again
+            this._itemsByName = null;
             document.querySelectorAll(`.${BTN_CLASS}`).forEach((el) => el.remove());
             this.isInitialized = false;
         } catch (error) {

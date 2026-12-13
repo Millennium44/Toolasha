@@ -137,6 +137,15 @@ describe('Metz combat export', () => {
         expect(describePartyProfiles(bridged, []).map((member) => member.characterId)).toEqual(['party-9']);
     });
 
+    test('a bridged party that was disbanded names nobody', () => {
+        const bridged = baseCharacter({
+            partyInfo: { party: { status: 'disbanded' }, partySlotMap: { 1: { characterID: 'party-9' } } },
+        });
+        mocks.onGamePage = false;
+
+        expect(describePartyProfiles(bridged, [])).toEqual([]);
+    });
+
     test('a copy captured before a character-data refresh still reads the live roster', () => {
         const captured = baseCharacter({ partyInfo: { partySlotMap: { 1: { characterID: 'former-1' } } } });
         // init_character_data replaced the object; same character, new roster from the battle

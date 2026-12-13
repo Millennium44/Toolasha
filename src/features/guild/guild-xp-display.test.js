@@ -256,6 +256,26 @@ describe('folding the Overview blocks', () => {
     });
 });
 
+describe('time to the next guild level', () => {
+    const MIN = 60_000;
+    test.each([
+        [119.5 * MIN, '2 hours'],
+        [59.5 * MIN, '1 hour'],
+        [359.5 * MIN, '6 hours'],
+        [89.5 * MIN, '1 hour 30 minutes'],
+        [60 * MIN, '1 hour'],
+        [0.5 * MIN, '1 minute'],
+        [0, '< 1 minute'],
+    ])('%d ms reads "%s"', (ms, text) => {
+        game.timeToLevel = ms;
+        guildXPDisplay.initialize();
+        const grid = buildOverviewGrid();
+        const block = grid.querySelector('.GuildPanel_dataBlock__3qVhK');
+        game.observers['GuildPanel_dataGrid'](grid);
+        expect(block.lastElementChild.textContent).toBe(text);
+    });
+});
+
 describe('the trial sign-up block', () => {
     test('a remembered fold is applied even though it loads after the first draw', async () => {
         // The production report: the tooltip promises "remembered across

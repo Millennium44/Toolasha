@@ -1680,6 +1680,26 @@ describe('per-character fight outcomes', () => {
         expect(db.map.has('settings:labyrinthFightOutcomes_me')).toBe(false);
     });
 
+    test('a lost room then shrouded is no win; a room won by torch still is', async () => {
+        const grid = (imp, wark) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            roomData: [[imp, wark]],
+        });
+        const imp = { monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount: 1, isCleared: false };
+        const wark = { monsterHrid: '/monsters/wark', recommendedLevel: 200, entryCount: 0, isCleared: false };
+        const cleared = { roomType: '', recommendedLevel: 0, entryCount: 0, isCleared: true };
+
+        await labyrinthClearRate.recordOutcomes({ ...grid(imp, wark), torchCount: 40, shroudCount: 3 });
+        await labyrinthClearRate.recordOutcomes({ ...grid(cleared, wark), torchCount: 40, shroudCount: 2 });
+        const entered = { ...wark, entryCount: 1 };
+        await labyrinthClearRate.recordOutcomes({ ...grid(cleared, entered), torchCount: 39, shroudCount: 2 });
+        await labyrinthClearRate.recordOutcomes({ ...grid(cleared, cleared), torchCount: 39, shroudCount: 2 });
+
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        expect(labyrinthClearRate.observedOutcome('/monsters/wark', 200)).toMatchObject({ attempts: 1, clears: 1 });
+    });
+
     test('a reset is the one overwrite: it drops what is stored', async () => {
         db.map.set('settings:labyrinthFightOutcomes_me', {
             version: 2,
@@ -1689,6 +1709,29 @@ describe('per-character fight outcomes', () => {
         await labyrinthClearRate.resetOutcomes();
 
         expect(db.map.get('settings:labyrinthFightOutcomes_me').totals).toEqual({});
+    });
+
+    test('a reset mid-floor does not count the fights before it again on the next update', async () => {
+        const floor = (entryCount) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            roomData: [[{ monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount, isCleared: false }]],
+        });
+        // Stepped by hand: a bucket stamped in the reset's own millisecond is dropped with the old ones
+        vi.setSystemTime(new Date(5_000));
+        await labyrinthClearRate.recordOutcomes(floor(3));
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 3 });
+
+        vi.setSystemTime(new Date(6_000));
+        await labyrinthClearRate.resetOutcomes();
+        vi.setSystemTime(new Date(7_000));
+        await labyrinthClearRate.recordOutcomes(floor(3));
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toBeNull();
+
+        // A fight after the reset is counted, on its own
+        await labyrinthClearRate.recordOutcomes(floor(4));
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        vi.useRealTimers();
     });
 
     test('a stored document of an older version is dropped rather than merged', async () => {
