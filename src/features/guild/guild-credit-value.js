@@ -12,7 +12,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
-import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { MENU_SELECTOR, tileItemHrid, menuTiles } from '../../utils/item-selector-dom.js';
 import { sameOrder } from '../../utils/item-picker-pins.js';
@@ -91,12 +91,32 @@ function cachedListings(itemHrid, isSell, enhancementLevel = 0) {
  * @param {number} topBid - Best bid, the fallback when no book has been seen
  * @returns {{gold: number, filled: number, quantity: number, source: 'book'|'top'}} Gross proceeds
  */
-function quoteSaleAgainstBook(itemHrid, quantity, topBid, enhancementLevel = 0) {
+export function quoteSaleAgainstBook(itemHrid, quantity, topBid, enhancementLevel = 0) {
     const bids = cachedListings(itemHrid, false, enhancementLevel);
-    if (!bids) return { gold: quantity * topBid, filled: quantity, quantity, source: 'top' };
+    if (!bids) {
+        return {
+            gold: quantity * topBid,
+            net: quantity * floorPriceAfterTax(topBid, MARKET_TAX),
+            filled: quantity,
+            quantity,
+            source: 'top',
+        };
+    }
 
     const { filled, gold } = walkForQuantity(bids, quantity);
-    return { gold, filled, quantity, source: 'book' };
+    // Each unit sold nets floor(price * 0.96) at the rung it fills on, so the tax is cut per unit, not off the total
+    let net = 0;
+    let left = filled;
+    for (const rung of bids) {
+        if (left <= 0) break;
+        const price = Number(rung?.price);
+        const available = Number(rung?.quantity);
+        if (!(price > 0) || !(available > 0)) continue;
+        const take = Math.min(left, available);
+        net += take * floorPriceAfterTax(price, MARKET_TAX);
+        left -= take;
+    }
+    return { gold, net, filled, quantity, source: 'book' };
 }
 
 /**
@@ -3142,7 +3162,6 @@ class GuildCreditValue {
         }
 
         // Calculate sell → rebuy scenario
-        const SELLER_TAX = MARKET_TAX;
         // A selected enhanced copy is a distinct marketplace quote. Missing
         // data at that level must stay unknown instead of inheriting the base
         // item's bid.
@@ -3168,9 +3187,7 @@ class GuildCreditValue {
         // number the book cannot honour. Where no book has been seen the top of
         // book is still all there is — the figures then say so.
         const sale = quoteSaleAgainstBook(selectedRow.hrid, rawQuantity, sellPrice, selectedEnhancementLevel);
-        const gross = sale.gold;
-        const tax = Math.floor(gross * SELLER_TAX);
-        const net = gross - tax;
+        const net = sale.net;
 
         // How many batches of the best item can we buy with net proceeds?
         const bestBatchCost = bestRow.itemCount * bestRow.sellPrice;

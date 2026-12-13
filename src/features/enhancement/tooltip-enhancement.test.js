@@ -584,10 +584,13 @@ describe('calculateMinimumSellPrice', () => {
     });
 
     test('grosses up by the seller tax so the rate survives the sale', () => {
-        expect(calculateMinimumSellPrice(5_000_000, 3600, 10_000_000, true)).toBeCloseTo(
-            15_000_000 / (1 - MARKET_TAX),
-            5
-        );
+        expect(calculateMinimumSellPrice(5_000_000, 3600, 10_000_000, true)).toBe(15_625_000);
+    });
+
+    test('with tax it is the lowest whole price the game pays the breakeven for, floored per unit', () => {
+        // floor(104 * 0.96) = 99 but floor(105 * 0.96) = 100, so 100 coins needs a listing at 105
+        expect(calculateMinimumSellPrice(100, 0, 0, true)).toBe(105);
+        expect(calculateMinimumSellPrice(6, 0, 0, true)).toBe(7);
     });
 
     test('with no rate or no time it is just the cost', () => {

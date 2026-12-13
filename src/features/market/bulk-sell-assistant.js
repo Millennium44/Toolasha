@@ -36,7 +36,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { clampToBand } from '../../utils/market-values.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
@@ -2690,7 +2690,12 @@ class BulkSellAssistant {
         const patientTax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
         const patientPremium =
             askPrice > 0 && bidPrice > 0
-                ? Math.max(0, (askPrice - bidPrice) * this.current.count * (1 - patientTax))
+                ? // Each unit nets floor(price * (1 - tax)), so the premium is the units times the gap of the two nets
+                  Math.max(
+                      0,
+                      this.current.count *
+                          (floorPriceAfterTax(askPrice, patientTax) - floorPriceAfterTax(bidPrice, patientTax))
+                  )
                 : null;
         const supplyTriggered = supplyRatio > 0 && askQty > bidQty * supplyRatio;
         const ageTriggered = queueDaysLimit > 0 && frontAskDays > queueDaysLimit;

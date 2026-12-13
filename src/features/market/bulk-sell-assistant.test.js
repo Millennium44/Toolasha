@@ -1037,6 +1037,15 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
     });
 
     describe('the patient premium', () => {
+        test('is the units times the gap of the two per-unit nets, not 4% of the gross gap', () => {
+            // 7 vs 5 coins nets floor(6.72) = 6 vs floor(4.8) = 4, so 50 units earn 100; a cut of 4% off the
+            // 100-coin gross gap would say 96 and wrongly send the stack to insta
+            settings['market_bulkSellMinPatientPremium'] = 99;
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 50 };
+            bulkSell._decideAndOpen(book(7, 5));
+            expect(bulkSell.decision.insta).toBe(false);
+        });
+
         const book = (askPrice, bidPrice) => ({
             asks: [
                 { price: askPrice, orderQuantity: 10, filledQuantity: 0, createdTimestamp: new Date().toISOString() },
@@ -1045,8 +1054,9 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
         });
 
         test('waiting on a bag earns 18% less, and can fall under the threshold', () => {
-            // (100 − 90) × 5 = 50 gross. Cheese keeps 47.5, a bag keeps 41.
-            settings['market_bulkSellMinPatientPremium'] = 45;
+            // Each unit nets floor(price × keep): cheese 96 vs 86 = 10 × 5 = 50, a bag 82 vs 73 = 9 × 5 = 45.
+            // (Taking 4% of the 50 gross would say 48; the per-unit floor is what the game pays.)
+            settings['market_bulkSellMinPatientPremium'] = 47;
 
             bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 5 };
             bulkSell._decideAndOpen(book(100, 90));

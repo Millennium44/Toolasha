@@ -2697,18 +2697,18 @@ describe('the market tax the total would owe', () => {
     const TROPHY = '/items/tax_trophy';
 
     /** Coins, two tradable swords at 1,000, and an untradable trophy priced at 3,000 */
-    async function sweep() {
+    async function sweep({ swordPrice = 1000, swordCount = 2 } = {}) {
         mocks.itemDetails[SWORD] = { name: 'Sword', isTradable: true, categoryHrid: '/item_categories/equipment' };
         mocks.itemDetails[TROPHY] = { name: 'Trophy', categoryHrid: '/item_categories/equipment' };
-        mocks.itemPrices[SWORD] = { ask: 1000, bid: 1000 };
+        mocks.itemPrices[SWORD] = { ask: swordPrice, bid: swordPrice };
         mocks.itemPrices[TROPHY] = { ask: 3000, bid: 3000 };
-        mocks.batchPrices[`${SWORD}:0`] = { ask: 1000, bid: 1000 };
+        mocks.batchPrices[`${SWORD}:0`] = { ask: swordPrice, bid: swordPrice };
         mocks.batchPrices[`${TROPHY}:0`] = { ask: 3000, bid: 3000 };
         const inventory = '/item_locations/inventory';
         mocks.combinedData = {
             characterItems: [
                 { itemHrid: '/items/coin', enhancementLevel: 0, count: 5000, itemLocationHrid: inventory },
-                { itemHrid: SWORD, enhancementLevel: 0, count: 2, itemLocationHrid: inventory },
+                { itemHrid: SWORD, enhancementLevel: 0, count: swordCount, itemLocationHrid: inventory },
                 { itemHrid: TROPHY, enhancementLevel: 0, count: 1, itemLocationHrid: inventory },
             ],
             myMarketListings: [],
@@ -2728,6 +2728,12 @@ describe('the market tax the total would owe', () => {
         const result = await sweep();
         expect(result.totalNetworth).toBe(5000 + 2000 + 3000);
         expect(result.marketTax).toBe(80);
+    });
+
+    test('is taxed per unit: a stack of cheap items owes the per-unit floor, not 4% of the stack', async () => {
+        // 10 swords at 6 coins: the game pays floor(6 * 0.96) = 5 each, so each owes 1 (not 0.24)
+        const result = await sweep({ swordPrice: 6, swordCount: 10 });
+        expect(result.marketTax).toBe(10);
     });
 
     test('still counts an excluded tradable item, since the history total counts it', async () => {

@@ -3861,3 +3861,29 @@ describe('the missing-mats autofill manager', () => {
         expect(autofill.cleanup).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('guild credit value — sale quote taxes each unit', () => {
+    beforeEach(() => {
+        game.books = {};
+    });
+
+    test('top of book: units times the floored per-unit net, not 4% of the gross', () => {
+        // 10 units at 6 coins: the game pays floor(5.76) = 5 each = 50, not 60 less 2.4
+        const sale = creditValueModule.quoteSaleAgainstBook('/items/bronze_bar', 10, 6);
+        expect(sale.gold).toBe(60);
+        expect(sale.net).toBe(50);
+    });
+
+    test('book walk: each rung is taxed at its own price', () => {
+        game.books['/items/bronze_bar'] = {
+            bids: [
+                { price: 6, quantity: 4 },
+                { price: 5, quantity: 4 },
+            ],
+        };
+        // 4 at 6 -> 5 each (20); 3 of the 5-rung -> floor(4.8) = 4 each (12)
+        const sale = creditValueModule.quoteSaleAgainstBook('/items/bronze_bar', 7, 6);
+        expect(sale.filled).toBe(7);
+        expect(sale.net).toBe(32);
+    });
+});
