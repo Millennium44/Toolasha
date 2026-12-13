@@ -1940,6 +1940,18 @@ describe('a character switch', () => {
     });
 });
 
+describe('the last check’s refusal and a character switch', () => {
+    test('a refusal about one character’s recording is not shown to the next', async () => {
+        replayCheck.observations = [{ ...evenObservation({ fights: 6 }), partySize: 3 }];
+        await replayCheck.check();
+        expect(replayCheck.error).toContain('party of 3');
+
+        emitCharacter('character_switching', {});
+
+        expect(replayCheck.error).toBeNull();
+    });
+});
+
 describe('how much of this sample is noise', () => {
     test('it is measured from the fights, not assumed from their number', () => {
         // 1/√n would call twelve fights a 29% margin whatever they did; twelve
