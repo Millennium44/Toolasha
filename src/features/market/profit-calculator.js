@@ -337,10 +337,12 @@ class ProfitCalculator {
         const outputPrice = outputPriceMissing ? craftingFallback : rawOutputPrice;
 
         // Apply market tax on sales
-        // A craft-cost fallback is a computed figure, not a listing price: taxed without flooring
-        const priceAfterTax = outputPriceMissing
-            ? calculateValueAfterTax(outputPrice)
-            : calculatePriceAfterTax(outputPrice);
+        // A craft-cost fallback, and an enhanced output's expected price (an average over the upgrade
+        // outcomes), are computed figures, not one listing's price: taxed without flooring
+        const priceAfterTax =
+            outputPriceMissing || upgradeLevel > 0
+                ? calculateValueAfterTax(outputPrice)
+                : calculatePriceAfterTax(outputPrice);
 
         // Material cost per unit made. Gourmet copies come out of the same inputs, so they
         // divide the cost; efficiency does not (each repeat consumes its own inputs).

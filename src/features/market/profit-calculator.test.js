@@ -870,6 +870,20 @@ describe('calculateProfit — enhancement carried through an upgrade craft', () 
         expect(plain.outputVariants).toBeNull();
     });
 
+    test('an expected (averaged) enhanced price is taxed unfloored, a listing price is floored', async () => {
+        setup();
+        // Expected output (2001 + 4000) / 2 = 3000.5: an average, not a listing, so no whole-coin floor
+        mocks.marketPrices['/items/upgraded:3'] = 2001;
+        const enhanced = await profitCalculator.calculateProfit('/items/upgraded', { upgradeItemLevel: 5 });
+        expect(enhanced.outputPrice).toBeCloseTo(3000.5, 6);
+        expect(enhanced.priceAfterTax).toBeCloseTo(3000.5 * 0.98, 6);
+
+        // A plain output is one listing and floors: 1001 * 0.98 = 981.0
+        mocks.marketPrices['/items/upgraded'] = 1005;
+        const plain = await profitCalculator.calculateProfit('/items/upgraded');
+        expect(plain.priceAfterTax).toBe(Math.floor(1005 * 0.98));
+    });
+
     test('a recipe that retains enhancement carries the whole level', async () => {
         setup({ retainAll: true });
         const result = await profitCalculator.calculateProfit('/items/upgraded', { upgradeItemLevel: 5 });
