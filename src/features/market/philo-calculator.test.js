@@ -1952,6 +1952,16 @@ describe('automatic catalyst and tea setup per row', () => {
         expect(row.setupCandidates.find((s) => s.label === 'Prime').profitPerHour).toBeNull();
     });
 
+    test('a catalyst with a bid and no ask is unpriced when buying at the ask, not priced at the bid', () => {
+        mocks.prices[`${PRIME}+0`] = { ask: 0, bid: 2500 };
+        const c = fresh({ catalystMode: 'prime', teaMode: 'off' });
+        expect(c.catalystPrice).toBe(0);
+        expect(c.catalystPriceFor('prime')).toBeNull();
+        const row = c.calculateRow(WIDGET_HRID, RICH());
+        expect(row.setupUnpriced).toEqual(['Prime']);
+        expect(row.profitPerHour).toBeNull();
+    });
+
     test('no catalyst priced at all: the row uses none, with figures', () => {
         delete mocks.prices[`${PRIME}+0`];
         delete mocks.prices[`${TRANSMUTE}+0`];

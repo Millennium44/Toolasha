@@ -540,17 +540,16 @@ class PhiloCalculator {
     }
 
     /**
-     * A catalyst's market price on the table's buy side (the other side when that one is empty).
+     * A catalyst's market price on the table's buy side. An empty side is no quote: the other side's price is
+     * not a stand-in (a bid is not what buying costs), so the catalyst stays unpriced and the row is flagged.
      * @param {string} hrid - Catalyst item HRID
-     * @returns {number} Coins, 0 when nothing quotes it
+     * @returns {number} Coins, 0 when nothing quotes the buy side
      */
     quoteCatalyst(hrid) {
         const catalystPriceData = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
         const buyType = this.getPriceType('buy');
-        const otherType = buyType === 'ask' ? 'bid' : 'ask';
         const preferred = catalystPriceData?.[buyType];
-        const other = catalystPriceData?.[otherType];
-        const [price, basis] = preferred > 0 ? [preferred, buyType] : other > 0 ? [other, otherType] : [0, null];
+        const [price, basis] = preferred > 0 ? [preferred, buyType] : [0, null];
         return this.patientQuote(price, 'buy', basis, catalystPriceData, hrid);
     }
 
