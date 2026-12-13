@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
     destroyed: 0,
     stamp: 1,
     gear: 'a',
+    rankFails: false,
     tokenDungeons: { '/items/chimerical_token': 'Chimerical Den', '/items/pirate_token': 'Pirate Cove' },
 }));
 
@@ -108,6 +109,7 @@ vi.mock('./craft-enhance.js', () => ({
         ].join('|'),
     rankCraftEnhance: async (options) => {
         state.rankCalls.push({ targetLevel: options.targetLevel, ownedMode: options.ownedMode });
+        if (state.rankFails) throw new Error('prices unavailable');
         options.onProgress?.(state.rows.length, state.rows.length, state.rows);
         return state.rows;
     },
@@ -186,6 +188,7 @@ beforeEach(() => {
     state.destroyed = 0;
     state.stamp = 1;
     state.gear = 'a';
+    state.rankFails = false;
     board.disable();
     // A panel remembers its selections between openings, which is right for a panel and wrong for a test
     Object.assign(board, {
@@ -360,6 +363,41 @@ describe('the table', () => {
         openBoard();
         await flush();
         expect(text()).not.toContain('could not be drawn');
+    });
+});
+
+describe('a failed ranking', () => {
+    test('is costed again when an input or price changes, never in a loop on the same inputs', async () => {
+        const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+        state.rankFails = true;
+        openBoard();
+        await flush();
+        expect(text()).toContain('could not be computed');
+        expect(state.rankCalls).toHaveLength(1);
+
+        // Same inputs, drawn again and again: still one run
+        state.panel.render();
+        state.panel.render();
+        await flush();
+        expect(state.rankCalls).toHaveLength(1);
+
+        // A price moved and it fails again: one more run, then quiet
+        state.stamp = 2;
+        state.panel.render();
+        await flush();
+        state.panel.render();
+        await flush();
+        expect(state.rankCalls).toHaveLength(2);
+        expect(text()).toContain('could not be computed');
+
+        // The next change finds the prices: the table is back without the Recompute button
+        state.rankFails = false;
+        state.settings.actions_craftEnhance_targetLevel = 7;
+        state.panel.render();
+        await flush();
+        expect(state.rankCalls).toHaveLength(3);
+        expect(text()).not.toContain('could not be computed');
+        errorLog.mockRestore();
     });
 });
 
@@ -1225,7 +1263,21 @@ describe('by dungeon', () => {
     test('a failed ranking says so rather than computing forever', () => {
         board.initialize();
         board.error = new Error('boom');
+        // A failure always carries the key of the inputs it failed on
+        board.rowsKey = board.currentKey();
         expect(board.suggestionsFor('/items/chimerical_token').status).toBe('error');
+        expect(state.rankCalls).toHaveLength(0);
+    });
+
+    test('a failure is retried by the next suggestion lookup after an input changed', async () => {
+        board.initialize();
+        board.error = new Error('boom');
+        board.rowsKey = board.currentKey();
+        state.stamp = 2;
+        expect(board.suggestionsFor('/items/chimerical_token').status).toBe('computing');
+        await flush();
+        expect(state.rankCalls).toHaveLength(1);
+        expect(board.suggestionsFor('/items/chimerical_token').status).toBe('ok');
     });
 
     test('nothing for an Iron Cow character', () => {

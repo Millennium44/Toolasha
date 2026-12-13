@@ -504,6 +504,12 @@ class CraftEnhanceBoard {
         if (!dungeon) return { status: 'unknown' };
         const targetLevel = this.targetLevel;
         const ownedMode = this.ownedMode;
+        // A failure stands only for the inputs it failed on: a changed target, mode or price starts one more run
+        if (this.error && !this.computing && this.rowsKey !== this.currentKey()) {
+            this.error = null;
+            this.ensureRows();
+            return { status: 'computing', dungeon, targetLevel, ownedMode };
+        }
         if (this.error && !this.computing) return { status: 'error', dungeon };
         if (!this.rows || this.computing || this.rowsKey !== this.currentKey()) {
             if (!this.computing) {
@@ -612,6 +618,15 @@ class CraftEnhanceBoard {
             queueMicrotask(() => this.recompute());
         } else if (!this.rows && !this.computing && !this.error) {
             queueMicrotask(() => this.ensureRows());
+        } else if (this.error && !this.computing && this.rowsKey !== this.currentKey()) {
+            // A failed ranking is retried once when an input or price it depended on changes. `rowsKey` still holds
+            // the key the failure was for, so the same inputs failing again do not loop: only a further change retries.
+            queueMicrotask(() => {
+                if (this.error && !this.computing && this.rowsKey !== this.currentKey()) {
+                    this.error = null;
+                    this.ensureRows();
+                }
+            });
         }
 
         body.appendChild(this.drawControls());
