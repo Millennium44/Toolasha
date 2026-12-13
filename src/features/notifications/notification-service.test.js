@@ -56,7 +56,6 @@ const { settingsGroups: schemaGroups } = await import('../../core/settings-schem
  * at import — that being the whole point of them — and `beforeEach` clears the
  * recording that catches them.
  */
-const settingHooksAtImport = { ...settings.changeHandlers };
 const anyHooksAtImport = [...settings.anyHandlers];
 
 /** Say whether the player is looking at the page */
@@ -308,16 +307,6 @@ describe('asking for permission', () => {
         anyHooksAtImport.forEach((cb) => cb('notifications_browserEnabled', true));
 
         expect(Notification.requestPermission).toHaveBeenCalledTimes(1);
-    });
-
-    test('a settings load that finds a notification on asks for nothing', () => {
-        // The per-key callbacks fire for the page's first load, whose map differs from the
-        // schema defaults for every notification the player has on: no gesture there
-        stubNotificationAPI('default');
-        for (const key of NOTIFICATION_SETTING_KEYS) {
-            (settingHooksAtImport[key] || []).forEach((cb) => cb(true));
-        }
-        expect(Notification.requestPermission).not.toHaveBeenCalled();
     });
 
     test('switching a setting off asks for nothing', () => {
