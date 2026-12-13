@@ -1799,8 +1799,14 @@ class MarketHistoryViewer {
             return;
         }
         const headers = ['Date', 'Item', 'Enhancement', 'Type', 'Status', 'Price', 'Quantity', 'Filled', 'Total', 'ID'];
+        // The listed date whatever the table shows. A row imported before imports checked their dates may have
+        // none: blank, since one bad row must not stop the whole export
+        const listedDate = (listing) => {
+            const at = [listing.createdTimestamp, listing.timestamp].map((value) => new Date(value ?? NaN));
+            return at.find((date) => Number.isFinite(date.getTime()))?.toISOString() ?? '';
+        };
         const rows = this.filteredListings.map((listing) => [
-            new Date(listing.createdTimestamp || listing.timestamp).toISOString(),
+            listedDate(listing),
             this.getItemName(listing.itemHrid),
             listing.enhancementLevel || 0,
             listing.isSell ? 'Sell' : 'Buy',

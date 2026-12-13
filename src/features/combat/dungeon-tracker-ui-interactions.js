@@ -541,7 +541,8 @@ class DungeonTrackerUIInteractions {
                 const statsKey = await this._chooseAverageBaselineTarget(target);
                 if (!statsKey) return;
 
-                await dungeonTrackerStorage.setAverageBaseline(statsKey, Date.now());
+                // No stamp of our own: the storage side uses the server's clock, as the runs do
+                await dungeonTrackerStorage.setAverageBaseline(statsKey);
                 // Re-annotate so the chat lines already on screen recompute
                 await dungeonTrackerChatAnnotations.refreshRunCounts();
                 // The header average, pace chip and key runway all read the marker

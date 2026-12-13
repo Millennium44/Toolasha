@@ -29,6 +29,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => (opts.stored.has(key) ? opts.stored.get(key) : fallback),
+        tryGet: async (key) => ({ found: opts.stored.has(key), value: opts.stored.get(key) ?? null }),
         set: async (key, value) => {
             opts.stored.set(key, value);
             return true;

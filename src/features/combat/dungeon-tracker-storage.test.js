@@ -1289,6 +1289,31 @@ describe('scrubOutlierRuns', () => {
         expect(remaining.every((r) => r.duration < 1000)).toBe(true);
     });
 
+    test('a higher tier’s slower runs are not scrubbed against the same team’s quick low-tier ones', async () => {
+        const run = (tier, duration) => ({ dungeonName: 'Chimerical Den', teamKey: 'A,B', tier, duration });
+        const quick = Array.from({ length: 12 }, (_, i) => run(0, 100 + i));
+        // Too few of the tier to judge at first, then enough
+        for (const slow of [1, 6]) {
+            seedRuns([...quick, ...Array.from({ length: slow }, (_, i) => run(2, 400 + i))]);
+            expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(0);
+            expect(await dungeonTrackerStorage.getAllRuns()).toHaveLength(12 + slow);
+        }
+    });
+
+    test('a run far outside its own tier, or with no tier at all, is still scrubbed', async () => {
+        const run = (tier, duration) => ({ dungeonName: 'Chimerical Den', teamKey: 'A,B', tier, duration });
+        seedRuns([
+            ...Array.from({ length: 12 }, (_, i) => run(0, 100 + i)),
+            ...Array.from({ length: 5 }, (_, i) => run(2, 400 + i)),
+            run(0, 5000),
+            run(2, 6000),
+            run(null, 5500),
+        ]);
+
+        expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(3);
+        expect(game.saved.unifiedRuns.allRuns.every((r) => r.duration < 1000)).toBe(true);
+    });
+
     test('different dungeon+team groups are scrubbed independently', async () => {
         const groupA = Array.from({ length: 5 }, () => ({
             dungeonName: 'Chimerical Den',

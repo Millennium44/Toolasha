@@ -443,3 +443,34 @@ describe('updateCount - unchanged render', () => {
         expect(display.style.display).toBe('block');
     });
 });
+
+describe('Eff. XP/hr on a losing action', () => {
+    test('drops the blended figure once no action is profitable to recover the loss', () => {
+        vi.spyOn(maxProduceable, 'fitLineFontSizes').mockImplementation(() => {});
+        const tile = (actionHrid, profitPerHour) => {
+            const panel = document.createElement('div');
+            const displayElement = document.createElement('div');
+            displayElement.innerHTML = '<span data-stat="overall">Eff. XP/hr: 50</span>';
+            panel.appendChild(displayElement);
+            document.body.appendChild(panel);
+            const data = { actionHrid, displayElement, profitPerHour, expPerHour: 50 };
+            maxProduceable.actionElements.set(panel, data);
+            return data;
+        };
+        const losing = tile(SWORD, -100);
+        const winning = tile('/actions/cheesesmithing/other', 100);
+        winning.expPerHour = 100;
+
+        maxProduceable.addBestActionIndicators();
+        expect(losing.displayElement.textContent).toContain('Eff. XP/hr: 75');
+
+        // Prices moved: nothing pays now, so there is no action to recover the loss with
+        winning.profitPerHour = -10;
+        maxProduceable.addBestActionIndicators();
+        expect(losing.displayElement.textContent).toBe('Eff. XP/hr: 50');
+
+        maxProduceable.actionElements.clear();
+        document.body.innerHTML = '';
+        vi.restoreAllMocks();
+    });
+});

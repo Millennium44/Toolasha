@@ -46,6 +46,7 @@ vi.mock('./enhancement-config.js', () => ({
 
 vi.mock('./enhancement-calculator.js', () => ({
     calculateEnhancement: () => state.enhancementResult,
+    protectionKeepChance: () => 0,
     blessedMirrorChance: () => 0,
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
 }));

@@ -873,6 +873,76 @@ describe('a listing that could not be made is not an empty history', () => {
         expect(storageMock.store.get('rec_c1_2026-06')).toHaveLength(3);
     });
 
+    // A recorder keeps what `load()` answered as its whole history and appends to it, so the first save after
+    // storage recovers hands over one entry, which used to be taken for the history
+    test('a list built on a failed read deletes nothing once the store answers', async () => {
+        const stored = [at(2025, 7), at(2026, 5), at(2026, 6), at(2026, 6, 2)];
+        storageMock.store.set('rec_c1_2025-07', [stored[0]]);
+        storageMock.store.set('rec_c1_2026-05', [stored[1]]);
+        storageMock.store.set('rec_c1_2026-06', [stored[2], stored[3]]);
+        storageMock.tryGetAllKeys.mockImplementation(async () => null);
+
+        const store = build();
+        let mine = await store.load('c1');
+        store.onRefreshed((charId, fresh) => {
+            // Merged by identity, as every owner does: two saves in one tick each report what their list lacked
+            const have = new Set(mine.map((point) => point.t));
+            mine = [...mine, ...fresh.filter((point) => !have.has(point.t))].sort((a, b) => a.t - b.t);
+        });
+        const first = at(2026, 6, 4);
+        mine.push(first);
+        expect(await store.save('c1', mine)).toBe(false);
+
+        storageMock.tryGetAllKeys.mockImplementation(async (...args) => storageMock.getAllKeys(...args));
+        const second = at(2026, 6, 5);
+        mine.push(second);
+        // Two at once, as two messages in one tick make them
+        const both = [store.save('c1', mine, { changedChunks: '2026-06' }), store.save('c1', [...mine])];
+        expect(await Promise.all(both)).toEqual([true, true]);
+
+        expect(storageMock.store.get('rec_c1_2025-07')).toEqual([stored[0]]);
+        expect(storageMock.store.get('rec_c1_2026-05')).toEqual([stored[1]]);
+        expect(storageMock.store.get('rec_c1_2026-06')).toEqual([stored[2], stored[3], first, second]);
+        expect(storageMock.store.has('recTomb_c1')).toBe(false);
+        expect(mine).toEqual([...stored, first, second]);
+
+        // Handed over, they are the owner's: a later removal is a removal
+        mine = mine.filter((point) => point.t !== stored[1].t);
+        await store.save('c1', mine);
+        expect(storageMock.store.has('rec_c1_2026-05')).toBe(false);
+        expect(storageMock.store.get('rec_c1_2025-07')).toEqual([stored[0]]);
+    });
+
+    test('an abandoned read that fails late does not undo what a loaded owner drops', async () => {
+        storageMock.store.set('rec_c1_2026-06', [at(2026, 6), at(2026, 6, 2), at(2026, 6, 3)]);
+        let failLate;
+        storageMock.tryGetAllKeys.mockImplementationOnce(() => new Promise((resolve) => (failLate = resolve)));
+
+        const store = build();
+        const abandoned = store.load('c1');
+        await vi.waitFor(() => expect(failLate).toBeTypeOf('function'));
+        store.forget();
+        expect(await store.load('c1')).toHaveLength(3);
+        failLate(null);
+        await abandoned;
+
+        await store.save('c1', [at(2026, 6), at(2026, 6, 3)]);
+        expect(storageMock.store.get('rec_c1_2026-06')).toEqual([at(2026, 6), at(2026, 6, 3)]);
+    });
+
+    test('a deletion named by a list built on a failed read is still made', async () => {
+        storageMock.store.set('rec_c1_2026-05', [at(2026, 5), at(2026, 5, 2)]);
+        storageMock.tryGetAllKeys.mockImplementationOnce(async () => null);
+
+        const store = build();
+        expect(await store.load('c1')).toEqual([]);
+        await store.save('c1', [at(2026, 6, 4)], { deleted: [at(2026, 5)] });
+
+        expect(storageMock.store.get('rec_c1_2026-05')).toEqual([at(2026, 5, 2)]);
+        // No listener: the next load hands the kept entry over
+        expect(await store.load('c1')).toEqual([at(2026, 5, 2), at(2026, 6, 4)]);
+    });
+
     test('a chunk the listing named and the read did not deliver is not silently dropped', async () => {
         storageMock.store.set('rec_c1_2026-05', [at(2026, 5)]);
         storageMock.store.set('rec_c1_2026-06', [at(2026, 6)]);

@@ -17,12 +17,22 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrice: () => 1,
 }));
 vi.mock('./dungeon-tracker.js', () => ({ default: { onUpdate: () => {}, offUpdate: () => {} } }));
-vi.mock('./dungeon-tracker-storage.js', () => ({
-    default: {
-        getDungeonInfo: () => ({ name: 'Chimerical Den' }),
-        getAllRuns: async () => game.runs,
-    },
-}));
+vi.mock('./dungeon-tracker-storage.js', async (importOriginal) => {
+    const { filterRunsForCharacter } = await importOriginal();
+    return {
+        default: {
+            getDungeonInfo: () => ({ name: 'Chimerical Den' }),
+            getAllRuns: async () => game.runs,
+            // The store's own filter, over runs stamped the way a save stamps them
+            getRunsForCharacter: async (whose) =>
+                filterRunsForCharacter(
+                    game.runs.map((run) => ({ recordedBy: 'me', ...run })),
+                    whose,
+                    { id: game.characterId, name: 'Mine' }
+                ),
+        },
+    };
+});
 vi.mock('../../utils/timer-registry.js', () => ({
     createTimerRegistry: () => ({
         registerTimeout: () => {},
@@ -213,6 +223,27 @@ describe('watching a dungeon pay out', () => {
         expect(luck.counted).toBe('tracker');
         expect(luck.players[0].luck.completions).toBe(2);
         expect(luck.players[0].luck.chests).toBe(7);
+    });
+
+    test('another character running the same dungeon does not add to the completions', async () => {
+        // The run history is shared by the whole account: an alt that did thirty
+        // runs meanwhile made this character look like they were owed thirty more
+        const at = (minute) => new Date(Date.UTC(2026, 7, 3, 1, minute)).toISOString();
+        game.runs = [
+            ...Array.from({ length: 5 }, (_, i) => ({ dungeonName: 'Chimerical Den', timestamp: at(i + 1) })),
+            ...Array.from({ length: 30 }, (_, i) => ({
+                dungeonName: 'Chimerical Den',
+                timestamp: at(i + 1),
+                recordedBy: 'alt',
+            })),
+        ];
+
+        combatDropLuck._rememberContext({ ...battle(6, [6, 5]), combatStartTime: '2026-08-03T01:00:00Z' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const luck = combatDropLuck.dungeonChestLuck();
+
+        expect(luck.restored).toBe(5);
+        expect(luck.players[0].luck.completions).toBe(5);
     });
 
     test('the live session: battleId gives the true run count, not the undercount from before this tab opened', async () => {

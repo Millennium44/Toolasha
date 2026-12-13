@@ -2590,6 +2590,25 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map())
 }
 
 /**
+ * Lines whose `queued` units, taken when the bill opened, are let go as the queue spends them: a craft that has
+ * run has already taken its materials out of the bag, so still setting them aside would bill them twice. Never more
+ * than at the open, so the bill's own crafts, once queued, are not deducted on top of the bill.
+ * @param {Array<Object>} lines - Lines for `materialsFromList`
+ * @returns {Array<Object>} The same lines, each `queued` at most what the queue still has to spend
+ */
+function withQueueSpent(lines) {
+    if (!lines.some((line) => Number(line.queued) > 0)) return lines;
+    const live = config.getSetting('actions_missingMaterialsButton_ignoreQueue')
+        ? new Map()
+        : calculateQueuedMaterialsForAction(null);
+    return lines.map((line) => {
+        if (!(Number(line.queued) > 0)) return line;
+        const key = line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid;
+        return { ...line, queued: Math.min(line.queued, live.get(key) || 0) };
+    });
+}
+
+/**
  * Recount a list's owned prerequisites separately from its purchasable lines.
  * Exact location prevents a missing bag copy from becoming the distinct worn
  * piece already credited as sold. The ledger itself remains item/level scoped.
@@ -2650,7 +2669,7 @@ function listMaterials(context) {
                 missing > 0,
         });
     }
-    const lines = context.craftBill ? craftBillLinesNow(context) : context.lines;
+    const lines = withQueueSpent(context.craftBill ? craftBillLinesNow(context) : context.lines);
     return [...materialsFromList(lines, ownerId, ownedInBag), ...ownedMaterials];
 }
 
@@ -2779,7 +2798,7 @@ function adoptNewBillLines(context) {
     if (!referenceTab) return false;
 
     const trial = materialsFromList(
-        extras.map((line) => ({ ...line, keepZero: true })),
+        withQueueSpent(extras).map((line) => ({ ...line, keepZero: true })),
         context.ownerId || RESERVATION_OWNER
     );
     let added = false;

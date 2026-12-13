@@ -427,7 +427,8 @@ class CombatDropLuck {
      * and the server re-sends it — but the completions behind them do not, and a
      * total with no completion count cannot be placed. The tracker has been
      * writing every completed run to storage all along, so they are counted from
-     * there: runs of this dungeon, stamped at or after the session started.
+     * there: this character's runs of this dungeon, stamped at or after the session
+     * started. The store is account-wide, so another character's runs are left out.
      *
      * Async and fire-and-forget, because this is reached from a WebSocket handler
      * and a storage read has no business blocking one. Until it lands the reading
@@ -441,7 +442,7 @@ class CombatDropLuck {
             if (!startedAt) return;
 
             const name = dungeonTrackerStorage.getDungeonInfo(tracked.actionHrid)?.name;
-            const runs = await dungeonTrackerStorage.getAllRuns();
+            const runs = await dungeonTrackerStorage.getRunsForCharacter('mine');
 
             // Still the session this was started for — a slow read that lands
             // after the player has moved on must not be applied to the new one

@@ -58,6 +58,9 @@ const UPDATE_DEBOUNCE_MS = 50;
  */
 const SETTLE_CHECK_DELAYS_MS = [150, 400];
 
+/** Slack after a cool-down ends before the promised retry, so the retry never lands just inside it */
+const COOLDOWN_RETRY_SLACK_MS = 500;
+
 /** Smallest the overlay is scaled to fit beside the Buy button; below this it would be unreadable */
 const MIN_FIT_SCALE = 0.55;
 
@@ -136,6 +139,8 @@ class MarketVolumeStats {
         this.updateTimer = null;
         /** Pending settle-check timers from `scheduleSettleChecks()` */
         this.settleTimers = new Set();
+        /** Pending refetch from `scheduleCooldownRetry()` */
+        this.cooldownRetryTimer = null;
         this.visibleColumnIds = new Set(DEFAULT_COLUMN_IDS);
         this.columnPrefsLoaded = false;
         /** The in-flight initialize() promise, so a second call while one awaits shares it instead of racing */
@@ -446,6 +451,28 @@ class MarketVolumeStats {
     }
 
     /**
+     * Refetch once the shared cool-down lifts, as the "retrying in" status promises. Nothing else
+     * would: that status counts as a finished render, and it carries no ⚙ menu to refresh from.
+     * @param {string} key - Item key the status was drawn for
+     * @param {number} cooldownMs - Cool-down time left
+     */
+    scheduleCooldownRetry(key, cooldownMs) {
+        this.clearCooldownRetry();
+        this.cooldownRetryTimer = setTimeout(() => {
+            this.cooldownRetryTimer = null;
+            if (this.currentKey !== key || this.loadedKey !== key) return;
+            this.loadedKey = null;
+            this.update();
+        }, cooldownMs + COOLDOWN_RETRY_SLACK_MS);
+    }
+
+    /** Cancel a pending refetch from `scheduleCooldownRetry()` */
+    clearCooldownRetry() {
+        clearTimeout(this.cooldownRetryTimer);
+        this.cooldownRetryTimer = null;
+    }
+
+    /**
      * Force a refetch of the currently-shown item, bypassing the client cache.
      * Still respects the shared back-off — a cooling-down pool answers `null`
      * from `fetchHistory` exactly as an ordinary call would.
@@ -460,6 +487,7 @@ class MarketVolumeStats {
 
     async fetchAndRender(currentItemElement, itemHrid, enhancementLevel, key, force) {
         const generation = ++this.generation;
+        this.clearCooldownRetry();
         const panel = this.attachPanel(currentItemElement);
         this.renderLoading(panel);
 
@@ -486,6 +514,7 @@ class MarketVolumeStats {
                         freshPanel,
                         `the shared price-history server is busy; retrying in ${describeCooldown(cooldownMs)}`
                     );
+                    this.scheduleCooldownRetry(key, cooldownMs);
                 } else {
                     this.renderStatus(freshPanel, 'could not reach the shared price-history server');
                 }
@@ -911,6 +940,7 @@ class MarketVolumeStats {
         this.removePanel();
         this.cleanupRegistry.cleanupAll();
         this.clearSettleChecks();
+        this.clearCooldownRetry();
         this.isInitialized = false;
         this.currentKey = null;
         this.loadedKey = null;

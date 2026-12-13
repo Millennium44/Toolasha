@@ -455,6 +455,40 @@ describe('the archive behind the 90-day log', () => {
         vi.unstubAllGlobals();
     });
 
+    test('Export CSV still writes the file when a stored row has no usable date', () => {
+        const written = [];
+        vi.stubGlobal(
+            'Blob',
+            class {
+                constructor(parts) {
+                    written.push(...parts);
+                }
+            }
+        );
+        vi.spyOn(marketHistoryViewer, 'getItemName').mockReturnValue('Widget');
+        URL.createObjectURL = vi.fn(() => 'blob:test');
+        URL.revokeObjectURL = vi.fn();
+        const row = { itemHrid: '/items/a', price: 5, orderQuantity: 1, filledQuantity: 1 };
+        marketHistoryViewer.filteredListings = [
+            { ...row, id: 1, createdTimestamp: 'Invalid Date', timestamp: NaN },
+            { ...row, id: 2, createdTimestamp: 'Invalid Date', timestamp: Date.parse('2026-02-01T00:00:00.000Z') },
+            { ...row, id: 3, createdTimestamp: '2026-03-01T00:00:00.000Z', timestamp: NaN },
+        ];
+
+        try {
+            marketHistoryViewer.exportCSV();
+        } finally {
+            marketHistoryViewer.getItemName.mockRestore();
+            vi.unstubAllGlobals();
+        }
+
+        const dates = written[0]
+            .split('\n')
+            .slice(1)
+            .map((line) => line.split(',')[0]);
+        expect(dates).toEqual(['""', '"2026-02-01T00:00:00.000Z"', '"2026-03-01T00:00:00.000Z"']);
+    });
+
     test('an id the archive already holds is a duplicate: skipped, and reported as skipped', async () => {
         withWidget();
         estimatedListingAgeMock.allPersonalListings.mockResolvedValue([{ id: 555, itemHrid: '/items/a' }]);

@@ -8,7 +8,7 @@
  * finishes after a character switch is not shown for the next character.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { afterEach, describe, test, expect, beforeEach, vi } from 'vitest';
 
 const opts = vi.hoisted(() => ({ characterId: 'A', stored: new Map(), gate: null, settings: {} }));
 
@@ -23,7 +23,8 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => {
             if (opts.gate) await opts.gate;
-            return opts.stored.has(key) ? opts.stored.get(key) : fallback;
+            // As the real one does: a failed read answers the default
+            return opts.stored.has(key) && !opts.tryGetFails ? opts.stored.get(key) : fallback;
         },
         set: async (key, value) => {
             opts.stored.set(key, value);
@@ -31,12 +32,11 @@ vi.mock('../../core/storage.js', () => ({
         },
         delete: async (key) => opts.stored.delete(key),
         tryGetAllKeys: async () => [...opts.stored.keys()],
-        tryGet: async (key) =>
-            opts.tryGetFails
-                ? null
-                : opts.stored.has(key)
-                  ? { found: true, value: opts.stored.get(key) }
-                  : { found: false, value: null },
+        tryGet: async (key) => {
+            if (opts.gate) await opts.gate;
+            if (opts.tryGetFails) return null;
+            return opts.stored.has(key) ? { found: true, value: opts.stored.get(key) } : { found: false, value: null };
+        },
     },
 }));
 
@@ -121,6 +121,53 @@ describe('what is kept', () => {
         expect(await setFavourite('combat', 'plain', true, 'A')).toEqual({ ok: false, reason: 'full' });
         const index = await loadHistoryIndex('combat', 'A');
         expect(index.filter((summary) => summary.favourite)).toHaveLength(30);
+    });
+});
+
+describe('a list storage could not read', () => {
+    const KEY = () => historyIndexKey('A', 'combat');
+
+    beforeEach(() => {
+        opts.stored.set(KEY(), [
+            { id: 'old', type: 'combat', endedAt: 1000, favourite: true, name: 'Best run' },
+            { id: 'older', type: 'combat', endedAt: 500, favourite: false },
+        ]);
+        opts.stored.set(historyEntryKey('A', 'combat', 'old'), entry('old', 1000));
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        opts.tryGetFails = false;
+        vi.restoreAllMocks();
+    });
+
+    test('is not taken for an empty one and written over by the next finished session', async () => {
+        const before = structuredClone(opts.stored);
+        opts.tryGetFails = true;
+        await loadHistoryIndex('combat', 'A');
+        expect(await saveHistoryEntry(entry('new', 2000), 'A')).toBeNull();
+        expect((await renameEntry('combat', 'old', 'x', 'A')).ok).toBe(false);
+        expect(await deleteEntry('combat', 'old', 'A')).toBe(false);
+        expect(opts.stored).toEqual(before);
+
+        // Storage answers again: the next save adds to the list, with nothing lost
+        opts.tryGetFails = false;
+        expect(await saveHistoryEntry(entry('next', 3000), 'A')).not.toBeNull();
+        const index = await loadHistoryIndex('combat', 'A');
+        expect(index.map((summary) => summary.id)).toEqual(['next', 'old', 'older']);
+        expect(index[1]).toMatchObject({ favourite: true, name: 'Best run' });
+    });
+
+    test('is not redrawn in a loop, and is read again at the next draw', async () => {
+        opts.tryGetFails = true;
+        const redraw = vi.fn();
+        await ensureHistoryLoaded('combat', redraw);
+        expect(redraw).not.toHaveBeenCalled();
+        expect(cachedHistoryIndex('combat', 'A')).toBeNull();
+
+        opts.tryGetFails = false;
+        await ensureHistoryLoaded('combat', redraw);
+        expect(redraw).toHaveBeenCalledTimes(1);
+        expect(cachedHistoryIndex('combat', 'A')).toHaveLength(2);
     });
 });
 

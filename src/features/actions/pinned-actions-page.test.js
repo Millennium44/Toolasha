@@ -80,10 +80,20 @@ vi.mock('./action-panel-sort.js', () => ({
     default: {
         getPinnedActions: () => mockActionPanelSort.pinned,
         getCachedStats: (key) => mockActionPanelSort.cachedStats[key] ?? null,
+        get cachedStats() {
+            return mockActionPanelSort.cachedStats;
+        },
         onPinChange: () => {},
         offPinChange: () => {},
     },
 }));
+
+const mockMaterials = vi.hoisted(() => ({ lines: [] }));
+vi.mock('../../utils/material-calculator.js', () => ({ calculateMaterialRequirements: () => mockMaterials.lines }));
+
+// The action tile's own "Can produce" count; its arithmetic is max-produceable.test.js's job
+const mockMaxProduceable = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./max-produceable.js', () => ({ default: { calculateMaxProduceable: () => mockMaxProduceable.count } }));
 
 // _computeAlchemyStats dispatches to the calculator by alchemy type; stubbed rather than
 // left real so the routing tests below assert which method was called, not what it returns.
@@ -455,6 +465,7 @@ describe('loadActions', () => {
             expPerHour: 300,
             liquidityLimit: null,
             liquidityChecked: true,
+            checkedAt: Date.now(),
         };
         const computeStatsSpy = vi.spyOn(page, 'computeStats');
 
@@ -466,6 +477,38 @@ describe('loadActions', () => {
             profitPerHour: 9_000,
             expPerHour: 300,
         });
+    });
+
+    test('a figure this page worked out long ago paints at once, then is worked out again', async () => {
+        // Nothing but this page ever refreshes an alchemy pin, so it showed the first figure all session
+        mockActionPanelSort.cachedStats[ACTION_HRID] = {
+            profitPerHour: 9_000,
+            expPerHour: 300,
+            liquidityLimit: null,
+            liquidityChecked: true,
+            checkedAt: Date.now() - 60 * 60_000,
+        };
+        vi.spyOn(page, 'computeStats').mockResolvedValue({ profitPerHour: 4_000, expPerHour: 350 });
+
+        const loading = page.loadActions();
+        expect(page.allActions[0]).toMatchObject({ pending: false, profitPerHour: 9_000 });
+        await loading;
+        expect(page.allActions[0]).toMatchObject({ pending: false, profitPerHour: 4_000, expPerHour: 350 });
+    });
+
+    test('a figure that lands after a character switch is not filed as the new character’s', async () => {
+        const hrid = '/actions/foraging/apple';
+        const before = mockActionPanelSort.cachedStats;
+        mockDataManager.gatheringProfit = { profitPerHour: 800, baseOutputs: [] };
+        const pending = page.computeStats(hrid, { type: '/action_types/foraging' });
+        // What the sort manager does on a switch, and on a pricing change
+        mockActionPanelSort.cachedStats = {};
+        await pending;
+        expect(mockActionPanelSort.cachedStats).toEqual({});
+
+        mockActionPanelSort.cachedStats = before;
+        await page.computeStats(hrid, { type: '/action_types/foraging' });
+        expect(before[hrid]).toMatchObject({ profitPerHour: 800, liquidityChecked: true });
     });
 
     test('a figure cached by the action tiles paints at once, then is replaced by the liquidity-capped one', async () => {
@@ -775,6 +818,27 @@ describe('a pending Materials draw', () => {
         expect(page.contentArea.textContent.match(/No production actions pinned/g)).toHaveLength(1);
 
         page.contentArea = null;
+        page.activeTab = 'overview';
+    });
+});
+
+describe('the Materials tab', () => {
+    test('counts crafts as the action tile does, not by one craft rounded up', async () => {
+        // 1 lumber per craft with Artisan 10%: 90 held make 100 crafts, though one craft alone needs a whole lumber
+        mockMaterials.lines = [{ itemHrid: '/items/lumber', itemName: 'Lumber', have: 90, required: 1 }];
+        mockMaxProduceable.count = 100;
+        page.itemsSpriteUrl = 'sprite';
+        page.contentArea = document.createElement('div');
+        page.allActions = [
+            { actionHrid: '/actions/crafting/bow', name: 'Bow', skill: 'Crafting', type: '/action_types/crafting' },
+        ];
+        page.activeTab = 'materials';
+        page.renderContent();
+        expect(page.contentArea.textContent).toContain('Can produce: 100');
+
+        page.contentArea = null;
+        page.itemsSpriteUrl = null;
+        page.allActions = [];
         page.activeTab = 'overview';
     });
 });
