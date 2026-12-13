@@ -149,6 +149,8 @@ const {
     downloadTrialExport,
 } = await import('./guild-trial-recorder.js');
 
+const { sessionContribution } = await import('./guild-trial-ledger.js');
+
 const now = Date.parse('2026-08-05T15:00:00Z');
 
 test('trial export preserves the saved trial gear and triggers captured through View Loadout', async () => {
@@ -847,6 +849,28 @@ describe('a trial that has already ended', () => {
         expect(game.accrued[0].encounter).toBeNull();
         expect(game.accrued[0].roster).toEqual([]);
         expect(game.accrued[0].participants).toBeNull();
+    });
+
+    test('last week’s fight left in memory is not folded into this week’s skilling hour', () => {
+        const lastWeek = now - 7 * 86_400_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: lastWeek,
+            endedByGame: true,
+            spectator: { lastAt: lastWeek },
+            reported,
+        });
+        guildTrialRecorder.noteActivity('tab-reading');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        guildTrialRecorder.noteLifecycle('completed');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+
+        expect(game.accrued).toHaveLength(1);
+        expect(game.accrued[0].encounter).toBeNull();
+        // Nothing of last week's: neither its players nor the game's totals for it
+        expect(game.accrued[0].session.snapshots).toEqual([]);
+        expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
     });
 
     test('a breakdown from this week hands the session its roster and participant count', () => {

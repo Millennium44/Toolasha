@@ -548,6 +548,23 @@ class GuildTrialRecorder {
     }
 
     /**
+     * Whether the fight the damage module holds ran in a session's trial week.
+     *
+     * It keeps the last fight in memory until another arms, so a tab left open
+     * still answers with last week's when this week's skilling hour opens.
+     *
+     * @param {Object} breakdown - `guildTrialDamage.breakdown()`
+     * @param {Object} session - The session asking
+     * @returns {boolean} True too when either side states no time
+     */
+    _ranInSessionWeek(breakdown, session) {
+        const seen = [breakdown?.spectator?.lastAt, breakdown?.endedAt].find(
+            (stamp) => Number.isFinite(stamp) && stamp > 0
+        );
+        return seen === undefined || !Number.isFinite(session?.weekStart) || trialWeekStart(seen) === session.weekStart;
+    }
+
+    /**
      * What the damage module knew about the trial a session recorded.
      *
      * The encounter is the trial's identity in the ledger (see `accrueTrial`),
@@ -573,11 +590,7 @@ class GuildTrialRecorder {
      *   cycleAt: number|null}}
      */
     _foldContext(breakdown, session) {
-        const seen = [breakdown?.spectator?.lastAt, breakdown?.endedAt].find(
-            (stamp) => Number.isFinite(stamp) && stamp > 0
-        );
-        const thisWeek =
-            seen === undefined || !Number.isFinite(session?.weekStart) || trialWeekStart(seen) === session.weekStart;
+        const thisWeek = this._ranInSessionWeek(breakdown, session);
         return {
             encounter: thisWeek ? (breakdown?.encounter ?? null) : null,
             tier: breakdown?.tier ?? null,
@@ -616,6 +629,8 @@ class GuildTrialRecorder {
         }
         const encounter = breakdown?.encounter ?? null;
         if (pending.context.encounter && encounter !== pending.context.encounter) return false;
+        // A skilling session knows no encounter, and last week's totals are not its own
+        if (!this._ranInSessionWeek(breakdown, pending.session)) return false;
 
         const snapshots = pending.session.snapshots || (pending.session.snapshots = []);
         const last = snapshots[snapshots.length - 1] || null;
@@ -1016,6 +1031,8 @@ class GuildTrialRecorder {
         }
 
         if (!breakdown?.players?.length) return;
+        // Last week's figures are not this week's trial
+        if (!this._ranInSessionWeek(breakdown, this.session)) return;
 
         const snapshot = thinBreakdown(breakdown, at);
         const previous = this.session.snapshots[this.session.snapshots.length - 1];
