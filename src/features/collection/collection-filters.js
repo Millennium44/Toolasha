@@ -12,6 +12,7 @@ import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
+import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { characterKey } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
@@ -1478,7 +1479,12 @@ class CollectionFilters {
         const isProduction = !!actionDetails.inputItems?.length;
 
         try {
-            const ctx = getActionEfficiencyContext(actionDetails, { isProduction });
+            // The community Production Efficiency buff is supplied by the caller (efficiency.js leaves it to the
+            // production profit calculator), so it is passed here the same way
+            const ctx = getActionEfficiencyContext(actionDetails, {
+                isProduction,
+                communityEfficiency: isProduction ? getCommunityProductionEfficiency(actionDetails.type) : 0,
+            });
 
             let outputCount;
             if (source === 'dropTable') {
