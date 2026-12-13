@@ -126,6 +126,7 @@ export const IRON_COW_SETTINGS = new Set([
     'market_overbidPanel',
     'market_depthCapEnabled',
     'market_collectableListingsToTop',
+    'market_bulkSellAssistant',
     'market_raiseBuyPriceToCoverQuantity',
     'market_consumableBuyOpenRecommended',
     'chestKeyMarketButton',

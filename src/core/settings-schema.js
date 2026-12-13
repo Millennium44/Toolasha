@@ -2179,6 +2179,7 @@ export const settingsGroups = {
             },
             market_bulkSellAssistant: {
                 id: 'market_bulkSellAssistant',
+                needsPrices: true,
                 label: 'Market: Bulk Sell Assistant',
                 type: 'checkbox',
                 default: false,
