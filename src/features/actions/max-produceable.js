@@ -758,6 +758,7 @@ class MaxProduceable {
             const { profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated } = data;
             const unreliablePrice = hasMissingPrices || outputPriceEstimated;
             if (unreliablePrice || profitPerHour === null || expPerHour === null || expPerHour <= 0) {
+                data.effectiveXpPerHour = null;
                 continue;
             }
 
@@ -769,6 +770,9 @@ class MaxProduceable {
                 const recoveryRatio = loss / bestProfit;
                 effectiveXp = (expPerHour + recoveryRatio * (bestProfitExp || 0)) / (1 + recoveryRatio);
             } else {
+                // No profitable action to recover the loss with: there is no gold-neutral figure,
+                // and the one from an earlier pass is no longer true
+                data.effectiveXpPerHour = null;
                 continue;
             }
 
@@ -817,12 +821,8 @@ class MaxProduceable {
             const overallSpan = data.displayElement.querySelector('[data-stat="overall"]');
             if (overallSpan) {
                 const effXp = data.effectiveXpPerHour;
-                const label =
-                    effXp != null
-                        ? `Eff. XP/hr: ${formatKMB(effXp)}`
-                        : stripEmoji(overallSpan.textContent)
-                              .replace(tileScrollMarker(['x']), '')
-                              .replace(sellTaxMarker(true), '');
+                // Without a blended figure the line is the action's own XP/hr, as it was first drawn
+                const label = `Eff. XP/hr: ${formatKMB(effXp ?? data.expPerHour)}`;
                 overallSpan.textContent =
                     label +
                     sellTaxMarker(data.excludeSellTax) +
