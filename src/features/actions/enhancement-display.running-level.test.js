@@ -23,6 +23,15 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
         },
         priceGuarded: (hrid) => via(hrid),
         priceMirror: () => via('/items/philosophers_mirror'),
+        priceAtLevel: (hrid, level = 0) =>
+            answer(resolveItemPrice(hrid, { side: 'buy', enhancementLevel: level })?.price),
+        priceProtection: (hrid) => {
+            const options = [hrid, '/items/mirror_of_protection'].map((h) => ({ h, q: via(h) }));
+            const best = options.filter((o) => o.q.price > 0).sort((a, b) => a.q.price - b.q.price)[0];
+            return best
+                ? { price: best.q.price, itemHrid: best.h, unpriced: false, estimated: false }
+                : { price: null, itemHrid: null, unpriced: true, estimated: false };
+        },
         priceBase: (hrid) => via(hrid),
     };
 });

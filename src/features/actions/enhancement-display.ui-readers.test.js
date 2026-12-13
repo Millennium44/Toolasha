@@ -32,6 +32,8 @@ vi.mock('../../utils/enhancement-input-pricing.js', () => ({
     priceGuarded: () => ({ price: null, unpriced: true }),
     priceMirror: () => ({ price: null, unpriced: true }),
     priceBase: () => ({ price: null, unpriced: true }),
+    priceAtLevel: () => ({ price: null, unpriced: true }),
+    priceProtection: () => ({ price: null, itemHrid: null, unpriced: true }),
 }));
 vi.mock('../../utils/tester-shop.js', () => ({
     testerShopEnabled: () => false,

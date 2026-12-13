@@ -29,7 +29,14 @@ import {
     sweepProtectFromMemo,
 } from '../../utils/enhancement-protect-sweep.js';
 import { runningAction } from '../../utils/combat-actions.js';
-import { priceBase, priceGuarded, priceMaterial, priceMirror } from '../../utils/enhancement-input-pricing.js';
+import {
+    priceAtLevel,
+    priceBase,
+    priceGuarded,
+    priceMaterial,
+    priceMirror,
+    priceProtection,
+} from '../../utils/enhancement-input-pricing.js';
 import { effectiveInventory } from '../../utils/inventory-reservations.js';
 import { estimateUnlimitedAction, formatEnhancingUnlimitedText } from './unlimited-action-estimate.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
@@ -382,6 +389,12 @@ function generateCostsByLevelTable(
     const lines = [];
     const gameData = dataManager.getInitClientData();
     const itemLevel = itemDetails.itemLevel || 1;
+    // An enhanced copy in the slot is priced at its own level
+    const slotLevel = protectionItemHrid ? getProtectionItemLevelFromUI(panel) : 0;
+    // A protect-from setting with an empty slot still protects: the run is priced with the cheapest protection
+    // item that would work (the item itself, Mirror of Protection, the item's own list), and labeled as assumed
+    const assumedProtection =
+        protectFromLevel >= 2 && !protectionItemHrid ? priceProtection(itemDetails.hrid || '') : null;
     // The XP formula keys on the item's own level - the same reading calculateSuccessXP
     // takes. Falling back to a level *requirement* answered with whatever skill the item
     // happens to gate on, which is a different number and made the panel and the tooltip
@@ -453,18 +466,30 @@ function generateCostsByLevelTable(
         // Add protection item cost (but NOT for Philosopher's Mirror - it uses different mechanics)
         let protectionCost = 0;
         let protectionUnpriced = false;
-        if (calc.protectionCount > 0 && protectionItemHrid && protectionItemHrid !== '/items/philosophers_mirror') {
-            const protectionItemDetail = gameData.itemDetailMap[protectionItemHrid];
+        const usesAssumed = !protectionItemHrid && Boolean(assumedProtection) && effectiveProtect > 0;
+        if (
+            calc.protectionCount > 0 &&
+            (usesAssumed || (protectionItemHrid && protectionItemHrid !== '/items/philosophers_mirror'))
+        ) {
+            const pricedHrid = usesAssumed ? assumedProtection.itemHrid : protectionItemHrid;
+            const protectionItemDetail = pricedHrid ? gameData.itemDetailMap[pricedHrid] : null;
             // The one shared protection rule: the profit resolver's price through the inflation guard,
             // so this table, the sweep's options and the tooltip read one number. No quote leaves the
             // protection unpriced - the vendor price is far below what one costs to buy, and a low
             // number there reads as a cheap run
-            const protectionPrice = protectionUnitPrice(protectionItemHrid, itemDetails.hrid);
+            const protectionPrice = usesAssumed
+                ? assumedProtection.price || 0
+                : slotProtectionPrice(protectionItemHrid, itemDetails.hrid, slotLevel);
             protectionUnpriced = !(protectionPrice > 0);
 
             protectionCost = calc.protectionCount * protectionPrice;
-            const protectionName = protectionItemDetail?.name || protectionItemHrid;
-            materialBreakdown[protectionName] = {
+            const protectionName = pricedHrid ? protectionItemDetail?.name || pricedHrid : 'a protection item';
+            const protectionLabel = usesAssumed
+                ? `assumes ${protectionName}`
+                : slotLevel > 0
+                  ? `${protectionName} +${slotLevel}`
+                  : protectionName;
+            materialBreakdown[protectionLabel] = {
                 cost: protectionCost,
                 quantity: calc.protectionCount,
                 unitPrice: protectionPrice,
@@ -474,19 +499,9 @@ function generateCostsByLevelTable(
 
         const totalCost = materialCost + protectionCost;
 
-        // What the mirror route is weighed against. With the slot empty a protect-from setting
-        // protects nothing, so the protected chain's attempts at no protection cost are a route
-        // that does not exist; the unprotected chain is the real alternative
-        let mirrorFootingCost = protectionUnpriced || materialUnpriced ? null : totalCost;
-        if (effectiveProtect && !protectionItemHrid) {
-            const bare = calculateEnhancement({ ...chainArgs, protectFrom: 0 });
-            // An unpriced material leaves materialCost a partial bill, which is no footing at all
-            mirrorFootingCost = materialUnpriced
-                ? null
-                : calc.attempts > 0
-                  ? (materialCost / calc.attempts) * bare.attempts
-                  : 0;
-        }
+        // What the mirror route is weighed against: this protected run, priced with the slot's item or the
+        // assumed cheapest one. An unpriced protection or material leaves no footing at all
+        const mirrorFootingCost = protectionUnpriced || materialUnpriced ? null : totalCost;
 
         // Override time with buff-map-based per-action time (authoritative source)
         const totalTime = perActionTime * calc.attempts;
@@ -1020,6 +1035,20 @@ function protectionUnitPrice(itemHrid, enhancedHrid) {
 }
 
 /**
+ * Unit price of the protection stack in the slot. The game spends an exact stack (hrid + level), so
+ * an enhanced (+N) copy is priced at its own level through the enhanced-copy lookup, and a level
+ * with no quote is unpriced (0), never the +0 price. A +0 stack is {@link protectionUnitPrice}.
+ * @param {string} itemHrid - Protection item hrid
+ * @param {string} [enhancedHrid] - The item being enhanced
+ * @param {number} [level=0] - The slot stack's enhancement level
+ * @returns {number} Coins per unit, 0 when unpriced
+ */
+function slotProtectionPrice(itemHrid, enhancedHrid, level = 0) {
+    if (level > 0) return priceAtLevel(itemHrid, level).price || 0;
+    return protectionUnitPrice(itemHrid, enhancedHrid);
+}
+
+/**
  * What one held copy would sell for, the sell side of the same profit pricing the buy side
  * above uses, after the market tax the sale would pay — a protection item spent from the bag
  * is one not sold, and what is given up is the proceeds, not the quote.
@@ -1122,6 +1151,7 @@ const protectPicks = new Map();
  * @param {number} args.protectFromLevel - The panel's Protect From Level (0 = none)
  * @param {Array} args.enhancementCosts - Per-attempt materials {itemHrid, count}
  * @param {string|null} args.protectionItemHrid - What the protection slot holds
+ * @param {number} [args.protectionItemLevel=0] - The slot stack's enhancement level; an enhanced copy is priced at it
  * @param {number} args.perActionTime - Seconds per attempt from the buff maps
  * @param {number|null} [args.currentLevel] - The item's current enhancement level, null when unknown
  * @param {Object|null} [args.mirrorSummary] - The Philosopher's Mirror route from the costs table
@@ -1136,6 +1166,7 @@ export function protectSweepHTML({
     protectFromLevel,
     enhancementCosts,
     protectionItemHrid,
+    protectionItemLevel = 0,
     perActionTime,
     currentLevel = null,
     mirrorSummary = null,
@@ -1155,10 +1186,15 @@ export function protectSweepHTML({
             const held = effectiveInventory(hrid, 0);
             return hrid === itemDetails.hrid && benchAtZero ? Math.max(0, held - 1) : held;
         };
+        // The slot's own stack at its own level; every other candidate is a +0 copy
+        const sweepPriceOf = (hrid) =>
+            hrid === protectionItemHrid
+                ? slotProtectionPrice(hrid, itemDetails.hrid, protectionItemLevel)
+                : protectionUnitPrice(hrid, itemDetails.hrid);
         const candidates = protectionCandidates({
             itemHrid: itemDetails.hrid,
             itemDetails,
-            priceOf: (hrid) => protectionUnitPrice(hrid, itemDetails.hrid),
+            priceOf: sweepPriceOf,
             nameOf,
         });
         // A pick equal to the slot item is ignored by the sweep and drawn as Auto, so drop it: left
@@ -1172,7 +1208,7 @@ export function protectSweepHTML({
             itemDetails,
             selectedHrid: protectionItemHrid,
             pickedHrid: chosen,
-            priceOf: (hrid) => protectionUnitPrice(hrid, itemDetails.hrid),
+            priceOf: sweepPriceOf,
             nameOf,
             ...(stockSettings.enabled
                 ? { holdingsOf, reserve: stockSettings.reserve, sellPriceOf: sweepSellPrice }
@@ -1755,6 +1791,7 @@ function formatEnhancementDisplay(
             protectFromLevel,
             enhancementCosts,
             protectionItemHrid,
+            protectionItemLevel: protectionItemHrid ? getProtectionItemLevelFromUI(panel) : 0,
             perActionTime,
             currentLevel: currentLevelForPanel,
             mirrorSummary: costsByLevel.mirrorSummary,
@@ -1796,7 +1833,11 @@ function formatEnhancementDisplay(
                 const protectionItemName = protectionItemDetail?.name || protectionItemHrid;
 
                 // Get protection item price
-                const protectionPrice = protectionUnitPrice(protectionItemHrid, itemDetails.hrid);
+                const protectionPrice = slotProtectionPrice(
+                    protectionItemHrid,
+                    itemDetails.hrid,
+                    getProtectionItemLevelFromUI(panel)
+                );
                 const priceText = protectionPrice > 0 ? `@${protectionPrice.toLocaleString()}` : 'no price';
 
                 lines.push(

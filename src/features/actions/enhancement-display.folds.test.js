@@ -18,6 +18,14 @@ vi.mock('../../utils/enhancement-input-pricing.js', () => {
         priceGuarded: (hrid) => answer(state.prices[hrid]),
         priceMirror: () => answer(state.prices['/items/philosophers_mirror']),
         priceBase: (hrid) => answer(state.prices[hrid]),
+        priceAtLevel: (hrid, level = 0) => answer(state.prices[level > 0 ? `${hrid}+${level}` : hrid]),
+        priceProtection: (hrid) => {
+            const options = [hrid, '/items/mirror_of_protection'].filter((h) => state.prices[h] > 0);
+            options.sort((a, b) => state.prices[a] - state.prices[b]);
+            return options.length
+                ? { price: state.prices[options[0]], itemHrid: options[0], unpriced: false }
+                : { price: null, itemHrid: null, unpriced: true };
+        },
     };
 });
 

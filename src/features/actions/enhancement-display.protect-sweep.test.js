@@ -32,6 +32,16 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
         },
         priceMirror: () => via('/items/philosophers_mirror'),
         // A base the shared rule prices apart from the market (the crafting-cost choice)
+        // An enhanced copy is quoted under its own `hrid+level` key
+        priceAtLevel: (hrid, level = 0) => answer(level > 0 ? state.prices[`${hrid}+${level}`] : via(hrid).price),
+        priceProtection: (hrid) => {
+            const listed = state.items[hrid]?.protectionItemHrids || [];
+            const options = [hrid, '/items/mirror_of_protection', ...listed].map((h) => ({ h, q: via(h) }));
+            const best = options.filter((o) => o.q.price > 0).sort((a, b) => a.q.price - b.q.price)[0];
+            return best
+                ? { price: best.q.price, itemHrid: best.h, unpriced: false, estimated: false }
+                : { price: null, itemHrid: null, unpriced: true, estimated: false };
+        },
         priceBase: (hrid) => (hrid in state.baseOverride ? answer(state.baseOverride[hrid]) : via(hrid)),
     };
 });
@@ -190,6 +200,7 @@ function buildPanel({
     target = 5,
     protectFrom = 3,
     protection = 'mirror_of_protection',
+    protectionLevel = 0,
     itemName = null,
     labels = { target: 'Target Level', protectFrom: 'Protect From Level' },
 } = {}) {
@@ -200,7 +211,7 @@ function buildPanel({
         `<div><span>${labels.protectFrom}</span><input type="number" value="${protectFrom}"></div>` +
         `<div class="protectionItemInputContainer">${
             protection ? `<svg><use href="/static/media/items_sprite.abc.svg#${protection}"></use></svg>` : ''
-        }</div>`;
+        }${protection && protectionLevel > 0 ? `<div class="Item_enhancementLevel__x">+${protectionLevel}</div>` : ''}</div>`;
     document.body.appendChild(panel);
     return panel;
 }
@@ -634,15 +645,57 @@ describe("Philosopher's Mirror beside the protect-from sweep", () => {
         expect(stats.textContent).not.toContain("Philosopher's Mirror Strategy");
     });
 
-    test('with the slot empty, a protect-from setting does not hand the mirror comparison free protection', async () => {
-        state.prices['/items/philosophers_mirror'] = 1;
-        const lineFor = async (protectFrom) => {
-            const panel = buildPanel({ target: 12, protection: null, protectFrom });
+    describe('the costs table prices the protection it needs', () => {
+        const tableOf = async (options) => {
+            const panel = buildPanel({ target: 12, ...options });
             await displayEnhancementStats(panel, '/items/cheese_sword');
-            return panel.querySelector('.mwi-protsweep-mirror').textContent;
+            return panel.querySelector('#mwi-enhancement-table-scroll');
         };
-        // An empty slot protects nothing, so the setting must not change the comparison
-        expect(await lineFor(3)).toBe(await lineFor(0));
+        const cellsOf = (table, level) =>
+            Array.from(
+                Array.from(table.querySelectorAll('tr')).find((tr) => tr.textContent.startsWith(`+${level}`)).children
+            ).map((td) => td.textContent);
+
+        test('with the slot empty, a protect-from setting prices the cheapest protection and says it assumed it', async () => {
+            const table = await tableOf({ protection: null, protectFrom: 3 });
+            // Cheese Sword 50,000, Mirror Of Protection 20,000, the protector 4,000: the cheapest works
+            const headers = Array.from(table.querySelectorAll('th')).map((th) => th.textContent);
+            expect(headers).toContain('assumes Cheese Sword Protector');
+            const row = cellsOf(table, 12).join('|');
+            expect(row).toContain('× 4,000 →');
+            expect(row).not.toContain('no price');
+        });
+
+        test('with the slot empty and no protection item priced, the protected rows have no total', async () => {
+            delete state.prices['/items/cheese_sword'];
+            delete state.prices['/items/mirror_of_protection'];
+            delete state.prices['/items/cheese_sword_protector'];
+            const table = await tableOf({ protection: null, protectFrom: 3 });
+            expect(cellsOf(table, 12).join('|')).toContain('no price');
+            // Below the threshold nothing is protected, so those rows keep their totals
+            expect(cellsOf(table, 2).join('|')).not.toContain('no price');
+        });
+
+        test('with no protect-from level and an empty slot nothing is assumed', async () => {
+            const table = await tableOf({ protection: null, protectFrom: 0 });
+            const headers = Array.from(table.querySelectorAll('th')).map((th) => th.textContent);
+            expect(headers.some((header) => header.startsWith('assumes'))).toBe(false);
+        });
+
+        test('an enhanced copy in the slot is priced at its own level', async () => {
+            state.prices['/items/cheese_sword_protector+2'] = 9_000;
+            const table = await tableOf({ protection: 'cheese_sword_protector', protectionLevel: 2, protectFrom: 3 });
+            const headers = Array.from(table.querySelectorAll('th')).map((th) => th.textContent);
+            expect(headers).toContain('Cheese Sword Protector +2');
+            expect(cellsOf(table, 12).join('|')).toContain('× 9,000 →');
+        });
+
+        test('an enhanced copy with no quote at its level is unpriced, not the +0 price', async () => {
+            const table = await tableOf({ protection: 'cheese_sword_protector', protectionLevel: 2, protectFrom: 3 });
+            const row = cellsOf(table, 12).join('|');
+            expect(row).toContain('no price');
+            expect(row).not.toContain('× 4,000');
+        });
     });
 
     test('with the slot empty and a material unpriced, the mirror is not weighed against the partial bill', async () => {
