@@ -153,3 +153,75 @@ describe('the snapshot total agrees with the Queue Time Left tile', () => {
         expect(queueSnapshot._buildSnapshot('char1', 'Me').totalQueueSeconds).toBe(50);
     });
 });
+
+describe('an unlimited row the materials bound', () => {
+    const unlimited = (id, actionHrid) => ({
+        id,
+        ordinal: id,
+        actionHrid,
+        hasMaxCount: false,
+        maxCount: 0,
+        currentCount: 0,
+        isDone: false,
+    });
+
+    test('is timed to when they run out, is not endless, and leaves the queue behind it reachable', () => {
+        game.inventory = [stack(LOG, 20)];
+        game.currentActions = [unlimited(1, CRAFT_PLANK), counted(2, MILK, 3)];
+
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        // 20 logs pay for 10 planks at 10 s, then the 3 milkings run at 10 s each
+        expect(snapshot.hasInfiniteAction).toBe(false);
+        expect(snapshot.actions[0].isInfinite).toBe(false);
+        expect(snapshot.actions[0].estimatedSeconds).toBe(100);
+        expect(snapshot.actions[0].endsWithMaterials).toBe(true);
+        expect(snapshot.actions[1].estimatedSeconds).toBe(30);
+        expect(snapshot.totalQueueSeconds).toBe(130);
+    });
+
+    test('stays endless when nothing runs out', () => {
+        game.inventory = [stack(LOG, 20)];
+        game.currentActions = [unlimited(1, MILK), counted(2, MILK, 3)];
+
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        expect(snapshot.hasInfiniteAction).toBe(true);
+        expect(snapshot.actions[0].isInfinite).toBe(true);
+        expect(snapshot.actions[0].estimatedSeconds).toBeNull();
+        expect(snapshot.totalQueueSeconds).toBe(0);
+    });
+
+    test('an inventory that has not loaded is not read as bounding it', () => {
+        game.inventory = [];
+        game.currentActions = [unlimited(1, CRAFT_PLANK)];
+
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        expect(snapshot.hasInfiniteAction).toBe(true);
+        expect(snapshot.actions[0].isInfinite).toBe(true);
+    });
+
+    test('two bounded rows share one bag: the first spends the logs the second would need', () => {
+        game.inventory = [stack(LOG, 20)];
+        game.currentActions = [unlimited(1, CRAFT_PLANK), unlimited(2, CRAFT_PLANK)];
+
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        expect(snapshot.actions[0].estimatedSeconds).toBe(100);
+        // Nothing left for the second: it ends at once rather than being counted a second time
+        expect(snapshot.actions[1].estimatedSeconds).toBe(0);
+        expect(snapshot.totalQueueSeconds).toBe(100);
+    });
+
+    test('a row behind a truly endless one is not asked and stays behind it', () => {
+        game.inventory = [stack(LOG, 20)];
+        game.currentActions = [unlimited(1, MILK), unlimited(2, CRAFT_PLANK)];
+
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        expect(snapshot.hasInfiniteAction).toBe(true);
+        expect(snapshot.actions[1].isInfinite).toBe(true);
+        expect(snapshot.totalQueueSeconds).toBe(0);
+    });
+});

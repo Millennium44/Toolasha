@@ -262,6 +262,7 @@ class QueueSnapshot {
             const isInfinite = !action.hasMaxCount;
 
             let estimatedSeconds = null;
+            let boundedByMaterials = false;
 
             if (!isInfinite) {
                 // Finite action — compute remaining time. A counted fight's count is battles,
@@ -315,7 +316,19 @@ class QueueSnapshot {
                     hasUnknownAction = true;
                 }
             } else {
-                hasInfiniteAction = true;
+                // An unlimited row the materials bound ends when they run out, as a counted row capped by its
+                // materials does, so it is timed and the queue behind it is reachable. One nothing bounds (a
+                // gather, a fight) stays endless. A row behind an endless one never starts, so it is not asked.
+                const bounded =
+                    !hasInfiniteAction && ledger ? this._materialBound(engine, ledger, action, actionDetails) : null;
+                if (bounded) {
+                    estimatedSeconds = bounded.seconds;
+                    engine.deductQueueActionMaterials(ledger, actionDetails, action, bounded.timing);
+                    totalQueueSeconds += estimatedSeconds;
+                    boundedByMaterials = true;
+                } else {
+                    hasInfiniteAction = true;
+                }
             }
 
             snapshotActions.push({
@@ -325,7 +338,8 @@ class QueueSnapshot {
                 currentCount: action.currentCount || 0,
                 hasMaxCount: action.hasMaxCount,
                 estimatedSeconds,
-                isInfinite,
+                isInfinite: isInfinite && !boundedByMaterials,
+                ...(boundedByMaterials ? { endsWithMaterials: true } : {}),
             });
         }
 
@@ -340,6 +354,24 @@ class QueueSnapshot {
         };
 
         return snapshot;
+    }
+
+    /**
+     * How long an unlimited row runs before the materials it consumes run out, by the action bar's own costing.
+     * @param {Object} engine - The action time display engine
+     * @param {Object} ledger - The running inventory ledger the queue walk spends from
+     * @param {Object} action - The queued action
+     * @param {Object} actionDetails - Its game data
+     * @returns {{seconds: number, timing: Object}|null} Null when nothing bounds the row (it is endless)
+     */
+    _materialBound(engine, ledger, action, actionDetails) {
+        if (actionDetails.type === '/action_types/combat' || action.actionHrid.includes('/combat/')) return null;
+        const timing = engine.calculateSingleQueueActionTime(action, actionDetails, ledger, {
+            limitCountedByMaterials: true,
+        });
+        if (!timing || timing.isTrulyInfinite || !timing.limitType) return null;
+        if (!Number.isFinite(timing.actionTimeSeconds) || timing.actionTimeSeconds < 0) return null;
+        return { seconds: timing.actionTimeSeconds, timing };
     }
 
     /**
