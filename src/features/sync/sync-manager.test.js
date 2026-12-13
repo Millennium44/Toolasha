@@ -1508,6 +1508,40 @@ describe('forgetGist', () => {
         // links to next — the check that decides whether a first push stops to ask
         expect(stored.map.toolasha_sync_lastPushedAt).toBe(null);
     });
+
+    test('the gist found again after an unlink waits for a pressed exchange before any automatic pull', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        stored.map.toolasha_sync_lastHash = 'h:something';
+        await syncManager.forgetGist();
+        expect(stored.map.toolasha_sync_linkPending).toBe(true);
+
+        // Another device synced meanwhile; this one has local edits and no baseline to weigh them by
+        gist.found = 'abc';
+        gist.read = {
+            manifest: { exportedAt: '2027-02-01T00:00:00.000Z', chunks: 1, hash: 'h:{"remote":1}' },
+            payload: '{"remote":1}',
+        };
+        expect(await syncManager.pull({ silent: true, startup: true })).toMatchObject({ reason: 'link-pending' });
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'link-pending' });
+        expect(payload.applyCalls).toBe(0);
+        expect(stored.map.toolasha_sync_gistId).toBe('abc');
+        expect(await syncManager.push({ silent: true })).toMatchObject({ reason: 'never-synced' });
+        expect(gist.writes).toHaveLength(0);
+
+        // A pressed merge is the first exchange, and ends the hold
+        dialog.answer = 'merge';
+        expect(await syncManager.push()).toMatchObject({ ok: true });
+        expect(stored.map.toolasha_sync_linkPending).toBeNull();
+    });
+
+    test('a gist found gone also holds automatic pulls for the next one found', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        await syncManager._forgetGistNow();
+        expect(stored.map.toolasha_sync_linkPending).toBe(true);
+        expect(stored.map.toolasha_sync_gistId).toBe(null);
+    });
 });
 
 describe('passphrase encryption', () => {
