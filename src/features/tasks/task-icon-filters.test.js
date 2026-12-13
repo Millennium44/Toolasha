@@ -107,6 +107,7 @@ describe('folding the old keys into one', () => {
                 sinister_circus: false,
                 enchanted_fortress: false,
                 pirate_cove: false,
+                constellation_temple: false,
             },
         });
     });
@@ -230,6 +231,28 @@ describe('filter counts', () => {
         expect(taskIconFilters.currentCounts.get('battle')).toBe(3);
         expect(taskIconFilters.currentCounts.get('chimerical_den')).toBe(1);
         expect(taskIconFilters.currentCounts.get('sinister_circus')).toBe(2);
+        taskIconFilters.filterIcons.clear();
+    });
+
+    test('the Constellation Temple has a filter icon and a count', () => {
+        expect(taskIconFilters.dungeonConfig['/actions/combat/constellation_temple'].spriteId).toBe(
+            'constellation_temple'
+        );
+        const panel = document.createElement('div');
+        const el = document.createElement('div');
+        el.setAttribute('class', 'RandomTask_randomTask__x');
+        el.innerHTML =
+            '<div class="mwi-task-icon mwi-task-icon-monster"></div>' +
+            '<div class="mwi-task-icon mwi-task-icon-dungeon"><svg><use href="/actions_sprite.svg#constellation_temple"></use></svg></div>';
+        panel.appendChild(el);
+        taskIconFilters.filterIcons.clear();
+        for (const id of ['battle', 'constellation_temple']) {
+            const icon = document.createElement('div');
+            icon.innerHTML = '<span data-count-badge="true"></span>';
+            taskIconFilters.filterIcons.set(id, icon);
+        }
+        taskIconFilters.updateCounts(panel);
+        expect(taskIconFilters.currentCounts.get('constellation_temple')).toBe(1);
         taskIconFilters.filterIcons.clear();
     });
 });

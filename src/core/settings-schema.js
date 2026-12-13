@@ -1319,7 +1319,7 @@ export const settingsGroups = {
                 id: 'expectedValue_respectPricingMode',
                 needsPrices: true,
                 label: 'Use pricing mode for token valuation',
-                help: 'Only affects how dungeon tokens (Chimerical, Sinister, Enchanted, Pirate), labyrinth tokens and seals, and shop token values are priced. Ordinary drops are always priced at sell, regardless of this setting.',
+                help: 'Only affects how dungeon tokens (Chimerical, Sinister, Enchanted, Pirate, Constellation), labyrinth tokens and seals, and shop token values are priced. Ordinary drops are always priced at sell, regardless of this setting.',
                 type: 'checkbox',
                 default: true,
             },

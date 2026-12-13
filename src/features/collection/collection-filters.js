@@ -124,6 +124,17 @@ const DUNGEON_ITEMS = {
         'blooming_trident',
         'blazing_trident',
     ]),
+    d5: new Set([
+        'constellation_chest',
+        'constellation_refinement_chest',
+        'constellation_token',
+        'constellation_refinement_shard',
+        'constellation_essence',
+        'taurus_slasher',
+        'gemini_sigil',
+        'orions_light',
+        'taurus_horn',
+    ]),
 };
 
 const SKILLING_OUTFITS = new Set([
@@ -310,7 +321,8 @@ function buildFlags(includeFilters = true, includeFavorites = true) {
         !matchDungeon('d1', itemId) &&
         !matchDungeon('d2', itemId) &&
         !matchDungeon('d3', itemId) &&
-        !matchDungeon('d4', itemId);
+        !matchDungeon('d4', itemId) &&
+        !matchDungeon('d5', itemId);
 
     const flags = [];
 
@@ -330,6 +342,7 @@ function buildFlags(includeFilters = true, includeFavorites = true) {
             { dungeon: 'd2', checked: true },
             { dungeon: 'd3', checked: true },
             { dungeon: 'd4', checked: true },
+            { dungeon: 'd5', checked: true },
             {
                 label: 'Skilling Outfits',
                 className: 'skilling-outfit',

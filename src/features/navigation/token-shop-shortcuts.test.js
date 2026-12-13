@@ -70,6 +70,7 @@ describe('getShopDestination', () => {
         ['/items/sinister_token', 'shop', 1],
         ['/items/enchanted_token', 'shop', 1],
         ['/items/pirate_token', 'shop', 1],
+        ['/items/constellation_token', 'shop', 1],
         ['/items/labyrinth_token', 'labyrinth', 3],
         ['/items/task_token', 'tasks', 1],
         ['/items/guild_token', 'guild', 4],

@@ -34,6 +34,7 @@ const DUNGEON_TOKENS = new Set([
     '/items/sinister_token',
     '/items/enchanted_token',
     '/items/pirate_token',
+    '/items/constellation_token',
 ]);
 
 const COLUMNS = [

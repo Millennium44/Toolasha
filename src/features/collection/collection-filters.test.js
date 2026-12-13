@@ -473,6 +473,16 @@ describe('what each checkbox matches', () => {
         expect(flag('cf-d4').fn('kraken_fang')).toBe(true);
     });
 
+    test('the Constellation Temple has its own group, refined finisher gear included', () => {
+        expect(flag('cf-d5').label).toBe('D5');
+        expect(flag('cf-d5').fn('taurus_horn')).toBe(true);
+        expect(flag('cf-d5').fn('taurus_slasher_refined')).toBe(true);
+        expect(flag('cf-d5').fn('constellation_token')).toBe(true);
+        expect(flag('cf-d4').fn('taurus_horn')).toBe(false);
+        expect(flag('nod').fn('gemini_sigil')).toBe(false);
+        expect(flag('nod').fn('milk')).toBe(true);
+    });
+
     test('a refined version counts as the same dungeon drop', () => {
         expect(flag('cf-d1').fn('chimerical_quiver_refined')).toBe(true);
         expect(flag('cf-d3').fn('enchanted_cloak_refined')).toBe(true);
