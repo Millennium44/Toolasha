@@ -6,6 +6,35 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Hour presets count the levels you gain
+
+Pressing 24h on a skill now fills the whole 24 hours when you level up on the way. It used to count at your starting speed, so the run ended early.
+
+### Missing materials count Conservation and what the queue used
+
+The enhancing bill asks for less protection when your Conservation talisman keeps some of it. A dungeon key bill no longer keeps setting aside materials your queue has already spent, which made you buy too much.
+
+### Tea and gear advice counts Epiphany
+
+XP per hour in tea and gear recommendations now includes the Epiphany talisman line, matching the action panel. On the alchemy Unrefine tab, the tea buttons rate the item you picked instead of whatever alchemy is running.
+
+### Pinned actions stay up to date
+
+Profit and XP on the Pinned page are worked out again once they are a minute old, instead of once per session, and a slow answer no longer lands on another character. "Can produce" now counts your Artisan saving.
+
+### Dungeon history and luck fixes
+
+- Saved battles and trials are no longer lost when the list could not be read once.
+- Chest luck no longer counts another character's runs of the same dungeon as yours.
+- A team's first runs of a harder tier are no longer thrown out for being slower than its easy ones.
+- "Average starts here" works when your computer's clock is fast.
+
+### Small market and action fixes
+
+- Order book trade stats really do retry when they say they will.
+- Export CSV in Market History works when an old listing has an unreadable date.
+- The Blessed Tea line shows your real chance, and Eff. XP/hr no longer keeps an old figure when nothing is profitable.
+
 ### Shrouds and beacons per floor
 
 The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
