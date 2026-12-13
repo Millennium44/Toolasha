@@ -126,6 +126,59 @@ function computeProgressiveQueueTime(queueCount, levelContext, baseEfficiency, a
 }
 
 /**
+ * How many queued actions fill a length of time, counting the efficiency gained from levels on the way.
+ *
+ * The flat rate is the answer when no level is gained; leveling up makes the run faster, so the count
+ * only ever grows from there, up to the time the "Total time" line would show for it.
+ *
+ * @param {number} seconds - Time to fill
+ * @param {Object|null} levelContext - As in computeProgressiveQueueTime; null without one
+ * @param {number} baseEfficiency - Current efficiency percentage
+ * @param {number} actionTime - Seconds per time-consuming action
+ * @param {number} levelEfficiencyDeficit - Levels owed before level efficiency starts
+ * @param {number} efficiencyMultiplier - Current queue actions per time-consuming action
+ * @returns {number} Whole queue actions
+ */
+function actionsForSeconds(
+    seconds,
+    levelContext,
+    baseEfficiency,
+    actionTime,
+    levelEfficiencyDeficit,
+    efficiencyMultiplier
+) {
+    const flat = Math.round((seconds / actionTime) * efficiencyMultiplier);
+    if (!levelContext || !(flat > 0)) return flat;
+    const reached = calculateLevelFromActions(
+        levelContext.currentLevel,
+        levelContext.currentXP,
+        flat,
+        baseEfficiency,
+        actionTime,
+        levelContext.modifiedXP,
+        levelContext.levelExperienceTable,
+        levelEfficiencyDeficit
+    );
+    if (reached.finalLevel <= levelContext.currentLevel) return flat;
+
+    const fits = (count) =>
+        computeProgressiveQueueTime(count, levelContext, baseEfficiency, actionTime, levelEfficiencyDeficit) <= seconds;
+    if (!fits(flat)) return flat;
+    let low = flat;
+    let high = flat * 2;
+    while (fits(high)) {
+        low = high;
+        high *= 2;
+    }
+    while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (fits(middle)) low = middle;
+        else high = middle;
+    }
+    return low;
+}
+
+/**
  * QuickInputButtons class manages quick input button injection
  */
 /**
@@ -951,10 +1004,16 @@ class QuickInputButtons {
                         // Time (seconds) = hours × 3600
                         // Time-consuming actions = Time / actionTime
                         // Queue count (actions) = Time-consuming actions × efficiencyMultiplier
-                        // Round to whole number (input doesn't accept decimals)
+                        // Round to whole number (input doesn't accept decimals); levels gained on the way add to it
                         const totalSeconds = hours * 60 * 60;
-                        const baseActions = totalSeconds / actionTime;
-                        const actionCount = Math.round(baseActions * efficiencyMultiplier);
+                        const actionCount = actionsForSeconds(
+                            totalSeconds,
+                            levelContext,
+                            totalEfficiency,
+                            actionTime,
+                            levelEfficiencyDeficit,
+                            efficiencyMultiplier
+                        );
                         this.setInputValue(numberInput, actionCount);
                     });
                     queueContent.appendChild(button);
