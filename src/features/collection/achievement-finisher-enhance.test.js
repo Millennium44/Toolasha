@@ -596,3 +596,46 @@ describe('enhancer: a held piece at or above the target under Conservation', () 
         expect(belowKept.protections).toBeCloseTo(below.protections * 0.9, 9);
     });
 });
+
+describe('enhancer: bought at the target under Conservation', () => {
+    test("the protected attempt at the target pays its protection only when Conservation doesn't keep it", () => {
+        const mat = 1000;
+        const prot = 1e6;
+        const bench = { ...BENCH, conservation: 0.25 };
+        const p = Math.min(
+            1,
+            (BASE_SUCCESS_RATES[10] / 100) *
+                calculateSuccessMultiplier({ enhancingLevel: 100, toolBonus: 0, itemLevel: 85 })
+        );
+        const run = enhanceRunCost({
+            params: bench,
+            itemLevel: 85,
+            start: 10,
+            target: 10,
+            materialCost: mat,
+            protectionPrice: prot,
+            cache: new Map(),
+        });
+        const fromBelow = enhanceRunCost({
+            params: bench,
+            itemLevel: 85,
+            start: 9,
+            target: 10,
+            materialCost: mat,
+            protectionPrice: prot,
+            cache: new Map(),
+        }).cost;
+        const fromZero = enhanceRunCost({
+            params: bench,
+            itemLevel: 85,
+            start: 0,
+            target: 10,
+            materialCost: mat,
+            protectionPrice: prot,
+            cache: new Map(),
+        }).cost;
+        const protectedRun = mat + (1 - p) * (prot * 0.75 + fromBelow);
+        const unprotected = mat + (1 - p) * fromZero;
+        expect(run.cost).toBeCloseTo(Math.min(protectedRun, unprotected), 6);
+    });
+});

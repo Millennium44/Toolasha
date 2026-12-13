@@ -111,7 +111,9 @@ export function enhanceRunCost({ params, itemLevel, start, target, materialCost,
             materialCost,
             protectionPrice
         );
-        const protectedCost = materialCost + fail * (protectionPrice + fromBelow.cost);
+        // Conservation may keep the protection this failure would spend, as it does on every run the chain prices
+        const keep = protectionKeepChance(params.conservation, null);
+        const protectedCost = materialCost + fail * (protectionPrice * (1 - keep) + fromBelow.cost);
         if (protectedCost < cost) {
             cost = protectedCost;
             isProtected = true;
