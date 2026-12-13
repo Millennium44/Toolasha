@@ -62,6 +62,7 @@ vi.mock('../../core/config.js', () => ({
             if (id === 'itemTooltip_alchemyInsteadOfSelling') return settings.insteadOfSelling;
             if (id === 'actionPanel_craftingPlanGoldPerHour') return settings.goldRate;
             if (id === 'itemTooltip_expectedValue') return settings.expectedValueRow;
+            if (id === 'itemTooltip_gathering') return settings.gathering ?? true;
             if (id === 'itemTooltip_craftCostSubMaterials') return settings.subMaterials;
             if (id === 'itemTooltip_detailedProfitFlat') return settings.flat;
             if (id === 'actionPanel_craftingPlanBuyIntermediates') return false;
@@ -419,6 +420,7 @@ beforeEach(async () => {
     settings.pricingMode = undefined;
     settings.patientTickBuy = false;
     settings.expectedValueRow = true;
+    settings.gathering = undefined;
     alchemyState.profits = {};
     alchemyState.candidates = {};
     alchemyState.decompose = {};
@@ -3029,6 +3031,24 @@ describe('a reused popper that moved to another item during an await', () => {
 
         expect(el.querySelector('.market-profit-injected')).toBeNull();
     });
+
+    test('sections after a keep-list read that resolves once the tooltip moved on are not drawn', async () => {
+        settings.insteadOfBuying = true;
+        // Off, so no later await re-checks the item before the sections below it draw
+        settings.gathering = false;
+        characterState.data = { characterLoadoutMap: {} };
+        let resolveSet;
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(() => new Promise((resolve) => (resolveSet = resolve)));
+        const el = itemTooltip('Griffin Bulwark');
+        const pending = tooltipPrices.handleTooltip(el);
+        await settle();
+        // The popper is reused for Apple while the keep list loads
+        el.dataset.pricesProcessedItem = 'Apple';
+        resolveSet(new Set());
+        await pending;
+
+        expect(el.querySelector('.mwi-loadout-marks')).toBeNull();
+    });
 });
 
 describe('the craft profit follows the personal-use sell-tax toggle, like the tile', () => {
@@ -3295,5 +3315,38 @@ describe('the unpriced outputs named in the "Instead of" hovers', () => {
         const { unpricedNote } = await import('./tooltip-prices.js');
         expect(unpricedNote([], (h) => h)).toBe('');
         expect(unpricedNote(undefined, (h) => h)).toBe('');
+    });
+});
+
+describe('ability book status at the maximum level', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('a maxed ability still names the saved loadouts that slot it', async () => {
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        // Index 0 is the unused slot: level 2 is the last level the table holds, so it is the maximum here
+        vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({
+            abilityDetailMap: { '/abilities/berserk': { name: 'Berserk' } },
+            itemDetailMap: { '/items/berserk': { name: 'Berserk', abilityBookDetail: { experienceGain: 10 } } },
+            levelExperienceTable: [0, 10, 30],
+        });
+        characterState.data = {
+            characterAbilities: [{ abilityHrid: '/abilities/berserk', level: 2, experience: 30 }],
+            characterLoadoutMap: {
+                1: { name: 'Boss', abilityMap: { 1: '/abilities/berserk' } },
+                2: { name: 'Farm', abilityMap: { 1: '/abilities/precision' } },
+            },
+        };
+
+        const status = tooltipPrices.getAbilityStatus('/items/berserk');
+
+        expect(status.maxLevel).toBe(true);
+        expect(status.loadouts).toEqual(['Boss']);
+        const el = itemTooltip('Berserk');
+        tooltipPrices.injectAbilityStatusDisplay(el, status, false);
+        expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('In loadouts: Boss');
+        // What the level already reached would cost from nothing, as on a book not yet maxed
+        expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('Fresh to Lv 2');
     });
 });

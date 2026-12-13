@@ -1147,6 +1147,8 @@ class TooltipPrices {
         // The cheapest alchemy route to this item, when one beats buying it
         if (config.getSetting(INSTEAD_SETTING) && enhancementLevel === 0 && !isCollectionTooltip) {
             await this.injectInsteadOfBuyingDisplay(tooltipElement, itemHrid, itemName);
+            // Its keep-list read can outlast the hover: nothing below may draw this item into another's tooltip
+            if (isStale()) return;
         }
 
         // The alchemy routes that pay more than selling the unit you hold
@@ -3135,12 +3137,15 @@ class TooltipPrices {
         // Calculate XP to next level
         const nextLevel = currentLevel + 1;
         if (nextLevel > maxLevel(gameData) || !levelXpTable[nextLevel]) {
-            // Max level
+            // Max level: no progress to show, but the loadouts and the fresh cost still answer
+            // "can I coinify these books"
             return {
                 learned: true,
                 level: currentLevel,
                 abilityName: abilityDetails.name,
                 maxLevel: true,
+                loadouts,
+                freshCost: explainAbilityCost(abilityHrid, currentLevel),
             };
         }
 

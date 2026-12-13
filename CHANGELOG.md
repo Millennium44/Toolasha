@@ -18,6 +18,18 @@ After Unlink, or when the gist is found gone, the next sync waits for a pressed 
 
 A tab made inside another custom tab on one device is no longer dropped when the other device edited that tab group later.
 
+### Chat history stays in its own tab after a reload
+
+Switching chat tabs right after a reload, before the saved history loaded, could draw the old tab's lines above the new one and trim the old tab's saved history to the new tab's size.
+
+### Profile exports copy the profile you are looking at
+
+With the game open in two tabs, opening a profile in one no longer makes the other tab's Sim and Milkonomy exports copy that player, and a second press no longer leaves the button stuck on "Copied".
+
+### Item tooltips
+
+A max-level ability book's tooltip again shows "In loadouts" and the fresh cost, and a tooltip reused for another item while the keep list loads no longer shows the first item's sections.
+
 ### Your overlay layout is no longer overwritten
 
 - Opening the overlay with its setting off, or right after switching characters, no longer saves an empty or another character's layout over yours.
