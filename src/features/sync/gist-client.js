@@ -2352,7 +2352,8 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
         // its pinned URL (a few kilobytes, and from the raw cache when this tab has it). A chunk gist's is read the
         // same way, for the counter and the encryption: unread, a push wrote a counter the gist already had, and an
         // unencrypted gist read as encrypted. Its order stays untold (`unordered`): a write that could not read the
-        // counter may have put a lower one over a higher, so a gist that moved is still merged, never judged older
+        // counter may have put a lower one over a higher, so a push that finds the gist moved merges rather than
+        // judge it older
         const manifestFile = exchange.data?.files?.[MANIFEST_FILE];
         if (files && listed.manifestUnknown && manifestFile) {
             const read = await readListedManifest(token, exchange.data.files, manifestFile);

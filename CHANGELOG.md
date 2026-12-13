@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync no longer overwrites another device's changes
+
+- With a large sync gist and changes on two devices, an automatic upload could replace the other device's changes. It now merges them first.
+- Settings you chose no longer go up marked as defaults, which let another device's default replace them.
+- A token that can read your gist but not write it now says so once, instead of unlinking the gist.
+
 ### Shrouds and beacons per floor
 
 The run ledger now records how many rooms you shroud and beacons you place on each labyrinth floor, for your last 30 runs. The Consumables panel shows the average per floor. Floors joined part-way are left out.
