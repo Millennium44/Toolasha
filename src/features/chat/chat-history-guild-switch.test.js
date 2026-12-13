@@ -298,6 +298,63 @@ describe('a guild change while the first read is still in flight', () => {
     });
 });
 
+describe('a guildless character joining a guild while the first read is in flight', () => {
+    const OWN = 'toolasha_local_chatHistory_101';
+    const ownGuildTexts = () =>
+        [...(db.settings[OWN]?.legacy?.[GUILD] || []), ...(db.settings[OWN]?.tabs?.[GUILD] || [])].map((html) =>
+            html.replace(/<[^>]*>/g, '')
+        );
+
+    afterEach(() => {
+        db.gate = null;
+        chatHistoryPersistence.reset();
+    });
+
+    // Worst failure: a stored or recorded Guild line lost. Both the character's own stored Guild lines (no guild
+    // known when they were written) and the ones recorded during the read must survive the join.
+    test('keeps the stored and the newly recorded own Guild lines', async () => {
+        db.settings = {
+            [OWN]: {
+                v: 1,
+                savedAt: 1,
+                tabs: { [GUILD]: [storedLine('own stored one', 1), storedLine('own stored two', 2)] },
+                live: {},
+            },
+            [guildRecordKey('g2')]: { v: 1, savedAt: 1, tabs: { [GUILD]: [storedLine('g2 history', 3)] }, live: {} },
+        };
+        character.data = { character: { id: '101' }, guildCharacterMap: {} };
+
+        let release;
+        db.gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        chatHistoryPersistence.enable(() => 100);
+        const loading = chatHistoryPersistence.load();
+        await settle();
+        // Recorded while the read waits: the character still has no guild, so this line is their own
+        chatHistoryPersistence.record(GUILD, storedLine('own recorded during read', 4));
+        // The roster names a guild while the read is still waiting on storage
+        expect(chatHistoryPersistence.noteGuildRoster(rosterFor('g2').guildCharacterMap)).toBe(true);
+        release();
+        await loading;
+        await chatHistoryPersistence.loadGuildRecord();
+        await chatHistoryPersistence.flush(true);
+
+        const kept = ownGuildTexts();
+        for (const text of ['own stored one', 'own stored two', 'own recorded during read']) {
+            expect(kept.filter((line) => line.includes(text))).toHaveLength(1);
+        }
+        // None of the character's own lines went to the guild just joined
+        expect(recordHas(guildRecordKey('g2'), 'own stored one')).toBe(false);
+        expect(recordHas(guildRecordKey('g2'), 'own recorded during read')).toBe(false);
+        // And the restore shows them with the new guild's history
+        const shown = (chatHistoryPersistence.messagesFor(GUILD) || []).map((html) => html.replace(/<[^>]*>/g, ''));
+        for (const text of ['own stored one', 'own recorded during read', 'g2 history']) {
+            expect(shown.some((line) => line.includes(text))).toBe(true);
+        }
+    });
+});
+
 // One game tab: it writes every record itself. The writer locks are tested in chat-history-writer.test.js.
 vi.mock('./chat-history-writer.js', async (importOriginal) => ({
     ...(await importOriginal()),

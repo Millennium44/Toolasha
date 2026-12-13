@@ -2972,9 +2972,13 @@ class ChatHistoryPersistence {
             // shown to that character alone - and the working record leaves them out, so the next write of
             // the character's tabs drops them from `tabs` (they are in `legacy` in the same write).
             const own = records[context.charKey];
+            // Grouped by the context as it stands now, not as the read began: a guildless character who joined a
+            // guild during the read (`noteGuildRoster`) has a Guild tab in their own record that was in place at
+            // the start and is not now. Grouped by the old context it was neither legacy nor loaded, and the next
+            // write of the character's record dropped it.
             const outOfPlace = groupByRecord(
                 tabsFromRecord(own, perTab, liveFromRecord(own), LEGACY_PUBLIC_MAX_CHARS),
-                context
+                this.context || context
             );
             delete outOfPlace[context.charKey];
             const legacy = legacyFrom(own, perTab);
@@ -2982,6 +2986,11 @@ class ChatHistoryPersistence {
                 for (const [tabKey, list] of Object.entries(tabs)) {
                     legacy[tabKey] = mergeLists(legacy[tabKey] || [], list, true);
                 }
+            }
+            // Lines a guild join during the read already moved into `legacy` (the Guild lines recorded before the
+            // join, see `noteGuildRoster`): folded in, never written over. They were recorded after the stored ones.
+            for (const [tabKey, list] of Object.entries(this.legacy || {})) {
+                if (Array.isArray(list) && list.length) legacy[tabKey] = mergeLists(legacy[tabKey] || [], list, true);
             }
             this.legacy = Object.keys(legacy).length ? legacy : null;
             // The character's own record still holds them in `tabs` until it is written.
