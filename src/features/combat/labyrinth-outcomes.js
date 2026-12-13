@@ -635,7 +635,7 @@ export const outcomeMethods = {
     /** Throw the fight record away and start counting again */
     async resetOutcomes() {
         this._outcomes = {};
-        this._outcomesSeen = {};
+        // `_outcomesSeen` stays: it is what stops the next update counting this floor's earlier entries again
         this._baseline = null;
         this._outcomesLoaded = true;
         // Stamped, so a peer that still holds the old buckets cannot restate

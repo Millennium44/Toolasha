@@ -1711,6 +1711,29 @@ describe('per-character fight outcomes', () => {
         expect(db.map.get('settings:labyrinthFightOutcomes_me').totals).toEqual({});
     });
 
+    test('a reset mid-floor does not count the fights before it again on the next update', async () => {
+        const floor = (entryCount) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            roomData: [[{ monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount, isCleared: false }]],
+        });
+        // Stepped by hand: a bucket stamped in the reset's own millisecond is dropped with the old ones
+        vi.setSystemTime(new Date(5_000));
+        await labyrinthClearRate.recordOutcomes(floor(3));
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 3 });
+
+        vi.setSystemTime(new Date(6_000));
+        await labyrinthClearRate.resetOutcomes();
+        vi.setSystemTime(new Date(7_000));
+        await labyrinthClearRate.recordOutcomes(floor(3));
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toBeNull();
+
+        // A fight after the reset is counted, on its own
+        await labyrinthClearRate.recordOutcomes(floor(4));
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        vi.useRealTimers();
+    });
+
     test('a stored document of an older version is dropped rather than merged', async () => {
         db.map.set('settings:labyrinthFightOutcomes_me', { version: 1, totals: { old: { attempts: 9, clears: 9 } } });
         labyrinthClearRate._outcomes = { mine: { attempts: 1, clears: 1 } };
