@@ -572,6 +572,14 @@ function setupProtectionSlotObserver(panel) {
                 // Whatever the autofill setting says: an item put in or taken out of the slot (a
                 // Philosopher's Mirror in particular) changes whether the E button has an answer
                 syncExpectedActionsButton(panel, panel.dataset.mwiItemHrid || null);
+                if (panel.dataset.mwiItemHrid) {
+                    // The Costs table reads the slot when it draws, and the autofill below returns early on
+                    // an emptied slot (or writes nothing when the value already matches), so nothing else
+                    // redraws it: a removed protection item kept its column. The game also mounts the
+                    // Protect From input only while the slot is full, so it can be new here
+                    setupInputObservers(panel, panel.dataset.mwiItemHrid);
+                    triggerEnhancementUpdate(panel, panel.dataset.mwiItemHrid);
+                }
                 if (panel.dataset.mwiItemHrid && config.getSetting('enhanceSim_autoProtectFrom')) {
                     // The panel node and protection slot are reused when the selected item
                     // changes. Resolve the current item at callback time, not attach time.

@@ -288,6 +288,26 @@ describe('late-rendered enhancement protection slot', () => {
         vi.useRealTimers();
     });
 
+    test('emptying the protection slot redraws the Costs table with autofill off', async () => {
+        vi.useFakeTimers();
+        settings.autoProtect = false;
+        const panel = buildEnhancingPanel();
+        const protectionContainer = document.createElement('div');
+        protectionContainer.className = 'SkillActionDetail_protectionItemInputContainer__abc123';
+        panel.appendChild(protectionContainer);
+
+        await enhancingCallback()(panel);
+        displayEnhancementStats.mockClear();
+        // The slot is emptied: the autofill reads no protection item and writes nothing
+        getProtectionItemFromUI.mockReturnValue(null);
+        state.mutationWatchers.find(({ target }) => target === protectionContainer).callback([]);
+        await vi.advanceTimersByTimeAsync(300);
+        await vi.advanceTimersByTimeAsync(500);
+
+        expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
+        vi.useRealTimers();
+    });
+
     test('disable cancels a pending protection-slot retry', async () => {
         vi.useFakeTimers();
         settings.autoProtect = true;
