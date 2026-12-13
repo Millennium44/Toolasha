@@ -155,6 +155,8 @@ export function calculateItemXPH(itemHrid, itemDetails, maxLevel, protectFrom, p
         costPerHour,
         costPartial: hasCost && costPartial,
         itemsPerHour,
+        // The level the finished item sells at, so the volume cap reads that level's market
+        enhancementLevel: maxLevel,
         profitPerHour,
         profitUnavailableReason,
         profitEstimated,
@@ -180,7 +182,13 @@ export async function capXPHRowProfit(row) {
     try {
         const capped = await capProfitRate({
             goldPerHour: row.profitPerHour,
-            sells: [{ itemHrid: row.itemHrid, unitsPerHour: row.itemsPerHour }],
+            sells: [
+                {
+                    itemHrid: row.itemHrid,
+                    enhancementLevel: row.enhancementLevel || 0,
+                    unitsPerHour: row.itemsPerHour,
+                },
+            ],
         });
         if (!capped.capped) return row;
         return {

@@ -319,7 +319,16 @@ describe('capXPHRowProfit', () => {
         expect(bounded.uncappedProfitPerHour).toBe(1000);
         expect(bounded.liquidityLimit).toBe(liquidityResult.limit);
         // Bounded on what this row actually sells, not on some other item's volume
-        expect(capCalls[0]).toEqual({ goldPerHour: 1000, sells: [{ itemHrid: ITEM, unitsPerHour: 2 }] });
+        expect(capCalls[0]).toMatchObject({ goldPerHour: 1000, sells: [{ itemHrid: ITEM, unitsPerHour: 2 }] });
+    });
+
+    test('the volume checked is the finished item at its target level, not the +0 item', async () => {
+        prices[`${ITEM}::5`] = { ask: 5000, bid: 4000 };
+        const row = calculateItemXPH(ITEM, itemDetails, 5, 0, params);
+
+        await capXPHRowProfit(row);
+
+        expect(capCalls[0].sells).toEqual([{ itemHrid: ITEM, enhancementLevel: 5, unitsPerHour: 1 }]);
     });
 
     test('a liquid market leaves the row untouched', async () => {
