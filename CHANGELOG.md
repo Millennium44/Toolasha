@@ -6,6 +6,50 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Market tax rounds down per unit everywhere
+
+Net worth, Bulk Sell's patient premium, the guild exchange advisor and the enhancing tooltip's minimum sell price now take the 4% tax per unit, rounded down, like the game.
+
+### Philo figures charge every drink they count
+
+Philo rows pay for each alchemy drink whose bonus they use, a catalyst with no quote on the needed side is unpriced instead of borrowing the other side, and typed prices clear when the panel closes.
+
+### Enhancing costs price protection you have not slotted
+
+With Protect From 2 or more and an empty protection slot, the Costs table and the Mirror comparison assume the cheapest valid protection item and say which; a +N copy in the slot is priced at its own level.
+
+### Bulk Sell checks the vendor after the order book
+
+Bulk Sell reads the book before comparing the vendor, holds back what your queued actions and reservations need, and is hidden in Iron Cow mode.
+
+### Market History keeps your filters and page
+
+Trade stats retry after "could not reach" (and have a Retry button), saved filters that match no rows stay with a Clear filters button, and deleting a row keeps you on the same page.
+
+### Queue times for unlimited rows that run out
+
+Unlimited queue rows that will run out of materials show when they stop instead of "endless" in the account panel, briefing and queue monitor.
+
+### Material bills count queued enhancing and alchemy
+
+Missing materials and production bills subtract what queued enhancing and alchemy will use, not only queued crafts.
+
+### Craft & Enhance and target level fixes
+
+Craft & Enhance recomputes by itself after a failed ranking when its inputs or prices change, and the Target Level calculator no longer overwrites a count you typed.
+
+### Dungeon history by tier
+
+Dungeon history shows one summary line per tier, and runs rebuilt from party chat without a tier are no longer dropped as outliers.
+
+### Net Worth chart remembers your range
+
+A picked custom date range is remembered when the chart reopens, and a long stretch with no change draws flat instead of as a gap.
+
+### Talisman belts survive the game's rename
+
+Belts saved under the old Small/Medium/Large Talisman Belt names keep their slots and Talisman Power now that the test server calls them Talisman Belt, Dragon Belt and Orion's Belt.
+
 ### Restored history stays restored on your other devices
 
 A row brought back from a backup is no longer hidden again by the next sync because the gist still listed it as deleted. Deleting it again after the restore still works.
