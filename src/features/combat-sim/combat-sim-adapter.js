@@ -32,6 +32,7 @@ import {
     slottedCombatTalismansForSim,
     toSimTalismans,
 } from '../../utils/talisman-bonuses.js';
+import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits } from '../../utils/talisman-line-sets.js';
@@ -869,10 +870,12 @@ function decodeShykaiImport(jsonString) {
         if (Array.isArray(p.equipment)) {
             for (const eq of p.equipment) {
                 if (!eq?.itemHrid) continue;
-                const eqType = itemDetailMap[eq.itemHrid]?.equipmentDetail?.type;
+                // A belt imported under its old hrid resolves to the one the game lists now
+                const eqHrid = resolveBeltHrid(eq.itemHrid, itemDetailMap);
+                const eqType = itemDetailMap[eqHrid]?.equipmentDetail?.type;
                 if (eqType) {
                     dto.equipment[eqType] = {
-                        hrid: eq.itemHrid,
+                        hrid: eqHrid,
                         enhancementLevel: cap(eq.enhancementLevel, 0, enhancementCap, 'enhancement levels'),
                     };
                 } else {

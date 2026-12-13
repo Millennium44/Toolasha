@@ -19,6 +19,7 @@
 import { isTestServer } from './game-server.js';
 import { parseWearable } from './loadout-equipment.js';
 import { BELT_LOCATION, deadSpecialLines } from './talisman-bonuses.js';
+import { getItemDetailResolved } from './talisman-belt-aliases.js';
 import { talismanMarkerNote } from './talisman-appearance.js';
 
 export const COMBAT_ACTION_TYPE = '/action_types/combat';
@@ -49,7 +50,9 @@ export function checkLoadoutTalismans({ loadout, ownedTalismans, itemDetailMap, 
     const byId = new Map(ownedTalismans.map((row) => [String(row.id), row]));
     const beltHash = loadout.wearableMap?.[BELT_LOCATION];
     const belt = beltHash ? parseWearable(BELT_LOCATION, beltHash) : null;
-    const rawSlots = belt ? itemDetailMap?.[belt.itemHrid]?.equipmentDetail?.combatStats?.talismanSlots : undefined;
+    const rawSlots = belt
+        ? getItemDetailResolved(itemDetailMap, belt.itemHrid)?.equipmentDetail?.combatStats?.talismanSlots
+        : undefined;
     const beltSlots = Number.isFinite(rawSlots) && rawSlots > 0 ? Math.floor(rawSlots) : null;
     const wantedType = loadout.actionTypeHrid === COMBAT_ACTION_TYPE ? TYPE_COMBAT : TYPE_SKILLING;
     const wantedName = wantedType === TYPE_COMBAT ? 'combat' : 'skilling';

@@ -16,6 +16,7 @@
 
 import { isTestServer } from './game-server.js';
 import { enhancementSteps } from './enhancement-steps.js';
+import { getItemDetailResolved } from './talisman-belt-aliases.js';
 
 /** The item location a Talisman Belt is worn in */
 export const BELT_LOCATION = '/item_locations/belt';
@@ -282,7 +283,7 @@ export function isEmptyTalismanBonuses(bonuses) {
  * @returns {number} Fraction (0.258 for a Large belt +10); 0 for no belt
  */
 export function getTalismanPower(belt, itemDetailMap, enhancementTable) {
-    const detail = belt?.itemHrid ? itemDetailMap?.[belt.itemHrid]?.equipmentDetail : null;
+    const detail = belt?.itemHrid ? getItemDetailResolved(itemDetailMap, belt.itemHrid)?.equipmentDetail : null;
     if (!detail) return 0;
     const base = detail.combatStats?.talismanPower || 0;
     const perStep = detail.combatEnhancementBonuses?.talismanPower || 0;
@@ -296,7 +297,7 @@ export function getTalismanPower(belt, itemDetailMap, enhancementTable) {
  * @returns {number}
  */
 export function getBeltSlotCount(belt, itemDetailMap) {
-    const detail = belt?.itemHrid ? itemDetailMap?.[belt.itemHrid]?.equipmentDetail : null;
+    const detail = belt?.itemHrid ? getItemDetailResolved(itemDetailMap, belt.itemHrid)?.equipmentDetail : null;
     const slots = detail?.combatStats?.talismanSlots;
     return Number.isFinite(slots) && slots > 0 ? Math.floor(slots) : 0;
 }

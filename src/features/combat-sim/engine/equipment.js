@@ -1,11 +1,12 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import { getGameData } from './game-data.js';
+import { getItemDetailResolved } from '../../../utils/talisman-belt-aliases.js';
 
 class Equipment {
     constructor(hrid, enhancementLevel) {
         this.hrid = hrid;
         const gameData = getGameData();
-        const gameItem = gameData.itemDetailMap[this.hrid];
+        const gameItem = getItemDetailResolved(gameData.itemDetailMap, this.hrid);
         if (!gameItem) {
             throw new Error('No equipment found for hrid: ' + this.hrid);
         }

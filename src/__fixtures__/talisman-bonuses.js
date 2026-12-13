@@ -42,6 +42,16 @@ export const BELT_ITEMS = {
     },
 };
 
+/**
+ * The same three belts under the hrids the game renamed them to (measured on the test server 2026-12-13): stats
+ * unchanged. The live server still sends BELT_ITEMS' hrids until the patch ships there.
+ */
+export const RENAMED_BELT_ITEMS = {
+    '/items/talisman_belt': { ...BELT_ITEMS['/items/small_talisman_belt'], name: 'Talisman Belt' },
+    '/items/dragon_belt': { ...BELT_ITEMS['/items/medium_talisman_belt'], name: 'Dragon Belt' },
+    '/items/orions_belt': { ...BELT_ITEMS['/items/large_talisman_belt'], name: "Orion's Belt" },
+};
+
 export const MODIFIER_DETAILS = {
     '/talisman_modifiers/milking_speed': {
         hrid: '/talisman_modifiers/milking_speed',

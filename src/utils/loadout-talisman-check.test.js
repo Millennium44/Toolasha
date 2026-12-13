@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { BELT_ITEMS } from '../__fixtures__/talisman-bonuses.js';
+import { BELT_ITEMS, RENAMED_BELT_ITEMS } from '../__fixtures__/talisman-bonuses.js';
 
 const game = vi.hoisted(() => ({ server: true }));
 vi.mock('./game-server.js', () => ({ isTestServer: () => game.server }));
@@ -57,6 +57,24 @@ describe('checkLoadoutTalismans', () => {
         expect(
             run(loadout({ wearableMap: { [BELT_LOC]: wear('/items/unknown_belt') }, talismanIdMap: { 3: 12 } }))
         ).toEqual([]);
+    });
+
+    test('a belt saved under its old hrid is judged against the renamed item data', () => {
+        const small = loadout({
+            wearableMap: { [BELT_LOC]: wear('/items/small_talisman_belt') },
+            talismanIdMap: { 1: 11, 2: 12, 3: 0 },
+        });
+        const against = (map) => checkLoadoutTalismans({ loadout: small, ownedTalismans: owned, itemDetailMap: map });
+        expect(against(RENAMED_BELT_ITEMS).map((w) => `${w.code}${w.slot}`)).toEqual(['slot2']);
+        const renamed = loadout({
+            wearableMap: { [BELT_LOC]: wear('/items/talisman_belt') },
+            talismanIdMap: { 1: 11, 2: 12, 3: 0 },
+        });
+        expect(
+            checkLoadoutTalismans({ loadout: renamed, ownedTalismans: owned, itemDetailMap: BELT_ITEMS }).map(
+                (w) => `${w.code}${w.slot}`
+            )
+        ).toEqual(['slot2']);
     });
 
     test('type mismatch both ways', () => {

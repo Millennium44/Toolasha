@@ -61,6 +61,7 @@ import {
     scaleTalismanModifier,
     toSimTalismans,
 } from '../../utils/talisman-bonuses.js';
+import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits, talismanLines } from '../../utils/talisman-line-sets.js';
 import { isTestServer } from '../../utils/game-server.js';
 import {
@@ -459,7 +460,7 @@ export class SimEditor {
         if (!worn || typeof worn.forEach !== 'function' || !itemDetailMap) return null;
         const bySlot = {};
         worn.forEach((item) => {
-            const type = itemDetailMap[item?.itemHrid]?.equipmentDetail?.type;
+            const type = getItemDetailResolved(itemDetailMap, item?.itemHrid)?.equipmentDetail?.type;
             if (!type) return;
             bySlot[type] = {
                 hrid: item.itemHrid,
@@ -3586,7 +3587,7 @@ export class SimEditor {
                 continue;
             }
 
-            const item = itemDetailMap[equip.hrid];
+            const item = getItemDetailResolved(itemDetailMap, equip.hrid);
             const name = item?.name || equip.hrid.split('/').pop();
 
             html += editorRowOpen(equipRow++);

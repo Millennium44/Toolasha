@@ -80,3 +80,25 @@ describe('getCombatStat', () => {
         expect(equipment.getCombatStat('armor')).toBe(10);
     });
 });
+
+describe('a belt saved under its old hrid', () => {
+    test('builds from the renamed item instead of throwing, in either direction', () => {
+        gameData.current = {
+            enhancementLevelTotalBonusMultiplierTable: MULTIPLIERS,
+            itemDetailMap: {
+                '/items/orions_belt': {
+                    equipmentDetail: { combatStats: { talismanSlots: 3, talismanPower: 0.2 } },
+                },
+            },
+        };
+        const old = new Equipment('/items/large_talisman_belt', 0);
+        expect(old.getCombatStat('talismanSlots')).toBe(3);
+        expect(old.hrid).toBe('/items/large_talisman_belt');
+
+        gameData.current.itemDetailMap = {
+            '/items/large_talisman_belt': { equipmentDetail: { combatStats: { talismanSlots: 3 } } },
+        };
+        expect(new Equipment('/items/orions_belt', 0).getCombatStat('talismanSlots')).toBe(3);
+        expect(() => new Equipment('/items/dragon_belt', 0)).toThrow();
+    });
+});

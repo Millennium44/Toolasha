@@ -22,6 +22,7 @@ import { isTestServer } from '../../utils/game-server.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
+import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import {
     BELT_LOCATION,
     attachTalismanBonuses,
@@ -107,7 +108,9 @@ export function listBelts(itemDetailMap) {
 export function beltCandidates(current, itemDetailMap, enhancementTable, { maxLevel = MAX_BELT_LEVEL } = {}) {
     if (!current?.hrid) return [];
     const currentLevel = Math.max(0, Math.floor(Number(current.enhancementLevel) || 0));
-    const currentSlots = getBeltSlotCount({ itemHrid: current.hrid }, itemDetailMap);
+    // A belt saved under its old hrid is priced and enhanced under the name the game lists now
+    const currentHrid = resolveBeltHrid(current.hrid, itemDetailMap);
+    const currentSlots = getBeltSlotCount({ itemHrid: currentHrid }, itemDetailMap);
     if (currentSlots === 0) return [];
     const make = (hrid, level, kind) => {
         const slots = getBeltSlotCount({ itemHrid: hrid }, itemDetailMap);
@@ -128,7 +131,7 @@ export function beltCandidates(current, itemDetailMap, enhancementTable, { maxLe
     const out = [...levels]
         .filter((level) => level <= maxLevel)
         .sort((a, b) => a - b)
-        .map((level) => make(current.hrid, level, 'enhance'));
+        .map((level) => make(currentHrid, level, 'enhance'));
     for (const belt of listBelts(itemDetailMap)) {
         if (belt.slots <= currentSlots) continue;
         out.push(make(belt.hrid, 0, 'larger'));
@@ -293,7 +296,7 @@ export function sortBeltRows(rows, basis) {
 /**
  * The words for a row's candidate.
  * @param {Object} candidate
- * @returns {string} e.g. "Large Talisman Belt +10"
+ * @returns {string} e.g. "Orion's Belt +10"
  */
 export function candidateLabel(candidate) {
     return `${candidate.name} +${candidate.level}`;

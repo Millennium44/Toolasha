@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/talisman-belt-aliases.js',
+        // Every reader of a stored belt hrid (talisman maths, sim engine, editor, advisor, loadout check)
+        'Two pure lookup functions over a frozen alias table; no module state to share.',
+    ],
+    [
         'src/utils/owed-edits.js',
         // Every feature that saves a record another tab may write (tasks, actions, alchemy, market, combat, sim)
         'Factories and pure functions only; each feature makes its own ledger, so no module state to share.',
