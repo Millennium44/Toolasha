@@ -2082,6 +2082,43 @@ describe('confirming from the strip', () => {
             expect(bulkSell.index).toBe(1);
         });
 
+        test('a cancel after a craft was queued while the form was open is still a cancel', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            vi.advanceTimersByTime(200);
+            // Queued while the sell form is open: 5 of the 18 are now kept back, none has left the bag
+            plans.queued = { '/items/cheese': 5 };
+            try {
+                modal.remove();
+                vi.advanceTimersByTime(200);
+                vi.advanceTimersByTime(3000);
+                expect(bulkSell.state).toBe('awaiting_next');
+                expect(bulkSell._sellAgain).toBe(0);
+                expect(statusText()).toContain('Press Next for the next item');
+            } finally {
+                plans.queued = {};
+            }
+        });
+
+        test('a sale with part of the bag kept back since leaves only the unkept part to sell again', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            vi.advanceTimersByTime(200);
+            modal.querySelector('button').click();
+            // 18 sold, 7 left, of which a craft queued meanwhile keeps 3
+            setCheese(7);
+            plans.queued = { '/items/cheese': 3 };
+            try {
+                modal.remove();
+                vi.advanceTimersByTime(200);
+                expect(bulkSell._sellAgain).toBe(4);
+                expect(bulkSell.current.count).toBe(4);
+            } finally {
+                plans.queued = {};
+            }
+        });
+
         test('a cancel with the stack unchanged is unchanged', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();

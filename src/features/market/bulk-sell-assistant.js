@@ -3151,7 +3151,9 @@ class BulkSellAssistant {
             const open = !!document.querySelector(selector);
             if (open) {
                 seen = true;
-                if (market) peak = Math.max(peak, this._liveCount());
+                // The bag itself, kept units included: a craft queued or a reservation made while the form is
+                // open moves what may be sold, not what is there, and must not read as a sale
+                if (market) peak = Math.max(peak, this._rawLiveCount());
                 this._closePeak = peak;
             } else if (seen) {
                 clearInterval(this.modalPoll);
@@ -3183,7 +3185,7 @@ class BulkSellAssistant {
         const selector = vendor ? '[class*="Item_actionMenu"]' : '[class*="Modal_modalContainer"]';
         const peak = vendor
             ? 0
-            : Math.max(this._closeSelector === selector ? this._closePeak || 0 : 0, this._liveCount());
+            : Math.max(this._closeSelector === selector ? this._closePeak || 0 : 0, this._rawLiveCount());
         this._watchClose(selector, { seen: true, peak });
     }
 
@@ -3199,8 +3201,9 @@ class BulkSellAssistant {
         const key = this._stepKey();
         const check = () => {
             if (this.state !== 'awaiting_next' || this._stepKey() !== key) return true;
+            // A sale is the bag falling below its peak; what is left to sell again excludes what is kept back
+            if (this._rawLiveCount() >= peak) return false;
             const live = this._liveCount();
-            if (live >= peak) return false;
             if (live > 0) {
                 this.current.count = live;
                 this._sellAgain = live;
