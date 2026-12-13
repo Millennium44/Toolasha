@@ -3297,3 +3297,36 @@ describe('the unpriced outputs named in the "Instead of" hovers', () => {
         expect(unpricedNote(undefined, (h) => h)).toBe('');
     });
 });
+
+describe('ability book status at the maximum level', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('a maxed ability still names the saved loadouts that slot it', async () => {
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        // Index 0 is the unused slot: level 2 is the last level the table holds, so it is the maximum here
+        vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({
+            abilityDetailMap: { '/abilities/berserk': { name: 'Berserk' } },
+            itemDetailMap: { '/items/berserk': { name: 'Berserk', abilityBookDetail: { experienceGain: 10 } } },
+            levelExperienceTable: [0, 10, 30],
+        });
+        characterState.data = {
+            characterAbilities: [{ abilityHrid: '/abilities/berserk', level: 2, experience: 30 }],
+            characterLoadoutMap: {
+                1: { name: 'Boss', abilityMap: { 1: '/abilities/berserk' } },
+                2: { name: 'Farm', abilityMap: { 1: '/abilities/precision' } },
+            },
+        };
+
+        const status = tooltipPrices.getAbilityStatus('/items/berserk');
+
+        expect(status.maxLevel).toBe(true);
+        expect(status.loadouts).toEqual(['Boss']);
+        const el = itemTooltip('Berserk');
+        tooltipPrices.injectAbilityStatusDisplay(el, status, false);
+        expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('In loadouts: Boss');
+        // What the level already reached would cost from nothing, as on a book not yet maxed
+        expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('Fresh to Lv 2');
+    });
+});

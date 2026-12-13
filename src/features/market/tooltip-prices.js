@@ -3135,12 +3135,15 @@ class TooltipPrices {
         // Calculate XP to next level
         const nextLevel = currentLevel + 1;
         if (nextLevel > maxLevel(gameData) || !levelXpTable[nextLevel]) {
-            // Max level
+            // Max level: no progress to show, but the loadouts and the fresh cost still answer
+            // "can I coinify these books"
             return {
                 learned: true,
                 level: currentLevel,
                 abilityName: abilityDetails.name,
                 maxLevel: true,
+                loadouts,
+                freshCost: explainAbilityCost(abilityHrid, currentLevel),
             };
         }
 
