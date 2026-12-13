@@ -14,7 +14,14 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { buildGuildMember } from '../../__fixtures__/wire/guild-members.js';
 
-const disk = vi.hoisted(() => ({ store: {}, failNextRead: false, failKeys: new Set(), writes: [], reads: 0 }));
+const disk = vi.hoisted(() => ({
+    store: {},
+    failNextRead: false,
+    failKeys: new Set(),
+    writes: [],
+    reads: 0,
+    beforeSet: null,
+}));
 const server = vi.hoisted(() => ({ test: false }));
 
 vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => server.test, liveGameOrigin: (o) => o }));
@@ -42,9 +49,16 @@ vi.mock('../../core/storage.js', () => ({
                 ? { found: true, value: structuredClone(disk.store[key]) }
                 : { found: false, value: null };
         },
-        set: async (key, value) => {
+        set: async (key, value, _store, _immediate, options = {}) => {
             disk.writes.push(key);
-            disk.store[key] = structuredClone(value);
+            // Another tab's write landing between this caller's read and its write
+            const between = disk.beforeSet;
+            disk.beforeSet = null;
+            between?.();
+            // As the real one: a fold is run on what is stored when the write lands
+            const stored = key in disk.store ? structuredClone(disk.store[key]) : undefined;
+            const next = typeof options?.fold === 'function' ? options.fold(stored, value) : value;
+            disk.store[key] = structuredClone(next);
             return true;
         },
         delete: async (key) => {
@@ -1037,6 +1051,27 @@ describe('the ledger on disk', () => {
         expect(cycle.trials[0].basis).toBe('game');
         expect(cycle.members.alice).toMatchObject({ trials: 1, damage: 1200 });
         expect(cycle.members.bob).toMatchObject({ trials: 1, damage: 80 });
+    });
+
+    test('a trial another tab folds into the cycle while this one is writing is kept', async () => {
+        // Two alts of one guild in two tabs, each in one of the two combat trials, both ending on the hour
+        const key = ledgerCycleKey('g', WEEK);
+        disk.beforeSet = () => {
+            const other = sessionContribution(session([[player('Bob', { damage: 400 })]], { startedAt: WEEK + 2000 }), {
+                encounter: 'swarm',
+            });
+            disk.store[key] = accrueTrial(emptyLedgerCycle(WEEK, 'g'), other);
+        };
+        await recordFinishedTrial({
+            session: session([[player('Alice', { damage: 900 })]]),
+            guildName: 'g',
+            encounter: 'badger',
+        });
+
+        const [cycle] = await loadLedgerCycles('g');
+        expect(cycle.trials.map((trial) => trial.encounter).sort()).toEqual(['badger', 'swarm']);
+        expect(cycle.members.alice).toMatchObject({ trials: 1, damage: 900 });
+        expect(cycle.members.bob).toMatchObject({ trials: 1, damage: 400 });
     });
 
     test('two guilds in one tab never read each other back', async () => {
