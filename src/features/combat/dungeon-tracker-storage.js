@@ -2102,7 +2102,34 @@ class DungeonTrackerStorage {
     }
 
     /**
-     * Remove runs whose duration is more than 3× the median for their dungeon+team group.
+     * Whether a run that is long beside its whole group may only be a higher tier's.
+     *
+     * A higher tier is slower, so a team's first runs of one stand out against its
+     * many quick lower-tier runs without anything being wrong with them. A run whose
+     * tier is known has to stand out with the other tiers' runs left out too, with
+     * the same five needed to judge it. Runs with no tier recorded could be any tier,
+     * so they stay in the comparison, and one is not itself given this second look.
+     *
+     * @param {Object} run - The run in question
+     * @param {Array<{run: Object}>} entries - Its dungeon+team group
+     * @returns {boolean} True when the run must be kept
+     */
+    _ordinaryForItsTier(run, entries) {
+        if (!Number.isInteger(run.tier)) return false;
+        const durations = entries
+            .filter(({ run: other }) => !Number.isInteger(other.tier) || other.tier === run.tier)
+            .map((entry) => entry.run.duration || entry.run.totalTime || 0)
+            .filter((d) => d > 0)
+            .sort((a, b) => a - b);
+        if (durations.length < 5) return true;
+        const mid = Math.floor(durations.length / 2);
+        const median = durations.length % 2 === 0 ? (durations[mid - 1] + durations[mid]) / 2 : durations[mid];
+        return (run.duration || run.totalTime || 0) <= median * 3;
+    }
+
+    /**
+     * Remove runs whose duration is more than 3× the median for their dungeon+team group, and still
+     * is with other tiers' runs left out where the run's tier is known.
      * Only scrubs groups with at least 5 runs (not enough data below that to be confident).
      * @returns {Promise<number>} Number of runs removed
      */
@@ -2148,7 +2175,7 @@ class DungeonTrackerStorage {
 
             for (const { run, index } of entries) {
                 const duration = run.duration || run.totalTime || 0;
-                if (duration > threshold) {
+                if (duration > threshold && !this._ordinaryForItsTier(run, entries)) {
                     outlierIndices.add(index);
                     console.warn(
                         `[DungeonTrackerStorage] Scrubbing outlier run: ${groupKey} ` +
