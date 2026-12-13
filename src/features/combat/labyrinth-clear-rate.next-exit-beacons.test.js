@@ -467,6 +467,25 @@ describe('Next places the exit beacons before it queues rooms', () => {
         expect(labyrinthClearRate.exitBeaconStep()?.kind).toBe('plan-beacons');
     });
 
+    test("a character switch does not carry the departing run's stamp: the arriving run's first message keeps its route", () => {
+        // Character A's run is followed in this page
+        labyrinthClearRate.onLabyrinthUpdated({
+            labyrinth: { ...lab, isActive: true, startedAt: '2026-11-25T03:00:55.006Z' },
+        });
+        // The switch: the registry disables the module, and it comes back up on the arriving character
+        labyrinthClearRate.disable();
+        dataManager.getCurrentCharacterId.mockReturnValue('other');
+        freshFloor();
+        // Character B, seeded on the same floor number, draws a route before any message of its own arrives
+        expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
+        labyrinthClearRate.onLabyrinthUpdated({
+            labyrinth: { ...lab, isActive: true, startedAt: '2026-11-25T05:12:00.250Z' },
+        });
+        // Its own run's first message is not a new run: the route drawn for it stays
+        expect(labyrinthClearRate._shroudStepPlan).not.toBeNull();
+        expect(labyrinthClearRate._shroudStepPlan.characterId).toBe('other');
+    });
+
     test('a supply already armed is never armed over', () => {
         drawPlan();
         gamePanel.state.supplyMode = 'shroud';

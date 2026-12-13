@@ -880,6 +880,9 @@ class LabyrinthClearRate {
             this._labyrinth = null;
             this._pathData = null;
             this.currentFloor = 0;
+            // The run the last message named is the departing character's. Left standing, the arriving character's
+            // first message reads as a new run and wipes the route, results and tile sims made on its seeded grid
+            this._runStamp = null;
             // The floor's beacon record (plan, used count) is this character's
             this._stagedBeaconPlan = null;
             // And so are the skip-beacons history and the verdict latched for the floor
