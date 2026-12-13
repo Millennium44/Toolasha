@@ -16,7 +16,8 @@
 
 import dataManager from '../core/data-manager.js';
 import { getDrinkConcentration } from './tea-parser.js';
-import { resolveActionContext } from './action-context.js';
+import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
+import { runningAction } from './combat-actions.js';
 import { calculateActionStats } from './action-calculator.js';
 import { calculateEfficiencyMultiplier } from './efficiency.js';
 
@@ -190,7 +191,9 @@ export function calculateQueueTimeSeconds(actionTypeHrid) {
     const { equipment } = resolveActionContext(actionTypeHrid);
     if (!skills || !equipment) return 0;
 
-    const queuedActions = dataManager.getCurrentActions();
+    const queuedActions = dataManager.getCurrentActions() || [];
+    // The entry running now reads the gear worn now; every other entry runs on the loadout it was queued under
+    const running = runningAction(queuedActions);
     let totalSeconds = 0;
 
     for (const queuedAction of queuedActions) {
@@ -202,12 +205,22 @@ export function calculateQueueTimeSeconds(actionTypeHrid) {
         const remaining = queuedAction.maxCount - queuedAction.currentCount;
         if (remaining <= 0) continue;
 
+        // Timed on the gear and drinks of the loadout the entry was queued under, as the queue's own time
+        // walk times it; an entry with no loadout id keeps the per-skill pick
+        const rowContext =
+            typeof queuedAction.characterLoadoutID === 'number'
+                ? resolveLoadoutContext(actionTypeHrid, queuedAction.characterLoadoutID, {
+                      running: queuedAction === running,
+                  })
+                : null;
         const stats = calculateActionStats(actionDetails, {
             skills,
-            equipment,
+            equipment: rowContext?.equipment ?? equipment,
             itemDetailMap: gameData.itemDetailMap,
+            actionHrid: queuedAction.actionHrid,
             includeCommunityBuff: true,
             includeBreakdown: false,
+            actionContext: rowContext,
         });
         if (!stats) continue;
 

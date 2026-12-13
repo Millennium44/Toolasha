@@ -27,6 +27,8 @@ const parsers = vi.hoisted(() => ({
     concentration: 0,
     /** actionDetails → stats, or null to refuse */
     stats: { actionTime: 20, totalEfficiency: 0 },
+    /** (type, loadoutId, options) → context, or null for the default */
+    loadoutContext: null,
 }));
 
 vi.mock('../core/data-manager.js', () => ({
@@ -51,11 +53,16 @@ vi.mock('./action-context.js', () => {
     const mod = {
         resolveActionContext: () => ({ equipment: [], drinks: [] }),
     };
-    return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
+    return {
+        ...mod,
+        resolveLoadoutContext: (actionTypeHrid, id, options) =>
+            parsers.loadoutContext?.(actionTypeHrid, id, options) ?? mod.resolveActionContext(actionTypeHrid),
+    };
 });
 
 vi.mock('./action-calculator.js', () => ({
-    calculateActionStats: () => parsers.stats,
+    calculateActionStats: (details, options) =>
+        typeof parsers.stats === 'function' ? parsers.stats(details, options) : parsers.stats,
 }));
 
 const { calculateDrinkRemainingSeconds, calculateQueueTimeSeconds, artisanTeaShortfall } =
@@ -85,6 +92,7 @@ beforeEach(() => {
     game.actions = {};
     parsers.concentration = 0;
     parsers.stats = { actionTime: 20, totalEfficiency: 0 };
+    parsers.loadoutContext = null;
 });
 
 describe('calculateDrinkRemainingSeconds', () => {
@@ -280,6 +288,45 @@ describe('calculateQueueTimeSeconds', () => {
         ];
 
         expect(calculateQueueTimeSeconds(WOODCUTTING)).toBeCloseTo(300, 6);
+    });
+
+    test('each entry is timed on the loadout it was queued under, the running one on worn gear', () => {
+        // A saved loadout (id 4) carries an axe that halves the action time; worn gear does not
+        const AXE = { name: 'axe' };
+        const calls = [];
+        parsers.loadoutContext = (type, id, { running } = {}) => {
+            calls.push({ id, running });
+            return id === 4 && !running ? { equipment: AXE, drinks: [] } : { equipment: [], drinks: [] };
+        };
+        parsers.stats = (details, { equipment }) => ({ actionTime: equipment === AXE ? 10 : 20, totalEfficiency: 0 });
+        game.currentActions = [
+            // Insertion order: the queued entry first, the running one (lower ordinal) second
+            {
+                id: 2,
+                ordinal: 9,
+                actionHrid: CHOP,
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 4,
+            },
+            {
+                id: 1,
+                ordinal: 1,
+                actionHrid: CHOP,
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 4,
+            },
+        ];
+
+        // Queued under the axe loadout: 10 x 10s; running (worn gear, whatever loadout it started with): 10 x 20s
+        expect(calculateQueueTimeSeconds(WOODCUTTING)).toBeCloseTo(100 + 200, 6);
+        expect(calls).toEqual([
+            { id: 4, running: false },
+            { id: 4, running: true },
+        ]);
     });
 
     test('a finished or over-counted entry contributes nothing, never a negative', () => {
