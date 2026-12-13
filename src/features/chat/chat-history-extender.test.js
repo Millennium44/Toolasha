@@ -1341,6 +1341,135 @@ describe('chat-history-extender: refill after a failed read', () => {
     });
 });
 
+describe('chat-history-extender: a tab switch while the first read is in flight', () => {
+    const PARTY = '/chat_channel_types/party';
+    const TRADE = '/chat_channel_types/trade';
+    const line = (id, text) => `<div class="ChatMessage_chatMessage__x" data-mwi-msg-id="${id}">${text}</div>`;
+
+    async function settle() {
+        for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    }
+
+    beforeEach(() => {
+        settingValues.chatHistoryExtender = true;
+        settingValues.chatHistoryExtender_maxHistory = null;
+        observerReady.handlers = [];
+        observerReady.domReady = true;
+        db.failReads = false;
+        db.settings = {
+            [STORAGE_KEY]: {
+                v: 1,
+                savedAt: 1,
+                tabs: { [tabKeyForChannel(PARTY)]: [line('p1', 'party secret')] },
+                live: { [tabKeyForChannel(PARTY)]: 40 },
+            },
+            [TRADE_KEY]: { v: 1, savedAt: 1, tabs: { [tabKeyForChannel(TRADE)]: [line('t1', 'trade history')] } },
+        };
+    });
+
+    afterEach(async () => {
+        db.readGate = null;
+        await chatHistoryExtender.disable();
+        chatHistoryPersistence.reset();
+        document.body.innerHTML = '';
+    });
+
+    /**
+     * Open Party, then switch the one pane to Trade before the first read has come back.
+     * @param {boolean} withLiveLine - Whether Trade's pane renders a line (a batch the handler sees)
+     * @returns {Promise<Element>} The pane, once the read and its restores have landed
+     */
+    async function switchDuringRead(withLiveLine) {
+        // One pane the game reuses for whichever tab is open, as it renders it.
+        document.body.innerHTML = '<div id="root"><div class="Chat_tabsComponentContainer__x"></div></div>';
+        const strip = document.querySelector('.Chat_tabsComponentContainer__x');
+        const buttons = {};
+        for (const chan of [PARTY, TRADE]) {
+            const button = document.createElement('button');
+            button.setAttribute('role', 'tab');
+            button.setAttribute('data-mention-channel', chan);
+            button.setAttribute('aria-selected', String(chan === PARTY));
+            button.textContent = chan.split('/').pop();
+            strip.appendChild(button);
+            buttons[chan] = button;
+        }
+        const container = document.createElement('div');
+        container.className = 'ChatHistory_chatHistory__abc';
+        document.getElementById('root').appendChild(container);
+
+        let release;
+        db.readGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        chatHistoryExtender.initialize();
+        await settle();
+
+        buttons[PARTY].setAttribute('aria-selected', 'false');
+        buttons[TRADE].setAttribute('aria-selected', 'true');
+        if (withLiveLine) {
+            const live = document.createElement('div');
+            live.className = 'ChatMessage_chatMessage__x';
+            live.textContent = 'a live trade line';
+            container.appendChild(live);
+        }
+        await settle();
+
+        db.readGate = null;
+        release();
+        await chatHistoryPersistence.load();
+        await settle();
+        return container;
+    }
+
+    test('the tab left behind does not draw its history into the tab switched to', async () => {
+        const container = await switchDuringRead(true);
+        const buffer = container.querySelector('.mwi-history-buffer').textContent;
+        expect(buffer).toContain('trade history');
+        expect(buffer).not.toContain('party secret');
+        // Nor does it file Trade's live count as Party's, which would cut Party's stored history at the next cap.
+        expect(chatHistoryPersistence.liveCountFor(tabKeyForChannel(PARTY))).toBe(40);
+    });
+
+    test('a switch to an empty pane, which no batch announces, does not draw the old tab either', async () => {
+        const container = await switchDuringRead(false);
+        expect(container.querySelector('.mwi-history-buffer').textContent).not.toContain('party secret');
+        expect(chatHistoryPersistence.liveCountFor(tabKeyForChannel(PARTY))).toBe(40);
+    });
+
+    test('a tab the strip stops naming during the read still gets its history', async () => {
+        document.body.innerHTML = '<div id="root"><div class="Chat_tabsComponentContainer__x"></div></div>';
+        const strip = document.querySelector('.Chat_tabsComponentContainer__x');
+        const button = document.createElement('button');
+        button.setAttribute('role', 'tab');
+        button.setAttribute('data-mention-channel', TRADE);
+        button.setAttribute('aria-selected', 'true');
+        button.textContent = 'trade';
+        strip.appendChild(button);
+        const container = document.createElement('div');
+        container.className = 'ChatHistory_chatHistory__abc';
+        document.getElementById('root').appendChild(container);
+
+        let release;
+        db.readGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        chatHistoryExtender.initialize();
+        await settle();
+
+        // The strip selects nothing while the read lands.
+        button.setAttribute('aria-selected', 'false');
+        container.appendChild(document.createElement('span'));
+        await settle();
+
+        db.readGate = null;
+        release();
+        await chatHistoryPersistence.load();
+        await settle();
+
+        expect(container.querySelector('.mwi-history-buffer').textContent).toContain('trade history');
+    });
+});
+
 /**
  * The leaderboard rank badge is a span the badge module inserts right after a line's
  * `CharacterName_name`, inside the game's clickable sender element: an icon and the rank as text.
