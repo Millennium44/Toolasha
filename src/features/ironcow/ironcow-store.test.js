@@ -11,12 +11,21 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 // `debounce` models storage's debounced writes: a non-immediate write waits in `queued`, where a read does
 // not see it, and a newer write of the same key replaces it
-const disk = vi.hoisted(() => ({ values: {}, readPending: null, debounce: false, queued: {} }));
+const disk = vi.hoisted(() => ({
+    values: {},
+    readPending: null,
+    debounce: false,
+    queued: {},
+    byChar: {},
+    failUpdate: false,
+}));
 // Mutable so the character-switch race test can move the active character
 // mid-flight, the way a real switch does.
-const characterId = vi.hoisted(() => ({ current: 'charA' }));
+const characterId = vi.hoisted(() => ({ current: 'charA', home: 'charA' }));
 
 vi.mock('../../utils/character-key.js', () => ({
+    // The real key carries the character id; here each character gets its own map in disk.byChar
+    characterKey: (base) => `${base}@${characterId.current}`,
     readScoped: async (base, _store, fallback) => {
         if (disk.readPending) await disk.readPending;
         return base in disk.values ? disk.values[base] : fallback;
@@ -25,6 +34,22 @@ vi.mock('../../utils/character-key.js', () => ({
         if (disk.debounce && !immediate) disk.queued[base] = value;
         else disk.values[base] = value;
         return true;
+    },
+}));
+
+// As the real one: one transaction reads, changes and writes the key; a stalled read holds it
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        update: async (key, mutate) => {
+            if (disk.failUpdate) return null;
+            if (disk.readPending) await disk.readPending;
+            const [base, owner] = key.split('@');
+            const held = owner === characterId.home ? disk.values[base] : disk.byChar[owner]?.[base];
+            const value = mutate(held === undefined ? undefined : structuredClone(held), held !== undefined);
+            if (owner === characterId.home) disk.values[base] = value;
+            else disk.byChar[owner] = { ...disk.byChar[owner], [base]: value };
+            return { written: true, value };
+        },
     },
 }));
 
@@ -54,7 +79,10 @@ beforeEach(() => {
     disk.readPending = null;
     disk.debounce = false;
     disk.queued = {};
+    disk.byChar = {};
+    disk.failUpdate = false;
     characterId.current = 'charA';
+    characterId.home = 'charA';
 });
 
 describe('the storage keys, deliberately unchanged by the display-name rename', () => {
@@ -97,6 +125,24 @@ describe('the stage ticks', () => {
         await expect(loadOverrides()).resolves.toEqual({ rooms: true, jewelry: true });
     });
 
+    test('two ticks made while the store is slow both land', async () => {
+        let release;
+        disk.readPending = new Promise((resolve) => {
+            release = resolve;
+        });
+        const first = setOverride('rooms', true);
+        const second = setOverride('jewelry', true);
+        release();
+        await Promise.all([first, second]);
+        expect(disk.values[OVERRIDES_KEY]).toEqual({ rooms: true, jewelry: true });
+    });
+
+    test('a tick the store refused does not look ticked', async () => {
+        disk.values[OVERRIDES_KEY] = { rooms: true };
+        disk.failUpdate = true;
+        await expect(setOverride('jewelry', true)).resolves.toEqual({ rooms: true });
+    });
+
     test('anything stored that is not a tick is dropped on the way in', async () => {
         disk.values[OVERRIDES_KEY] = { rooms: true, jewelry: false, alchemy: 'yes' };
         await expect(loadOverrides()).resolves.toEqual({ rooms: true });
@@ -110,28 +156,24 @@ describe('the stage ticks', () => {
     });
 
     test("a character switch mid-tick does not file the departing character's tick under the arriving one's key", async () => {
-        // Character B has already ticked "rooms" for themself.
+        // Character B has already ticked "rooms" for themself
         characterId.current = 'charB';
         await setOverride('rooms', true);
-        expect(disk.values[OVERRIDES_KEY]).toEqual({ rooms: true });
+        expect(disk.byChar.charB[OVERRIDES_KEY]).toEqual({ rooms: true });
 
-        // Character A ticks "jewelry"; the read inside setOverride is slow
-        // and still in flight...
+        // Character A ticks "jewelry"; the store is slow, and the player switches to B before it lands
         characterId.current = 'charA';
         let releaseRead;
         disk.readPending = new Promise((resolve) => {
             releaseRead = resolve;
         });
         const ticking = setOverride('jewelry', true);
-
-        // ...and the player switches to character B before it resolves.
         characterId.current = 'charB';
         releaseRead();
         await ticking;
 
-        // A's tick must never land under B's key: B's own stored tick map is
-        // untouched by a write that started life as A's.
-        expect(disk.values[OVERRIDES_KEY]).toEqual({ rooms: true });
+        expect(disk.byChar.charB[OVERRIDES_KEY]).toEqual({ rooms: true });
+        expect(disk.values[OVERRIDES_KEY]).toEqual({ jewelry: true });
     });
 });
 
