@@ -34,6 +34,7 @@ import {
     rankProductionArbitrage,
     arrangeRows,
     clearProductionArbitrageCache,
+    stateFingerprint,
 } from './production-arbitrage.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
@@ -57,6 +58,9 @@ const QUALITY_LABELS = {
     'missing-input': 'input unpriced',
     stale: 'stale',
 };
+
+/** How soon a redraw may start another ranking; opening the board never waits for it */
+export const RERANK_MIN_MS = 60 * 1000;
 
 const INK = '#e8ecf5';
 const MUTED = 'rgba(232, 236, 245, 0.55)';
@@ -121,6 +125,9 @@ class ProductionArbitrageBoard {
         this.panel = null;
         this.unregisterTitleObserver = null;
         this.rows = null;
+        /** The state the rows were (or are being) ranked for, and when that ranking started */
+        this.rankedFor = null;
+        this.rankedAt = 0;
         this.computing = false;
         this.progress = { done: 0, total: 0 };
         this.sort = 'day';
@@ -239,10 +246,18 @@ class ProductionArbitrageBoard {
         titleElement.insertBefore(button, skillName || null);
     }
 
-    /** Show the board, computing the ranking if it is not already known */
+    /** Show the board, computing the ranking if it is not already known or is out of date */
     open() {
         this.panel?.show();
         this.ensureRows();
+    }
+
+    /**
+     * Whether the rows on hand were ranked for prices, gear, teas or levels that have moved since.
+     * @returns {boolean}
+     */
+    rowsAreStale() {
+        return Boolean(this.rows) && this.rankedFor !== stateFingerprint();
     }
 
     /** Forget the ranking and cost everything again, even if one is already running */
@@ -261,16 +276,23 @@ class ProductionArbitrageBoard {
     }
 
     /**
-     * Start the ranking if nothing is known yet; redraw as it lands.
+     * Start the ranking if nothing is known yet or what is known is out of date; redraw as it lands.
+     * Rows already on screen stay there until the new ranking is complete.
+     * @param {Object} [options] - Options
+     * @param {boolean} [options.redraw=true] - False when called from a draw, which shows the started run itself
      * @returns {Promise<void>}
      */
-    async ensureRows() {
-        if (this.rows || this.computing) return;
+    async ensureRows({ redraw = true } = {}) {
+        if (this.computing || (this.rows && !this.rowsAreStale())) return;
         const generation = ++this.generation;
+        const replacing = Boolean(this.rows);
         this.computing = true;
+        // Read before the run: something that moves during it makes the result stale
+        this.rankedFor = stateFingerprint();
+        this.rankedAt = Date.now();
         this.error = null;
         this.progress = { done: 0, total: 0 };
-        this.panel?.render();
+        if (redraw) this.panel?.render();
 
         try {
             const rows = await rankProductionArbitrage({
@@ -280,7 +302,7 @@ class ProductionArbitrageBoard {
                     // panel currently on screen
                     if (generation !== this.generation) return;
                     this.progress = { done, total };
-                    this.rows = partial;
+                    if (!replacing) this.rows = partial;
                     this.panel?.render();
                 },
             });
@@ -308,7 +330,10 @@ class ProductionArbitrageBoard {
         if (!this.rows && !this.computing) {
             // Drawn before anyone opened it — the panel was left open last time.
             // Kick the ranking off; the redraw when it lands fills the table.
-            this.ensureRows();
+            this.ensureRows({ redraw: false });
+        } else if (!this.computing && Date.now() - this.rankedAt >= RERANK_MIN_MS && this.rowsAreStale()) {
+            // Left open while prices, gear, teas or levels moved
+            this.ensureRows({ redraw: false });
         }
 
         body.appendChild(this.drawControls());

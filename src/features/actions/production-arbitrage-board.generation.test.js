@@ -91,6 +91,7 @@ vi.mock('./production-arbitrage.js', async () => {
             });
         },
         clearProductionArbitrageCache: () => {},
+        stateFingerprint: () => 'state',
     };
 });
 
@@ -178,6 +179,18 @@ describe('a character switch mid-ranking', () => {
         secondRun.resolve(secondRows);
         await settle();
         expect(board.rows).toEqual(secondRows);
+    });
+});
+
+describe('a draw that starts the ranking itself', () => {
+    test('draws the panel once, not a second copy inside the draw', () => {
+        // Left open last time: the first draw comes before anybody opened it
+        document.body.appendChild(panelState.created.panel);
+        panelState.created.render();
+
+        expect(ranking.calls).toBe(1);
+        expect(panelState.created.panel.querySelectorAll('input[type="search"], input[type="text"]')).toHaveLength(1);
+        expect(panelState.created.panel.textContent).toContain('Costing recipes');
     });
 });
 

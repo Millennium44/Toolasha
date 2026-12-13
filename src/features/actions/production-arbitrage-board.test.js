@@ -18,6 +18,8 @@ const ranking = vi.hoisted(() => ({
     rows: [],
     rankCalls: 0,
     cleared: 0,
+    /** What the character and the market look like; moves with a price, a drink, a level */
+    state: 'before',
 }));
 
 const navigation = vi.hoisted(() => ({
@@ -98,10 +100,11 @@ vi.mock('./production-arbitrage.js', async () => {
         clearProductionArbitrageCache: () => {
             ranking.cleared += 1;
         },
+        stateFingerprint: () => ranking.state,
     };
 });
 
-const { default: board, OPEN_BUTTON_CLASS } = await import('./production-arbitrage-board.js');
+const { default: board, OPEN_BUTTON_CLASS, RERANK_MIN_MS } = await import('./production-arbitrage-board.js');
 
 /**
  * A board row, at sane defaults.
@@ -212,6 +215,7 @@ beforeEach(() => {
     ];
     ranking.rankCalls = 0;
     ranking.cleared = 0;
+    ranking.state = 'before';
     navigation.toAction.mockClear();
     navigation.toItem.mockClear();
     board.initialize();
@@ -262,6 +266,51 @@ describe('open button', () => {
         await settle();
         expect(document.getElementById('toolasha-production-arbitrage-panel')).not.toBeNull();
         expect(ranking.rankCalls).toBe(1);
+    });
+});
+
+describe('a ranking whose prices, gear or levels have moved', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    test('reopening the board ranks again, and reopening an unmoved one does not', async () => {
+        board.open();
+        await settle();
+        expect(ranking.rankCalls).toBe(1);
+
+        panelState.created.hide();
+        board.open();
+        await settle();
+        expect(ranking.rankCalls).toBe(1);
+
+        panelState.created.hide();
+        ranking.state = 'after a price refresh';
+        ranking.rows = [row({ itemName: 'Repriced Cheese' })];
+        board.open();
+        await settle();
+        expect(ranking.rankCalls).toBe(2);
+        expect(drawnItems()).toEqual(['Repriced Cheese']);
+    });
+
+    test('a redraw of a board left open ranks again, but not more than once a minute', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        board.open();
+        await settle();
+        ranking.state = 'after a level up';
+        panelState.created.render();
+        await settle();
+        expect(ranking.rankCalls).toBe(1);
+
+        vi.setSystemTime(Date.now() + RERANK_MIN_MS);
+        panelState.created.render();
+        await settle();
+        expect(ranking.rankCalls).toBe(2);
+
+        panelState.created.render();
+        await settle();
+        expect(ranking.rankCalls).toBe(2);
+        expect(text()).not.toContain('could not be drawn');
     });
 });
 
