@@ -21,6 +21,10 @@ const stub = vi.hoisted(() => ({
     minimized: false,
     expands: 0,
     storedFormat: null,
+    /** What another tab last wrote to the shared `currentProfileId` key */
+    storedProfileId: null,
+    /** The profile id each Metz / Shykai / Milkonomy export was built for */
+    exportIds: [],
     metzExport: { source: 'metz' },
     shykaiExport: { exportObj: { player: {}, source: 'shykai' } },
     shykaiParty: null,
@@ -58,7 +62,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
-        get: async () => stub.storedFormat,
+        get: async (key) => (key === 'currentProfileId' ? stub.storedProfileId : stub.storedFormat),
         set: async (key, value) => {
             stub.storedFormat = value;
         },
@@ -69,15 +73,20 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('./score-calculator.js', () => ({ calculateCombatScore: () => ({}) }));
 vi.mock('../combat/combat-sim-export.js', () => ({
-    constructExportObject: async (profileId, singlePlayer) =>
-        singlePlayer === false ? stub.shykaiParty : stub.shykaiExport,
+    constructExportObject: async (profileId, singlePlayer) => {
+        stub.exportIds.push(['shykai', profileId]);
+        return singlePlayer === false ? stub.shykaiParty : stub.shykaiExport;
+    },
     getProfileList: () =>
         stub.profileListGate
             ? new Promise((resolve) => stub.profileListGate.push(() => resolve(stub.profileList)))
             : Promise.resolve(stub.profileList),
 }));
 vi.mock('../combat/combat-sim-export-metz.js', () => ({
-    constructMetzCharacterExport: async () => stub.metzExport,
+    constructMetzCharacterExport: async (profileId) => {
+        stub.exportIds.push(['metz', profileId]);
+        return stub.metzExport;
+    },
     applyLoadoutOverrideToMetzCharacter: (character, override) => ({ ...character, override }),
     constructMetzTeamExport: async (expectedCharacterId, options) => {
         stub.teamCalls.push({ expectedCharacterId, options });
@@ -89,7 +98,12 @@ vi.mock('../combat/combat-sim-export-metz.js', () => ({
         return stub.partyMembers;
     },
 }));
-vi.mock('../combat/milkonomy-export.js', () => ({ constructMilkonomyExport: () => ({}) }));
+vi.mock('../combat/milkonomy-export.js', () => ({
+    constructMilkonomyExport: (profileId) => {
+        stub.exportIds.push(['milkonomy', profileId]);
+        return {};
+    },
+}));
 vi.mock('./character-card-button.js', () => ({
     handleViewCardClick: () => {},
     handleViewCardFromSnapshot: () => {},
@@ -591,6 +605,8 @@ describe('sim export split button', () => {
         document.body.innerHTML = '';
         stub.currentCharacterId = 7;
         stub.storedFormat = null;
+        stub.storedProfileId = null;
+        stub.exportIds = [];
         stub.metzExport = { source: 'metz' };
         stub.shykaiExport = { exportObj: { player: {}, source: 'shykai' } };
         stub.snapshots = [];
@@ -614,6 +630,28 @@ describe('sim export split button', () => {
         await flush();
 
         expect(clipboardText).toBe(JSON.stringify(stub.metzExport));
+    });
+
+    test('every export copies the profile the panel shows, not the one another tab opened last', async () => {
+        combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
+        await flush();
+        // Another tab, on another character, opened a different profile: the key is shared by every tab
+        stub.storedProfileId = 55;
+        stub.exportIds = [];
+
+        document.querySelector('#mwi-combat-sim-export-btn').click();
+        await flush();
+        document.querySelector('#mwi-combat-sim-format-btn').click();
+        document.querySelector('.mwi-combat-sim-format-option[data-format="shykai"]').click();
+        await flush();
+        document.querySelector('#mwi-milkonomy-export-btn').click();
+        await flush();
+
+        expect(stub.exportIds).toEqual([
+            ['metz', 99],
+            ['shykai', 99],
+            ['milkonomy', 99],
+        ]);
     });
 
     test('choosing Shykai copies the single-player export shape and persists the choice', async () => {
