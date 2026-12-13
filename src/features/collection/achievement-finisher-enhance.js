@@ -16,6 +16,7 @@ import {
     BASE_SUCCESS_RATES,
     calculateEnhancement,
     calculateSuccessMultiplier,
+    protectionKeepChance,
 } from '../../utils/enhancement-calculator.js';
 import { NO_PROTECTION, protectFromLevels } from '../../utils/enhancement-protect-sweep.js';
 
@@ -189,6 +190,8 @@ function runAtOrAboveTarget(params, itemLevel, start, target, cache) {
         let protections = 0;
         if (protectFrom > 0) {
             for (let j = protectFrom; j < n; j += 1) protections += visits[j] * fails[j];
+            // Conservation keeps a protection a failure would spend, as the calculator's own count does below target
+            protections *= 1 - protectionKeepChance(chain.conservation, null);
         }
         best = { attempts, protections, protectFrom };
     }

@@ -6,7 +6,7 @@
 import { describe, test, expect, vi } from 'vitest';
 
 import { resolveAchievement, readiness } from './achievement-finisher-resolve.js';
-import { enhanceRunCost } from './achievement-finisher-enhance.js';
+import { enhanceRunCost, expectedRun } from './achievement-finisher-enhance.js';
 import * as F from './__fixtures__/achievement-finisher-enhance.js';
 import {
     BASE_SUCCESS_RATES,
@@ -577,5 +577,22 @@ describe('enhancer: an Iron Cow cannot buy (owned piece, else craft)', () => {
         expect(ready).toMatchObject({ buyHrid: '/items/cheese_gloves', buyLevel: 0 });
         expect(ready.cowRoute).toBeUndefined();
         expect(ready.actionHrid).toBeUndefined();
+    });
+});
+
+describe('enhancer: a held piece at or above the target under Conservation', () => {
+    test('the protections it is told to have are net of the chance to keep one, as below the target', () => {
+        const plain = expectedRun(BENCH, 100, 10, 10);
+        const kept = expectedRun({ ...BENCH, conservation: 0.1 }, 100, 10, 10);
+        expect(plain.protectFrom).toBeGreaterThan(0);
+        expect(plain.protections).toBeGreaterThan(0);
+        expect(kept.protectFrom).toBe(plain.protectFrom);
+        expect(kept.attempts).toBeCloseTo(plain.attempts, 9);
+        expect(kept.protections).toBeCloseTo(plain.protections * 0.9, 9);
+
+        // The sibling path below the target already thins its count the same way
+        const below = expectedRun(BENCH, 100, 4, 10);
+        const belowKept = expectedRun({ ...BENCH, conservation: 0.1 }, 100, 4, 10);
+        expect(belowKept.protections).toBeCloseTo(below.protections * 0.9, 9);
     });
 });
