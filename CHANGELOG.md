@@ -54,6 +54,18 @@ The sim adds the Taurus Slasher's Finisher (+30% damage to enemies below half HP
 
 Belts saved under the old Small/Medium/Large Talisman Belt names keep their slots and Talisman Power now that the test server calls them Talisman Belt, Dragon Belt and Orion's Belt.
 
+### Guild chat lines kept when joining a guild
+
+Joining a guild while saved chat history was still loading could overwrite the Guild lines saved before; they are now merged in.
+
+### Custom tab renames survive a sync
+
+Renaming or reordering a tab on one device is no longer lost when a tab inside it is edited later on another device.
+
+### Deleted history stays deleted
+
+A month of history whose every row was deleted is now removed from the sync gist and from other devices, so the rows cannot come back once the deletion marks expire.
+
 ### Restored history stays restored on your other devices
 
 A row brought back from a backup is no longer hidden again by the next sync because the gist still listed it as deleted. Deleting it again after the restore still works.
