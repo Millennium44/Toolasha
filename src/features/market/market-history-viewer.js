@@ -2234,7 +2234,12 @@ class MarketHistoryViewer {
             return;
         }
         this.listings = this.listings.filter((l) => l.id !== listingId);
+        // Deleting a row is not a filter change: the player stays on the page they were on, or the last page
+        // when that page emptied (applyFilters starts over at page 1, which is for a changed filter)
+        const page = this.currentPage;
         this.applyFilters();
+        const pages = Math.max(1, this.getTotalPages());
+        this.currentPage = Math.min(Math.max(1, page), pages);
         this.renderTable();
     }
 

@@ -920,3 +920,61 @@ describe('the active check reads the game status', () => {
         }
     });
 });
+
+describe('deleting a row keeps the page', () => {
+    const rows = (n) =>
+        Array.from({ length: n }, (_, i) => ({
+            id: i + 1,
+            itemHrid: '/items/a',
+            enhancementLevel: 0,
+            isSell: true,
+            status: 'filled',
+            timestamp: 1000 + i,
+            createdTimestamp: new Date(Date.UTC(2026, 9, 1) + i * 60000).toISOString(),
+        }));
+
+    beforeEach(() => {
+        marketHistoryViewer.filters = {
+            dateFrom: null,
+            dateTo: null,
+            selectedItems: [],
+            selectedEnhLevels: [],
+            selectedTypes: [],
+        };
+        marketHistoryViewer.searchTerm = '';
+        marketHistoryViewer.typeFilter = 'all';
+        marketHistoryViewer.statusFilter = 'all';
+        marketHistoryViewer.sortColumn = 'createdTimestamp';
+        marketHistoryViewer.sortDirection = 'desc';
+        marketHistoryViewer.rowsPerPage = 10;
+        marketHistoryViewer.showAll = false;
+        // An earlier test in this file leaves applyFilters spied on; these tests need the real one
+        marketHistoryViewer.applyFilters = Object.getPrototypeOf(marketHistoryViewer).applyFilters;
+        marketHistoryViewer.listings = rows(25);
+        marketHistoryViewer.applyFilters();
+    });
+
+    test('a row deleted on page 2 stays on page 2', async () => {
+        marketHistoryViewer.currentPage = 2;
+        await marketHistoryViewer.deleteListing(15);
+        expect(marketHistoryViewer.currentPage).toBe(2);
+        expect(marketHistoryViewer.listings).toHaveLength(24);
+    });
+
+    test('the only row left on the last page moves to the new last page', async () => {
+        marketHistoryViewer.listings = rows(21);
+        marketHistoryViewer.applyFilters();
+        marketHistoryViewer.currentPage = 3;
+        // 21 rows: page 3 holds one. Deleting it empties that page, so the view lands on the new last page
+        await marketHistoryViewer.deleteListing(1);
+        expect(marketHistoryViewer.currentPage).toBe(2);
+    });
+
+    test('deleting the last row of all leaves page 1', async () => {
+        marketHistoryViewer.listings = rows(1);
+        marketHistoryViewer.applyFilters();
+        marketHistoryViewer.currentPage = 1;
+        await marketHistoryViewer.deleteListing(1);
+        expect(marketHistoryViewer.currentPage).toBe(1);
+    });
+});
