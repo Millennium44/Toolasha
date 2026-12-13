@@ -1384,3 +1384,44 @@ describe('a group holding several tiers averages each tier on its own', () => {
         expect(groups[0].tierStats.map((t) => t.label)).toEqual(['T2', 'No tier']);
     });
 });
+
+describe('a team group holding several dungeons never averages one dungeon with another', () => {
+    const at = (dungeonName, tier, duration, minute) => ({
+        ...run('Aster,Briar', dungeonName),
+        tier,
+        duration,
+        timestamp: `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z`,
+    });
+
+    test('T1 of Pirate Cove and T1 of Constellation Temple read as two named lines', () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const groups = history.groupByTeam([
+            at('Pirate Cove', 1, 1_200_000, 1),
+            at('Pirate Cove', 1, 1_400_000, 2),
+            at('Constellation Temple', 1, 2_000_000, 3),
+            at('Constellation Temple', 1, 2_200_000, 4),
+            at('Constellation Temple', 1, 2_400_000, 5),
+            at('Constellation Temple', null, 9_000_000, 6),
+            at('Pirate Cove', 0, 600_000, 7),
+        ]);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].tierStats.map((t) => [t.label, t.stats.totalRuns, t.stats.avgTime])).toEqual([
+            ['Constellation Temple T1', 3, 2_200_000],
+            ['Constellation Temple No tier', 1, 9_000_000],
+            ['Pirate Cove T0', 1, 600_000],
+            ['Pirate Cove T1', 2, 1_300_000],
+        ]);
+        const text = render(history, groups).textContent;
+        expect(text).toContain('Constellation Temple T1 · Runs: 3 | Avg: 2200000ms');
+        expect(text).toContain('Pirate Cove T1 · Runs: 2 | Avg: 1300000ms');
+        // The two dungeons' five T1 clears are never one figure
+        expect(text).not.toContain('Runs: 5');
+    });
+
+    test('one dungeon at one tier in a team group keeps its single plain line', () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const groups = history.groupByTeam([at('Pirate Cove', 2, 100_000, 1), at('Pirate Cove', 2, 300_000, 2)]);
+        expect(groups[0].tierStats.map((t) => t.label)).toEqual(['T2']);
+        expect(render(history, groups).textContent).not.toContain('T2 ·');
+    });
+});

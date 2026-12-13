@@ -1826,6 +1826,22 @@ describe('confirming from the strip', () => {
             expect(bulkSell.statusNote).toBe('no longer in inventory');
         });
 
+        test('all kept back since the step opened: skipped as held, counted once, nothing pressed', () => {
+            openModal({ qty: 18 });
+            runAtStep0();
+            const heldBefore = bulkSell.heldCount;
+            // A craft queued while the sell form was open needs every one of the 18
+            plans.queued = { '/items/cheese': 18 };
+            try {
+                confirmBtn().click();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                expect(bulkSell.heldCount).toBe(heldBefore + 18);
+            } finally {
+                plans.queued = {};
+            }
+        });
+
         describe('gone with a modal open', () => {
             const addClose = (modal) => {
                 let closes = 0;
@@ -2064,6 +2080,43 @@ describe('confirming from the strip', () => {
             expect(statusText()).toContain('Press Next for the next item');
             confirmBtn().click();
             expect(bulkSell.index).toBe(1);
+        });
+
+        test('a cancel after a craft was queued while the form was open is still a cancel', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            vi.advanceTimersByTime(200);
+            // Queued while the sell form is open: 5 of the 18 are now kept back, none has left the bag
+            plans.queued = { '/items/cheese': 5 };
+            try {
+                modal.remove();
+                vi.advanceTimersByTime(200);
+                vi.advanceTimersByTime(3000);
+                expect(bulkSell.state).toBe('awaiting_next');
+                expect(bulkSell._sellAgain).toBe(0);
+                expect(statusText()).toContain('Press Next for the next item');
+            } finally {
+                plans.queued = {};
+            }
+        });
+
+        test('a sale with part of the bag kept back since leaves only the unkept part to sell again', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            vi.advanceTimersByTime(200);
+            modal.querySelector('button').click();
+            // 18 sold, 7 left, of which a craft queued meanwhile keeps 3
+            setCheese(7);
+            plans.queued = { '/items/cheese': 3 };
+            try {
+                modal.remove();
+                vi.advanceTimersByTime(200);
+                expect(bulkSell._sellAgain).toBe(4);
+                expect(bulkSell.current.count).toBe(4);
+            } finally {
+                plans.queued = {};
+            }
         });
 
         test('a cancel with the stack unchanged is unchanged', () => {
@@ -3892,6 +3945,27 @@ describe('the status bar and its Retry button', () => {
             bulkSell._prepareCurrent();
             expect(bulkSell.state).toBe('done');
             expect(retryOffered()).toBe(false);
+        });
+
+        test('a step held for queued actions counts its units once however often Retry is pressed', async () => {
+            setStack(100);
+            plans.queued = { [GOLEM]: 100 };
+            try {
+                bulkSell.heldCount = 0;
+                bulkSell._navigatedSinceClick = true;
+                bulkSell._prepareCurrent();
+                expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                expect(bulkSell.heldCount).toBe(100);
+                for (let press = 0; press < 2; press++) {
+                    expect(retryEnabled()).toBe(true);
+                    retryBtn().click();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                }
+                expect(bulkSell.heldCount).toBe(100);
+            } finally {
+                plans.queued = {};
+            }
         });
 
         test('not offered for a step the game refused on its merits', () => {

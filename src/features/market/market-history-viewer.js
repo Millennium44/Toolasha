@@ -69,6 +69,24 @@ export function importSummary({ imported, skipped, placed, total }) {
     );
 }
 
+/**
+ * Stop an import whose character changed while the existing listings were being read.
+ *
+ * The file was picked for the character on screen when the import began. After a switch, or inside its
+ * teardown, the read comes back empty (it will not mix two characters' logs), and the import would then write
+ * every row of the file into a torn-down or another character's log and take back tombstones for them.
+ * @param {string|null} importer - The character id captured when the import began
+ * @returns {void}
+ * @throws {Error} When the current character is no longer that one
+ */
+function assertSameImporter(importer) {
+    // The switch flag too: the teardown empties the log (the read's [] answer) while the id still names the
+    // departing character, and only moves it once the teardown has finished
+    if (dataManager.getIsCharacterSwitching?.() === true || dataManager.getCurrentCharacterId() !== importer) {
+        throw new Error('the character changed during the import, so nothing was imported. Import the file again');
+    }
+}
+
 class MarketHistoryViewer {
     constructor() {
         this.isInitialized = false;
@@ -1852,6 +1870,7 @@ class MarketHistoryViewer {
      */
     async importCSV(csvText) {
         let progressMsg = null;
+        const importer = dataManager.getCurrentCharacterId();
         try {
             // Parse CSV
             const lines = csvText.trim().split('\n');
@@ -1888,6 +1907,7 @@ class MarketHistoryViewer {
 
             // Load existing listings: the log and the archive both, so a row is a duplicate wherever it lives
             const existingListings = await estimatedListingAge.allPersonalListings();
+            assertSameImporter(importer);
             const existingIds = new Set(existingListings.map((l) => l.id));
 
             let imported = 0;
@@ -2003,6 +2023,7 @@ class MarketHistoryViewer {
                     status: normalizeImportedStatus(statusStr),
                 };
 
+                existingIds.add(id);
                 existingListings.push(listing);
                 importedListings.push(listing);
                 newAnchors.push({ id: listing.id, timestamp: listing.timestamp });
@@ -2094,6 +2115,7 @@ class MarketHistoryViewer {
      */
     async importEdibleToolsData(jsonText) {
         let progressMsg = null;
+        const importer = dataManager.getCurrentCharacterId();
         try {
             // Check for truncated file (only if it looks like an object)
             const trimmed = jsonText.trim();
@@ -2165,6 +2187,7 @@ class MarketHistoryViewer {
             // Convert imported format to Toolasha format. Existing rows are the log and the archive both,
             // so a row is a duplicate wherever it lives
             const existingListings = await estimatedListingAge.allPersonalListings();
+            assertSameImporter(importer);
             const existingIds = new Set(existingListings.map((l) => l.id));
 
             let imported = 0;
@@ -2210,6 +2233,7 @@ class MarketHistoryViewer {
                     status: normalizeImportedStatus(etListing.status),
                 };
 
+                existingIds.add(toolashaListing.id);
                 existingListings.push(toolashaListing);
                 importedListings.push(toolashaListing);
                 newAnchors.push({ id: toolashaListing.id, timestamp: toolashaListing.timestamp });

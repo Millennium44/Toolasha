@@ -74,6 +74,22 @@ describe('the registry', () => {
         listingMarkers.unregister('test-c');
     });
 
+    test("an old registration's remover leaves a newer one under the same name in place", () => {
+        const removeOld = listingMarkers.register('test-re', workingMarker);
+        const newer = { ...workingMarker, stateFor: () => ({ glyph: '!' }) };
+        const removeNew = listingMarkers.register('test-re', newer);
+
+        const seen = vi.fn();
+        const stop = listingMarkers.onChange(seen);
+        removeOld();
+        expect(listingMarkers.all().find((m) => m.name === 'test-re')?.stateFor).toBe(newer.stateFor);
+        expect(seen).not.toHaveBeenCalled();
+
+        removeNew();
+        expect(listingMarkers.all().map((m) => m.name)).not.toContain('test-re');
+        stop();
+    });
+
     test('removing something that was never there is not a change', () => {
         const seen = vi.fn();
         const stop = listingMarkers.onChange(seen);

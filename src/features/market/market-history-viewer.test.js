@@ -67,6 +67,8 @@ const storageMock = vi.hoisted(() => {
 const dataManagerMock = vi.hoisted(() => ({
     characterId: 'market123',
     getCurrentCharacterId: () => dataManagerMock.characterId,
+    switching: false,
+    getIsCharacterSwitching: () => dataManagerMock.switching,
     getCurrentCharacterGameMode: () => 'standard',
     getMarketListings: () => [],
     getItemDetails: () => ({ name: 'Item A' }),
@@ -519,6 +521,76 @@ describe('the archive behind the 90-day log', () => {
                 'Skipped: 1 duplicates or invalid rows\n' +
                 'Total: 4 listings'
         );
+    });
+
+    test('an id repeated within one CSV file is imported once and counted once', async () => {
+        withWidget();
+        estimatedListingAgeMock.importListingsDetailed.mockResolvedValue({ ok: true, toLog: 2, toArchive: 0 });
+
+        await marketHistoryViewer.importCSV(csvOf(556, 557, 556));
+
+        expect(estimatedListingAgeMock.importListingsDetailed.mock.calls[0][0].map((row) => row.id)).toEqual([
+            556, 557,
+        ]);
+        expect(estimatedListingAgeMock.addAnchors.mock.calls[0][0].map((anchor) => anchor.id)).toEqual([556, 557]);
+        expect(alertText()).toContain('Total: 2 listings');
+    });
+
+    test('an id repeated within one Edible Tools file is imported once', async () => {
+        const row = { createdTimestamp: '2026-02-01T00:00:00.000Z', itemHrid: '/items/a', status: 'filled' };
+        const payload = JSON.stringify([
+            { id: 1, ...row },
+            { id: 2, ...row },
+            { id: 1, ...row },
+        ]);
+
+        await marketHistoryViewer.importEdibleToolsData(payload);
+
+        expect(estimatedListingAgeMock.importListingsDetailed.mock.calls[0][0].map((r) => r.id)).toEqual([1, 2]);
+    });
+
+    test('a character switch while the existing listings are read imports nothing into the arriving character', async () => {
+        withWidget();
+        // The real read answers [] when a switch lands inside it, rather than a mix of two characters
+        estimatedListingAgeMock.allPersonalListings.mockImplementationOnce(async () => {
+            dataManagerMock.characterId = 'other456';
+            return [];
+        });
+
+        await expect(marketHistoryViewer.importCSV(csvOf(556))).rejects.toThrow(/character changed/);
+
+        expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
+        expect(estimatedListingAgeMock.addAnchors).not.toHaveBeenCalled();
+    });
+
+    test('a read that returns inside the switch teardown, before the id moves, imports nothing either', async () => {
+        withWidget();
+        // The order data-manager runs a switch in: the flag goes up, the awaited teardown empties the log
+        // (the read's [] answer), and only then does the current id change
+        estimatedListingAgeMock.allPersonalListings.mockImplementationOnce(async () => {
+            dataManagerMock.switching = true;
+            return [];
+        });
+
+        try {
+            await expect(marketHistoryViewer.importCSV(csvOf(556))).rejects.toThrow(/character changed/);
+        } finally {
+            dataManagerMock.switching = false;
+        }
+
+        expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
+    });
+
+    test('the same switch stops an Edible Tools import too', async () => {
+        estimatedListingAgeMock.allPersonalListings.mockImplementationOnce(async () => {
+            dataManagerMock.characterId = 'other456';
+            return [];
+        });
+        const payload = JSON.stringify([{ id: 1, createdTimestamp: '2026-02-01T00:00:00.000Z', itemHrid: '/items/a' }]);
+
+        await expect(marketHistoryViewer.importEdibleToolsData(payload)).rejects.toThrow(/character changed/);
+
+        expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
     });
 
     test('an Edible Tools row keeps its status; one the log does not record reads as unknown', async () => {

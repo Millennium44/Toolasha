@@ -22,6 +22,30 @@ Two alts in one guild finishing trials at the same moment in two tabs no longer 
 
 The action bar's items per hour counts a Seal of Gourmet, and the collection "time to next tier" sort now counts the community efficiency buff, the 3 s minimum action time and Gourmet copies.
 
+### Bulk Sell kept stacks counted right
+
+A craft queued while a sell form is open is no longer read as a sale, a press that finds the whole stack kept says "held" instead of "no longer in inventory", and Retry no longer counts the same kept units again.
+
+### Enhancing pick of the +0 protection copy sticks
+
+With an enhanced protection copy in the slot, picking the same item in "Price with" now prices its +0 copy and stays picked instead of reverting to Auto.
+
+### Sync keeps another device's edit after a stand-down
+
+When a background sync stood down on another device's change, the next automatic push could still overwrite it; it now merges first.
+
+### Listing import safer
+
+A listing import stops if you switch character partway through, and a listing repeated within one file is counted once in the import total.
+
+### Dungeon history team summaries split by dungeon
+
+A team that ran more than one dungeon now gets one summary line per dungeon and tier, instead of averaging one dungeon's tier with another's.
+
+### Belt advisor sells an old belt by its new name
+
+A sim build saved before the belt rename now gets a sale price for its belt in the advisor's net cost.
+
 ### Labyrinth torch plan counts the cleared entrance out
 
 The rush advisor counted the entrance room on every floor, which the game hands over already cleared and which costs no torch; each floor now needs one torch fewer (a full clear of floors 1-3 is 74, not 77).

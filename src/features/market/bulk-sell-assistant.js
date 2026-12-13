@@ -1744,7 +1744,16 @@ class BulkSellAssistant {
             // The modal is closed only when it is the sell form this step opened; one the player swapped in
             // is theirs and stays open, the way the changed-count path leaves it
             const openModal = document.querySelector('[class*="Modal_modalContainer"]');
-            this._skip('no longer in inventory', !openModal || !this._modalIdentityProblem(openModal));
+            const ours = !openModal || !this._modalIdentityProblem(openModal);
+            // Still in the bag but all of it kept back now (a craft queued or a reservation made since the step
+            // opened): said and counted as held, the way the step's own start says it, not as gone
+            const raw = this._rawLiveCount();
+            if (raw > 0 && this._keptNow() > 0) {
+                this._countKeptAsHeld(raw);
+                this._skip('held for queued actions or reservations', ours);
+                return false;
+            }
+            this._skip('no longer in inventory', ours);
             return false;
         }
         const queued = this.current.count;
@@ -2582,6 +2591,17 @@ class BulkSellAssistant {
     }
 
     /**
+     * Add the current step's stack to the held count when it turns out all kept back, once: units already
+     * counted (at the queue build, or by an earlier skip of this step that Retry restarted) are not added again.
+     * @param {number} raw - The stack in the bag now, kept units included
+     */
+    _countKeptAsHeld(raw) {
+        const counted = this.current.counted || 0;
+        this.heldCount += Math.max(0, raw - counted);
+        this.current.counted = Math.max(counted, raw);
+    }
+
+    /**
      * Units of the current step's item kept back right now, read live at every press: a craft queued after
      * the step opened, or a reservation made since, claims stock the step must not sell.
      * @returns {number}
@@ -2646,10 +2666,8 @@ class BulkSellAssistant {
         // vendor menu's "All" would no longer match). Gone entirely, there is nothing left to sell.
         const live = this._liveCount();
         if (live <= 0) {
-            // Units already counted as kept when the queue was built are not counted again
-            const stillUncounted = Math.max(0, this._rawLiveCount() - (this.current.counted || 0));
             if (this._keptNow() > 0 && this._rawLiveCount() > 0) {
-                this.heldCount += stillUncounted;
+                this._countKeptAsHeld(this._rawLiveCount());
                 this._skip('held for queued actions or reservations');
                 return;
             }
@@ -3142,7 +3160,9 @@ class BulkSellAssistant {
             const open = !!document.querySelector(selector);
             if (open) {
                 seen = true;
-                if (market) peak = Math.max(peak, this._liveCount());
+                // The bag itself, kept units included: a craft queued or a reservation made while the form is
+                // open moves what may be sold, not what is there, and must not read as a sale
+                if (market) peak = Math.max(peak, this._rawLiveCount());
                 this._closePeak = peak;
             } else if (seen) {
                 clearInterval(this.modalPoll);
@@ -3174,7 +3194,7 @@ class BulkSellAssistant {
         const selector = vendor ? '[class*="Item_actionMenu"]' : '[class*="Modal_modalContainer"]';
         const peak = vendor
             ? 0
-            : Math.max(this._closeSelector === selector ? this._closePeak || 0 : 0, this._liveCount());
+            : Math.max(this._closeSelector === selector ? this._closePeak || 0 : 0, this._rawLiveCount());
         this._watchClose(selector, { seen: true, peak });
     }
 
@@ -3190,8 +3210,9 @@ class BulkSellAssistant {
         const key = this._stepKey();
         const check = () => {
             if (this.state !== 'awaiting_next' || this._stepKey() !== key) return true;
+            // A sale is the bag falling below its peak; what is left to sell again excludes what is kept back
+            if (this._rawLiveCount() >= peak) return false;
             const live = this._liveCount();
-            if (live >= peak) return false;
             if (live > 0) {
                 this.current.count = live;
                 this._sellAgain = live;

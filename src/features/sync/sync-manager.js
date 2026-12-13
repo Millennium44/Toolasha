@@ -2639,10 +2639,12 @@ class SyncManager {
             // Not settled, so not `current`: the next silent pull downloads
             // again. The listing is still true, and the next push uses it.
             // A gist that replaced this device's push can carry its counter, so
-            // the push would not find it ahead: the note sends it to the merge
+            // the push would not find it ahead: the note sends it to the merge.
+            // So can one that moved to a counter below this device's: with its
+            // version recorded here, the push no longer sees it as moved either
             const standDown = {
                 ...(seen ? { [KEY_GIST_VERSION]: seen } : {}),
-                ...(replaced ? { [KEY_UNAPPLIED]: { since: remoteAt } } : {}),
+                ...(replaced || movedLower ? { [KEY_UNAPPLIED]: { since: remoteAt } } : {}),
             };
             if (Object.keys(standDown).length) await rememberLocal(standDown);
             console.warn('[Sync] Silent pull found both sides changed; the next automatic push merges them.');

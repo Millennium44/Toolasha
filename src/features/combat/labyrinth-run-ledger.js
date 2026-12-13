@@ -46,10 +46,10 @@
  *
  * From the game's own guide: floor 1 is a 4×4 grid, each floor one wider, to
  * 8×8 at floor 5 and beyond; entry at one corner, exit at the opposite. A
- * torch is spent per room entered, so a full clear costs the grid squared and
- * a rush costs the shortest corner-to-corner path — one room per step,
- * (g−1)+(g−1)+1 rooms. Those two figures per floor are what the rush-floor
- * advisor sums.
+ * torch is spent per room entered, and the entrance starts cleared (measured
+ * on floor 1, 2026-12-13), so a full clear costs the grid squared less one and
+ * a rush the shortest corner-to-corner path less the entrance — (g−1)+(g−1)
+ * rooms. Those two figures per floor are what the rush-floor advisor sums.
  */
 
 import config from '../../core/config.js';

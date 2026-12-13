@@ -938,6 +938,38 @@ describe('protection picker in the sweep', () => {
     });
 });
 
+describe('protection picker with an enhanced copy in the slot', () => {
+    const pickerOf = (panel) => panel.querySelector('.mwi-protsweep-pick');
+    const shownPick = (panel) => pickerOf(panel).querySelector('option[selected]')?.value ?? '';
+    const choose = async (panel, value) => {
+        const select = pickerOf(panel);
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const PROTECTOR = '/items/cheese_sword_protector';
+
+    test('picking the slot item with a +2 stack in the slot keeps the pick and prices its +0 copy', async () => {
+        state.prices[`${PROTECTOR}+2`] = 9_000;
+        const panel = buildPanel({ protection: 'cheese_sword_protector', protectionLevel: 2 });
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+        await choose(panel, '');
+        // The picker quotes what a pick prices: the +0 copy, not the +2 stack in the slot
+        const option = Array.from(pickerOf(panel).options).find((o) => o.value === PROTECTOR);
+        expect(option.textContent).toContain('4.00K');
+        expect(option.textContent).not.toContain('9.00K');
+
+        await choose(panel, PROTECTOR);
+        expect(shownPick(panel)).toBe(PROTECTOR);
+        expect(panel.textContent).toContain('your pick');
+        // A later render (an inventory or price change) keeps it
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+        expect(shownPick(panel)).toBe(PROTECTOR);
+        expect(panel.textContent).toContain('your pick');
+        await choose(panel, '');
+    });
+});
+
 describe('an enhancing material with no market ask and no recipe', () => {
     // The vendor price (Cheese sells for 100 to a shop) is not a quote: the panel shows the
     // material as unpriced and leaves it out of the totals, the way the tracker flags it

@@ -205,7 +205,10 @@ export function beltCosts(candidate, current, gameData, deps = {}) {
     if (buy === null) {
         net = { price: null, reason: market.reason };
     } else {
-        const proceeds = proceedsOf(current, d);
+        // Sold under the name the game lists now: a belt saved under its old hrid has no market of its own after the
+        // rename, so its resale read as unknown on every row (beltCandidates already resolves it the same way)
+        const sold = { ...current, hrid: resolveBeltHrid(current?.hrid, gameData?.itemDetailMap) };
+        const proceeds = proceedsOf(sold, d);
         net =
             proceeds === null
                 ? {
