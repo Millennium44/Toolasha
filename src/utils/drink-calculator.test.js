@@ -329,6 +329,28 @@ describe('calculateQueueTimeSeconds', () => {
         ]);
     });
 
+    test('a queued alchemy entry measures level efficiency from the alchemized item level', () => {
+        const ALCHEMY = '/action_types/alchemy';
+        game.actions['/actions/alchemy/coinify'] = { type: ALCHEMY, baseTimeCost: 20e9 };
+        game.initClientData.itemDetailMap['/items/egg'] = { name: 'Egg', itemLevel: 40 };
+        // Measured from level 1, an alchemist's whole level reads as efficiency (100%); from the egg's 40, none
+        parsers.stats = (details, { levelRequirementOverride }) => ({
+            actionTime: 20,
+            totalEfficiency: levelRequirementOverride === 40 ? 0 : 100,
+        });
+        game.currentActions = [
+            {
+                actionHrid: '/actions/alchemy/coinify',
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                primaryItemHash: 'c1::/item_locations/inventory::/items/egg::0',
+            },
+        ];
+
+        expect(calculateQueueTimeSeconds(ALCHEMY)).toBeCloseTo(200, 6);
+    });
+
     test('a finished or over-counted entry contributes nothing, never a negative', () => {
         game.currentActions = [
             { actionHrid: CHOP, hasMaxCount: true, maxCount: 10, currentCount: 10 },

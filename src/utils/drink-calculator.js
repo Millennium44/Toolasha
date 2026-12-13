@@ -18,6 +18,7 @@ import dataManager from '../core/data-manager.js';
 import { getDrinkConcentration } from './tea-parser.js';
 import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
 import { runningAction } from './combat-actions.js';
+import { alchemyLevelRequirement } from './alchemy-level.js';
 import { calculateActionStats } from './action-calculator.js';
 import { calculateEfficiencyMultiplier } from './efficiency.js';
 
@@ -221,6 +222,8 @@ export function calculateQueueTimeSeconds(actionTypeHrid) {
             includeCommunityBuff: true,
             includeBreakdown: false,
             actionContext: rowContext,
+            // Alchemy measures level efficiency from the alchemized item's level, as the other queue timers do
+            levelRequirementOverride: alchemyLevelRequirement(actionDetails, queuedAction, gameData.itemDetailMap),
         });
         if (!stats) continue;
 
