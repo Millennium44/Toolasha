@@ -1956,9 +1956,25 @@ export async function writeSyncGist(
             : { layout: 1, partsSent: chunkList.length, partsTotal: chunkList.length, bytesSent: payloadBytes };
 
         if (gistId) {
-            const updated = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
-                body: serialized.text,
-            });
+            let updated;
+            try {
+                updated = await apiExchange(token, 'PATCH', `/gists/${encodeURIComponent(gistId)}`, {
+                    body: serialized.text,
+                });
+            } catch (error) {
+                // The gist was there a moment ago (listed above). GitHub answers 404 to a token that may read a
+                // gist and not write it, and `not-found` would make this device forget its gist and everything
+                // it knows of the last exchange. One really deleted answers 404 to the next pull's read
+                if (error instanceof GistError && error.kind === 'not-found' && listing?.files) {
+                    throw new GistError(
+                        'auth',
+                        'GitHub let this token read the sync gist but not write it. Either the token is missing ' +
+                            'the "gist" scope, or the gist belongs to another GitHub account.',
+                        { githubMessage: error.githubMessage }
+                    );
+                }
+                throw error;
+            }
             // GitHub takes a PATCH unconditionally — the update endpoint has no
             // precondition and answers no 409 — so two devices that both listed
             // the gist before either wrote both succeed, and the later write
@@ -2333,11 +2349,16 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
         const version = historyVersions(exchange.data)?.[0] ?? null;
         // A split gist's manifest names the parts a split write may leave in place, and its counter and encryption
         // are what the write's guards read. GitHub leaves it out of a large gist's answer, so it is downloaded by
-        // its pinned URL (a few kilobytes, and from the raw cache when this tab has it). A chunk gist is listed as
-        // it always was
+        // its pinned URL (a few kilobytes, and from the raw cache when this tab has it). A chunk gist's is read the
+        // same way, for the counter and the encryption: unread, a push wrote a counter the gist already had, and an
+        // unencrypted gist read as encrypted. Its order stays untold (`unordered`): a write that could not read the
+        // counter may have put a lower one over a higher, so a push that finds the gist moved merges rather than
+        // judge it older
         const manifestFile = exchange.data?.files?.[MANIFEST_FILE];
-        if (files && listed.manifestUnknown && manifestFile && Object.keys(files).some(isPartFileName)) {
-            listed = (await readListedManifest(token, exchange.data.files, manifestFile)) ?? listed;
+        if (files && listed.manifestUnknown && manifestFile) {
+            const read = await readListedManifest(token, exchange.data.files, manifestFile);
+            const split = Object.keys(files).some(isPartFileName);
+            if (read) listed = split ? read : { ...read, unordered: true };
         }
         if (listed.manifest) rememberManifest(gistId, version, listed.manifest);
         return files
@@ -2410,7 +2431,7 @@ async function readListedManifest(token, files, manifestFile) {
         text = await readFileContent(token, manifestFile, MANIFEST_FILE);
     } catch (error) {
         // Not read: the listing keeps saying its manifest is unknown
-        console.warn('[GistClient] Could not read the manifest of a split gist:', error?.message || error);
+        console.warn('[GistClient] Could not read the manifest of a large gist:', error?.message || error);
         return null;
     }
     // Read: one that does not parse, or is not a sync manifest, names nothing (a Push replaces it)

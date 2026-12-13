@@ -491,7 +491,11 @@ class SyncManager {
             this.settingListeners.push([key, forgetMergeChoice]);
         }
         // Another token may reach another account's gists: nothing read with the old one is kept
-        const forgetChunks = () => clearRawFileCache();
+        const forgetChunks = () => {
+            clearRawFileCache();
+            // Whether this one works is news, whatever was said of the last
+            this._forgetAuthNotices();
+        };
         config.onSettingChange('sync_token', forgetChunks);
         this.settingListeners.push(['sync_token', forgetChunks]);
         // The held upload is only ever read as the gist this device's last push left: another token or
@@ -1036,6 +1040,10 @@ class SyncManager {
                             ? (listed) =>
                                   (!merged && Boolean(unapplied)) ||
                                   (Boolean(listed.unordered) && listingMoved(listed, known)) ||
+                                  // A manifest GitHub left out of a large gist's answer, at a version this device
+                                  // only saw (a silent pull that stood down on it): that version holds an
+                                  // exchange not taken here, and nothing in the listing says so
+                                  (!merged && Boolean(listed.manifestUnknown) && !known?.current) ||
                                   isNewer(listed.exportedAt, aheadOf.at, listed.syncSeq, aheadOf.seq)
                             : heldTo
                               ? (listed) => listingMoved(listed, heldTo)
@@ -3440,6 +3448,16 @@ class SyncManager {
     }
 
     /**
+     * Let the next token failure be said again: a push went up with the token, or it was changed.
+     * @private
+     */
+    _forgetAuthNotices() {
+        for (const key of [...(this._toastedSilently || [])]) {
+            if (key.startsWith('auth:')) this._toastedSilently.delete(key);
+        }
+    }
+
+    /**
      * A one-line summary for the settings panel.
      * @returns {Promise<string>} Status text
      */
@@ -4355,6 +4373,7 @@ class SyncManager {
             if (label === 'push' && outcome?.ok && !outcome.skipped) {
                 this._toastedSilently?.delete('store-unreadable');
                 this._toastedSilently?.delete(DAMAGED_RECORD_NOTICE);
+                this._forgetAuthNotices();
             }
             return outcome;
         } catch (error) {
@@ -4373,7 +4392,10 @@ class SyncManager {
                 const once = ONCE_A_SESSION_KINDS.has(error.kind);
                 // A damaged record has its own key: a failed read that clears by itself must not use up the
                 // one notice of a record the player has to act on
-                const repeat = error.notice || (error.kind === 'parse' ? `${error.kind}:${error.message}` : error.kind);
+                // A token that may not write the gist and one GitHub rejects are both `auth`: told apart by message,
+                // so the second is still said after the first
+                const byMessage = error.kind === 'parse' || error.kind === 'auth';
+                const repeat = error.notice || (byMessage ? `${error.kind}:${error.message}` : error.kind);
                 this._toastedSilently = this._toastedSilently || new Set();
                 if (silent && once && this._toastedSilently.has(repeat)) {
                     return { ok: false, reason: error.kind };
@@ -4445,7 +4467,7 @@ const REMEDIES = {
 /** Failures an unattended sync toasts once a session rather than on every interval */
 // A store that cannot be read whole (`store-unreadable`) is usually one that stays slow or wedged, and fails
 // every interval the same way until it recovers or the page reloads; said once, and again after a sync succeeds
-const ONCE_A_SESSION_KINDS = new Set(['parse', 'ambiguous', 'wrong-server', 'store-unreadable']);
+const ONCE_A_SESSION_KINDS = new Set(['auth', 'parse', 'ambiguous', 'wrong-server', 'store-unreadable']);
 
 /** The once-a-session notice key of a sync record damaged on disk, apart from a read that failed for now */
 const DAMAGED_RECORD_NOTICE = DAMAGED_SYNC_RECORD_NOTICE;

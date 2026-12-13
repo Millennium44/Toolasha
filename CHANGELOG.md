@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync no longer overwrites another device's changes
+
+- With a large sync gist and changes on two devices, an automatic upload could replace the other device's changes. It now merges them first.
+- Settings you chose no longer go up marked as defaults, which let another device's default replace them.
+- A token that can read your gist but not write it now says so once, instead of unlinking the gist.
+
 ### Shrouded rooms no longer count as wins
 
 - A labyrinth room you lost and then shrouded no longer raises your clear rate or sets a best level.

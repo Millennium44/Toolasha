@@ -135,6 +135,11 @@ function gistBody(files, history) {
 async function route(url, init = {}) {
     const method = init.method || 'GET';
     if (url.startsWith(RAW_HOST)) {
+        // The next downloads of the manifest fail, as GitHub's file host failing for a moment
+        if (gist.failRawManifest > 0 && url.endsWith(`/${MANIFEST_FILE}`)) {
+            gist.failRawManifest -= 1;
+            return { status: 500, body: 'Server Error' };
+        }
         const text = gist.blobs.get(url.slice(RAW_HOST.length).split('/')[1]);
         return text === undefined ? { status: 404, body: 'Not Found' } : { status: 200, body: text };
     }
@@ -156,6 +161,8 @@ async function route(url, init = {}) {
         return { status: 200, body: gistBody(gist.files, gist.history), headers: { etag: `W/"${gist.history[0]}"` } };
     }
     if (path === `/gists/${GIST}` && method === 'PATCH') {
+        // A token that may read this gist and not write it
+        if (gist.readOnly) return { status: 404, body: { message: 'Not Found' } };
         const body = JSON.parse(init.body);
         if (gist.beforePatch) {
             const hook = gist.beforePatch;
@@ -204,6 +211,7 @@ beforeEach(() => {
         holdManifestWrite: null,
         afterCommit: null,
         failRevisions: new Set(),
+        failRawManifest: 0,
         times: new Map(),
         clock: null,
     };
@@ -702,6 +710,19 @@ describe('a device that never chose a layout follows the gist', () => {
         expect(holdsParts()).toBe(false);
     });
 
+    test('a gist this token may read but not write is not forgotten', async () => {
+        const seen = await olderBuildPush(textOf('older build'));
+        joinedAt(seen, false);
+        device.records.set('toolasha_sync_baseline', { 'settings/x': 'h' });
+        gist.readOnly = true;
+        const head = gist.history[0];
+        expect(await pushQuietly()).toEqual({ ok: false, reason: 'auth' });
+        expect(gist.history[0]).toBe(head);
+        expect(device.records.get('toolasha_sync_gistId')).toBe(GIST);
+        expect(device.records.get('toolasha_sync_lastSyncedAt')).toBe(seen.exportedAt);
+        expect(device.records.get('toolasha_sync_baseline')).toEqual({ 'settings/x': 'h' });
+    });
+
     test('a gist that holds nothing of this sync takes the default: split', async () => {
         joinedAt({ exportedAt: '2026-12-01T00:00:00.000Z', syncSeq: 0 }, true);
         expect(await pushQuietly()).toMatchObject({ ok: true });
@@ -783,6 +804,88 @@ describe('a device that never chose a layout follows the gist', () => {
         const folded = await headPayload();
         expect(folded).toContain('"actionSortMode_mine"');
         expect(folded).toContain('"actionSortMode_older build"');
+    });
+
+    /**
+     * A chunk gist of a few megabytes: GitHub's answer leaves the manifest out. Worst failure: another device's
+     * change overwritten by an automatic push, and then pulled back as lost by that device too. Mild: a merge more.
+     */
+    describe('a large chunk gist whose answer leaves the manifest out', () => {
+        /** A payload with one whole key both devices know, and this device's own beside it when it has one */
+        function shared(value, mine = null) {
+            const payload = JSON.parse(textOf('common'));
+            payload.stores.settings.actionSortMode_shared = { value };
+            if (mine) payload.stores.settings.actionSortMode_mine = { value: mine };
+            return JSON.stringify(payload);
+        }
+
+        /** Both devices in step; the other one then changes the shared key and pushes, and this one changes its own */
+        async function otherDevicePushed() {
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            const base = shared('before');
+            joinedAt(await olderBuildPush(base, { syncSeq: 5 }), false);
+            device.records.set('toolasha_sync_lastHash', contentHash(base));
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(base));
+            await olderBuildPush(shared('changed there'), {
+                syncSeq: 6,
+                exportedAt: '2026-12-02T11:00:00.000Z',
+            });
+            device.localText = shared('before', 'changed here');
+        }
+
+        async function standDown() {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'conflict' });
+            } finally {
+                warn.mockRestore();
+            }
+            expect(device.records.get('toolasha_sync_gistVersion')).toMatchObject({ current: false });
+        }
+
+        test.each([
+            ['', 0],
+            // Both tries of one download (the page's, then the authenticated one)
+            [', its manifest not downloading for a moment', 2],
+        ])('a push after a pull that stood down keeps the other device’s change%s', async (_case, failures) => {
+            await otherDevicePushed();
+            await standDown();
+            clearRawFileCache();
+            gist.failRawManifest = failures;
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(gist.failRawManifest).toBe(0);
+            const { settings } = JSON.parse(await headPayload()).stores;
+            expect(settings.actionSortMode_shared).toEqual({ value: 'changed there' });
+            expect(settings.actionSortMode_mine).toEqual({ value: 'changed here' });
+        });
+
+        test('the merge goes up with a counter above the gist’s', async () => {
+            await otherDevicePushed();
+            await standDown();
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().syncSeq).toBeGreaterThan(6);
+        });
+
+        test('a pressed Push writes a counter above a gist this device is far behind', async () => {
+            joinedAt(await olderBuildPush(shared('before'), { syncSeq: 5 }), false);
+            await olderBuildPush(shared('changed there'), { syncSeq: 9, exportedAt: '2026-12-02T11:00:00.000Z' });
+            expect(await pushQuietly({ silent: true })).toMatchObject({ ok: true });
+            expect(headManifest().syncSeq).toBeGreaterThan(9);
+        });
+
+        test('an unencrypted gist takes an automatic push from a device with no passphrase', async () => {
+            const { serverKind } = await import('./sync-server.js');
+            const text = shared('before');
+            const chunks = chunkPayload(text);
+            const manifest = manifestFor(text, { server: serverKind(), chunks: chunks.length, syncSeq: 5 });
+            await writeSyncGist('tok', GIST, manifest, chunks, 0, null);
+            joinedAt(manifest, false);
+            device.settings.sync_passphrase = '';
+            device.localText = shared('before', 'changed here');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            expect(headManifest().encrypted).toBeUndefined();
+            expect(await headPayload()).toContain('"actionSortMode_mine"');
+        });
     });
 
     /**

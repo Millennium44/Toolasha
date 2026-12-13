@@ -1383,6 +1383,41 @@ describe('failure messages', () => {
         expect(toast.duration).toBe(0);
     });
 
+    test('a token problem is said once by the automatic pushes, and again when it is another one or comes back', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        let edits = 10;
+        const quietPush = async () => {
+            payload.text = `{"local":${(edits += 1)}}`;
+            return syncManager.push({ silent: true, unattended: true });
+        };
+        const said = () => toasts.map((toast) => toast.message).filter((message) => message.includes('token'));
+        const cannotWrite = new FakeGistError('auth', 'GitHub let this token read the sync gist but not write it.');
+        const rejected = new FakeGistError('auth', 'GitHub rejected the token.');
+
+        gist.writeError = cannotWrite;
+        for (let tick = 0; tick < 3; tick += 1) expect(await quietPush()).toMatchObject({ reason: 'auth' });
+        expect(said()).toHaveLength(1);
+
+        // Then revoked: another problem, said once too
+        gist.writeError = rejected;
+        for (let tick = 0; tick < 3; tick += 1) await quietPush();
+        expect(said()).toHaveLength(2);
+        expect(said()[1]).toContain('rejected');
+
+        // A pressed Push always says it
+        await syncManager.push();
+        expect(said()).toHaveLength(3);
+
+        // It works again, then is revoked again
+        gist.writeError = null;
+        expect(await quietPush()).toMatchObject({ ok: true });
+        gist.writeError = rejected;
+        await quietPush();
+        await quietPush();
+        expect(said()).toHaveLength(4);
+    });
+
     test('says pull when it was the pull', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         gist.readError = new FakeGistError('parse', 'The sync gist manifest is corrupt.');
