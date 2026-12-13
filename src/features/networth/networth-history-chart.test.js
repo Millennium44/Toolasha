@@ -634,3 +634,44 @@ describe('picking dates and then pressing a toggle', () => {
         expect(networthHistoryChart.currentRange).toBe('7d');
     });
 });
+
+describe('which stretches of the line are gaps', () => {
+    const HOUR = 60 * 60 * 1000;
+    const T0 = Date.parse('2026-08-01T00:00:00Z');
+    const point = (hours, total, extra = {}) => ({
+        t: T0 + hours * HOUR,
+        total,
+        nonExcluded: total,
+        ...extra,
+    });
+    const totals = async (points) => {
+        getHistory.mockReturnValue(points);
+        await networthHistoryChart.openModal();
+        return findDataset('Total Net Worth').data.map((p) => (Number.isNaN(p.y) ? 'gap' : p.y));
+    };
+
+    test('a quiet stretch stored as its first and last point draws flat, however long', async () => {
+        // History compacts a run of unchanged readings to two points ten and forty hours apart
+        expect(await totals([point(0, 100), point(10, 100), point(50, 100)])).toEqual([100, 100, 100]);
+    });
+
+    test('a break between points that differ is missing data, and breaks the line', async () => {
+        expect(await totals([point(0, 100), point(1, 100), point(20, 150), point(21, 150)])).toEqual([
+            100,
+            100,
+            'gap',
+            150,
+            150,
+        ]);
+    });
+
+    test('equal totals with a different tax stamped on both are a change, so the break stays', async () => {
+        expect(await totals([point(0, 100, { tax: 5 }), point(10, 100, { tax: 9 })])).toEqual([100, 'gap', 100]);
+        // A reading with no tax stamped compares on the total alone, as the compaction does
+        expect(await totals([point(0, 100), point(10, 100, { tax: 9 })])).toEqual([100, 100]);
+    });
+
+    test('points under the threshold are never a gap, equal or not', async () => {
+        expect(await totals([point(0, 100), point(1.5, 130)])).toEqual([100, 130]);
+    });
+});

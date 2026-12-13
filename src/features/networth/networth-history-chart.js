@@ -59,6 +59,27 @@ export function computeAllTimeExtremes(history) {
 export const MODAL_ID = 'mwi-nw-chart-modal';
 export const CHART_BUTTON_ID = 'mwi-networth-chart-btn';
 
+/**
+ * Whether two neighboring history points leave real missing data between them, so the line breaks.
+ *
+ * History keeps only the first and last point of a run of readings that did not change
+ * (`pushSnapshot`), so a quiet stretch of any length is stored as two points with the same
+ * figures, however many hourly readings it held. That is a flat line, not a gap. Two neighboring points
+ * that differ and are more than the threshold apart cannot both have been taken by hourly readings with
+ * nothing between them kept, so the readings between them are missing (Toolasha was not running).
+ * The same test as the compaction decides "unchanged": the total, and the tax where both are stamped.
+ * @param {{t: number, total: number, tax?: number}} previous - The earlier point
+ * @param {{t: number, total: number, tax?: number}} next - The later point
+ * @returns {boolean} True when the line should break between them
+ */
+export function isDataGap(previous, next) {
+    if (next.t - previous.t <= GAP_THRESHOLD_MS) return false;
+    const unchanged =
+        previous.total === next.total &&
+        !(Number.isFinite(previous.tax) && Number.isFinite(next.tax) && previous.tax !== next.tax);
+    return !unchanged;
+}
+
 class NetworthHistoryChart {
     constructor() {
         this.chartInstance = null;
@@ -752,7 +773,7 @@ class NetworthHistoryChart {
             let currentSegment = [filtered[0]];
 
             for (let i = 1; i < filtered.length; i++) {
-                if (filtered[i].t - filtered[i - 1].t > GAP_THRESHOLD_MS) {
+                if (isDataGap(filtered[i - 1], filtered[i])) {
                     segments.push(currentSegment);
                     currentSegment = [filtered[i]];
                 } else {
