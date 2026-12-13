@@ -20,6 +20,7 @@ const game = vi.hoisted(() => ({
     calls: [],
     loadoutAsks: [],
     handlers: {},
+    personal: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -35,7 +36,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getElapsedSecondsInCurrentUnit: () => 0,
         getIsCharacterSwitching: () => false,
         getAchievementBuffFlatBoost: () => 0,
-        getPersonalBuffFlatBoost: () => 0,
+        getPersonalBuffFlatBoost: (type, buffType) => game.personal[buffType] || 0,
         on: (event, handler) => {
             game.handlers[event] = handler;
         },
@@ -120,6 +121,7 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         game.calls = [];
         game.loadoutAsks = [];
         game.handlers = {};
+        game.personal = {};
         game.action = {
             id: 7,
             actionHrid: FORAGE.hrid,
@@ -157,6 +159,27 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         game.loadoutDrinks = [];
         actionTimeDisplay.updateDisplay();
         expect(stats()).toContain('(1000 items/hr)');
+    });
+
+    test('a Seal of Gourmet adds to the Gourmet tea, as the profit figures count it', () => {
+        document.body.innerHTML = '<div class="Header_actionName_abc123">Donut</div>';
+        game.details = COOK;
+        game.action.actionHrid = COOK.hrid;
+        game.loadoutDrinks = [{ itemHrid: GOURMET_TEA }];
+        game.personal = { '/buff_types/gourmet': 0.1 };
+        actionTimeDisplay.updateDisplay();
+        // 1000 crafts/hr x (1 + tea 1 + seal 0.1)
+        expect(stats()).toContain('(2100 items/hr)');
+    });
+
+    test('a Seal of Gourmet alone still counts', () => {
+        document.body.innerHTML = '<div class="Header_actionName_abc123">Donut</div>';
+        game.details = COOK;
+        game.action.actionHrid = COOK.hrid;
+        game.loadoutDrinks = [];
+        game.personal = { '/buff_types/gourmet': 0.1 };
+        actionTimeDisplay.updateDisplay();
+        expect(stats()).toContain('(1100 items/hr)');
     });
 
     test('speed and efficiency get the same context', () => {
