@@ -103,7 +103,8 @@ vi.mock('../../../utils/adoption-consent.js', () => ({
 }));
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
-const { addItem, removeItem, flushConfigWrites, addLoadoutBinding } = await import('./custom-tabs-data.js');
+const { addItem, removeItem, flushConfigWrites, addLoadoutBinding, bindingSignature } =
+    await import('./custom-tabs-data.js');
 
 const SWORD = '/items/sword';
 
@@ -386,7 +387,15 @@ describe('a binding that records its loadout id', () => {
         const config = boundConfig();
         config.tabs[0].items = [...items];
         config.tabs[0].loadoutBindings = { Main: [...items] };
-        if (ids) config.tabs[0].loadoutBindingIds = ids;
+        if (ids) {
+            // `{ Main: '12' }` is proven for the items as bound; `{ Main: { id, sig } }` is taken as written
+            config.tabs[0].loadoutBindingIds = Object.fromEntries(
+                Object.entries(ids).map(([name, id]) => [
+                    name,
+                    typeof id === 'object' ? id : { id, sig: bindingSignature(items) },
+                ])
+            );
+        }
         storageMock.storeFor('settings').set('char1_inventoryTabs_config', config);
         ui = new CustomTabsUI();
         await ui.initialize();
@@ -402,7 +411,7 @@ describe('a binding that records its loadout id', () => {
 
         ui._onLoadoutSnapshotUpdate();
         expect(ui._config.tabs[0].items.sort()).toEqual([HAT, SHEARS, SWORD].sort());
-        expect(ui._config.tabs[0].loadoutBindingIds).toEqual({ Main: '12' });
+        expect(ui._config.tabs[0].loadoutBindingIds.Main.id).toBe('12');
     });
 
     test('a record with no id still goes by name', async () => {
@@ -442,24 +451,47 @@ describe('a binding that records its loadout id', () => {
         expect(ui._config.tabs[0].loadoutBindingIds).toBeUndefined();
     });
 
-    test('a stale id naming a loadout now called something else does not override the name', async () => {
-        // Id 11 now belongs to a loadout renamed "Alt"; "Main" is another loadout (12)
+    test('a loadout renamed away, with a new one saved under the old name, keeps its own items', async () => {
         loadoutSnapshotMock.snapshots = {
-            11: { name: 'Alt', equipment: worn(SWORD) },
-            12: { name: 'Main', equipment: worn(BRUSH, HAT, SHEARS) },
+            11: { name: 'Main old', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(SHEARS, SWORD) },
         };
         await bindTo([BRUSH, HAT], { Main: '11' });
 
         ui._onLoadoutSnapshotUpdate();
-        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SHEARS]);
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT]);
+        expect(ui._config.tabs[0].loadoutBindings.Main).toEqual([BRUSH, HAT]);
+    });
+
+    test('an id left by an older build that rewrote the binding is not trusted', async () => {
+        // The id was written for [SWORD]; an older build re-bound "Main" to another loadout's items
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'D', equipment: worn(SWORD) },
+            13: { name: 'E', equipment: worn(BRUSH, HAT) },
+        };
+        await bindTo([BRUSH, HAT], { Main: { id: '11', sig: bindingSignature([SWORD]) } });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).not.toContain(SWORD);
+    });
+
+    test('a plain id from an unproven form is read by name', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT, SWORD) },
+            12: { name: 'Main', equipment: worn(SHEARS, HAT) },
+        };
+        await bindTo([BRUSH, HAT], { Main: { id: '12' } });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SWORD]);
     });
 
     test('adding a second same-named loadout to the tab drops the id rather than keep one of two', () => {
         let c = { version: 1, tabs: [{ id: 't', name: 'T', items: [], children: [] }] };
         c = addLoadoutBinding(c, 't', 'Main', [BRUSH], '11');
-        expect(c.tabs[0].loadoutBindingIds).toEqual({ Main: '11' });
+        expect(c.tabs[0].loadoutBindingIds.Main.id).toBe('11');
         c = addLoadoutBinding(c, 't', 'Main', [HAT], '11');
-        expect(c.tabs[0].loadoutBindingIds).toEqual({ Main: '11' });
+        expect(c.tabs[0].loadoutBindingIds.Main.id).toBe('11');
         c = addLoadoutBinding(c, 't', 'Main', [SHEARS], '12');
         expect(c.tabs[0].loadoutBindingIds).toBeUndefined();
         expect(c.tabs[0].loadoutBindings.Main).toEqual([BRUSH, HAT, SHEARS]);

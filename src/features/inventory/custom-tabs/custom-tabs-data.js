@@ -1980,12 +1980,23 @@ export function getBaseHrid(hrid) {
 }
 
 /**
+ * What a binding's list says about its loadout, for the id to prove it still belongs to the binding: the base items,
+ * sorted, so an enhancement level moving does not change it.
+ * @param {string[]} items
+ * @returns {string}
+ */
+export function bindingSignature(items) {
+    return [...new Set((items || []).map(getBaseHrid))].sort().join('|');
+}
+
+/**
  * Record which items were added from a loadout
  *
- * `loadoutId` is stored beside the name in `tab.loadoutBindingIds` (`{ [loadoutName]: loadoutId }`, optional): a
- * reader that finds its loadout by that id is not fooled by two loadouts of one name. A name that already holds items
- * from another loadout (no id on record, or a different one) is ambiguous, so its id is dropped and readers fall back
- * to the name, as they do for a record from before ids existed.
+ * `loadoutId` is stored beside the name in `tab.loadoutBindingIds` (`{ [loadoutName]: { id, sig } }`, optional), `sig`
+ * being the binding's `bindingSignature` as this build last wrote it. The id is trusted only while `sig` still matches
+ * the binding, so a binding another build rewrote or replaced (it never touches the id) is read by name again. A name
+ * that already holds items from another loadout (no id on record, or a different one) is ambiguous, so its id is
+ * dropped and readers fall back to the name, as they do for a record from before ids existed.
  * @param {Object} config
  * @param {string} tabId
  * @param {string} loadoutName
@@ -2004,12 +2015,16 @@ export function addLoadoutBinding(config, tabId, loadoutName, items, loadoutId) 
     const merged = new Set(existing);
     for (const h of items) merged.add(h);
     result.tab.loadoutBindings[loadoutName] = [...merged];
+    const recorded = result.tab.loadoutBindingIds?.[loadoutName];
+    const recordedId = recorded && typeof recorded === 'object' ? recorded.id : undefined;
     if (loadoutId !== undefined && loadoutId !== null && loadoutId !== '') {
         const id = String(loadoutId);
-        const recorded = result.tab.loadoutBindingIds?.[loadoutName];
-        if (isNew || recorded === id) {
+        if (isNew || (recordedId === id && recorded.sig === bindingSignature(existing))) {
             if (!result.tab.loadoutBindingIds) result.tab.loadoutBindingIds = {};
-            result.tab.loadoutBindingIds[loadoutName] = id;
+            result.tab.loadoutBindingIds[loadoutName] = {
+                id,
+                sig: bindingSignature(result.tab.loadoutBindings[loadoutName]),
+            };
         } else if (recorded !== undefined) {
             delete result.tab.loadoutBindingIds[loadoutName];
             if (Object.keys(result.tab.loadoutBindingIds).length === 0) delete result.tab.loadoutBindingIds;
@@ -2021,21 +2036,19 @@ export function addLoadoutBinding(config, tabId, loadoutName, items, loadoutId) 
 /**
  * The loadout a binding means, by its recorded id.
  *
- * Null when no id is recorded or it is not among the snapshots (an older record, a deleted loadout), and the caller
- * goes by name. An id that now names a loadout of another name is taken only when nothing carries the bound name
- * any more (the loadout was renamed); where another loadout holds that name, the id is stale and the name decides.
+ * Null when no id is recorded, it is not among the snapshots (an older record, a deleted loadout), or its signature no
+ * longer matches the binding (another build rewrote it, so the id may be another binding's), and the caller goes by
+ * name. Otherwise the id wins even when another loadout now holds the bound name (the loadout was renamed).
  * @param {Object} snapshots - The loadout snapshots, by loadout id
  * @param {Object} tab - The tab holding the binding
  * @param {string} loadoutName - The bound name
  * @returns {Object|null} The snapshot, or null to go by name
  */
 export function snapshotForBinding(snapshots, tab, loadoutName) {
-    const id = tab?.loadoutBindingIds?.[loadoutName];
-    if (id === undefined || id === null || !snapshots) return null;
-    const snapshot = snapshots[id];
-    if (!snapshot) return null;
-    if (snapshot.name === loadoutName) return snapshot;
-    return Object.values(snapshots).some((s) => s.name === loadoutName) ? null : snapshot;
+    const entry = tab?.loadoutBindingIds?.[loadoutName];
+    if (!entry || typeof entry !== 'object' || entry.id === undefined || !snapshots) return null;
+    if (entry.sig !== bindingSignature(tab.loadoutBindings?.[loadoutName])) return null;
+    return snapshots[entry.id] || null;
 }
 
 /**
@@ -2139,6 +2152,9 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
     const bindingChanged =
         oldBound.length !== newSnapshotItems.length || oldBound.some((h, i) => h !== newSnapshotItems[i]);
     tab.loadoutBindings[loadoutName] = [...newSnapshotItems];
+    if (tab.loadoutBindingIds?.[loadoutName]?.id !== undefined) {
+        tab.loadoutBindingIds[loadoutName].sig = bindingSignature(newSnapshotItems);
+    }
     return { config: c, changed, bindingChanged };
 }
 
