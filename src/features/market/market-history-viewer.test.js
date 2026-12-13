@@ -979,6 +979,30 @@ describe('saved filters that match no rows', () => {
         marketHistoryViewer.modal = null;
     });
 
+    test('Clear filters also resets the search box and the Type and Status dropdowns', async () => {
+        marketHistoryViewer.listings = [row(1, '/items/a'), row(2, '/items/b')];
+        marketHistoryViewer.searchTerm = 'zzzqqq';
+        marketHistoryViewer.typeFilter = 'buy';
+        marketHistoryViewer.statusFilter = 'active';
+        proto.applyFilters.call(marketHistoryViewer);
+        expect(marketHistoryViewer.filteredListings).toHaveLength(0);
+
+        marketHistoryViewer.modal = document.createElement('div');
+        const container = document.createElement('div');
+        container.className = 'mwi-market-history-table-container';
+        marketHistoryViewer.modal.appendChild(container);
+        marketHistoryViewer.renderControls = vi.fn();
+        marketHistoryViewer.renderPagination = vi.fn();
+        proto.renderTable.call(marketHistoryViewer);
+        container.querySelector('.mwi-no-match-clear-filters').click();
+        await vi.waitFor(() => expect(marketHistoryViewer.filteredListings).toHaveLength(2));
+        expect(marketHistoryViewer.searchTerm).toBe('');
+        expect(marketHistoryViewer.typeFilter).toBe('all');
+        expect(marketHistoryViewer.statusFilter).toBe('all');
+        expect(marketHistoryViewer.renderControls).toHaveBeenCalled();
+        marketHistoryViewer.modal = null;
+    });
+
     test('a selection that still has company is still cleaned up as before', () => {
         marketHistoryViewer.listings = [row(1, '/items/a'), row(2, '/items/b')];
         marketHistoryViewer.filters.selectedItems = ['/items/a', '/items/gone'];

@@ -1466,7 +1466,7 @@ class MarketHistoryViewer {
                 clearBtn.textContent = 'Clear filters';
                 styleGameButton(clearBtn, 'quiet');
                 clearBtn.style.marginLeft = '10px';
-                clearBtn.addEventListener('click', () => this.clearAllFilters());
+                clearBtn.addEventListener('click', () => this.clearEveryFilter());
                 cell.appendChild(clearBtn);
             }
             row.appendChild(cell);
@@ -3061,6 +3061,18 @@ class MarketHistoryViewer {
         popup.appendChild(buttonContainer);
 
         return popup;
+    }
+
+    /**
+     * Clear every filter that can hide rows, the search box and the Type and Status dropdowns as well as the
+     * saved column filters: the "No rows match" way out must always show rows again.
+     */
+    async clearEveryFilter() {
+        this.searchTerm = '';
+        this.typeFilter = 'all';
+        this.statusFilter = 'all';
+        await this.clearAllFilters();
+        this.renderControls?.();
     }
 
     /**
