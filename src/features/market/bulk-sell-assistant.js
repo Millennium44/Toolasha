@@ -63,7 +63,11 @@ import {
 } from '../../utils/number-parser.js';
 import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
-import { reservedElsewhere } from '../../utils/inventory-reservations.js';
+import {
+    reservedElsewhere,
+    ensureReservationsLoaded,
+    reservationsReadable,
+} from '../../utils/inventory-reservations.js';
 import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
@@ -294,6 +298,28 @@ export function favoritesHeld() {
 const SELL_QUEUE_OWNER = 'sellQueue';
 
 /**
+ * Inputs (keyed like the queue tally: `hrid`, or `hrid@level` for an enhanced upgrade input) of every queued
+ * unlimited row. The shared queue tally skips an unlimited row because its need has no end, so a bulk sell
+ * holds the whole stack of each of its inputs instead: it will keep consuming whatever is there. Local to the
+ * bulk sell on purpose; other readers of the tally are unchanged.
+ * @returns {Set<string>}
+ */
+function unlimitedRowInputs() {
+    const keys = new Set();
+    try {
+        for (const action of dataManager.getCurrentActions?.() || []) {
+            if (!action || action.isDone || action.hasMaxCount) continue;
+            const details = dataManager.getActionDetails?.(action.actionHrid);
+            for (const input of details?.inputItems || []) if (input?.itemHrid) keys.add(input.itemHrid);
+            if (details?.upgradeItemHrid) keys.add(details.upgradeItemHrid);
+        }
+    } catch (error) {
+        console.error('[BulkSellAssistant] Reading unlimited queue rows failed:', error);
+    }
+    return keys;
+}
+
+/**
  * Units of one item at one level that queued actions will consume or the player has reserved, and so must
  * not be offered for sale. Read from the same two sources the shopping list uses: the action queue's inputs
  * (`calculateQueuedMaterialsForAction`, an enhanced upgrade input keyed `hrid@level`) and the reservation
@@ -310,6 +336,7 @@ const SELL_QUEUE_OWNER = 'sellQueue';
 export function unitsKeptForPlans(itemHrid, enhancementLevel = 0, queued = null) {
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
     let claim = 0;
+    if (unlimitedRowInputs().has(level > 0 ? `${itemHrid}@${level}` : itemHrid)) return Number.MAX_SAFE_INTEGER;
     try {
         const map = queued || calculateQueuedMaterialsForAction(null);
         claim += map.get(level > 0 ? `${itemHrid}@${level}` : itemHrid) || 0;
@@ -434,7 +461,8 @@ class BulkSellAssistant {
         this.holdProviders = new Map();
         /** Item quantity held back, not stack count — a stack of 900 held back is 900, not 1 */
         this.heldCount = 0;
-        this._stepKept = 0;
+        /** Of those, units held because an unlimited queue row consumes the item */
+        this.heldUnlimited = 0;
         /** Whether the last queue build could read the loadout store at all */
         this.loadoutsChecked = true;
         /** Enhanced gear quantity the watchlist source declined to sweep up (item count, not stack count) */
@@ -507,10 +535,11 @@ class BulkSellAssistant {
             // "in a loadout" is only one of the reasons when loadouts were among
             // the things looked at
             const names = this.heldLoadouts.length ? `: ${this.heldLoadouts.join(', ')}` : '';
+            const unlimited = this.heldUnlimited > 0 ? '; an unlimited queued action keeps its inputs whole' : '';
             parts.push(
                 this.loadoutsChecked
-                    ? `${this.heldCount} held back (used by a loadout${names}, or claimed elsewhere)`
-                    : `${this.heldCount} held back (claimed elsewhere)`
+                    ? `${this.heldCount} held back (used by a loadout${names}, or claimed elsewhere${unlimited})`
+                    : `${this.heldCount} held back (claimed elsewhere${unlimited})`
             );
         }
         // Said even though it is not a count: silence here, and a bare "0 held
@@ -1598,6 +1627,8 @@ class BulkSellAssistant {
         const input = menu.querySelector('input');
         const quantity = input ? parseInt(String(input.value).replace(/[^0-9-]/g, ''), 10) : NaN;
         if (!Number.isFinite(quantity)) return { why: 'the item menu quantity cannot be read' };
+        // "All" sells the whole stack, so anything kept back at press time is a sale this must not make
+        if (this._keptNow() > 0) return { why: 'part of this stack is kept for queued actions or reservations' };
         if (quantity !== this.current.count) {
             // The menu is filled with "All", so a stack that grew (or shrank) since the queue was built shows
             // its live size. That is still the queued stack — taken as the count only when it is exactly what
@@ -2300,6 +2331,22 @@ class BulkSellAssistant {
         }
         if (!stillOurs(ticket)) return;
 
+        // The reservation ledger is read before the queue is built: an unread ledger looks empty, and an
+        // empty-looking one would offer stock the player reserved. Unreadable means no run, not a guess
+        try {
+            await ensureReservationsLoaded();
+        } catch (error) {
+            console.error('[BulkSellAssistant] Loading reservations failed:', error);
+        }
+        if (!stillOurs(ticket)) return;
+        if (!reservationsReadable()) {
+            this.statusNote = 'Reservations could not be read';
+            this.statusDetail = '';
+            this.state = 'idle';
+            this._render();
+            return;
+        }
+
         const clientData = dataManager.getInitClientData();
         // Gear saved into a loadout is gear you are still using — just not right
         // now. Through the hold mechanism rather than a filter of its own, so it
@@ -2336,6 +2383,8 @@ class BulkSellAssistant {
         }
         const claimLeft = new Map();
         const offered = new Map();
+        const unlimitedKeys = unlimitedRowInputs();
+        let heldUnlimited = 0;
         const items = (dataManager.characterItems || []).filter((item) => {
             if (item.itemLocationHrid !== '/item_locations/inventory') return false;
             if ((item.count || 0) <= 0) return false;
@@ -2397,12 +2446,14 @@ class BulkSellAssistant {
             claimLeft.set(key, claimLeft.get(key) - keep);
             if (keep > 0) {
                 held += keep;
+                if (unlimitedKeys.has(key.replace('+', '@'))) heldUnlimited += keep;
                 if (keep >= (item.count || 0)) return false;
                 offered.set(item, (item.count || 0) - keep);
             }
             return true;
         });
         this.heldCount = held;
+        this.heldUnlimited = heldUnlimited;
         this.enhancedSkipped = enhanced;
         this.lockedSkipped = locked;
         this.favoriteSkipped = favorite;
@@ -2416,6 +2467,7 @@ class BulkSellAssistant {
                     itemHrid: item.itemHrid,
                     enhancementLevel,
                     count: offered.get(item) ?? item.count,
+                    counted: item.count - (offered.get(item) ?? item.count),
                     name: clientData.itemDetailMap[item.itemHrid]?.name || item.itemHrid.split('/').pop(),
                     stackValue: (price?.ask ?? price?.bid ?? 0) * (offered.get(item) ?? item.count),
                 };
@@ -2511,7 +2563,17 @@ class BulkSellAssistant {
      * @returns {number}
      */
     _liveCount() {
-        return Math.max(0, this._rawLiveCount() - (this._stepKept || 0));
+        return Math.max(0, this._rawLiveCount() - this._keptNow());
+    }
+
+    /**
+     * Units of the current step's item kept back right now, read live at every press: a craft queued after
+     * the step opened, or a reservation made since, claims stock the step must not sell.
+     * @returns {number}
+     */
+    _keptNow() {
+        if (!this.current) return 0;
+        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel);
     }
 
     /**
@@ -2542,7 +2604,6 @@ class BulkSellAssistant {
             return;
         }
         this.current = this.queue[this.index];
-        this._stepKept = 0;
         this.decision = null;
         this.state = 'preparing';
         this._render();
@@ -2568,11 +2629,12 @@ class BulkSellAssistant {
         // The stack is sold as it stands now, not as it stood when the queue was built: production or
         // loot can grow it mid-run (a market sale of the old count would strand the difference, and the
         // vendor menu's "All" would no longer match). Gone entirely, there is nothing left to sell.
-        this._stepKept = unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel);
         const live = this._liveCount();
         if (live <= 0) {
-            if (this._stepKept > 0 && this._rawLiveCount() > 0) {
-                this.heldCount += this._rawLiveCount();
+            // Units already counted as kept when the queue was built are not counted again
+            const stillUncounted = Math.max(0, this._rawLiveCount() - (this.current.counted || 0));
+            if (this._keptNow() > 0 && this._rawLiveCount() > 0) {
+                this.heldCount += stillUncounted;
                 this._skip('held for queued actions or reservations');
                 return;
             }
@@ -2602,11 +2664,16 @@ class BulkSellAssistant {
         if (!config.getSetting('market_bulkSellVendorCheck')) return false;
         if (this.current.enhancementLevel !== 0) return false;
         // The vendor menu's "All" sells the whole stack, which would sell what is being kept back
-        if (this._stepKept > 0) return false;
+        if (this._keptNow() > 0) return false;
         const vendorPrice = dataManager.getInitClientData()?.itemDetailMap?.[this.current.itemHrid]?.sellPrice || 0;
         if (vendorPrice <= 0) return false;
-        const referencePrice = (result?.insta ? result.bidPrice : result?.askPrice || result?.bidPrice) || 0;
-        if (referencePrice <= 0) return false;
+        // An insta sale fills best-first down the book, so its market side is what the whole stack really
+        // fetches per unit (the walked fill's average), not the top bid. No in-band bid to sell into is no
+        // market at all: the vendor wins when it pays anything
+        const referencePrice = result?.insta
+            ? Number(result.decision?.avgPrice) || 0
+            : result?.askPrice || result?.bidPrice || 0;
+        if (referencePrice <= 0 && !result?.insta) return false;
         // Cowbell bags are taxed at 18%, everything else at MARKET_TAX — a flat
         // market rate here overstated the market side by 14% of the price and sent bags to the
         // market that the vendor actually beat

@@ -1167,6 +1167,18 @@ export async function ensureReservationsLoaded() {
     await ensureLoaded();
 }
 
+/**
+ * Whether the ledger can be trusted to be read: the feature is off (nothing is claimed) or a readable load has
+ * completed. A caller that must not act on an empty-because-unread ledger awaits {@link ensureReservationsLoaded}
+ * and then asks this.
+ * @returns {boolean}
+ */
+export function reservationsReadable() {
+    if (!reservationsEnabled()) return true;
+    claim();
+    return record.isLoaded();
+}
+
 /*
  * The render paths that ask what is available cannot await a load, and the
  * first of them can run before anything has reserved anything — so a page that

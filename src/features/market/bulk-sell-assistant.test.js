@@ -42,6 +42,12 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => game.characterId,
         getInitClientData: () => ({ itemDetailMap: game.details }),
+        getCurrentActions: () =>
+            plans.unlimited.map((row, i) => ({ id: i, actionHrid: row.hrid, hasMaxCount: false, isDone: false })),
+        getActionDetails: (hrid) => {
+            const row = plans.unlimited.find((r) => r.hrid === hrid);
+            return row ? { inputItems: row.inputs.map((itemHrid) => ({ itemHrid, count: 1 })) } : null;
+        },
         get characterItems() {
             return game.items;
         },
@@ -121,11 +127,13 @@ vi.mock('../inventory/watchlist.js', () => ({
 }));
 
 /** What queued actions consume (`hrid` or `hrid@level` -> units) and what the ledger holds, per owner */
-const plans = vi.hoisted(() => ({ queued: {}, reserved: [] }));
+const plans = vi.hoisted(() => ({ queued: {}, reserved: [], unlimited: [], readable: true }));
 vi.mock('../../utils/material-calculator.js', () => ({
     calculateQueuedMaterialsForAction: () => new Map(Object.entries(plans.queued)),
 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
+    ensureReservationsLoaded: async () => {},
+    reservationsReadable: () => plans.readable,
     reservedElsewhere: (itemHrid, level = 0, { excludeOwner = null } = {}) =>
         plans.reserved
             .filter((r) => r.itemHrid === itemHrid && (r.level || 0) === level && r.owner !== excludeOwner)
@@ -318,6 +326,68 @@ describe('Locked items are never queued', () => {
 
         expect(queued()).not.toContain('/items/milk');
         expect(bulkSell.lockedSkipped).toBe(0);
+    });
+});
+
+describe('stock claimed after a step opened is read again at the press', () => {
+    beforeEach(() => {
+        plans.queued = {};
+        plans.reserved = [];
+        game.items.length = 0;
+        game.items.push(inventory('/items/cheese', 500, 0));
+        bulkSell.queue = [{ itemHrid: '/items/cheese', enhancementLevel: 0, count: 500, name: 'Cheese' }];
+        bulkSell.index = 0;
+        bulkSell._prepareCurrent();
+    });
+    afterEach(() => {
+        plans.queued = {};
+        plans.unlimited = [];
+        navigations.length = 0;
+        bulkSell._stop('');
+    });
+
+    test('a craft queued after the step opened shrinks what the press may sell', () => {
+        expect(bulkSell._liveCount()).toBe(500);
+        plans.queued = { '/items/cheese': 300 };
+        expect(bulkSell._liveCount()).toBe(200);
+    });
+
+    test('the vendor path refuses at the press when anything is kept, and the menu check says why', () => {
+        plans.queued = { '/items/cheese': 300 };
+        game.details = { '/items/cheese': { name: 'Cheese', sellPrice: 85 } };
+        settings['market_bulkSellVendorCheck'] = true;
+        expect(bulkSell._tryVendorSell({ insta: false, askPrice: 1, bidPrice: 1, decision: { avgPrice: 1 } })).toBe(
+            false
+        );
+    });
+
+    test('an unlimited row keeps the whole stack of its inputs, and the note says so', async () => {
+        plans.unlimited = [{ hrid: '/actions/crafting/x', inputs: ['/items/cheese'] }];
+        game.items.push(inventory('/items/milk', 8, 0));
+        bulkSell.selectedTabId = 'all';
+        await bulkSell._start();
+        expect(bulkSell.queue.find((e) => e.itemHrid === '/items/cheese')).toBeUndefined();
+        expect(bulkSell.queue.find((e) => e.itemHrid === '/items/milk')).toBeDefined();
+        expect(bulkSell.heldCount).toBe(500);
+        expect(bulkSell._skipNote({ bare: true })).toContain('unlimited');
+    });
+
+    test('an unreadable reservation ledger refuses to start', async () => {
+        bulkSell._stop('');
+        plans.readable = false;
+        await bulkSell._start();
+        plans.readable = true;
+        expect(bulkSell.statusNote).toBe('Reservations could not be read');
+        expect(bulkSell.queue).toEqual([]);
+    });
+
+    test('units kept at build are not counted again when the step is skipped as held', () => {
+        plans.queued = { '/items/cheese': 500 };
+        bulkSell.queue = [{ itemHrid: '/items/cheese', enhancementLevel: 0, count: 200, counted: 300, name: 'Cheese' }];
+        bulkSell.index = 0;
+        bulkSell.heldCount = 300;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.heldCount).toBe(500);
     });
 });
 
@@ -1128,7 +1198,9 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
 
             // bid 80 nets 76 (<= 85): the vendor wins an insta-sell; ask 100 nets 95: it loses a listing
-            expect(bulkSell._tryVendorSell({ insta: true, askPrice: 100, bidPrice: 80 })).toBe(true);
+            expect(
+                bulkSell._tryVendorSell({ insta: true, askPrice: 100, bidPrice: 80, decision: { avgPrice: 80 } })
+            ).toBe(true);
             bulkSell._vendorMenuPending = false;
             expect(bulkSell._tryVendorSell({ insta: false, askPrice: 100, bidPrice: 80 })).toBe(false);
             open.mockRestore();
@@ -1151,6 +1223,27 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             expect(open).toHaveBeenCalledWith(85, 76);
             expect(shortcuts.listing.length).toBe(nav);
             expect(bulkSell._vendorMenuPending).toBe(true);
+            open.mockRestore();
+        });
+
+        test('an insta sale is compared with the walked fill, not the top bid', () => {
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 100 };
+            const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+            // Top bid 100 would net 96 and beat vendor 85, but the stack fills down to an average of 50
+            expect(
+                bulkSell._tryVendorSell({ insta: true, askPrice: 120, bidPrice: 100, decision: { avgPrice: 50 } })
+            ).toBe(true);
+            expect(open).toHaveBeenCalledWith(85, 48);
+            open.mockRestore();
+        });
+
+        test('an insta sale with nothing to sell into lets the vendor win', () => {
+            bulkSell.current = { itemHrid: '/items/cheese', enhancementLevel: 0, count: 1 };
+            bulkSell._vendorMenuPending = false;
+            const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+            expect(bulkSell._tryVendorSell({ insta: true, askPrice: 0, bidPrice: 0, decision: { avgPrice: 0 } })).toBe(
+                true
+            );
             open.mockRestore();
         });
 
