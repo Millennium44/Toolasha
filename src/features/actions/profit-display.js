@@ -70,13 +70,13 @@ function displayMarketTaxPerHour(profitData, taxableRevenue) {
  */
 function marketTaxLineText(profitData, label) {
     if (profitData?.excludeSellTax) return `• Market Tax: Excluded (producing for personal use)`;
-    return `• Market Tax: ${Math.round(displayMarketTaxRate(profitData) * 100)}% of revenue → ${label}`;
+    return `• Market Tax: ${Math.round(displayMarketTaxRate(profitData) * 100)}% per unit, rounded down → ${label}`;
 }
 
 /** Market Tax section title; see {@link marketTaxLineText}. */
 function marketTaxSectionTitle(profitData, label) {
     if (profitData?.excludeSellTax) return `Market Tax: Excluded`;
-    return `Market Tax: ${label} (${Math.round(displayMarketTaxRate(profitData) * 100)}%)`;
+    return `Market Tax: ${label} (${Math.round(displayMarketTaxRate(profitData) * 100)}% per unit, rounded down)`;
 }
 
 /**

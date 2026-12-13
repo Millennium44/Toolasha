@@ -50,6 +50,9 @@ describe('gathering per-action breakdown and the sell-tax exclusion', () => {
     test('off: shows the tax rate and no warning', () => {
         const section = buildGatheringPerActionBreakdown(gatheringData(false));
 
+        // The tax is taken per unit and rounded down, so it is not "4% of revenue"
+        expect(text(section, 'Market Tax:')).toContain('per unit, rounded down');
+        expect(section.textContent).not.toContain('of revenue');
         expect(text(section, 'Market Tax:')).toContain(`${Math.round(MARKET_TAX * 100)}%`);
         expect(section.querySelector('.mwi-sell-tax-excluded-warning')).toBeNull();
         expect(section.textContent).not.toContain('Excluded');
