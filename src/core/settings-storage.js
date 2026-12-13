@@ -1361,7 +1361,18 @@ class SettingsStorage {
     async applyKeyMigrations(saved, characterKey) {
         const stateKey = `${KEY_MIGRATION_STATE_KEY}_${characterKey}`;
         try {
-            const applied = await this._appliedKeyMigrations(stateKey, characterKey);
+            let applied = new Set();
+            let recordReadable = true;
+            try {
+                applied = await this._appliedKeyMigrations(stateKey, characterKey);
+            } catch (error) {
+                // Which entries have run is unknown. Skipping them all could lose one for good: the next save
+                // fills every id the stored map lacks with its default, and the entry then finds it answered.
+                // So every entry runs, but may only fill an id the map lacks, never replace or remove a stored
+                // one, and nothing is recorded: the next load that can read the record does the rest
+                recordReadable = false;
+                console.warn('[SettingsStorage] Key migrations limited to missing settings:', error);
+            }
             const pending = KEY_MIGRATIONS.filter((migration) => !applied.has(migration.once));
             if (pending.length === 0) return saved;
 
@@ -1374,6 +1385,7 @@ class SettingsStorage {
                 if (reconcile) {
                     if (!saved) continue;
                     for (const [id, entry] of Object.entries(reconcile(saved))) {
+                        if (!recordReadable && (entry === null || saved[id])) continue;
                         next = next === saved ? { ...saved } : next;
                         if (entry === null) delete next[id];
                         else next[id] = entry;
@@ -1411,6 +1423,7 @@ class SettingsStorage {
                 // reload would find the new settings off.
                 if (!(await this._writeMapWithStamps(characterKey, next, saved, { system: true }))) return next;
             }
+            if (!recordReadable) return next;
             // The union, not just this pass: an id recorded by a build that has
             // an entry this one does not must not be forgotten, or that entry
             // would run again on the next downgrade-then-upgrade.
@@ -1430,7 +1443,7 @@ class SettingsStorage {
      * A record of what has already been done to a save file (a rewrite batch's flag, the migrations applied).
      *
      * A read that failed is not "not done yet": taken for that, a one-time rewrite runs again over a value
-     * the player has since picked by hand. So it throws, and the caller leaves the map as it is until a load
+     * the player has since picked by hand. So it throws, and the caller changes no stored value until a load
      * that can read the record.
      * @param {string} key - The record's storage key
      * @returns {Promise<*>} The record, or null when none is stored

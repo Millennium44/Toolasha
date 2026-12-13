@@ -1382,6 +1382,44 @@ describe('a one-time change whose done record cannot be read is not made again',
         expect(stored.get(`json:${KEY}`).labyrinthSimMaxHours.value).toBe(20);
     });
 
+    test('a migration never made survives a save in between, and is recorded by the next load', async () => {
+        const state = `settings_key_migrations_applied_${KEY}`;
+        const on = (id) => ({ [id]: { id, type: 'checkbox', isTrue: true } });
+        stored.set(`json:${KEY}`, {
+            ...on('profitCalc_patientTick'),
+            ...on('labyrinthSimUncapped'),
+            ...on('invSort_showBadges'),
+            labyrinthRecommendSimHours: HOURS.labyrinthRecommendSimHours,
+            itemTooltip_alchemyInsteadGoldPerHour: { type: 'number', value: 700 },
+        });
+
+        const loaded = await loadWithUnreadable(state);
+        expect(stored.has(`json:${state}`)).toBe(false);
+        // Any change: the save fills every id the stored map lacks from the map in hand
+        loaded.networth.isTrue = false;
+        expect(await settingsStorage.saveSettings(loaded, ['networth'])).toBe(true);
+
+        const settings = await settingsStorage.loadSettings();
+        expect(settings.profitCalc_patientTickBuy.isTrue).toBe(true);
+        expect(settings.profitCalc_patientTickSell.isTrue).toBe(true);
+        expect(settings.labyrinthSimCaps.value).toBe('precision');
+        expect(settings.labyrinthSimMaxHours.value).toBe(5000);
+        expect(settings.inv_valueBadges.value).toBe('sorting');
+        expect(settings.actionPanel_craftingPlanGoldPerHour.value).toBe(700);
+        expect(stored.get(`json:${KEY}`).itemTooltip_alchemyInsteadGoldPerHour).toBeUndefined();
+        expect(stored.get(`json:${state}`)).toEqual(ALL_MIGRATIONS);
+    });
+
+    test('a rewrite never made is still made after a save in between', async () => {
+        stored.set(`json:${KEY}`, { ...KEEP });
+
+        const loaded = await loadWithUnreadable(`settings_default_rewrites_v4_${KEY}`);
+        loaded.networth.isTrue = false;
+        await settingsStorage.saveSettings(loaded, ['networth']);
+
+        expect((await settingsStorage.loadSettings()).selfUse_markMeaning.value).toBe('sell');
+    });
+
     test('a rewrite never made is made by the next load that can read its flag', async () => {
         stored.set(`json:${KEY}`, { ...KEEP });
 
