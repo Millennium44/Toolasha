@@ -1790,7 +1790,8 @@ class MarketHistoryViewer {
     }
 
     /**
-     * Export listings to CSV
+     * Export listings to CSV. Writes every stored row: the filters only change what the table shows, and Clear
+     * History recommends this export as the backup, so a filtered file would be a partial backup.
      */
     exportCSV() {
         // An export that leaves the archive out without saying so is a backup missing most of the history
@@ -1805,7 +1806,7 @@ class MarketHistoryViewer {
             const at = [listing.createdTimestamp, listing.timestamp].map((value) => new Date(value ?? NaN));
             return at.find((date) => Number.isFinite(date.getTime()))?.toISOString() ?? '';
         };
-        const rows = this.filteredListings.map((listing) => [
+        const rows = this.listings.map((listing) => [
             listedDate(listing),
             this.getItemName(listing.itemHrid),
             listing.enhancementLevel || 0,
