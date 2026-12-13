@@ -344,6 +344,24 @@ describe('following what you are doing', () => {
         expect(shown()).toEqual(PRESET_LAYOUTS.Combat.order);
     });
 
+    test('after a reload a layout saved for the activity still wins, with the gear never opened', async () => {
+        overlayPanel.settings.visible = { dps: true, luck: true };
+        overlayPanel.settings.order = ['luck', 'dps'];
+        await overlayPanel.saveNamedLayout('Mine');
+        overlayPanel.settings.layoutActivity = { Mine: ACTIVITY.COMBAT };
+        overlayPanel.settings.visible = { dps: true };
+        // What a reload leaves: the names not asked for yet
+        overlayPanel.savedLayouts = null;
+        doing('combat');
+
+        await overlayPanel._followActivity();
+        at(SWITCH_STABILITY_MS);
+        await overlayPanel._followActivity();
+
+        expect(overlayPanel.appliedLayout).toBe('Mine');
+        expect(shown()).toEqual(['luck', 'dps']);
+    });
+
     test('a change of activity brings up the other one', async () => {
         doing('combat');
         await overlayPanel._followActivity();

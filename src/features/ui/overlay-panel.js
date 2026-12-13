@@ -4291,9 +4291,11 @@ class OverlayPanel {
      * @returns {Promise<void>}
      */
     async _followActivity() {
-        // The names as last read. Storage is asynchronous and this is not; a
-        // tick before the first read simply falls through to the presets, which
-        // is the right answer for a player who has saved nothing.
+        // After a reload nobody has read the names yet, and deciding without them picks the preset over a
+        // layout the player saved for this activity
+        if (this.savedLayouts === null && this.settings.autoSwitchLayout) {
+            this.savedLayouts = layoutNames(await loadLayouts());
+        }
         const saved = this.savedLayouts || [];
 
         const { state, apply } = decideAutoSwitch({
