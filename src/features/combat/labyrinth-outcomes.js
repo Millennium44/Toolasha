@@ -358,6 +358,7 @@ export const outcomeMethods = {
         outcomeOwner = null;
         this._outcomes = {};
         this._outcomesSeen = {};
+        this._outcomeSupplies = null;
         this._baseline = null;
         this._outcomesClearedAt = 0;
         this._baselineClearedAt = 0;
@@ -445,6 +446,9 @@ export const outcomeMethods = {
         const roomData = labyrinth?.roomData;
         if (!roomData) return;
         const started = this._outcomeGeneration || 0;
+        const scope = this.outcomeScope(labyrinth);
+        // Read before the await, so each grid is compared with the one that arrived just before it
+        const shroudOnly = this._onlyShroudSpent(scope, labyrinth);
         await this.loadOutcomes();
         // This grid is the departing character's floor if a switch landed in
         // the load — `forgetOutcomes()` emptied the totals for the arriving
@@ -453,7 +457,8 @@ export const outcomeMethods = {
         if ((this._outcomeGeneration || 0) !== started) return;
 
         const folded = foldFloorOutcomes(this._outcomes, this._outcomesSeen, readFloorRooms(roomData), {
-            scope: this.outcomeScope(labyrinth),
+            scope,
+            shroudOnly,
             predictedFor: (hrid, level, kind) => this.predictedClearChance(hrid, level, kind),
         });
         this._outcomes = stampOutcomeUpdates(this._outcomes, folded.totals);
@@ -461,6 +466,22 @@ export const outcomeMethods = {
 
         if (!folded.changed && !folded.seenChanged) return;
         await this.saveOutcomes();
+    },
+
+    /**
+     * Whether a shroud and no torch went since the last grid of the same floor, and remember this grid's counts.
+     * A room cleared in between was shrouded, not won. False on the first grid of a floor: nothing to compare.
+     * A preserved Expert shroud leaves the count as it was and cannot be seen here.
+     * @param {string} scope - Run-and-floor identity of the grid
+     * @param {Object} labyrinth - The labyrinth payload
+     * @returns {boolean}
+     */
+    _onlyShroudSpent(scope, labyrinth) {
+        const before = this._outcomeSupplies;
+        const now = { scope, shroud: labyrinth.shroudCount, torch: labyrinth.torchCount };
+        this._outcomeSupplies = now;
+        if (before?.scope !== scope) return false;
+        return now.shroud < before.shroud && now.torch >= before.torch;
     },
 
     /** What was actually observed for a monster at a level, if anything */

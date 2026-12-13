@@ -198,13 +198,15 @@ export function rotateCohortForFingerprint(bucket, version = FINGERPRINT_VERSION
  * @param {Object} totals - { [key]: { attempts, clears, subjectHrid, roomLevel } }
  * @param {Object} seen - Per-room state from the last fold, keyed by coord
  * @param {Array<Object>} rooms - Output of readFloorRooms
- * @param {Object} [options] - { scope, predictedFor }
+ * @param {Object} [options] - { scope, predictedFor, shroudOnly }
  * @param {string} [options.scope] - Run-and-floor identity of this grid
+ * @param {boolean} [options.shroudOnly] - The shroud count fell and the torch count did not since the last grid
+ *   of this floor, so a room that cleared was shrouded rather than won
  * @param {Function} [options.predictedFor] - (subjectHrid, roomLevel, kind) => rate or null
  * @returns {{totals: Object, seen: Object, changed: boolean, seenChanged: boolean}} New state
  */
 export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
-    const { scope = '', predictedFor } = options;
+    const { scope = '', predictedFor, shroudOnly = false } = options;
     const nextTotals = { ...totals };
     // Rebuilt from this grid rather than merged into the old one, so descending
     // a floor drops the previous floor's squares instead of accumulating a map
@@ -215,6 +217,13 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
     // fight was counted — it is the only thing stopping the next session
     // counting every room's whole entry history over again
     let seenChanged = Object.keys(seen || {}).length !== rooms.length;
+    // One room cleared while only a shroud was spent: that room was shrouded. With more than one the update spans
+    // several events (a gap in the messages) and cannot be told apart, so the clears stand as they always did
+    const newlyCleared = rooms.filter(({ coord, isCleared }) => {
+        const before = seen?.[coord];
+        return isCleared && !(before?.scope === scope && before.isCleared);
+    }).length;
+    const shrouded = shroudOnly && newlyCleared === 1;
 
     for (const room of rooms) {
         const before = seen?.[room.coord];
@@ -264,8 +273,9 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         // has its entry counted in the same update, so `room.entryCount` is
         // already at least one there. (The same guard the best-level tracker
         // applies in labyrinth-tracker.js.)
+        // A room fought and lost earlier, then shrouded, does carry entries; `shrouded` is what rules it out.
         const entered = room.entryCount > 0 || priorEntries > 0;
-        const newClear = room.isCleared && !priorCleared && entered ? 1 : 0;
+        const newClear = room.isCleared && !priorCleared && entered && !shrouded ? 1 : 0;
         if (newEntries === 0 && newClear === 0) continue;
 
         const key = outcomeKey(subjectHrid, roomLevel);

@@ -1680,6 +1680,26 @@ describe('per-character fight outcomes', () => {
         expect(db.map.has('settings:labyrinthFightOutcomes_me')).toBe(false);
     });
 
+    test('a lost room then shrouded is no win; a room won by torch still is', async () => {
+        const grid = (imp, wark) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            roomData: [[imp, wark]],
+        });
+        const imp = { monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount: 1, isCleared: false };
+        const wark = { monsterHrid: '/monsters/wark', recommendedLevel: 200, entryCount: 0, isCleared: false };
+        const cleared = { roomType: '', recommendedLevel: 0, entryCount: 0, isCleared: true };
+
+        await labyrinthClearRate.recordOutcomes({ ...grid(imp, wark), torchCount: 40, shroudCount: 3 });
+        await labyrinthClearRate.recordOutcomes({ ...grid(cleared, wark), torchCount: 40, shroudCount: 2 });
+        const entered = { ...wark, entryCount: 1 };
+        await labyrinthClearRate.recordOutcomes({ ...grid(cleared, entered), torchCount: 39, shroudCount: 2 });
+        await labyrinthClearRate.recordOutcomes({ ...grid(cleared, cleared), torchCount: 39, shroudCount: 2 });
+
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        expect(labyrinthClearRate.observedOutcome('/monsters/wark', 200)).toMatchObject({ attempts: 1, clears: 1 });
+    });
+
     test('a reset is the one overwrite: it drops what is stored', async () => {
         db.map.set('settings:labyrinthFightOutcomes_me', {
             version: 2,
