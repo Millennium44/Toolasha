@@ -496,14 +496,17 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
         for (const entry of ranked) {
             if (!(entry.profitPerHour > 0)) continue;
 
+            // One action eats the item's bulk (Holy Milk: 2 copies), so a stack below one bulk cannot start once
+            const bulk = Number(entry.profitData?.requirementCosts?.[0]?.count) || 1;
             const units = stock.get(entry.itemHrid) || 0;
-            if (units <= 0) continue;
+            if (units <= 0 || units < bulk) continue;
 
             // The calculator's own per-action margin, which already carries the
             // tea, catalyst and coin-fee arithmetic — dividing the hourly figure
-            // here would be a second opinion about the same number
-            const goldPerUnit = Number(entry.profitData?.profitPerAction);
-            const perUnit = Number.isFinite(goldPerUnit) && goldPerUnit > 0 ? goldPerUnit : 0;
+            // here would be a second opinion about the same number. Spread over the
+            // copies one action eats, so the ceiling counts copies, not actions
+            const goldPerAction = Number(entry.profitData?.profitPerAction);
+            const perUnit = Number.isFinite(goldPerAction) && goldPerAction > 0 ? goldPerAction / bulk : 0;
             if (!perUnit) continue;
 
             const name = entry.name || entry.itemHrid.split('/').pop();
