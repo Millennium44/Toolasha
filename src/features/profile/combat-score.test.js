@@ -654,6 +654,33 @@ describe('sim export split button', () => {
         ]);
     });
 
+    test('pressing an export twice before its status clears still puts the button label back', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const settle = () => vi.advanceTimersByTimeAsync(0);
+            combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
+            await settle();
+            const sim = document.querySelector('#mwi-combat-sim-export-btn');
+            const milkonomy = document.querySelector('#mwi-milkonomy-export-btn');
+
+            for (const button of [sim, milkonomy]) {
+                button.click();
+                await settle();
+                expect(button.textContent).toBe('✓ Copied');
+                await vi.advanceTimersByTimeAsync(1000);
+                // A second press while the first status is still showing
+                button.click();
+                await settle();
+            }
+            await vi.advanceTimersByTimeAsync(5000);
+
+            expect(sim.textContent).toBe('Metz Sim Export');
+            expect(milkonomy.textContent).toBe('Milkonomy Export');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('choosing Shykai copies the single-player export shape and persists the choice', async () => {
         combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
         await flush();

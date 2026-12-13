@@ -1515,11 +1515,18 @@ class CombatScore {
      * @param {string} originalBg - Background to restore after the delay
      */
     showButtonStatus(button, text, background, originalText, originalBg) {
+        // A press while a status still shows read that status as the label, and its timer then put it back for
+        // good: the label the first status replaced is kept until a timer restores it
+        if (!button._statusRest) button._statusRest = { text: originalText, background: originalBg };
+        if (button._statusTimer) this.timerRegistry.cancelTimeout(button._statusTimer);
         button.textContent = text;
         button.style.background = background;
-        this.timerRegistry.scheduleTimeout(() => {
-            button.textContent = originalText;
-            button.style.background = originalBg;
+        button._statusTimer = this.timerRegistry.scheduleTimeout(() => {
+            const rest = button._statusRest;
+            button._statusRest = null;
+            button._statusTimer = null;
+            button.textContent = rest.text;
+            button.style.background = rest.background;
         }, 3000);
     }
 
@@ -1999,32 +2006,17 @@ class CombatScore {
             // Get export data (pass profile ID if viewing external profile)
             const exportData = await constructMilkonomyExport(currentProfileId);
             if (!exportData) {
-                button.textContent = '✗ No Data';
-                button.style.background = config.COLOR_LOSS;
-                this.timerRegistry.scheduleTimeout(() => {
-                    button.textContent = originalText;
-                    button.style.background = originalBg;
-                }, 3000);
+                this.showButtonStatus(button, '✗ No Data', config.COLOR_LOSS, originalText, originalBg);
                 return;
             }
 
             const exportString = JSON.stringify(exportData);
             await navigator.clipboard.writeText(exportString);
 
-            button.textContent = '✓ Copied';
-            button.style.background = config.COLOR_PROFIT;
-            this.timerRegistry.scheduleTimeout(() => {
-                button.textContent = originalText;
-                button.style.background = originalBg;
-            }, 3000);
+            this.showButtonStatus(button, '✓ Copied', config.COLOR_PROFIT, originalText, originalBg);
         } catch (error) {
             console.error('[Combat Score] Milkonomy export failed:', error);
-            button.textContent = '✗ Failed';
-            button.style.background = config.COLOR_LOSS;
-            this.timerRegistry.scheduleTimeout(() => {
-                button.textContent = originalText;
-                button.style.background = originalBg;
-            }, 3000);
+            this.showButtonStatus(button, '✗ Failed', config.COLOR_LOSS, originalText, originalBg);
         }
     }
 
