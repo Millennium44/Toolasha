@@ -779,3 +779,29 @@ describe('every default-on switch belongs to a preset', () => {
         expect(guild.has('combatSim')).toBe(false);
     });
 });
+
+describe('the split sync layout is never decided by a bulk write', () => {
+    // Chosen on, it writes the split layout over any gist and locks out every device on a build older than
+    // 3.97.0; a write through config.setSetting is stamped as the player's choice, so no bulk write may make it
+    test('Defaults, a combination, All Off and Restore all leave sync_splitGist alone', async () => {
+        expect(presetTargetIds()).not.toContain('sync_splitGist');
+        expect('sync_splitGist' in defaultCheckboxValues()).toBe(false);
+        for (const preset of SETTING_PRESETS) {
+            expect('sync_splitGist' in resolvePresetValues(preset), preset.id).toBe(false);
+        }
+
+        // An existing player, pinned off; Defaults ships it on
+        mocks.written = [];
+        mocks.settingsMap = {
+            sync_splitGist: { id: 'sync_splitGist', type: 'checkbox', isTrue: false },
+            actionBar_enabled: { id: 'actionBar_enabled', type: 'checkbox', isTrue: false },
+        };
+        await applyPresets([DEFAULT_PRESET_ID]);
+        expect(mocks.written.map(([id]) => id)).not.toContain('sync_splitGist');
+        expect(mocks.settingsMap.sync_splitGist.isTrue).toBe(false);
+
+        // A snapshot an older build saved, holding the switch, is not written back by Restore
+        expect(writeCheckboxValues({ sync_splitGist: true })).toEqual([]);
+        expect(mocks.settingsMap.sync_splitGist.isTrue).toBe(false);
+    });
+});
