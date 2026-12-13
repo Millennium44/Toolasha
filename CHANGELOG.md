@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Constellation Token valued like the other dungeon tokens
+
+The Temple's token now counts in net worth, token tooltips, inventory totals and the shop shortcut, and the Temple joins the task and collection filters.
+
+### Labyrinth step tools keep their place
+
+Next no longer offers exit beacons twice on one floor, switching characters no longer wipes the new character's drawn route, and the best-level record no longer counts a room as won from another floor's grid after a reconnect.
+
+### Guild trial ledger keeps both trials
+
+Two alts in one guild finishing trials at the same moment in two tabs no longer drop each other's trial, and a fight that runs past the weekly rollover keeps its encounter and roster.
+
+### Gourmet and collection rates
+
+The action bar's items per hour counts a Seal of Gourmet, and the collection "time to next tier" sort now counts the community efficiency buff, the 3 s minimum action time and Gourmet copies.
+
 ### Labyrinth torch plan counts the cleared entrance out
 
 The rush advisor counted the entrance room on every floor, which the game hands over already cleared and which costs no torch; each floor now needs one torch fewer (a full clear of floors 1-3 is 74, not 77).
