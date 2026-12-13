@@ -16,7 +16,7 @@
  * / `importEdibleToolsData` directly without needing a real DOM table.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const storageMock = vi.hoisted(() => {
     const stores = new Map();
@@ -1076,5 +1076,39 @@ describe('deleting a row keeps the page', () => {
         marketHistoryViewer.currentPage = 1;
         await marketHistoryViewer.deleteListing(1);
         expect(marketHistoryViewer.currentPage).toBe(1);
+    });
+});
+
+describe('deleteListing right after a backup restore', () => {
+    beforeEach(() => {
+        vi.stubGlobal('alert', vi.fn());
+        marketHistoryViewer.listings = [{ id: 7, timestamp: 1, status: 'filled' }];
+        marketHistoryViewer.filteredListings = [...marketHistoryViewer.listings];
+        marketHistoryViewer.renderTable = vi.fn();
+    });
+    afterEach(() => {
+        delete storageMock.isRestorePending;
+        vi.unstubAllGlobals();
+    });
+
+    test('a refused deletion record says to reload, and the row stays', async () => {
+        estimatedListingAgeMock.deleteListing.mockResolvedValueOnce(false);
+        storageMock.isRestorePending = vi.fn((store, key) => store === 'marketListings' && key.includes('market123'));
+
+        await marketHistoryViewer.deleteListing(7);
+
+        expect(alert).toHaveBeenCalledTimes(1);
+        expect(alert.mock.calls[0][0]).toMatch(/Reload the page/);
+        expect(marketHistoryViewer.listings.map((l) => l.id)).toEqual([7]);
+    });
+
+    test('a refused deletion with no restore pending keeps the try-again message', async () => {
+        estimatedListingAgeMock.deleteListing.mockResolvedValueOnce(false);
+        storageMock.isRestorePending = vi.fn(() => false);
+
+        await marketHistoryViewer.deleteListing(7);
+
+        expect(alert.mock.calls[0][0]).toMatch(/Try again/);
+        expect(marketHistoryViewer.listings.map((l) => l.id)).toEqual([7]);
     });
 });

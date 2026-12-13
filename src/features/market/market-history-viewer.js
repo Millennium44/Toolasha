@@ -24,6 +24,7 @@ import listingMarkers, { markerStateFor } from './listing-markers.js';
 /** Rows here are finished trades, not working orders. Markers are told so. */
 const HISTORY_SURFACE = { surface: 'history' };
 import estimatedListingAge from './estimated-listing-age.js';
+import { ARCHIVE_STORE, goneKey } from './listing-archive.js';
 import tradeLedgerStore from './trade-ledger-store.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { styleGameButton, BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
@@ -2246,6 +2247,16 @@ class MarketHistoryViewer {
         // it also drops the entry from its in-memory copy so the deletion sticks. The row leaves the table only
         // once the deletion is recorded: an unrecorded one would come back on the next sync
         if ((await estimatedListingAge.deleteListing(listingId)) === false) {
+            // A backup restore latches the keys it wrote until the page reloads, and the deletion record is one of
+            // them: storage refuses the write, so "try again" cannot work. Nothing was changed, so a reload is safe
+            const charId = dataManager.getCurrentCharacterId?.() ?? null;
+            if (charId !== null && storage.isRestorePending?.(ARCHIVE_STORE, goneKey(charId)) === true) {
+                alert(
+                    'The listing could not be deleted yet: a backup restore replaced this history and the page has ' +
+                        'not reloaded. Reload the page, then delete it.'
+                );
+                return;
+            }
             alert('The listing could not be deleted: the deletion could not be saved. Try again.');
             return;
         }
