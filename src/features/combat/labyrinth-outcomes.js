@@ -24,12 +24,14 @@ import {
     accuracyBySubject,
     totalsSince,
     foldRoomResult,
+    floorScope,
+    supplySighting,
+    onlyShroudSpent,
 } from './labyrinth-outcome-log.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { CLEAR_FOLD_LIMIT } from '../../utils/cleared-record.js';
-import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
  * Deciding a side needs far fewer fights than measuring a rate
@@ -380,7 +382,7 @@ export const outcomeMethods = {
      * @returns {string}
      */
     outcomeScope(labyrinth) {
-        return `${labyrinthRunStamp(labyrinth?.startedAt)}|${Math.floor(Number(labyrinth?.currentFloor) || 0)}`;
+        return floorScope(labyrinth);
     },
 
     /**
@@ -448,7 +450,9 @@ export const outcomeMethods = {
         const started = this._outcomeGeneration || 0;
         const scope = this.outcomeScope(labyrinth);
         // Read before the await, so each grid is compared with the one that arrived just before it
-        const shroudOnly = this._onlyShroudSpent(scope, labyrinth);
+        const supplies = supplySighting(labyrinth);
+        const shroudOnly = onlyShroudSpent(this._outcomeSupplies, supplies);
+        this._outcomeSupplies = supplies;
         await this.loadOutcomes();
         // This grid is the departing character's floor if a switch landed in
         // the load — `forgetOutcomes()` emptied the totals for the arriving
@@ -466,22 +470,6 @@ export const outcomeMethods = {
 
         if (!folded.changed && !folded.seenChanged) return;
         await this.saveOutcomes();
-    },
-
-    /**
-     * Whether a shroud and no torch went since the last grid of the same floor, and remember this grid's counts.
-     * A room cleared in between was shrouded, not won. False on the first grid of a floor: nothing to compare.
-     * A preserved Expert shroud leaves the count as it was and cannot be seen here.
-     * @param {string} scope - Run-and-floor identity of the grid
-     * @param {Object} labyrinth - The labyrinth payload
-     * @returns {boolean}
-     */
-    _onlyShroudSpent(scope, labyrinth) {
-        const before = this._outcomeSupplies;
-        const now = { scope, shroud: labyrinth.shroudCount, torch: labyrinth.torchCount };
-        this._outcomeSupplies = now;
-        if (before?.scope !== scope) return false;
-        return now.shroud < before.shroud && now.torch >= before.torch;
     },
 
     /** What was actually observed for a monster at a level, if anything */
