@@ -1046,6 +1046,11 @@ class SyncManager {
                                   // only saw (a silent pull that stood down on it): that version holds an
                                   // exchange not taken here, and nothing in the listing says so
                                   (!merged && Boolean(listed.manifestUnknown) && !known?.current) ||
+                                  // A gist that moved since this device last looked, to a counter below this
+                                  // device's: an older build writes its own counter plus one without raising it
+                                  // over the gist's, so the counter rule below reads that push as old news and
+                                  // the write replaced it. It holds an exchange not taken here: merge first
+                                  movedBelow(listed, known, aheadOf.seq) ||
                                   isNewer(listed.exportedAt, aheadOf.at, listed.syncSeq, aheadOf.seq)
                             : heldTo
                               ? (listed) => listingMoved(listed, heldTo)
@@ -4853,6 +4858,24 @@ function listingMoved(listed, seen) {
         return listed.etag !== seen.etag;
     }
     return true;
+}
+
+/**
+ * Whether a listing is a gist that moved since this device's last look and now carries a counter below the one
+ * this device holds. Both counters must be there: without one the stamps decide, as {@link isNewer} says.
+ *
+ * Moved is {@link listingMoved}, which answers yes when there is no record to compare with. That is safe here: the
+ * write stops as `behind`, the merge downloads the gist and records the version it saw, and the merged write is
+ * then judged against that version, so it is not stopped again unless the gist moves once more.
+ * @param {{syncSeq?: number|null, version?: string|null, etag?: string|null}} listed - The fresh listing
+ * @param {{version?: string|null, etag?: string|null}|null} seen - The version this device last saw
+ * @param {number|null} ownSeq - The counter this device is at (or the merged download's)
+ * @returns {boolean} True when the gist holds a push this device has not taken despite its lower counter
+ */
+function movedBelow(listed, seen, ownSeq) {
+    const listedSeq = readSeq(listed?.syncSeq);
+    if (listedSeq === null || ownSeq === null || ownSeq === undefined) return false;
+    return listedSeq < ownSeq && listingMoved(listed, seen);
 }
 
 /**

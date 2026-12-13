@@ -1554,6 +1554,54 @@ describe('a gist whose manifest lost its order', () => {
     });
 });
 
+describe('a gist that moved to a lower counter than this device holds', () => {
+    // Worst failure: the other device's edit lost. An older build writes its own counter plus one without
+    // raising it above the gist's, so the gist can move while its counter falls below this device's
+    test("an automatic push merges it first rather than writing over the other device's edit", async () => {
+        const { a, b } = await syncedPair();
+        // A pushes twice more: its counter is now ahead of what B last took
+        await as(a, async () => {
+            changeSetting(a, 'Y', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        await as(a, async () => {
+            a.db.xpHistory.testHistory_c1 = ['s1', 'a-two'];
+            expect((await auto.push()).ok).toBe(true);
+        });
+        const aSeq = a.db.settings.toolasha_sync_lastSyncedSeq;
+        expect(aSeq).toBeGreaterThan(1);
+
+        // B, on an older build, writes X with a counter below A's
+        await as(b, async () => {
+            changeSetting(b, 'X', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        gist.state = { ...gist.state, manifest: { ...gist.state.manifest, syncSeq: aSeq - 1 } };
+        gist.etag += 1;
+        gist.revisions.push({ version: `v${gist.etag}`, ...gist.state });
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+
+        // A has not pulled since; its next automatic push, of a setting alone, must not replace B's push
+        await as(a, async () => {
+            changeSetting(a, 'Z', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+        expect(gistStores().settings[MAP].Z.isTrue).toBe(true);
+
+        // The merged push settles: the next one, with the gist unmoved since A wrote it, is not stopped as
+        // behind again (one write, no merge round per interval)
+        const writes = gist.writes;
+        await as(a, async () => {
+            changeSetting(a, 'W', true);
+            expect((await auto.push()).ok).toBe(true);
+        });
+        expect(gist.writes).toBe(writes + 1);
+        expect(gistStores().settings[MAP].X.isTrue).toBe(true);
+        expect(gistStores().settings[MAP].W.isTrue).toBe(true);
+    });
+});
+
 describe('the merge path through gzip and encryption', () => {
     test('an encrypted, compressed gist is read, merged and sent back sealed the same way', async () => {
         // The real gzip and WebCrypto; fake timers would starve their promises

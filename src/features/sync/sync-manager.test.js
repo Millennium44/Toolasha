@@ -3639,7 +3639,31 @@ describe('automatic pushes merge into the upload, never into this device', () =>
             expect(check({ exportedAt: null, syncSeq: null, unordered: false, fresh: true, version: 'v9' })).toBe(
                 false
             );
-            expect(check({ exportedAt: null, syncSeq: 3, unordered: false, fresh: true, version: 'v9' })).toBe(false);
+        });
+
+        // E27: a gist that moved with a counter below this device's holds a push an older build wrote
+        test('one that moved since this device looked, to a lower counter, is ahead; one that did not is not', async () => {
+            const lower = { exportedAt: null, syncSeq: 3, unordered: false, fresh: true };
+            // No record of what this device saw: it may have moved, so it is merged first
+            expect((await aheadCheck())({ ...lower, version: 'v9' })).toBe(true);
+            stored.map.toolasha_sync_gistVersion = {
+                gistId: 'abc',
+                etag: 'W/"e1"',
+                files: FILES,
+                current: true,
+                version: 'v1',
+            };
+            // Something new to send, so the second push builds and writes too
+            payload.text = '{"local":3}';
+            const own = stored.map.toolasha_sync_lastSyncedSeq;
+            expect(own).toBeGreaterThan(3);
+            const check = await aheadCheck();
+            expect(check({ ...lower, version: 'v2', etag: 'W/"e2"' })).toBe(true);
+            // The version this device saw: not moved, decided by the counter as before
+            expect(check({ ...lower, version: 'v1', etag: 'W/"e1"' })).toBe(false);
+            // Equal or no counter: the stamps decide, as before
+            expect(check({ ...lower, syncSeq: own, version: 'v2', etag: 'W/"e2"' })).toBe(false);
+            expect(check({ ...lower, syncSeq: null, version: 'v2', etag: 'W/"e2"' })).toBe(false);
         });
 
         test('one the merge then cannot read holds automatic pushes, logged once; a pressed Push still writes', async () => {
