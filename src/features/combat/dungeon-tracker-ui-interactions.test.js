@@ -284,6 +284,18 @@ describe('average baseline marker target', () => {
         expect(dungeonTrackerStorage.setAverageBaseline.mock.calls[0][0]).toBe(DEN);
     });
 
+    test('leaves the stamp to storage, whose clock is the one runs are stamped with', async () => {
+        // A device clock ten minutes fast would put the marker past every run, and
+        // the next load would drop it as a time that has not happened yet
+        dungeonTrackerStorage.getRunsForCharacter.mockResolvedValue(runs);
+        askChoiceMock.mockResolvedValue('mark');
+
+        await press(makeState({ filterDungeon: 'Chimerical Den', filterTeam: 'A,B' }));
+        await vi.waitFor(() => expect(dungeonTrackerStorage.setAverageBaseline).toHaveBeenCalledTimes(1));
+
+        expect(dungeonTrackerStorage.setAverageBaseline.mock.calls[0]).toEqual([DEN]);
+    });
+
     test('the confirm names the dungeon that will actually be marked', async () => {
         dungeonTrackerStorage.getRunsForCharacter.mockResolvedValue(runs);
         dungeonTrackerStorage.latestStatsKey.mockResolvedValue(CIRCUS);
