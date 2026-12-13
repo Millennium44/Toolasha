@@ -66,19 +66,21 @@ function foldHeaderHTML(key, labelHTML, summary = '') {
 
 /**
  * Format a duration in ms to a human-readable string.
- * @param {number} ms
+ * @param {number} rawMs
  * @returns {string}
  */
-function formatTimeLeft(ms) {
+function formatTimeLeft(rawMs) {
     const m1 = 60 * 1000;
     const h1 = 60 * 60 * 1000;
     const d1 = 24 * 60 * 60 * 1000;
     const w1 = 7 * d1;
 
+    // Rounded up as a whole: rounding the minutes alone wrote "1 hour 60 minutes"
+    const ms = Math.ceil(rawMs / m1) * m1;
     const w = Math.floor(ms / w1);
     const d = Math.floor((ms % w1) / d1);
     const h = Math.floor((ms % d1) / h1);
-    const m = Math.ceil((ms % h1) / m1);
+    const m = Math.floor((ms % h1) / m1);
 
     const s = (n) => (n === 1 ? '' : 's');
     const parts = [];
