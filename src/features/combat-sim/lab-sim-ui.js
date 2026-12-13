@@ -1214,6 +1214,18 @@ const LEVEL_SORTS = {
 };
 const LEVEL_SORT_DEFAULT = { key: 'score', dir: 'desc' };
 
+/**
+ * The skilling loadout a Skill Loadouts row names. The row offers skilling and All Skills loadouts only and
+ * stores the name, so a combat loadout that shares the name must never answer: it sorts first by ordinal as
+ * often as not, and the room would be simmed in combat gear.
+ * @param {Array<Object>} snapshots - Every saved loadout
+ * @param {string} name - The row's stored loadout name
+ * @returns {Object|null}
+ */
+function skillingSnapshotNamed(snapshots, name) {
+    return (snapshots || []).find((s) => s?.name === name && s.actionTypeHrid !== '/action_types/combat') ?? null;
+}
+
 class LabSimUI {
     constructor() {
         this.panel = null;
@@ -11778,7 +11790,7 @@ class LabSimUI {
         const talismanMap = {};
         for (const [skillHrid, loadoutName] of Object.entries(this._skillLoadouts)) {
             if (!loadoutName) continue;
-            const snapshot = allSnapshots.find((s) => s.name === loadoutName);
+            const snapshot = skillingSnapshotNamed(allSnapshots, loadoutName);
             if (!snapshot?.equipment?.length) continue;
             // Same loadouts as _buildSkillEquipmentMap; an empty set is an answer (this loadout has none)
             talismanMap[skillHrid] = toSimTalismans(
@@ -11800,7 +11812,7 @@ class LabSimUI {
 
         for (const [skillHrid, loadoutName] of Object.entries(this._skillLoadouts)) {
             if (!loadoutName) continue;
-            const snapshot = allSnapshots.find((s) => s.name === loadoutName);
+            const snapshot = skillingSnapshotNamed(allSnapshots, loadoutName);
             if (!snapshot?.equipment?.length) continue;
 
             const equipment = {};
