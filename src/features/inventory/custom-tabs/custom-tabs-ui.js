@@ -101,6 +101,59 @@ function snapshotItemHrids(snapshot, includeConsumables) {
 }
 
 /**
+ * How alike two sets are, from 0 to 1.
+ * @param {Set<string>} a - One set
+ * @param {Set<string>} b - The other
+ * @returns {number} What they share over what they hold together
+ */
+function overlap(a, b) {
+    const shared = [...a].filter((entry) => b.has(entry)).length;
+    return shared / (a.size + b.size - shared || 1);
+}
+
+/** @param {string} hrid - An item hrid, "+N" or not. @returns {number} Its enhancement level */
+const levelOf = (hrid) => Number(hrid.slice(getBaseHrid(hrid).length + 1)) || 0;
+
+/**
+ * How many levels a list is from the bound copies of the same items, each item against its nearest copy.
+ * @param {string[]} items - Item hrids
+ * @param {string[]} boundItems - The binding's
+ * @returns {number} Levels, summed
+ */
+function levelGap(items, boundItems) {
+    let gap = 0;
+    for (const hrid of items) {
+        const copies = boundItems.filter((other) => getBaseHrid(other) === getBaseHrid(hrid));
+        if (copies.length) gap += Math.min(...copies.map((other) => Math.abs(levelOf(other) - levelOf(hrid))));
+    }
+    return gap;
+}
+
+/**
+ * The items in the order the binding lists them, a copy at a new level in its old one's place, new ones last.
+ * The sync pairs one copy per item, the last, so another order reads as a change and drops a copy.
+ * @param {string[]} items - Item hrids
+ * @param {string[]} boundItems - The binding's
+ * @returns {string[]} The same items, ordered
+ */
+function inBoundOrder(items, boundItems) {
+    const left = new Set(items.filter((hrid) => !boundItems.includes(hrid)));
+    const ordered = [];
+    for (const hrid of boundItems) {
+        if (items.includes(hrid)) {
+            ordered.push(hrid);
+            continue;
+        }
+        const moved = [...left].find((other) => getBaseHrid(other) === getBaseHrid(hrid));
+        if (moved) {
+            left.delete(moved);
+            ordered.push(moved);
+        }
+    }
+    return [...ordered, ...left];
+}
+
+/**
  * What a loadout bound to a tab holds now.
  *
  * A binding knows its loadout by name only, and the game allows two loadouts of one name ("Main" for
@@ -120,17 +173,26 @@ function loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables)
         .map((snapshot) => snapshotItemHrids(snapshot, includeConsumables));
     if (lists.length <= 1) return lists[0] || null;
     // A tab both were added to holds them under the one name
-    lists.push([...new Set(lists.flat())]);
+    lists.push(inBoundOrder([...new Set(lists.flat())], boundItems));
+
     const bound = new Set(boundItems.map(getBaseHrid));
     const scored = lists.map((items) => {
         const bases = new Set(items.map(getBaseHrid));
-        const shared = [...bases].filter((base) => bound.has(base)).length;
-        return { items, likeness: shared / (bases.size + bound.size - shared || 1) };
+        const likeness = overlap(bases, bound);
+        // The same items at other levels: the copy listing the very "+N", else the one nearest to it
+        return {
+            items,
+            likeness,
+            exact: overlap(new Set(items), new Set(boundItems)),
+            near: -levelGap(items, boundItems),
+        };
     });
-    const best = Math.max(...scored.map((entry) => entry.likeness));
-    const matches = scored.filter((entry) => entry.likeness === best).map((entry) => entry.items);
-    const same = matches.every((items) => JSON.stringify(items) === JSON.stringify(matches[0]));
-    if (!same || best < 0.5) return null;
+    const closer = (a, b) => b.likeness - a.likeness || b.exact - a.exact || b.near - a.near;
+    scored.sort(closer);
+    const matches = scored.filter((entry) => closer(scored[0], entry) === 0).map((entry) => entry.items);
+    const first = new Set(matches[0]);
+    const same = matches.every((items) => overlap(new Set(items), first) === 1);
+    if (!same || scored[0].likeness < 0.5) return null;
 
     const taken = new Set(matches[0].map(getBaseHrid));
     const elsewhere = new Set(lists.flat().map(getBaseHrid));
