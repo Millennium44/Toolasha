@@ -580,7 +580,7 @@ class TeaRecommendation {
         `;
 
         const avgValue = result.optimal ? formatKMB(result.optimal.avgScore) : '0';
-        const profitableCount = result.profitableActionsCount || result.actionsEvaluated;
+        const profitableCount = result.profitableActionsCount ?? result.actionsEvaluated;
         const excludedCount = result.excludedActions?.length || 0;
         const unpricedWarningHtml = shouldWarnUnpriced(goal, result.optimal?.hasMissingPrices)
             ? ` <sup title="${UNPRICED_WARNING_TITLE}" style="cursor: help;">⚠</sup>`

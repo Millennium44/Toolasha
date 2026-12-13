@@ -236,3 +236,11 @@ describe('an error popup', () => {
         expect(popups()).toHaveLength(0);
     });
 });
+
+describe('the profitable count', () => {
+    test('a skill where nothing is profitable says 0, not all of them', async () => {
+        mocks.profitableActionsCount = 0;
+        await teaRecommendation.showRecommendation('gold', makeAnchor());
+        expect(popups()[0].textContent).toContain('0 profitable of 1');
+    });
+});
