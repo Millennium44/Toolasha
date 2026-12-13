@@ -23,6 +23,7 @@ const store = vi.hoisted(() => ({
     collapsed: false,
     collapses: [],
     snapshotGate: null,
+    saveGate: null,
     overrideGate: null,
     keepCash: false,
     keepCashWrites: [],
@@ -103,6 +104,8 @@ vi.mock('./ironcow-store.js', () => ({
         return value;
     },
     saveSnapshot: async (value) => {
+        // A debounced write: its promise settles only when it lands, seconds later
+        if (store.saveGate) await store.saveGate;
         store.snapshot = value;
     },
     loadKeepBatchCash: async () => store.keepCash,
@@ -248,6 +251,7 @@ beforeEach(() => {
     store.overrides = {};
     store.snapshot = null;
     store.snapshotGate = null;
+    store.saveGate = null;
     store.overrideGate = null;
     store.written = [];
     store.collapsed = false;
@@ -644,6 +648,23 @@ describe('lifecycle', () => {
         expect(text()).not.toContain(FAILED);
         expect(ironCowFarmPanel.busy).toBe(false);
         vi.restoreAllMocks();
+    });
+
+    test('a Refresh draws its figures without waiting for the snapshot write to land', async () => {
+        ironCowFarmPanel.show();
+        await ironCowFarmPanel.load();
+        let land;
+        store.saveGate = new Promise((resolve) => {
+            land = resolve;
+        });
+        const refreshing = ironCowFarmPanel.refresh();
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+
+        expect(ironCowFarmPanel.statusEl.textContent).toMatch(/^costed /);
+        expect(text()).toContain('Gold / hour');
+        expect(ironCowFarmPanel.busy).toBe(false);
+        land();
+        await refreshing;
     });
 
     test('a failed Refresh says so in the header rather than the last costing time', async () => {

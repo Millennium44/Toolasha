@@ -526,7 +526,10 @@ class IronCowFarmPanel {
             if (loop) {
                 this.loop = loop;
                 this.pricedAt = loop.computedAt || Date.now();
-                await saveSnapshot(loop);
+                // Not awaited: the write is debounced and its promise settles only when it lands, seconds
+                // later, which held the fresh figures and the header on "Costing…" that long. The key is
+                // taken now, inside the ownership check above, and the store logs its own failure.
+                void saveSnapshot(loop);
             } else {
                 failure = 'Nothing to cost — game data has not loaded.';
             }
