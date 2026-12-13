@@ -1329,6 +1329,108 @@ describe('every existing character is moved to "K marks items to sell", once', (
     });
 });
 
+describe('a one-time change whose done record cannot be read is not made again', () => {
+    const KEY = 'script_settingsMap_alice';
+    const KEEP = { selfUse_markMeaning: { id: 'selfUse_markMeaning', type: 'select', value: 'keep' } };
+    const HOURS = {
+        labyrinthRecommendSimHours: { id: 'labyrinthRecommendSimHours', type: 'number', value: 5000 },
+        labyrinthSimMaxHours: { id: 'labyrinthSimMaxHours', type: 'number', value: 20 },
+    };
+
+    /** Load with every read of one key failing, as the real storage answers it */
+    const loadWithUnreadable = async (unreadable) => {
+        const names = ['get', 'getJSON', 'tryGet'];
+        const real = names.map((name) => storage[name].getMockImplementation());
+        names.forEach((name, i) =>
+            storage[name].mockImplementation((key, area, fallback) =>
+                key === unreadable ? Promise.resolve(name === 'tryGet' ? null : fallback) : real[i](key, area, fallback)
+            )
+        );
+        const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            return await settingsStorage.loadSettings();
+        } finally {
+            names.forEach((name, i) => storage[name].mockImplementation(real[i]));
+            quiet.mockRestore();
+        }
+    };
+
+    beforeEach(() => {
+        stored.clear();
+        settingsStorage.currentCharacterId = 'alice';
+        settingsStorage.currentCharacterName = 'Alice';
+    });
+
+    test('a keep picked by hand after the rewrite stays keep', async () => {
+        stored.set(`settings_default_rewrites_v4_${KEY}`, true);
+        stored.set(`json:${KEY}`, { ...KEEP });
+
+        const settings = await loadWithUnreadable(`settings_default_rewrites_v4_${KEY}`);
+
+        expect(settings.selfUse_markMeaning.value).toBe('keep');
+        expect(stored.get(`json:${KEY}`).selfUse_markMeaning.value).toBe('keep');
+    });
+
+    test('a sim limit picked after the merge of the old ones stays', async () => {
+        const state = `settings_key_migrations_applied_${KEY}`;
+        stored.set(`json:${state}`, ALL_MIGRATIONS);
+        stored.set(`json:${KEY}`, { ...HOURS });
+
+        const settings = await loadWithUnreadable(state);
+
+        expect(settings.labyrinthSimMaxHours.value).toBe(20);
+        expect(stored.get(`json:${KEY}`).labyrinthSimMaxHours.value).toBe(20);
+    });
+
+    test('a migration never made survives a save in between, and is recorded by the next load', async () => {
+        const state = `settings_key_migrations_applied_${KEY}`;
+        const on = (id) => ({ [id]: { id, type: 'checkbox', isTrue: true } });
+        stored.set(`json:${KEY}`, {
+            ...on('profitCalc_patientTick'),
+            ...on('labyrinthSimUncapped'),
+            ...on('invSort_showBadges'),
+            labyrinthRecommendSimHours: HOURS.labyrinthRecommendSimHours,
+            itemTooltip_alchemyInsteadGoldPerHour: { type: 'number', value: 700 },
+        });
+
+        const loaded = await loadWithUnreadable(state);
+        expect(stored.has(`json:${state}`)).toBe(false);
+        // Any change: the save fills every id the stored map lacks from the map in hand
+        loaded.networth.isTrue = false;
+        expect(await settingsStorage.saveSettings(loaded, ['networth'])).toBe(true);
+
+        const settings = await settingsStorage.loadSettings();
+        expect(settings.profitCalc_patientTickBuy.isTrue).toBe(true);
+        expect(settings.profitCalc_patientTickSell.isTrue).toBe(true);
+        expect(settings.labyrinthSimCaps.value).toBe('precision');
+        expect(settings.labyrinthSimMaxHours.value).toBe(5000);
+        expect(settings.inv_valueBadges.value).toBe('sorting');
+        expect(settings.actionPanel_craftingPlanGoldPerHour.value).toBe(700);
+        expect(stored.get(`json:${KEY}`).itemTooltip_alchemyInsteadGoldPerHour).toBeUndefined();
+        expect(stored.get(`json:${state}`)).toEqual(ALL_MIGRATIONS);
+    });
+
+    test('a rewrite never made is still made after a save in between', async () => {
+        stored.set(`json:${KEY}`, { ...KEEP });
+
+        const loaded = await loadWithUnreadable(`settings_default_rewrites_v4_${KEY}`);
+        loaded.networth.isTrue = false;
+        await settingsStorage.saveSettings(loaded, ['networth']);
+
+        expect((await settingsStorage.loadSettings()).selfUse_markMeaning.value).toBe('sell');
+    });
+
+    test('a rewrite never made is made by the next load that can read its flag', async () => {
+        stored.set(`json:${KEY}`, { ...KEEP });
+
+        await loadWithUnreadable(`settings_default_rewrites_v4_${KEY}`);
+        expect(stored.get(`json:${KEY}`).selfUse_markMeaning.value).toBe('keep');
+
+        expect((await settingsStorage.loadSettings()).selfUse_markMeaning.value).toBe('sell');
+        expect(stored.get(`json:${KEY}`).selfUse_markMeaning.value).toBe('sell');
+    });
+});
+
 describe('flipped checkbox defaults reach new players only', () => {
     const KEY = 'script_settingsMap_alice';
     const IDS = [

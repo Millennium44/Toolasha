@@ -49,6 +49,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         ready: Promise.resolve(),
         get: async (key, _store, fallback) => (game.stored.has(key) ? game.stored.get(key) : fallback),
+        tryGet: async (key) => ({ found: game.stored.has(key), value: game.stored.get(key) ?? null }),
         getJSON: async (key, _store, fallback) => (game.stored.has(key) ? game.stored.get(key) : fallback),
         set: async (key, value) => {
             game.stored.set(key, value);

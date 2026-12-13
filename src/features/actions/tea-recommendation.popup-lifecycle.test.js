@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
     optCalls: [],
     requirements: [],
     floorOn: false,
+    runningAlchemy: '/actions/alchemy/coinify',
+    profitableActionsCount: undefined,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -31,7 +33,7 @@ vi.mock('../../core/dom-observer.js', () => ({ default: {} }));
 vi.mock('./action-filter.js', () => ({ default: { getCurrentSkillName: () => 'Foraging' } }));
 vi.mock('../alchemy/alchemy-profit.js', () => ({
     default: {
-        getCurrentActionHrid: () => '/actions/alchemy/coinify',
+        getCurrentActionHrid: () => mocks.runningAlchemy,
         extractRequirements: () => mocks.requirements.shift(),
     },
 }));
@@ -56,6 +58,7 @@ vi.mock('../../utils/tea-optimizer.js', () => ({
             },
             playerLevel: 50,
             actionsEvaluated: 1,
+            profitableActionsCount: mocks.profitableActionsCount,
             excludedActions: [],
             allResults: [],
             teaCostPerHour: { total: 0, breakdown: [] },
@@ -88,6 +91,8 @@ beforeEach(() => {
     mocks.optCalls = [];
     mocks.requirements = [];
     mocks.floorOn = false;
+    mocks.runningAlchemy = '/actions/alchemy/coinify';
+    mocks.profitableActionsCount = undefined;
 });
 
 afterEach(() => {
@@ -210,5 +215,63 @@ describe('Alchemy request race', () => {
 
         expect(popups()).toHaveLength(1);
         expect(mocks.optCalls.every((call) => call[5]?.itemHrid === '/items/second')).toBe(true);
+    });
+});
+
+describe('an error popup', () => {
+    test('its three second timer does not close the recommendation opened after it', async () => {
+        const anchor = makeAnchor();
+        teaRecommendation.showError(anchor, 'No item selected in alchemy panel');
+        vi.advanceTimersByTime(1000);
+        await teaRecommendation.showRecommendation('xp', anchor);
+        teaRecommendation.pinnedTeas.add('/items/wisdom_tea');
+        vi.advanceTimersByTime(2500);
+        expect(popups()).toHaveLength(1);
+        expect([...teaRecommendation.pinnedTeas]).toEqual(['/items/wisdom_tea']);
+    });
+
+    test('still closes itself', () => {
+        teaRecommendation.showError(makeAnchor(), 'No item selected in alchemy panel');
+        vi.advanceTimersByTime(3000);
+        expect(popups()).toHaveLength(0);
+    });
+});
+
+describe('the profitable count', () => {
+    test('a skill where nothing is profitable says 0, not all of them', async () => {
+        mocks.profitableActionsCount = 0;
+        await teaRecommendation.showRecommendation('gold', makeAnchor());
+        expect(popups()[0].textContent).toContain('0 profitable of 1');
+    });
+});
+
+describe('the Unrefine tab', () => {
+    const askOnAlchemyPanel = async (selected) => {
+        const panel = document.createElement('div');
+        panel.className = 'AlchemyPanel_panel';
+        const strip = document.createElement('div');
+        strip.className = 'AlchemyPanel_tabsComponentContainer';
+        for (const name of ['Coinify', 'Decompose', 'Transmute', 'Unrefine', 'Current Action']) {
+            const tab = document.createElement('button');
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-selected', String(name === selected));
+            tab.textContent = name;
+            strip.appendChild(tab);
+        }
+        const anchor = makeAnchor();
+        panel.append(strip, anchor);
+        document.body.appendChild(panel);
+        mocks.requirements = [[{ itemHrid: '/items/cape_refined', enhancementLevel: 0 }]];
+        await teaRecommendation.showRecommendation('xp', anchor);
+        return mocks.optCalls.at(-1)?.[5]?.actionType;
+    };
+
+    test('is rated as Unrefine, not as the alchemy running in the background', async () => {
+        expect(await askOnAlchemyPanel('Unrefine')).toBe('unrefine');
+    });
+
+    test('a running Unrefine is read on the Current Action tab', async () => {
+        mocks.runningAlchemy = '/actions/alchemy/unrefine';
+        expect(await askOnAlchemyPanel('Current Action')).toBe('unrefine');
     });
 });

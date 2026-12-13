@@ -2623,6 +2623,37 @@ describe('a craft bill for several things at once (the dungeon key route)', () =
         state.queuedInputs = new Map();
     });
 
+    test('queued crafts that have since run stop being set aside, and later queued ones are not added', async () => {
+        state.actionMaterials = [{ itemHrid: LOGS, itemName: 'Cedar Lumber', required: 6, missing: 6 }];
+        state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 10 }];
+        state.queuedInputs = new Map([[LOGS, 10]]);
+        state.ignoreQueue = false;
+        const missing = () =>
+            document.querySelector(`[data-item-hrid="${LOGS}"]`)?.getAttribute('data-missing-quantity');
+        const inventoryMessage = () => state.wsOn.mock.calls.at(-1)[1]({ type: 'items_updated' });
+
+        // A key craft, as the Consumables panel opens it: recounted on every inventory message
+        const opening = missingMaterials.openCraftBill([
+            { actionHrid: '/actions/crafting/entry_key', keyHrid: '/items/entry_key', count: 1, numActions: 1 },
+        ]);
+        await vi.advanceTimersByTimeAsync(600);
+        await opening;
+        expect(missing()).toBe('6');
+
+        // Every queued craft ran: the 10 are gone from the bag, and 3 more were bought for the key
+        state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 3 }];
+        state.queuedInputs = new Map();
+        inventoryMessage();
+        expect(missing()).toBe('3');
+
+        // More queued since than at the open takes no more than was set aside then
+        state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 14 }];
+        state.queuedInputs = new Map([[LOGS, 50]]);
+        inventoryMessage();
+        expect(missing()).toBe('2');
+        state.queuedInputs = new Map();
+    });
+
     test('"Ignore queued actions" leaves the held stock free for the keys', async () => {
         state.actionMaterials = [{ itemHrid: LOGS, itemName: 'Cedar Lumber', required: 6, missing: 6 }];
         state.inventory = [{ itemHrid: LOGS, enhancementLevel: 0, count: 10 }];

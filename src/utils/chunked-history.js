@@ -45,13 +45,14 @@ import storage from '../core/storage.js';
 import { registerSyncMerge, onSyncPullApplied } from './sync-merge-registry.js';
 
 /**
- * Prefixes whose sync merge is already registered.
+ * Prefixes whose sync merge is already registered, each with the store that registered it (which knows how its
+ * entries are identified; see `restoredTombstones`).
  *
  * Registration happens per constructed store, and a store is a module-scope
  * singleton — but tests build several, and a duplicate registration would put
  * a second identical entry in the registry's list for no gain.
  */
-const registeredPrefixes = new Set();
+const registeredPrefixes = new Map();
 
 /**
  * How long a deletion is remembered.
@@ -460,6 +461,46 @@ export function createChunkedHistory(options) {
     return new ChunkedHistory(options);
 }
 
+/**
+ * The deletion keys a backup restore has to clear so the records it puts back are not hidden again.
+ *
+ * A deletion is remembered for 30 days and applied on every read. A backup made before a history's first
+ * deletion carries its records and no deletions key, so the restore left this device's in place and the next
+ * read dropped every row it had just put back.
+ * @param {string} storeName - Object store being restored
+ * @param {Record<string, *>} entries - What the restore is about to write
+ * @returns {Array<{key: string, clear: function(*): (Object|null)}>} For each deletions key the restore does not
+ *   carry: its key, and what to store there given what is stored now, null when nothing there hides a restored row
+ */
+export function restoredTombstones(storeName, entries) {
+    const found = [];
+    for (const [scope, history] of registeredPrefixes) {
+        if (scope !== `${storeName}:${history.prefix}`) continue;
+        const legacyBase = history._legacyBase();
+        /** deletions key -> the rows the restore holds for that character */
+        const rowsByKey = new Map();
+        for (const [key, rows] of Object.entries(entries)) {
+            if (!Array.isArray(rows) || rows.length === 0) continue;
+            let charId = null;
+            if (key.startsWith(`${history.prefix}_`)) {
+                charId = key.slice(history.prefix.length + 1).split('_')[0];
+            } else if (legacyBase && key.startsWith(`${legacyBase}_`)) {
+                charId = key.slice(legacyBase.length + 1);
+                if (history.legacyKey(charId) !== key) continue;
+            }
+            if (!charId) continue;
+            const tombKey = history.tombKey(charId);
+            if (Object.hasOwn(entries, tombKey)) continue;
+            if (!rowsByKey.has(tombKey)) rowsByKey.set(tombKey, []);
+            rowsByKey.get(tombKey).push(...rows);
+        }
+        for (const [key, rows] of rowsByKey) {
+            found.push({ key, clear: (stored) => history._stonesWithout(stonesOf(stored), rows) });
+        }
+    }
+    return found;
+}
+
 class ChunkedHistory {
     constructor({
         storeName,
@@ -619,7 +660,7 @@ class ChunkedHistory {
         if (!this.storeName || !this.prefix) return;
         const scope = `${this.storeName}:${this.prefix}`;
         if (registeredPrefixes.has(scope)) return;
-        registeredPrefixes.add(scope);
+        registeredPrefixes.set(scope, this);
 
         /**
          * The union, when both sides are arrays. Either side being something
@@ -964,6 +1005,27 @@ class ChunkedHistory {
             }
         }
         return undefined;
+    }
+
+    /**
+     * A tombstone map without the stones that would drop any of some entries.
+     * @param {Object} stones - The tombstone map; not mutated
+     * @param {Array<Object>} rows - Entries being put back on purpose
+     * @returns {Object|null} The smaller map, or null when no stone covers any of them
+     * @private
+     */
+    _stonesWithout(stones, rows) {
+        const kept = { ...stones };
+        let cleared = false;
+        for (const row of rows) {
+            if (row === null || row === undefined) continue;
+            const id = this._identity(row);
+            for (let key = this._matchingStone(id, row, kept); key; key = this._matchingStone(id, row, kept)) {
+                delete kept[key];
+                cleared = true;
+            }
+        }
+        return cleared ? kept : null;
     }
 
     /**
@@ -1424,6 +1486,10 @@ class ChunkedHistory {
     async save(charId, entries, options = {}) {
         if (!charId) return false;
 
+        // The caller's list was built on a read that failed, so it never held what is stored. If the read
+        // below now works, what the list lacks is history it was never handed, not a deletion
+        const builtUnread = this.wasUnreadable(charId);
+
         // A save before any read has nothing to diff against, and taking the
         // list as the whole truth would delete every chunk it does not mention
         if (!this._loaded || this._charId !== charId) await this.load(charId);
@@ -1457,6 +1523,7 @@ class ChunkedHistory {
         const snapshot = owns ? this._snapshot : new Map();
 
         const handed = Array.isArray(entries) ? entries : [];
+        const unseen = owns && builtUnread ? this._adoptUnseen(handed, options.deleted) : [];
         const list = owns ? this._withAdopted(handed) : handed;
         const before = owns ? this._entries : [];
         if (owns) {
@@ -1469,6 +1536,7 @@ class ChunkedHistory {
                 storage.set(this.legacyKey(charId), list, this.storeName, this.immediate)
             );
             this._notifyLanded(options.onLanded, [legacyWrite]);
+            this._handOver(charId, unseen);
             return true;
         }
 
@@ -1550,9 +1618,55 @@ class ChunkedHistory {
 
         if (owns) this._snapshot = next;
         this._notifyLanded(options.onLanded, queued);
+        this._handOver(charId, unseen);
 
         if (pending.length > 0) await Promise.all(pending);
         return true;
+    }
+
+    /**
+     * Adopt the stored entries a list lacks because it was built on a read that failed.
+     *
+     * `load()` answers a failed read with `[]`, and a recorder keeps that as its history and appends to it.
+     * The first save after storage recovers then hands over one new entry, and every stored chunk it does not
+     * mention would be deleted. The entries go into `_adopted` instead, which `_withAdopted` puts back into
+     * the list (less what the owner's retention drops).
+     * @param {Array<Object>} handed - What the caller passed
+     * @param {Array<Object>|undefined} deleted - Entries the caller names as deleted; never put back
+     * @returns {Array<Object>} What the caller has to be told of: the entries it lacks, and a stored copy of one
+     *   it holds folded into its own by `mergeCopies`
+     * @private
+     */
+    _adoptUnseen(handed, deleted) {
+        const held = new Map(handed.map((entry) => [this._identity(entry), entry]));
+        const dropped = new Set((Array.isArray(deleted) ? deleted : []).map((entry) => this._identity(entry)));
+        const unseen = [];
+        for (const entry of this._entries) {
+            const id = this._identity(entry);
+            if (id === undefined || id === null || dropped.has(id)) continue;
+            if (held.has(id)) {
+                if (this.mergeCopies) unseen.push(this._mergeCopies(held.get(id), entry));
+                continue;
+            }
+            this._adopted.set(id, entry);
+            unseen.push(entry);
+        }
+        return unseen;
+    }
+
+    /**
+     * Hand the entries `_adoptUnseen` found to the owners that keep their own copy of the history, as a pull
+     * hands over what it brought. With no listener they stay in `_adopted` until the caller's next `load()`.
+     * @param {string} charId - Whose history
+     * @param {Array<Object>} unseen - From `_adoptUnseen`
+     * @returns {void}
+     * @private
+     */
+    _handOver(charId, unseen) {
+        if (unseen.length === 0 || this._refreshListeners.size === 0) return;
+        this._notifyRefreshed(charId, unseen, []);
+        // The owners hold them now. Left in `_adopted`, a save would put back an entry the owner then deleted
+        for (const entry of unseen) this._adopted.delete(this._identity(entry));
     }
 
     /**

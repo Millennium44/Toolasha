@@ -9,6 +9,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import actionPanelSort from './action-panel-sort.js';
+import maxProduceable from './max-produceable.js';
 // Through the default export rather than as named imports: the combat sim panel
 // is a bundle of its own, and a cross-bundle named import compiles to a property
 // read off a global that carries only that default
@@ -44,6 +45,9 @@ const COLUMNS = [
     { key: 'profitPerHour', label: 'Profit/hr', align: 'right', filterable: false },
     { key: 'expPerHour', label: 'XP/hr', align: 'right', filterable: false },
 ];
+
+/** How long a figure this page worked out is taken as current before it is worked out again */
+const STATS_FRESH_MS = 60_000;
 
 const GRID_COLUMNS = '28px 1fr 120px 50px 90px 90px';
 
@@ -432,7 +436,10 @@ class PinnedActionsPage {
 
             // A figure the action tiles cached is uncapped: this page ranks by the liquidity-capped
             // pace, so such a row paints at once and is still resolved through computeStats.
-            if (!isWarm || cachedStats.liquidityChecked !== true) {
+            // One this page worked out earlier paints too, and is redone once it is old: prices, gear and
+            // levels have moved since, and nothing else ever refreshes an alchemy pin.
+            const isFresh = Date.now() - (cachedStats?.checkedAt || 0) < STATS_FRESH_MS;
+            if (!isWarm || cachedStats.liquidityChecked !== true || !isFresh) {
                 pendingResolutions.push(this._resolveRowStats(row, actionHrid, details, pinnedItemHrid));
             }
         }
@@ -944,7 +951,8 @@ class PinnedActionsPage {
             const materials = calculateMaterialRequirements(action.actionHrid, 1, false);
             if (!materials || materials.length === 0) continue;
 
-            const canProduce = Math.max(0, Math.min(...materials.map((m) => Math.floor(m.have / m.required))));
+            // The action tile's own count: one craft's rounded-up inputs would leave out the Artisan saving
+            const canProduce = maxProduceable.calculateMaxProduceable(action.actionHrid) ?? 0;
 
             // Action group header row
             const groupHeader = document.createElement('div');
@@ -1173,6 +1181,9 @@ class PinnedActionsPage {
      * @returns {Object|null} { profitPerHour, expPerHour }
      */
     async computeStats(actionHrid, details, pinnedItemHrid = null) {
+        // The cache is replaced on a character switch and on a pricing change: an answer that lands after
+        // either is about the old one, and must not be filed as the new one's
+        const cache = (actionPanelSort.cachedStats ??= {});
         try {
             let profitPerHour = null;
             let expPerHour = null;
@@ -1216,10 +1227,16 @@ class PinnedActionsPage {
                 }
             }
 
-            const stats = { profitPerHour, expPerHour, liquidityLimit, liquidityChecked: true, hasMissingPrices };
-            if (!actionPanelSort.cachedStats) actionPanelSort.cachedStats = {};
+            const stats = {
+                profitPerHour,
+                expPerHour,
+                liquidityLimit,
+                liquidityChecked: true,
+                hasMissingPrices,
+                checkedAt: Date.now(),
+            };
             const cacheKey = pinnedItemHrid ? `${actionHrid}|${pinnedItemHrid}` : actionHrid;
-            actionPanelSort.cachedStats[cacheKey] = stats;
+            if (actionPanelSort.cachedStats === cache) cache[cacheKey] = stats;
 
             return stats;
         } catch (error) {

@@ -6,7 +6,7 @@
 import dataManager from '../core/data-manager.js';
 import { parseArtisanBonus, getDrinkConcentration } from './tea-parser.js';
 import { getEnhancingParams } from './enhancement-config.js';
-import { calculateEnhancement } from './enhancement-calculator.js';
+import { calculateEnhancement, protectionKeepChance } from './enhancement-calculator.js';
 import { resolveActionContext } from './action-context.js';
 import { parseItemHash } from './item-hash.js';
 import { effectiveInventory, INVENTORY_LOCATION, reservedElsewhere, shortfallNote } from './inventory-reservations.js';
@@ -548,9 +548,10 @@ export function isArtisanTeaOutOfStock(actionHrid) {
  * @param {number} startLevel - Current enhancement level
  * @param {number} targetLevel - Target enhancement level
  * @param {number} protectFromLevel - Level at which protection begins (0 = never)
+ * @param {string|null} [protectionItemHrid] - Item spent as protection; Conservation never keeps a Mirror
  * @returns {Object} calculateEnhancement result
  */
-function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel) {
+function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel, protectionItemHrid = null) {
     const params = getEnhancingParams();
     const effectiveProtect = protectFromLevel >= 2 && protectFromLevel <= targetLevel ? protectFromLevel : 0;
     return calculateEnhancement({
@@ -564,6 +565,8 @@ function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLev
         protectFrom: effectiveProtect,
         blessedTea: params.teas.blessed,
         guzzlingBonus: params.guzzlingBonus,
+        blessedTeaBonus: params.blessedTeaBonus,
+        conservation: protectionKeepChance(params.conservation, protectionItemHrid),
     });
 }
 
@@ -623,7 +626,7 @@ export function calculateEnhancementMaterialRequirements(
         return [];
     }
 
-    const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel);
+    const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel, protectionItemHrid);
 
     const inventory = dataManager.getInventory() || [];
     const materials = [];

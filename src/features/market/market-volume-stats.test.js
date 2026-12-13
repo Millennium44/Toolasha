@@ -163,6 +163,70 @@ describe('rendering', () => {
         expect(panelText()).toContain('busy');
     });
 
+    describe('the retry the busy status promises', () => {
+        const recentRow = () => ({ a: 110, b: 90, p: 100, v: 10, time: Math.floor(Date.now() / 1000) - 3600 });
+
+        /** Open Coin while the pool is cooling down, through the real `update()` path. */
+        async function openWhileBusy() {
+            vi.useFakeTimers();
+            historyApi.rows = null;
+            historyApi.cooldownMs = 90_000;
+            buildCurrentItem('/items/coin');
+            await marketVolumeStats.initialize();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(panelText()).toContain('retrying in');
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(1);
+            historyApi.cooldownMs = 0;
+            historyApi.rows = [recentRow()];
+        }
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        test('happens once the cool-down lifts, and draws the table', async () => {
+            await openWhileBusy();
+            await vi.advanceTimersByTimeAsync(80_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(1);
+
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(2);
+            expect(panelText()).toContain('Average');
+            expect(panelText()).not.toContain('busy');
+        });
+
+        test('is armed again when the pool is still busy', async () => {
+            await openWhileBusy();
+            historyApi.rows = null;
+            historyApi.cooldownMs = 120_000;
+            await vi.advanceTimersByTimeAsync(90_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(2);
+            expect(panelText()).toContain('retrying in');
+
+            historyApi.cooldownMs = 0;
+            historyApi.rows = [recentRow()];
+            await vi.advanceTimersByTimeAsync(121_000);
+            expect(panelText()).toContain('Average');
+        });
+
+        test('does not happen after the feature is turned off', async () => {
+            await openWhileBusy();
+            marketVolumeStats.disable();
+            await vi.advanceTimersByTimeAsync(200_000);
+            expect(historyApi.fetchHistory).toHaveBeenCalledTimes(1);
+            expect(document.querySelector('.mwi-volume-stats')).toBeNull();
+        });
+
+        test('does not refetch another item opened in the meantime', async () => {
+            await openWhileBusy();
+            buildCurrentItem('/items/milk');
+            marketVolumeStats.update();
+            await vi.advanceTimersByTimeAsync(200_000);
+            expect(historyApi.fetchHistory.mock.calls.map(([hrid]) => hrid)).toEqual(['/items/coin', '/items/milk']);
+            expect(panelText()).toContain('Average');
+        });
+    });
+
     test('an item with rows but no real trades says so rather than drawing zeros as data', async () => {
         historyApi.rows = [];
         const currentItem = buildCurrentItem('/items/coin');
