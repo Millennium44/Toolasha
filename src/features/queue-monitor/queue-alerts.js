@@ -30,6 +30,7 @@ import config from '../../core/config.js';
 import notificationService from '../notifications/notification-service.js';
 import { newlyIdleCharacters } from '../notifications/notification-predicates.js';
 import queueSnapshot from './queue-snapshot.js';
+import { claimAlert } from '../../utils/alert-claims.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
 /** How often to compare the snapshots against the clock */
@@ -63,22 +64,30 @@ class QueueAlerts {
 
     /**
      * Compare every other character's snapshot against the clock.
-     * @returns {Array<Object>} The characters announced this pass
+     *
+     * Each stopped character is announced by one tab only: the tab that wins the
+     * device-only claim for that character's idle spell (its snapshot timestamp).
+     * A reload finds the claim and stays quiet; a new spell has a new timestamp.
+     * @returns {Promise<Array<Object>>} The characters this tab announced this pass
      */
-    check() {
+    async check() {
         if (!config.getSetting('notifications_otherCharacterIdle')) return [];
 
         try {
             const idle = newlyIdleCharacters(queueSnapshot.getOtherCharacterSnapshots(), Date.now(), this.announced);
+            // Marked before the await so an overlapping pass cannot claim the same spell twice
+            for (const character of idle) this.announced.set(character.characterId, character.timestamp);
 
+            const announcedNow = [];
             for (const character of idle) {
-                this.announced.set(character.characterId, character.timestamp);
+                if (!(await claimAlert('character-idle', character.characterId, character.timestamp))) continue;
+                announcedNow.push(character);
                 notificationService.notify(
                     `character-idle:${character.characterId}`,
                     `${character.characterName} has probably run out of queued actions.`
                 );
             }
-            return idle;
+            return announcedNow;
         } catch (error) {
             console.error('[QueueAlerts] Failed to check snapshots:', error);
             return [];
