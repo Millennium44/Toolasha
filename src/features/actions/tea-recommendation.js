@@ -1261,7 +1261,10 @@ class TeaRecommendation {
         this.currentPopup = popup;
 
         // Auto-close after 3 seconds
-        this.timerRegistry.scheduleTimeout(() => this.closePopup(), 3000);
+        this.timerRegistry.scheduleTimeout(() => {
+            // A recommendation opened since then owns the popup now
+            if (this.currentPopup === popup) this.closePopup();
+        }, 3000);
     }
 
     /**
