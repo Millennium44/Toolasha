@@ -82,6 +82,11 @@ const storageMock = vi.hoisted(() => {
             return result;
         }),
         putAll: vi.fn(async () => 0),
+        teardownListeners: new Set(),
+        onBeforeTeardown: vi.fn((listener) => {
+            storageMock.teardownListeners.add(listener);
+            return () => storageMock.teardownListeners.delete(listener);
+        }),
         isQuotaExceeded: vi.fn(() => false),
         getJSON: vi.fn(async (key, store = 'settings', fallback = null) => {
             const map = storeFor(store);
@@ -2226,5 +2231,36 @@ describe('the tombstone record itself', () => {
     test('a two-row log has no majority worth protecting, so the delete applies', () => {
         const log = [1, 2].map((id) => ({ id, timestamp: id * 1000, itemHrid: '/items/coin' }));
         expect(applyListingGraves(log, { removed: { 1: 1, 2: 1 }, clearedThrough: 0 })).toEqual([]);
+    });
+});
+
+describe('a tab closing inside the save debounce still writes the log', () => {
+    test('the flush rides storage.onBeforeTeardown, not a pagehide listener, and is removed on disable', async () => {
+        storageMock.teardownListeners.clear();
+        estimatedListingAge.isInitialized = false;
+        await estimatedListingAge.initialize();
+        expect(storageMock.teardownListeners.size).toBe(1);
+
+        const KEY = LOG_KEY;
+        storageMock.storeFor('marketListings').delete(KEY);
+        estimatedListingAge.knownListings = [
+            { id: 9, itemHrid: '/items/a', status: 'listed', firstSeen: 1_000, lastSeen: Date.now() },
+        ];
+        estimatedListingAge._scheduleSave();
+        const flush = vi.spyOn(estimatedListingAge, 'flushPendingSave');
+
+        for (const listener of [...storageMock.teardownListeners]) listener('pagehide');
+        expect(flush).toHaveBeenCalledTimes(1);
+        await flush.mock.results[0].value;
+        expect(
+            storageMock
+                .storeFor('marketListings')
+                .get(KEY)
+                ?.map((l) => l.id)
+        ).toEqual([9]);
+        flush.mockRestore();
+
+        await estimatedListingAge.disable();
+        expect(storageMock.teardownListeners.size).toBe(0);
     });
 });

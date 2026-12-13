@@ -705,7 +705,7 @@ class EstimatedListingAge {
         this._pendingSave = null;
         this._resolvePendingSave = null;
         this._repaintTimer = null;
-        this._pageHideHandler = null;
+        this._offBeforeTeardown = null;
         /** Listings recorded since the last retention pass, for the gate */
         this._recordedSinceRetention = 0;
         /**
@@ -966,10 +966,10 @@ class EstimatedListingAge {
         this.setupWebSocketListeners();
 
         // A listing save waits out a short debounce; a tab closing inside that
-        // window still gets its write
-        if (typeof window !== 'undefined' && !this._pageHideHandler) {
-            this._pageHideHandler = () => this.flushPendingSave();
-            window.addEventListener('pagehide', this._pageHideHandler);
+        // window still gets its write. A `pagehide` listener of this module's own runs after the
+        // entrypoint has closed storage, so the write would only queue; the teardown hook runs first.
+        if (!this._offBeforeTeardown) {
+            this._offBeforeTeardown = storage.onBeforeTeardown?.(() => this.flushPendingSave()) ?? null;
         }
 
         // Display-only features: DOM observers for age columns
@@ -2872,9 +2872,9 @@ class EstimatedListingAge {
                 clearTimeout(this._repaintTimer);
                 this._repaintTimer = null;
             }
-            if (this._pageHideHandler && typeof window !== 'undefined') {
-                window.removeEventListener('pagehide', this._pageHideHandler);
-                this._pageHideHandler = null;
+            if (this._offBeforeTeardown) {
+                this._offBeforeTeardown();
+                this._offBeforeTeardown = null;
             }
             // A save still waiting on its debounce goes out now — and is
             // waited for, which is the whole point of flushing it here.
