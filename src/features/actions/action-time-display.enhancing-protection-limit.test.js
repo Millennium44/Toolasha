@@ -185,6 +185,18 @@ describe('the limit counts the protection draw', () => {
 });
 
 describe('a run with no protection configured is unchanged', () => {
+    test('Protect From 1 with a protection item loaded never protects: the material limit, exact', () => {
+        const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);
+        const limit = actionTimeDisplay.calculateMaterialLimit(
+            details(),
+            lookup,
+            0,
+            enhancingRow({ protectionItemHrid: PROTECTION, protectFrom: 1 })
+        );
+
+        expect(limit).toEqual({ maxActions: 500, limitType: `material:${ESSENCE}`, isEstimated: false });
+    });
+
     test('the limit is the material limit, exact and unmarked', () => {
         const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);
         const limit = actionTimeDisplay.calculateMaterialLimit(details(), lookup, 0, enhancingRow({}));

@@ -328,8 +328,12 @@ export function getEnhancingSpeedBreakdown(itemHrid) {
  *   detected speed rather than the live buff maps (set when the context is not the worn gear)
  * @returns {Object|null} Prediction data or null if cannot calculate
  */
-export function calculateEnhancementPredictions(itemHrid, startLevel, targetLevel, protectFrom, options = {}) {
+export function calculateEnhancementPredictions(itemHrid, startLevel, targetLevel, rawProtectFrom, options = {}) {
     const { actionContext = null, timeFromContext = false } = options;
+    // The game's rule: Protect From below +2 never protects ("Must Be ≥ 2 To Be Effective", kept as typed), and
+    // one above the target never fires. The action's enhancingProtectionMinLevel arrives as typed, so a 1 counted
+    // a protection on every +1 failure and a level above the target made the calculator throw (no prediction)
+    const protectFrom = rawProtectFrom >= 2 && rawProtectFrom <= targetLevel ? rawProtectFrom : 0;
     try {
         // Get item level
         const itemLevel = getBaseItemLevel(itemHrid);
