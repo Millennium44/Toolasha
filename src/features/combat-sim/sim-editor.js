@@ -836,6 +836,32 @@ export class SimEditor {
         if (this._loadoutAppliedNames) return this._loadoutAppliedNames[this._activeEditPlayer] || '';
         return this._selectedLoadoutName;
     }
+
+    /**
+     * The id of the loadout the Loadout dropdown shows for the active tab, or '' when only its name is known.
+     * @returns {string}
+     * @private
+     */
+    _dropdownLoadoutId() {
+        if (this._loadoutAppliedNames) return this._loadoutAppliedIds?.[this._activeEditPlayer] || '';
+        return this._selectedLoadoutId || '';
+    }
+
+    /**
+     * The combat loadout a picker entry names: by its server id when it has one that is still saved, else the
+     * first combat loadout of that name. Never a skilling or All Skills loadout that happens to share the name,
+     * which a lookup over every snapshot returns when it sorts first.
+     * @param {string} name - The loadout's name
+     * @param {string} [id] - Its server id, when known
+     * @returns {Object|null} The snapshot, or null when no combat loadout answers
+     * @private
+     */
+    _combatSnapshotFor(name, id = '') {
+        const all = (loadoutSnapshot() || bundledLoadoutSnapshot).getAllSnapshots?.() || [];
+        const combat = all.filter((snap) => snap?.actionTypeHrid === '/action_types/combat');
+        const byId = id ? combat.find((snap) => snap.id != null && String(snap.id) === String(id)) : null;
+        return byId || combat.find((snap) => snap.name === name) || null;
+    }
     /**
      * Forget which loadout a player's DTO was built from, once that DTO no longer
      * wears it: one player reverted to current gear, or (no argument) every
@@ -917,11 +943,16 @@ export class SimEditor {
         // The combat editor takes combat loadouts only: an All Skills (or skilling) loadout is not combat gear,
         // and a remembered pick of one must not be re-applied or re-saved
         if (!this.labMode && !this.skillingMode) {
-            const all = (loadoutSnapshot() || bundledLoadoutSnapshot).getAllSnapshots?.() || [];
-            const candidates =
-                typeof loadoutName === 'object' ? [loadoutName] : all.filter((snap) => snap?.name === loadoutName);
-            if (candidates.length && !candidates.some((snap) => snap.actionTypeHrid === '/action_types/combat')) {
-                return false;
+            if (typeof loadoutName === 'object') {
+                if (loadoutName.actionTypeHrid !== '/action_types/combat') return false;
+            } else {
+                const all = (loadoutSnapshot() || bundledLoadoutSnapshot).getAllSnapshots?.() || [];
+                const candidates = all.filter((snap) => snap?.name === loadoutName);
+                // A name is resolved to the combat loadout itself: applied by name, the adapter would take the
+                // first snapshot of any kind, and an All Skills loadout sharing the name sorts first
+                const combat = this._combatSnapshotFor(loadoutName);
+                if (candidates.length && !combat) return false;
+                if (combat) loadoutName = combat;
             }
         }
         if (!this._applyLoadoutToDTO(loadoutName)) return false;
@@ -969,7 +1000,7 @@ export class SimEditor {
         if (!this._remembersLoadout()) return;
         try {
             const name = this._selectedLoadoutName || '';
-            // Only an id whose snapshot still wears this name; a name picked by hand carries none
+            // Only an id whose snapshot still wears this name; a pick whose loadout has no id carries none
             const id = name && this._selectedLoadoutId ? this._selectedLoadoutId : '';
             const known = id ? this._snapshotById(id) : null;
             // Both writes are started now, before any await: each resolves the character's key as it starts, so a
@@ -3234,10 +3265,19 @@ export class SimEditor {
                     flex:1; min-width:0; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder};
                     border-radius:4px; padding:2px 6px; font-size:12px; font-family:inherit;">`;
                 html += `<option value=""${!shownLoadout ? ' selected' : ''}>— Current Gear —</option>`;
+                // By id when the worn loadout has one still saved, so the second of two same-named loadouts shows
+                // as itself; otherwise the first of that name, never two options marked at once
+                const shownId = this._dropdownLoadoutId();
+                const byId =
+                    shownId && filteredSnapshots.some((snap) => snap.id != null && String(snap.id) === shownId);
+                let marked = false;
                 for (const snap of filteredSnapshots) {
                     const label = snap.name;
-                    const selected = shownLoadout === snap.name ? ' selected' : '';
-                    html += `<option value="${escapeHtml(snap.name)}"${selected}>${escapeHtml(label)}</option>`;
+                    const isShown = byId ? String(snap.id) === shownId : shownLoadout === snap.name;
+                    const selected = isShown && !marked ? ' selected' : '';
+                    if (selected) marked = true;
+                    const id = escapeHtml(String(snap.id ?? ''));
+                    html += `<option value="${escapeHtml(snap.name)}" data-snapshot-id="${id}"${selected}>${escapeHtml(label)}</option>`;
                 }
                 // A worn loadout whose snapshot was deleted or renamed matches no option, and the browser
                 // would show Current Gear while the DTO still wears that gear.
@@ -5602,10 +5642,16 @@ export class SimEditor {
                         this._recomputeLevelGapDebuffs();
                     }
                     this._saveLoadoutMemory();
-                } else if (this._applyLoadoutToDTO(selectedName)) {
-                    this._selectedLoadoutName = selectedName;
-                    this._selectedLoadoutId = '';
-                    this._saveLoadoutMemory();
+                } else {
+                    // The option's own loadout, by id: applied by name, the first snapshot of any kind with that
+                    // name was worn (an All Skills loadout sharing it, or the first of two combat loadouts)
+                    const selectedId = loadoutSelect.selectedOptions?.[0]?.dataset?.snapshotId || '';
+                    const snap = this._combatSnapshotFor(selectedName, selectedId);
+                    if (snap && this._applyLoadoutToDTO(snap)) {
+                        this._selectedLoadoutName = selectedName;
+                        this._selectedLoadoutId = snap.id != null ? String(snap.id) : '';
+                        this._saveLoadoutMemory();
+                    }
                 }
                 // A failed apply (no game data, no DTO, snapshot gone) leaves the selection and the remembered
                 // name alone; the re-render snaps the dropdown back to what the DTO actually wears.
