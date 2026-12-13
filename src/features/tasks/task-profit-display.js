@@ -1480,11 +1480,11 @@ class TaskProfitDisplay {
         const pendingNodes = Array.from(this.pendingTaskNodes);
         this.pendingTaskNodes.clear();
 
-        this.timerRegistry.clearAll();
-
         for (const taskNode of pendingNodes) {
             // Check if node still exists in DOM
             if (document.contains(taskNode)) {
+                // The "Loading" row counts as a drawn card, so addProfitToTask would leave it there for good
+                if (taskNode.querySelector('.mwi-task-profit-loading')) this._clearTaskProfit(taskNode);
                 this.addProfitToTask(taskNode);
             }
         }
