@@ -2003,6 +2003,7 @@ class MarketHistoryViewer {
                     status: normalizeImportedStatus(statusStr),
                 };
 
+                existingIds.add(id);
                 existingListings.push(listing);
                 importedListings.push(listing);
                 newAnchors.push({ id: listing.id, timestamp: listing.timestamp });
@@ -2210,6 +2211,7 @@ class MarketHistoryViewer {
                     status: normalizeImportedStatus(etListing.status),
                 };
 
+                existingIds.add(toolashaListing.id);
                 existingListings.push(toolashaListing);
                 importedListings.push(toolashaListing);
                 newAnchors.push({ id: toolashaListing.id, timestamp: toolashaListing.timestamp });

@@ -521,6 +521,32 @@ describe('the archive behind the 90-day log', () => {
         );
     });
 
+    test('an id repeated within one CSV file is imported once and counted once', async () => {
+        withWidget();
+        estimatedListingAgeMock.importListingsDetailed.mockResolvedValue({ ok: true, toLog: 2, toArchive: 0 });
+
+        await marketHistoryViewer.importCSV(csvOf(556, 557, 556));
+
+        expect(estimatedListingAgeMock.importListingsDetailed.mock.calls[0][0].map((row) => row.id)).toEqual([
+            556, 557,
+        ]);
+        expect(estimatedListingAgeMock.addAnchors.mock.calls[0][0].map((anchor) => anchor.id)).toEqual([556, 557]);
+        expect(alertText()).toContain('Total: 2 listings');
+    });
+
+    test('an id repeated within one Edible Tools file is imported once', async () => {
+        const row = { createdTimestamp: '2026-02-01T00:00:00.000Z', itemHrid: '/items/a', status: 'filled' };
+        const payload = JSON.stringify([
+            { id: 1, ...row },
+            { id: 2, ...row },
+            { id: 1, ...row },
+        ]);
+
+        await marketHistoryViewer.importEdibleToolsData(payload);
+
+        expect(estimatedListingAgeMock.importListingsDetailed.mock.calls[0][0].map((r) => r.id)).toEqual([1, 2]);
+    });
+
     test('an Edible Tools row keeps its status; one the log does not record reads as unknown', async () => {
         const payload = JSON.stringify([
             { id: 1, createdTimestamp: '2026-02-01T00:00:00.000Z', itemHrid: '/items/a', status: 'filled' },
