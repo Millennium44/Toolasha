@@ -1248,6 +1248,21 @@ describe('the loadout selection is remembered', () => {
         expect(shown[0].dataset.snapshotId).toBe('11');
     });
 
+    test('a loadout renamed since it was applied shows under its new name, once', async () => {
+        const tank = { id: 10, name: 'Tank', actionTypeHrid: '/action_types/combat' };
+        bridge.snapshots = [tank, { id: 11, name: 'Other', actionTypeHrid: '/action_types/combat' }];
+        const { el, editor } = await openEditor();
+        expect(editor.applyLoadoutByName(tank)).toBe(true);
+
+        bridge.snapshots = [{ ...tank, name: 'Tank 2' }, bridge.snapshots[1]];
+        editor.renderEditor();
+
+        const shown = el.querySelectorAll('#mwi-csim-loadout-select option[selected]');
+        expect(shown).toHaveLength(1);
+        expect(shown[0].dataset.snapshotId).toBe('10');
+        expect(el.querySelector('#mwi-csim-loadout-select').textContent).not.toContain('no longer saved');
+    });
+
     test('a name applied in the combat editor resolves past a skilling loadout that shares it', async () => {
         const skilling = { id: 5, name: 'Main', actionTypeHrid: '/action_types/milking' };
         const combat = { id: 6, name: 'Main', actionTypeHrid: '/action_types/combat' };
