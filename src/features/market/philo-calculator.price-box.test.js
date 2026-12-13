@@ -127,3 +127,35 @@ describe('Cost override box', () => {
         expect(HRID in philoCalculator.itemCostOverrides).toBe(false);
     });
 });
+
+describe('typed prices last only while the panel is open', () => {
+    afterEach(() => {
+        philoCalculator.closeModal();
+        document.body.innerHTML = '';
+    });
+
+    test('reopening the panel quotes the market again, not the price typed last time', async () => {
+        philoCalculator.philoPrice = 0;
+        typePhiloPrice('1.5m');
+        expect(philoCalculator.philoPrice).toBe(1500000);
+
+        philoCalculator.closeModal();
+        await philoCalculator.openModal();
+
+        // No market quote in this fixture: the typed 1.5m must be gone, not kept
+        expect(philoCalculator.philoPrice).not.toBe(1500000);
+    });
+
+    test('the catalyst boxes reset the same way', async () => {
+        philoCalculator._manualCatalystPrice = true;
+        philoCalculator._manualTransmuteCatalystPrice = true;
+        philoCalculator.catalystPrice = 777;
+        philoCalculator.transmuteCatalystPrice = 555;
+        philoCalculator.closeModal();
+        await philoCalculator.openModal();
+        expect(philoCalculator._manualCatalystPrice).toBe(false);
+        expect(philoCalculator._manualTransmuteCatalystPrice).toBe(false);
+        expect(philoCalculator.catalystPrice).not.toBe(777);
+        expect(philoCalculator.transmuteCatalystPrice).not.toBe(555);
+    });
+});

@@ -386,6 +386,11 @@ class PhiloCalculator {
      * Close the modal and remove its document-level listeners
      */
     closeModal() {
+        // A price typed into the Philo or catalyst boxes lasts only while the panel is open: the next opening
+        // quotes the market again
+        this._manualPhiloPrice = false;
+        this._manualCatalystPrice = false;
+        this._manualTransmuteCatalystPrice = false;
         if (this.modal) {
             this.modal.remove();
             this.modal = null;
