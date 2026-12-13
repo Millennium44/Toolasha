@@ -2367,12 +2367,15 @@ class OverlayPanel {
 
         try {
             const geometry = (await allGeometry())[GEOMETRY_KEY] || null;
-            this.savedLayouts = layoutNames(await saveLayout(key, toOPanelConfig(this.settings, geometry)));
+            const file = toOPanelConfig(this.settings, geometry);
+            const map = await saveLayout(key, file);
+            this.savedLayouts = layoutNames(map);
             if (this.isPickerOpen) {
                 this._renderPicker();
                 this._placePicker();
             }
-            return true;
+            // A write that did not land hands back the map as it was, so ask what is under the name now
+            return JSON.stringify(map[key]?.file) === JSON.stringify(file);
         } catch (error) {
             console.error('[OverlayPanel] Saving the named layout failed:', error);
             return false;
