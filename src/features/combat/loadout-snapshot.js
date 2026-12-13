@@ -341,9 +341,24 @@ class LoadoutSnapshot {
         }
         if (snapshotsFingerprint(next) === snapshotsFingerprint(this.snapshots)) return false;
 
-        // The wearable hash usually says +0, and `updateEnhancementLevel` keeps the real level of a "highest owned"
-        // item here for the readers that take it as stored. One loadout changing must not reset the rest, and an
-        // item with no earlier level starts from the best copy owned, not the hash's +0.
+        this._carryLevels(next);
+        this.snapshots = next;
+        storage.setJSON(getStorageKey(), this.snapshots, 'settings');
+        this._markReady();
+        this._emitUpdate();
+        return true;
+    }
+
+    /**
+     * Give a freshly parsed set of loadouts the levels the store already worked out. The wearable hash usually
+     * says +0, and `updateEnhancementLevel` keeps the real level of a "highest owned" item here for the readers
+     * that take it as stored (inventory tab bindings among them). One loadout changing must not reset the rest,
+     * and an item with no earlier level starts from the best copy owned, not the hash's +0. Pinned loadouts keep
+     * the game's level.
+     * @param {Object} next - { [characterLoadoutID]: snapshot }, from `buildSnapshot`; changed in place
+     * @private
+     */
+    _carryLevels(next) {
         const owned = highestOwnedEnhancements();
         for (const [id, snapshot] of Object.entries(next)) {
             if (snapshot.useExactEnhancement) continue;
@@ -355,12 +370,6 @@ class LoadoutSnapshot {
                 equip.enhancementLevel = kept ? kept.enhancementLevel : resolveEnhancementLevel(snapshot, equip, owned);
             }
         }
-
-        this.snapshots = next;
-        storage.setJSON(getStorageKey(), this.snapshots, 'settings');
-        this._markReady();
-        this._emitUpdate();
-        return true;
     }
 
     /**
@@ -392,6 +401,8 @@ class LoadoutSnapshot {
             newSnapshots[id] = buildSnapshot(loadout, id);
         }
 
+        // As the login reconcile does: an edit to one loadout must not drop every other one to the hash's level
+        this._carryLevels(newSnapshots);
         this.snapshots = newSnapshots;
         storage.setJSON(getStorageKey(), this.snapshots, 'settings');
         // The server's own word on the loadouts — as loaded as the store gets,
