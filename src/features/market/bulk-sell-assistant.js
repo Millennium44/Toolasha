@@ -63,6 +63,7 @@ import {
 } from '../../utils/number-parser.js';
 import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
+import { parseItemHash } from '../../utils/item-hash.js';
 import {
     reservedElsewhere,
     ensureReservationsLoaded,
@@ -312,6 +313,20 @@ function unlimitedRowInputs() {
             const details = dataManager.getActionDetails?.(action.actionHrid);
             for (const input of details?.inputItems || []) if (input?.itemHrid) keys.add(input.itemHrid);
             if (details?.upgradeItemHrid) keys.add(details.upgradeItemHrid);
+            // Alchemy and enhancing name what they spend by stack hash, not in inputItems: the item (at its
+            // level), the catalyst or protection, and for enhancing the item's own enhancementCosts
+            for (const hash of [action.primaryItemHash, action.secondaryItemHash]) {
+                const { itemHrid, level } = parseItemHash(hash);
+                if (itemHrid) keys.add(level > 0 ? `${itemHrid}@${level}` : itemHrid);
+            }
+            const enhancing =
+                details?.type === '/action_types/enhancing' ||
+                String(action.actionHrid).startsWith('/actions/enhancing/');
+            if (enhancing) {
+                const { itemHrid } = parseItemHash(action.primaryItemHash);
+                const costs = itemHrid ? dataManager.getItemDetails?.(itemHrid)?.enhancementCosts : null;
+                for (const cost of Array.isArray(costs) ? costs : []) if (cost?.itemHrid) keys.add(cost.itemHrid);
+            }
         }
     } catch (error) {
         console.error('[BulkSellAssistant] Reading unlimited queue rows failed:', error);

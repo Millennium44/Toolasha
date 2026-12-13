@@ -43,10 +43,18 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => game.characterId,
         getInitClientData: () => ({ itemDetailMap: game.details }),
         getCurrentActions: () =>
-            plans.unlimited.map((row, i) => ({ id: i, actionHrid: row.hrid, hasMaxCount: false, isDone: false })),
+            plans.unlimited.map((row, i) => ({
+                id: i,
+                actionHrid: row.hrid,
+                hasMaxCount: false,
+                isDone: false,
+                primaryItemHash: row.primary,
+                secondaryItemHash: row.secondary,
+            })),
+        getItemDetails: (hrid) => game.details[hrid] || null,
         getActionDetails: (hrid) => {
             const row = plans.unlimited.find((r) => r.hrid === hrid);
-            return row ? { inputItems: row.inputs.map((itemHrid) => ({ itemHrid, count: 1 })) } : null;
+            return row ? { inputItems: (row.inputs || []).map((itemHrid) => ({ itemHrid, count: 1 })) } : null;
         },
         get characterItems() {
             return game.items;
@@ -168,7 +176,7 @@ vi.mock('../../utils/server-notices.js', () => ({
     },
 }));
 
-const { default: bulkSell } = await import('./bulk-sell-assistant.js');
+const { default: bulkSell, unitsKeptForPlans } = await import('./bulk-sell-assistant.js');
 
 const inventory = (itemHrid, count = 5, enhancementLevel = 0) => ({
     itemHrid,
@@ -370,6 +378,35 @@ describe('stock claimed after a step opened is read again at the press', () => {
         expect(bulkSell.queue.find((e) => e.itemHrid === '/items/milk')).toBeDefined();
         expect(bulkSell.heldCount).toBe(500);
         expect(bulkSell._skipNote({ bare: true })).toContain('unlimited');
+    });
+
+    test('an unlimited alchemy or enhancing row keeps its hashed item, catalyst, protection and costs', () => {
+        game.details = {
+            '/items/sword': { name: 'Sword', enhancementCosts: [{ itemHrid: '/items/shard', count: 2 }] },
+        };
+        plans.unlimited = [
+            {
+                hrid: '/actions/alchemy/transmute',
+                primary: '30404::/item_locations/inventory::/items/cheese::0',
+                secondary: '30404::/item_locations/inventory::/items/catalyst::0',
+            },
+            {
+                hrid: '/actions/enhancing/enhance',
+                primary: '30404::/item_locations/inventory::/items/sword::3',
+                secondary: '30404::/item_locations/inventory::/items/mirror::0',
+            },
+        ];
+        for (const [hrid, level] of [
+            ['/items/cheese', 0],
+            ['/items/catalyst', 0],
+            ['/items/sword', 3],
+            ['/items/shard', 0],
+            ['/items/mirror', 0],
+        ]) {
+            expect(unitsKeptForPlans(hrid, level)).toBe(Number.MAX_SAFE_INTEGER);
+        }
+        expect(unitsKeptForPlans('/items/sword', 0)).toBe(0);
+        plans.unlimited = [];
     });
 
     test('an unreadable reservation ledger refuses to start', async () => {
