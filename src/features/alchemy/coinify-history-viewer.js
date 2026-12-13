@@ -1467,8 +1467,8 @@ class CoinifyHistoryViewer {
         const input = document.createElement('input');
         input.type = 'date';
         input.value = value;
-        if (minDate) input.min = minDate.toISOString().split('T')[0];
-        if (maxDate) input.max = maxDate.toISOString().split('T')[0];
+        if (minDate) input.min = this.formatLocalDateValue(minDate);
+        if (maxDate) input.max = this.formatLocalDateValue(maxDate);
         input.style.cssText = `
             width: 100%; padding: 6px; background: #1a1a1a;
             border: 1px solid #555; border-radius: 3px; color: #fff; margin-bottom: 10px;
