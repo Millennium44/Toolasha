@@ -2223,6 +2223,36 @@ describe('mergeForUpload, which writes nothing local', () => {
         expect(merged[STAMPS]).toEqual({ A: { at: 20 }, B: { at: 30 } });
     });
 
+    test('a gist with a map and no stamps: a value it won does not go up under this device’s default stamp', () => {
+        const fill = { at: 0, seq: null, system: true, fill: true };
+        const pin = { at: 0, seq: null, system: true, pin: true };
+        const local = payloadOf({
+            settings: {
+                [MAP]: { A: { v: 'default' }, B: { v: 'pinned' }, C: { v: 'mine' }, D: { v: 'only here' } },
+                [STAMPS]: { A: fill, B: pin, C: { at: 20 }, D: fill },
+            },
+        });
+        const remote = payloadOf({
+            settings: { [MAP]: { A: { v: 'theirs' }, B: { v: 'theirs' }, C: { v: 'theirs' } } },
+        });
+
+        const merged = JSON.parse(mergeForUpload(local, remote, null).text).stores.settings;
+
+        expect(merged[MAP]).toEqual({
+            A: { v: 'theirs' },
+            B: { v: 'theirs' },
+            C: { v: 'mine' },
+            D: { v: 'only here' },
+        });
+        // Only the values kept from here carry this device's stamps
+        expect(merged[STAMPS]).toEqual({ C: { at: 20 }, D: fill });
+
+        // A third device with its own pinned defaults then keeps the chosen values
+        const third = payloadOf({ settings: { [MAP]: { A: { v: 'default' } }, [STAMPS]: { A: pin } } });
+        const next = JSON.parse(mergeForUpload(third, payloadOf({ settings: merged }), null).text).stores.settings;
+        expect(next[MAP].A).toEqual({ v: 'theirs' });
+    });
+
     test('folds a registered history with its merge, and keeps keys either side alone has', () => {
         const local = payloadOf({ settings: { treasureTally_abc: { chests: { a: 3 } }, playerColors: 1 } });
         const remote = payloadOf({ settings: { treasureTally_abc: { chests: { a: 1, b: 2 } }, charmPanelFolds: 2 } });

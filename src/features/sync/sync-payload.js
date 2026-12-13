@@ -2984,6 +2984,16 @@ function* mergeForUploadSteps(localText, remoteText, baseline, { revisionFold = 
         const out = { ...theirs };
         for (const [key, value] of Object.entries(mine)) {
             if (!Object.hasOwn(theirs, key)) {
+                // The gist holds the map and no stamps for it (an older build pushed it): the map's fold writes the
+                // stamps of the values kept. This device's own would mark a value the gist won as a default
+                // nobody chose, and the next merge would let another device's default replace it
+                if (
+                    storeName === SETTINGS_STORE &&
+                    key.startsWith(SETTING_STAMPS_PREFIX) &&
+                    Object.hasOwn(theirs, key.slice(SETTING_STAMPS_PREFIX.length))
+                ) {
+                    continue;
+                }
                 out[key] = value;
                 continue;
             }
