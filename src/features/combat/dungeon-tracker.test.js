@@ -712,6 +712,7 @@ describe('resuming a paused run moves the clear exception', () => {
 
         expect(move).toHaveBeenCalledTimes(1);
         expect(move.mock.calls[0][0]).toBeGreaterThan(before + 11 * 60000);
+        expect(move.mock.calls[0][1]).toBe(before);
     });
 });
 

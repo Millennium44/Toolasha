@@ -1299,6 +1299,7 @@ class DungeonTracker {
         if (!run || !Number.isFinite(run.pausedAt)) return;
 
         const gap = Math.max(0, now - run.pausedAt);
+        const previousStart = this.getInProgressRunStart();
         const shift = (value) => (Number.isFinite(value) ? value + gap : value);
 
         run.startTime = shift(run.startTime);
@@ -1313,7 +1314,7 @@ class DungeonTracker {
 
         // The run is stamped with the shifted start; a "delete all" pressed mid-run recorded the old one
         const start = this.getInProgressRunStart();
-        if (gap > 0 && start !== null) dungeonTrackerStorage.moveClearKeepStart?.(start);
+        if (gap > 0 && start !== null) dungeonTrackerStorage.moveClearKeepStart?.(start, previousStart);
     }
 
     /**

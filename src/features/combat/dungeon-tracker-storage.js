@@ -1926,13 +1926,18 @@ class DungeonTrackerStorage {
      * A resume moved the spared run's start forward by the time it spent paused: move the exception with it, or
      * the run is recorded outside its window and the epoch drops it. Only the clearing character's own record
      * for the clear in force moves; one storage write, and none when there is no exception.
+     * A later dungeon's resume never moves it: the run resumed must be the one spared, its start before the pause
+     * inside the exception's window.
      * @param {number} start - The run's start now, on the server's clock
+     * @param {number} previousStart - The same run's start before the resume shifted it
      * @returns {Promise<boolean>} Whether a record was moved
      */
-    async moveClearKeepStart(start) {
+    async moveClearKeepStart(start, previousStart) {
         const keep = this._clearKeep;
         if (!keep || !Number.isFinite(start) || start <= keep.start) return false;
         if (keep.characterId !== String(currentCharacter().id)) return false;
+        if (!Number.isFinite(previousStart) || Math.abs(previousStart - keep.start) > CLEAR_KEEP_WINDOW_MS)
+            return false;
         const moved = { ...keep, start };
         this._clearKeep = moved;
         try {

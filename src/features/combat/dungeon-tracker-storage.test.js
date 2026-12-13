@@ -997,7 +997,7 @@ describe('deleting runs', () => {
 
         // Paused for 12 minutes: the run is now stamped 12 minutes later, past the 5 minute window
         const shifted = started + 12 * 60 * 1000;
-        expect(await dungeonTrackerStorage.moveClearKeepStart(shifted)).toBe(true);
+        expect(await dungeonTrackerStorage.moveClearKeepStart(shifted, started)).toBe(true);
         expect(game.saved.unifiedRuns.allRunsClearKeep.start).toBe(shifted);
 
         const startedAt = new Date(shifted).toISOString();
@@ -1006,7 +1006,17 @@ describe('deleting runs', () => {
         dungeonTrackerStorage._resetCache();
         expect((await dungeonTrackerStorage.getAllRuns()).map((r) => r.timestamp)).toEqual([startedAt]);
         // Never backwards, and a different character's record is not moved
-        expect(await dungeonTrackerStorage.moveClearKeepStart(started)).toBe(false);
+        expect(await dungeonTrackerStorage.moveClearKeepStart(started, started)).toBe(false);
+    });
+
+    test("a later dungeon's resume leaves the spared run's exception where it is", async () => {
+        const started = Date.now() - 60 * 60 * 1000;
+        seedRuns([]);
+        await dungeonTrackerStorage.clearAllRuns({ inProgressStart: started });
+        // Run A finished; dungeon B began 40 minutes later, paused, and resumed 12 minutes after
+        const bStart = started + 40 * 60 * 1000;
+        expect(await dungeonTrackerStorage.moveClearKeepStart(bStart + 12 * 60 * 1000, bStart)).toBe(false);
+        expect(dungeonTrackerStorage.clearKeep().start).toBe(started);
     });
 
     test("a clear spares only the clearing character's run near the recorded start", async () => {
