@@ -772,6 +772,8 @@ class LabyrinthClearRate {
      * @param {boolean} [options.retireSourceLater] - Leave the room log's sim source for its own `disable()` to drop
      */
     _teardown({ retireSourceLater = false } = {}) {
+        // Work started before this teardown and still out (a storage read) checks it before acting
+        this._teardownGen = (this._teardownGen || 0) + 1;
         try {
             if (this.wsHandler) {
                 webSocketHook.off('labyrinth_updated', this.wsHandler);
@@ -4527,8 +4529,10 @@ class LabyrinthClearRate {
             // No usable route yet: draw it, exactly as the Path button does (same function, same settings). The
             // press ends there, so the player sees the route before the next press acts on it. When pathing finds
             // no route its own status line says so.
+            const teardownGen = this._teardownGen || 0;
             await this.runPathCalculation();
-            this.refreshStepButtons();
+            // Torn down while it pathed: a redraw now would build a stepper nothing disposes
+            if ((this._teardownGen || 0) === teardownGen) this.refreshStepButtons();
             return;
         }
         if (!d.kind) {
@@ -4694,6 +4698,7 @@ class LabyrinthClearRate {
         const pending = this._skipHistoryLoading;
         if (pending && pending.characterId === characterId && pending.run === run) return;
         this._skipHistoryLoading = { characterId, run };
+        const teardownGen = this._teardownGen || 0;
         void readScopedChecked('labyrinthRunLedger', 'labyrinth')
             .catch(() => ({ ok: false, value: null }))
             .then((read) => {
@@ -4701,6 +4706,9 @@ class LabyrinthClearRate {
                 if (this._skipHistoryLoading?.characterId === characterId && this._skipHistoryLoading.run === run) {
                     this._skipHistoryLoading = null;
                 }
+                // Torn down while the read was out: the redraw would build a stepper (and an armed-supply poll)
+                // that nothing disposes
+                if ((this._teardownGen || 0) !== teardownGen) return;
                 if ((dataManager.getCurrentCharacterId() ?? null) !== characterId) return;
                 const now = labyrinthRunStamp(findLabyrinthPanel()?.props?.characterLabyrinth?.startedAt);
                 if (now !== run) return;

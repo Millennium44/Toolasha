@@ -486,6 +486,59 @@ describe('Next places the exit beacons before it queues rooms', () => {
         expect(labyrinthClearRate._shroudStepPlan.characterId).toBe('other');
     });
 
+    test('a skip-beacons history read that lands after disable() builds no stepper and starts no timer', async () => {
+        settings.map.set('labyrinthSkipBeacons', true);
+        lab.startedAt = '2026-11-25T03:00:55.006Z';
+        let release;
+        db.hold = new Promise((resolve) => {
+            release = resolve;
+        });
+        try {
+            // The Next button's hover reads the verdict, which starts the history read
+            labyrinthClearRate.skipDecision();
+            labyrinthClearRate.disable();
+            expect(labyrinthClearRate._stepper).toBeNull();
+            // A supply armed in the game when the read lands
+            gamePanel.state.supplyMode = 'beacon';
+            release();
+            db.hold = null;
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(labyrinthClearRate._stepper).toBeNull();
+            expect(labyrinthClearRate._stepArmedTimer ?? null).toBeNull();
+            expect(labyrinthClearRate._skipHistory).toBeNull();
+        } finally {
+            db.hold = null;
+            settings.map.delete('labyrinthSkipBeacons');
+            labyrinthClearRate.watchArmedStep(null);
+            labyrinthClearRate._skipHistoryLoading = null;
+        }
+    });
+
+    test('a Next press that draws the route and lands after disable() builds no stepper', async () => {
+        let release;
+        runPath.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    release = resolve;
+                })
+        );
+        // No route yet: the press draws it
+        labyrinthClearRate._shroudStepPlan = null;
+        const pressed = labyrinthClearRate.pressNextStep();
+        expect(runPath).toHaveBeenCalledTimes(1);
+        labyrinthClearRate.disable();
+        gamePanel.state.supplyMode = 'beacon';
+        release();
+        await pressed;
+        try {
+            expect(labyrinthClearRate._stepper).toBeNull();
+            expect(labyrinthClearRate._stepArmedTimer ?? null).toBeNull();
+        } finally {
+            labyrinthClearRate.watchArmedStep(null);
+        }
+    });
+
     test('a supply already armed is never armed over', () => {
         drawPlan();
         gamePanel.state.supplyMode = 'shroud';
