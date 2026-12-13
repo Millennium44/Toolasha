@@ -1424,6 +1424,10 @@ class ChunkedHistory {
     async save(charId, entries, options = {}) {
         if (!charId) return false;
 
+        // The caller's list was built on a read that failed, so it never held what is stored. If the read
+        // below now works, what the list lacks is history it was never handed, not a deletion
+        const builtUnread = this.wasUnreadable(charId);
+
         // A save before any read has nothing to diff against, and taking the
         // list as the whole truth would delete every chunk it does not mention
         if (!this._loaded || this._charId !== charId) await this.load(charId);
@@ -1457,6 +1461,7 @@ class ChunkedHistory {
         const snapshot = owns ? this._snapshot : new Map();
 
         const handed = Array.isArray(entries) ? entries : [];
+        const unseen = owns && builtUnread ? this._adoptUnseen(handed, options.deleted) : [];
         const list = owns ? this._withAdopted(handed) : handed;
         const before = owns ? this._entries : [];
         if (owns) {
@@ -1469,6 +1474,7 @@ class ChunkedHistory {
                 storage.set(this.legacyKey(charId), list, this.storeName, this.immediate)
             );
             this._notifyLanded(options.onLanded, [legacyWrite]);
+            this._handOver(charId, unseen);
             return true;
         }
 
@@ -1550,9 +1556,55 @@ class ChunkedHistory {
 
         if (owns) this._snapshot = next;
         this._notifyLanded(options.onLanded, queued);
+        this._handOver(charId, unseen);
 
         if (pending.length > 0) await Promise.all(pending);
         return true;
+    }
+
+    /**
+     * Adopt the stored entries a list lacks because it was built on a read that failed.
+     *
+     * `load()` answers a failed read with `[]`, and a recorder keeps that as its history and appends to it.
+     * The first save after storage recovers then hands over one new entry, and every stored chunk it does not
+     * mention would be deleted. The entries go into `_adopted` instead, which `_withAdopted` puts back into
+     * the list (less what the owner's retention drops).
+     * @param {Array<Object>} handed - What the caller passed
+     * @param {Array<Object>|undefined} deleted - Entries the caller names as deleted; never put back
+     * @returns {Array<Object>} What the caller has to be told of: the entries it lacks, and a stored copy of one
+     *   it holds folded into its own by `mergeCopies`
+     * @private
+     */
+    _adoptUnseen(handed, deleted) {
+        const held = new Map(handed.map((entry) => [this._identity(entry), entry]));
+        const dropped = new Set((Array.isArray(deleted) ? deleted : []).map((entry) => this._identity(entry)));
+        const unseen = [];
+        for (const entry of this._entries) {
+            const id = this._identity(entry);
+            if (id === undefined || id === null || dropped.has(id)) continue;
+            if (held.has(id)) {
+                if (this.mergeCopies) unseen.push(this._mergeCopies(held.get(id), entry));
+                continue;
+            }
+            this._adopted.set(id, entry);
+            unseen.push(entry);
+        }
+        return unseen;
+    }
+
+    /**
+     * Hand the entries `_adoptUnseen` found to the owners that keep their own copy of the history, as a pull
+     * hands over what it brought. With no listener they stay in `_adopted` until the caller's next `load()`.
+     * @param {string} charId - Whose history
+     * @param {Array<Object>} unseen - From `_adoptUnseen`
+     * @returns {void}
+     * @private
+     */
+    _handOver(charId, unseen) {
+        if (unseen.length === 0 || this._refreshListeners.size === 0) return;
+        this._notifyRefreshed(charId, unseen, []);
+        // The owners hold them now. Left in `_adopted`, a save would put back an entry the owner then deleted
+        for (const entry of unseen) this._adopted.delete(this._identity(entry));
     }
 
     /**
