@@ -17,7 +17,7 @@ import webSocketHook from '../../core/websocket.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import guildLoadoutCapture from './guild-loadout-capture.js';
 import guildMemberSkills, { findBattleUnits, orderUnitsToAsk, REQUEST_TIMEOUT_MS } from './guild-member-skills.js';
-import guildTrialAbilities, { SESSION_MAX_AGE_MS } from './guild-trial-abilities.js';
+import guildTrialAbilities, { SESSION_MAX_AGE_MS, sessionLastActivity } from './guild-trial-abilities.js';
 import guildTrialPlan, { planStatusLine, planDiffSummary, describePlanChange } from './guild-trial-plan.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { combatTrialsThisWeek, pretrialState } from './guild-trial-pretrial.js';
@@ -1850,6 +1850,28 @@ export function openTrialAbilitiesPanel() {
 }
 
 /**
+ * The clock an adopted capture reaches the session on.
+ *
+ * Drawing the panel is not the trial doing something. Adopting on today's clock
+ * both kept a finished session looking current for as long as somebody looked
+ * at it, and, once it had gone quiet for {@link SESSION_MAX_AGE_MS}, read the
+ * draw as the next trial's first capture and threw the finished roster away.
+ * A sheet read within the held session's trial therefore lands at its last
+ * activity (or its own stamp, whichever is later), which also keeps sheets read
+ * far apart from restarting the session part-way through one pass. Only a sheet
+ * read after that trial was over starts the next session.
+ *
+ * @param {number} at - When the sheet was read
+ * @returns {number} The `now` for `recordCapture`
+ */
+function adoptionClock(at) {
+    const session = guildTrialAbilities.session;
+    if (!session) return Date.now();
+    const last = sessionLastActivity(session);
+    return at - last > SESSION_MAX_AGE_MS ? Date.now() : Math.max(at, last);
+}
+
+/**
  * Fold in any Battle Info sheet the roster store already holds for an
  * outstanding player, taken since this session began.
  *
@@ -1879,11 +1901,7 @@ export function adoptStoredCaptures() {
             if (!snapshot || snapshot.source === 'new_battle' || snapshot.abilitiesAuthoritative !== true) continue;
             const at = Number(snapshot.abilitiesAt ?? snapshot.at) || 0;
             if (at < horizon) continue;
-            // `now` is what the session's age is measured against: several
-            // sheets read more than the session's maximum age apart are still
-            // being adopted in one pass, and adopting them must not restart
-            // the session and discard the ones already folded in
-            guildTrialAbilities.recordCapture(snapshot, { at, now: Date.now() });
+            guildTrialAbilities.recordCapture(snapshot, { at, now: adoptionClock(at) });
             delete trialUnitRequests[String(row.name).toLowerCase()];
             adopted++;
         }
@@ -1949,7 +1967,10 @@ export function adoptViewLoadoutCaptures() {
             if (!entry || !Number.isFinite(entry.capturedAt) || entry.capturedAt < horizon) continue;
             const snapshot = snapshotFromViewLoadout(entry);
             if (!snapshot) continue;
-            guildTrialAbilities.recordCapture(snapshot, { at: entry.capturedAt, now: Date.now() });
+            guildTrialAbilities.recordCapture(snapshot, {
+                at: entry.capturedAt,
+                now: adoptionClock(entry.capturedAt),
+            });
             // Settle the session (recordCapture may have just opened one) before
             // adding to the skip set, so the draw this runs inside does not roll
             // the set over out from under the entry just added to it — see
