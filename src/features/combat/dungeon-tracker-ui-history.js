@@ -196,6 +196,7 @@ class DungeonTrackerUIHistory {
         return [...groups.values()].map((group) => ({
             ...group,
             stats: this.calculateStatsForRuns(group.runs),
+            tierStats: this.calculateTierStats(group.runs),
         }));
     }
 
@@ -226,7 +227,31 @@ class DungeonTrackerUIHistory {
         return [...groups.values()].map((group) => ({
             ...group,
             stats: this.calculateStatsForRuns(group.runs),
+            tierStats: this.calculateTierStats(group.runs),
         }));
+    }
+
+    /**
+     * One group's stats per tier. A tier's clear times are not another's (a T5 clear is not a T0 clear), so the
+     * summary of a group holding more than one tier reads each tier on its own; runs with no tier are a group of
+     * their own, last, never folded into a tier.
+     * @param {Array} attempts - A group's runs, possibly with failed and canceled attempts
+     * @returns {Array<{tier: number|null, label: string, stats: Object}>} Ascending by tier, untiered last
+     */
+    calculateTierStats(attempts) {
+        const byTier = new Map();
+        for (const run of attempts || []) {
+            const tier = typeof run?.tier === 'number' && Number.isFinite(run.tier) ? run.tier : null;
+            if (!byTier.has(tier)) byTier.set(tier, []);
+            byTier.get(tier).push(run);
+        }
+        return [...byTier.entries()]
+            .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a - b))
+            .map(([tier, runs]) => ({
+                tier,
+                label: tier === null ? 'No tier' : `T${tier}`,
+                stats: this.calculateStatsForRuns(runs),
+            }));
     }
 
     /**
@@ -995,7 +1020,7 @@ class DungeonTrackerUIHistory {
                                 ${this.renderGroupLabel(group)}
                             </div>
                             <div style="font-size: 10px; color: #aaa;">
-                                ${this.renderGroupSummary(group.stats)}
+                                ${this.renderGroupSummaries(group)}
                             </div>
                         </div>
                         <span class="mwi-dt-group-toggle" style="color: #aaa; font-size: 10px;">${toggleIcon}</span>
@@ -1080,6 +1105,23 @@ class DungeonTrackerUIHistory {
                 }
             });
         });
+    }
+
+    /**
+     * A group's summary: one line for a group of a single tier, one line per tier otherwise, so an average is
+     * never taken across tiers.
+     * @param {{stats: Object, tierStats?: Array<{label: string, stats: Object}>}} group - From a groupBy method
+     * @returns {string} HTML
+     */
+    renderGroupSummaries(group) {
+        if (!(group.tierStats?.length > 1)) return this.renderGroupSummary(group.stats);
+        return group.tierStats
+            .map(
+                ({ label, stats }) =>
+                    `<div><span style="color: #4a9eff;">${this.escapeHtml(label)}</span> · ` +
+                    `${this.renderGroupSummary(stats)}</div>`
+            )
+            .join('');
     }
 
     /**

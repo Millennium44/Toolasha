@@ -1337,3 +1337,50 @@ describe('failed and canceled attempts in the history', () => {
         expect(rows.map((row) => row.result)).toEqual(['clear', 'fail', 'cancel']);
     });
 });
+
+describe('a group holding several tiers averages each tier on its own', () => {
+    const tiered = (tier, duration, minute) => ({
+        ...run('Aster,Briar'),
+        tier,
+        duration,
+        timestamp: `2026-08-04T10:${String(minute).padStart(2, '0')}:00.000Z`,
+    });
+
+    test('T1, T3 and untiered runs of one team read as three summaries, none mixed', () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const groups = history.groupByTeam([
+            tiered(1, 100_000, 1),
+            tiered(1, 300_000, 2),
+            tiered(3, 900_000, 3),
+            tiered(null, 5_000_000, 4),
+            tiered(undefined, 7_000_000, 5),
+        ]);
+        expect(groups[0].tierStats.map((t) => [t.label, t.stats.totalRuns, t.stats.avgTime])).toEqual([
+            ['T1', 2, 200_000],
+            ['T3', 1, 900_000],
+            ['No tier', 2, 6_000_000],
+        ]);
+
+        const text = render(history, groups).textContent;
+        expect(text).toContain('T1 · Runs: 2 | Avg: 200000ms');
+        expect(text).toContain('T3 · Runs: 1 | Avg: 900000ms');
+        expect(text).toContain('No tier · Runs: 2 | Avg: 6000000ms');
+        // The mixed figure over all five runs is never printed
+        expect(text).not.toContain('Runs: 5');
+    });
+
+    test('tier 0 is a tier, and a group of one tier keeps its single plain line', () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const groups = history.groupByTeam([tiered(0, 100_000, 1), tiered(0, 300_000, 2)]);
+        expect(groups[0].tierStats.map((t) => t.label)).toEqual(['T0']);
+        const text = render(history, groups).textContent;
+        expect(text).toContain('Runs: 2 | Avg: 200000ms');
+        expect(text).not.toContain('T0 ·');
+    });
+
+    test('grouping by dungeon splits the same way', () => {
+        const history = new DungeonTrackerUIHistory(freshState('dungeon'), (ms) => `${ms}ms`);
+        const groups = history.groupByDungeon([tiered(2, 100_000, 1), tiered(null, 500_000, 2)]);
+        expect(groups[0].tierStats.map((t) => t.label)).toEqual(['T2', 'No tier']);
+    });
+});
