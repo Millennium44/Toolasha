@@ -276,15 +276,25 @@ function registerOwnCommands() {
 const OWN_COMMANDS = ['Settings', 'Guild Trials', 'Health report', 'Performance'];
 
 /**
- * Every setting the schema names, flattened.
+ * Hidden settings the settings panel still draws a control for: a mode is a chip in the presets block
+ * (setting-presets `MODE_PRESETS`), carrying the same `data-setting-id` a row does. Duplicated rather than
+ * imported, for the bundle rule in the module note; `command-palette.settings.test.js` holds the two together.
+ */
+export const CHIP_SETTING_IDS = new Set(['ironCow_enabled']);
+
+/**
+ * Every setting the panel draws, flattened. A `hidden` setting has no row (the panel skips it, and its control,
+ * if any, lives elsewhere), so picking one typed its label into the search box, filtered every row away and
+ * revealed nothing; only the mode chips are kept.
  *
  * @returns {Array<{id: string, label: string, group: string}>}
  */
-function settingEntries() {
+export function settingEntries() {
     const found = [];
     for (const group of Object.values(settingsGroups || {})) {
         for (const [id, definition] of Object.entries(group?.settings || {})) {
             if (!definition?.label) continue;
+            if (definition.hidden && !CHIP_SETTING_IDS.has(id)) continue;
             found.push({ id, label: definition.label, group: group.title || 'Settings' });
         }
     }
