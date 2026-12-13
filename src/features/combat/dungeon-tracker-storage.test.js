@@ -131,6 +131,7 @@ const {
     minMaxOf,
     canonicalRunIdentity,
     runIdentity,
+    mergeDeletedRunsForSync,
 } = await import('./dungeon-tracker-storage.js');
 
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
@@ -964,6 +965,48 @@ describe('deleting runs', () => {
         // The epoch itself is the clear's own moment (not moved back), with the spared run recorded beside it
         expect(game.saved.unifiedRuns.allRunsClearedAt).toBeGreaterThan(started + 60000);
         expect(game.saved.unifiedRuns.allRunsClearKeep).toMatchObject({ characterId: 'market123', start: started });
+    });
+
+    test('deleting the run a clear spared removes it for good, through a reload', async () => {
+        const started = Date.now() - 5 * 60 * 1000;
+        seedRuns([]);
+        await dungeonTrackerStorage.clearAllRuns({ inProgressStart: started });
+        const startedAt = new Date(started).toISOString();
+        await dungeonTrackerStorage.saveTeamRun('A,B', { timestamp: startedAt, duration: 300000 });
+        await dungeonTrackerStorage.flushPendingSave();
+        await dungeonTrackerStorage.deleteRun(runIdentity({ teamKey: 'A,B', timestamp: startedAt, duration: 300000 }));
+        await dungeonTrackerStorage.flushPendingSave();
+
+        dungeonTrackerStorage._resetCache();
+        expect(await dungeonTrackerStorage.getAllRuns()).toEqual([]);
+        // The sync fold keeps that tombstone too, or a peer's copy would bring the run back
+        const tombstones = mergeDeletedRunsForSync(
+            game.saved.unifiedRuns.allRunsDeleted,
+            null,
+            game.saved.unifiedRuns.allRunsClearedAt,
+            game.saved.unifiedRuns.allRunsClearKeep
+        );
+        expect(tombstones).toHaveLength(1);
+    });
+
+    test('a resume that moves the in-progress start moves the exception with it', async () => {
+        const started = Date.now() - 20 * 60 * 1000;
+        seedRuns([]);
+        await dungeonTrackerStorage.clearAllRuns({ inProgressStart: started });
+        await dungeonTrackerStorage.flushPendingSave();
+
+        // Paused for 12 minutes: the run is now stamped 12 minutes later, past the 5 minute window
+        const shifted = started + 12 * 60 * 1000;
+        expect(await dungeonTrackerStorage.moveClearKeepStart(shifted)).toBe(true);
+        expect(game.saved.unifiedRuns.allRunsClearKeep.start).toBe(shifted);
+
+        const startedAt = new Date(shifted).toISOString();
+        await dungeonTrackerStorage.saveTeamRun('A,B', { timestamp: startedAt, duration: 300000 });
+        await dungeonTrackerStorage.flushPendingSave();
+        dungeonTrackerStorage._resetCache();
+        expect((await dungeonTrackerStorage.getAllRuns()).map((r) => r.timestamp)).toEqual([startedAt]);
+        // Never backwards, and a different character's record is not moved
+        expect(await dungeonTrackerStorage.moveClearKeepStart(started)).toBe(false);
     });
 
     test("a clear spares only the clearing character's run near the recorded start", async () => {

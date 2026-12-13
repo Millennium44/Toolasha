@@ -1310,6 +1310,10 @@ class DungeonTracker {
 
         run.pausedAt = null;
         run.pausedMs = (run.pausedMs || 0) + gap;
+
+        // The run is stamped with the shifted start; a "delete all" pressed mid-run recorded the old one
+        const start = this.getInProgressRunStart();
+        if (gap > 0 && start !== null) dungeonTrackerStorage.moveClearKeepStart?.(start);
     }
 
     /**

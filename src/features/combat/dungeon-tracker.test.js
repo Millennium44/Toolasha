@@ -123,6 +123,8 @@ vi.mock('./dungeon-tracker-storage.js', () => ({
     },
 }));
 
+import dungeonTrackerStorage from './dungeon-tracker-storage.js';
+
 import {
     buildPartyBattleStarted,
     buildPartyKeyCount,
@@ -693,6 +695,23 @@ describe('the start of the run in progress', () => {
 
         tracker.firstKeyCountTimestamp = null;
         expect(Math.abs(tracker.getInProgressRunStart() - startTime)).toBeLessThan(2000);
+    });
+});
+
+describe('resuming a paused run moves the clear exception', () => {
+    test('the spared run is stamped with the shifted start, so the exception is told it', () => {
+        const startTime = Date.now() - 30 * 60000;
+        beTracking({ startTime });
+        tracker.firstKeyCountTimestamp = null;
+        tracker.currentRun.pausedAt = Date.now() - 12 * 60000;
+        const before = tracker.getInProgressRunStart();
+        const move = vi.fn(async () => true);
+        dungeonTrackerStorage.moveClearKeepStart = move;
+
+        tracker.resumeRun();
+
+        expect(move).toHaveBeenCalledTimes(1);
+        expect(move.mock.calls[0][0]).toBeGreaterThan(before + 11 * 60000);
     });
 });
 

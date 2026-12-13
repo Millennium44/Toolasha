@@ -65,7 +65,8 @@ export function mergeClearKeeps(local, incoming) {
     const a = normalizeClearKeep(local);
     const b = normalizeClearKeep(incoming);
     if (!a || !b) return a || b;
-    return b.clearedAt > a.clearedAt ? b : a;
+    // The same clear: a resume moves the start forward, so the later start is the current one
+    return b.clearedAt > a.clearedAt || (b.clearedAt === a.clearedAt && b.start > a.start) ? b : a;
 }
 
 /**
@@ -548,13 +549,22 @@ export function mergeRunRepairBackups(local, incoming) {
  *
  * @param {*} deleted - The tombstones
  * @param {number} clearedAt - Epoch milliseconds, 0 for "never cleared"
+ * @param {Object|null} [keep] - The clear-keep record: tombstones of the run it spares are not pruned
  * @returns {Array<{id: string, at: number|null}>} The survivors
  */
-export function pruneTombstones(deleted, clearedAt) {
+export function pruneTombstones(deleted, clearedAt, keep = null) {
     const epoch = Number(clearedAt) || 0;
     const entries = [...toTombstoneMap(deleted)].map(([id, at]) => ({ id, at }));
     if (!(epoch > 0)) return entries;
-    return entries.filter((entry) => entry.at === null || entry.at > epoch);
+    // A run the clear spared is admitted by the exception, so deleting it must outlive the epoch too. The
+    // tombstone has no character, so any removal inside the window is kept: a spare tombstone is harmless
+    const spared = keep && keep.clearedAt === epoch ? keep : null;
+    return entries.filter(
+        (entry) =>
+            entry.at === null ||
+            entry.at > epoch ||
+            (spared !== null && Math.abs(entry.at - spared.start) <= CLEAR_KEEP_WINDOW_MS)
+    );
 }
 
 /**
@@ -629,10 +639,11 @@ export function mergeRunHistories(local, incoming, deleted, clearedAt = 0, keep 
  * @param {*} local - This device's tombstones
  * @param {*} incoming - The downloaded tombstones
  * @param {number} [clearedAt] - The clear epoch, 0 for "never cleared"
+ * @param {Object|null} [keep] - The clear-keep record, so the spared run's tombstone survives
  * @returns {Array<{id: string, at: number|null}>} The folded set, sorted by identity
  */
-export function mergeDeletedRunsForSync(local, incoming, clearedAt = 0) {
-    return pruneTombstones(mergeDeletedRuns(local, incoming), clearedAt);
+export function mergeDeletedRunsForSync(local, incoming, clearedAt = 0, keep = null) {
+    return pruneTombstones(mergeDeletedRuns(local, incoming), clearedAt, keep);
 }
 
 /**
@@ -1144,7 +1155,7 @@ class DungeonTrackerStorage {
         const clearedAt = mergeClearEpochs(stored[RUNS_CLEARED_KEY], this._clearedAt);
         const keep = mergeClearKeeps(stored[RUNS_CLEAR_KEEP_KEY], this._clearKeep);
         const deleted = toTombstoneMap(
-            pruneTombstones(mergeDeletedRuns(stored[RUNS_DELETED_KEY], this._deleted), clearedAt).filter(
+            pruneTombstones(mergeDeletedRuns(stored[RUNS_DELETED_KEY], this._deleted), clearedAt, keep).filter(
                 (entry) => !this._revived.has(entry.id)
             )
         );
@@ -1912,6 +1923,33 @@ class DungeonTrackerStorage {
     }
 
     /**
+     * A resume moved the spared run's start forward by the time it spent paused: move the exception with it, or
+     * the run is recorded outside its window and the epoch drops it. Only the clearing character's own record
+     * for the clear in force moves; one storage write, and none when there is no exception.
+     * @param {number} start - The run's start now, on the server's clock
+     * @returns {Promise<boolean>} Whether a record was moved
+     */
+    async moveClearKeepStart(start) {
+        const keep = this._clearKeep;
+        if (!keep || !Number.isFinite(start) || start <= keep.start) return false;
+        if (keep.characterId !== String(currentCharacter().id)) return false;
+        const moved = { ...keep, start };
+        this._clearKeep = moved;
+        try {
+            const result = await storage.updateMany(this.unifiedStoreName, [RUNS_CLEAR_KEEP_KEY], (stored) => {
+                const merged = mergeClearKeeps(stored[RUNS_CLEAR_KEEP_KEY], moved);
+                return JSON.stringify(merged) === JSON.stringify(normalizeClearKeep(stored[RUNS_CLEAR_KEEP_KEY]))
+                    ? undefined
+                    : { [RUNS_CLEAR_KEEP_KEY]: merged };
+            });
+            return Boolean(result);
+        } catch (error) {
+            console.error('[DungeonTrackerStorage] Could not move the clear exception:', error);
+            return false;
+        }
+    }
+
+    /**
      * The run the last "delete all history" spared, as this device knows it.
      * @returns {{clearedAt: number, characterId: string, start: number}|null}
      */
@@ -2418,8 +2456,15 @@ registerSyncMerge({
 registerSyncMerge({
     store: RUNS_STORE,
     key: RUNS_DELETED_KEY,
-    merge: (local, incoming) => mergeDeletedRunsForSync(local, incoming, dungeonTrackerStorage.clearedAt()),
-    pull: (local, incoming, context) => mergeDeletedRunsForSync(local, incoming, syncClearEpoch(context)),
+    merge: (local, incoming) =>
+        mergeDeletedRunsForSync(local, incoming, dungeonTrackerStorage.clearedAt(), dungeonTrackerStorage.clearKeep()),
+    pull: (local, incoming, context) =>
+        mergeDeletedRunsForSync(
+            local,
+            incoming,
+            syncClearEpoch(context),
+            mergeClearKeeps(dungeonTrackerStorage.clearKeep(), context?.download?.[RUNS_CLEAR_KEEP_KEY])
+        ),
     label: 'Dungeon runs removed',
 });
 
