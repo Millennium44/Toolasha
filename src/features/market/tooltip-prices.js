@@ -1145,14 +1145,24 @@ class TooltipPrices {
         }
 
         // The cheapest alchemy route to this item, when one beats buying it
-        if (config.getSetting(INSTEAD_SETTING) && enhancementLevel === 0 && !isCollectionTooltip) {
+        if (
+            config.getSetting(INSTEAD_SETTING) &&
+            !isIronCowCharacter() &&
+            enhancementLevel === 0 &&
+            !isCollectionTooltip
+        ) {
             await this.injectInsteadOfBuyingDisplay(tooltipElement, itemHrid, itemName);
             // Its keep-list read can outlast the hover: nothing below may draw this item into another's tooltip
             if (isStale()) return;
         }
 
         // The alchemy routes that pay more than selling the unit you hold
-        if (config.getSetting(SELLING_SETTING) && enhancementLevel === 0 && !isCollectionTooltip) {
+        if (
+            config.getSetting(SELLING_SETTING) &&
+            !isIronCowCharacter() &&
+            enhancementLevel === 0 &&
+            !isCollectionTooltip
+        ) {
             await this.injectInsteadOfSellingDisplay(tooltipElement, itemHrid, itemName);
         }
 

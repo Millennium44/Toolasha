@@ -26,6 +26,7 @@ import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { snapshotOrderCredit, orderCreditState } from '../../utils/order-credit.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createAutofillManager, findQuantityInput } from '../../utils/marketplace-autofill.js';
@@ -428,6 +429,15 @@ function processActionPanel(panel) {
 }
 
 /**
+ * Whether the button is offered: the setting is on and the game says this character can trade. A character that
+ * cannot (game mode ironcow) has no market to buy the missing materials from, whatever Toolasha's own mode says.
+ * @returns {boolean}
+ */
+function missingMaterialsButtonOn() {
+    return Boolean(config.getSetting('actions_missingMaterialsButton')) && !isIronCowCharacter();
+}
+
+/**
  * Update button visibility and content for a panel based on input value
  * @param {HTMLElement} panel - Action panel element
  * @param {string} value - Input value (number of actions)
@@ -443,7 +453,7 @@ function updateButtonForPanel(panel, value) {
     panel.querySelector('.mwi-artisan-shortfall-warning')?.remove();
 
     // Check setting early
-    if (!config.getSetting('actions_missingMaterialsButton')) {
+    if (!missingMaterialsButtonOn()) {
         return;
     }
 
@@ -638,7 +648,7 @@ function updateEnhancementButton(panel) {
     // Remove the existing button; the adjust controls stay while they describe the same setup
     panel.querySelector('#mwi-missing-mats-button')?.remove();
 
-    if (!config.getSetting('actions_missingMaterialsButton')) {
+    if (!missingMaterialsButtonOn()) {
         panel.querySelector(`#${CONTROLS_ID}`)?.remove();
         syncPlanSummaryBox(panel, null);
         return;
@@ -1228,7 +1238,7 @@ function updateAlchemyButton(panel) {
     if (!panel?.isConnected) return;
     const existing = panel.querySelector(`#${ALCHEMY_BUTTON_ID}`);
 
-    const selection = config.getSetting('actions_missingMaterialsButton') ? readAlchemyPanelSelection(panel) : null;
+    const selection = missingMaterialsButtonOn() ? readAlchemyPanelSelection(panel) : null;
     if (!selection?.itemHrid || selection.enhancementLevel > 0) {
         existing?.remove();
         return;

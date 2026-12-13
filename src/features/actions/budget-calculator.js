@@ -9,6 +9,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
 import { formatKMB, formatWithSeparator, parseKMB } from '../../utils/formatters.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { onDetailPanel, resolveDetailPanel } from '../../utils/action-panel-helper.js';
@@ -461,6 +462,8 @@ class BudgetCalculator {
     _processPanel({ panel, actionHrid, actionDetails }) {
         if (this.processedPanels.has(panel)) return;
         if (!actionHrid) return;
+        // The game says this character cannot trade: a coin budget has nothing to buy with
+        if (isIronCowCharacter()) return;
 
         if (!actionDetails || !PRODUCTION_TYPES.includes(actionDetails.type)) return;
         if (!actionDetails.inputItems?.length) return;

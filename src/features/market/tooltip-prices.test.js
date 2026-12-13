@@ -212,6 +212,7 @@ vi.mock('../../core/data-manager.js', () => {
                 abilityDetailMap: { '/abilities/berserk': { name: 'Berserk' } },
             }),
             getItemDetails: (hrid) => itemDetailMap[hrid] || null,
+            getCurrentCharacterGameMode: () => settings.gameMode ?? 'standard',
             getActionDrinkSlots: () => [],
             getInventory: () => [],
             getEquipment: () => new Map(),
@@ -416,6 +417,7 @@ beforeEach(async () => {
     settings.markMeaning = 'keep';
     settings.insteadOfBuying = false;
     settings.insteadOfSelling = false;
+    settings.gameMode = undefined;
     settings.goldRate = 0;
     settings.pricingMode = undefined;
     settings.patientTickBuy = false;
@@ -2043,6 +2045,11 @@ describe('instead of selling', () => {
         alchemyState.candidates = { 'decompose|/items/cheese_sword': [swordDecompose()] };
     });
 
+    test('a character the game says cannot trade sees no line', async () => {
+        settings.gameMode = 'ironcow';
+        expect(section(await hover())).toBeNull();
+    });
+
     test('a winning action is one headline against the bid after tax, the working in its hover text', async () => {
         const line = section(await hover());
         expect(line).not.toBeNull();
@@ -2201,6 +2208,14 @@ describe('instead of buying', () => {
     });
 
     test('the setting off draws nothing, even with a cheaper route', async () => {
+        const el = await hoverCheese();
+        expect(el.dataset.pricesProcessedItem).toBe('Cheese');
+        expect(el.querySelector('.mwi-alchemy-instead')).toBeNull();
+    });
+
+    test('the setting on, a character the game says cannot trade sees no line', async () => {
+        settings.insteadOfBuying = true;
+        settings.gameMode = 'ironcow';
         const el = await hoverCheese();
         expect(el.dataset.pricesProcessedItem).toBe('Cheese');
         expect(el.querySelector('.mwi-alchemy-instead')).toBeNull();

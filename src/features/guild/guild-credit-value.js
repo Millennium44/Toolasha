@@ -11,6 +11,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { getItemPrice } from '../../utils/market-data.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
@@ -1672,7 +1673,7 @@ class GuildCreditValue {
         this._pickerApply();
 
         // Exchange advisor — initial render + re-render on item selection change
-        if (config.getSetting('guildCreditExchangeAdvisor', true)) {
+        if (config.getSetting('guildCreditExchangeAdvisor', true) && !isIronCowCharacter()) {
             this._renderExchangeAdvisor(modalEl, creditHrid, rows);
 
             const itemSelector = modalEl.querySelector('[class*="ItemSelector_itemContainer"]');

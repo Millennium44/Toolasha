@@ -18,6 +18,7 @@ import { formatLargeNumber } from '../../utils/formatters.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { MENU_SELECTOR } from '../../utils/item-selector-dom.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const PROTECTION_SELECTOR = '[class*="protectionItemInputContainer"]';
 const ENHANCING_PANEL_SELECTOR = '[class*="SkillActionDetail_enhancing"]';
@@ -90,6 +91,9 @@ class EnhancementProtectionMarketplace {
 
     _injectButton(menu, container) {
         menu.setAttribute(MARK_ATTR, 'true');
+
+        // The game says this character cannot trade: no market to buy a protection item from
+        if (isIronCowCharacter()) return;
 
         const itemHrid = this._getEnhancingItemHrid(container);
         if (!itemHrid) return;

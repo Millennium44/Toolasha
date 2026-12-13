@@ -22,9 +22,10 @@ const store = vi.hoisted(() => ({ collections: {}, settings: {}, unavailable: fa
 
 const mockDataManager = vi.hoisted(() => ({
     characterId: 'market123',
+    gameMode: 'standard',
     clientData: null,
     getCurrentCharacterId: () => mockDataManager.characterId,
-    getCurrentCharacterGameMode: () => 'standard',
+    getCurrentCharacterGameMode: () => mockDataManager.gameMode,
     getInitClientData: () => mockDataManager.clientData,
     on: () => {},
     off: () => {},
@@ -912,6 +913,35 @@ describe('sorting the tiles', () => {
         expect(tileFor(catsEl, 'log').style.order).toBe('0');
         expect(tileFor(catsEl, 'milk').style.order).toBe('1');
         expect(tileFor(catsEl, 'egg').style.order).toBe('2');
+    });
+
+    test('a character the game says cannot trade has no gold-cost sort, saved or offered', () => {
+        mockDataManager.gameMode = 'ironcow';
+        try {
+            mockMarket.prices['/items/milk'] = { ask: 100 };
+            mockMarket.prices['/items/log'] = { ask: 5 };
+            const { panelEl, catsEl } = buildPanel([
+                { itemId: 'milk', count: '5' },
+                { itemId: 'log', count: '950' },
+            ]);
+            collectionFilters.collections = { milk: 5, log: 950 };
+            collectionFilters.sortMode = 'gold-cost'; // saved before the character was known
+            collectionFilters._rerenderPanel(panelEl);
+            collectionFilters._applySorting(catsEl);
+
+            expect(panelEl.querySelector('.cf-sort-select option[value="gold-cost"]')).toBeNull();
+            expect(panelEl.querySelector('.cf-sort-select option[value="items-needed"]')).not.toBeNull();
+            expect(tileFor(catsEl, 'milk').style.order).toBe('');
+            expect(tileFor(catsEl, 'log').style.order).toBe('');
+        } finally {
+            mockDataManager.gameMode = 'standard';
+        }
+    });
+
+    test('a market character is offered the gold-cost sort', () => {
+        const { panelEl } = buildPanel([{ itemId: 'milk', count: '5' }]);
+        collectionFilters._rerenderPanel(panelEl);
+        expect(panelEl.querySelector('.cf-sort-select option[value="gold-cost"]')).not.toBeNull();
     });
 
     test('by time, with the wait written under each tile', () => {

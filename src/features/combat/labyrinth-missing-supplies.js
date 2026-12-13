@@ -12,6 +12,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
 import { showToast } from '../../utils/toast.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const BUTTON_CLASS = 'mwi-labyrinth-missing-supplies-button';
 const SETTING_KEY = 'labyrinthMissingSuppliesButton';
@@ -79,6 +80,8 @@ export function injectButton(grid) {
     const wrapper = grid.parentElement;
     if (!wrapper || !hasGameClass(wrapper, 'LabyrinthPanel_supplies')) return;
     if (wrapper.querySelector(`.${BUTTON_CLASS}`)) return;
+    // The game says this character cannot trade: there is nothing to buy supplies from
+    if (isIronCowCharacter()) return;
     const label = [...wrapper.children].find((child) => hasGameClass(child, 'LabyrinthPanel_label'));
     if (!label) return;
     const holder = document.createElement('div');

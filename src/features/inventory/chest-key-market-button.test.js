@@ -12,13 +12,14 @@ const game = vi.hoisted(() => ({
     },
     settings: { chestKeyMarketButton: true },
     navigated: [],
+    gameMode: 'standard',
 }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key) => game.settings[key] },
 }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getInitClientData: () => game.clientData },
+    default: { getInitClientData: () => game.clientData, getCurrentCharacterGameMode: () => game.gameMode },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
@@ -59,6 +60,7 @@ afterEach(() => {
     document.body.innerHTML = '';
     game.navigated.length = 0;
     game.settings.chestKeyMarketButton = true;
+    game.gameMode = 'standard';
     localStorage.removeItem('i18nextLng');
     _resetGameNumberSeparators();
 });
@@ -80,6 +82,13 @@ describe('chestKeyFor', () => {
 });
 
 describe('the button in the chest popup', () => {
+    it.each(['ironcow', 'legacy_ironcow'])('is left out for a character the game says is %s', (mode) => {
+        game.gameMode = mode;
+        const menu = menuFor('Chimerical Chest');
+        chestKeyMarketButton.initialize();
+        expect(menu.querySelector('.mwi-chest-key-market-btn')).toBeNull();
+    });
+
     it('appears on a keyed chest and opens the key on the marketplace', () => {
         const menu = menuFor('Chimerical Chest');
         chestKeyMarketButton.initialize();
