@@ -634,6 +634,12 @@ class OverlayPanel {
         if (!config.getSetting('overlayPanel')) return;
         this.isInitialized = true;
 
+        // This runs again after a character switch. Undo would put the other character's tiles on this
+        // one, and what auto-switching last applied was applied to theirs
+        this.undoState = null;
+        this.switchState = freshSwitchState();
+        this.justEnabled.clear();
+
         // Superseded: a character switch began reading another character's layout meanwhile
         if (!(await this._loadStored())) return;
 

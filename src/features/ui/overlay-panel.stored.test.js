@@ -215,3 +215,24 @@ describe('the overlay opened while its layout is still loading', () => {
         expect(store.data.get(BOB).order).toEqual(['luck']);
     });
 });
+
+describe('a character switch', () => {
+    test('Undo does not put the other character’s tiles on this one', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.data.set(BOB, arranged(['luck']));
+        await login('alice');
+        overlayPanel.show();
+        overlayPanel._resetTiles();
+        expect(overlayPanel.undoState).not.toBeNull();
+
+        await login('bob');
+        overlayPanel.show();
+        overlayPanel.openPicker();
+        const undo = [...overlayPanel.pickerEl.querySelectorAll('button')].find((b) => /^Undo/.test(b.textContent));
+        undo?.click();
+
+        expect(shown()).toEqual(['luck']);
+        expect(store.data.get(BOB).order[0]).toBe('luck');
+        expect(undo).toBeUndefined();
+    });
+});
