@@ -428,8 +428,16 @@ function buildMaterialsBadge(profitData) {
     summary.addEventListener('click', (e) => {
         e.stopPropagation();
         const hidden = detailSection.style.display === 'none';
+        // The list is not redrawn while closed, so the bag and the progress may have moved since it was drawn
+        const left = parseInt(container.dataset.remaining, 10) || 0;
+        if (hidden) {
+            renderMaterialDetails(
+                detailSection,
+                calcMaterialsAvailability(materialsJson, left, buildInventoryMap()).details
+            );
+        }
         detailSection.style.display = hidden ? 'block' : 'none';
-        const prefix = `\u{1F4E6} ${summary.dataset.craftable || craftable}/${remaining}`;
+        const prefix = `\u{1F4E6} ${summary.dataset.craftable || craftable}/${left}`;
         summary.textContent = `${prefix} ${hidden ? '\u25BE' : '\u25B8'}`;
     });
 

@@ -186,3 +186,18 @@ describe('a skilling task progressing in place', () => {
         expect(calculateTaskProfit).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('the materials list', () => {
+    test('opening it shows the bag as it is now', async () => {
+        settings.add('taskMaterialsIndicator');
+        const card = mountCard();
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+
+        // Bought while the list was closed
+        bag = 180;
+        materials(card).click();
+
+        expect(card.querySelector('[data-materials-detail]').textContent).toBe('Cheese: 180 / 200');
+    });
+});
