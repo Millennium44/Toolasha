@@ -250,6 +250,7 @@ class CombatUnit {
             rangedExperience: 0,
             magicExperience: 0,
             retaliation: 0,
+            finisher: 0,
         },
     };
     combatBuffs = {};

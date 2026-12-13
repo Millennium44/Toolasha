@@ -455,6 +455,16 @@ class CombatUtilities {
         if (CombatUtilities.appliesTaskDamage(source, target, taskDamageMode)) {
             damageRoll *= 1 + source.combatDetails.combatStats.taskDamage;
         }
+        // Finisher (Taurus Slasher, 2026-12-13 test patch): "+30% damage to enemies below 50% HP". Read off the
+        // target as this hit lands, before it subtracts anything, so an Echo or a parry counter checks again at its
+        // own call. Autos and abilities alike. The wielder's own thorns, retaliation and DoT ticks are other paths
+        // and get none; a defender's retaliation, built from this roll, answers the bigger blow as it answers every
+        // other attacker bonus here. UNMEASURED: the slot (beside taskDamage, before mitigation), strict "below",
+        // and that it multiplies.
+        const finisher = source.combatDetails.combatStats.finisher;
+        if (finisher > 0 && target.combatDetails.currentHitpoints < 0.5 * target.combatDetails.maxHitpoints) {
+            damageRoll *= 1 + finisher;
+        }
         damageRoll *= 1 + target.combatDetails.combatStats.damageTaken;
         if (!abilityEffect) {
             damageRoll += damageRoll * source.combatDetails.combatStats.autoAttackDamage;

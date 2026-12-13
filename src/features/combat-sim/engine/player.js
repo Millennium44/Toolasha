@@ -89,6 +89,8 @@ const EQUIPMENT_STATS = [
     'rangedExperience',
     'magicExperience',
     'retaliation',
+    // Taurus Slasher (2026-12-13 test patch): +damage to an enemy below half its max HP, see processAttack
+    'finisher',
     'maxHitpointsRatio',
     'maxManapointsRatio',
     // A belt's own stats: the server lists them in combatStats
