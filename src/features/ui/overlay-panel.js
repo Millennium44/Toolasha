@@ -186,6 +186,9 @@ function reorderRenderedSlots(order, keys, nextKeys) {
     return normalizedOrder.map((key) => (movable.has(key) ? nextKeys[nextIndex++] : key));
 }
 
+/** How long auto-switching waits before asking again for saved layouts it could not read */
+const LAYOUTS_RETRY_MS = 10_000;
+
 /**
  * Which named layout is in force, kept per character.
  *
@@ -582,6 +585,8 @@ class OverlayPanel {
         this.undoState = null;
         /** Saved layout names as last read; null until storage has been asked */
         this.savedLayouts = null;
+        /** When auto-switching may ask for those names again after a read that failed */
+        this.layoutsReadAgainAt = 0;
         /**
          * The name of the layout last applied, for the popover to say so.
          *
@@ -2066,7 +2071,7 @@ class OverlayPanel {
      * @returns {Promise<void>}
      */
     async _refreshLayoutNames() {
-        this.savedLayouts = layoutNames(await loadLayouts());
+        await this._readLayoutNames();
         if (this.isPickerOpen) {
             this._renderPicker();
             this._placePicker();
@@ -2424,8 +2429,14 @@ class OverlayPanel {
      * @returns {Promise<string[]>} Names
      */
     async listLayouts() {
-        this.savedLayouts = layoutNames(await loadLayouts());
-        return [...this.savedLayouts];
+        await this._readLayoutNames();
+        return [...(this.savedLayouts || [])];
+    }
+
+    /** Read the saved names again; a read that failed leaves what was known, null included */
+    async _readLayoutNames() {
+        const map = await loadLayouts({ checked: true });
+        if (map) this.savedLayouts = layoutNames(map);
     }
 
     /**
@@ -4387,7 +4398,11 @@ class OverlayPanel {
         // After a reload nobody has read the names yet, and deciding without them picks the preset over a
         // layout the player saved for this activity
         if (this.savedLayouts === null && this.settings.autoSwitchLayout) {
-            this.savedLayouts = layoutNames(await loadLayouts());
+            // Not every tick while storage is refusing, nor again while the first read is still out
+            if (Date.now() < this.layoutsReadAgainAt) return;
+            this.layoutsReadAgainAt = Date.now() + LAYOUTS_RETRY_MS;
+            await this._readLayoutNames();
+            if (this.savedLayouts === null) return;
         }
         const saved = this.savedLayouts || [];
 

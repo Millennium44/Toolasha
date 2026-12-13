@@ -10,7 +10,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ data: new Map(), unreadable: false, hold: null, debounce: false }));
-const game = vi.hoisted(() => ({ character: 'alice', on: true }));
+const game = vi.hoisted(() => ({ character: 'alice', on: true, actions: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -23,7 +23,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getCurrentActions: () => [],
+        getCurrentActions: () => game.actions,
         getCurrentCharacterId: () => game.character,
         getCurrentCharacterName: () => game.character,
         getCurrentCharacterGameMode: () => 'standard',
@@ -57,7 +57,11 @@ vi.mock('../../core/storage.js', () => {
                 );
             },
             tryGet: async (key) =>
-                store.data.has(key) ? { found: true, value: copy(store.data.get(key)) } : { found: false, value: null },
+                store.unreadable
+                    ? null
+                    : store.data.has(key)
+                      ? { found: true, value: copy(store.data.get(key)) }
+                      : { found: false, value: null },
             getJSON: async (key) => (store.data.has(key) ? copy(store.data.get(key)) : null),
             set: async (key, value, _storeName, immediate = false) => {
                 // A queued write is not in what `tryGetMany` reads, as in the real module
@@ -92,6 +96,8 @@ vi.mock('../../utils/floating-panel.js', () => ({
 vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
 
 const { registerRow } = await import('../../utils/overlay-rows.js');
+const { toOPanelConfig } = await import('../../utils/opanel-config.js');
+const { SWITCH_STABILITY_MS } = await import('./overlay-layouts.js');
 const { registeredCommands } = await import('../../utils/command-registry.js');
 const overlayPanel = (await import('./overlay-panel.js')).default;
 
@@ -127,6 +133,7 @@ beforeEach(async () => {
     store.debounce = false;
     game.character = 'alice';
     game.on = true;
+    game.actions = [];
     document.body.replaceChildren();
     for (const key of ['luck', 'dps', 'gold']) {
         registerRow({ key, name: key, render: (el) => (el.textContent = key) });
@@ -423,4 +430,37 @@ describe('during the start-up read', () => {
         expect(shown()).not.toEqual(['gold', 'dps']);
         expect(store.data.get(ALICE).visible.gold).toBeFalsy();
     });
+});
+
+test('auto-switch asks again for saved layouts it could not read, instead of taking the preset', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    const start = 1_700_000_000_000;
+    clock.mockReturnValue(start);
+    store.data.set(ALICE, {
+        ...arranged(['gold', 'dps']),
+        locked: true,
+        autoSwitchLayout: true,
+        layoutActivity: { Mine: 'combat' },
+    });
+    store.data.set('overlayLayouts', { Mine: { savedAt: 1, file: toOPanelConfig(arranged(['luck']), null) } });
+    vi.resetModules();
+    const fresh = (await import('./overlay-panel.js')).default;
+    const tick = async (ms) => {
+        clock.mockReturnValue(start + ms);
+        await fresh._followActivity();
+    };
+    game.actions = [{ actionHrid: '/actions/combat/fly', isDone: false }];
+    await fresh.initialize();
+
+    store.unreadable = true;
+    await tick(0);
+    await tick(SWITCH_STABILITY_MS);
+    await tick(2 * SWITCH_STABILITY_MS);
+    expect(fresh.appliedLayout).toBeNull();
+
+    store.unreadable = false;
+    await tick(4 * SWITCH_STABILITY_MS);
+    await tick(5 * SWITCH_STABILITY_MS);
+    expect(fresh.appliedLayout).toBe('Mine');
+    fresh.disable();
 });
