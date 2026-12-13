@@ -9,12 +9,12 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const store = vi.hoisted(() => ({ data: new Map(), unreadable: false, hold: null }));
-const game = vi.hoisted(() => ({ character: 'alice' }));
+const store = vi.hoisted(() => ({ data: new Map(), unreadable: false, hold: null, debounce: false }));
+const game = vi.hoisted(() => ({ character: 'alice', on: true }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => true,
+        getSetting: () => game.on,
         getSettingValue: (_key, fallback) => fallback,
         Z_HUD: 50,
         Z_FLOATING_PANEL: 1100,
@@ -59,7 +59,9 @@ vi.mock('../../core/storage.js', () => {
             tryGet: async (key) =>
                 store.data.has(key) ? { found: true, value: copy(store.data.get(key)) } : { found: false, value: null },
             getJSON: async (key) => (store.data.has(key) ? copy(store.data.get(key)) : null),
-            set: async (key, value) => {
+            set: async (key, value, _storeName, immediate = false) => {
+                // A queued write is not in what `tryGetMany` reads, as in the real module
+                if (store.debounce && !immediate) return new Promise(() => {});
                 store.data.set(key, copy(value));
                 return true;
             },
@@ -90,6 +92,7 @@ vi.mock('../../utils/floating-panel.js', () => ({
 vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
 
 const { registerRow } = await import('../../utils/overlay-rows.js');
+const { registeredCommands } = await import('../../utils/command-registry.js');
 const overlayPanel = (await import('./overlay-panel.js')).default;
 
 const ALICE = 'overlayPanelV2_alice';
@@ -121,7 +124,9 @@ beforeEach(async () => {
     store.data.clear();
     store.unreadable = false;
     store.hold = null;
+    store.debounce = false;
     game.character = 'alice';
+    game.on = true;
     document.body.replaceChildren();
     for (const key of ['luck', 'dps', 'gold']) {
         registerRow({ key, name: key, render: (el) => (el.textContent = key) });
@@ -234,5 +239,171 @@ describe('a character switch', () => {
         expect(shown()).toEqual(['luck']);
         expect(store.data.get(BOB).order[0]).toBe('luck');
         expect(undo).toBeUndefined();
+    });
+});
+
+/** Press the overlay's button and wait for the panel */
+async function press() {
+    overlayPanel.toggle();
+    await vi.waitFor(() => expect(overlayPanel.isOpen).toBe(true));
+}
+
+/** Hold every read until the returned function is called. @returns {Function} */
+function holdReads() {
+    let release;
+    store.hold = new Promise((resolve) => (release = resolve));
+    return () => {
+        store.hold = null;
+        release();
+    };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('the overlay pressed while the feature is not started', () => {
+    test('with the setting off since the page loaded, it opens the stored layout and saves', async () => {
+        vi.resetModules();
+        const fresh = (await import('./overlay-panel.js')).default;
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        game.on = false;
+        await fresh.initialize();
+
+        fresh.toggle();
+        await vi.waitFor(() => expect(fresh.isOpen).toBe(true));
+
+        expect(store.data.get(ALICE).order.slice(0, 2)).toEqual(['gold', 'dps']);
+        expect(store.data.get(ALICE).visible).toEqual({ gold: true, dps: true });
+        fresh._stepTextScale(10);
+        expect(store.data.get(ALICE).textScale).toBe(110);
+        fresh.disable();
+    });
+
+    test('between two characters it opens the arriving one’s layout, and start-up keeps it open', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.data.set(BOB, arranged(['luck']));
+        await login('alice');
+
+        overlayPanel.disable();
+        game.character = 'bob';
+        await press();
+        expect(shown()).toEqual(['luck']);
+        await overlayPanel.initialize();
+
+        expect(overlayPanel.isOpen).toBe(true);
+        expect(shown()).toEqual(['luck']);
+        expect(store.data.get(BOB).visible).toEqual({ luck: true });
+        expect(store.data.get(ALICE).visible).toEqual({ gold: true, dps: true });
+    });
+
+    test('pressed before the character has changed, the departing one’s panel does not stay', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.data.set(BOB, arranged(['luck']));
+        await login('alice');
+
+        overlayPanel.disable();
+        await press();
+        game.character = 'bob';
+        overlayPanel._stepTextScale(10);
+        expect(store.data.get(BOB)).toEqual(arranged(['luck']));
+        await overlayPanel.initialize();
+
+        expect(overlayPanel.isOpen).toBe(false);
+        expect(document.querySelectorAll('#toolasha-overlay-panel')).toHaveLength(0);
+        expect(shown()).toEqual(['luck']);
+    });
+
+    test('a press whose read the start-up takes over still opens, once', async () => {
+        store.data.set(BOB, arranged(['luck']));
+        await login('alice');
+        overlayPanel.disable();
+        game.character = 'bob';
+        const release = holdReads();
+        overlayPanel.toggle();
+        const starting = overlayPanel.initialize();
+        release();
+        await starting;
+        await settle();
+
+        expect(document.querySelectorAll('#toolasha-overlay-panel')).toHaveLength(1);
+        expect(shown()).toEqual(['luck']);
+    });
+
+    test('a layout from the palette is applied to the stored settings, not over them', async () => {
+        store.data.set(ALICE, { ...arranged(['gold', 'dps']), autoSwitchLayout: true });
+        await login('alice');
+        overlayPanel.disable();
+        game.on = false;
+
+        expect(await overlayPanel.applyNamedLayout('Combat')).toBe(true);
+
+        // What a layout does not carry is the player's, and is still there
+        expect(store.data.get(ALICE).autoSwitchLayout).toBe(true);
+
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        overlayPanel.disable();
+        store.unreadable = true;
+        expect(await overlayPanel.applyNamedLayout('Combat')).toBe(false);
+        expect(store.data.get(ALICE)).toEqual(arranged(['gold', 'dps']));
+    });
+
+    test('an edit still queued when the setting goes off is there at the next open', async () => {
+        store.data.set(ALICE, { ...arranged(['gold', 'dps']), textScale: 100 });
+        await login('alice');
+        await press();
+        store.debounce = true;
+        overlayPanel._stepTextScale(10);
+        overlayPanel.disable();
+
+        await press();
+
+        expect(overlayPanel.settings.textScale).toBe(110);
+    });
+
+    test('a panel opened with the setting off goes when the character does', async () => {
+        vi.useFakeTimers();
+        try {
+            store.data.set(ALICE, arranged(['gold', 'dps']));
+            game.on = false;
+            overlayPanel.toggle();
+            await vi.advanceTimersByTimeAsync(10);
+            expect(overlayPanel.isOpen).toBe(true);
+
+            game.character = 'bob';
+            await vi.advanceTimersByTimeAsync(5000);
+
+            expect(overlayPanel.isOpen).toBe(false);
+            expect(store.data.has(BOB)).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe('during the start-up read', () => {
+    test('turning the setting off leaves no panel and no command', async () => {
+        store.data.set(ALICE, { ...arranged(['gold', 'dps']), open: true });
+        const release = holdReads();
+        const starting = login('alice');
+        overlayPanel.disable();
+        release();
+        await starting;
+
+        expect(overlayPanel.isOpen).toBe(false);
+        expect(registeredCommands().map((command) => command.name)).not.toContain('Overlay');
+    });
+
+    test('a layout picked from the palette is applied once the read is in', async () => {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        const release = holdReads();
+        const starting = login('alice');
+        const applied = overlayPanel.applyNamedLayout('Combat');
+        await settle();
+        release();
+        await starting;
+
+        expect(await applied).toBe(true);
+        expect(overlayPanel.appliedLayout).toBe('Combat');
+        expect(shown()).not.toEqual(['gold', 'dps']);
+        expect(store.data.get(ALICE).visible.gold).toBeFalsy();
     });
 });

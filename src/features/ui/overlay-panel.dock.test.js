@@ -76,6 +76,8 @@ vi.mock('../../utils/opanel-config.js', () => ({ fromOPanelConfig: () => null, t
 vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => dialog.answer }));
 
 const overlayPanel = (await import('./overlay-panel.js')).default;
+// These tests hand the panel its settings instead of having them read
+overlayPanel.settingsUnread = false;
 
 const DOCK_HOST_CLASS = 'toolasha-overlay-dock-host';
 
