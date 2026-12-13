@@ -2053,6 +2053,9 @@ describe('live buff state mirroring', () => {
             houseRoomHrid: '/house_rooms/dairy_barn',
             level: 5,
         });
+        // The map the efficiency and profit figures read keeps it too
+        expect(dataManager.getHouseRoomLevel('/house_rooms/garden')).toBe(4);
+        expect(dataManager.getHouseRoomLevel('/house_rooms/dairy_barn')).toBe(5);
     });
 
     test('a message from a foreign socket is ignored', () => {
