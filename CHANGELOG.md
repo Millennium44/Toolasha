@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Constellation Token valued like the other dungeon tokens
 
-The Temple's token now counts in net worth, token tooltips, inventory totals and the shop shortcut, and the Temple joins the task and collection filters.
+The Temple's token now counts in net worth, token tooltips, inventory totals and the shop shortcut, and the Temple joins the collection filters.
 
 ### Labyrinth step tools keep their place
 
