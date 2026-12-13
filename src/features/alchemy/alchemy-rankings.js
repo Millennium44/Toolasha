@@ -519,8 +519,9 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
             // They are attached at the point the rate is built because this is
             // where the calculator's own answer is still in scope; re-deriving
             // them later would be a second opinion about the same numbers.
+            // A transmute's self-return goes back in the bag, never to market, as sellsFromProfitData has it
             const sells = (entry.profitData?.dropRevenues || [])
-                .filter((drop) => drop?.itemHrid && Number(drop.dropsPerHour) > 0)
+                .filter((drop) => drop?.itemHrid && !drop.isSelfReturn && Number(drop.dropsPerHour) > 0)
                 .map((drop) => ({
                     itemHrid: drop.itemHrid,
                     name: drop.itemName || null,

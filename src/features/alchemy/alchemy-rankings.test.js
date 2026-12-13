@@ -688,6 +688,30 @@ describe('alchemyGoldRates', () => {
         expect(one.sustainable.gold).toBeCloseTo(hundred.sustainable.gold / 100, 6);
     });
 
+    test('a transmute that can hand its input back does not list that copy as something to sell', () => {
+        mocks.initClientData = gameData({
+            '/items/ore': {
+                name: 'Ore',
+                itemLevel: 30,
+                sellPrice: 500,
+                alchemyDetail: {
+                    transmuteSuccessRate: 0.5,
+                    transmuteDropTable: [
+                        { itemHrid: '/items/gem', dropRate: 0.6, minCount: 1, maxCount: 1 },
+                        { itemHrid: '/items/ore', dropRate: 0.4, minCount: 1, maxCount: 1 },
+                    ],
+                    bulkMultiplier: 1,
+                },
+            },
+        });
+        const ore = alchemyGoldRates().find((rate) => rate.itemHrid === '/items/ore');
+
+        // The returned copy goes back in the bag, so its market volume must not bound the rate
+        const sold = ore.sells.map((entry) => entry.itemHrid);
+        expect(sold).toContain('/items/gem');
+        expect(sold).not.toContain('/items/ore');
+    });
+
     test('a bulk item spends its bulk per action, so the ceiling is per copy, not per action', () => {
         // Three copies go into every coinify, and come out as three times the coins
         mocks.initClientData = gameData({
