@@ -160,6 +160,28 @@ describe('labyrinth tracker', () => {
         expect(labyrinthTracker.getBestLevel('/monsters/wark')).toBe(50);
     });
 
+    test('a grid of another floor is not diffed against the last one: a gap in the messages records nothing', async () => {
+        await labyrinthTracker.initialize();
+        const send = (floor, rooms, startedAt = '2026-11-02T00:09:55.006Z') =>
+            game.wsHandlers.labyrinth_updated({
+                labyrinth: { startedAt, currentFloor: floor, roomData: [rooms], torchCount: 40, shroudCount: 3 },
+            });
+        const cleared = { roomType: '', recommendedLevel: 0, isCleared: true };
+        // Floor 3: the beast at 1,0 was fought and lost
+        send(3, [cleared, combatRoom({ entryCount: 2 })]);
+        // The next message seen is floor 5, after a reconnect: its room at 1,0 is cleared
+        send(5, [cleared, cleared]);
+        expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBeNull();
+        // And a new run that opens on the floor the last one ended on is not the same floor either
+        send(5, [cleared, combatRoom({ entryCount: 1 })]);
+        send(5, [cleared, cleared], '2026-11-02T03:00:00.001Z');
+        expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBeNull();
+        // The same floor of the same run still records
+        send(5, [cleared, combatRoom({ entryCount: 1 })], '2026-11-02T03:00:00.001Z');
+        send(5, [cleared, cleared], '2026-11-02T03:00:00.001Z');
+        expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBe(40);
+    });
+
     test('a first-try win whose entry and clear land in the same update is still recorded', async () => {
         // A room revealed but not yet entered (entryCount 0), then in the very next
         // update it is both entered AND cleared in one shot — the entry and the

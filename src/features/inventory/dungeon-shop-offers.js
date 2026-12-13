@@ -11,12 +11,13 @@
 
 import dataManager from '../../core/data-manager.js';
 
-/** The four dungeon tokens, in the order the dungeons unlock */
+/** The dungeon tokens, in the order the dungeons unlock */
 export const DUNGEON_TOKEN_HRIDS = [
     '/items/chimerical_token',
     '/items/sinister_token',
     '/items/enchanted_token',
     '/items/pirate_token',
+    '/items/constellation_token',
 ];
 
 /**

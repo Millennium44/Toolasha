@@ -1556,7 +1556,16 @@ export async function recordFinishedTrial({
 
             // Turned off while the read was out
             if (!stillWanted()) return null;
-            await storage.set(key, next, LEDGER_STORE, true);
+            // The chain above is this tab's alone. Another tab of the guild (an alt in the other combat trial, both
+            // ending on the hour) folds its own trial into this same cycle, and a plain write here would put back
+            // the cycle as it was read, without that trial. So the fold runs again on what is stored as the write
+            // lands; `accrueTrial` is idempotent on the trial, so a cycle that already holds it is kept as it is
+            await storage.set(key, next, LEDGER_STORE, true, {
+                fold: (current) =>
+                    current && typeof current === 'object'
+                        ? accrueTrial(current, contribution, { participation })
+                        : next,
+            });
 
             const keys = await storage.getAllKeys(LEDGER_STORE);
             await pruneLedger(scope, ledgerCyclesInKeys(keys, scope));

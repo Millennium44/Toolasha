@@ -57,6 +57,7 @@ class ExpectedValueCalculator {
             '/items/sinister_token',
             '/items/enchanted_token',
             '/items/pirate_token',
+            '/items/constellation_token',
         ];
 
         // Set while a Task Shop valuation is running, so a shop chest that itself drops a Task Token or Crystal

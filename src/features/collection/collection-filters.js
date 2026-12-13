@@ -12,6 +12,8 @@ import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
+import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
+import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { characterKey } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
@@ -121,6 +123,17 @@ const DUNGEON_ITEMS = {
         'rippling_trident',
         'blooming_trident',
         'blazing_trident',
+    ]),
+    d5: new Set([
+        'constellation_chest',
+        'constellation_refinement_chest',
+        'constellation_token',
+        'constellation_refinement_shard',
+        'constellation_essence',
+        'taurus_slasher',
+        'gemini_sigil',
+        'orions_light',
+        'taurus_horn',
     ]),
 };
 
@@ -308,7 +321,8 @@ function buildFlags(includeFilters = true, includeFavorites = true) {
         !matchDungeon('d1', itemId) &&
         !matchDungeon('d2', itemId) &&
         !matchDungeon('d3', itemId) &&
-        !matchDungeon('d4', itemId);
+        !matchDungeon('d4', itemId) &&
+        !matchDungeon('d5', itemId);
 
     const flags = [];
 
@@ -328,6 +342,7 @@ function buildFlags(includeFilters = true, includeFavorites = true) {
             { dungeon: 'd2', checked: true },
             { dungeon: 'd3', checked: true },
             { dungeon: 'd4', checked: true },
+            { dungeon: 'd5', checked: true },
             {
                 label: 'Skilling Outfits',
                 className: 'skilling-outfit',
@@ -1478,7 +1493,12 @@ class CollectionFilters {
         const isProduction = !!actionDetails.inputItems?.length;
 
         try {
-            const ctx = getActionEfficiencyContext(actionDetails, { isProduction });
+            // The community Production Efficiency buff is supplied by the caller (efficiency.js leaves it to the
+            // production profit calculator), so it is passed here the same way
+            const ctx = getActionEfficiencyContext(actionDetails, {
+                isProduction,
+                communityEfficiency: isProduction ? getCommunityProductionEfficiency(actionDetails.type) : 0,
+            });
 
             let outputCount;
             if (source === 'dropTable') {
@@ -1495,12 +1515,16 @@ class CollectionFilters {
             }
 
             // totalGathering is 0 for production actions (efficiency.js zeroes it out), and so is abundance (the
-            // talisman chance to triple a gathered amount, applied to the gathered quantity like main's profit)
+            // talisman chance to triple a gathered amount, applied to the gathered quantity like main's profit).
+            // Gourmet's extra copies are made items too (zero off cooking and brewing). The game never runs an action
+            // faster than its minimum time, whatever the speed bonuses add up to
+            const gourmet = source === 'outputItems' ? ctx.gourmetBonus || 0 : 0;
             const rate =
-                (3600 / ctx.actionTime) *
+                (3600 / Math.max(MIN_ACTION_TIME_SECONDS, ctx.actionTime)) *
                 ctx.efficiencyMultiplier *
                 (1 + ctx.totalGathering) *
                 (1 + 2 * (ctx.abundance || 0)) *
+                (1 + gourmet) *
                 outputCount;
             return rate;
         } catch (err) {
