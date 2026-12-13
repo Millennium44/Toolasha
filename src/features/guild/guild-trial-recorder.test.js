@@ -144,6 +144,7 @@ const {
     reconcileSnapshot,
     SNAPSHOT_MS,
     thinBreakdown,
+    legacyTrialSessionStorageKey,
     trialSessionStorageKey,
     trialExportIsEmpty,
     downloadTrialExport,
@@ -1406,7 +1407,7 @@ describe('a page load, where the feature starts the recorder before it knows the
         guildTrialRecorder.setGuildName(guildName);
         await vi.advanceTimersByTimeAsync(0);
     };
-    const key = trialSessionStorageKey('Milky Way');
+    const key = trialSessionStorageKey('Milky Way', game.characterId);
 
     beforeEach(() => guildTrialRecorder.setGuildName('Milky Way'));
     afterEach(() => guildTrialRecorder.setGuildName(null));
@@ -1510,8 +1511,17 @@ describe('a character switch', () => {
     test('two characters do not share the fallback key', () => {
         // The reported leak, at its root: both wrote to `guildTrialSession_default`
         expect(trialSessionStorageKey(null, 30404)).not.toBe(trialSessionStorageKey(null, 99));
-        // And a guild's own key is still shared, which is the point of it
-        expect(trialSessionStorageKey('Milky Way', 30404)).toBe(trialSessionStorageKey('Milky Way', 99));
+        // A guild's key is per character too: two alts in one guild used to replace each other's capture
+        expect(trialSessionStorageKey('Milky Way', 30404)).not.toBe(trialSessionStorageKey('Milky Way', 99));
+        expect(trialSessionStorageKey('Milky Way', 30404)).not.toBe(legacyTrialSessionStorageKey('Milky Way', 30404));
+    });
+
+    test('an older build keeps the shared guild key, which is the one the legacy helper names', () => {
+        expect(legacyTrialSessionStorageKey('Milky Way', 30404)).toBe('guildTrialSession_Milky Way');
+        expect(trialSessionStorageKey('Milky Way')).toBe('guildTrialSession_Milky Way');
+        // No guild, or no character: the key is already the character's own, so there is nothing older to read
+        expect(legacyTrialSessionStorageKey(null, 30404)).toBeNull();
+        expect(legacyTrialSessionStorageKey('Milky Way', null)).toBeNull();
     });
 
     test('the session is forgotten with the character that recorded it', () => {
@@ -1547,6 +1557,87 @@ describe('a character switch', () => {
         guildTrialRecorder.forget();
 
         expect(game.accrued).toHaveLength(1);
+    });
+});
+
+describe('sessions kept per guild and character', () => {
+    const shared = () => legacyTrialSessionStorageKey('Milky Way', game.characterId);
+    const own = () => trialSessionStorageKey('Milky Way', game.characterId);
+    const sessionOf = (characterId, startedAt) => ({
+        session: { startedAt, endedAt: null, weekStart: 0, snapshots: [], characterId },
+        pendingReconcile: null,
+    });
+    const reload = async () => {
+        guildTrialRecorder.session = null;
+        guildTrialRecorder.pendingReconcile = null;
+        guildTrialRecorder._priorSession = null;
+        await guildTrialRecorder._restoreFromStorage();
+    };
+
+    beforeEach(() => guildTrialRecorder.setGuildName('Milky Way'));
+    afterEach(() => guildTrialRecorder.setGuildName(null));
+
+    test('two alts in one guild write to their own keys', () => {
+        guildTrialRecorder.noteActivity('trial-fight');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        const firstKey = own();
+        expect(game.store[firstKey]).toBeTruthy();
+
+        game.characterId = 777;
+        guildTrialRecorder.setGuildName('Milky Way');
+        guildTrialRecorder.noteActivity('trial-fight');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        const secondKey = own();
+
+        expect(secondKey).not.toBe(firstKey);
+        expect(game.store[secondKey]).toBeTruthy();
+        // The first alt's capture is still there, not replaced by the second's
+        expect(game.store[firstKey].session.characterId).toBe(30404);
+        expect(shared() in game.store).toBe(false);
+        game.characterId = 30404;
+    });
+
+    test('a character with no key of its own reads the shared one, leaving it in place', async () => {
+        game.store[shared()] = sessionOf(null, now);
+        const before = structuredClone(game.store[shared()]);
+
+        await reload();
+
+        expect(guildTrialRecorder._priorSession).toMatchObject({ startedAt: now });
+        await expect(guildTrialRecorder.loadSession()).resolves.toMatchObject({ startedAt: now });
+        expect(game.store[shared()]).toEqual(before);
+        expect(own() in game.store).toBe(false);
+    });
+
+    test('the shared key is another alt’s when its session says so', async () => {
+        game.store[shared()] = sessionOf(99, now);
+
+        await reload();
+
+        expect(guildTrialRecorder._priorSession).toBeNull();
+        await expect(guildTrialRecorder.loadSession()).resolves.toBeNull();
+    });
+
+    test('the character’s own key wins over the shared one once it exists', async () => {
+        game.store[shared()] = sessionOf(null, now - 5000);
+        game.store[own()] = sessionOf(30404, now);
+
+        await reload();
+
+        expect(guildTrialRecorder._priorSession).toMatchObject({ startedAt: now });
+        await expect(guildTrialRecorder.loadSession()).resolves.toMatchObject({ startedAt: now });
+    });
+
+    test('a session written after the shared key was read is never replaced by it', async () => {
+        game.store[shared()] = sessionOf(null, now - 5000);
+
+        guildTrialRecorder.noteActivity('trial-fight');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        const written = structuredClone(game.store[own()]);
+        await reload();
+
+        expect(game.store[own()]).toEqual(written);
+        expect(game.store[shared()].session.startedAt).toBe(now - 5000);
     });
 });
 
