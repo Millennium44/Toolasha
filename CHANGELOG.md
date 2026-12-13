@@ -18,6 +18,37 @@ After Unlink, or when the gist is found gone, the next sync waits for a pressed 
 
 A tab made inside another custom tab on one device is no longer dropped when the other device edited that tab group later.
 
+### Bulk Sell no longer sells an item you skipped
+
+Pressing Skip while the assistant was still checking an item could leave a ready sale of that whole stack open. The skipped item is now ignored while the next one loads.
+
+### Alchemy figures in the goal planner and Philosopher's calculator
+
+- The planner's alchemy cap no longer overstates items one action uses two at a time, and no longer offers a stack too small for one action.
+- A transmute is no longer held back by how fast its self-returned input sells.
+- The Philosopher's Gamba cost box reads "500k" and "1.5m" like the other price boxes.
+- The Best Items breakdown row spans the whole table under the Retransmute/hr sort.
+
+### Iron Bell Farming panel ticks and Refresh
+
+Ticking two plan stages quickly no longer unticks the first, a failed Refresh now says so instead of showing the old time, and new figures appear as soon as costing finishes.
+
+### Profit figures take the market tax per unit, like the game
+
+The game takes its 4% tax from each unit and rounds it down. Profit, worth-it and loot figures now do the same, so cheap items no longer show a little less profit than the game pays.
+
+### Export CSV writes your whole market history
+
+Market History's Export CSV now saves every row, whatever the filters show, so it works as the backup Clear History recommends.
+
+### Clearing dungeon history keeps the run you are in
+
+"Clear all" in the dungeon tracker no longer throws away the run in progress: it is recorded when it ends. Your alts' runs are cleared as before.
+
+### Each alt keeps its own guild trial captures
+
+Two characters in one guild no longer share a single trial capture, so one can no longer replace the other's.
+
 ### Chat history stays in its own tab after a reload
 
 Switching chat tabs right after a reload, before the saved history loaded, could draw the old tab's lines above the new one and trim the old tab's saved history to the new tab's size.

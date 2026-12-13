@@ -47,6 +47,21 @@ function displayMarketTaxRate(profitData) {
 }
 
 /**
+ * The market tax per hour a panel deducts: what the calculator took off, so the line, the summary and the
+ * profit it sits under are one figure. A calculator takes it unit by unit, as the game does, so the rate on a
+ * revenue total would be a different number. Only profit data that carries none (an older cached result)
+ * falls back to the rate.
+ * @param {Object} profitData
+ * @param {number} taxableRevenue - Gross revenue per hour with the already-net container revenue taken out
+ * @returns {number}
+ */
+function displayMarketTaxPerHour(profitData, taxableRevenue) {
+    if (profitData?.excludeSellTax) return 0;
+    if (Number.isFinite(profitData?.marketTax)) return profitData.marketTax;
+    return taxableRevenue * displayMarketTaxRate(profitData);
+}
+
+/**
  * Market Tax line text. Under the personal-use toggle the tax is not paid, so the line says
  * so outright rather than showing a 0% rate that reads like a glitch.
  * @param {Object} profitData
@@ -55,13 +70,13 @@ function displayMarketTaxRate(profitData) {
  */
 function marketTaxLineText(profitData, label) {
     if (profitData?.excludeSellTax) return `• Market Tax: Excluded (producing for personal use)`;
-    return `• Market Tax: ${Math.round(displayMarketTaxRate(profitData) * 100)}% of revenue → ${label}`;
+    return `• Market Tax: ${Math.round(displayMarketTaxRate(profitData) * 100)}% per unit, rounded down → ${label}`;
 }
 
 /** Market Tax section title; see {@link marketTaxLineText}. */
 function marketTaxSectionTitle(profitData, label) {
     if (profitData?.excludeSellTax) return `Market Tax: Excluded`;
-    return `Market Tax: ${label} (${Math.round(displayMarketTaxRate(profitData) * 100)}%)`;
+    return `Market Tax: ${label} (${Math.round(displayMarketTaxRate(profitData) * 100)}% per unit, rounded down)`;
 }
 
 /**
@@ -286,7 +301,7 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
     // Market outputs are gross; container bonus EV already includes contents tax.
     const revenue = Math.round(profitData.revenuePerHour);
     const netContainerRevenue = (profitData.bonusRevenue?.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
-    const marketTax = Math.round((revenue - netContainerRevenue) * displayMarketTaxRate(profitData));
+    const marketTax = Math.round(displayMarketTaxPerHour(profitData, revenue - netContainerRevenue));
     const costs = Math.round(profitData.drinkCostPerHour + marketTax);
     // No "| Total profit: 0" here: whether the clause even appears, and what it says, is
     // decided below once we know if there is a Repeat input to read or a running action to
@@ -762,6 +777,7 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
                 baseOutputs: profitData.baseOutputs,
                 bonusDrops: profitData.bonusRevenue?.bonusDrops || [],
                 processingRevenueBonusPerAction: profitData.processingRevenueBonusPerAction,
+                processingConversions: profitData.processingConversions,
                 gourmetRevenueBonusPerAction: profitData.gourmetRevenueBonusPerAction,
                 drinkCostPerHour: profitData.drinkCostPerHour,
                 efficiencyMultiplier: profitData.efficiencyMultiplier || 1,
@@ -980,7 +996,7 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
     );
     // Calculate market tax
     const netContainerRevenue = (profitData.bonusRevenue?.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
-    const marketTax = Math.round((revenue - netContainerRevenue) * displayMarketTaxRate(profitData));
+    const marketTax = Math.round(displayMarketTaxPerHour(profitData, revenue - netContainerRevenue));
     const costs = Math.round(profitData.materialCostPerHour + profitData.totalTeaCostPerHour + marketTax);
     // No "| Total profit: 0" here: see the matching comment in renderGatheringProfit above.
     const summary = netMissing
@@ -1465,6 +1481,7 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
                 actionsPerHour: profitData.actionsPerHour,
                 outputAmount: profitData.outputAmount || 1,
                 outputPrice: profitData.outputPrice,
+                priceAfterTax: profitData.priceAfterTax,
                 gourmetBonus: profitData.gourmetBonus || 0,
                 bonusDrops: profitData.bonusRevenue?.bonusDrops || [],
                 materialCosts: profitData.materialCosts,
@@ -1616,7 +1633,7 @@ export function buildGatheringPerActionBreakdown(profitData) {
     const revenuePerHour = profitData.revenuePerHour;
     const revenuePerAction = revenuePerHour / actionsPerHour;
     const netContainerRevenue = (profitData.bonusRevenue?.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
-    const marketTaxPerHour = (revenuePerHour - netContainerRevenue) * displayMarketTaxRate(profitData);
+    const marketTaxPerHour = displayMarketTaxPerHour(profitData, revenuePerHour - netContainerRevenue);
     const marketTaxPerAction = marketTaxPerHour / actionsPerHour;
     const drinkCostPerAction = profitData.drinkCostPerHour / actionsPerHour;
     const costsPerAction = drinkCostPerAction + marketTaxPerAction;
@@ -1914,9 +1931,12 @@ export function buildProductionPerActionBreakdown(profitData) {
     const bonusRevenuePerAction = bonusRevenueTotal / actionsPerHour;
     const revenuePerAction = baseRevenuePerAction + gourmetRevenuePerAction + bonusRevenuePerAction;
     const netContainerRevenuePerAction = (profitData.bonusRevenue?.taxExemptBonusRevenue || 0) / actionsPerHour;
-    const marketTaxPerAction = (revenuePerAction - netContainerRevenuePerAction) * displayMarketTaxRate(profitData);
-    const materialCostPerAction = profitData.totalMaterialCost; // per-action cost is fixed, unaffected by efficiency
     const completedActionsPerHour = actionsPerHour * (profitData.efficiencyMultiplier ?? 1);
+    // The calculator's hourly tax spread over the completed actions (efficiency repeats included)
+    const marketTaxPerAction = Number.isFinite(profitData.marketTax)
+        ? displayMarketTaxPerHour(profitData, 0) / completedActionsPerHour
+        : (revenuePerAction - netContainerRevenuePerAction) * displayMarketTaxRate(profitData);
+    const materialCostPerAction = profitData.totalMaterialCost; // per-action cost is fixed, unaffected by efficiency
     const teaCostPerAction = profitData.totalTeaCostPerHour / completedActionsPerHour;
     const costsPerAction = materialCostPerAction + teaCostPerAction + marketTaxPerAction;
     // Prosperity coins are paid, not sold: untaxed, and not part of the revenue the tax is charged on
@@ -2205,6 +2225,7 @@ function buildGatheringActionsBreakdown(profitData, actionsCount) {
         baseOutputs: profitData.baseOutputs,
         bonusDrops: profitData.bonusRevenue?.bonusDrops || [],
         processingRevenueBonusPerAction: profitData.processingRevenueBonusPerAction,
+        processingConversions: profitData.processingConversions,
         gourmetRevenueBonusPerAction: profitData.gourmetRevenueBonusPerAction,
         drinkCostPerHour: profitData.drinkCostPerHour,
         efficiencyMultiplier: profitData.efficiencyMultiplier || 1,
@@ -2522,6 +2543,7 @@ function buildProductionActionsBreakdown(profitData, actionsCount) {
         actionsPerHour: profitData.actionsPerHour,
         outputAmount: profitData.outputAmount || 1,
         outputPrice: profitData.outputPrice,
+        priceAfterTax: profitData.priceAfterTax,
         gourmetBonus: profitData.gourmetBonus || 0,
         bonusDrops,
         materialCosts: profitData.materialCosts,

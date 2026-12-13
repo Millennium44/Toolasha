@@ -41,7 +41,8 @@ export function stripCharacterSuffix(key) {
  * - `guildMemberSkills_<guild>`            (guild-member-skills.js `memberSkillsStorageKey`)
  * - `guildTrialAbilities_<guild>`          (guild-trial-abilities.js `sessionStorageKey`)
  * - `guildTrialAbilityPlan_<guild>`        (guild-trial-plan.js `planStorageKey`)
- * - `guildTrialSession_<guild>`            (guild-trial-recorder.js `trialSessionStorageKey`)
+ * - `guildTrialSession_<guild>__<characterId>` (guild-trial-recorder.js `trialSessionStorageKey`; before 2026-12-13
+ *   builds shared `guildTrialSession_<guild>`)
  * - `guildTrials_<guild>`                  (guild-trials-store.js `guildTrialsStorageKey`)
  * - `guildTrialsStats_<guild>`             (guild-trials-store.js `trialStatsStorageKey`)
  * - `guildTrialLedger_<guild>__<weekStart>` (guild-trial-ledger.js `ledgerCycleKey`)
@@ -82,6 +83,11 @@ export function redactSyncKey(key) {
             const cycle = /^(.*?)(__[0-9]+)?$/.exec(scope);
             scope = cycle[1];
             tail = cycle[2] || '';
+        } else if (prefix === 'guildTrialSession') {
+            // `<guild>__<characterId>`: the character id is not printed either
+            const owner = /^(.*?)(__[0-9]+)?$/.exec(scope);
+            scope = owner[1];
+            tail = owner[2] ? '__<character>' : '';
         }
         // The fallbacks before a guild name is known name nobody
         if (scope === 'default' || /^char_[0-9]+$/.test(scope)) return text;

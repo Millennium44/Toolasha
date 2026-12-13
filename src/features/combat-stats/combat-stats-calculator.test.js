@@ -510,6 +510,14 @@ describe('income and the market sale tax', () => {
         expect(income.bid).toBeCloseTo(2 * 900 * (1 - MARKET_TAX), 6);
     });
 
+    test('taxes a stack a unit at a time: ten at 6 net 50, ten at 7 net 60', () => {
+        market.prices['/items/cheese'] = { ask: 6, bid: 7 };
+        const income = calculateIncome(loot('/items/cheese', 10));
+        // floor(6 * 0.96) = 5 and floor(7 * 0.96) = 6, not 5.76 and 6.72
+        expect(income.ask).toBe(50);
+        expect(income.bid).toBe(60);
+    });
+
     test('leaves income gross when the toggle is off', () => {
         salesTax.netted = false;
         market.prices['/items/cheese'] = { ask: 1000, bid: 900 };

@@ -11,7 +11,6 @@ import { calculateBonusRevenue } from '../../utils/bonus-revenue-calculator.js';
 import { getProductionChainTime } from '../enhancement/tooltip-enhancement.js';
 import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { getItemPrice, getItemPrices, getPricingMode } from '../../utils/market-data.js';
-import { MARKET_TAX } from '../../utils/profit-constants.js';
 import {
     INVIGORATION_ACTION_TYPES,
     PROSPERITY_ACTION_TYPES,
@@ -25,8 +24,8 @@ import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
     calculateActionsPerHour,
     calculatePriceAfterTax,
+    calculateSaleTax,
     calculateValueAfterTax,
-    outputTaxRate,
     calculateProfitPerAction,
     calculateProfitPerDay,
     calculateTeaCostsPerHour,
@@ -338,10 +337,12 @@ class ProfitCalculator {
         const outputPrice = outputPriceMissing ? craftingFallback : rawOutputPrice;
 
         // Apply market tax on sales
-        // A craft-cost fallback is a computed figure, not a listing price: taxed without flooring
-        const priceAfterTax = outputPriceMissing
-            ? calculateValueAfterTax(outputPrice)
-            : calculatePriceAfterTax(outputPrice);
+        // A craft-cost fallback, and an enhanced output's expected price (an average over the upgrade
+        // outcomes), are computed figures, not one listing's price: taxed without flooring
+        const priceAfterTax =
+            outputPriceMissing || upgradeLevel > 0
+                ? calculateValueAfterTax(outputPrice)
+                : calculatePriceAfterTax(outputPrice);
 
         // Material cost per unit made. Gourmet copies come out of the same inputs, so they
         // divide the cost; efficiency does not (each repeat consumes its own inputs).
@@ -383,13 +384,17 @@ class ProfitCalculator {
         // Apply efficiency multiplier to bonus revenue (efficiency repeats the action, including bonus rolls)
         const efficiencyBoostedBonusRevenue = (bonusRevenue?.totalBonusRevenue || 0) * efficiencyMultiplier;
 
-        // Tax raw market revenue; container bonus EV already includes contents tax.
-        // The rate is zero for
-        // an Iron Cow character, which never has real market access to pay it on
-        const netContainerRevenue = (bonusRevenue?.taxExemptBonusRevenue || 0) * efficiencyMultiplier;
+        // Tax each unit sold at its own price, the way the game pays it (qty * floor(price * 0.96)); container
+        // bonus EV already includes its contents' tax. Zero for an Iron Cow character, which never has real market
+        // access to pay it on. The output's unit tax is the one `priceAfterTax` above took off, so this and the
+        // per-unit figure cannot disagree
+        const bonusSaleTax = (bonusRevenue?.bonusDrops || []).reduce(
+            (sum, drop) => (drop.taxExempt ? sum : sum + drop.dropsPerHour * calculateSaleTax(drop.priceEach)),
+            0
+        );
         const marketTax = excludeSellTax
             ? 0
-            : (revenuePerHour + efficiencyBoostedBonusRevenue - netContainerRevenue) * outputTaxRate(MARKET_TAX);
+            : (itemsPerHour + gourmetBonusItems) * (outputPrice - priceAfterTax) + bonusSaleTax * efficiencyMultiplier;
 
         // Total costs per hour (materials + teas + market tax)
         const totalCostPerHour = materialCostPerHour + totalTeaCostPerHour + marketTax;

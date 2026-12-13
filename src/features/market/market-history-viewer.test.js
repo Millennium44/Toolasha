@@ -442,15 +442,20 @@ describe('the archive behind the 90-day log', () => {
         vi.spyOn(marketHistoryViewer, 'getItemName').mockReturnValue('Widget');
         URL.createObjectURL = vi.fn(() => 'blob:test');
         URL.revokeObjectURL = vi.fn();
-        marketHistoryViewer.filteredListings = [
+        marketHistoryViewer.listings = [
             { id: 1, itemHrid: '/items/a', createdTimestamp: '2026-02-01T00:00:00.000Z', price: 5, filledQuantity: 1 },
             { id: 3, itemHrid: '/items/a', createdTimestamp: '2026-10-29T00:00:00.000Z', price: 7, filledQuantity: 1 },
         ];
+        // A filter hides row 1 on screen; the export still carries it
+        marketHistoryViewer.filteredListings = [marketHistoryViewer.listings[1]];
 
         marketHistoryViewer.exportCSV();
 
-        expect(written[0]).toContain('"1"');
-        expect(written[0]).toContain('"3"');
+        const ids = written[0]
+            .split('\n')
+            .slice(1)
+            .map((line) => line.split(',').pop());
+        expect(ids).toEqual(['"1"', '"3"']);
         marketHistoryViewer.getItemName.mockRestore();
         vi.unstubAllGlobals();
     });
@@ -469,7 +474,7 @@ describe('the archive behind the 90-day log', () => {
         URL.createObjectURL = vi.fn(() => 'blob:test');
         URL.revokeObjectURL = vi.fn();
         const row = { itemHrid: '/items/a', price: 5, orderQuantity: 1, filledQuantity: 1 };
-        marketHistoryViewer.filteredListings = [
+        marketHistoryViewer.listings = [
             { ...row, id: 1, createdTimestamp: 'Invalid Date', timestamp: NaN },
             { ...row, id: 2, createdTimestamp: 'Invalid Date', timestamp: Date.parse('2026-02-01T00:00:00.000Z') },
             { ...row, id: 3, createdTimestamp: '2026-03-01T00:00:00.000Z', timestamp: NaN },

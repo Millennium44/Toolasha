@@ -2144,6 +2144,41 @@ describe('confirming from the strip', () => {
 
             expect(navigations).toEqual(['/items/milk']);
         });
+
+        // Skip pressed while the step still says "Checking cheese…": the skipped item's book is
+        // already on its way, and lands in the moment before the next item opens
+        const CHEESE_BOOK = {
+            asks: [{ price: 120, orderQuantity: 5, filledQuantity: 0 }],
+            bids: [{ price: 100, orderQuantity: 50, filledQuantity: 0 }],
+        };
+
+        test('a book landing after Skip opens no sell form for the skipped item', () => {
+            unmarketable();
+            confirmBtn().click();
+            const opened = () => shortcuts.insta.length + shortcuts.listing.length;
+            const before = opened();
+
+            skipBtn().click();
+            bulkSell._onOrderBook({ marketItemOrderBooks: { itemHrid: '/items/cheese', orderBooks: [CHEESE_BOOK] } });
+
+            expect(opened()).toBe(before);
+            expect(bulkSell.decision).toBeNull();
+            vi.advanceTimersByTime(700);
+            expect(bulkSell.current.itemHrid).toBe('/items/milk');
+            expect(navigations).toEqual(['/items/cheese', '/items/milk']);
+        });
+
+        test('a sell modal appearing after Skip is not filled with the skipped stack', () => {
+            unmarketable();
+            confirmBtn().click();
+
+            skipBtn().click();
+            const modal = openModal({ item: 'cheese', qty: 1 });
+            bulkSell._onModal(modal);
+            vi.advanceTimersByTime(300);
+
+            expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('1');
+        });
     });
 
     /**

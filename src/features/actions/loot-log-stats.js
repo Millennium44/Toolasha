@@ -14,7 +14,7 @@ import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { formatLargeNumber, numberFormatter, formatDateTime, timeReadable } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
-import { MARKET_TAX, GATHERING_TYPES } from '../../utils/profit-constants.js';
+import { MARKET_TAX, GATHERING_TYPES, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { processingConversions, expectedProcessedItemsWithAbundance } from '../../utils/gathering-processing.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -1024,7 +1024,10 @@ class LootLogStats {
         let bidRevenue = 0;
         let minimum = false;
         let guess = false;
-        const taxKeep = 1 - (isIronCowCharacter() ? 0 : MARKET_TAX);
+        const taxRate = isIronCowCharacter() ? 0 : MARKET_TAX;
+        // The game pays qty * floor(price * 0.96): a stack of one market price is taxed unit by unit
+        const netOfTax = (total, count) =>
+            taxRate > 0 && count > 0 ? count * floorPriceAfterTax(total / count, taxRate) : total;
         for (const [hrid, count] of Object.entries(logData.drops)) {
             const baseHrid = hrid.replace(/::\d+$/, '');
             if (baseHrid === '/items/coin') {
@@ -1053,8 +1056,8 @@ class LootLogStats {
                 continue;
             }
             const priced = this.calculateTotalValue({ [hrid]: count });
-            askRevenue += priced.askTotal * taxKeep;
-            bidRevenue += priced.bidTotal * taxKeep;
+            askRevenue += netOfTax(priced.askTotal, count);
+            bidRevenue += netOfTax(priced.bidTotal, count);
             if (priced.minimum) minimum = true;
         }
 

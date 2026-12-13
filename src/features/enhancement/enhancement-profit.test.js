@@ -147,6 +147,18 @@ describe('valueVsCost', () => {
         expect(v.sellTax).toBe(MARKET_SELL_TAX);
     });
 
+    test('each piece is one listing: the game pays floor(price * 0.96), not price * 0.96', () => {
+        // 6 nets 5 (5.76 floored); 1005 nets 964 (964.8 floored)
+        const getPrices = (hrid, level) => (level === 0 ? { price: 6 } : { price: 1005 });
+        const v = valueVsCost(session({ totalCost: 100 }), getPrices);
+        expect(v.netN).toBe(964);
+        expect(v.net0).toBe(5);
+        expect(v.net).toBe(964 - 5 - 100);
+        // Iron Cow pays no tax: nothing floors
+        const iron = valueVsCost(session({ totalCost: 100 }), getPrices, 0);
+        expect(iron.net).toBe(1005 - 6 - 100);
+    });
+
     test('subtracts the base value given up', () => {
         const getPrices = (hrid, level) => (level === 0 ? { price: 1000 } : { price: 10000 });
         const v = valueVsCost(session({ totalCost: 2000 }), getPrices);

@@ -88,6 +88,13 @@ describe('tea optimizer gathering gold with Abundance', () => {
         expect(result.goldPerHour).toBeCloseTo((raw + processed) * (1 - MARKET_TAX), 6);
     });
 
+    test('a cheap drop is taxed a unit at a time, as the tile does: milk at 6 nets 5', () => {
+        prices.byHrid['/items/milk'] = 6;
+        const result = calculateSkillPerformance('milking', wearing(0), [], 1);
+        // 720 milk an hour at 6, each taxed 1 coin (not 4% of the 4,320)
+        expect(result.goldPerHour).toBeCloseTo(720 * 5, 6);
+    });
+
     test('absent: Processing reads as before', () => {
         const result = calculateSkillPerformance('milking', wearing(0), ['/items/processing_tea'], 1);
         expect(result.goldPerHour).toBeCloseTo((360 * 2 * 100 + 360 * 0.5 * 1 * 50) * (1 - MARKET_TAX), 6);

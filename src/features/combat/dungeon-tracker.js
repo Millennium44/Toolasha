@@ -1299,6 +1299,7 @@ class DungeonTracker {
         if (!run || !Number.isFinite(run.pausedAt)) return;
 
         const gap = Math.max(0, now - run.pausedAt);
+        const previousStart = this.getInProgressRunStart();
         const shift = (value) => (Number.isFinite(value) ? value + gap : value);
 
         run.startTime = shift(run.startTime);
@@ -1310,6 +1311,10 @@ class DungeonTracker {
 
         run.pausedAt = null;
         run.pausedMs = (run.pausedMs || 0) + gap;
+
+        // The run is stamped with the shifted start; a "delete all" pressed mid-run recorded the old one
+        const start = this.getInProgressRunStart();
+        if (gap > 0 && start !== null) dungeonTrackerStorage.moveClearKeepStart?.(start, previousStart);
     }
 
     /**
@@ -2740,6 +2745,27 @@ class DungeonTracker {
         const offset = this.chatClockOffset();
         if (Number.isFinite(run.startTime) && offset !== null) starts.push(run.startTime - paused - offset);
         return starts.length > 0 && timestamp < Math.min(...starts);
+    }
+
+    /**
+     * When the run being tracked began, on the server's clock: the moment its record will be stamped with
+     * (`saveTeamRun` files a run under its start, not its end). Null when no run is being tracked.
+     *
+     * "Delete all history" uses it to leave a run in progress out of the clear, which the epoch it writes would
+     * otherwise cover (the run started before the clear and is only recorded when it ends). A paused run counts:
+     * it is waiting behind another action, not abandoned.
+     *
+     * @returns {number|null} Epoch milliseconds, the earliest start any evidence gives
+     */
+    getInProgressRunStart() {
+        const run = this.currentRun;
+        if (!this.isTracking || !run) return null;
+        const starts = [];
+        if (Number.isFinite(this.firstKeyCountTimestamp)) starts.push(this.firstKeyCountTimestamp);
+        if (Number.isFinite(run.recoveredStartTime)) starts.push(run.recoveredStartTime);
+        // A solo run is stamped with its device-clock start moved onto the server's clock
+        if (Number.isFinite(run.startTime)) starts.push(run.startTime + (serverNow() - Date.now()));
+        return starts.length > 0 ? Math.min(...starts) : null;
     }
 
     /**

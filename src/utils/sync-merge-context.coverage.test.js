@@ -297,6 +297,12 @@ const FIXTURES = {
         b: [{ id: 'run-2', at: LATER }],
     },
     'Dungeon run history clear': { store: 'unifiedRuns', key: 'allRunsClearedAt', a: EARLIER, b: LATER },
+    'Dungeon run history clear exception': {
+        store: 'unifiedRuns',
+        key: 'allRunsClearKeep',
+        a: { clearedAt: EARLIER, characterId: '30404', start: EARLIER - 60000 },
+        b: { clearedAt: LATER, characterId: '32030', start: LATER - 60000 },
+    },
     'Dungeon run date-order repair': { store: 'unifiedRuns', key: 'allRunsDateOrderRepairedAt', a: EARLIER, b: LATER },
     'Dungeon run date-order repair backups': {
         store: 'unifiedRuns',

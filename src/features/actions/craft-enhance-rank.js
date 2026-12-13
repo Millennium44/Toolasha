@@ -451,11 +451,22 @@ export function craftUnitFigures({ materialCostPerAction, profit, taxRate }) {
     const teaPerUnit = teaPerHour / itemsPerHour;
     const materialPerUnit = materialCostPerAction / (outputAmount * (1 + gourmet));
 
-    // profit = rev(1 - t) + bonus(1 - t) + exempt * t - materials - tea, and revenue is the one term this
-    // ranking replaces, so what is left once it, the materials and the tea are taken out is "other"
+    // profit = output revenue - its tax + bonus drops net of theirs - materials - tea, and the output sale is the
+    // one term this ranking replaces, so what is left once it, the materials and the tea are taken out is "other".
+    // The output's tax is the one the calculator took off each unit (price less `priceAfterTax`), so the floor on
+    // a cheap item comes out here exactly as it went in; profit data without those falls back to the rate
+    const unitTax =
+        Number.isFinite(profit.priceAfterTax) && Number.isFinite(profit.outputPrice)
+            ? profit.outputPrice - profit.priceAfterTax
+            : null;
+    const outputTaxPerHour = profit.excludeSellTax
+        ? 0
+        : unitTax === null
+          ? (Number(profit.revenuePerHour) || 0) * taxRate
+          : unitTax * itemsPerHour;
     const otherNetPerHour =
         (Number(profit.profitPerHour) || 0) -
-        (Number(profit.revenuePerHour) || 0) * (1 - taxRate) +
+        ((Number(profit.revenuePerHour) || 0) - outputTaxPerHour) +
         matPerHour +
         teaPerHour;
 

@@ -151,6 +151,12 @@ describe('the pull report', () => {
         expect(text).toContain('guildTrialLedger_<guild>__1760000000000');
         expect(text).toContain('guildLoadouts_30404_<guild>');
         // The id stays, and so does a key with no guild in it
+        // A session key carries the guild and the character: neither is printed
+        expect(redactSyncKey(trialSessionStorageKey('Quiet Cows 7', 30404))).toBe(
+            'guildTrialSession_<guild>__<character>'
+        );
+        expect(redactSyncKey('guildTrialSession_Quiet Cows 7')).toBe('guildTrialSession_<guild>');
+        expect(redactSyncKey('guildTrialSession_char_30404')).toBe('guildTrialSession_char_30404');
         expect(redactSyncKey('guildLoadouts_30404')).toBe('guildLoadouts_30404');
         expect(redactSyncKey('guildTrials_char_5')).toBe('guildTrials_char_5');
         expect(redactSyncKey('guildMemberSkills_default')).toBe('guildMemberSkills_default');
