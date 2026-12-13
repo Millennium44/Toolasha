@@ -59,7 +59,11 @@ function getExportPartyMembers(characterObj) {
         return members.length > 1 ? members : null;
     }
     const slots = characterObj.partyInfo?.partySlotMap;
-    return slots ? Object.values(slots) : null;
+    if (!slots) return null;
+    const members = Object.values(slots).filter((member) => member?.characterID);
+    // The game empties the map for a whole battle, and the bridge has no roster until a wave names one. You are
+    // still there, and `partyInfo.party` still says which zone.
+    return members.length ? members : [{ characterID: characterObj.character?.id }];
 }
 
 /**

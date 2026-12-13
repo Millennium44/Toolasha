@@ -780,6 +780,30 @@ describe('party members whose cached profile cannot be trusted', () => {
             expect(result.importedPlayerPositions).toEqual([true, false, false, false, false]);
         });
 
+        /** The simulator page: no live character, only the bridged one */
+        function importBridged(character) {
+            dataManagerMock.characterData = null;
+            globalThis.GM_getValue = vi.fn((key) => {
+                if (key === 'toolasha_init_character_data') return JSON.stringify(character);
+                if (key === 'toolasha_profile_list') return JSON.stringify(profiles(Date.now()));
+                return null;
+            });
+            return constructExportObject();
+        }
+
+        test('a bridged character whose slot map is empty mid-dungeon still seats itself, in that zone', async () => {
+            const bridged = midBattleCharacter();
+            bridged.partyInfo.party = { actionHrid: '/actions/combat/chimerical_den', difficultyTier: 1 };
+
+            const result = await importBridged(bridged);
+
+            expect(result.importedPlayerPositions).toEqual([true, false, false, false, false]);
+            expect(result.playerIDs[0]).toBe('Me');
+            expect(result.yourSlotIndex).toBe(1);
+            expect(result.zone).toBe('/actions/combat/chimerical_den');
+            expect(result.difficultyTier).toBe(1);
+        });
+
         test('a bridged character keeps its own slot map and ignores the live roster', async () => {
             const bridged = partyCharacter();
             dataManagerMock.characterData = null; // simulator page: no current character
