@@ -4154,9 +4154,18 @@ ${unpricedTitle(unpriced)}`;
             return;
         }
 
-        let dragFromIndex = null;
+        // Each row names its entry by hrid (a line break by which line break it is), and every button asks where that
+        // entry is now: the tab can change under an open editor (a sync pull, a loadout sync) without a redraw, and the
+        // index the row was drawn at then names another item, which × removed and the arrows moved
+        let dragFrom = null;
+        let lineBreaks = 0;
 
         tab.items.forEach((hrid, index) => {
+            const entry = { hrid, lineBreak: hrid === LINEBREAK_HRID ? lineBreaks++ : -1 };
+            /** Where this row's entry is in the tab now, -1 when it is gone */
+            const at = () => this._assignedEntryIndex(tabId, entry);
+            /** The entry is gone or the tab is: draw the list as it stands rather than act on another item */
+            const redraw = () => this._renderAssignedItems(container, tabId);
             const row = document.createElement('div');
             row.className = 'toolasha-ct-assigned-item';
             row.draggable = true;
@@ -4193,7 +4202,7 @@ ${unpricedTitle(unpriced)}`;
             }
 
             row.addEventListener('dragstart', (e) => {
-                dragFromIndex = index;
+                dragFrom = entry;
                 e.dataTransfer.effectAllowed = 'move';
                 row.style.opacity = '0.4';
             });
@@ -4217,13 +4226,16 @@ ${unpricedTitle(unpriced)}`;
             row.addEventListener('drop', (e) => {
                 e.preventDefault();
                 row.classList.remove('toolasha-ct-drag-over');
-                if (dragFromIndex !== null && dragFromIndex !== index) {
-                    this._config = reorderItem(this._config, tabId, dragFromIndex, index);
+                const from = dragFrom ? this._assignedEntryIndex(tabId, dragFrom) : -1;
+                const to = at();
+                if (dragFrom && dragFrom !== entry && (from === -1 || to === -1)) redraw();
+                else if (dragFrom && from !== to) {
+                    this._config = reorderItem(this._config, tabId, from, to);
                     this._save();
                     this._renderAssignedItems(container, tabId);
                     if (this._isActive) this._applyLayout();
                 }
-                dragFromIndex = null;
+                dragFrom = null;
             });
 
             const toTopBtn = document.createElement('button');
@@ -4235,7 +4247,9 @@ ${unpricedTitle(unpriced)}`;
                 toTopBtn.style.visibility = 'hidden';
             } else {
                 toTopBtn.addEventListener('click', () => {
-                    this._config = reorderItem(this._config, tabId, index, 0);
+                    const from = at();
+                    if (from === -1) return redraw();
+                    this._config = reorderItem(this._config, tabId, from, 0);
                     this._save();
                     this._renderAssignedItems(container, tabId);
                     if (this._isActive) this._applyLayout();
@@ -4252,7 +4266,10 @@ ${unpricedTitle(unpriced)}`;
                 toBottomBtn.style.visibility = 'hidden';
             } else {
                 toBottomBtn.addEventListener('click', () => {
-                    this._config = reorderItem(this._config, tabId, index, tab.items.length - 1);
+                    const from = at();
+                    if (from === -1) return redraw();
+                    // The tab's length now, not when the list was drawn
+                    this._config = reorderItem(this._config, tabId, from, Number.MAX_SAFE_INTEGER);
                     this._save();
                     this._renderAssignedItems(container, tabId);
                     if (this._isActive) this._applyLayout();
@@ -4267,7 +4284,9 @@ ${unpricedTitle(unpriced)}`;
             removeBtn.addEventListener('click', () => {
                 // Bindings stay as they are: a binding is the loadout as last synced, and an item
                 // missing from it reads as newly added to the loadout, which puts it back
-                this._config = removeItemAtIndex(this._config, tabId, index);
+                const where = at();
+                if (where === -1) return redraw();
+                this._config = removeItemAtIndex(this._config, tabId, where);
                 this._save();
                 this._renderAssignedItems(container, tabId);
                 if (this._isActive) this._applyLayout();
@@ -4277,6 +4296,25 @@ ${unpricedTitle(unpriced)}`;
         });
 
         if (scrollParent) scrollParent.scrollTop = scrollPos;
+    }
+
+    /**
+     * Where an editor row's entry sits in the tab now.
+     * @param {string} tabId
+     * @param {{hrid: string, lineBreak: number}} entry - The row's hrid; for a line break, which one (0 for the first)
+     * @returns {number} Its index in the tab's items, -1 when the tab or the entry is gone
+     */
+    _assignedEntryIndex(tabId, entry) {
+        const items = findTab(this._config, tabId)?.tab?.items;
+        if (!Array.isArray(items)) return -1;
+        if (entry.hrid !== LINEBREAK_HRID) return items.indexOf(entry.hrid);
+        let seen = 0;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i] !== LINEBREAK_HRID) continue;
+            if (seen === entry.lineBreak) return i;
+            seen++;
+        }
+        return -1;
     }
 
     // -----------------------------------------------------------------------
