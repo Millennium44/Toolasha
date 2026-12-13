@@ -1410,6 +1410,32 @@ describe('scrubOutlierRuns', () => {
         expect(game.saved.unifiedRuns.allRuns.every((r) => r.duration < 1000)).toBe(true);
     });
 
+    test('a tiered run is judged only against runs of its own known tier, and an untiered chat run is never scrubbed', async () => {
+        const run = (tier, duration, source = 'tracker') => ({
+            dungeonName: 'Chimerical Den',
+            teamKey: 'A,B',
+            tier,
+            duration,
+            source,
+        });
+        seedRuns([
+            // Five quick runs with no tier: not evidence about a tiered run
+            ...Array.from({ length: 5 }, (_, i) => run(null, 100 + i)),
+            // The only T3 clear is slow beside them, with nothing of its tier to judge it by
+            run(3, 5000),
+            // A slow untiered clear rebuilt from party chat, far over the group median
+            run(null, 9000, 'chat'),
+            // The same slow untiered clear timed by the tracker keeps the whole-group check
+            run(null, 9500, 'tracker'),
+        ]);
+
+        expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(1);
+        const kept = game.saved.unifiedRuns.allRuns.map((r) => r.duration);
+        expect(kept).toContain(5000);
+        expect(kept).toContain(9000);
+        expect(kept).not.toContain(9500);
+    });
+
     test('different dungeon+team groups are scrubbed independently', async () => {
         const groupA = Array.from({ length: 5 }, () => ({
             dungeonName: 'Chimerical Den',

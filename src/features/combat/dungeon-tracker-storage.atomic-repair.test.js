@@ -720,6 +720,8 @@ describe('manual deletion across repaired identities', () => {
         const healthy = Array.from({ length: 5 }, (_, index) => ({
             ...normal('A,B'),
             dungeonName: broken().dungeonName,
+            // Same known tier as the broken run: only runs of its own tier are evidence about it
+            tier: broken().tier,
             timestamp: new Date(2026, 9, 10 + index, 10).toISOString(),
         }));
         fake.data.set(RUNS_KEY, [broken(), ...healthy]);

@@ -2243,9 +2243,10 @@ class DungeonTrackerStorage {
      *
      * A higher tier is slower, so a team's first runs of one stand out against its
      * many quick lower-tier runs without anything being wrong with them. A run whose
-     * tier is known has to stand out with the other tiers' runs left out too, with
-     * the same five needed to judge it. Runs with no tier recorded could be any tier,
-     * so they stay in the comparison, and one is not itself given this second look.
+     * tier is known is judged against runs of that same known tier only, with the
+     * same five needed to judge it. Runs with no tier recorded could be any tier, so
+     * they are no evidence about this one and are left out of the comparison; one is
+     * not itself given this second look (see `_exemptFromScrub` for the chat ones).
      *
      * @param {Object} run - The run in question
      * @param {Array<{run: Object}>} entries - Its dungeon+team group
@@ -2254,7 +2255,7 @@ class DungeonTrackerStorage {
     _ordinaryForItsTier(run, entries) {
         if (!Number.isInteger(run.tier)) return false;
         const durations = entries
-            .filter(({ run: other }) => !Number.isInteger(other.tier) || other.tier === run.tier)
+            .filter(({ run: other }) => other.tier === run.tier)
             .map((entry) => entry.run.duration || entry.run.totalTime || 0)
             .filter((d) => d > 0)
             .sort((a, b) => a - b);
@@ -2262,6 +2263,17 @@ class DungeonTrackerStorage {
         const mid = Math.floor(durations.length / 2);
         const median = durations.length % 2 === 0 ? (durations[mid - 1] + durations[mid]) / 2 : durations[mid];
         return (run.duration || run.totalTime || 0) <= median * 3;
+    }
+
+    /**
+     * Whether a run is never scrubbed: one rebuilt from party chat with no tier. The chat line names no tier,
+     * so it could be any, and a slow one is as likely a higher tier's honest clear as a bad record. Runs the
+     * tracker timed itself keep the whole-group check, tier or not.
+     * @param {Object} run - The run in question
+     * @returns {boolean} True when the run must be kept
+     */
+    _exemptFromScrub(run) {
+        return run?.source === 'chat' && !Number.isInteger(run.tier);
     }
 
     /**
@@ -2312,7 +2324,7 @@ class DungeonTrackerStorage {
 
             for (const { run, index } of entries) {
                 const duration = run.duration || run.totalTime || 0;
-                if (duration > threshold && !this._ordinaryForItsTier(run, entries)) {
+                if (duration > threshold && !this._exemptFromScrub(run) && !this._ordinaryForItsTier(run, entries)) {
                     outlierIndices.add(index);
                     console.warn(
                         `[DungeonTrackerStorage] Scrubbing outlier run: ${groupKey} ` +
