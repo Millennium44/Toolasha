@@ -2528,7 +2528,11 @@ class OverlayPanel {
             if (this.loading || (this._unread() && !this.isOpen)) {
                 if (!(await this._ensureRead()) || this._unread()) return false;
             }
+            const run = this.loadRun;
+            const character = characterKey(STORAGE_KEY);
             const map = await loadLayouts();
+            // Stopped, or another character's by now: the pick was for neither
+            if (run !== this.loadRun || character !== characterKey(STORAGE_KEY)) return false;
             const key = normalizeName(name);
             // Nothing to build it against: a preset is an order and a set of
             // spans, and is correct at whatever width it lands on

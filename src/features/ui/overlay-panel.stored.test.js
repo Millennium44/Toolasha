@@ -569,3 +569,30 @@ describe('an edit still queued when the overlay stops', () => {
         expect(overlayPanel.settings.textScale).toBe(90);
     });
 });
+
+describe('a layout picked while its file is being read', () => {
+    /** Pick Combat, do something while the layouts are read, and let them in */
+    async function pickDuring(between) {
+        store.data.set(ALICE, arranged(['gold', 'dps']));
+        store.data.set(BOB, arranged(['luck']));
+        await login('alice');
+        let release;
+        store.holdLayouts = new Promise((resolve) => (release = resolve));
+        const picked = overlayPanel.applyNamedLayout('Combat');
+        await settle();
+        await between();
+        release();
+        return picked;
+    }
+
+    test('is refused when the overlay stopped meanwhile', async () => {
+        expect(await pickDuring(() => overlayPanel.disable())).toBe(false);
+        expect(store.data.get(ALICE)).toEqual(arranged(['gold', 'dps']));
+    });
+
+    test('does not land on the arriving character', async () => {
+        expect(await pickDuring(() => login('bob'))).toBe(false);
+        expect(shown()).toEqual(['luck']);
+        expect(store.data.get(BOB)).toEqual(arranged(['luck']));
+    });
+});
