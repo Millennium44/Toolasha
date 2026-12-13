@@ -475,6 +475,23 @@ describe('a binding that records its loadout id', () => {
         expect(ui._config.tabs[0].items).not.toContain(SWORD);
     });
 
+    test('a stale id is dropped, not re-signed, when the name path changes the binding', async () => {
+        // The id points at a renamed loadout and fails its sig; "Main" is now held by loadout 12
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Renamed', equipment: worn(SWORD) },
+            12: { name: 'Main', equipment: worn(BRUSH, HAT, SHEARS) },
+        };
+        await bindTo([BRUSH, HAT], { Main: { id: '11', sig: bindingSignature([SWORD]) } });
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items.sort()).toEqual([BRUSH, HAT, SHEARS].sort());
+        expect(ui._config.tabs[0].loadoutBindingIds).toBeUndefined();
+        // A second update must not find the stale id trusted again and pull the tab onto loadout 11
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).not.toContain(SWORD);
+        expect(ui._config.tabs[0].loadoutBindings.Main.sort()).toEqual([BRUSH, HAT, SHEARS].sort());
+    });
+
     test('a plain id from an unproven form is read by name', async () => {
         loadoutSnapshotMock.snapshots = {
             11: { name: 'Main', equipment: worn(BRUSH, HAT, SWORD) },

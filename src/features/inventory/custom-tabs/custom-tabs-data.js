@@ -2151,9 +2151,17 @@ export function syncLoadoutBinding(config, tabId, loadoutName, newSnapshotItems)
     // Update binding to reflect new state
     const bindingChanged =
         oldBound.length !== newSnapshotItems.length || oldBound.some((h, i) => h !== newSnapshotItems[i]);
+    // The id moves with the binding only when it still proved itself against the binding this sync started from. A
+    // stale id (another build rewrote the binding, so its sig no longer matches) is dropped, never re-signed: a fresh
+    // sig would make it trusted again and pull the tab onto that unrelated loadout on the next update
+    const entry = tab.loadoutBindingIds?.[loadoutName];
+    const idProven = entry?.id !== undefined && entry.sig === bindingSignature(oldBound);
     tab.loadoutBindings[loadoutName] = [...newSnapshotItems];
-    if (tab.loadoutBindingIds?.[loadoutName]?.id !== undefined) {
-        tab.loadoutBindingIds[loadoutName].sig = bindingSignature(newSnapshotItems);
+    if (idProven) {
+        entry.sig = bindingSignature(newSnapshotItems);
+    } else if (entry !== undefined) {
+        delete tab.loadoutBindingIds[loadoutName];
+        if (Object.keys(tab.loadoutBindingIds).length === 0) delete tab.loadoutBindingIds;
     }
     return { config: c, changed, bindingChanged };
 }
