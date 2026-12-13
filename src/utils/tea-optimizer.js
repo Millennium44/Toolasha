@@ -419,7 +419,10 @@ function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, 
     const baseWisdomWithoutTea = currentXpData.totalWisdom - currentTeaWisdom;
     const totalWisdomWithOurTea = baseWisdomWithoutTea + buffs.wisdom + (otherEfficiency.houseWisdomDelta || 0);
     const charmExperience = currentXpData.charmExperience || 0;
-    const xpMultiplier = experienceMultiplier(totalWisdomWithOurTea, charmExperience, actionDetails.type);
+    // Epiphany (talisman) doubles some actions' XP, as in calculateExperienceMultiplier's own total
+    const xpMultiplier =
+        experienceMultiplier(totalWisdomWithOurTea, charmExperience, actionDetails.type) *
+        (1 + (currentXpData.epiphany || 0));
 
     // XP per hour
     const baseXp = actionDetails.experienceGain.value;
@@ -865,7 +868,10 @@ function calculateAlchemyXpPerHour(
     const baseWisdomWithoutTea = xpData.totalWisdom - currentTeaWisdom;
     const totalWisdomWithOurTea = baseWisdomWithoutTea + buffs.wisdom + (otherEfficiency.houseWisdomDelta || 0);
     const charmExperience = xpData.charmExperience || 0;
-    const wisdomMultiplier = experienceMultiplier(totalWisdomWithOurTea, charmExperience, '/action_types/alchemy');
+    // Epiphany (talisman) doubles some actions' XP, as in calculateExperienceMultiplier's own total
+    const wisdomMultiplier =
+        experienceMultiplier(totalWisdomWithOurTea, charmExperience, '/action_types/alchemy') *
+        (1 + (xpData.epiphany || 0));
 
     const fullXP = baseXP * wisdomMultiplier;
     const xpPerAction = successRate * fullXP + (1 - successRate) * fullXP * 0.1;
